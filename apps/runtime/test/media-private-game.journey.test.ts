@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 20
-// test-claim: A player brings a photo into their private game over /mcp and HTTP, hosted and local; deleting it, or the game's expiry, erases the file and its words.
+// test-claim: A player brings a photo into their private game over /mcp and HTTP, hosted and local; deleting it, at the desk too, or the game's expiry, erases the file and its words.
 // Issue 1930. The desk is a loopback stand-in; the hosted world is the deployed entry in workerd.
 import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
@@ -18,7 +18,7 @@ import {
   decodePrivateGamePerceptions,
 } from "../../../packages/client/src/private-games.js";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { smallPhoto, startDesk } from "../../media-desk/test/recorded.js";
+import { OWNER_TOKEN, smallPhoto, startDesk } from "../../media-desk/test/recorded.js";
 import { openPrivateGames } from "../local/private-games.js";
 import { createTestIssuer } from "../local/test-issuer.js";
 import { bundleLocalWorker } from "../local/world.js";
@@ -29,6 +29,7 @@ import {
 } from "../local/world-pack.js";
 import { installRuntimeClock, offsetClock } from "../src/clock.js";
 import { PrivateGameHost, privateGameDefinitionKey } from "../src/hosted-private-games.js";
+import { MEDIA_GONE_ROUTE } from "../src/media-gone.js";
 import { privateGameDesk } from "../src/private-game-media.js";
 import { eventClient } from "./guest-shared-world.js";
 import { standInDesk } from "./media-desk-stand-in.js";
@@ -327,7 +328,7 @@ function local(
         return { text: `Spoken line ${asked.length}.` };
       },
     );
-    return { games, call: caller(origin, fetch) };
+    return { games, send: fetch, call: caller(origin, fetch) };
   };
   return { folder, asked, open };
 }
@@ -507,10 +508,13 @@ it("erases a game's files and words when it expires, and an upload nobody collec
     const superseded = new PrivateGameHost({ storage }, settings);
     offset = 16 * DAY;
     desk.state.down = true;
+    // The desk had said the item is gone, and the game expires before that could be finished.
+    storage.db.exec(`INSERT INTO media_desk_jobs (kind,subject,game_id,viewer,tenant_id,world_id,attempts,next_at)
+      SELECT 'gone',item,game_id,viewer,tenant_id,world_id,0,0 FROM game_media WHERE item='${item}'`);
     await superseded.alarm();
     const words = () => storage.db.prepare("SELECT count(*) AS n FROM game_media").get()?.n;
     const left = () => storage.db.prepare("SELECT count(*) AS n FROM media_desk_jobs").get()?.n;
-    expect([words(), left(), desk.files.size]).toEqual([0, 1, 1]);
+    expect([words(), left(), desk.files.size]).toEqual([0, 2, 1]);
     // The object asks to be woken within the minute; its alarm is set on the platform's clock.
     const wait = (await storage.getAlarm())! - Date.now();
     expect(wait).toBeGreaterThan(0);
@@ -560,6 +564,123 @@ it("erases by the ticket alone what a player sent and never collected, long afte
   await games.close();
   await real.close();
 }, 30_000);
+
+it.each(["hosted", "local"])(
+  "takes out of a %s game what the desk deleted, told by its message or found by comparing",
+  async (where) => {
+    let offset = 0;
+    let down = false;
+    let deliver = async (_token: string) => false;
+    const now = () => Date.now() + offset;
+    const tellWorld = (_world: string, token: string) => deliver(token);
+    const real = await startDesk("clear", { now, tellWorld }, now);
+    installRuntimeClock(offsetClock(() => offset));
+    try {
+      const origin = "https://gone.example";
+      const settings = {
+        RUNTIME_ORIGIN: origin,
+        MEDIA_DESK: JSON.stringify({ url: real.url, publicKey: ed(real.tickets.deskPublicKey) }),
+        MEDIA_DESK_SIGNING_JWK: JSON.stringify(ed(real.worldSigningKey)),
+        MEDIA_DESK_SERVICE: {
+          fetch: async (input: string | URL | Request, init?: RequestInit) =>
+            down ? new Response("{}", { status: 500 }) : fetch(input, init),
+        } as never,
+      };
+      const bytes = serializePrivateGameDefinition(definition);
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const bucket = {
+        get: async () => ({ arrayBuffer: async () => new Uint8Array(bytes).buffer }),
+      };
+      const hostedGame = () => {
+        const storage = objectStorage();
+        const open = () =>
+          new PrivateGameHost(
+            { storage },
+            { TRUSTED_ISSUERS: "[]", ...settings, ASSETS_BUCKET: bucket },
+          );
+        const host = open();
+        const send = (request: Request) => {
+          const headers = new Headers(request.headers);
+          headers.set("clockgrove-private-game-digest", digest);
+          return host.fetch(new Request(request, { headers }));
+        };
+        // An alarm wakes an object that has served nothing since it was evicted.
+        return { send, look: () => open().alarm(), close: async () => {} };
+      };
+      const localGame = () => {
+        const { games, send } = local("gone", now, settings).open();
+        return { send, look: () => games.sweep(), close: () => games.close() };
+      };
+      const { send, look, close } = where === "hosted" ? hostedGame() : localGame();
+      const call = caller(origin, send);
+      const { token, answer } = await call("", undefined, {});
+      const id = `/${answer.gameId}`;
+      const { notice } = await call(`${id}/media/status`, token, { version: 1 });
+      await call(`${id}/media/consent`, token, { version: 1, agree: notice.version });
+      const photo = await smallPhoto();
+      const bringOne = async () => {
+        const asked = { version: 1, kind: "photo" };
+        const { ticket, ticketId } = await call(`${id}/media/ticket`, token, asked);
+        const headers = { authorization: `Bearer ${ticket}` };
+        const sent = await fetch(`${real.url}/intake`, {
+          method: "POST",
+          headers,
+          body: photo.slice(),
+        });
+        const { receipt, item } = (await sent.json()) as { receipt: string; item: string };
+        await call(`${id}/media/receipt`, token, { version: 1, receipt, ticketId });
+        expect(things(await call(`${id}/act`, token, { kind: "bring", item }))).toContain("Print");
+        return item;
+      };
+      const deleteAtDesk = async (item: string) => {
+        const headers = { authorization: `Bearer ${OWNER_TOKEN}` };
+        const gone = await fetch(`${real.url}/owner/items/${item}`, { method: "DELETE", headers });
+        return ((await gone.json()) as { told: boolean }).told;
+      };
+      const tell = (bearer: string) =>
+        send(
+          new Request(`${origin}${MEDIA_GONE_ROUTE}`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${bearer}` },
+          }),
+        );
+      const has = async () => things(await call(id, token)).includes("Print");
+
+      const first = await bringOne();
+      expect((await tell(token)).status).toBe(401);
+      deliver = async (signed) => (await tell(signed)).ok;
+      expect(await deleteAtDesk(first)).toBe(true);
+      expect(await has()).toBe(false);
+      const { perceptions } = await call(`${id}/perceptions`, token);
+      expect(perceptions.at(-1).perception.text).toContain("something you brought was deleted");
+
+      const second = await bringOne();
+      deliver = async () => false;
+      expect(await deleteAtDesk(second)).toBe(false);
+      const hour = 61 * 60_000;
+      down = true;
+      offset += hour;
+      await look();
+      down = false;
+      offset += hour;
+      await look();
+      expect(await has()).toBe(true);
+      offset += 11 * 60_000;
+      await look();
+      const { journal } = decodePrivateGameJournal(await call(`${id}/journal`, token));
+      expect(journal.filter(({ kind }) => kind === "withdrawn")).toMatchObject([
+        { by: "desk" },
+        { by: "desk" },
+      ]);
+      expect(await has()).toBe(false);
+      await close();
+    } finally {
+      installRuntimeClock(undefined);
+      await real.close();
+    }
+  },
+  30_000,
+);
 
 it("retires an idle game in a world with no desk, sweep after sweep", async () => {
   let offset = 0;

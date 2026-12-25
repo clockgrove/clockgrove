@@ -37,6 +37,7 @@ import {
   resolveAnchoredPerception,
   resolveAudience,
   sha256Hex,
+  usesVisitorSenses,
   type VisitorMap,
   type VisitorObserver,
   visitorDark,
@@ -64,7 +65,6 @@ import { type SceneCueHint, visitorSoundTarget } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
 import { sceneHistory, sceneSenses } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
-import { usesVisitorSenses } from "./visitors.js";
 import { assertWorldCommandContext, publicVisitor } from "./world-commands.js";
 
 export type { SceneFeedStart } from "./scene-perception-history.js";
@@ -251,6 +251,31 @@ export function perceivesVisitor(
   );
 }
 
+/** The perception policy an installed pack declares, if it does. */
+export function installedPerceptionPolicy({
+  resources,
+}: Pick<InstalledWorldResources, "resources">): WorldPerceptionPolicy | undefined {
+  // Read once per installed pack kept: decoding its policies walks every thing they describe.
+  const read = perceptionPolicies.get(resources);
+  if (read !== undefined) return read.policy;
+  const policy = perceptionPolicyOf(
+    resources
+      .filter((r) => r.kind === "policies")
+      .map(({ id, version, content, path }) => ({
+        id,
+        version,
+        value: decodeResource(content, path),
+      })),
+  );
+  perceptionPolicies.set(resources, { policy });
+  return policy;
+}
+
+const perceptionPolicies = new WeakMap<
+  InstalledWorldResources["resources"],
+  { readonly policy: WorldPerceptionPolicy | undefined }
+>();
+
 /**
  * Whether `personaId`, at `spaceId`, sees the other visitors there as a scene observer does: every
  * visitor without a perception policy, else only with its full sight (the roster's rule).
@@ -261,15 +286,7 @@ export function seesVisitorsAt(
   spaceId: SpaceId,
   personaId: string,
 ) {
-  const policy = perceptionPolicyOf(
-    installed.resources
-      .filter((r) => r.kind === "policies")
-      .map(({ id, version, content, path }) => ({
-        id,
-        version,
-        value: decodeResource(content, path),
-      })),
-  );
+  const policy = installedPerceptionPolicy(installed);
   if (!policy) return true;
   const anchor = { observerId: `scene:${personaId}`, spaceId, ceiling: "full" } as const;
   return perceivesVisitor(state, policy, anchor, `presence:visitor:${state.revision}`, "sight");

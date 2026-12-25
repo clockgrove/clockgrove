@@ -231,6 +231,7 @@ import {
   OPERATE_GRANT,
   type OwnerRuntimeState,
 } from "./inspector.js";
+import { KeptLooks } from "./kept-looks.js";
 import { LOCAL_CLOCK_GRANT } from "./local-clock.js";
 import type { RuntimeLocalStorage } from "./local-storage.js";
 import {
@@ -324,6 +325,7 @@ import {
   type PostgreSqlCommandOwner,
   runtimeFailureClass,
   unwrapWorldCommandRpc,
+  type VisitorLook,
   visitorLogIds,
   WorldCatchingUpError,
   type WorldCommandInput,
@@ -1896,6 +1898,7 @@ export class SpaceDO extends OwnerAdapter {
       this.placeActsInFlight -= 1;
     }
   }
+  private readonly looks = new KeptLooks(() => this.place?.journal);
   private placeJournal(scope: RuntimeScope, generation: bigint): PostgreSqlPlaceJournal {
     const key = JSON.stringify([scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId]);
     const place = this.place;
@@ -2227,6 +2230,28 @@ export class SpaceDO extends OwnerAdapter {
       },
     );
   }
+  /**
+   * Takes a brought thing the media desk no longer keeps out of this place, admitted to the owner's
+   * lane as any command is; true once it is out.
+   */
+  async withdrawGoneMedia(scope: RuntimeScope, thing: string): Promise<boolean> {
+    const attempt = crypto.randomUUID();
+    return this.admit(
+      { kind: "command", scope, commandId: `media-gone:${attempt}` },
+      scope,
+      async () => {
+        const generation = await this.claimAlarmGeneration(scope);
+        await this.retainAlarm(scope, generation);
+        const [result, plan] = await this.withOwner(async (owner) => {
+          const result = await owner.withdrawGoneMedia(scope, thing, attempt, generation);
+          return [result, await owner.clockAlarmPlan(scope, this.now(), generation)] as const;
+        }, true);
+        this.hydrated([result]);
+        await this.reconcile(scope, generation, plan);
+        return result.outcome !== "rejected";
+      },
+    );
+  }
   /** Runs before each rule pass; production has nothing to do, a test owner injects faults. */
   protected async rulePass(): Promise<void> {}
   /** Runs after a firing's command is decided, before the firing is settled; a test owner crashes here. */
@@ -2510,6 +2535,23 @@ export class SpaceDO extends OwnerAdapter {
         return result;
       });
     });
+  }
+  /**
+   * A visitor's look, answered from the place this owner keeps (issue 1964). It writes nothing and
+   * claims nothing, so it takes no turn in the mailbox.
+   */
+  async lookAround(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    traceId = currentTrace()?.traceId ?? freshTraceId(),
+    spanId = currentTrace()?.spanId,
+  ): Promise<WorldCommandRpcReply<VisitorLook>> {
+    return withTrace({ traceId, spanId }, () =>
+      worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
+        await this.assertCommandRoute("space", scope, context);
+        return this.withOwner((owner) => owner.look(scope, context, this.looks));
+      }),
+    );
   }
   async inspectWorld(scope: RuntimeScope, context: TrustedExecutionContext) {
     await this.assertCommandRoute("space", scope, context);

@@ -21,6 +21,11 @@ type Row = Record<string, SqlValue>;
 
 /** The desk's name for a player of one game, so no other game's receipt or item is ever theirs. */
 export const deskSender = (gameId: string, viewer: string) => `game:${gameId}:${viewer}`;
+/** The game and player a `deskSender` names; undefined for a sender of the shared world. */
+export function gameSender(sender: string) {
+  const [, gameId, viewer] = /^game:([0-9a-f-]{36}):(.+)$/u.exec(sender) ?? [];
+  return gameId && viewer ? { gameId, viewer } : undefined;
+}
 
 // Decision: a player has nearly the day the desk keeps an upload page's answer to collect what they
 // sent. An upload nobody collected is then looked up by its ticket, now or however much later the
@@ -31,11 +36,21 @@ const LAST_RETRY_MS = 24 * 60 * 60 * 1000;
 /** What a deleted item's words leave behind in what a player's app reported of its model calls. */
 const ERASED_INPUT = "erased";
 
-/** One thing left to do at the desk: erase an item, or look up an upload nobody collected. */
+// As the shared world compares (28_media_desk_gone.sql): hourly, and soon after a first miss.
+const COMPARE_MS = 60 * 60 * 1000;
+const COMPARE_AGAIN_MS = 10 * 60 * 1000;
+const COMPARE_AT = `coalesce(compared_at, recorded_at)
+  + CASE WHEN missing = 1 THEN ${COMPARE_AGAIN_MS} ELSE ${COMPARE_MS} END`;
+const COMPARED = "game_media LEFT JOIN game_media_compared USING (game_id, item)";
+
+/**
+ * One thing left to do at the desk: erase an item, look up an upload nobody collected, or finish
+ * deleting an item the desk no longer keeps.
+ */
 export interface MediaDeskJob {
   readonly id: number;
-  readonly kind: "erase" | "collect";
-  /** The desk's item id to erase, or the ticket id to look up. */
+  readonly kind: "erase" | "collect" | "gone";
+  /** The desk's item id to erase or that it no longer keeps, or the ticket id to look up. */
   readonly subject: string;
   readonly gameId: string;
   readonly viewer: string;
@@ -71,6 +86,14 @@ export function openGameMediaStore(
       -- once erased, the last call made before that.
       shown_at INTEGER, erased_through INTEGER,
       PRIMARY KEY (game_id, item), CHECK ((state = 'erased') = (words IS NULL))
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS served_definition (
+      only INTEGER PRIMARY KEY CHECK (only = 1), digest TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS game_media_compared (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      item TEXT NOT NULL, compared_at INTEGER NOT NULL, missing INTEGER NOT NULL,
+      PRIMARY KEY (game_id, item)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS media_desk_jobs (
       id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, subject TEXT NOT NULL,
@@ -114,6 +137,23 @@ export function openGameMediaStore(
       media,
     );
   }
+  const jobOf = (job: Row): MediaDeskJob => ({
+    id: Number(job.id),
+    kind: job.kind as MediaDeskJob["kind"],
+    subject: String(job.subject),
+    gameId: String(job.game_id),
+    viewer: String(job.viewer),
+    world: { tenantId: String(job.tenant_id), worldId: String(job.world_id) },
+    media: job.media as MediaKind | null,
+  });
+  const compared = (kept: { gameId: string; item: string }, missing: boolean, time: number) =>
+    db.query(
+      "INSERT OR REPLACE INTO game_media_compared VALUES (?, ?, ?, ?)",
+      kept.gameId,
+      kept.item,
+      time,
+      missing ? 1 : 0,
+    );
   const ticketRow = (found: Row): MediaTicketRow => ({
     ticketId: String(found.id),
     kind: found.kind as MediaKind,
@@ -415,21 +455,66 @@ export function openGameMediaStore(
             time,
             limit,
           )
-          .map((job) => ({
-            id: Number(job.id),
-            kind: job.kind as MediaDeskJob["kind"],
-            subject: String(job.subject),
-            gameId: String(job.game_id),
-            viewer: String(job.viewer),
-            world: { tenantId: String(job.tenant_id), worldId: String(job.world_id) },
-            media: job.media as MediaKind | null,
-          })),
+          .map(jobOf),
       );
     },
-    /** When the next desk work is due; undefined when none is left. */
+    /** When the next desk work is due, a comparison included; undefined when none is left. */
     next(): number | undefined {
-      const next = first("SELECT min(next_at) AS next FROM media_desk_jobs")?.next;
+      const next = first(
+        `SELECT min(at) AS next FROM (SELECT min(next_at) AS at FROM media_desk_jobs
+           UNION ALL SELECT min(${COMPARE_AT}) FROM ${COMPARED} WHERE state = 'kept')`,
+      )?.next;
       return next === null || next === undefined ? undefined : Number(next);
+    },
+    /**
+     * Takes up to `limit` kept items due to be compared with the desk. Taking one counts as asking,
+     * so an item whose desk didn't answer waits its turn again.
+     */
+    toCompare(limit: number) {
+      return access((time) =>
+        db
+          .query(
+            `SELECT game_id, item, viewer, tenant_id, world_id, coalesce(missing, 0) AS missing
+               FROM ${COMPARED} WHERE state = 'kept' AND ${COMPARE_AT} <= ?
+              ORDER BY ${COMPARE_AT} LIMIT ?`,
+            time,
+            limit,
+          )
+          .map((found) => {
+            const kept = {
+              gameId: String(found.game_id),
+              viewer: String(found.viewer),
+              item: String(found.item),
+              world: { tenantId: String(found.tenant_id), worldId: String(found.world_id) },
+              missing: found.missing === 1,
+            };
+            compared(kept, kept.missing, time);
+            return kept;
+          }),
+      );
+    },
+    /** Records the desk's answer about an item taken: one missing for the second time is gone. */
+    compared(
+      kept: Pick<MediaDeskJob, "gameId" | "viewer" | "world"> & { item: string; missing: boolean },
+      missing: boolean,
+    ) {
+      access((time) => {
+        if (row(kept.gameId, kept.item)?.state !== "kept") return;
+        compared(kept, missing, time);
+        if (missing && kept.missing) queue("gone", kept.item, kept, time);
+      });
+    },
+    /** Queues an item the desk says is gone, and answers with the work; undefined if it isn't kept. */
+    gone(gameId: string, viewer: string, item: string): MediaDeskJob | undefined {
+      return access((time) => {
+        const found = row(gameId, item);
+        if (found?.state !== "kept" || found.viewer !== viewer) return undefined;
+        const world = { tenantId: String(found.tenant_id), worldId: String(found.world_id) };
+        queue("gone", item, { gameId, viewer, world }, time);
+        return jobOf(
+          first("SELECT * FROM media_desk_jobs WHERE kind = 'gone' AND subject = ?", item)!,
+        );
+      });
     },
     /**
      * The item of a ticket its player never collected: refused from here on, in any game still
@@ -441,6 +526,13 @@ export function openGameMediaStore(
         eraseWords(gameId, viewer, world, { item, kind: media! }, time);
         queue("erase", item, { gameId, viewer, world }, time);
       });
+    },
+    /** The digest of the definition a hosted store's games play, kept so its alarm can read it. */
+    served(digest?: string): string | undefined {
+      if (digest !== undefined)
+        db.query("INSERT OR REPLACE INTO served_definition VALUES (1, ?)", digest);
+      const kept = first("SELECT digest FROM served_definition")?.digest;
+      return typeof kept === "string" ? kept : undefined;
     },
     done(job: MediaDeskJob) {
       db.query("DELETE FROM media_desk_jobs WHERE id = ?", job.id);

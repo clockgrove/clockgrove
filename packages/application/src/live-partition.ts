@@ -1,8 +1,10 @@
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
-  type LiveWorld,
+  type LivePlace,
+  LiveWorld,
   type LiveWorldSteps,
   openLiveWorld,
+  type PlaceSeeds,
   type RowChange,
   WORLD_HEADER_TABLE,
   type WorldHold,
@@ -40,6 +42,8 @@ export class LivePartition {
   /** The world as the open act found it. */
   #found: WorldVersion | undefined;
   #next: Beside | undefined;
+  /** The place the open act was given, until its rows are written or put back. */
+  #place: LivePlace<WorldState> | undefined;
 
   /** `document` is a partition as decoded and verified; its world goes live with its first act. */
   constructor(document: PartitionStateDocument) {
@@ -77,6 +81,32 @@ export class LivePartition {
     this.#found = this.#world.version();
     this.#hold = this.#world.hold();
     return this.#world;
+  }
+
+  /**
+   * The place an act decided outside the kernel reads (a visitor's), as a state of its own: its cost is
+   * the place's size, not the world's. What the act makes of it goes to `move`.
+   */
+  place(seeds: PlaceSeeds): WorldState {
+    if (this.#world === undefined) throw new TypeError("the partition's world is not live");
+    this.#release();
+    this.#place = this.#world.place(seeds);
+    return this.#place.state;
+  }
+
+  /**
+   * The place of `seeds` as it stands between acts, for a read such as a visitor's look; `undefined`
+   * while the world is not live. Nothing stays open.
+   */
+  glance(seeds: PlaceSeeds): WorldState | undefined {
+    const place = this.#world?.place(seeds);
+    place?.release();
+    return place?.state;
+  }
+
+  #release(): void {
+    this.#place?.release();
+    this.#place = undefined;
   }
 
   /** What its acts have read, written and put together since its world went live. */
@@ -128,12 +158,16 @@ export class LivePartition {
   }
 
   /**
-   * The partition as stored after an act decided on its whole state, which made `next` of it (a
-   * visitor's): moves the world there by the rows that differ. `undefined` while its world is not live.
+   * The partition as stored after an act decided outside the kernel (a visitor's), which made `next` of
+   * its `place`, or of its whole state when it was given none: moves the world there by the rows that
+   * differ. `undefined` while its world is not live.
    */
   move(next: WorldState, schedules = this.#document.schedules): LivePartitionCommit | undefined {
     if (this.#world === undefined) return undefined;
-    this.#world.adopt(next);
+    const place = this.#place;
+    this.#place = undefined;
+    if (place === undefined) this.#world.adopt(next);
+    else place.stage(next).commit();
     return this.encode({ schedules, randomState: this.#document.randomState });
   }
 
@@ -143,6 +177,7 @@ export class LivePartition {
    * checks of the whole state, to the first act on the world.
    */
   unchanged(): LivePartitionCommit {
+    this.#release();
     return this.#world === undefined
       ? { state: encodePartitionState(this.#document), rowChanges: { put: [], removed: [] } }
       : this.encode(this.#document, true);
@@ -150,6 +185,7 @@ export class LivePartition {
 
   /** Ends the act: keeps what `encode` gave, or puts the partition back as the act found it. */
   settle(kept: boolean): void {
+    this.#release();
     const hold = this.#hold;
     const next = this.#next;
     const found = this.#found;
@@ -174,5 +210,22 @@ export class LivePartition {
   /** The document with `beside`; while the world is live, only it says what the state is. */
   #beside({ schedules, randomState }: Beside): PartitionStateDocument {
     return { state: this.#document.state, schedules, randomState };
+  }
+}
+
+export type { PlaceSeeds };
+
+/** A state read once and kept for the looks after it, which acts never move. */
+export class KeptState {
+  #world: LiveWorld | undefined;
+
+  constructor(private readonly state: WorldState) {}
+
+  /** As `LivePartition.glance`. Only the first look pays for the state's rows and indexes. */
+  glance(seeds: PlaceSeeds): WorldState {
+    this.#world ??= LiveWorld.from(this.state);
+    const place = this.#world.place(seeds);
+    place.release();
+    return place.state;
   }
 }

@@ -790,6 +790,7 @@ export async function runLocalWorld(
                 ...(options.mediaDesk && {
                   MEDIA_DESK: JSON.stringify(options.mediaDesk.desk),
                   MEDIA_DESK_SIGNING_JWK: JSON.stringify(options.mediaDesk.signingKey),
+                  MEDIA_DESK_ISSUER: "clockgrove-local",
                 }),
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
                 // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET
@@ -895,6 +896,16 @@ export async function runLocalWorld(
                   }),
               mcp: mcpFixtureEndpoints(),
             });
+            // A running local world looks once a minute, as its private games do.
+            let syncing = Promise.resolve();
+            const catchUp = setInterval(() => {
+              syncing = syncing
+                .then(async () => {
+                  await (await runtime.getWorker()).scheduled({ cron: "* * * * *" });
+                })
+                .catch(() => undefined);
+            }, 60_000);
+            if (!options.mediaDesk) clearInterval(catchUp);
             let bound: NodeJS.Timeout | undefined;
             await Promise.race([
               stop,
@@ -903,6 +914,8 @@ export async function runLocalWorld(
               }),
             ]);
             clearTimeout(bound);
+            clearInterval(catchUp);
+            await syncing;
           } finally {
             await Promise.all([runtime.dispose(), ...clients.map((client) => client.close())]);
           }

@@ -34,7 +34,7 @@ and nothing is erased. The desk erases the file first; if it doesn't confirm, th
 - erases the words;
 - takes the thing out of every turn, so no undo brings it back, takes no turn itself, and works in
   a finished game;
-- journals `{kind: "withdrawn", objectId, by}`, `by` being `bringer` or `owner`, and tells the
+- journals `{kind: "withdrawn", objectId, by}`, `by` being `bringer`, `owner` or `desk`, and tells the
   bringer and whoever held it;
 - erases the inputs of the model calls that may quote the words, reported before or later for a call
   already made: its bringer's since the item came, and everyone's since it was first shown. Their
@@ -42,6 +42,9 @@ and nothing is erased. The desk erases the file first; if it doesn't confirm, th
 
 What a character already said stays in the journal, but no later prompt draws on it. The answer is
 `{"erased": true, "thing": "withdrawn"}`, without `thing` for an item never brought in.
+
+**When the desk deletes it**, by its message or as an hourly comparison finds, the same transaction
+runs with `by` `desk` ([how the world learns](../media-desk.md#when-the-desk-deletes-it)).
 
 **When the game expires**, its words go with it in the same transaction, and each file the desk
 still keeps is queued. The desk is asked until it confirms, after a minute, then twice as long each
@@ -53,4 +56,4 @@ which item the ticket gave. The Durable Object's alarm does this hosted; the run
 An item has one owner, so the world owner's copy of a game something was brought into answers 409
 `media-brought`.
 
-[word-budget]: # (582)
+[word-budget]: # (608)

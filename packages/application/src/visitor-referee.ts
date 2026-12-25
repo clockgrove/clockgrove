@@ -13,6 +13,7 @@ import {
   visitorDark,
   visitorInventory,
   visitorItem,
+  visitorItemById,
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
 } from "@clockgrove/kernel";
@@ -40,10 +41,9 @@ function candidates({ policy, current, visitor }: Context) {
   const look = lookAsVisitor(policy, visitor.spaceId, current.state, current.possessions, visitor);
   if (!look.ok) return [];
   const visible = new Set(look.entities.map(({ id }) => id));
-  const items = new Map(policy.entities.map((item) => [item.id, item]));
   return current.state.entities.flatMap(({ objectId, spaceId }) => {
     if (spaceId !== visitor.spaceId) return [];
-    const item = items.get(objectId);
+    const item = visitorItemById(policy, objectId);
     if (!item) return [];
     const view = visitorItem(policy, visitor, item, !!lit);
     // visitorItem only exposes a discoverable individual after this visitor found it.
@@ -150,7 +150,7 @@ export function prepareVisitorReferee(
   const eligible = pair && visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
   if (eligible && !eligible.ok) return eligible;
   const description = (id: ObjectId) => {
-    const item = policy.entities.find((item) => item.id === id)!;
+    const item = visitorItemById(policy, id)!;
     return `${item.name}: ${item.description}`;
   };
   const { tenantId, worldId, timelineId, partitionId, revision } = current.state;

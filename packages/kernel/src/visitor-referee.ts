@@ -16,8 +16,10 @@ import {
   nameReading,
   type VisitorSenses,
   visitorConditionDenial,
+  visitorConditionsOf,
   visitorDiscoveryCandidates,
   visitorHandle,
+  visitorItemById,
 } from "./visitor-senses.js";
 import {
   replayVisitorUse,
@@ -126,7 +128,7 @@ function ruleStrike(
   if (destructive === "destroy" && (!limit.transition.condition.broken || target?.needs))
     return unchanged("The tool cannot break this object.");
   if (destructive === "kill") {
-    const rule = policy.entities.find((e) => e.id === targetId);
+    const rule = visitorItemById(policy, targetId);
     if (
       !(rule?.irreversible || rule?.irreversibleUses?.includes("strike")) ||
       !target?.needs ||
@@ -218,9 +220,10 @@ export function visitorRefereeChoices(
 type RefereeOffer = (typeof strikes)[number] | { kind: "found"; thing: string };
 
 function conditionsFor(policy: VisitorMap, id: string, thing: string) {
-  return (policy.stateConditions ?? [])
-    .filter((rule) => rule.entityId === id)
-    .map(({ entityId: _id, ...facts }) => ({ thing, ...facts }));
+  return visitorConditionsOf(policy, id).map(({ entityId: _id, ...facts }) => ({
+    thing,
+    ...facts,
+  }));
 }
 
 function discover(
