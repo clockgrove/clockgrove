@@ -23,7 +23,9 @@ const LIGHTHOUSE = path.resolve(
   "../../../examples/world-packs/shared-lighthouse",
 );
 const VISITORS = "policies/visitors.json";
-const WORDS = "A red door with the number nine.";
+const DOOR = "A red door with the number nine.";
+/** Longer than one perception carries, so only the opened thing itself has the end. */
+const WORDS = `${DOOR} ${"It is red. ".repeat(400)}Correction: the number is six.`;
 const PAINTED = "A ship under two moons.";
 const TAPED = "The tide comes at seven.";
 
@@ -165,9 +167,10 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
     // An app that shows pictures gets a link of its own for five minutes; one that can't, the words.
     const play = { token: bo.token, target: thingId, key: "open-1" };
     const shown = await tool("shared_play", { ...play, presents: "pictures" });
-    expect(shown.perceived).toEqual([expect.stringContaining(WORDS)]);
+    expect(shown.perceived).toEqual([expect.stringContaining(DOOR)]);
     expect(shown.media).toEqual({
       kind: "picture",
+      words: WORDS,
       file: { url: `${settings.url}/file/${item}`, expiresInS: 300 },
     });
     const [asked] = desk.links as Body[];
@@ -177,6 +180,7 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
     expect(inWords.perceived).toEqual(shown.perceived);
     expect(inWords.media).toEqual({
       kind: "picture",
+      words: WORDS,
       reason: expect.stringContaining("Your app can't show this kind of media"),
     });
     expect(desk.links).toHaveLength(1);
@@ -187,7 +191,20 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
     );
     const theirs = { version: 1, ...scope, event: shown.outcome.eventId, presents: "pictures" };
     expect((await post("/v1/runtime/media/open", theirs, ada.token)).status).toBe(404);
-    expect((await post("/v1/runtime/media/open", theirs, bo.token)).status).toBe(200);
+    // Bo's own play gives its words though the feed has long given it to them.
+    const opened = async () =>
+      (await (await post("/v1/runtime/media/open", theirs, bo.token)).json()) as Body;
+    expect(await opened()).toEqual(shown.media);
+
+    // Under a yes to a notice that never said finders open the file, Bo has the words alone.
+    const sql = (statement: string) =>
+      database.psqlQuery(fixture.tools, fixture.environment, statement);
+    await sql("UPDATE clockgrove.media_desk_consents SET finders_open=false");
+    const unshared = { kind: "picture", words: WORDS, reason: expect.stringContaining("no file") };
+    expect(await opened()).toEqual(unshared);
+    const agree = { version: 1, ...scope, agree: version };
+    expect((await post("/v1/runtime/media/consent", agree, ada.token)).status).toBe(200);
+    expect(await opened()).toEqual(shown.media);
 
     // Who left it and when, from the world's own events.
     const left = await tool("shared_who_left", { token: bo.token, target: thingId });
@@ -195,13 +212,17 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
     expect(left).toMatchObject({ by, at: expect.stringMatching(/^Day \d+ \d\d:\d\d$/u) });
     expect(left.text).toMatch(/^Guest \S+ put .* down on Day /u);
     expect(left.causes.map(({ category }: Body) => category)).toEqual(["brought", "left"]);
-    expect(JSON.stringify(left)).not.toContain(WORDS);
+    expect(JSON.stringify(left)).not.toContain(DOOR);
 
     // The author's own picture opens too, and its placing is the author's; the cassette needs a player.
     const lamp = { token: bo.token, target: "beacon.lamp" };
     const painted = await tool("shared_play", { ...lamp, presents: "both" });
     expect(painted.perceived).toEqual([expect.stringContaining(PAINTED)]);
-    expect(painted.media).toEqual({ kind: "picture", assetId: "beacon.two-moons" });
+    expect(painted.media).toEqual({
+      kind: "picture",
+      words: PAINTED,
+      assetId: "beacon.two-moons",
+    });
     expect(await tool("shared_who_left", lamp)).toMatchObject({ by: null, at: null, causes: [] });
     const tape = await tool("shared_play", { token: bo.token, target: "beacon.larder" });
     expect(tape.outcome).toMatchObject({ status: "refused", code: "no-player" });
@@ -221,7 +242,7 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
     for (const name of ["shared_play", "shared_who_left"]) {
       const far = await tool(name, { token: bo.token, target: thingId });
       expect(far.outcome?.code ?? far.error).toBe("unknown-target");
-      expect(JSON.stringify(far)).not.toContain(WORDS);
+      expect(JSON.stringify(far)).not.toContain(DOOR);
     }
 
     // Deleted, the link stops at once and the play opens nothing more.
@@ -250,7 +271,7 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
     await act(cy, { kind: "move", exit: "north" });
     const dark = await act(cy, view, { presents: "both" });
     expect(dark).toMatchObject({ refusal: { code: "too-dark" } });
-    expect(JSON.stringify(dark)).not.toContain(WORDS);
+    expect(JSON.stringify(dark)).not.toContain(DOOR);
     await act(cy, { kind: "move", exit: "south" });
     await act(cy, { kind: "drop", objectId: print.id });
 
@@ -262,17 +283,33 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
       words: WORDS,
       reason: expect.stringContaining("Your app can't show this kind of media"),
     });
-    const feed = await fetch(`${live.origin}/v1/private-games/${cy.gameId}/perceptions`, {
-      headers: { authorization: `Bearer ${cy.token}` },
-    });
-    const { perceptions } = (await feed.json()) as Body;
-    expect(perceptions.map(({ perception }: Body) => perception)).toContainEqual(
+    const feed = async () => {
+      const response = await fetch(`${live.origin}/v1/private-games/${cy.gameId}/perceptions`, {
+        headers: { authorization: `Bearer ${cy.token}` },
+      });
+      return ((await response.json()) as Body).perceptions;
+    };
+    expect((await feed()).map(({ perception }: Body) => perception)).toContainEqual(
       expect.objectContaining({
         kind: "media",
-        words: WORDS,
+        words: expect.stringMatching(/^A red door .*…$/u),
         text: expect.stringMatching(/^Di /u),
       }),
     );
+    // Once Cy takes back their yes, Di has the words alone, and Cy still opens their own.
+    const consent = (agreed: unknown) =>
+      fetch(`${live.origin}/v1/private-games/${cy.gameId}/media/consent`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${cy.token}` },
+        body: JSON.stringify({ version: 1, agree: agreed }),
+      });
+    expect((await consent(false)).status).toBe(200);
+    expect((await act(di, view, { presents: "both" })).media).toMatchObject({
+      words: WORDS,
+      reason: expect.stringContaining("no file"),
+    });
+    expect((await act(cy, view, { presents: "both" })).media).toMatchObject({ words: WORDS, file });
+    expect((await consent(terms.version)).status).toBe(200);
     const who = await tool("why", { ...di, thing: print.id });
     expect(who).toMatchObject({ by: { name: "Cy" }, text: expect.stringMatching(/^Cy put /u) });
     expect(who.causes).toMatchObject([
@@ -282,6 +319,12 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
 
     const own = await act(di, { kind: "play", objectId: "beacon.lamp" }, { presents: "pictures" });
     expect(own.media).toMatchObject({ words: PAINTED, assetId: "beacon.two-moons" });
+    expect(own.media).not.toHaveProperty("reason");
+    // Cy was granted pictures too, so the feed names the author's file.
+    expect((await feed()).at(-1).perception).toMatchObject({
+      words: PAINTED,
+      assetId: "beacon.two-moons",
+    });
     expect(await tool("why", { ...di, thing: "beacon.lamp" })).toMatchObject({ by: null });
     const mute = await act(di, { kind: "play", objectId: "beacon.larder" });
     expect(mute.refusal.code).toBe("no-player");
@@ -291,6 +334,6 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
     expect(await opens(file.url)).toBe(404);
     const after = await act(di, view, { presents: "both", key: "last" });
     expect(after.media.reason).toContain("nothing to open here now");
-    expect(JSON.stringify(after)).not.toContain(WORDS);
+    expect(JSON.stringify(after)).not.toContain(DOOR);
   });
 }, 60_000);

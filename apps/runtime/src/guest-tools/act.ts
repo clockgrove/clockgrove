@@ -190,7 +190,9 @@ function opener(call: GuestToolContext["call"], gameId: string, token: string, p
     const opened = message(await response?.json().catch(() => undefined));
     // The act stands and its words are here, whatever became of the file.
     const { kind: _kind, error: _error, ...file } = opened ?? { reason: NO_LINK };
-    return { ...body, media: { ...media, ...file } };
+    // Only that answer says whether this app may have the world's own asset.
+    const { assetId: _assetId, ...played } = media;
+    return { ...body, media: { ...played, ...file } };
   };
 }
 

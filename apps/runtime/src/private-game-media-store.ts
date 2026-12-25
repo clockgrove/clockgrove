@@ -72,6 +72,16 @@ export function openGameMediaStore(
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
       viewer TEXT NOT NULL, notice TEXT NOT NULL, PRIMARY KEY (game_id, viewer)
     ) STRICT;
+    -- Whose yes is to a notice that says finders can open their files.
+    CREATE TABLE IF NOT EXISTS game_media_findable (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      viewer TEXT NOT NULL, PRIMARY KEY (game_id, viewer)
+    ) STRICT;
+    -- When each player last showed or played something.
+    CREATE TABLE IF NOT EXISTS game_media_plays (
+      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+      viewer TEXT NOT NULL, played_at INTEGER NOT NULL, PRIMARY KEY (game_id, viewer)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS game_media_tickets (
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
       id TEXT NOT NULL, viewer TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
@@ -262,16 +272,45 @@ export function openGameMediaStore(
       );
       return erased ? withoutInputs(completion) : completion;
     },
-    /** Dates the first showing of each item the journal's new `entries` show, in their transaction. */
-    shown(id: string, entries: readonly GameEvent[]) {
-      for (const entry of entries)
-        if (entry.kind === "action" && entry.event.kind === "played" && "mediaId" in entry.event)
+    /**
+     * Dates `viewer`'s play and the first showing of each item the journal's new `entries`, theirs,
+     * show; in their transaction.
+     */
+    shown(id: string, viewer: string, entries: readonly GameEvent[]) {
+      for (const entry of entries) {
+        if (entry.kind !== "action" || entry.event.kind !== "played") continue;
+        if (!("objectId" in entry.event)) continue;
+        db.query("INSERT OR REPLACE INTO game_media_plays VALUES (?, ?, ?)", id, viewer, now());
+        if (entry.event.mediaId !== undefined)
           db.query(
             "UPDATE game_media SET shown_at = ? WHERE game_id = ? AND item = ? AND shown_at IS NULL",
             now(),
             id,
             entry.event.mediaId,
           );
+      }
+    },
+    /** Whether `viewer` last showed or played something more than `withinS` seconds ago. */
+    playedLate(id: string, viewer: string, withinS: number): boolean {
+      const played = first(
+        "SELECT played_at FROM game_media_plays WHERE game_id = ? AND viewer = ?",
+        id,
+        viewer,
+      )?.played_at;
+      return typeof played !== "number" || played + withinS * 1000 <= now();
+    },
+    /** Whether `viewer` may open an item's file: their own, or one its bringer lets finders open. */
+    opens(id: string, viewer: string, item: string): boolean {
+      const found = row(id, item);
+      if (found?.state !== "kept") return false;
+      return (
+        found.viewer === viewer ||
+        first(
+          "SELECT 1 AS hit FROM game_media_findable WHERE game_id = ? AND viewer = ?",
+          id,
+          found.viewer!,
+        ) !== undefined
+      );
     },
     /** An item's words while they are kept, whoever brought it; read in the caller's transaction. */
     words(id: string, item: string): string | undefined {
@@ -354,6 +393,8 @@ export function openGameMediaStore(
     },
     /** The yes and tickets of one player of one game. */
     tickets(id: string, viewer: string, world: MediaWorld): MediaTickets {
+      const unfindable = () =>
+        db.query("DELETE FROM game_media_findable WHERE game_id = ? AND viewer = ?", id, viewer);
       return {
         agreed: async () => {
           const notice = access(() =>
@@ -365,18 +406,21 @@ export function openGameMediaStore(
           )?.notice;
           return typeof notice === "string" ? notice : undefined;
         },
-        agree: async (_authorization, _scope, notice) =>
+        agree: async (_authorization, _scope, notice, findersOpen) =>
           access(() => {
-            if (hasGame(id))
-              db.query(
-                "INSERT OR REPLACE INTO game_media_consents VALUES (?, ?, ?)",
-                id,
-                viewer,
-                notice,
-              );
+            if (!hasGame(id)) return;
+            db.query(
+              "INSERT OR REPLACE INTO game_media_consents VALUES (?, ?, ?)",
+              id,
+              viewer,
+              notice,
+            );
+            unfindable();
+            if (findersOpen) db.query("INSERT INTO game_media_findable VALUES (?, ?)", id, viewer);
           }),
         withdraw: async () =>
           access(() => {
+            unfindable();
             db.query(
               "DELETE FROM game_media_consents WHERE game_id = ? AND viewer = ?",
               id,

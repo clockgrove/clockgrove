@@ -191,7 +191,7 @@ import {
   pieceReading,
   returnHand,
 } from "./private-game-holdings.js";
-import { leavingsOf } from "./private-game-left.js";
+import { leavingsOf, noLongerHeld, type SetDown } from "./private-game-left.js";
 import {
   type AskKind,
   askHandle,
@@ -895,6 +895,11 @@ interface Turn extends MobilityState {
   readonly stayed?: ReadonlySet<string>;
   /** The thing a lift with another took up this turn, or a let-go set down, and whose act it was. */
   readonly borne?: { readonly objectId: ObjectId; readonly by: string; readonly taken: boolean };
+  /**
+   * What left the hands it was in without a drop: by a let-go, or as a visitor left while this turn
+   * was the latest. `position` is the journal entry that did it.
+   */
+  readonly setDown?: readonly SetDown[];
   /** The turns taken before this one, where a search keeps this turn alone. */
   readonly day?: number;
   /** Each fastening whose condition differs from the pack's start, by id. */
@@ -1958,7 +1963,7 @@ export function createPrivateGameWorld(
     if (!turn.state.entities.some((entity) => entity.objectId === objectId)) return turn;
     const id = decodeOpaqueId(objectId, "ObjectId");
     const other = (item: { readonly objectId?: string }) => item.objectId !== objectId;
-    const { helping, braces, carried, book, tool, borne, ...rest } = turn;
+    const { helping, braces, carried, book, tool, borne, setDown, ...rest } = turn;
     const kept = carried && new Map([...carried].filter(([thing]) => thing !== id));
     return {
       ...rest,
@@ -1981,6 +1986,7 @@ export function createPrivateGameWorld(
       ...(kept?.size && { carried: kept }),
       ...(tool !== undefined && tool !== id && { tool }),
       ...(borne && other(borne) && { borne }),
+      ...(setDown && { setDown: setDown.filter(other) }),
       book: {
         ...book,
         bars: without(book.bars, (thing, bar) => thing === objectId || bar === objectId),
@@ -3299,11 +3305,13 @@ export function createPrivateGameWorld(
           text: `${leaver.name} left: ${thingFor(hold.by.guestId, hold.objectId, top)} is set down.`,
         });
     }
+    const setDown = noLongerHeld(top.possessions, possessions, guestId, table.journal.length + 1);
     const turn: Turn = settle(
       {
         ...top,
         places,
         possessions,
+        ...(setDown.length && { setDown: [...(top.setDown ?? []), ...setDown] }),
         helping: settleHelp(withoutGuest(helping, guestId), places, possessions, (id) =>
           standing.get(id),
         ),
@@ -7872,6 +7880,8 @@ export function createPrivateGameWorld(
       }
       const helped = settleHelp(helping, placed, possessions, (id) => word().state.places.get(id));
       const stayed = helpersIn(helped);
+      const setDown =
+        kind === "let-go" ? noLongerHeld(before.possessions, possessions, guestId, cause) : [];
       turns.push(
         settle(
           {
@@ -7890,6 +7900,7 @@ export function createPrivateGameWorld(
             helping: helped,
             ...(stayed.size && { stayed }),
             ...(borne && { borne }),
+            ...(setDown.length && { setDown }),
             ...(top.carried && { carried: top.carried }),
             earned,
             outcome: won ? "won" : "playing",

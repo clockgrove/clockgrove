@@ -33,7 +33,7 @@ import {
   mediaDeskFetch,
   mediaDeskSigner,
 } from "./media-desk.js";
-import { mediaOpening, NOT_OPENED } from "./media-open.js";
+import { mediaOpening, NOT_OPENED, OPEN_WITHIN_S } from "./media-open.js";
 import { deskSender, everBrought, type MediaDeskJob } from "./private-game-media-store.js";
 import type { GameStore } from "./private-game-store.js";
 import type { RuntimeScope } from "./types.js";
@@ -82,8 +82,9 @@ export function gameMediaRoute(path: string) {
 }
 
 /**
- * What a player of the game may open of `thing`, which their own last act showed or played: the
- * shared world's rule, with that act in place of its event. An item deleted since opens for nobody.
+ * All the words of `thing`, which the player's own last act showed or played, and what they may open
+ * of it: the shared world's rule, with that act in place of its event. An item deleted since opens
+ * for nobody.
  */
 export async function openGameMedia(
   {
@@ -92,15 +93,15 @@ export async function openGameMedia(
     world,
     allowed,
     granted,
-    assetOf,
+    authored,
   }: {
     readonly desk: PrivateGameDesk | undefined;
     readonly store: GameStore;
     readonly world: MediaWorld;
     readonly allowed: readonly MediaKind[];
     readonly granted: readonly MediaKind[] | undefined;
-    /** The asset the pack's author gave a thing. */
-    readonly assetOf: (thing: string) => string | undefined;
+    /** The words and asset the pack's author gave a thing. */
+    readonly authored: (thing: string) => { words: string; assetId?: string | undefined };
   },
   body: Record<string, unknown>,
   { gameId, viewer }: Pick<GameMediaCaller, "gameId" | "viewer">,
@@ -121,10 +122,14 @@ export async function openGameMedia(
   const { objectId, medium, mediaId } = last.event;
   if (thing !== objectId && !("objectId" in last.action && last.action.objectId === thing))
     return refused;
-  const held = mediaId === undefined ? undefined : store.media.holder(gameId, mediaId);
-  if (mediaId !== undefined && !held?.held) return refused;
+  const words = mediaId === undefined ? undefined : store.media.words(gameId, mediaId);
+  if (mediaId !== undefined && words === undefined) return refused;
+  const played =
+    mediaId === undefined || words === undefined
+      ? authored(objectId)
+      : { words, ...(store.media.opens(gameId, viewer, mediaId) && { mediaId }) };
   const opening = await mediaOpening(
-    { kind: medium, mediaId, assetId: assetOf(objectId) },
+    { kind: medium, late: store.media.playedLate(gameId, viewer, OPEN_WITHIN_S), ...played },
     mediaEntitlements(allowed, granted, { presents, budgetSpent: false }),
     desk,
     world,

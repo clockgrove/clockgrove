@@ -807,7 +807,7 @@ async function withOpened(shared: SharedPlay, token: string, result: Fields, pre
     );
     return { ...result, media };
   } catch (error) {
-    // The play stands, and its words were answered with it, whatever became of the file.
+    // The play stands, whatever became of the file; its words are in the feed or a repeat.
     const reason = error instanceof SharedRefusal ? error.body.reason : undefined;
     return { ...result, media: { reason: reason ?? NO_LINK } };
   }

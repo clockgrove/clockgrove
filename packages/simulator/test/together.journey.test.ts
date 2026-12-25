@@ -244,6 +244,40 @@ it("a lift too heavy for one is offered to another; on their yes they carry it a
   expect(world.resume(issuer, ada.session.snapshot().journal).read()).toEqual(ada.look());
 });
 
+it("names who left a photograph two bore or one held: whoever went away or let go", async () => {
+  const media = { kind: "photograph", description: "Two moons." } as const;
+  const borne = async (help: "lift" | "hold") => {
+    const thing = help === "lift" ? chest : hammer;
+    const game = await lighthouse({}, [], {
+      edit: (policy) => ({
+        ...policy,
+        entities: policy.entities.map((item) => (item.id === thing ? { ...item, media } : item)),
+      }),
+    });
+    if (help === "hold") game.ada.act({ kind: "pickup", objectId: thing });
+    game.ada.act({ kind: help, objectId: thing, personId: BO });
+    const accepted = game.bo.act({ kind: "accept", personId: ADA, help, objectId: thing });
+    expect(accepted.refusal).toBeUndefined();
+    return { ...game, left: (who: typeof game.ada) => who.session.whoLeft?.(thing) };
+  };
+  // Bo said yes, but it is Ada who had it, and she goes.
+  const first = await borne("lift");
+  first.ada.session.leave();
+  expect(first.left(first.bo)).toMatchObject({ by: { id: ADA, name: "Ada" }, turn: 2 });
+  // Either one's going sets it down, and so does letting go.
+  const second = await borne("lift");
+  second.bo.session.leave();
+  expect(second.left(second.ada)).toMatchObject({ by: { id: BO, name: "Bo" }, turn: 2 });
+  const third = await borne("lift");
+  third.bo.act({ kind: "let-go" });
+  expect(third.left(third.ada)).toMatchObject({ by: { id: BO, name: "Bo" }, turn: 3 });
+  const held = await borne("hold");
+  held.bo.session.leave();
+  expect(held.left(held.ada)).toMatchObject({ by: { id: BO, name: "Bo" }, turn: 3 });
+  const { journal } = held.ada.session.snapshot();
+  expect(held.world.replay(journal)).toEqual(held.ada.session.snapshot());
+});
+
 it("nothing touches another's body or hands without their yes; holding frees the hands", async () => {
   const { ada, bo } = await lighthouse();
   expect(ada.act({ kind: "pickup", objectId: hammer }).refusal).toBeUndefined();

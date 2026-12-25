@@ -548,6 +548,10 @@ export interface MediaNotice {
   readonly deleting: string;
 }
 
+/** Whether what the rules let a player bring keeps its file, so that the notice says finders open it. */
+const keepsFiles = (view: BringingView | undefined) =>
+  bringable(view, "photo") === "file" || bringable(view, "sound") === "file";
+
 // The services the desk's composition (apps/media-desk/src/main.ts) sends a file or its words to.
 const PHOTO_SERVICES = [
   {
@@ -569,9 +573,9 @@ export async function mediaNotice(
 ): Promise<MediaNotice> {
   const photo = bringable(view, "photo");
   const sound = bringable(view, "sound");
-  const wordsOnly = photo !== "file" && sound !== "file";
+  const files = keepsFiles(view);
   const words = {
-    seenBy: wordsOnly
+    seenBy: !files
       ? "The media desk deletes your file once it is checked, and only its description stays. You can read it, and so can the world's owner, who runs the desk. Nobody else in this world can, unless you bring it into the world: then those in the room when it is shown or played, characters too, learn its words."
       : "You, and the world's owner, who runs the media desk that checks your file and keeps it in their own storage. Nobody else can open it unless you bring it into the world: then whoever finds it can show or play it, and open the file through a link that works for a few minutes. Those in the room, characters too, learn its words.",
     checkedBy: [
@@ -585,7 +589,7 @@ export async function mediaNotice(
             "What you bring stays in this game: when the game expires, its files and words are erased.",
           ]
         : []),
-      "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Deleting can't undo copies in your own messages or saved by you or anyone who opened it, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads; erase what you brought to remove that too.",
+      "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Deleting can't undo copies in your own messages or saved by you or anyone who opened it, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads and new links to your files for others; erase what you brought to remove that too.",
     ].join(" "),
   };
   const bytes = new TextEncoder().encode(JSON.stringify(words));
@@ -724,10 +728,12 @@ export interface MediaTickets {
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
   ): Promise<string | undefined>;
+  /** `findersOpen`: the notice says whoever finds what they bring can open its file. */
   agree(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     notice: string,
+    findersOpen: boolean,
   ): Promise<void>;
   withdraw(authorization: RuntimeAuthorizationContext, scope: RuntimeScope): Promise<void>;
   /**
@@ -804,6 +810,7 @@ export class PostgreSqlMediaTickets implements MediaTickets {
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     notice: string,
+    findersOpen: boolean,
   ): Promise<void> {
     await withClientTransaction(this.client, { authorization }, async () => {
       await this.client.query(
@@ -811,9 +818,9 @@ export class PostgreSqlMediaTickets implements MediaTickets {
         [scope.tenantId, scope.worldId],
       );
       await this.client.query(
-        `INSERT INTO clockgrove.media_desk_consents (tenant_id,world_id,principal_id,notice)
-         VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
-        [scope.tenantId, scope.worldId, authorization.principalId, notice],
+        `INSERT INTO clockgrove.media_desk_consents (tenant_id,world_id,principal_id,notice,finders_open)
+         VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+        [scope.tenantId, scope.worldId, authorization.principalId, notice, findersOpen],
       );
     });
   }
@@ -1370,13 +1377,19 @@ export async function answerMedia(
   const { scope } = input;
   if (route === "status" || route === "consent") {
     // The notice as the rules stand now; a yes to other words is no yes.
-    const notice = await mediaNotice(await port.bringing(scope, context), port.expires);
+    const bringing = await port.bringing(scope, context);
+    const notice = await mediaNotice(bringing, port.expires);
     if (route === "consent") {
       if (input.agree === false)
         await port.tickets((store) => store.withdraw(authorization, scope));
       else if (input.agree !== notice.version)
         return { status: 409, body: { error: "media_notice_changed", notice } };
-      else await port.tickets((store) => store.agree(authorization, scope, notice.version));
+      else {
+        const findersOpen = keepsFiles(bringing);
+        await port.tickets((store) =>
+          store.agree(authorization, scope, notice.version, findersOpen),
+        );
+      }
       return { status: 200, body: { agreed: input.agree !== false } };
     }
     const [agreed, tickets] = await port.tickets(

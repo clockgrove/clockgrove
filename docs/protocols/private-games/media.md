@@ -19,12 +19,14 @@ the game `unavailable`. `{"kind": "play", "objectId"}` shows or plays
 it to everyone there, as it does the photographs, recordings and films the pack's author put in the
 game. The answer has `media: {objectId, medium, mediaId?, words?, assetId?}` and the others' feed
 `{kind: "media", person, text, medium, mediaId?, words?, assetId?}`: `mediaId` for a brought one,
-`assetId` for the author's. Refusals: `not-media`, `too-dark`, `unplayable`, `no-player`. A character there may later quote the words when it
+`assetId` for the author's, only to a player granted that media kind. Refusals: `not-media`,
+`too-dark`, `unplayable`, `no-player`. A character there may later quote the words when it
 [talks](../../../packages/simulator/docs/private-game.md#brought-photos-and-recordings).
 
 **Open it.** `POST …/media/open` with `thing` and `presents?` answers as the shared world's
-[`open`](../media-desk.md#opening-it) while the caller's own last act is the play of that thing, else
-404 `media_not_opened`. `act` over `/mcp` asks it and adds the answer to `media`.
+[`open`](../media-desk.md#opening-it), all the words included, while the caller's own last act is the
+play of that thing, else 404 `media_not_opened`; the file only within five minutes of it.
+`act` over `/mcp` asks it and adds the answer to `media`.
 
 **Who left it.** `GET /why?left=ID`, or `why` with `thing` over `/mcp`, `ID` being the thing's id in
 the caller's look: `{thing, by, turn, text, causes}` from the journal's acts still in play, `by` null
@@ -65,4 +67,4 @@ which item the ticket gave. The Durable Object's alarm does this hosted; the run
 An item has one owner, so the world owner's copy of a game something was brought into answers 409
 `media-brought`.
 
-[word-budget]: # (723)
+[word-budget]: # (743)

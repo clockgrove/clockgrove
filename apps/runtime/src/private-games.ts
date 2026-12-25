@@ -3,6 +3,7 @@ import {
   ContractDecodeError,
   decodeOpaqueId,
   decodeRunInspectRequest,
+  type MediaKind,
   type Narrator,
   type RunInspectRequest,
   type RunWalk,
@@ -46,6 +47,7 @@ import { observation as observed } from "./first-moves.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
 import { worldDigest } from "./media-desk.js";
 import { MEDIA_GONE_ROUTE } from "./media-gone.js";
+import { MEDIUM_KINDS } from "./media-open.js";
 import {
   PERSONAL_DETAILS_HEADER,
   type PersonalDetailsPort,
@@ -650,13 +652,25 @@ function withdrawn(
 const broughtInto = (journal: readonly GameEvent[]) =>
   journal.some((entry) => entry.kind === "action" && entry.event.kind === "brought");
 
-/** An answer with the words of each photo or recording it names, while the world keeps them. */
-function withWords(body: string, words: (mediaId: string) => string | undefined): string {
-  if (!body.includes('"mediaId"')) return body;
+/**
+ * An answer with the words of each photo or recording it names, while the world keeps them, and the
+ * author's asset only of the `kinds` its reader was granted.
+ */
+function withWords(
+  body: string,
+  words: (mediaId: string) => string | undefined,
+  kinds: readonly MediaKind[],
+): string {
+  if (!body.includes('"mediaId"') && !body.includes('"assetId"')) return body;
   return JSON.stringify(
     JSON.parse(body, (_key, value: unknown) => {
-      if (!value || typeof value !== "object" || !("mediaId" in value && "medium" in value))
-        return value;
+      if (!value || typeof value !== "object" || !("medium" in value)) return value;
+      if ("assetId" in value) {
+        const { assetId: _assetId, ...rest } = value;
+        const kind = MEDIUM_KINDS[value.medium as keyof typeof MEDIUM_KINDS];
+        return kinds.includes(kind) ? value : rest;
+      }
+      if (!("mediaId" in value)) return value;
       const kept = words(String(value.mediaId));
       return kept === undefined ? value : { ...value, words: perceivedWords(kept) };
     }),
@@ -1297,6 +1311,31 @@ export function openPrivateGames(options: {
   }
 
   /** The media desk's routes for one game, for its players and, to delete, the world's owner. */
+  /** As in the shared world: the pack grants its guests media, a member's token its bearer. */
+  const grantedMedia = async (verifier: TrustedIssuers, credential: string, issuer: string) =>
+    issuer === guest.issuer
+      ? options.definition.policy.guestMedia
+      : (await verifier.facts(credential)).media;
+
+  /** The media kinds the world allows that the request's bearer was granted; none without one. */
+  async function mediaKinds(
+    request: Request,
+    verifier: TrustedIssuers,
+  ): Promise<readonly MediaKind[]> {
+    const { allowedMedia = [], entities } = options.definition.policy;
+    if (!allowedMedia.length || !entities.some(({ media }) => media?.assetId)) return [];
+    const credential = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+    if (!credential) return [];
+    try {
+      const { issuer } = await verifier.verifyToken(credential);
+      const granted = await grantedMedia(verifier, credential, issuer);
+      return allowedMedia.filter((kind) => granted?.includes(kind));
+    } catch {
+      // No grant can be read: the words alone.
+      return [];
+    }
+  }
+
   async function mediaRoute(
     request: Request,
     verifier: TrustedIssuers,
@@ -1325,7 +1364,7 @@ export function openPrivateGames(options: {
     const member = store.membership(gameId, viewer) !== undefined;
     if (!member && route !== "erase") return json({ error: "unknown-game" }, 404);
     if (route === "open") {
-      const { allowedMedia = [], guestMedia, entities } = options.definition.policy;
+      const { allowedMedia = [], entities } = options.definition.policy;
       const { tenantId, worldId } = guestScope() as unknown as RuntimeScope;
       try {
         const { status, body: answer } = await openGameMedia(
@@ -1334,12 +1373,12 @@ export function openPrivateGames(options: {
             store,
             world: { tenantId, worldId },
             allowed: allowedMedia,
-            // As in the shared world: the pack grants its guests, a member's token its bearer.
-            granted:
-              player.issuer === guest.issuer
-                ? guestMedia
-                : (await verifier.facts(credential)).media,
-            assetOf: (thing) => entities.find(({ id }) => id === thing)?.media?.assetId,
+            granted: await grantedMedia(verifier, credential, player.issuer),
+            authored: (thing) => {
+              const media = entities.find(({ id }) => id === thing)?.media;
+              const words = media?.transcript ?? media?.description ?? "";
+              return { words, assetId: media?.assetId };
+            },
           },
           value as Record<string, unknown>,
           { gameId, viewer },
@@ -2869,11 +2908,11 @@ export function openPrivateGames(options: {
                   // Words are added only as an answer leaves: whatever the store keeps of it, the
                   // journal and each act's own answer, holds the media's id alone.
                   const gameId = gameOf(new URL(request.url).pathname);
-                  return gameId === undefined
-                    ? answer
-                    : changedAnswer(answer, (body) =>
-                        withWords(body, (mediaId) => store.media.words(gameId, mediaId)),
-                      );
+                  if (gameId === undefined) return answer;
+                  const kinds = await mediaKinds(request, verifier);
+                  return changedAnswer(answer, (body) =>
+                    withWords(body, (mediaId) => store.media.words(gameId, mediaId), kinds),
+                  );
                 },
                 host,
               ),

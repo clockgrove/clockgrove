@@ -11,15 +11,31 @@ export interface Leaving {
   readonly position: number;
 }
 
-/** A turn as the journal's acts are read by it: the act that made it, and a lift's thing. */
+/** A thing that left the hands it was in, whose act or going did it, and the journal's entry of that. */
+export interface SetDown {
+  readonly objectId: string;
+  readonly by: string;
+  readonly position: number;
+}
+
+/** A turn as the journal's acts are read by it: the act that made it, and what it set down. */
 interface LeftTurn {
   readonly action: number;
-  readonly borne?: { readonly objectId: string; readonly by: string; readonly taken: boolean };
+  readonly setDown?: readonly SetDown[];
+}
+
+type Held = readonly { readonly objectId: string }[];
+
+/** What was held `before` and is in nobody's hands `after`, set down `by` a guest. */
+export function noLongerHeld(before: Held, after: Held, by: string, position: number): SetDown[] {
+  const held = new Set(after.map(({ objectId }) => objectId));
+  return before.flatMap(({ objectId }) => (held.has(objectId) ? [] : [{ objectId, by, position }]));
 }
 
 /**
  * Who brought the thing `objectId` into the game and who last left it, oldest first, by the active
- * `turns`: an act undone since left nothing. A visitor who went away with it in hand left it.
+ * `turns`: an act undone since left nothing. A visitor who went away with it in hand, or while
+ * bearing or holding it with another, left it, as did one who let go of it.
  */
 export function leavingsOf(
   journal: readonly GameEvent[],
@@ -27,57 +43,42 @@ export function leavingsOf(
   objectId: string,
   guestAt: (personId: string) => string | undefined,
 ): readonly Leaving[] {
-  const turnOf = new Map(turns.map((turn, index) => [turn.action, index]));
   const first = journal[0];
   const starter = first?.kind === "started" ? first.guestId : "";
   let brought: Leaving | undefined;
   let left: Leaving | undefined;
-  let holder: string | undefined;
-  let turn = 0;
-  journal.forEach((entry, index) => {
-    const position = index + 1;
-    const leave = (act: LeavingAct, by: string) => {
-      left = { act, by, turn, position };
-      holder = undefined;
-    };
-    if (entry.kind === "left" && entry.guestId === holder) return leave("drop", entry.guestId);
-    const made = turnOf.get(position);
-    if (entry.kind !== "action" || made === undefined) return;
-    turn = made;
-    const by = entry.by ?? starter;
-    const { event } = entry;
-    const { borne } = turns[made]!;
-    if (borne?.objectId === objectId) {
-      if (borne.taken) holder = by;
-      else leave("drop", borne.by);
-      return;
+  turns.forEach(({ action, setDown = [] }, turn) => {
+    const entry = journal[action - 1];
+    if (entry?.kind === "action") {
+      const { event } = entry;
+      const by = entry.by ?? starter;
+      const leave = (act: LeavingAct, who = by) => {
+        left = { act, by: who, turn, position: action };
+      };
+      if ("objectId" in event && event.objectId === objectId)
+        switch (event.kind) {
+          case "brought":
+            brought = { act: "brought", by, turn, position: action };
+            break;
+          case "received":
+            leave("give", guestAt(event.from));
+            break;
+          case "gave":
+            leave("give");
+            break;
+          case "drop":
+            leave("drop");
+            break;
+          case "put":
+            leave("placeInContainer");
+            break;
+          case "recalled":
+            leave("recalled");
+            break;
+        }
     }
-    if (!("objectId" in event) || event.objectId !== objectId) return;
-    switch (event.kind) {
-      case "brought":
-        brought = { act: "brought", by, turn, position };
-        holder = by;
-        break;
-      case "pickup":
-        holder = by;
-        break;
-      case "received":
-        leave("give", guestAt(event.from) ?? by);
-        holder = by;
-        break;
-      case "gave":
-        leave("give", by);
-        break;
-      case "drop":
-        leave("drop", by);
-        break;
-      case "put":
-        leave("placeInContainer", by);
-        break;
-      case "recalled":
-        leave("recalled", by);
-        break;
-    }
+    for (const { by, position } of setDown.filter((thing) => thing.objectId === objectId))
+      left = { act: "drop", by, turn, position };
   });
   return [brought, left].filter((leaving) => leaving !== undefined);
 }

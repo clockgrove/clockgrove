@@ -1,7 +1,7 @@
 // What a player who just viewed or played a photo or recording may open of it (issue 1931): a link
 // to the file at the media desk that works for a few minutes, for one that was brought, or the
-// asset the pack's author put there. Its words always come with the play itself, so whenever the
-// file can't be shown, the answer says why in plain words and nothing is lost.
+// asset the pack's author put there. All its words come with the answer, read from the play itself, so
+// whenever the file can't be shown, it says why in plain words and nothing is lost.
 
 import { MEDIA_REFUSAL_SENTENCES, type MediaEntitlements } from "@clockgrove/contracts";
 import type { DeskAccess, MediaWorld } from "./media-desk.js";
@@ -11,28 +11,39 @@ export const OPEN_WITHIN_S = 300;
 // Decision: the player waits at most 10 s for the desk to sign a link, then has the words alone.
 const LINK_TIMEOUT_MS = 10_000;
 
-const KINDS = { photograph: "picture", recording: "voice", film: "video" } as const;
+/** The media kind each medium is, as the world allows and grants them. */
+export const MEDIUM_KINDS = { photograph: "picture", recording: "voice", film: "video" } as const;
 
-/** What was opened: a brought item at the desk, the pack's own asset, or neither, words alone. */
+/**
+ * What was played: its words, and a brought item at the desk that the player may open, the pack's
+ * own asset, or neither. `late`: too long ago to open any file of it now.
+ */
 export interface Openable {
-  readonly kind: keyof typeof KINDS;
+  readonly kind: keyof typeof MEDIUM_KINDS;
+  readonly words: string;
+  readonly late: boolean;
   readonly mediaId?: string | undefined;
   readonly assetId?: string | undefined;
 }
 
-export type MediaOpening = { readonly kind: (typeof KINDS)[keyof typeof KINDS] } & (
+export type MediaOpening = {
+  readonly kind: (typeof MEDIUM_KINDS)[keyof typeof MEDIUM_KINDS];
+  readonly words: string;
+} & (
   | { readonly file: { readonly url: string; readonly expiresInS: number } }
   | { readonly assetId: string }
   | { readonly reason: string }
 );
 
-/** The player's play ran out, was not theirs, or its item was deleted since. */
+/** The play was not the player's, or its item was deleted since. */
 export const NOT_OPENED = {
   error: "media_not_opened",
   reason: "There is nothing to open here now. View or play it again, if it is still there.",
 } as const;
 
-const WORDS_ONLY = "There is no file to open here: what it holds comes to you in words.";
+const WORDS_ONLY = "There is no file for you to open here: what it holds comes to you in words.";
+const TOO_LATE =
+  "You viewed or played it too long ago to open its file now. View or play it again, if it is still there.";
 /** The desk or the world gave no link this time. */
 export const NO_LINK = "The file can't be opened just now, so it comes to you in words.";
 
@@ -63,14 +74,14 @@ export async function mediaOpening(
   world: MediaWorld,
   sender: string,
 ): Promise<MediaOpening> {
-  const kind = KINDS[media.kind];
+  const { mediaId, assetId, words, late } = media;
+  const kind = MEDIUM_KINDS[media.kind];
   const allowed = entitlements[kind];
-  if (!allowed.allowed) return { kind, reason: MEDIA_REFUSAL_SENTENCES[allowed.reason] };
-  if (media.mediaId !== undefined) {
-    const file = desk && (await deskLink(desk, world, sender, media.mediaId));
-    return file ? { kind, file } : { kind, reason: NO_LINK };
-  }
-  return media.assetId === undefined
-    ? { kind, reason: WORDS_ONLY }
-    : { kind, assetId: media.assetId };
+  const only = (reason: string) => ({ kind, words, reason });
+  if (!allowed.allowed) return only(MEDIA_REFUSAL_SENTENCES[allowed.reason]);
+  if (mediaId === undefined && assetId === undefined) return only(WORDS_ONLY);
+  if (late) return only(TOO_LATE);
+  if (mediaId === undefined) return { kind, words, assetId: assetId! };
+  const file = desk && (await deskLink(desk, world, sender, mediaId));
+  return file ? { kind, words, file } : only(NO_LINK);
 }
