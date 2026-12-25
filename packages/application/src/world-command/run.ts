@@ -127,7 +127,7 @@ export async function runWorldCommand(
     request.clockCommand === undefined && (learners.length > 0 || lead)
       ? {
           actorIds: learners,
-          ...(behavior?.policy.utility?.wants && visit === undefined
+          ...(behavior?.policy?.utility?.wants && visit === undefined
             ? { possessions: true as const }
             : {}),
           ...(lead ? { lead } : {}),
