@@ -28,6 +28,7 @@ import { submitOwnedWorldCommand } from "../src/cloudflare-entry.js";
 import { recordCommittedPerceptions } from "../src/perceptions.js";
 import { runtimeRouteName } from "../src/routing.js";
 import { coin, placeOwners, placesWorld, room, satchel, traveller } from "./places-fixture.js";
+import { visitorFixture } from "./visitor-fixture.js";
 import {
   type DatabaseFixture,
   type ProvisionedPartition,
@@ -271,6 +272,20 @@ it("puts a traveller back where they stood when the other place cannot hold them
       },
       { type: "place.refused", place: room(1), cause: recorded[0]!.id },
     ]);
+  });
+}, 60_000);
+
+it("keeps a player in the place they entered, saying so, until players can cross", async () => {
+  await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { sql, submit } = await visitorFixture(fixture, "places");
+    const go = async (exit: string) => {
+      const revision = await sql(`SELECT revision FROM clockgrove.partition_states
+        WHERE document::text LIKE '%beacon.below%'`);
+      return (await submit(exit, exit, BigInt(revision))).value;
+    };
+    expect((await submit("join")).value).toMatchObject({ status: "committed" });
+    expect(await go("north")).toMatchObject({ status: "committed" });
+    expect(await go("up")).toMatchObject({ status: "refused", refusal: { code: "other-place" } });
   });
 }, 60_000);
 

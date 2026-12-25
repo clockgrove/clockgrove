@@ -41,7 +41,8 @@ type VisitorVariant =
   | "pebble-dark"
   | "bringing"
   | "two-players"
-  | "amounts";
+  | "amounts"
+  | "places";
 
 /** The dark variant's carrying world: a hammer too heavy to lift, an axe too big for the chest and the way north. */
 const CARRYING_FACTS = [
@@ -97,6 +98,20 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
     await comeInAmounts(source, { "axe-01": ["log", 20], hammer: ["coin", 12] });
     source.manifest.expectedSeedProjectionHash =
       "fc7b2bb7c4dfe00792be39bb7b1e21ee478078edf229c688ce22452b318ae9c7";
+  } else if (variant === "places") {
+    // The tower is a place of its own; the hall and the gallery are one.
+    const path = "policies/behavior.json";
+    const read = decodeResource(source.resources[path]!, path) as { policy: object };
+    const spaces: string[] = source.manifest.spaces.map(({ id }: { id: string }) => id).sort();
+    const above = spaces.filter((id) => !["beacon.gallery", "beacon.hall"].includes(id));
+    const places = [
+      { placeId: "beacon.below", spaces: spaces.filter((id) => !above.includes(id)) },
+      { placeId: "beacon.above", spaces: above },
+    ];
+    const bytes = encodeResource({ ...read, policy: { ...read.policy, places } });
+    source.resources[path] = bytes;
+    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+      await sha256Hex(bytes);
   } else if (variant === "two-players") {
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));

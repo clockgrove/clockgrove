@@ -20,7 +20,7 @@ The pack's `clockgrove.world-behavior-policy` may list `places`:
 ```
 
 - Without the list, the world is one place.
-- With it, every space is in exactly one place, and the first place begins with the pack's first space.
+- With it, every space is in exactly one place, and the first place begins with the space whose ID is least.
 - Nothing may span two places at the start: a container and what is in it, a shelter, a portal, a
   structural relationship, a process, plot, exchange, encounter or surface. The build names what does.
 - Each place must pass the world's checks by itself. The limits on things and actors hold for each
@@ -49,7 +49,8 @@ receipt and records nothing. No owner holds a lock, a connection or its lane whi
 A place refuses with `place.no-room`, `place.already-here`, `place.things-full`, `place.actors-full`
 or the check an arrival fails. A departure is refused with `place.held-by-…` while the place's own business names
 who would leave: a plot, claim, trade, promise, process, encounter, portal, surface or relationship.
-A player's body, and what a player has handed over, does not cross yet.
+A player does not cross yet, nor does what a player has handed over: a way out into another place is refused with
+`other-place`. Players enter by the place that holds the entry space.
 
 No time passes for whoever is on the way: their needs stand still, and their next decision
 is as far off on arrival as it was. A message whose deliveries all fail is kept for an operator to
