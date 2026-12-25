@@ -324,12 +324,12 @@ CREATE TRIGGER command_receipts_undo_point AFTER UPDATE ON clockgrove.command_re
 CREATE FUNCTION clockgrove.forget_undo() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
-  line text;
+  gone text;
 BEGIN
-  SELECT l.timeline_id INTO line FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.world_id) = (NEW.tenant_id, NEW.world_id);
+  SELECT l.timeline_id INTO gone FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.world_id) = (NEW.tenant_id, NEW.world_id);
   IF FOUND THEN
-    PERFORM clockgrove.trim_undo(NEW.tenant_id, line, 0);
-    DELETE FROM clockgrove.taken_back_rows r WHERE (r.tenant_id, r.timeline_id) = (NEW.tenant_id, line);
+    PERFORM clockgrove.trim_undo(NEW.tenant_id, gone, 0);
+    DELETE FROM clockgrove.taken_back_rows r WHERE (r.tenant_id, r.timeline_id) = (NEW.tenant_id, gone);
   END IF;
   RETURN NULL;
 END $$;

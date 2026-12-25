@@ -117,7 +117,7 @@ it("keeps one agreement for each member and world beside the world, and decides 
           .join(" UNION ALL "),
       )
     ).split("\n");
-  expect(await holding("Good night.")).toContain("clockgrove.events");
+  expect(await holding("Good night.")).toContain("clockgrove.journal_events");
   for (const planted of [ZONE, HANDLE]) {
     expect(others.join()).not.toContain(planted);
     expect(await holding(planted)).toEqual(["clockgrove.member_news"]);

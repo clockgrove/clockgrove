@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: Every table that holds something of a world is listed in docs/protocols/undo.md, those that go back are the ones the
-//  database restores, and no rule on them stands in an undo's way.
+//  database restores, and no rule on them stands in an undo's way. An erasure takes the copies undo keeps with it.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -43,5 +43,19 @@ it("names what an undo does with every store of a world", async () => {
         WHERE tgrelid IN (SELECT ('clockgrove.' || store)::regclass FROM clockgrove.undo_stores())
           AND NOT tgisinternal AND tgtype & 32 = 0 AND pg_get_triggerdef(oid) NOT LIKE '%NOT clockgrove.taking_back()%'`),
     ).toEqual(["none"]);
+
+    await database.applySqlFile(fixture.tools, fixture.environment, "tests/database/seed.sql");
+    const copies = () =>
+      truthOf(
+        fixture,
+      )(`SELECT concat_ws(' ', EXISTS (SELECT FROM clockgrove.undo_images i WHERE i.timeline_id = l.timeline_id),
+        EXISTS (SELECT FROM clockgrove.taken_back_rows r WHERE r.timeline_id = l.timeline_id))
+        FROM clockgrove.undo_lines l WHERE (tenant_id, world_id) = ('tenant-a', 'world-a')`);
+    expect(await copies()).toBe("t t");
+    await truthOf(
+      fixture,
+    )(`INSERT INTO clockgrove.media_forgettings (tenant_id, world_id, object_id)
+      VALUES ('tenant-a', 'world-a', 'brought.photo')`);
+    expect(await copies()).toBe("f f");
   });
 }, 60_000);

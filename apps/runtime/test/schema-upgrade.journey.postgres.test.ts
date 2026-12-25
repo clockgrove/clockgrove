@@ -54,6 +54,22 @@ async function snapshot(world: LocalWorldReady, ids: string[]) {
   };
 }
 
+/**
+ * The current Worker asks what an undo took back (issue 2172), which the schema before that upgrade
+ * cannot say: until the deploy, it is told nothing was. A start that has the upgrade needs neither.
+ */
+const NOTHING_TAKEN_BACK = `DO $$ BEGIN IF to_regclass('clockgrove.undo_points') IS NULL THEN
+  CREATE VIEW clockgrove.journal_events WITH (security_invoker = true) AS SELECT * FROM clockgrove.events;
+  CREATE TABLE clockgrove.undo_lines (tenant_id text, timeline_id text, line bigint);
+  CREATE TABLE clockgrove.taken_back (tenant_id text, timeline_id text, partition_id text,
+    after_sequence bigint, through_sequence bigint);
+  GRANT SELECT ON clockgrove.journal_events, clockgrove.undo_lines, clockgrove.taken_back TO clockgrove_runtime;
+END IF; END $$`;
+const NO_STAND_INS = `DO $$ BEGIN IF to_regclass('clockgrove.undo_points') IS NULL THEN
+  DROP VIEW clockgrove.journal_events;
+  DROP TABLE clockgrove.undo_lines, clockgrove.taken_back;
+END IF; END $$`;
+
 it("preserves signed-in games, journal entries and the player's read cursor across a deploy upgrade", async ({
   onTestFinished,
 }) => {
@@ -147,7 +163,9 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
     await releases.installSchemaAt(tools, environment, releases.upgradeStarts()[0]);
     const query = async (sql: string) => (await database.psqlQuery(tools, environment, sql)).trim();
     const stamp = () => query("SELECT obj_description('clockgrove'::regnamespace, 'pg_namespace')");
+    await query(NOTHING_TAKEN_BACK);
     const { ids, before } = await provision(fixture);
+    await query(NO_STAND_INS);
     const migrator = randomBytes(32).toString("hex");
     // The local cluster's admin created the roles that a hosted migrator administers.
     await database.psql(

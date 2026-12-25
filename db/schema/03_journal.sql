@@ -156,7 +156,7 @@ BEGIN
   SELECT proposed.event_id INTO colliding
     FROM unnest(v_event_ids) AS proposed(event_id)
     CROSS JOIN LATERAL (
-      SELECT 1 FROM clockgrove.events AS existing
+      SELECT 1 FROM clockgrove.journal_events AS existing
        WHERE existing.tenant_id = v_tenant AND existing.event_id = proposed.event_id
        LIMIT 1
     ) AS hit
