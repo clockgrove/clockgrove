@@ -24,7 +24,9 @@ import {
   type EvidenceHolder,
   episodeEvidence,
   learnedCognition,
+  propositionOf,
   reviseBelief,
+  whereaboutsEvidence,
 } from "./beliefs.js";
 import {
   cognitionTime,
@@ -81,11 +83,14 @@ interface Testimony {
   readonly speakerId: string;
   readonly subjectId: string;
   readonly relation: BeliefRelation;
+  readonly placeId?: string;
 }
 
 export interface PerceivedCognition extends RecordedPerception {
   readonly sourceSequence?: number;
   readonly testimony?: Testimony;
+  /** What an act on a belief showed the episode's owner about where a thing is. */
+  readonly whereabouts?: readonly BeliefEvidenceInput[];
   readonly holder?: EvidenceHolder;
   readonly observedShelter?: string;
   readonly seekingFood?: string | null;
@@ -199,8 +204,23 @@ function perceive(
         (event.type === "social.told" || event.type === "social.taught") &&
         speakerId !== undefined
       ) {
-        const { subjectId, relation } = event.payload;
-        perceptions.push({ ...entry, testimony: { speakerId, subjectId, relation } });
+        const { subjectId, relation, placeId } = event.payload;
+        perceptions.push({
+          ...entry,
+          testimony: {
+            speakerId,
+            subjectId,
+            relation,
+            ...(placeId === undefined ? {} : { placeId }),
+          },
+        });
+      } else if (event.type === "belief.acted") {
+        const whereabouts = whereaboutsEvidence(
+          decodeEpisodeRecorded(entry.draft.payload),
+          entry.draft.actorId,
+          event.payload,
+        );
+        perceptions.push({ ...entry, ...(whereabouts.length === 0 ? {} : { whereabouts }) });
       } else {
         const episode = decodeEpisodeRecorded(entry.draft.payload);
         const owner = entry.draft.actorId;
@@ -406,7 +426,8 @@ export function reviseWorldBeliefs(
     perceptions.push(...pending);
     pending = [];
   };
-  for (const { commandId, draft, holder, observedShelter, testimony } of perceived) {
+  for (const entry of perceived) {
+    const { commandId, draft, holder, observedShelter, testimony, whereabouts } = entry;
     if (draft.type !== "EpisodeRecorded") {
       flush();
       perceptions.push({ commandId, draft });
@@ -415,26 +436,30 @@ export function reviseWorldBeliefs(
     perceptions.push({ commandId, draft });
     const episode = decodeEpisodeRecorded(draft.payload);
     const owner = draft.actorId;
-    const evidence =
+    const single =
       testimony === undefined
         ? episodeEvidence(episode, owner, holder, observedShelter)
         : testimonyEvidence(testimony, episode, owner, beliefs, histories, trust);
-    if (evidence === undefined) continue;
-    const beliefId = beliefIdOf(beliefs.scope.worldId, owner, {
-      subject: evidence.subject,
-      relation: evidence.relation,
-      object: owner,
-    });
-    const history = histories.get(beliefId) ?? [];
-    const revised = reviseBelief(history, episode, owner, evidence, beliefs.policy, beliefs.scope);
-    if (revised === undefined) continue;
-    const revision: BeliefHistoryRevision = {
-      timelineId: beliefs.scope.timelineId,
-      payload: revised.payload as unknown as BeliefRevisedPayload,
-    };
-    pending.push({ commandId, draft: revised });
-    revisions.push(revision);
-    histories.set(beliefId, [...history, revision]);
+    for (const evidence of whereabouts ?? (single === undefined ? [] : [single])) {
+      const beliefId = beliefIdOf(beliefs.scope.worldId, owner, propositionOf(evidence, owner));
+      const history = histories.get(beliefId) ?? [];
+      const revised = reviseBelief(
+        history,
+        episode,
+        owner,
+        evidence,
+        beliefs.policy,
+        beliefs.scope,
+      );
+      if (revised === undefined) continue;
+      const revision: BeliefHistoryRevision = {
+        timelineId: beliefs.scope.timelineId,
+        payload: revised.payload as unknown as BeliefRevisedPayload,
+      };
+      pending.push({ commandId, draft: revised });
+      revisions.push(revision);
+      histories.set(beliefId, [...history, revision]);
+    }
   }
   flush();
   return { perceptions, revisions };
@@ -463,7 +488,12 @@ function testimonyEvidence(
   histories: ReadonlyMap<string, readonly BeliefHistoryRevision[]>,
   trust: TestimonyTrust | undefined,
 ): BeliefEvidenceInput {
-  const { speakerId, subjectId, relation } = testimony;
+  const { speakerId, subjectId, relation, placeId } = testimony;
+  const claim = {
+    subject: subjectId,
+    relation,
+    ...(placeId === undefined ? {} : { placeId }),
+  };
   const { scope } = beliefs;
   const relationship = relationshipIdOf(scope.worldId, owner, speakerId, "trust");
   const sourceRevision =
@@ -488,19 +518,14 @@ function testimonyEvidence(
     );
     magnitude = Math.max(0, edge.payload.magnitude - steps * policy.types.trust.decay);
   }
-  const speakerBeliefId = beliefIdOf(scope.worldId, speakerId, {
-    subject: subjectId,
-    relation,
-    object: speakerId,
-  });
+  const speakerBeliefId = beliefIdOf(scope.worldId, speakerId, propositionOf(claim, speakerId));
   const speakerBelief = histories.get(speakerBeliefId)?.at(-1)?.payload;
   const base =
     speakerBelief?.provenance.epistemic === "hearsay"
       ? Math.min(beliefs.policy.testimonyConfidence, speakerBelief.confidence)
       : beliefs.policy.testimonyConfidence;
   return {
-    relation,
-    subject: subjectId,
+    ...claim,
     evidence: "supports",
     testimonyConfidence: Math.floor((base * magnitude) / 10000),
   };
@@ -540,11 +565,12 @@ export function worldLearnedCognition(
   episodes: readonly EpisodeRecordedPayload[],
   policy: BeliefPolicy,
 ): LearnedCognition {
-  const byRef = (left: LearnedEntry, right: LearnedEntry) =>
+  const byRef = (left: { readonly ref: string }, right: { readonly ref: string }) =>
     left.ref < right.ref ? -1 : left.ref > right.ref ? 1 : 0;
   const learned = actorIds.map((actorId) => learnedCognition(actorId, beliefs, episodes, policy));
   const entries: LearnedEntry[] = learned.flatMap((cognition) => cognition.entries);
   const contradicted: LearnedEntry[] = learned.flatMap((cognition) => cognition.contradicted ?? []);
+  const whereabouts = learned.flatMap((cognition) => cognition.whereabouts ?? []);
   const cognition: LearnedCognition = {
     schemaVersion: 1,
     source: "learned",
@@ -552,6 +578,7 @@ export function worldLearnedCognition(
     ...(policy.learning
       ? { assumedFreshness: policy.assumedFreshness, contradicted: contradicted.sort(byRef) }
       : {}),
+    ...(whereabouts.length === 0 ? {} : { whereabouts: whereabouts.sort(byRef) }),
   };
   validateLearnedCognition(cognition);
   return cognition;

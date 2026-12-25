@@ -389,6 +389,9 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       '"investigate"',
       '"leave-den"',
       '"return-den"',
+      '"look-for"',
+      '"take-thing"',
+      '"put-thing"',
     ],
     POLICY_WHY_OUTCOMES: ["...SELECTION_ACTIONS", '"abstained"', '"invalidated"'],
   };

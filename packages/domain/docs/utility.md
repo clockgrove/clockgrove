@@ -13,6 +13,7 @@
 | `hungerReliefPerUnit`, `thirstReliefPerUnit` | integers, 1 to 10000 |
 | `ambiguity` (optional) | [Ambiguity declaration](#ambiguity-declaration) |
 | `repertoire`, `familySafety` (optional) | [Routine repertoire](#routine-repertoire) |
+| `wants` (optional) | [Wants](../../kernel/docs/belief-acts.md#the-wants) |
 | `decisionPoints` (optional) | [Decision points](#decision-points) |
 
 ## Scripted cognition
@@ -65,7 +66,7 @@ at most one per kind, sorted by kind. `AMBIGUITY_DECLARATION_VERSION` is 2, the 
 - a condition that is not an object (`...conditions[i]`);
 - an unknown, repeated or out-of-order kind (`...conditions[i].kind`);
 - a `maxMarginBp` that is missing or not an integer 0 to 10000 (`...conditions[i].maxMarginBp`;
-  any other condition field, such as `maxMargin`, is an extra field at its name).
+  any other condition field is an extra field at its name).
 
 The kernel reports these as `invalid-input` under `pack.pack.`. `decodeWorldScenario` reads
 `maxMarginBp` as a number. The kernel owns the planning request
@@ -114,7 +115,6 @@ at `policy.utility.repertoire...`. Entries require own enumerable data propertie
 refuse without invocation. SDK refuses undeclared streams.
 `decodeWorldScenario` reads `timingJitterMs` and each `durationMs` as canonical decimal strings.
 Declared routines extend `RoutineAction`; selection uses named choice/timing draws.
-Omitted declarations preserve behavior.
 
 Optional `utility.familySafety` requires repertoire and lifecycle: `{dependentStages,
 maxParentDistance, refugeObjectId, rainIntensityAtLeast}`. Stages are nonempty, sorted, unique

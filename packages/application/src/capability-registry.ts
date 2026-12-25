@@ -493,8 +493,9 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
           "learningGoal",
           "evidence",
         ];
+        const placed = Object.hasOwn(fields, "placeId");
         if (
-          Object.keys(fields).length !== required.length ||
+          Object.keys(fields).length !== required.length + (placed ? 1 : 0) ||
           required.some((key) => !Object.hasOwn(fields, key))
         )
           throw new CapabilityInputError("input shape refused");
@@ -519,6 +520,7 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
           recipientId: identifier(fields.recipientId),
           subjectId: identifier(fields.subjectId),
           relation: identifier(fields.relation),
+          ...(placed ? { placeId: identifier(fields.placeId) } : {}),
           topic: text(fields.topic),
           learningGoal: text(fields.learningGoal),
           evidence: fields.evidence.map(text),

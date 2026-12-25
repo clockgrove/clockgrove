@@ -144,9 +144,9 @@ appends them by replay page.
 
 | Member | Meaning |
 |---|---|
-| `beliefId` | `belief:` and the SHA-256 of canonical `[worldId, actorId, proposition]`. The same on every timeline of the world. |
+| `beliefId` | `belief:` and the SHA-256 of canonical `[worldId, actorId, proposition]`. The same on every timeline. |
 | `provenance` | Its sources are the cited episode's perception and event |
-| `proposition` | `{subject, relation, object}`; `relation` is `relieves-hunger`, `relieves-thirst` or `shelters` |
+| `proposition` | `{subject, relation, object}`; `relation` is `relieves-hunger`, `relieves-thirst`, `shelters`, or [`is-at`](../../packages/kernel/docs/belief-acts.md) |
 | `confidence` | Integer basis points, 0 to 10000 |
 | `status` | `active`, `weakened`, `contradicted`, `superseded` or `consolidated` |
 | `revision` | Integer from 1 |
@@ -262,7 +262,7 @@ ties such as `parent-of` belong to the world graph.
 
 | Member | Meaning |
 |---|---|
-| `relationshipId` | `relationship:` and the SHA-256 of canonical `[worldId, fromActorId, toActorId, type]`. The same on every timeline of the world. |
+| `relationshipId` | `relationship:` and the SHA-256 of canonical `[worldId, fromActorId, toActorId, type]`. The same on every timeline. |
 | `provenance` | Owned by `fromActorId`. `evidence` and `death` cite the perception and source event. `decay` keeps the latest evidence sources with acquisition `consolidation`. `owner-death` cites the canonical death event alone with acquisition `consolidation`, without claiming a perception. |
 | `fromActorId` | Who holds the feeling |
 | `toActorId` | Whom it is about; never `fromActorId` |
@@ -392,15 +392,15 @@ perception.
 
 | Part | Contract |
 |---|---|
-| Request | `{ version: 1, tenantId, worldId, timelineId, spaceId, commandId, draftIndex }`, optional `page` (0-based, default 0). `runId` selects wake evaluations. |
+| Request | `{ version: 1, tenantId, worldId, timelineId, spaceId, commandId, draftIndex }`, optional `page` (0-based, default 0). `runId` selects wake evaluations; `eventId`, an [act on a belief](../../packages/kernel/docs/belief-acts.md#why). |
 | Authority | `runtime:world-inspect` and scope membership, else 403 `authorization_refused` with a `deny` audit row. Content needs `private_cognition` and is read under the caller's own RLS. |
-| Chain | In read-record order, each `learned:<beliefId>@<revision>` ref starts a chain. Follow `previousRevisionId` back to revision 1. A contradiction links to its predecessor. Each revision cites one `episode`, its `perceptions` and their `source` world events. Inaccessible episodes retain their original payload and perceptions with `accessibility: "inaccessible"`. |
+| Chain | In read-record order, each `learned:<beliefId>@<revision>` ref starts a chain. Follow `previousRevisionId` back to revision 1. Each revision cites one `episode`, its `perceptions` and their `source` world events. Inaccessible episodes retain their original payload and perceptions with `accessibility: "inaccessible"`. |
 | Revision fields | `ref`, `read`, `beliefId`, `revision`, `eventId`, `schemaVersion`, `previousRevisionId`, `payload`, `episode` |
 | Pages | At most 64 revisions a page (`DECISION_COGNITION_PAGE_SIZE`), flattened belief by belief. `nextPage` is the successor or `null`; exhausted pages answer `revisions: []`. Policy pages additionally read sealed evaluations and bindings. |
-| Answer | 200 `{ version: 1, status: "available", privacyClass: "private_cognition", commandId, draftIndex, objectId, page, pageSize, nextPage, revisions }`. [Policy provenance](learning.md#private-policy-provenance-inspection) adds optional `policy`; `runId` substitutes for command fields. Without `private_cognition`: 200 `{ version: 1, status: "withheld" }` and nothing read. |
+| Answer | 200 `{ version: 1, status: "available", privacyClass: "private_cognition", commandId, draftIndex, objectId, page, pageSize, nextPage, revisions }`. [Policy provenance](learning.md#private-policy-provenance-inspection) adds optional `policy`; `runId` or `eventId` substitutes for command fields. Without `private_cognition`: 200 `{ version: 1, status: "withheld" }` and nothing read. |
 | Visibility | The decision's timeline and each fork ancestor up to the actor's head in the fork manifest, never past the fork |
-| Errors | 404 `decision_not_found` (no read record in scope); 500 `inspection_failed` (a named row missing, malformed or duplicated); 400 `invalid_inspection_request`; 401; 429 `inspection_rate_limited`; 503 `inspector_unavailable` |
-| Audit | Under the inspector rate limit, one `inspector_accesses` row, subject `decision-cognition`, `entry_id` the JSON `[commandId, draftIndex]`, or `runId`. Reason `served`, `not-found`, `failed` or `withheld`. |
+| Errors | 404 `decision_not_found` (nothing in scope); 500 `inspection_failed` (a named row missing, malformed or duplicated); 400 `invalid_inspection_request`; 401; 429 `inspection_rate_limited`; 503 `inspector_unavailable` |
+| Audit | Under the inspector rate limit, one `inspector_accesses` row, subject `decision-cognition`, `entry_id` the JSON `[commandId, draftIndex]`, `runId` or `eventId`. Reason `served`, `not-found`, `failed` or `withheld`. |
 
 ## Telemetry
 
