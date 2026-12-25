@@ -1,0 +1,2 @@
+event claim.lapsed 1
+reducer claim.lapsed 1

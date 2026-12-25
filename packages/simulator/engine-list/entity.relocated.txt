@@ -1,0 +1,2 @@
+event entity.relocated 1
+reducer entity.relocated 1

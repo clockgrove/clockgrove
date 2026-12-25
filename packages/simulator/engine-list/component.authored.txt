@@ -1,0 +1,2 @@
+event component.authored 1
+reducer component.authored 1

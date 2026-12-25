@@ -1,0 +1,2 @@
+event exchange.ended 1
+reducer exchange.ended 1

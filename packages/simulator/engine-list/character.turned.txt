@@ -1,0 +1,2 @@
+event character.turned 1
+reducer character.turned 1

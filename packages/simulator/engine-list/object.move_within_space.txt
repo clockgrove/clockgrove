@@ -1,0 +1,1 @@
+command object.move_within_space 1

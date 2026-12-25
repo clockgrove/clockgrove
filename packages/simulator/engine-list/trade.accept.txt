@@ -1,0 +1,1 @@
+command trade.accept 1

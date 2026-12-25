@@ -1,0 +1,2 @@
+event character.arrived 1
+reducer character.arrived 1

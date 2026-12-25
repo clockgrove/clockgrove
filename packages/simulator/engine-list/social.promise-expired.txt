@@ -1,0 +1,2 @@
+event social.promise-expired 1
+reducer social.promise-expired 1

@@ -1,0 +1,2 @@
+event social.taught 1
+reducer social.taught 1
