@@ -1,6 +1,7 @@
 import {
   AuthorizationRefusedError,
   broughtNeedsLight,
+  decodeVisitorExamined,
   decodeVisitorMedia,
   decodeVisitorSound,
   decodeVisitorSpeech,
@@ -9,6 +10,7 @@ import {
   installedWorldBehaviorPack,
   perceivedWords,
   VISITOR_COMMONS,
+  VISITOR_EXAMINED,
   VISITOR_MEDIA,
   VISITOR_SOUND,
   VISITOR_TRANSITION,
@@ -56,10 +58,12 @@ import {
   type VisitorObserver,
   visitorDark,
   visitorItem,
+  visitorItemById,
   visitorSoundComesBy,
   visitorSoundReach,
   visitorsOf,
   type WorldPerceptionPolicy,
+  withAmounts,
 } from "@clockgrove/kernel";
 import {
   broughtMediaWords,
@@ -1010,6 +1014,42 @@ export async function readScenePerceptions(
           description: heard.text,
         },
         "maker" in heard ? { personId: heard.maker, placeId: spaceId } : undefined,
+      );
+      continue;
+    }
+    if (event.type === VISITOR_EXAMINED) {
+      const lookerId = event.attribution.personaId;
+      const { objectId, spaceId: lookedAt } = decodeVisitorExamined(event);
+      // Whoever looked is told by the act's own answer, and nobody sees it done in the dark.
+      if (!lookerId || lookerId === personaId || lookedAt !== spaceId || dark) continue;
+      if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sight")) continue;
+      // The thing is named only as this listener's own senses show it.
+      let map: VisitorMap | undefined = visitors;
+      // What an act divided off or made is named by the world's amounts, not by the pack.
+      if (map && at.entities.some((thing) => thing.objectId === objectId && thing.made)) {
+        const values = resources.map(({ value }) => value);
+        map = withAmounts(map, installedWorldBehaviorPack(installed, values).policy.amounts, at);
+      }
+      const item = map && visitorItemById(map, objectId);
+      const shown = map && item && visitorItem(map, visitor, item, true);
+      emit(
+        event.partitionSequence,
+        event,
+        "examine",
+        {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-examined@1",
+          reasonCode: "space-contents",
+          modality: "sight",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: `${publicVisitor(lookerId).name} looks closely at ${shown?.name ?? "something"}.`,
+          ...(shown && { targetId: shown.id }),
+        },
+        { personId: lookerId, placeId: spaceId },
       );
       continue;
     }
