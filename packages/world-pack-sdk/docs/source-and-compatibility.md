@@ -2,11 +2,18 @@
 
 ## Source
 
-`source = { manifest, resources, dependencyArtifacts }`.
+`source = { manifest, resources, media?, builtAs?, dependencyArtifacts }`.
 
 - `manifest` uses `id`; only the built artifact has `packId`.
 - `resources` maps normalized relative paths (no `..`, no leading `/`, at most 256 characters) to
   `Uint8Array` bytes, within the [size limits](#size-limits). Each resource must match its sole manifest entry’s `sha256`.
+- `media` maps paths to `{ bytes, type? }`, exactly the files the visitor policy's
+  [found media](visitors.md#found-media) name (`namedMediaFiles`); their reader finds `type` from the bytes.
+- `builtAs` marks a copy without those files, as a pack artifact: the `contentHash` of the build that
+  checked them. One that builds another is refused: `MISSING_MEDIA_FILE`. In a published copy
+  (`withholdMedia`) a thing's `media` also says `"withheld": true` in place of the file's name,
+  `assetId` and words. `contentHash` covers that policy too: one changed or without `builtAs` is
+  `HASH_MISMATCH`, one naming a file `MISSING_MEDIA_FILE`. Never run a world from such a copy.
 - `dependencyArtifacts` alone supply dependencies.
 
 Food and water come only from declared causes; the ecology `sources` field is refused
@@ -194,4 +201,4 @@ hash. Validation fills classified entries' `surface` into definitions and overri
 record as `materialClasses`; provisioning keeps it so installed definitions get the same surface.
 Malformed entries refuse with `MALFORMED_SOURCE` (repeats `DUPLICATE_IDENTITY`).
 
-[word-budget]: # (1480)
+[word-budget]: # (1585)

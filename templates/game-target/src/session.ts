@@ -450,6 +450,7 @@ export async function createSession(
         });
         text = entry.sentence || entry.sourceId;
       }
+      if (entry.withheld) text = `${text}${/[.!?]$/u.test(text) ? "" : "."} ${entry.withheld}`;
       interaction = { id: entry.id, text };
       target?.applyCues([{ highlight: entry.id, caption: text }]);
       return interaction;

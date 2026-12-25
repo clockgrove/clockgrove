@@ -171,7 +171,7 @@ export interface MediaDeskSigner {
   ): Promise<string>;
   request(
     world: MediaWorld,
-    purpose: "file" | "erase",
+    purpose: "file" | "erase" | "asset",
     sender: string,
     item: string,
   ): Promise<string>;
@@ -1626,14 +1626,26 @@ export interface Openable {
   readonly late: boolean;
   readonly mediaId?: string | undefined;
   readonly assetId?: string | undefined;
+  /** Whether the pack carries the asset's file, which the world's deploy gives its desk. */
+  readonly carried?: boolean | undefined;
 }
+
+/** Whether the pack carries the file of its author's asset `assetId`. */
+export const carriesAsset = (
+  entities: readonly {
+    readonly media?: { readonly assetId?: string; readonly file?: string };
+  }[],
+  assetId: string | undefined,
+): boolean =>
+  assetId !== undefined &&
+  entities.some(({ media }) => media?.assetId === assetId && media.file !== undefined);
 
 export type MediaOpening = {
   readonly kind: (typeof MEDIUM_KINDS)[keyof typeof MEDIUM_KINDS];
   readonly words: string;
 } & (
   | { /** `media/file` gives the file to the same request. */ readonly file: true }
-  | { readonly assetId: string }
+  | { readonly assetId: string /** As above. */; readonly file?: true }
   | { readonly reason: string }
 );
 
@@ -1655,14 +1667,15 @@ export function mediaOpening(
   entitlements: MediaEntitlements,
   desk: DeskAccess | undefined,
 ): MediaOpening {
-  const { mediaId, assetId, words, late } = media;
+  const { mediaId, assetId, carried, words, late } = media;
   const kind = MEDIUM_KINDS[media.kind];
   const allowed = entitlements[kind];
   const only = (reason: string) => ({ kind, words, reason });
   if (!allowed.allowed) return only(MEDIA_REFUSAL_SENTENCES[allowed.reason]);
   if (mediaId === undefined && assetId === undefined) return only(WORDS_ONLY);
   if (late) return only(TOO_LATE);
-  if (mediaId === undefined) return { kind, words, assetId: assetId! };
+  if (mediaId === undefined)
+    return { kind, words, assetId: assetId!, ...(carried && desk && { file: true as const }) };
   return desk ? { kind, words, file: true } : only(NO_FILE);
 }
 
@@ -1696,12 +1709,15 @@ export async function mediaFile(
   const opening = mediaOpening(media, entitlements, desk);
   if (!("file" in opening))
     return refuse(403, "media_file_refused", "reason" in opening ? opening.reason : WORDS_ONLY);
-  const request = await desk.signer.request(world, "file", sender, media.mediaId!);
+  const authored = media.mediaId === undefined;
+  const route = authored ? "asset" : "file";
+  const id = authored ? media.assetId! : media.mediaId!;
+  const request = await desk.signer.request(world, route, sender, id);
   // Only the wait for the desk to begin is limited here: the rest goes as fast as the player reads.
   const waiting = new AbortController();
   const timer = setTimeout(() => waiting.abort(), FILE_TIMEOUT_MS);
   const answer = await desk
-    .fetch(`${desk.url}/file`, {
+    .fetch(`${desk.url}/${route}`, {
       method: "POST",
       headers: { authorization: `Bearer ${request}` },
       signal: waiting.signal,
@@ -1710,9 +1726,12 @@ export async function mediaFile(
     .finally(() => clearTimeout(timer));
   if (answer?.status === 200 && answer.body) {
     const length = answer.headers.get("content-length");
+    const brought = media.kind === "photograph" ? "image/jpeg" : "audio/mp4";
+    // The author's file is of the type the pack's build read from it.
+    const type = (authored && answer.headers.get("content-type")) || brought;
     return new Response(answer.body, {
       headers: {
-        "content-type": media.kind === "photograph" ? "image/jpeg" : "audio/mp4",
+        "content-type": type,
         ...(length !== null && { "content-length": length }),
         "cache-control": "private, no-store",
         "content-disposition": "attachment",
@@ -1721,7 +1740,8 @@ export async function mediaFile(
     });
   }
   await answer?.body?.cancel().catch(() => undefined);
-  // The desk no longer has it: deleted there, whether or not the world has heard.
-  if (answer?.status === 404) return refuse(404, NOT_OPENED.error, NOT_OPENED.reason);
+  // The desk no longer has it: deleted there, whether or not the world has heard. The author's own
+  // is never deleted, so its words stand.
+  if (answer?.status === 404 && !authored) return refuse(404, NOT_OPENED.error, NOT_OPENED.reason);
   return refuse(502, "media_desk_unreachable", NO_FILE);
 }

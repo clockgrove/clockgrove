@@ -54,6 +54,17 @@ try {
       js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
     },
   });
+  const web = await build({
+    entryPoints: [path.join(directory, "src/web.mjs")],
+    outfile: path.join(stage, "bin/web.mjs"),
+    absWorkingDir: root,
+    metafile: true,
+    bundle: true,
+    // Not minified: an uncaught refusal prints the source line it came from.
+    platform: "node",
+    format: "esm",
+    target: "node24",
+  });
   const worker = await build({
     entryPoints: [path.join(root, "packages/simulator/cli/worker.ts")],
     outfile: path.join(stage, "bin/worker.mjs"),
@@ -65,10 +76,11 @@ try {
     format: "esm",
     target: "es2024",
   });
-  for (const output of Object.values({ ...built.metafile.outputs, ...worker.metafile.outputs }))
+  for (const output of [built, web, worker].flatMap(({ metafile }) =>
+    Object.values(metafile.outputs),
+  ))
     for (const [name, contribution] of Object.entries(output.inputs))
       if (contribution.bytesInOutput > 0) inputs.add(name);
-  await copyFile(path.join(directory, "src/web.mjs"), path.join(stage, "bin/web.mjs"));
   for (const mode of ["production", "test"]) {
     const browser = await build({
       entryPoints: [path.join(root, "templates/game-target/src/main.ts")],
