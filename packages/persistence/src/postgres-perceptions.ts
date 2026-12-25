@@ -522,21 +522,25 @@ export class PostgreSqlPerceptionStore {
 
   /**
    * Inserts perceptions and relationship revisions once each, at their actors' next sequences in
-   * order, as `insert` does one. One already recorded takes no sequence number.
+   * order, as `insert` does one. One already recorded takes no sequence number: the primary key finds
+   * it, by an ID passed as text. Under row-level security an ID read out of JSON in the comparison
+   * keeps the index unused, and every batch would read all the world has perceived.
    */
   private async insertBatch(
     authorization: RuntimeAuthorizationContext,
     scope: PerceptionCursorScope,
     rows: readonly RecordedPerceptionRow[],
   ): Promise<void> {
-    const drafts = new Map(rows.map((row) => [String(row.draft.eventId), row] as const).reverse());
+    // A draft named twice is recorded where it stands first, as one at a time would.
+    const first = new Map(rows.map((row) => [String(row.draft.eventId), row] as const).reverse());
+    const named = rows.filter((row) => first.get(row.draft.eventId) === row);
     const inserted = await this.client.query(
       `WITH incoming AS MATERIALIZED (
          SELECT item.value AS draft, item.value->>'actorId' AS actor_id, item.ordinality AS place
-           FROM jsonb_array_elements($4::jsonb) WITH ORDINALITY AS item
-          WHERE NOT EXISTS (SELECT 1 FROM clockgrove.cognitive_events AS recorded
-                             WHERE recorded.tenant_id = $1
-                               AND recorded.event_id = item.value->>'eventId')
+           FROM ROWS FROM (jsonb_array_elements($4::jsonb), unnest($6::text[]))
+                  WITH ORDINALITY AS item (value, event_id, ordinality)
+          WHERE (SELECT true FROM clockgrove.cognitive_events AS recorded
+                  WHERE recorded.tenant_id = $1 AND recorded.event_id = item.event_id) IS NULL
        ), head AS MATERIALIZED (
          SELECT actor.actor_id, coalesce((
                   SELECT max(event.actor_sequence) FROM clockgrove.cognitive_events AS event
@@ -567,17 +571,15 @@ export class PostgreSqlPerceptionStore {
         scope.tenantId,
         scope.worldId,
         scope.timelineId,
-        // A draft named twice is recorded where it stands first, as one at a time would.
         JSON.stringify(
-          rows
-            .filter((row) => drafts.get(row.draft.eventId) === row)
-            .map(({ commandId, draft }) => ({
-              ...draft,
-              commandId,
-              simulationTime: draft.simulationTime.toString(),
-            })),
+          named.map(({ commandId, draft }) => ({
+            ...draft,
+            commandId,
+            simulationTime: draft.simulationTime.toString(),
+          })),
         ),
         authorization.principalId,
+        named.map(({ draft }) => draft.eventId),
       ],
     );
     // Each edge moves to the last revision written: a statement may move a row only once.
