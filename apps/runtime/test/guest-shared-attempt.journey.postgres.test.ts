@@ -4,7 +4,7 @@
 //   refused when the referee is over budget, unavailable or returns an invalid target
 
 import { expect, it } from "vitest";
-import { disclosure, gold, guestWorlds, mark, scratch } from "./guest-shared-world.js";
+import { gold, guestWorlds, mark, scratch } from "./guest-shared-world.js";
 
 it("gives a guest's shared_attempt the referee's refusal, no effect or mark as its outcome", {
   timeout: 120_000,
@@ -44,8 +44,9 @@ it("gives a guest's shared_attempt the referee's refusal, no effect or mark as i
   const none = await call("shared_attempt", { token: a.token, text: gold });
   expect(none.structured).toMatchObject({
     outcome: {
-      status: "committed",
-      ruling: { changed: false, reason: "That action has no supported effect here.", disclosure },
+      status: "refused",
+      code: "no-effect",
+      reason: expect.stringMatching(/^Nothing you can do here matches that\. You could .+\.$/u),
     },
   });
   const shared = await call("shared_attempt", { token: a.token, text: scratch });
