@@ -60,6 +60,18 @@ export class WorldContinuationPendingError extends Error {
 }
 
 /**
+ * A control of the clock or the rules, or a thing's going, stepped without the world's games in a
+ * world whose pack may declare some. The caller reads the pack and runs the command again. Nothing is
+ * written.
+ */
+export class GamesUnreadError extends Error {
+  constructor() {
+    super("the world's games are not read");
+    this.name = "GamesUnreadError";
+  }
+}
+
+/**
  * A step ended a game whose carried table the world's state no longer keeps. The journal reads the
  * table by `key` from its own events and steps again with it (`LockedPartitionState.gameTables`).
  * Nothing is written.

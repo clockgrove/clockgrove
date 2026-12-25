@@ -42,6 +42,7 @@ import { continuationCommandId, type WorldContinuationRecord } from "./world-con
 
 export { installedWorldBehaviorPack } from "./world-command/behavior.js";
 export {
+  GamesUnreadError,
   GameTableForgottenError,
   TrustedCommandIdRefusedError,
   UtilityPrepared,

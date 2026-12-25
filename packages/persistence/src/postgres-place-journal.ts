@@ -29,6 +29,7 @@ import {
   decodeWorldContinuation,
   encodeCanonicalNode,
   encodePartitionCognition,
+  GamesUnreadError,
   isVisitorCommand,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
@@ -58,6 +59,7 @@ import {
   readBringingItem,
 } from "./postgres-visitors.js";
 import {
+  DECLARES_GAMES_SQL,
   decodeLockedPartitionState,
   dueLearners,
   encodeAppend,
@@ -654,7 +656,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         memory.live.settle(false);
         // Work the owner must step first is no answer: the owner steps it on this memory, and the act
         // on top of it. If any of it is out of date, their write fails and both are stepped again.
-        if (error instanceof WorldTimeWorkPendingError) throw error;
+        // Nor is a control asking for the world's games: its caller steps it again with them.
+        if (error instanceof WorldTimeWorkPendingError || error instanceof GamesUnreadError)
+          throw error;
         // Memory may be ahead of the committed place or behind it, so nothing thrown while stepping
         // on it is an answer: the act runs alone, after the writes before it, on committed rows, and
         // the memory is read afresh after it. A decided refusal is a result, not a throw, and batches.
@@ -1135,7 +1139,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
                       state.partition_id),
                     'documentHash', state.document_hash,
                     'stateHash', state.state_hash,
-                    'packContentHash', installation.content_hash) AS aggregate,
+                    'packContentHash', installation.content_hash,
+                    'declaresGames', ${DECLARES_GAMES_SQL}) AS aggregate,
                   state.clock_owner_generation::text AS generation,
                   state.clock_policy::text AS clock_policy,
                   greatest(state.clock_admitted_horizon, state.simulation_time)::text AS horizon,
@@ -1751,6 +1756,7 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId:
       stateHash: state.stateHash,
       rows: state.rows.map(({ table, key, value }) => [table, key, value]),
       packContentHash: memory.locked.packContentHash,
+      declaresGames: memory.locked.declaresGames,
     },
     state.schedules,
     continuation,

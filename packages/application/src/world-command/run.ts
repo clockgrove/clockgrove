@@ -23,6 +23,7 @@ import {
 import { RefereePrepared, withBrought } from "../visitor/families.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import {
+  GamesUnreadError,
   TrustedCommandIdRefusedError,
   UtilityPrepared,
   WorldBehaviorMismatchError,
@@ -42,6 +43,8 @@ import type {
 } from "./types.js";
 import { withdrawGone } from "./visit.js";
 
+type InstalledPolicy = NonNullable<WorldCommandPorts["visitors"]>["policy"] | undefined;
+
 /** Runs a client or trusted world command. Callers decide which command IDs they may use. */
 export async function runWorldCommand(
   request: WorldCommandRequest,
@@ -50,6 +53,8 @@ export async function runWorldCommand(
   changesetId?: string,
   /** The brought thing the world itself takes out, its desk item gone. */
   goneThing?: ObjectId,
+  /** The installed policy, once a control's step asked for it (`GamesUnreadError`). */
+  asked?: Readonly<{ policy: InstalledPolicy }>,
 ): Promise<WorldCommandResult> {
   const { authorization, command, commandBytes, route, authorityDecision } = request;
   const visit =
@@ -73,14 +78,20 @@ export async function runWorldCommand(
     worldId: command.target.worldId,
     timelineId: command.target.timelineId,
   };
-  const allowed = authorityDecision.outcome === "allow";
   const installed =
-    allowed && visit === undefined
-      ? (ports.visitors?.policy ?? (await ports.behavior.visitorPolicyFor?.()))
-      : ports.visitors?.policy;
+    asked?.policy ??
+    ports.visitors?.policy ??
+    (behavior !== undefined && visit === undefined
+      ? await ports.behavior.visitorPolicyFor?.()
+      : undefined);
   const placementPolicy = visit === undefined && behavior !== undefined ? installed : undefined;
-  // A control of the clock or the rules is an event of the world too, and may start a game or end one.
-  const games = visit || behavior || (allowed && installed?.games?.length) ? installed : undefined;
+  const games = visit || behavior || installed?.games?.length ? installed : undefined;
+  // A control of the clock or the rules is an event of the world too, and may start a game or end
+  // one. It reads no pack, so its step asks for the games of a world that has any.
+  const unread =
+    behavior === undefined && installed === undefined && asked === undefined
+      ? ports.behavior.visitorPolicyFor
+      : undefined;
   const perceives =
     behavior === undefined
       ? games
@@ -169,6 +180,8 @@ export async function runWorldCommand(
           (!locked.physicalBranch || locked.clockPolicy?.running !== false)
         )
           throw new BranchRefusedError("branch_clock_running");
+        if (unread && locked.declaresGames !== false && !locked.physicalBranch)
+          throw new GamesUnreadError();
         const began = headOf(locked).simulationTime;
         const settled = (step: WorldCommandAppend) =>
           withGames(journalRequest, locked, step, games, mayStop, perceived, began);
@@ -257,6 +270,7 @@ export async function runWorldCommand(
       games,
     );
   const result = await execute().catch(async (error: unknown) => {
+    if (error instanceof GamesUnreadError) return error;
     if (error instanceof UtilityPrepared && ports.journal.recordUtilityAnswer) {
       const decisions = await error.resolve();
       await ports.journal.recordUtilityAnswer(journalRequest, encodeUtilityDecisions(decisions));
@@ -273,6 +287,10 @@ export async function runWorldCommand(
     await ports.journal.recordRefereeAnswer(journalRequest, answer);
     return execute();
   });
+  if (result instanceof GamesUnreadError)
+    return runWorldCommand(request, ports, ruleControl, changesetId, goneThing, {
+      policy: await ports.behavior.visitorPolicyFor?.(),
+    });
   return {
     commandId: command.commandId,
     outcome: result.outcome === "rejected" ? "rejected" : "committed",

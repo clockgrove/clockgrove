@@ -132,6 +132,8 @@ export interface LockedPartitionState {
   /** The installed pack's id and version, when the read joins its installation. */
   readonly packId?: string;
   readonly packVersion?: string;
+  /** Whether the installed pack declares games, when the read looked: `false` spares reading the pack. */
+  readonly declaresGames?: boolean;
   readonly document: PartitionStateDocument;
   /**
    * The partition as its owner keeps it between acts, when one does: the act then runs on its live

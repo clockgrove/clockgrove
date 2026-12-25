@@ -40,6 +40,8 @@ import {
   encodePartitionCognition,
   type GameTable,
   GameTableForgottenError,
+  isClockCommand,
+  isRuleControlCommand,
   isVisitorCommand,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
@@ -161,6 +163,14 @@ export function text(source: Row, key: string): string {
   return value;
 }
 
+/** Whether the pack installed in world `$2` of tenant `$1` declares games (`declaresGames`). */
+export const DECLARES_GAMES_SQL = `EXISTS (
+  SELECT FROM clockgrove_birth.pack_installations AS installed
+    JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
+   WHERE installed.tenant_id = $1 AND installed.world_id = $2 AND resource.resource_kind = 'policies'
+     AND convert_from(resource.content, 'UTF8')::jsonb->>'type' = 'clockgrove.visitor-policy'
+     AND convert_from(resource.content, 'UTF8')::jsonb->'games' IS NOT NULL)`;
+
 /**
  * Decodes the locked aggregate `begin_command` returned, with its schedule rows and continuation, and
  * verifies them.
@@ -208,7 +218,7 @@ function decodeStoredPartitionState(
     rows: decodeStateRows(aggregate.rows),
     schedules,
   };
-  const { packContentHash, packId, packVersion } = aggregate;
+  const { packContentHash, packId, packVersion, declaresGames } = aggregate;
   return {
     revision: stored.revision,
     coveredHeadSequence: BigInt(text(aggregate, "coveredHeadSequence")),
@@ -216,6 +226,7 @@ function decodeStoredPartitionState(
     ...(typeof packId === "string" && typeof packVersion === "string"
       ? { packId, packVersion }
       : {}),
+    ...(typeof declaresGames === "boolean" ? { declaresGames } : {}),
     document: decodePartitionState(stored, cognition),
     schedules,
     ...(continuation === undefined
@@ -459,8 +470,12 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           }
         }
         // Rule controls order their event with physical commands in every world partition.
+        // A control reads no pack, so this says whether its step needs the pack's games.
+        const { type } = request.command;
+        const control =
+          isClockCommand(type) || isRuleControlCommand(type) || type === MEDIA_WITHDRAWAL;
         const ready = await this.client.query(
-          `SELECT timeline.kind FROM clockgrove.worlds AS world
+          `SELECT timeline.kind${control ? `, ${DECLARES_GAMES_SQL} AS declares_games` : ""} FROM clockgrove.worlds AS world
             JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id)
             WHERE world.tenant_id = $1 AND world.world_id = $2 AND timeline.timeline_id = $3
               AND world.lifecycle_status = 'ready' AND timeline.state = 'active'
@@ -472,7 +487,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           ],
         );
         if (ready.rows.length !== 1) throw new JournalRouteNotFoundError(route.partitionId);
-        physicalBranch = record(ready.rows[0], "ready timeline").kind === "branch";
+        const { kind, declares_games: declaresGames } = record(ready.rows[0], "ready timeline");
+        physicalBranch = kind === "branch";
         if (physicalBranch && request.command.type === "world.advance") {
           const { rows } = await this.client.query(
             "SELECT clockgrove.branch_changeset_readiness($1,$2,$3,$4,$5) AS status",
@@ -580,7 +596,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         const append = await asWorldOwner(this.client, request.authorization, owner, async () => {
           const cognition = await readPartitionCognition(this.client, key, physicalBranch);
           const locked = decodeLockedPartitionState(
-            opened.aggregate,
+            control
+              ? { ...record(opened.aggregate, "partition state"), declaresGames }
+              : opened.aggregate,
             schedules,
             continuation,
             cognition,
