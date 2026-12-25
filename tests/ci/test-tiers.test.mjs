@@ -43,7 +43,7 @@ it("makes a config's timeouts guards against a hang, four times as long", () => 
   expect(configTimeouts(config)).toEqual({
     testTimeout: 120_000,
     hookTimeout: 240_000,
-    expect: { requireAssertions: true, poll: { interval: 50, timeout: 120_000 } },
+    expect: { requireAssertions: true, poll: { interval: 50, timeout: 60_000 } },
   });
   expect(configTimeouts({})).toEqual({});
 });
