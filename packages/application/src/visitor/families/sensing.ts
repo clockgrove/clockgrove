@@ -6,6 +6,7 @@ import {
   witnessedSpeech,
 } from "@clockgrove/kernel";
 import { settling } from "../act.js";
+import { senseFacts } from "../bodies.js";
 import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_SPEECH } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { offer } from "../offers.js";
@@ -67,6 +68,11 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
       }),
   ],
   reads: ({ payload }) => ({ named: textsIn(payload) }),
+  facts: {
+    // Rule replay is given the position alone of what a visitor found: no rule may know it.
+    [VISITOR_SENSE]: (state, event) =>
+      event.payload === undefined ? state : senseFacts(state, event),
+  },
   run(act, { sense }) {
     const { policy, spaceId, state, senses, personaId } = act;
     const settlement = { ...settling(act), action: sense };

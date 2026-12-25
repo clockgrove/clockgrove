@@ -29,7 +29,6 @@ import {
   decodeCatchUpWorkflowEnvelope,
   decodeIngestionWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
-  type EventlessContinuationCommit,
   emitModerationJudgement,
   ForkRefusedError,
   type HeldChoice,
@@ -69,6 +68,7 @@ import {
   type StoredCommandProposal,
   type TurnCommandRecord,
   type TurnFiber,
+  type UnshownCommit,
   VISITOR_TRANSITION,
   VISITOR_WAIT,
   type WakeTriagePolicy,
@@ -1538,13 +1538,18 @@ export class SpaceDO extends OwnerAdapter {
           this.restCheckAt = clockNow() + REST_CHECK_MS;
           await this.retainAlarm(scope, generation);
           const plan = await this.withOwner(async (owner) => {
+            const found = await owner.clockAlarmPlan(scope, this.now(), generation);
+            if (found.played) return found;
             await owner.catchUpToEarned(scope, this.now(), generation);
             return owner.clockAlarmPlan(scope, this.now(), generation);
           }, true);
           this.mayHaveRested = false;
+          // A restart lost what an act left to live through; the record still says how far time goes.
+          if (plan.played && plan.nextAlarmAt !== null) return this.livePlayed(scope);
           this.notifyScene();
           await this.reconcile(scope, generation, plan);
         });
+        await this.lived();
         return null;
       }),
     );
@@ -2075,13 +2080,7 @@ export class SpaceDO extends OwnerAdapter {
   /** Each hint only schedules its work; one failing never skips the other. */
   private committed(input?: WorldCommandInput): JournalPostCommitNotifier {
     return {
-      notify: async (
-        result,
-        eventlessContinuation,
-        timelineKind,
-        newlyCommitted,
-        startingThings,
-      ) => {
+      notify: async (result, unshown, timelineKind, newlyCommitted, startingThings) => {
         // Only a visitor action ends an idle interval. A clock advance or other command a
         // person's principal submits is not the persona acting in the room.
         if (
@@ -2103,7 +2102,7 @@ export class SpaceDO extends OwnerAdapter {
         const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
         await Promise.allSettled([
           worldReactionNotifier(this.environment, waitUntil).notify(result),
-          this.scheduleRulePass(result, eventlessContinuation),
+          this.scheduleRulePass(result, unshown),
           ...(timelineKind === "branch"
             ? [this.schedulePerceptionPass(result, true)]
             : [
@@ -2325,20 +2324,18 @@ export class SpaceDO extends OwnerAdapter {
    * awaited by the command. Each pass resumes pending firings and evaluates one committed command; a
    * pass that moved the cursor short of the delivered command's events runs again at once. A failed or
    * timed-out pass is logged by class; its gap and pending firings are left for the next pass. Each
-   * rule command is an owner entry of its own, so its commit schedules the pass its events need.
+   * rule command is an owner entry of its own, so its commit schedules the pass its events need. The
+   * pass goes to where the command's events end, though its answer may withhold them (`unshown`).
    */
   protected async scheduleRulePass(
     result: JournalExecuteResult,
-    eventlessContinuation?: EventlessContinuationCommit,
+    unshown?: UnshownCommit,
   ): Promise<void> {
     if (result.outcome === "rejected") return;
     const last = result.events.at(-1);
-    const target =
-      last === undefined
-        ? eventlessContinuation
-        : { scope: last, partitionSequence: last.partitionSequence };
+    const target = unshown ?? (last && { scope: last, partitionSequence: last.partitionSequence });
     if (target !== undefined)
-      this.queueRulePass(target, undefined, last?.commandId ?? eventlessContinuation?.commandId);
+      this.queueRulePass(target, undefined, last?.commandId ?? unshown?.commandId);
   }
   /** The state this owner's last rule pass reached, so its next pass need not replay to it. */
   readonly #ruleReached: { state?: RulePassState } = {};
@@ -2497,9 +2494,11 @@ export class SpaceDO extends OwnerAdapter {
     this.played = living;
     this.state.waitUntil(
       living
-        .catch((error: unknown) =>
-          console.error("played time not lived through", error instanceof Error ? error.name : ""),
-        )
+        .catch((error: unknown) => {
+          // The next read lives through what is left (`liveThrough`), if no alarm has by then.
+          this.mayHaveRested = true;
+          console.error("played time not lived through", error instanceof Error ? error.name : "");
+        })
         .finally(() => {
           if (this.played === living) this.played = undefined;
         }),

@@ -30,6 +30,7 @@ const clock = vi.hoisted(() => ({
   resume: vi.fn<PostgreSqlCommandOwner["resume"]>(),
   unattended: vi.fn<PostgreSqlCommandOwner["unattended"]>(async () => null),
   catchUp: vi.fn<PostgreSqlCommandOwner["catchUpToEarned"]>(),
+  live: vi.fn<PostgreSqlCommandOwner["livePlayed"]>(),
   look: vi.fn<PostgreSqlCommandOwner["look"]>(),
 }));
 vi.mock("../src/cloudflare-entry.js", () => ({
@@ -44,6 +45,7 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       resume: typeof clock.resume;
       unattended: typeof clock.unattended;
       catchUpToEarned: typeof clock.catchUp;
+      livePlayed: typeof clock.live;
       look: typeof clock.look;
     }) => Promise<unknown>,
   ) =>
@@ -56,8 +58,10 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       resume: clock.resume,
       unattended: clock.unattended,
       catchUpToEarned: clock.catchUp,
+      livePlayed: clock.live,
       look: clock.look,
     }),
+  ruleExecutionEnabled: () => true,
   composeRuntime: vi.fn(),
   runtimeLogger: () => ({ log: vi.fn() }),
   worldReactionNotifier: vi.fn(),
@@ -264,6 +268,30 @@ it("says a look may show a rested world's old state until its due time is lived 
   clock.unattended.mockClear();
   expect(await rested()).toBe(false);
   expect(clock.unattended).not.toHaveBeenCalled();
+});
+
+it("answers a read after a restart only once what an act left is lived through", async () => {
+  // A new owner: only the record says an act's time is still to be lived through.
+  const { owner } = await alarmFixture();
+  clock.unattended.mockResolvedValue(false);
+  clock.plan.mockResolvedValue({ policyVersion: 7n, nextAlarmAt: 12345, played: true });
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  // An attempt that fails leaves it to the next read.
+  clock.live.mockRejectedValueOnce(new WorldCatchingUpError());
+  expect(await owner.liveThrough(scope, context)).toMatchObject({ ok: false });
+  expect(await owner.mayRest(scope)).toBe(true);
+  const living = Promise.withResolvers<Awaited<ReturnType<typeof clock.live>>>();
+  clock.live.mockReturnValueOnce(living.promise);
+  let answered = false;
+  const read = owner.liveThrough(scope, context).then((reply) => {
+    answered = true;
+    return reply;
+  });
+  await vi.waitFor(() => expect(clock.live).toHaveBeenCalledTimes(2));
+  expect(answered).toBe(false);
+  living.resolve({ owner: {}, lived: true } as Awaited<typeof living.promise>);
+  expect(await read).toMatchObject({ ok: true });
+  expect(await owner.mayRest(scope)).toBe(false);
 });
 
 it("retains recovery alarm and activation identity when processing fails", async () => {

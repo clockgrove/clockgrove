@@ -28,12 +28,11 @@ import {
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
+  changesWorld,
   decodeStoredPartitionDocument,
   executeWorldCommand,
   LivePartition,
-  replayCommons,
-  replayMobility,
-  replayRecordedUse,
+  replayVisitorEvent,
   type WorldCommandAppend,
 } from "../src/index.js";
 import { askingFamily } from "../src/visitor/families/asking.js";
@@ -138,6 +137,17 @@ const world = createWorldState({
     thing("dog", { needs, useCondition: { mark: 2, damageEventId: "bite" } }),
     thing("keeper", { conversationMode: "cognitive" }),
   ].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)),
+  visitors: [
+    {
+      ...visitor,
+      worldMembershipId: "member",
+      spaceId: hall,
+      placedBy: "joined",
+      turn: 1,
+      discoveries: [],
+      crossings: [],
+    },
+  ],
 } as never);
 const RANDOM = serializeNamedRandomState(
   initializeNamedRandomStreams({ version: 1, seed: "hall" }, []),
@@ -266,10 +276,9 @@ async function live(
   };
   const next = append.state && decodeStoredPartitionDocument(append.state).state;
   // What the journal says happened gives the same world, whatever it was decided from.
-  const replayed = append.events.reduce((at, { type: told, payload: fact }) => {
-    if (told === "visitor.mobility") return replayMobility(at, fact);
-    if (told === "visitor.commons") return replayCommons(at, fact);
-    if (told === "visitor.use") return replayRecordedUse(at, fact);
+  const replayed = append.events.reduce((at, event) => {
+    const { type: told, payload: fact } = event;
+    if (changesWorld(told)) return replayVisitorEvent(at, event);
     const { kernelEvent } = (fact ?? {}) as { kernelEvent?: never };
     return kernelEvent ? reduceWorldEvent(at, decodeCanonicalNode(kernelEvent) as WorldEvent) : at;
   }, state);

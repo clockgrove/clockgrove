@@ -227,4 +227,24 @@ it("moves time by each act's length and by nothing else", {
   );
   expect(moved.ok).toBe(false);
   expect((await clockOf(worldId!)).now).toBe(String(now));
+
+  // Waits, timed acts and a stopped game leave the state their record gives when replayed.
+  for (const [{ world }, scope] of [
+    [either, mine.world],
+    [play, timed.world],
+  ] as const) {
+    const journal = async (body: object) => {
+      const asked = { schemaVersion: 1, ...scope, ...body };
+      const answer = await poster(world.origin)(
+        "/v1/runtime/journal",
+        asked,
+        world.owner.credential,
+      );
+      return (await answer.json()) as Record<string, unknown>;
+    };
+    const { journalHead } = await journal({});
+    expect(await journal({ replayTo: journalHead })).toMatchObject({
+      replay: { status: "replayed", matchesLive: true },
+    });
+  }
 });

@@ -7,7 +7,6 @@ import {
   lookAsVisitor,
   type MobilityAction,
   type MobilityState,
-  replayVisitorTransition,
   replayVisitorUse,
   type VisitorTransition,
   visitorInventory,
@@ -180,21 +179,12 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
     { kind: "moved", fromSpaceId: "beacon.hall", exit: "north", spaceId: "beacon.gallery" },
     { kind: "moved", fromSpaceId: "beacon.gallery", exit: "up", spaceId: "beacon.tower" },
   ]);
-  let restored: SpaceId | null = null;
-  for (const transition of history) {
-    const result = replayVisitorTransition(restored, transition);
-    if (!result.ok) throw new Error(result.code);
-    restored = result.spaceId;
-  }
-  expect(restored).toBe("beacon.tower");
+  const restored = history.at(-1)!.spaceId;
   expect(decideVisitorAction(policy, restored, { kind: "join" })).toEqual({
     ok: true,
     spaceId: "beacon.tower",
     transition: null,
   });
-  const discontinuity = { ok: false, code: "discontinuous-history" };
-  expect(replayVisitorTransition(restored, history[0]!)).toEqual(discontinuity);
-  expect(replayVisitorTransition(restored, history[1]!)).toEqual(discontinuity);
 });
 
 it("moves only accessible lighthouse objects under inherited limits and character acceptance", async () => {

@@ -25,11 +25,12 @@ const KERNEL_EVENT_TYPES: ReadonlySet<string> = new Set(WORLD_KERNEL_EVENT_TYPES
 export type PhysicalReplayPosition = Pick<StoredEvent, "partitionSequence" | "eventId" | "type">;
 export type PhysicalReplayEvent = PhysicalReplayPosition &
   Partial<
-    Pick<StoredEvent, "commandId" | "payload" | "payloadHash" | "ruleFiringId" | "simulationTime">
+    Pick<
+      StoredEvent,
+      "commandId" | "payload" | "payloadHash" | "ruleFiringId" | "simulationTime" | "attribution"
+    >
   > & {
     readonly privacyClass?: string;
-    /** Whose act a visitor's event was: what it did to another's thing is known by it. */
-    readonly attribution?: { readonly personaId?: string };
   };
 
 /** A physical replay may consume position-only markers for nonphysical journal entries. */
@@ -159,7 +160,7 @@ export async function replayPartition(
       }
       eventsApplied += kernelEvents.length;
       if (visitor) {
-        state = replayVisitorEvent(state, visitor.type, visitor.payload);
+        state = replayVisitorEvent(state, visitor);
         eventsApplied++;
       }
       first = cursor + 1;
@@ -302,7 +303,12 @@ export async function verifyPartitionReplay(
     applied += reached.eventsApplied;
     return reached;
   };
-  for (const ref of mode === "diagnostic" ? listed : []) {
+  // A snapshot that folded other events holds another state, so its hash says nothing of this one.
+  const { kernelRegistryHash } = snapshotCompatibility(committed.packContentHash);
+  const comparable = listed.filter(
+    (ref) => ref.compatibility.kernelRegistryHash === kernelRegistryHash,
+  );
+  for (const ref of mode === "diagnostic" ? comparable : []) {
     const { stateHash } = recordedForm(await advance(ref.coveredPartitionSequence), ref.stateHash);
     checkpoints.push({
       snapshotId: ref.snapshotId,

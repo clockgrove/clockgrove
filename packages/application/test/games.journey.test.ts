@@ -2,7 +2,7 @@
 // test-seconds: 4
 // test-claim: A game starts on an event of any committed command, a clock control and an earlier chunk
 //  of an unfinished one included, by what the event refers to, a deed told, an amount
-//  changed and a claim that lapsed included, and never by its words; a stopped world takes only its own due work; and a receipt says nothing of the games an act touched elsewhere.
+//  changed and a claim that lapsed included, and never by its words; it ends by who holds a thing in the world's state; a stopped world takes only its own due work; and a receipt says nothing of the games an act touched elsewhere.
 import { createWorldState, eventRefersTo } from "@clockgrove/domain";
 import { serializeNamedRandomState } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -27,14 +27,14 @@ import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const base = await scenarioInput(scenarios.weather);
 const behavior = base.pack.pack;
-const start = createWorldState(base.partition.state);
-const spaceId = start.entities.find(({ objectId }) => objectId === "den-mouth")!.spaceId;
+const unvisited = createWorldState(base.partition.state);
+const spaceId = unvisited.entities.find(({ objectId }) => objectId === "den-mouth")!.spaceId;
 const scope = {
   ...FIXTURE_SCOPE,
-  tenantId: start.tenantId,
-  worldId: start.worldId,
-  timelineId: start.timelineId,
-  partitionId: start.partitionId,
+  tenantId: unvisited.tenantId,
+  worldId: unvisited.worldId,
+  timelineId: unvisited.timelineId,
+  partitionId: unvisited.partitionId,
   spaceId,
 };
 const [ada, bo] = ["ada", "bo"].map((name) => ({
@@ -42,6 +42,10 @@ const [ada, bo] = ["ada", "bo"].map((name) => ({
   worldMembershipId: `${name}-member`,
   personaId: name,
 }));
+const start = createWorldState({
+  ...unvisited,
+  visitors: [{ ...ada, spaceId, placedBy: "ada-joined", turn: 1, discoveries: [], crossings: [] }],
+} as never);
 const over = { name: "Over", says: "It is over.", result: "neither", others: "neither" };
 const game = (on: object, more: object = {}) => ({
   id: "g",
@@ -184,6 +188,26 @@ it("pauses the clock again when starting it ends the game that stops the world",
   );
   await act("ResumeWorld", {});
   expect([games()!.over, clock().running]).toEqual(["game-1", false]);
+});
+
+it.each([true, false])("judges who holds a thing by the thing itself (live %s)", async (live) => {
+  const held = { is: "player-holds", thing: "den-mouth" };
+  const ending = { ...over, id: "end", how: "In hand.", when: held, who: "any", result: "win" };
+  const ends = async (personaId: string) => {
+    const heldBy = { kind: "persona", personaId };
+    const entities = start.entities.map((thing) =>
+      thing.objectId === "den-mouth" ? { ...thing, heldBy } : thing,
+    );
+    const { act, games } = world(
+      game({ type: "ClockPolicyChanged" }, { endings: [ending] }),
+      live,
+      createWorldState({ ...start, entities } as never),
+    );
+    await act("ResumeWorld", {});
+    return [games()!.open.length, games()!.ended.length];
+  };
+  expect(await ends("ada")).toEqual([0, 1]);
+  expect(await ends("bo")).toEqual([1, 0]);
 });
 
 it("starts no game for a thing that is only spoken of", async () => {

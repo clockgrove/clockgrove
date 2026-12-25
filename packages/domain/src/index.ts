@@ -87,6 +87,7 @@ export * from "./spatial.js";
 export * from "./surface.js";
 export * from "./trades.js";
 export * from "./utility/index.js";
+export * from "./visitor-body.js";
 export * from "./wellbeing/index.js";
 export * from "./without-thing.js";
 export * from "./work.js";

@@ -77,7 +77,6 @@ import type {
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_READ_LIMIT } from "./postgres-cognitive-journal.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
-import { PostgreSqlJournalRangeSource } from "./postgres-journal-range.js";
 import { asWorldOwner } from "./postgres-partition-cognition.js";
 import { PostgreSqlPerceptionStore } from "./postgres-perceptions.js";
 import { admitPreviewActivity } from "./postgres-preview-activity.js";
@@ -196,9 +195,7 @@ export class PostgreSqlBranchTimelines {
       ...scope,
       ...(context.spaceId === undefined ? {} : { spaceId: context.spaceId }),
     };
-    // The contiguous journal can include non-public events. Keep the inspector’s ceiling
-    // for that read while birth and snapshot reads stay public.
-    return verifyBranchReplay(authorization, partition, record, mode, this.ports(context));
+    return verifyBranchReplay(authorization, partition, record, mode, this.ports(scope));
   }
 
   /** Rebuild a named historical material checkpoint under the original author's current grants. */
@@ -400,7 +397,7 @@ export class PostgreSqlBranchTimelines {
     if (inherited === undefined) return undefined;
     const record = await this.systemManifest(scope, false);
     const manifest = verifyForkManifest(record, scope);
-    const ports = this.ports(authorization);
+    const ports = this.ports(scope);
     const key = JSON.stringify([
       scope.tenantId,
       scope.worldId,
@@ -1007,7 +1004,7 @@ export class PostgreSqlBranchTimelines {
     const { manifest } = record;
     if (record.manifestHash !== manifestHash) throw new BranchRefusedError("branch_base_mismatch");
     const authorization = publicAuthorization(caller);
-    const ports = this.ports(authorization);
+    const ports = this.ports(target);
     const documents = new Map<ForkPartitionHead["partitionId"], PartitionStateDocument>();
     for (const head of manifest.partitionHeads) {
       const base = await branchBaseState(
@@ -1125,7 +1122,7 @@ export class PostgreSqlBranchTimelines {
       authorization,
       { ...target, partitionId: head.partitionId },
       record,
-      this.ports(authorization),
+      this.ports(target),
     );
     return { record, head, world: base.base.state };
   }
@@ -1221,7 +1218,7 @@ export class PostgreSqlBranchTimelines {
           cut.authorization,
           { ...target, partitionId: cut.head.partitionId },
           cut.record,
-          this.ports(cut.authorization),
+          this.ports(target),
         );
         const document = forkReadDocument(base, queue);
         if (!document) throw new BranchRefusedError("branch_base_incomplete");
@@ -1268,7 +1265,7 @@ export class PostgreSqlBranchTimelines {
       authorization,
       { ...target, partitionId: head.partitionId },
       record,
-      this.ports(authorization),
+      this.ports(target),
     );
     return { record, head, base };
   }
@@ -1429,7 +1426,7 @@ export class PostgreSqlBranchTimelines {
       authorization,
       partition,
       record,
-      this.ports(authorization),
+      this.ports(scope),
       { requireExactSnapshot: true },
     );
     if (snapshot === undefined || resumable === undefined)
@@ -1606,12 +1603,7 @@ export class PostgreSqlBranchTimelines {
     to: bigint,
     ruleReplay = false,
   ) {
-    const ports = {
-      ...this.ports(authorization),
-      ...(ruleReplay
-        ? { events: new PostgreSqlRuleReplayReader(this.client, authorization, scope.worldId) }
-        : {}),
-    };
+    const ports = this.ports(scope);
     const base = await branchBaseState(authorization, scope, record, ports, {
       requireExactSnapshot: true,
     });
@@ -1619,20 +1611,36 @@ export class PostgreSqlBranchTimelines {
       scope,
       { state: base.branchState, coveredPartitionSequence: base.base.coveredPartitionSequence },
       to,
-      ports,
+      ruleReplay
+        ? {
+            ...ports,
+            events: new PostgreSqlRuleReplayReader(this.client, authorization, scope.worldId),
+          }
+        : ports,
     );
   }
 
-  private ports(
-    authorization: RuntimeAuthorizationContext,
-  ): Omit<BranchReplayPorts, "events"> & { readonly events: JournalRangeReader } {
+  /**
+   * A visitor's private evidence is part of the state a branch starts from, so the world's own system
+   * principal folds the journal, as it reads the manifest. The caller's rights are checked before.
+   */
+  private ports({
+    tenantId,
+    worldId,
+  }: Pick<WorldPartitionScope, "tenantId" | "worldId">): BranchReplayPorts {
     return {
       ...this.replayPorts,
       snapshots: new PostgreSqlSnapshotStore(this.client),
       birth: new PostgreSqlWorldProvisioningStore(this.client),
-      events: new JournalRangeReader(
-        new PostgreSqlJournalRangeSource(this.client, authorization),
-        JOURNAL_EVENT_REGISTRY,
+      events: new PostgreSqlRuleReplayReader(
+        this.client,
+        {
+          tenantId,
+          principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
+          privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+        },
+        worldId,
+        "recovery",
       ),
     };
   }

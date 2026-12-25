@@ -5,7 +5,6 @@ import type {
   EncodedScheduleItem,
   EncodedStateRow,
   EncodedWorldContinuation,
-  EventlessContinuationCommit,
   InstalledVisitorPolicy,
   JournalExecuteRequest,
   JournalExecuteResult,
@@ -16,6 +15,7 @@ import type {
   RuntimeMetrics,
   StoredLearnedCognition,
   TimelineClockPolicy,
+  UnshownCommit,
   WorldCommandAppend,
   WorldCommandJournal,
   WorldCommandStep,
@@ -56,8 +56,7 @@ import {
   recordMetric,
   stateRowChanges,
   UtilityPrepared,
-  VISITOR_HEARING,
-  VISITOR_SENSE,
+  visitorsOf,
 } from "@clockgrove/application";
 import {
   ContractDecodeError,
@@ -75,6 +74,12 @@ import {
   insertPartitionCognition,
   readPartitionCognition,
 } from "./postgres-partition-cognition.js";
+import {
+  type PlaceCaller,
+  PlaceVisitors,
+  unshownCommit,
+  writesVisitorEvidence,
+} from "./postgres-place-visitors.js";
 import { assertPreviewRunActive } from "./postgres-preview-runs.js";
 import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
@@ -84,12 +89,10 @@ import {
   withClientTransaction,
 } from "./postgres-transaction.js";
 import {
+  admitVisitor,
   lockedGoneThing,
-  lockedPhysicalSounds,
-  lockedVisitorAnchor,
-  possessionsAt,
+  placeBrought,
   readGameTable,
-  readsEveryone,
   withVisitorEvidence,
 } from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
@@ -376,7 +379,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     let lockWaitMs: number | undefined;
     // What the step handed to `append_command`; unset when the command was already decided.
     let written: WorldCommandAppend | undefined;
-    let eventlessContinuation: EventlessContinuationCommit | undefined;
+    let unshown: UnshownCommit | undefined;
     let learnedFailure: LearnedReadFailure | undefined;
     const family = commandFamily(request.command);
     try {
@@ -526,49 +529,28 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           timelineId: request.command.target.timelineId,
           partitionId: route.partitionId,
         };
-        let visitor:
-          | Pick<
-              LockedPartitionState,
-              "holdings" | "visitorAnchor" | "brought" | "bringing" | "marks" | "withdrawal"
-            >
-          | undefined;
+        const place = { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId };
+        let caller: PlaceCaller | undefined;
+        let admitted: Pick<LockedPartitionState, "brought" | "bringing" | "marks" | "withdrawal"> =
+          {};
         if (isVisitorCommand(request.command.type)) {
           const { worldMembershipId, personaId } = request.command.attribution;
           if (!worldMembershipId || !personaId)
             throw new AuthorizationRefusedError("You do not have permission to visit this world.");
-          visitor = await lockedVisitorAnchor(
+          const { roles } = request.authorityDecision.inputs;
+          const { principalId } = request.authorization;
+          caller = { principalId, worldMembershipId, personaId, roles };
+          admitted = await admitVisitor(
             this.client,
-            {
-              ...key,
-              worldId: request.command.target.worldId,
-              spaceId: route.spaceId,
-              worldMembershipId,
-              personaId,
-            },
+            { ...place, worldMembershipId, personaId },
             request.authorization,
-            request.authorityDecision.inputs.roles,
+            roles,
             request.command,
-            visitorPolicy,
           );
-        }
-        const gone =
-          request.command.type === MEDIA_WITHDRAWAL
-            ? await lockedGoneThing(
-                this.client,
-                { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId },
-                request.command.payload,
-              )
-            : undefined;
-        const physicalSounds =
-          !visitor && visitorPolicy && readsEveryone(visitorPolicy, request.command.type)
-            ? await lockedPhysicalSounds(
-                this.client,
-                { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId },
-                request.authorization,
-                physicalBranch,
-                visitorPolicy,
-              )
-            : undefined;
+        } else if (request.command.type === MEDIA_WITHDRAWAL)
+          admitted = await lockedGoneThing(this.client, place, request.command.payload);
+        const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
+        const holds = readsPossessions(request.command) || learning?.possessions;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
         const clockPolicy = await readTimelineClockPolicy(this.client, key);
@@ -694,20 +676,22 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               >;
             }
           }
-          if (readsPossessions(request.command) || learning?.possessions) {
-            visitor = {
-              holdings: {
-                possessions: await possessionsAt(
-                  this.client,
-                  {
-                    ...key,
-                    worldId: owner.worldId,
-                    spaceId: route.spaceId,
-                  },
-                  physicalBranch,
-                ),
-                presentPersonas: [],
-              },
+          let visiting: Partial<LockedPartitionState> = {};
+          if (caller !== undefined || asked.everyone || holds) {
+            const visitors = new PlaceVisitors(
+              { visitors: visitorsOf(locked.document.state) },
+              admitted.brought ?? (await placeBrought(this.client, place, physicalBranch)),
+            );
+            await visitors.readRights(this.client, place, asked);
+            visiting = {
+              ...(caller !== undefined
+                ? visitors.visitorFacts({ ...asked, caller }, request.command.payload).locked
+                : asked.everyone
+                  ? visitors.physicalFacts().locked
+                  : {}),
+              ...(holds && {
+                holdings: { possessions: visitors.possessions, presentPersonas: [] },
+              }),
             };
           }
           const stepStarted = Date.now();
@@ -758,9 +742,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 ...(isVisitorCommand(request.command.type)
                   ? { live: new LivePartition(locked.document) }
                   : {}),
-                ...visitor,
-                ...gone,
-                ...physicalSounds,
+                ...visiting,
+                ...admitted,
                 ...(physicalBranch ? { physicalBranch: true } : {}),
                 ...(changesetId !== undefined
                   ? { branchAuthoringAuthorized: true, branchPriorRule }
@@ -793,16 +776,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               throw error;
             return error;
           }
-          if (
-            locked.continuation !== undefined &&
-            stepped.outcome === "committed" &&
-            stepped.events.length === 0
-          )
-            eventlessContinuation = {
-              commandId: request.command.commandId,
-              scope: { ...key, worldId: request.command.target.worldId },
-              partitionSequence: locked.coveredHeadSequence,
-            };
+          unshown = unshownCommit(request, stepped, locked);
           learnedFailure ??= stepped.learnedReadFailure;
           idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;
           if (stage === "after-kernel") throw new WorldCommandFaultInjectedError(stage);
@@ -878,10 +852,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             ),
             appendStage,
           ]);
-        const privateVisitorFacts = append.events.some(
-          ({ type }) => type === VISITOR_SENSE || type === VISITOR_HEARING,
-        );
-        const appended = privateVisitorFacts
+        const appended = writesVisitorEvidence(append.events)
           ? await withVisitorEvidence(this.client, request.authorization, appendCommand)
           : await appendCommand();
         written = append;
@@ -990,7 +961,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           try {
             await this.notifier.notify(
               result,
-              eventlessContinuation,
+              unshown,
               physicalBranch ? "branch" : "live",
               written !== undefined,
               written?.startingThings,

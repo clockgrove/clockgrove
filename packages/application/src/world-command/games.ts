@@ -6,11 +6,19 @@ import {
   type GamesState,
   gameFactOf,
   personOf,
-  samePerson,
   validateGamesState,
+  visitorKey,
   type WorldState,
 } from "@clockgrove/domain";
-import { placeAfter, settleGames, thingsOf, type VisitorMap, versionOf } from "@clockgrove/kernel";
+import {
+  isPlaced,
+  settleGames,
+  thingsOf,
+  type VisitorMap,
+  versionOf,
+  visitorsOf,
+  type WorldVisitors,
+} from "@clockgrove/kernel";
 import { isTrustedId } from "../authority-decision.js";
 import { decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
 import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
@@ -19,16 +27,12 @@ import { computePayloadHash, verifyJournalRequest } from "../journal-verificatio
 import { encodePartitionState, plainValue } from "../partition-state.js";
 import { CLOCK_POLICY_CHANGED, transitionTimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
-import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_TRANSITION } from "../visitor/events.js";
-import {
-  VISITOR_BROUGHT,
-  VISITOR_JOIN,
-  VISITOR_LEAVE,
-  VISITOR_WITHDRAW,
-} from "../visitor/families.js";
+import { visitorOf } from "../visitor/bodies.js";
+import { VISITOR_COMMONS, VISITOR_TRANSITION } from "../visitor/events.js";
+import { VISITOR_JOIN, VISITOR_LEAVE, VISITOR_WITHDRAW } from "../visitor/families.js";
 import { isRecord } from "../visitor/reading.js";
 import { decodeVisitorTransition } from "../visitor/transitions.js";
-import { isVisitorCommand, visitorPossession } from "../visitor-command.js";
+import { isVisitorCommand } from "../visitor-command.js";
 import {
   decodeWorldContinuation,
   encodeWorldContinuation,
@@ -105,49 +109,31 @@ export function withoutGames<
   });
 }
 
-/** Where each visitor stands after the act. */
-function visitorsAfter(locked: LockedPartitionState, events: readonly JournalEventDraft[]) {
-  let visitors = locked.visitorListeners ?? [];
+/** Where each visitor who may be here stands after the act, by the state it left, and who joined by it. */
+function visitorsAfter(
+  locked: LockedPartitionState,
+  events: readonly JournalEventDraft[],
+  after: Pick<WorldVisitors, "all">,
+) {
+  const allowed = new Set((locked.visitorListeners ?? []).map(visitorKey));
   let arrived: GamePerson | undefined;
   for (const event of events) {
     if (event.type !== VISITOR_TRANSITION) continue;
-    const { principalId, worldMembershipId, personaId } = event.attribution;
-    if (!principalId || !worldMembershipId || !personaId)
-      throw new TypeError("a visitor event names its visitor");
-    const transition = decodeVisitorTransition(event);
-    const spaceId = placeAfter(transition);
-    const person = { principalId, worldMembershipId, personaId };
-    if (transition.kind === "joined") arrived = person;
-    visitors = [
-      ...visitors.filter((visitor) => !samePerson(visitor, person)),
-      ...(spaceId === null ? [] : [{ ...person, spaceId }]),
-    ];
+    const person = visitorOf(event.attribution);
+    allowed.add(visitorKey(person));
+    if (decodeVisitorTransition(event).kind === "joined") arrived = person;
   }
+  const visitors = after
+    .all()
+    .filter(isPlaced)
+    .filter((body) => allowed.has(visitorKey(body)))
+    .map(({ principalId, worldMembershipId, personaId, spaceId }) => ({
+      principalId,
+      worldMembershipId,
+      personaId,
+      spaceId,
+    }));
   return { visitors, arrived };
-}
-
-/** Who holds each thing in a hand after the act. */
-function holdersAfter(locked: LockedPartitionState, events: readonly JournalEventDraft[]) {
-  const holders = new Map(
-    (locked.holdings?.possessions ?? locked.hands ?? []).map((possession) => [
-      possession.objectId as string,
-      possession.holder,
-    ]),
-  );
-  for (const event of events) {
-    if (event.type !== VISITOR_MOBILITY && event.type !== VISITOR_BROUGHT) continue;
-    const { payload } = event;
-    // A thing carried from one place to another stays in the hand that carries it.
-    if (!isRecord(payload) || payload.kind === "crossSpace") continue;
-    const objectId = isRecord(payload.action) ? payload.action.objectId : payload.objectId;
-    const possession = visitorPossession(event);
-    if (possession) holders.set(possession.objectId, possession.holder);
-    else holders.delete(String(objectId));
-  }
-  return (personaId: string, thing: string) => {
-    const holder = holders.get(thing);
-    return holder?.kind === "persona" && holder.personaId === personaId;
-  };
 }
 
 /** Whether the event is about `thing`: its own payload refers to it, whatever its words say. */
@@ -224,11 +210,19 @@ export function withGames(
   const thing = live ? (id: string) => live.thing(id) : thingsOf(versionOf(after!.state));
   const acted = BigInt(events.at(-1)?.simulationTime ?? 0);
   const time = (acted > state.simulationTime ? acted : state.simulationTime) as SimTimeMs;
-  const { visitors, arrived } = visitorsAfter(locked, events);
+  const { visitors, arrived } = visitorsAfter(
+    locked,
+    events,
+    live ? live.visitors : visitorsOf(after!.state),
+  );
+  const holds = (personaId: string, id: string) => {
+    const holder = thing(id)?.heldBy;
+    return holder?.kind === "persona" && holder.personaId === personaId;
+  };
   const settled = settleGames(
     policy.games,
     (live ? live.head : after!.state).games,
-    { time, thing, visitors, holds: holdersAfter(locked, events) },
+    { time, thing, visitors, holds },
     {
       from,
       ...(arrived !== undefined && {
