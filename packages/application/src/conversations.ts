@@ -9,6 +9,7 @@ import type {
   OfferChooseRequest,
   OfferList,
   OfferShowRequest,
+  ReplySource,
   SourceIdentityAssertion,
   TalkReceipt,
   TalkRequest,
@@ -56,6 +57,8 @@ export type ConversationResponder = (
   turn?: { readonly runId: string },
   /** The world's crisis-referral steering for this turn's reply (issue 268). */
   steering?: string,
+  /** What the character last said about the world in this session, with its sources. */
+  said?: readonly ReplySource[],
 ) => ConversationResponse | Promise<ConversationResponse>;
 
 /**
@@ -67,6 +70,8 @@ export interface ConversationResponse {
   /** Trusted responder metadata: the scene revision actually supplied to this model step. */
   readonly groundedRevision?: string;
   readonly groundingUncertainty?: "unknown" | "uncertain" | "withheld";
+  /** How the character knows each thing `text` says about the world; absent when it says none. */
+  readonly sources?: readonly ReplySource[];
   /** System failure/bound marker; never derived from model or tool text. */
   readonly outcomeCode?: string;
   readonly proposal?: DocumentProposal;
@@ -479,6 +484,8 @@ export interface TurnInput {
   readonly input: string;
   /** The assembled prompt stored with the turn's run (`renderPrompt`). */
   readonly prompt: string;
+  /** What the character last said about the world in this session, with its sources; none at first. */
+  readonly said: readonly ReplySource[];
 }
 
 /** Explicit scripted input and model identity for paired branch runs. */

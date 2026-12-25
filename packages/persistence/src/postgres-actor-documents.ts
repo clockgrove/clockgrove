@@ -5,6 +5,7 @@ import {
   type DocumentCandidate,
   estimateTokens,
   type MemoryCandidate,
+  type MemorySource,
   memoryKey,
   operationRefusal,
   type RetrievalPage,
@@ -16,7 +17,10 @@ import {
 } from "@clockgrove/application";
 import {
   type ActorDisclosure,
+  type BeliefGround,
+  type BeliefRevisedPayload,
   type BrowserScope,
+  beliefHow,
   type ConsolidationManifest,
   ConsolidationRefusal,
   type ContextInspectRequest,
@@ -28,9 +32,11 @@ import {
   type DocumentRefusalCode,
   type DocumentVersionRef,
   type DocumentVersionView,
+  type KnownFrom,
   MAX_CHANGE_SET_OPERATIONS,
   MAX_DOCUMENT_VERSIONS,
   MAX_FIELD_GUIDE_VERSIONS,
+  memorySearchText,
   PACK_GOALS_CHANGE_PREFIX,
   resolveDocumentPath,
   type SummaryEvidence,
@@ -39,7 +45,7 @@ import {
 } from "@clockgrove/contracts";
 import { v5 as uuidV5 } from "uuid";
 import { exactMemoryRows } from "./exact-memory.js";
-import { type RecallRow, recalledEpisodeText } from "./memory-recall.js";
+import { type RecallRow, recalledEpisodeHow, recalledEpisodeText } from "./memory-recall.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { WORLD_COMMAND_TIMEOUTS } from "./postgres-world-command.js";
 import { sha256Hex } from "./r2-bucket.js";
@@ -1135,6 +1141,79 @@ export class PostgreSqlActorDocuments {
         key,
         texts.find((text) => estimateTokens(text) === costs.get(key)) ?? texts[0],
       ]),
+    );
+  }
+
+  /**
+   * How the session's actor knows each cited memory, by `memoryKey`, under the scope its texts are
+   * read in (`docs/protocols/answer-grounding.md`). One whose records do not say is absent, and what
+   * `disclosure` withholds is no ground it names.
+   */
+  async howKnown(
+    tenantId: string,
+    sessionId: string,
+    cited: readonly MemoryCandidate[],
+    historical = false,
+    disclosure?: ActorDisclosure,
+  ): Promise<ReadonlyMap<string, MemorySource>> {
+    const ofKind = (kind: MemoryCandidate["kind"]) =>
+      cited.filter((memory) => memory.kind === kind);
+    const [beliefs, episodes] = [ofKind("belief"), ofKind("episode")];
+    const known = new Map<string, KnownFrom | undefined>();
+    if (beliefs.length > 0) {
+      const found = await this.client.query(
+        "SELECT * FROM clockgrove.actor_memory_grounds($1,$2,$3::text[],$4::integer[],$5)",
+        [
+          tenantId,
+          sessionId,
+          beliefs.map(({ sourceId }) => sourceId),
+          beliefs.map(({ revision }) => revision),
+          historical,
+        ],
+      );
+      for (const row of found.rows as Row[])
+        known.set(
+          `belief:${row.source_id}@${row.revision}`,
+          // The database accepts only decoded cognition, and drops a missing perception as null.
+          beliefHow(
+            row.belief as BeliefRevisedPayload,
+            (row.grounds as { episode: BeliefGround["episode"]; perception: unknown }[])
+              .filter(
+                ({ episode }) =>
+                  disclosure === undefined ||
+                  withholdingRule(disclosure, "episode", memorySearchText("episode", episode)) ===
+                    undefined,
+              )
+              .map(({ episode, perception }) => ({
+                episode,
+                ...(perception === null
+                  ? {}
+                  : { perception: perception as NonNullable<BeliefGround["perception"]> }),
+              })),
+          ),
+        );
+    }
+    if (episodes.length > 0) {
+      const found = await this.client.query(
+        "SELECT * FROM clockgrove.actor_memory_recall($1,$2,$3::text[],$4)",
+        [tenantId, sessionId, episodes.map(({ sourceId }) => sourceId), historical],
+      );
+      for (const row of found.rows as RecallRow[]) {
+        const how = recalledEpisodeHow(row);
+        known.set(`episode:${row.source_id}@1`, how && { how });
+      }
+    }
+    return new Map(
+      cited.flatMap((memory) => {
+        const { kind, sourceId: id, revision } = memory;
+        const from: KnownFrom | undefined =
+          kind === "source"
+            ? { how: { way: "told", tellerId: id } }
+            : known.get(`${kind}:${id}@${revision}`);
+        return from === undefined
+          ? []
+          : [[memoryKey(memory), { ...from, record: { kind, id, revision } }] as const];
+      }),
     );
   }
 
