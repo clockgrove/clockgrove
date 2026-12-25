@@ -157,6 +157,16 @@ function begin(
       return { ...entity, containment: containerId ? { ...base, containerId } : base };
     });
   }
+  /** Whether this visitor can tell `id` from the rest, so that an answer may name it. */
+  function knows(id: ObjectId) {
+    return !visitorTargetDenial(
+      policy,
+      state,
+      spaceId,
+      id,
+      senses && { personaId: observer, senses },
+    );
+  }
   /**
    * Whether this visitor may put `objectId` down, or into `containerId`: both known to their
    * senses, and the mobility policy allowing the act on it and everything inside it.
@@ -170,17 +180,8 @@ function begin(
       ? { kind: "placeInContainer", objectId, containerId }
       : { kind: "drop", objectId };
     return (
-      [objectId, containerId].every(
-        (id) =>
-          !id ||
-          !visitorTargetDenial(
-            policy,
-            state,
-            spaceId,
-            id,
-            senses && { personaId: observer, senses },
-          ),
-      ) && resolve(policy, visitor, act, into ? [...things, into] : things).denial === null
+      [objectId, containerId].every((id) => !id || knows(id)) &&
+      resolve(policy, visitor, act, into ? [...things, into] : things).denial === null
     );
   }
   /** Whether a fastened tie has one end in `id` or what it holds and the other end outside. */
@@ -300,6 +301,7 @@ function begin(
     carriedBy,
     placed,
     permits,
+    knows,
     instead,
     tooMuchToLift,
   } as const;

@@ -35,7 +35,9 @@ Whoever holds the lead brings the animal through an exit, with all it holds. A b
 let go of the lead, stay, or go another way. A kind the mobility policy lists as `anchored` or
 `space`, or a binding that denies them `crossSpace`, never leaves its room; one it does not list may.
 All that an animal holds or has inside it is asked of the policy as the visitor's own things are. In a
-carrying world the way must take each animal's load, and bear everyone's at once.
+carrying world the way must take each animal's load, and bear everyone's at once. An animal inside
+something that stays cannot be led out. A visitor who holds the lead of an animal they have not found
+is told only of "what you lead".
 
 ## Asking
 
@@ -61,7 +63,9 @@ visitor's authority decision stays an `allow`.
 
 "Later" is a [promise](tell.md#deadline-promises) with a `task`: `social.promised` at once and, at the deadline,
 `social.promise-kept`, which moves the character, what it carries and whoever is still on its lead.
-If it can no longer go, or someone who stays shelters in or is on the way to what it would take, the
-promise expires. Until then it and those it leads take on nothing else, and nothing is put in them.
+The promise expires if it can no longer go: it is inside something that stays, someone who stays
+shelters in or is on the way to what it would take, or the world has put something in it or in what
+goes with it since, which nobody judged fit to leave. Until then it and those it leads take on
+nothing else, and visitors put nothing in them.
 
 Whoever crosses, now or later, has their needs settled under the shelter they leave.

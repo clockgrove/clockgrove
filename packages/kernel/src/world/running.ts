@@ -29,13 +29,13 @@ import {
   ROUTINE_REPERTOIRE_KINDS,
   reduceSurfaceTraffic,
   regionsContaining,
-  relocated,
   removableLifecycleDead,
   type SurfaceRainHold,
   type SurfaceRainSettlement,
   shelterMatches,
   surfaceRainHold,
   taskBodies,
+  taskDone,
   type WorldEntity,
   type WorldEvent,
   type WorldNeeds,
@@ -402,11 +402,11 @@ export function runWorld(
       const bodies = taskBodies(promise, entities);
       const moving = withContents(entities, bodies);
       // A promised act is done at its time; one its promisor can no longer do is broken off, as is
-      // one that would take along a mover whose own command is what passes this time.
+      // one that would take along what nobody judged, or a mover whose own command is what passes this time.
       const goes =
         task !== undefined &&
         (mover === undefined || !moving.has(mover)) &&
-        relocated(current(), bodies, task) !== undefined;
+        taskDone(current(), promise) !== undefined;
       const leaving = goes
         ? livingActorsOf(current()).filter(({ objectId }) => moving.has(objectId))
         : [];

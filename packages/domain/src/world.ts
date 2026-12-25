@@ -112,14 +112,13 @@ import {
 import {
   type PromiseEventData,
   samePromise,
-  taskBodies,
+  taskDone,
   validateWorldPromise,
   validateWorldPromises,
   type WorldPromise,
 } from "./promises.js";
 import type { PurchaseEventData } from "./purchase.js";
 import type { RandomDrawMetadata } from "./random.js";
-import { relocated } from "./relocation.js";
 import { type AnchorGraph, parseAnchorGraph } from "./spatial/anchors.js";
 import { validateSemanticHierarchy } from "./spatial/hierarchy.js";
 import type { MovementRecord } from "./spatial/movement.js";
@@ -1271,9 +1270,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         );
       const { task } = promise;
       const gone =
-        task && event.type === "social.promise-kept"
-          ? relocated(state, taskBodies(promise, state.entities), task)
-          : state.entities;
+        task && event.type === "social.promise-kept" ? taskDone(state, promise) : state.entities;
       if (gone === undefined)
         throw new DomainValidationError("event.payload.task", "the promised act is not possible");
       return createWorldState({

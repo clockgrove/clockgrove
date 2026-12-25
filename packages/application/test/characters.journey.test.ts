@@ -444,6 +444,29 @@ it("settles whoever crosses under the shelter they leave, asked or led", async (
   expect(moved.of("dog")).toMatchObject({ spaceId: "yard", needs: dry });
 });
 
+/** The world's own schedules, with nobody choosing anew before a promise falls due. */
+const idleSchedules = (state: WorldState) => {
+  const idle = createWorldState({ ...state, promises: [], simulationTime: 350_000n as never });
+  const ids = createDeterministicIdSource({
+    commandId: "hall" as never,
+    eventIndex: 0,
+    randomStream: "hall",
+  });
+  return createWorldSchedules(idle, { ...pack, policy: behavior } as never, ids);
+};
+
+/** Where each is, and what became of the promise, once the world's clock passes its time. */
+const kept = async (state: WorldState, map: object = policy) => {
+  const schedules = idleSchedules(state);
+  const budget = { targetTime: 320_000n, maxInputs: 64, maxEvents: 256 };
+  const { types, of } = await live("world.advance", budget, state, [], {
+    map,
+    schedules,
+  });
+  const told = types.find((type) => type.startsWith("social."));
+  return [told, ...["keeper", "rope", "dog", "stone"].map((id) => of(id)?.spaceId)];
+};
+
 it("takes what is inside a character along, now or later, and a dog only while it is led", async () => {
   const inside = with_("stone", {
     containment: { kind: "object", capacity: 1, containerId: "keeper" },
@@ -471,21 +494,6 @@ it("takes what is inside a character along, now or later, and a dog only while i
     { holds },
   );
   expect(promised.answer?.outcome).toBe("later");
-  /** Where each is, and what became of the promise, once the world's clock passes its time. */
-  const kept = async (state: WorldState) => {
-    // Nobody chooses anew before then.
-    const idle = createWorldState({ ...state, promises: [], simulationTime: 350_000n as never });
-    const ids = createDeterministicIdSource({
-      commandId: "hall" as never,
-      eventIndex: 0,
-      randomStream: "hall",
-    });
-    const schedules = createWorldSchedules(idle, { ...pack, policy: behavior } as never, ids);
-    const budget = { targetTime: 320_000n, maxInputs: 64, maxEvents: 256 };
-    const { types, of } = await live("world.advance", budget, state, [], { schedules });
-    const told = types.find((type) => type.startsWith("social."));
-    return [told, ...["keeper", "rope", "dog", "stone"].map((id) => of(id)?.spaceId)];
-  };
   const done = "social.promise-kept";
   expect(await kept(promised.state)).toEqual([done, "yard", "yard", "yard", "yard"]);
   // Someone has chosen to look at what the keeper would take away, so the world goes on without it.
@@ -506,4 +514,79 @@ it("takes what is inside a character along, now or later, and a dog only while i
   );
   expect(loose.refusal).toBeUndefined();
   expect(await kept(loose.state)).toEqual([done, "yard", "yard", hall, hall]);
+});
+
+it("breaks a promise that would take what nobody judged, or leave what holds its promisor", async () => {
+  const kinds = [
+    ...policy.mobility.archetypes.filter(({ id }) => id !== "stone-kind"),
+    { id: "stone-kind", mobility: "space" },
+    { id: "keeper-kind", mobility: "world" },
+  ];
+  const map = { ...policy, mobility: { ...policy.mobility, archetypes: kinds } };
+  const holds = { rope: "keeper" };
+  const resting = { needs, selectedAction: { kind: "rest" } };
+  const promised = (stone: object, map: object) =>
+    live(
+      "visitor.ask",
+      { characterId: "keeper", action: { kind: "go", exit: "north" } },
+      createWorldState({
+        ...world,
+        entities: world.entities.map((e) => ({
+          ...e,
+          ...{ keeper: resting, dog: { useCondition: { lead: "rope" } }, stone }[
+            e.objectId as string
+          ],
+        })),
+      } as never),
+      [],
+      { map, holds },
+    );
+  // What was inside when it was promised goes; what is put in later was never judged.
+  const inside = { containment: { kind: "object", capacity: 1, containerId: "keeper" } };
+  const along = ["social.promise-kept", "yard", "yard", "yard", "yard"];
+  expect(await kept((await promised(inside, policy)).state)).toEqual(along);
+  const { state } = await promised({}, map);
+  const put = async (objectId: string, containerId: string) => {
+    const done = await live("containment.put", { objectId, containerId }, state, [], {
+      map,
+      schedules: idleSchedules(state),
+    });
+    expect([done.refusal, done.types]).toEqual([undefined, ["containment.put"]]);
+    return done.state;
+  };
+  const stays = ["social.promise-expired", hall, hall, hall, hall];
+  expect(await kept(await put("stone", "keeper"), map)).toEqual(stays);
+
+  const freed = await live(
+    "visitor.use",
+    { toolId: "rope", targetId: "dog", use: "unlead" },
+    await put("keeper", "dog"),
+    [],
+    { map, holds },
+  );
+  expect(freed.refusal).toBeUndefined();
+  expect(await kept(freed.state, map)).toEqual(stays);
+});
+
+it("leads no animal out of what stays, and never names one the visitor has not found", async () => {
+  const crated = with_("dog", {
+    containment: { kind: "object", capacity: 1, containerId: "lamp" },
+  });
+  expect((await led({}, {}, [], crated)).refusal?.[0]).toBe("invalid-crossing");
+
+  const hidden = (way: object) => ({
+    entities: policy.entities.map((e) => (e.id === "dog" ? { ...e, discoverBy: "listen" } : e)),
+    spaces: policy.spaces.map((space) => ({
+      ...space,
+      exits: space.exits.map((exit) => (exit.name === "north" ? { ...exit, way } : exit)),
+    })),
+  });
+  const big = [{ subject: "stone", fact: "size", value: "armful" }];
+  expect((await led(hidden({ width: "tight" }), { stone: "dog" }, big)).refusal).toEqual([
+    "too-wide",
+    "What you lead cannot take north with what they carry. You could let go of the lead.",
+  ]);
+  const climb = await led(hidden({ climb: true }), {});
+  expect(climb.refusal?.[0]).toBe("will-not-climb");
+  expect(climb.refusal?.[1]).toMatch(/^What you lead has no hands to climb north with\./);
 });

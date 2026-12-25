@@ -22,7 +22,7 @@ type ThingPair = readonly [before: WorldEntity, after: WorldEntity];
 
 /**
  * Who and what went where they promised to go. The policy's ceilings and bindings were asked when
- * they promised, and nothing was put with them since, so the world's clock is not refused for them.
+ * they promised, and the promise is broken off if anything was put in them since, so the world's clock is not refused for them.
  */
 export function goneAsPromised(
   events: readonly WorldSemanticEvent[],

@@ -40,6 +40,7 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
     refuse,
     accept,
     permits,
+    knows,
   } = act;
   const { spaceId } = visitor;
   const frame = state.spatialFrames.find((frame) => frame.frameId === action.frameId);
@@ -59,6 +60,9 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
     ...(children.get(walker.objectId) ?? []),
     ...(walker === self ? inventory : heldByCharacter(possessions, walker.objectId)),
   ];
+  // The lead may be picked up by someone who never found the animal, which is then not named.
+  const called = ({ objectId }: WorldEntity) =>
+    knows(objectId) ? personName(policy, objectId) : "What you lead";
   const borne = walkers.flatMap(cargo);
   if (policy.carrying && exit) {
     const denied = wayDenial(
@@ -81,7 +85,7 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
     );
   if (exit)
     for (const animal of led) {
-      const denied = climbDenial(policy, animal, exit);
+      const denied = climbDenial(policy, animal, exit, called(animal));
       if (denied)
         return refuse(
           "will-not-climb",
@@ -97,7 +101,7 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
       if (denied)
         return refuse(
           denied.code,
-          `${personName(policy, walker.objectId)} cannot take ${exit.name} with what they carry. You could let go of the lead.`,
+          `${called(walker)} cannot take ${exit.name} with what they carry. You could let go of the lead.`,
         );
     }
   const things = new Set([...moving, ...(withContents(state.entities, borne) as Set<ObjectId>)]);
@@ -109,6 +113,13 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
   if (carried.some((entity) => entity.movement?.status === "active"))
     return refuse("invalid-crossing", "The carried objects cannot enter this room.");
   const going = new Set<string>([...things, ...walkers.map(({ objectId }) => objectId)]);
+  const kept = ({ containment }: WorldEntity) =>
+    containment?.containerId !== undefined && !going.has(containment.containerId);
+  if (walkers.some(kept))
+    return refuse(
+      "invalid-crossing",
+      "What you lead is inside something that stays here. You could let go of the lead.",
+    );
   const pose = { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin };
   const result = accept(
     state.entities.map((entity) =>

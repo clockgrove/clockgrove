@@ -35,13 +35,19 @@ export function heldByCharacter(possessions: MobilityState["possessions"], id: O
 }
 
 /** Why someone who has promised to go somewhere, or is led by them, takes on nothing else first. */
-export function promisedDenial(policy: VisitorMap, state: WorldState, id: ObjectId) {
+export function promisedDenial(
+  policy: VisitorMap,
+  state: WorldState,
+  id: ObjectId,
+  /** What to call them, when the visitor has not found them. */
+  who = personName(policy, id),
+) {
   for (const promise of state.promises ?? []) {
     if (!promise.task) continue;
     if (promise.promisorId === id)
-      return `${personName(policy, id)} has promised to go somewhere, and will do nothing else first.`;
+      return `${who} has promised to go somewhere, and will do nothing else first.`;
     if (taskBodies(promise, state.entities).includes(id))
-      return `${personName(policy, id)} is on the lead of someone about to go somewhere.`;
+      return `${who} is on the lead of someone about to go somewhere.`;
   }
   return undefined;
 }
@@ -84,7 +90,12 @@ export function staysInRoom({ mobility }: VisitorMap, body: WorldEntity) {
 }
 
 /** Why a body cannot climb `exit`, from the hands its kind has; undefined when it can take it. */
-export function climbDenial(policy: CarryingMap, body: WorldEntity, exit: Exit) {
+export function climbDenial(
+  policy: CarryingMap,
+  body: WorldEntity,
+  exit: Exit,
+  who = personName(policy, body.objectId),
+) {
   if (!exit.way?.climb || bodyOf(policy, bodyKind(body)).hands > 0) return undefined;
-  return `${personName(policy, body.objectId)} has no hands to climb ${exit.name} with.`;
+  return `${who} has no hands to climb ${exit.name} with.`;
 }

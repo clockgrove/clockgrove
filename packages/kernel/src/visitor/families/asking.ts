@@ -182,6 +182,17 @@ export function decideAskedAct(
       const { movement } = character;
       const walked =
         movement?.status === "active" ? movementCompletionTime(movement.segment) : undefined;
+      const led = onLead(state, spaceId, carried).map(({ objectId }) => ({
+        objectId,
+        carried: heldByCharacter(possessions, objectId),
+      }));
+      const bodies = [
+        characterId,
+        ...carried,
+        ...led.flatMap((each) => [each.objectId, ...each.carried]),
+      ];
+      const inside = new Set(withContents(state.entities, bodies) as ReadonlySet<ObjectId>);
+      for (const id of bodies) inside.delete(id);
       const now = state.simulationTime;
       const deadline = walked !== undefined && walked > now ? walked : now + LATER_MS;
       return {
@@ -190,10 +201,8 @@ export function decideAskedAct(
         reason: `${who} is ${busy}, and will go after that.`,
         deadline: deadline as SimTimeMs,
         carried,
-        led: onLead(state, spaceId, carried).map(({ objectId }) => ({
-          objectId,
-          carried: heldByCharacter(possessions, objectId),
-        })),
+        inside: [...inside].sort(),
+        led,
       } as const;
     }
     return {

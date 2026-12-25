@@ -50,6 +50,7 @@ function placeInContainer(
     carriedBy,
     placed,
     instead,
+    knows,
   } = act;
   const object = entities.get(action.objectId)!;
   const { containerId: parent, ...base } = object.containment!;
@@ -66,7 +67,12 @@ function placeInContainer(
   let root = container;
   while (root.containment?.containerId) root = entities.get(root.containment.containerId)!;
   // What someone about to go somewhere takes along was judged when they promised.
-  const promised = promisedDenial(policy, state, root.objectId);
+  const promised = promisedDenial(
+    policy,
+    state,
+    root.objectId,
+    knows(root.objectId) ? undefined : "Whoever has that",
+  );
   if (promised) return refuse("inaccessible", promised);
   if ((children.get(container.objectId)?.length ?? 0) >= container.containment!.capacity)
     return refuse("full", "That container is full.");

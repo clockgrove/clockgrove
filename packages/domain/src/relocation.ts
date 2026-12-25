@@ -38,8 +38,8 @@ const LOCAL: ReadonlySet<string> = new Set([
 
 /**
  * The entities after `bodies`, with all that is inside them, went to the origin of another space's
- * frame. Undefined when they cannot: one of them or the frame is gone, or someone who stays
- * shelters in what would leave or has chosen to go to it.
+ * frame. Undefined when they cannot: one of them or the frame is gone, one is inside something that
+ * stays, or someone who stays shelters in what would leave or has chosen to go to it.
  */
 export function relocated(
   state: Pick<WorldState, "entities" | "spatialFrames">,
@@ -61,6 +61,8 @@ export function relocated(
       entities.push(entity);
     } else {
       if (entity.lifecycle && entity.lifecycle.status !== "active") return undefined;
+      const container = entity.containment?.containerId;
+      if (container !== undefined && !moving.has(container)) return undefined;
       entities.push(goneTo(entity, spaceId, pose));
     }
   }

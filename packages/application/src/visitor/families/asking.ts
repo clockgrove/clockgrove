@@ -198,6 +198,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
           spaceId: way!.spaceId,
           frameId: frameOf(installed, way!.spaceId),
           carried: decided.carried,
+          inside: decided.inside,
           led: decided.led,
         },
       };

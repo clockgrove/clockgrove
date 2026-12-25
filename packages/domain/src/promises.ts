@@ -1,14 +1,17 @@
 import type { ObjectId, SimTimeMs, SpaceId, SpatialFrameId } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
-import type { WorldEntity } from "./world.js";
+import { relocated, withContents } from "./relocation.js";
+import type { WorldEntity, WorldState } from "./world.js";
 
 /** What the world itself does for the promisor at the deadline: they go, with what they carry. */
 export interface PromisedTask {
   readonly kind: "go";
   readonly spaceId: SpaceId;
   readonly frameId: SpatialFrameId;
-  /** The things the promisor holds; what is inside them, or the promisor, goes too. */
+  /** The things the promisor holds. */
   readonly carried: readonly ObjectId[];
+  /** All that was inside any of those who go or what they hold, when promised: no more may go. */
+  readonly inside: readonly ObjectId[];
   /** Who was on a lead among `carried`, with what each holds. They go only if still on it. */
   readonly led: readonly { readonly objectId: ObjectId; readonly carried: readonly ObjectId[] }[];
 }
@@ -99,11 +102,12 @@ function isPromisedTask(value: unknown): value is PromisedTask {
   if (typeof value !== "object" || value === null) return false;
   const task = value as Record<string, unknown>;
   return (
-    Object.keys(task).sort().join(",") === "carried,frameId,kind,led,spaceId" &&
+    Object.keys(task).sort().join(",") === "carried,frameId,inside,kind,led,spaceId" &&
     task.kind === "go" &&
     named(task.spaceId) &&
     named(task.frameId) &&
     namesOnce(task.carried) &&
+    namesOnce(task.inside) &&
     Array.isArray(task.led) &&
     task.led.every(
       (each) =>
@@ -129,6 +133,7 @@ export function samePromise(promise: WorldPromise, payload: WorldPromise): boole
         task.spaceId,
         task.frameId,
         task.carried,
+        task.inside,
         task.led.map(({ objectId, carried }) => [objectId, carried]),
       ],
     ]);
@@ -139,6 +144,7 @@ export function samePromise(promise: WorldPromise, payload: WorldPromise): boole
 export const taskThings = ({ promisorId, task }: WorldPromise): readonly ObjectId[] => [
   promisorId,
   ...(task?.carried ?? []),
+  ...(task?.inside ?? []),
   ...(task?.led ?? []).flatMap(({ objectId, carried }) => [objectId, ...carried]),
 ];
 
@@ -167,3 +173,18 @@ export const taskBodies = (
   ...(promise.task?.carried ?? []),
   ...followers(promise, entities).flatMap(({ objectId, carried }) => [objectId, ...carried]),
 ];
+
+/**
+ * The entities once a promised task is done, or undefined when it no longer can be: they cannot go,
+ * or something put in them since, which nobody judged fit to leave, would go too.
+ */
+export function taskDone(
+  state: Pick<WorldState, "entities" | "spatialFrames">,
+  promise: WorldPromise,
+): readonly WorldEntity[] | undefined {
+  if (!promise.task) return undefined;
+  const bodies = taskBodies(promise, state.entities);
+  const judged = new Set<string>(taskThings(promise));
+  for (const id of withContents(state.entities, bodies)) if (!judged.has(id)) return undefined;
+  return relocated(state, bodies, promise.task);
+}
