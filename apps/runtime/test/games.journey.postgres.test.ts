@@ -193,7 +193,7 @@ function guestsOf(world: LocalWorldReady, call: Call, sql: ReturnType<typeof tru
   return { world, sql, post, call, join, act, games, go, say, perceived, played };
 }
 
-it(
+it.concurrent(
   "plays a town's games to their endings, each apart, and the town goes on",
   {
     timeout: 300_000,
@@ -315,7 +315,7 @@ it(
     }),
 );
 
-it(
+it.concurrent(
   "stops a private world, and its clock, with the ending that stops it",
   {
     timeout: 300_000,
