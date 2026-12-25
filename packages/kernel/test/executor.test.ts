@@ -1,11 +1,19 @@
 // test-tier: 0
 // test-seconds: 0.2
 // test-claim: The kernel executor never throws on malformed input and runs its goldens and fuzz on
-//   current payloads
+//   current payloads, and returns each event as its state was folded from it
 
+import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import { worldEventRole } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
-import { executeWorldKernel, REFUSAL_CODES } from "../src/index.js";
+import {
+  CheckRegistry,
+  CommandRegistry,
+  type DraftEvent,
+  type ExecutorInput,
+} from "../src/execute/registry.js";
+import { createKernel, executeWorldKernel, REFUSAL_CODES } from "../src/index.js";
+import { EventRegistry, ReducerRegistry } from "../src/reducers/registry.js";
 import { executorEvidence } from "./executor.scenario.js";
 
 describe("kernel executor over the world registry", () => {
@@ -73,4 +81,78 @@ describe("world event roles", () => {
     expect(worldEventRole(transferred, "actor")).toBe("fixture.apple");
     expect(worldEventRole(transferred, "target")).toBe("fixture.crate");
   });
+});
+
+// Issue 1968: production folds an event once, as it is emitted, and replay folds the returned one.
+it("returns the event its state was folded from, whatever the handler does to its data afterwards", () => {
+  interface Counted {
+    readonly revision: bigint;
+    readonly count: number;
+  }
+  type Marked = DraftEvent & { readonly payload: { readonly marks: readonly number[] } };
+  type Input = ExecutorInput & { readonly partition: { readonly state: Counted } };
+  const commands = new CommandRegistry<Counted, Input, Marked, undefined>();
+  const events = new EventRegistry();
+  const reducers = new ReducerRegistry<Counted, Marked>();
+  const fold = (state: Counted, event: Marked): Counted => ({
+    revision: state.revision + 1n,
+    count: state.count + event.payload.marks.length,
+  });
+  events.register({ type: "test.marked", version: 1, owner: "test" });
+  reducers.register({ type: "test.marked", version: 1, reduce: fold });
+  const delta = (from: Counted, to: Counted) => ({
+    schemaVersion: 1 as const,
+    partitionId: decodeOpaqueId("marks", "PartitionId"),
+    fromRevision: from.revision,
+    toRevision: to.revision,
+    delta: to,
+  });
+  commands.register({
+    type: "test.mark",
+    version: 1,
+    owner: "test",
+    expectedRevision: "none",
+    validatePayload: () => undefined,
+    handler: ({ state, emit, workingState }) => {
+      const marks = [1];
+      emit({
+        type: "test.marked",
+        schemaVersion: 1,
+        simulationTime: 0n as SimTimeMs,
+        payload: { marks },
+      });
+      marks.push(2);
+      return { projectionDelta: delta(state, workingState()) };
+    },
+  });
+  const created = createKernel<Counted, Input, Marked, undefined>({
+    commands,
+    events,
+    reducers,
+    preconditions: new CheckRegistry(),
+    invariants: new CheckRegistry(),
+    decodeInput: (input) => input.partition.state,
+    revisionOf: (state) => state.revision,
+    deriveDelta: delta,
+  });
+  if (!created.ok) throw new Error(created.error.code);
+  const state: Counted = { revision: 0n, count: 0 };
+  for (const mode of ["production", "test"] as const) {
+    const input = {
+      partition: { schemaVersion: 1, partitionId: "marks", revision: state.revision, state },
+      input: {
+        kind: "command",
+        command: { commandId: "mark", type: "test.mark", payload: { schemaVersion: 1 } },
+      },
+      simulationTime: 0n,
+      policies: { schemaVersion: 1, policyVersions: {}, policy: {} },
+      pack: { schemaVersion: 1, packId: "test", packVersion: "1", pack: { contentHash: "test" } },
+      randomState: {},
+      ids: { seed: { commandId: "mark", eventIndex: 0, randomStream: "test" } },
+    } as unknown as Input;
+    const outcome = created.kernel.execute(input, { mode });
+    if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+    expect(outcome.result.state).toEqual({ revision: 1n, count: 1 });
+    expect(outcome.result.events.reduce(fold, state)).toEqual(outcome.result.state);
+  }
 });

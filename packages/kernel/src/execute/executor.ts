@@ -218,6 +218,28 @@ function deriveVersions(input: ExecutorInput, type: string, version: number): Ke
   });
 }
 
+/**
+ * Plain data copied and frozen at every depth; what is frozen whole already is shared. Anything but
+ * plain objects and arrays is left for the canonical encoding to accept or refuse.
+ */
+function frozenCopy<T>(value: T): T {
+  if (typeof value !== "object" || value === null) return value;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  const list = Array.isArray(value);
+  if (!list && prototype !== Object.prototype && prototype !== null) return value;
+  const copy = (list ? value.slice() : { ...value }) as Record<string, unknown>;
+  if (prototype === null) Object.setPrototypeOf(copy, null);
+  let shared = Object.isFrozen(value);
+  for (const key of Object.keys(copy)) {
+    const item = copy[key];
+    const kept = frozenCopy(item);
+    if (kept === item) continue;
+    copy[key] = kept;
+    shared = false;
+  }
+  return shared ? value : (Object.freeze(copy) as T);
+}
+
 function freezeRandomState(state: NamedRandomState): NamedRandomState {
   if (
     Object.isFrozen(state) &&
@@ -443,12 +465,11 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
       // partition revision before the event), through the stateless deterministic id source.
       const eventIndex = Number(revision);
       const ids = createDeterministicIdSource({ ...input.ids.seed, eventIndex });
-      const draft = Object.freeze({
+      // Copied and frozen whole before it is reduced: what the handler does to its own objects
+      // afterwards changes neither the event nor the state, so replay folds what was folded here.
+      const draft = frozenCopy({
         ...event,
-        payload: Object.freeze({ ...(event.payload as object) }),
-        ...(isRecord(fields.policyVersions)
-          ? { policyVersions: Object.freeze({ ...fields.policyVersions }) }
-          : {}),
+        payload: { ...(event.payload as object) },
         eventIndex,
         commandId: command.commandId,
         eventId: ids.next("EventId"),
@@ -483,7 +504,7 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
       throw signal("empty-result", "events");
 
     // Authoritative state: only the emitted events, applied in emitted order, which is what
-    // `working` is. Outside production they are applied once more, to the events as they now stand.
+    // `working` is. Outside production they are applied once more, as replay applies them.
     let final = working;
     if (mode !== "production") {
       final = state;

@@ -60,9 +60,10 @@ owner assigns the persisted identity later.
 
 - The executor compares canonical snapshots of partition state, payload, random state and id seed
   before and after the handler and reducers. Any difference is `mutation-detected`.
-- In `development` and `test` mode (from `{ mode }`, never the environment) the
+- In `development` and `test` mode (from `{ mode }`) the
   handler's declared delta must equal the reducer-derived delta, else `delta-mismatch`, and events
-  are reduced again for the final state. `production` skips both.
+  are reduced again. `production` skips both.
+- `emit` reduces a deep-frozen copy.
 
 The kernel performs no persistence.
 
