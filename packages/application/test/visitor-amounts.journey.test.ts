@@ -435,6 +435,23 @@ it("lets one leave a group, tells how many a blow took, and lets it join again",
     { kind: "sheep", quantity: 1 },
   ]);
   expect([flock().resource?.quantity, flock().useCondition]).toEqual([17, undefined]);
+  // Eating the last one takes it from the count as well.
+  const lamb = theYard({
+    more: [heap("lamb", "sheep", 1) as Heap],
+    map: {
+      ...policy,
+      entities: [...policy.entities, thing("lamb", { targetUses: USES, visitorUses: USES })],
+    },
+  });
+  const eatLamb = { ...strike, targetId: "lamb", use: "consume" };
+  expect((await lamb.act("ada", "visitor.use", eatLamb)).lost).toEqual({
+    kind: "sheep",
+    quantity: 1,
+  });
+  expect(lamb.state().entities.find(({ objectId }) => objectId === "lamb")).toMatchObject({
+    resource: { quantity: 0 },
+    useCondition: { consumed: true },
+  });
   // On a lead, it is still on it after a blow.
   const led = theYard({
     more: [{ ...heap("herd", "sheep", 9), useCondition: { lead: "stick" } } as Heap],

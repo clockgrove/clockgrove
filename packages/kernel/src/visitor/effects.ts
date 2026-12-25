@@ -7,7 +7,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
-import { useTakes } from "./amounts.js";
+import { takesLast, useTakes } from "./amounts.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { ObjectUse, VisitorMap } from "./map.js";
 import type { MobilityState } from "./possessions.js";
@@ -22,8 +22,8 @@ export type VisitorUseTransition = {
   readonly use: ObjectUse;
 } & (
   | { readonly condition: UseCondition; readonly lost?: never }
-  /** What a use took from a group, whose own condition stays as it was. */
-  | { readonly condition?: never; readonly lost: AmountLoss }
+  /** What a use took of an amount, whose own condition stays as it was unless that was the last. */
+  | { readonly condition?: UseCondition; readonly lost: AmountLoss }
 );
 
 /** What a visitor does to a character or an animal with a thing they hold. */
@@ -38,10 +38,10 @@ export interface RecordedUse {
   readonly targetId: ObjectId;
   /** The target's condition after it; absent when nothing marks it any more. */
   readonly condition?: UseCondition;
-  /** What it took from a target that is a group, whose own condition stays as it was. */
+  /** What it took of a target that comes in an amount; without a `condition`, that stays as it was. */
   readonly lost?: AmountLoss;
   readonly toolCondition?: UseCondition;
-  /** What it used up of a thing that comes in an amount, the rest of which is as it was. */
+  /** What it used up of a thing that comes in an amount: with a `toolCondition`, the last of it. */
   readonly toolLost?: AmountLoss;
 }
 
@@ -99,21 +99,23 @@ export function replayVisitorUse(state: WorldState, transition: RecordedUse): Wo
     throw new Error("Missing visitor use target in recorded space.");
   const entities = [...state.entities];
   const taken = (thing: WorldEntity, { kind, quantity }: AmountLoss): WorldEntity => {
-    if (thing.resource?.kind !== kind || thing.resource.quantity <= quantity)
+    if (thing.resource?.kind !== kind || thing.resource.quantity < quantity)
       throw new Error("Missing units a recorded use took.");
     return { ...thing, resource: { kind, quantity: thing.resource.quantity - quantity } };
   };
   const conditioned = ({ useCondition: _before, ...thing }: WorldEntity, after?: UseCondition) =>
     after ? { ...thing, useCondition: after } : thing;
-  const { condition, lost, toolCondition, toolLost } = transition;
   // A group that lost some keeps its own condition, such as the lead it is on.
-  entities[index] = lost ? taken(target, lost) : conditioned(target, condition);
+  const used = (thing: WorldEntity, after?: UseCondition, loss?: AmountLoss) => {
+    const left = loss ? taken(thing, loss) : thing;
+    return loss && !after ? left : conditioned(left, after);
+  };
+  const { condition, lost, toolCondition, toolLost } = transition;
+  entities[index] = used(target, condition, lost);
   if (toolCondition || toolLost) {
     const tool = state.entities.findIndex(({ objectId }) => objectId === transition.toolId);
     if (tool < 0) throw new Error("Missing the thing a visitor used up.");
-    entities[tool] = toolLost
-      ? taken(entities[tool]!, toolLost)
-      : conditioned(entities[tool]!, toolCondition);
+    entities[tool] = used(entities[tool]!, toolCondition, toolLost);
   }
   const next = { ...state, entities };
   validateWorldState(next);
@@ -191,7 +193,7 @@ export function visitorUseLimit(
     toolId,
     targetId,
     use,
-    ...(lost ? { lost } : { condition }),
+    ...(lost ? { lost, ...(takesLast(target, lost) && { condition }) } : { condition }),
   };
   return { ok: true, transition, grade, previous: target.useCondition } as const;
 }

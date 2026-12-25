@@ -723,7 +723,11 @@ it("feeds, gives and asks for what comes in amounts by whole units, and a no div
   const part = divided.state.entities.find(({ made }) => made)!.objectId;
   const last = await act("visitor.use", { ...feed, toolId: part }, divided.state, ["ham", part]);
   expect(last.of("dog")?.needs?.hunger).toBe(2000);
-  expect(last.of(part)?.useCondition).toMatchObject({ consumed: true });
+  // The last one is gone from the count, so nothing is left to eat again.
+  expect(last.of(part)).toMatchObject({
+    resource: { kind: "ham", quantity: 0 },
+    useCondition: { consumed: true },
+  });
   // What was eaten goes in with nothing, nor anything in with it.
   for (const [objectId, withObjectId] of [
     [part, "ham"],

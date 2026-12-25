@@ -19,9 +19,8 @@ export const attemptingGuestFamily: GuestFamily<"attempting"> = {
     const ruling = message(message(event?.payload)?.outcome);
     if (!ruling) return undefined;
     const reason = plain(ruling.code, ruling.reason);
-    const lost = message(value.lost);
     return ruling.code
       ? { status: "refused", code: ruling.code, reason }
-      : { ruling: { ...ruling, reason }, text: reason, ...(lost && { lost }) };
+      : { ruling: { ...ruling, reason }, text: reason };
   },
 };

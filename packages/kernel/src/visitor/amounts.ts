@@ -94,20 +94,27 @@ export function withAmounts(
 }
 
 /**
- * What a use takes from a group: one unit is consumed, and a strike or a pry takes what a blow does.
- * Nothing is taken from one alone, which is marked, broken, consumed or killed, nor by opening.
+ * What a use takes from an amount: one unit is consumed, the last one too, and a strike or a pry takes
+ * what a blow does. A blow takes nothing from one alone, which is marked, broken or killed; the last
+ * that acts for itself is lost only by dying; and opening takes nothing.
  */
 export function useTakes(
   policy: Pick<VisitorMap, "amounts">,
   use: ObjectUse,
-  { resource, individual }: WorldEntity,
+  { resource, individual, needs }: WorldEntity,
 ): AmountLoss | undefined {
   const kind = amountKind(policy, resource?.kind);
-  if (use === "open" || kind === undefined || individual !== undefined || resource!.quantity < 2)
-    return undefined;
+  if (use === "open" || kind === undefined) return undefined;
+  const count = resource!.quantity;
+  if (use === "consume" && count === 1 && !needs) return { kind: kind.kind, quantity: 1 };
+  if (individual !== undefined || count < 2) return undefined;
   const each = use === "consume" ? 1 : (kind.lostPerBlow ?? 1);
-  const quantity = Math.min(each, resource!.quantity - 1);
-  return { kind: kind.kind, quantity };
+  return { kind: kind.kind, quantity: Math.min(each, count - 1) };
+}
+
+/** Whether `lost` is all there is of an amount, which is then consumed and not only fewer. */
+export function takesLast({ resource }: WorldEntity, lost: AmountLoss): boolean {
+  return resource?.quantity === lost.quantity;
 }
 
 /** What `personaId` holds of `kind` in their hands, most first; no individual, nor what is consumed. */

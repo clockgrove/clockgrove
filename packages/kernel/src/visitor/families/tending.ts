@@ -9,7 +9,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { worldContinuousAt } from "../../world/continuous.js";
-import { useTakes } from "../amounts.js";
+import { takesLast, useTakes } from "../amounts.js";
 import { isCharacter, personName, promisedDenial } from "../characters.js";
 import {
   type RecordedUse,
@@ -173,7 +173,10 @@ export function decideVisitorTending(
   if (amount && tool.resource!.quantity === 0) return refuse("unusable", "There is none left.");
   const toolLost = useTakes(policy, "consume", tool);
   const consumed = { ...tool.useCondition, consumed: true as const };
-  const usedUp = toolLost ? { toolLost } : { toolCondition: consumed };
+  const usedUp = {
+    ...(toolLost && { toolLost }),
+    ...((!toolLost || takesLast(tool, toolLost)) && { toolCondition: consumed }),
+  };
   // Food eaten and a bandage bound on are consumed, under whatever the pack asks of that; of an
   // amount, one is.
   const spent = () =>

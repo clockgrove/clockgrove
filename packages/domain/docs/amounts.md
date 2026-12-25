@@ -55,7 +55,7 @@ A [declared process](ecology.md#declared-process-inventory-causes) may take a tu
 is for each unit of `perObjectId` when it is given, such as a ration for each soldier. `when:
 {phases?, temperatures?}` leaves out turns at other times. A rule takes what there is, and
 `amount.settled.short` says how much was lacking. Only the process itself may send the command, at its
-own time, so a month settled in one go equals a month lived through.
+own time, so a month settled at once equals one lived through.
 
 ## Visitors
 
@@ -70,12 +70,13 @@ Units go no further than the [archetype](../../world-pack-sdk/docs/visitors.md#o
 lets it: none leave an anchored amount for a loose or carried one, nor one that keeps to its room for one
 that need not.
 
-A use on a group is recorded with `lost: {kind, quantity}` in place of a condition: `strike` and `pry` take
-what a blow does, and `consume` one. The group is never marked, broken or consumed.
+A use on a group records `lost: {kind, quantity}`, not a condition: `strike` and `pry` take what a blow
+does, and `consume` one. The group is never marked or broken. Consuming the last records both, and it
+stays, empty, even if made.
 
 ## What a look says
 
 `amountInWords` says one, two, a few (3 to 5), several (6 to 9), the nearest ten up to a hundred, and
-from 100 too many to count. Only the holder is told the number, as `counted` in their own look.
+from 100 too many to count. Only the holder is told the number, as `counted`.
 
 [word-budget]: # (754)

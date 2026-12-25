@@ -27,7 +27,7 @@ new thing, so `wants` admits it by its archetype.
 | `bind` | a thing that `serves` as `bandage`, a wound | Uses the thing up and binds the wound. A deeper one opens it. |
 
 Of a thing that comes in an [amount](../../domain/docs/amounts.md), feeding and binding use up one and
-record it as `toolLost`. Where no fact of the thing says, its kind's `food`, `feeds` or `serves` does,
+record it as `toolLost`, the last one with a `toolCondition` too. Where no fact of the thing says, its kind's `food`, `feeds` or `serves` does,
 so a part divided off is still food. An amount never serves as a lead.
 
 A body with no needs can be fed, and only the food changes. Binding heals nothing by itself.
