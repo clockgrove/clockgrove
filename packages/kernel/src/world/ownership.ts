@@ -58,10 +58,8 @@ export const harmsAnother = (
 
 /** The payload fields in which a command names what it takes, uses up or does away with. */
 const HARMS: Readonly<Record<string, readonly string[]>> = {
-  "amount.divide": ["objectId"],
   "amount.join": ["fromObjectId"],
   "amount.make": ["fromObjectIds"],
-  "amount.single": ["objectId"],
   "containment.put": ["objectId"],
   "containment.remove": ["objectId"],
   "containment.transfer": ["objectId"],
@@ -109,9 +107,12 @@ function harmPath(
   if (!isCharacter(state.entities.find(({ objectId }) => objectId === actorId))) return undefined;
   const given = payload as Readonly<Record<string, unknown>>;
   const moves = type.startsWith("containment.");
+  // What is already on whoever moves it was taken before: it may put that down, or somewhere else.
+  const carried = new Set(moves ? withInside(state, actorId) : []);
   for (const field of fields)
     for (const id of [given[field]].flat() as readonly string[])
       for (const each of moves ? withInside(state, id) : [id]) {
+        if (carried.has(each)) continue;
         const owner = withheldFromCharacter(state, policy, each, actorId);
         if (owner && !goesBack(state, policy, owner, given[INTO[type] ?? ""]))
           return `payload.${field}`;
