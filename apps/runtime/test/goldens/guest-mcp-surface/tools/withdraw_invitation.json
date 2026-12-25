@@ -1,0 +1,30 @@
+{
+  "name": "withdraw_invitation",
+  "description": "Withdraw an invitation to your game that has not been used yet. Returns {withdrawn: true}.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "gameId": {
+        "type": "string",
+        "pattern": "^[a-f0-9-]{36}$"
+      },
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "invitation": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "gameId",
+      "token",
+      "invitation"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

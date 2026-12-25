@@ -1,5 +1,7 @@
 # Commons
 
+How visitors build, make things and vote.
+
 A pack opts in with a `commons` policy on its visitor map (domain type `CommonsPolicy`).
 `decideCommons(map, commons, actor, action)` returns either a fact and the state after
 `applyCommonsFact`, or a refusal `{ code, reason }`. The reason is written for visitors and uses the
