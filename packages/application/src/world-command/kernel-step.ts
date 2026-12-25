@@ -52,6 +52,7 @@ import {
   changesPossessions,
   everyThing,
   exceedsMobilityCeiling,
+  outOfReach,
   possessionsAndChanges,
   thingPairs,
 } from "./changes.js";
@@ -232,6 +233,15 @@ export function runKernel(
       // Fixed for the command, like scripted cognition; the kernel binds neither into a continuation.
       ...(learned === undefined ? {} : { learnedCognition: learned }),
       ...(locked.witnessedLead === undefined ? {} : { witnessedLead: locked.witnessedLead }),
+      ...outOfReach(
+        behavior.policy.utility?.wants,
+        (id) =>
+          world === undefined
+            ? state.entities.find((entity) => entity.objectId === id)
+            : world.thing(id),
+        locked.holdings,
+        placementPolicy,
+      ),
     }) as unknown as WorldKernelInput;
   // On a live world, `state` names its version and holds only its own fields until read whole.
   let state = world?.current ?? locked.document.state;

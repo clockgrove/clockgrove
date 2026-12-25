@@ -4,12 +4,19 @@ import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   type BringingCap,
   type BringingPolicy,
+  CLIENT_PRESENTS,
   capBringing,
   decodeBringingCap,
+  exactKeys,
+  literal,
+  literalVersion,
+  type MediaKind,
+  mediaEntitlements,
+  string,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { broughtObjectId } from "@clockgrove/kernel";
-import type { GameEvent, GameRows } from "@clockgrove/simulator";
+import { type GameEvent, type GameRows, ownJournal } from "@clockgrove/simulator";
 import {
   answerMedia,
   type DeskAccess,
@@ -17,13 +24,20 @@ import {
   deskErase,
   deskMissing,
   deskPageAnswer,
+  findersNotice,
   MEDIA_ROUTES,
   type MediaAnswer,
   type MediaDeskService,
+  type MediaRoute,
   type MediaWorld,
   mediaDeskConfig,
   mediaDeskFetch,
   mediaDeskSigner,
+  mediaFile,
+  mediaOpening,
+  NOT_OPENED,
+  type Openable,
+  ownMedia,
 } from "./media-desk.js";
 import { deskSender, everBrought, type MediaDeskJob } from "./private-game-media-store.js";
 import type { GameStore } from "./private-game-store.js";
@@ -72,6 +86,100 @@ export function gameMediaRoute(path: string) {
   return gameId && route ? { gameId, route } : undefined;
 }
 
+/**
+ * All the words of `thing`, which the player's own last act showed or played, and what they may open
+ * of it: the shared world's rule, with that act in place of its event. A brought one named by its
+ * `mediaId` gives its words for any play of the player's own, and its file only for the last act.
+ * `file` answers the file itself, also of the caller's own `item`. An item deleted since opens for
+ * nobody.
+ */
+export async function openGameMedia(
+  route: "open" | "file",
+  {
+    desk,
+    store,
+    world,
+    allowed,
+    granted,
+    authored,
+    bringing,
+    fresh,
+  }: {
+    readonly desk: PrivateGameDesk | undefined;
+    readonly store: GameStore;
+    readonly world: MediaWorld;
+    readonly allowed: readonly MediaKind[];
+    readonly granted: readonly MediaKind[] | undefined;
+    /** The words and asset the pack's author gave a thing. */
+    readonly authored: (thing: string) => { words: string; assetId?: string | undefined };
+    /** The pack's bringing rules; undefined where the game's own rules take nothing. */
+    readonly bringing: BringingPolicy | undefined;
+    /** Whether `pass`, which a play's answer gave this player for `thing`, is still in its time. */
+    readonly fresh: (pass: string, thing: string) => Promise<boolean>;
+  },
+  body: Record<string, unknown>,
+  { gameId, viewer }: Pick<GameMediaCaller, "gameId" | "viewer">,
+): Promise<MediaAnswer | Response> {
+  const byItem = route === "file" && "item" in body;
+  exactKeys(
+    body,
+    ["version", byItem ? "item" : "thing"],
+    byItem ? ["presents"] : ["presents", "pass"],
+    "media",
+  );
+  literalVersion(body.version, 1, "media.version");
+  const presents =
+    body.presents === undefined
+      ? "text"
+      : literal(body.presents, CLIENT_PRESENTS, "media.presents");
+  const sender = deskSender(gameId, viewer);
+  const gates = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
+  const answer = async (opened: Openable) =>
+    route === "file" && desk
+      ? mediaFile(opened, gates, desk, world, sender)
+      : { status: 200, body: { ...mediaOpening(opened, gates, desk) } };
+  const refused: MediaAnswer = { status: 404, body: { ...NOT_OPENED } };
+  if (byItem) {
+    const items = store.media.items(gameId, viewer, world);
+    const own = await ownMedia(
+      { items: (operation) => operation(items) },
+      {} as RuntimeAuthorizationContext,
+      world as RuntimeScope,
+      string(body.item, "media.item"),
+    );
+    return own ? answer(own) : refused;
+  }
+  const thing = string(body.thing, "media.thing");
+  const pass = body.pass === undefined ? undefined : string(body.pass, "media.pass");
+  const { entries } = ownJournal(store.peek(gameId, viewer) ?? [], viewer);
+  const last = entries.findLast(({ entry }) => entry.kind === "action" || entry.kind === "undo");
+  // The last act by any of its names; an earlier play only by the item, which is no other thing.
+  const played = entries.findLast(
+    (one) =>
+      one.entry.kind === "action" &&
+      one.entry.event.kind === "played" &&
+      "objectId" in one.entry.event &&
+      (one.entry.event.mediaId === thing ||
+        (one === last &&
+          (one.entry.event.objectId === thing ||
+            ("objectId" in one.entry.action && one.entry.action.objectId === thing)))),
+  );
+  const entry = played?.entry;
+  if (entry?.kind !== "action" || entry.event.kind !== "played" || !("objectId" in entry.event))
+    return refused;
+  const { objectId, medium, mediaId } = entry.event;
+  const named = "objectId" in entry.action ? String(entry.action.objectId) : objectId;
+  const late = played !== last || pass === undefined || !(await fresh(pass, named));
+  const notice = desk && (await findersNotice(bringing && capBringing(bringing, desk.cap), true));
+  const words = mediaId === undefined ? undefined : store.media.words(gameId, mediaId);
+  if (mediaId !== undefined && words === undefined) return refused;
+  const opened =
+    mediaId === undefined || words === undefined
+      ? authored(objectId)
+      : { words, ...(store.media.opens(gameId, viewer, mediaId, notice) && { mediaId }) };
+  return answer({ kind: medium, late, ...opened });
+}
+
 /** One caller of one game's media routes. */
 export interface GameMediaCaller {
   readonly gameId: string;
@@ -104,7 +212,7 @@ export async function answerGameMedia(
       by: "bringer" | "owner" | "desk",
     ) => { turns: number; journal: GameEvent[]; rows: GameRows } | undefined;
   },
-  route: NonNullable<ReturnType<typeof gameMediaRoute>>["route"],
+  route: MediaRoute,
   body: Record<string, unknown>,
   { gameId, viewer, owner }: GameMediaCaller,
 ): Promise<MediaAnswer> {

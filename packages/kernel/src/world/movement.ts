@@ -48,7 +48,7 @@ import type { WorldCommandRegistry, WorldContext, WorldHandlerExtra } from "./in
 import { MAX_EVENTS_PER_CALL, MAX_INPUTS_PER_CALL } from "./limits.js";
 import { isProcessCommandEvent } from "./processes.js";
 import { runWorld } from "./running.js";
-import { entitiesById, entityPath, removedEntityDisagreement } from "./things.js";
+import { children, entitiesById, entityPath, removedEntityDisagreement } from "./things.js";
 
 /** A movement or portal command, run by `runWorld` so it passes the world time like `world.advance`. */
 function runMovingCommand(
@@ -336,6 +336,16 @@ export function registerMovementChecks(
             }
           }
           const objectId = objectOf(event);
+          // What the dead held is put down where they lie (`releaseHeld`).
+          if (event.type === "lifecycle.died")
+            for (const held of children(initial, event.payload.objectId))
+              released.set(
+                held.objectId,
+                new Set([
+                  ...(released.get(held.objectId) ?? []),
+                  ...MOVING_ENTITY_FIELDS["belief.acted"]!,
+                ]),
+              );
           const fields = MOVING_ENTITY_FIELDS[event.type];
           if (objectId === undefined || fields === undefined) continue;
           const set = released.get(objectId) ?? new Set<string>();

@@ -236,8 +236,9 @@ Start or replace the path at simulation time `startedAt`. Interpolate each leg l
 ### Activities
 
 Activities are `{objectId, action, atTarget?}`. Selected kinds: `stay`, `seek-food`, `seek-water`,
-`seek-shelter`, `rest`, `groom`, `play`, `investigate`, `leave-den`, `return-den`. Inspector selected
-actions use the same vocabulary. `atTarget: true` means standing on the target pose; targets remain unnamed.
+`seek-shelter`, `rest`, `groom`, `play`, `investigate`, `leave-den`, `return-den`,
+`look-for`, `take-thing`, `put-thing`. Inspector actions share this vocabulary.
+`atTarget: true` means standing at the target; targets remain unnamed.
 
 Worlds omit empty `routes`, `movements` and `activities`. Clients treat empty arrays as absent.
 Empty `set_routes`, `set_movements` or `set_activities` lists remove those fields.

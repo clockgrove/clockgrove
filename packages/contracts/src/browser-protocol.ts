@@ -883,6 +883,9 @@ const SELECTION_ACTIONS = [
   "investigate",
   "leave-den",
   "return-den",
+  "look-for",
+  "take-thing",
+  "put-thing",
 ] as const;
 export interface SelectionAction {
   readonly kind: (typeof SELECTION_ACTIONS)[number];
@@ -1804,21 +1807,10 @@ function decodePublicCausalEntry(value: unknown): PublicCausalEntry {
 export function decodeSelectionAction(value: unknown, path: string): SelectionAction {
   const a = record(value, path);
   exactKeys(a, ["kind", "targetObjectId"], [], path);
-  if (
-    a.kind !== "stay" &&
-    a.kind !== "seek-food" &&
-    a.kind !== "seek-shelter" &&
-    a.kind !== "seek-water" &&
-    a.kind !== "rest" &&
-    a.kind !== "groom" &&
-    a.kind !== "play" &&
-    a.kind !== "investigate" &&
-    a.kind !== "leave-den" &&
-    a.kind !== "return-den"
-  )
-    throw new ContractDecodeError(path, "unknown action kind");
+  const kind = SELECTION_ACTIONS.find((known) => known === a.kind);
+  if (kind === undefined) throw new ContractDecodeError(path, "unknown action kind");
   return {
-    kind: a.kind,
+    kind,
     targetObjectId: a.targetObjectId === null ? null : decodeOpaqueId(a.targetObjectId, "ObjectId"),
   };
 }

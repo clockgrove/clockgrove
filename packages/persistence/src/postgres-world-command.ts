@@ -659,7 +659,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               >;
             }
           }
-          if (readsPossessions(request.command)) {
+          if (readsPossessions(request.command) || learning?.possessions) {
             visitor = {
               holdings: {
                 possessions: await possessionsAt(

@@ -530,9 +530,9 @@ function commandFieldHint(type: string): string {
   if (type === "social.demonstrate")
     return '"recipientId":<actor id>,"objectId":<resource holder>,"kind":<food or water>';
   if (type === "social.teach")
-    return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>,"topic":<instruction topic>,"learningGoal":<learning goal>,"evidence":[<source event id>]`;
+    return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>,"placeId":<place object id; only with is-at>,"topic":<instruction topic>,"learningGoal":<learning goal>,"evidence":[<source event id>]`;
   if (type === "social.tell")
-    return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>`;
+    return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>,"placeId":<place object id; only with is-at>`;
   const schemas: Readonly<Record<string, z.ZodReadonly<z.ZodObject>>> = {
     ...CONTAINMENT_PAYLOAD_SCHEMAS,
     "trade.accept": TRADE_PAYLOAD_SCHEMAS["trade.accept"],

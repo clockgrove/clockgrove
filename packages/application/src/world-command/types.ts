@@ -145,6 +145,8 @@ export interface LockedPartitionState {
  */
 export interface WorldLearningRead {
   readonly actorIds: readonly string[];
+  /** Present when a decision may take a thing: the step then reads what visitors carry. */
+  readonly possessions?: true;
   readonly lead?: Omit<NonNullable<WorldKernelInput["witnessedLead"]>, "movementId"> & {
     readonly perceptionId: string;
   };

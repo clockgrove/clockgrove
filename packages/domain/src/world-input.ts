@@ -1,5 +1,6 @@
 import { ContractDecodeError, decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import { type AmountsPolicy, individualSchema } from "./amounts.js";
+import type { ThingWant } from "./belief-acts.js";
 import { validateBoundaryExchangeState, validateBoundaryExchanges } from "./boundary-exchange.js";
 import { decodePreviewSeedStock } from "./changesets/physical.js";
 import {
@@ -938,7 +939,14 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
       "thirstReliefPerUnit",
     ],
     path,
-    ["ambiguity", "decisionPoints", "repertoire", "familySafety", "scaleExpectationByNeed"],
+    [
+      "ambiguity",
+      "decisionPoints",
+      "repertoire",
+      "familySafety",
+      "scaleExpectationByNeed",
+      "wants",
+    ],
   );
   version(raw, path);
   if (raw.scaleExpectationByNeed !== undefined && typeof raw.scaleExpectationByNeed !== "boolean")
@@ -963,6 +971,7 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
     ...(raw.familySafety === undefined
       ? {}
       : { familySafety: familySafety(raw.familySafety, `${path}.familySafety`) }),
+    ...(raw.wants === undefined ? {} : { wants: list(raw.wants, `${path}.wants`, thingWant) }),
     ...(raw.repertoire === undefined
       ? {}
       : { repertoire: routineRepertoire(raw.repertoire, `${path}.repertoire`) }),
@@ -988,6 +997,19 @@ function familySafety(input: unknown, path: string): NonNullable<UtilityPolicy["
     maxParentDistance: decimal(raw.maxParentDistance, `${path}.maxParentDistance`),
     refugeObjectId: decodeOpaqueId(raw.refugeObjectId, "ObjectId", `${path}.refugeObjectId`),
     rainIntensityAtLeast: integer(raw.rainIntensityAtLeast, `${path}.rainIntensityAtLeast`),
+  };
+}
+
+function thingWant(input: unknown, path: string): ThingWant {
+  const raw = object(input, ["actorId", "thingId", "want", "weight"], path, ["placeId"]);
+  return {
+    actorId: decodeOpaqueId(raw.actorId, "ObjectId", `${path}.actorId`),
+    thingId: decodeOpaqueId(raw.thingId, "ObjectId", `${path}.thingId`),
+    want: text(raw.want, `${path}.want`) as ThingWant["want"],
+    ...(raw.placeId === undefined
+      ? {}
+      : { placeId: decodeOpaqueId(raw.placeId, "ObjectId", `${path}.placeId`) }),
+    weight: integer(raw.weight, `${path}.weight`),
   };
 }
 

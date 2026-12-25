@@ -65,7 +65,7 @@ type PlayerAnswer = {
   together?: NonNullable<GameAnswer["together"]>;
   /** The player's own pieces, and what the pack lets them tell of the others'. */
   holding?: NonNullable<GameAnswer["holding"]>;
-  /** The brought photograph or recording their act showed or played. */
+  /** The photograph, recording or film their act showed or played. */
   media?: NonNullable<GameAnswer["media"]>;
   /** The sound changes they heard since their own last action, by others' doing. */
   heardSince?: NonNullable<GameAnswer["heardSince"]>;

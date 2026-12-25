@@ -223,6 +223,12 @@ export interface KeptItem {
   readonly kind: MediaKind;
   readonly contentType: "image/jpeg" | "audio/mp4";
 }
+/** A kept item's bytes as they leave the store, with what the desk says of them. */
+export interface KeptFile {
+  readonly contentType: KeptItem["contentType"];
+  readonly size: number;
+  readonly bytes: ReadableStream<Uint8Array>;
+}
 /** Whose a kept item is: the world whose ticket it came with (its `iss`), and the ticket's sender. */
 export interface ItemOrigin {
   readonly world: string;
@@ -235,7 +241,7 @@ export interface HeldItem {
 }
 /**
  * The owner's store. A write lands in a holding place, apart from kept items, where nothing can be
- * read or linked; only `finish` makes it a kept item.
+ * read or sent; only `finish` makes it a kept item.
  */
 export interface Keeper {
   /**
@@ -274,8 +280,8 @@ export interface Keeper {
    * only on the store's own word: a store that can't answer rejects.
    */
   has(id: string): Promise<boolean>;
-  /** A short-lived link to a finished item; undefined for an unfinished or missing id. */
-  link(id: string): Promise<{ readonly url: string; readonly expiresInS: number } | undefined>;
+  /** A finished item's file, for one answer to the world; undefined for an unfinished or missing id. */
+  read(id: string): Promise<KeptFile | undefined>;
   /**
    * Resolves only once the store confirms nothing is left under `id`, in either place, absent ids
    * included.
