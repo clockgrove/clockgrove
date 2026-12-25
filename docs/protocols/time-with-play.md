@@ -42,8 +42,9 @@ changes them.
 The act and the clock's move are one transaction. The answer comes once the world has lived through
 the time, which the world's owner does by itself. Past 20 s the answer is 503 `world_catching_up`, and
 sending the same command again waits for the same act. An act that follows waits too, and so does
-a player's look. What a restart leaves undone
-is lived through by the world's alarm, or before the next act.
+a player's look. An act that takes no time also answers once the work due before it, and the rules it
+set off, are done. What a restart leaves undone is lived through by the world's alarm, or before the
+next act.
 
 ## Waiting
 

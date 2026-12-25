@@ -317,6 +317,7 @@ import { shadowActorWake, wakeTriageDecider, wakeTriagePolicy } from "./wake-tri
 import { qualifyAttachment } from "./wave5-attachment.js";
 import * as workflows from "./workflows.js";
 import {
+  type AlarmPlan,
   assertWorldCommandContext,
   type ClockAdvanceTarget,
   callWorldOwner,
@@ -324,7 +325,6 @@ import {
   HINT_PASS_DEADLINE_MS,
   isBranchPhysicalCommand,
   isWorldWatcher,
-  movedTheClock,
   type OwnedPlace,
   ownerLogIds,
   type PostgreSqlCommandOwner,
@@ -347,8 +347,6 @@ import {
  * most that much longer and the question costs one short read in ten minutes.
  */
 const REST_CHECK_MS = 10 * 60_000;
-
-type AlarmPlan = Awaited<ReturnType<PostgreSqlCommandOwner["clockAlarmPlan"]>>;
 
 /** How long after an act starts its recovery alarm goes off, unless the act settles first. */
 const RECOVERY_ALARM_MS = 1_000;
@@ -2593,7 +2591,8 @@ export class SpaceDO extends OwnerAdapter {
           const visiting = isVisitorCommand(input.command.type);
           // What an earlier act of theirs left to live through comes before the next.
           if (visiting) await this.lived();
-          const committed = await this.admit(
+          let played = false;
+          const answered = await this.admit(
             entry,
             input.scope,
             async (activation, _entry, release) => {
@@ -2615,7 +2614,10 @@ export class SpaceDO extends OwnerAdapter {
                   owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
                 );
                 this.hydrated([result]);
-                if (visiting && movedTheClock(result)) {
+                // An act that takes no time may still have run due work before it, whose rules now
+                // fire. Answered sooner, its player's next act would name a revision they move past.
+                if (visiting && plan.played) {
+                  played = true;
                   this.livePlayed(input.scope);
                   return result;
                 }
@@ -2635,9 +2637,7 @@ export class SpaceDO extends OwnerAdapter {
             },
             true,
           );
-          return visiting && movedTheClock(committed)
-            ? withWait(committed, await this.lived())
-            : committed;
+          return played ? withWait(answered, await this.lived()) : answered;
         }
         const result = await this.admit(entry, input.scope, async () => {
           const generation = await this.claimAlarmGeneration(input.scope);

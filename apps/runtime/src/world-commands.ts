@@ -589,26 +589,35 @@ type AlarmFacts = Pick<
   "policy" | "horizon" | "nextDueAt" | "continuation" | "simulationTime" | "previewStopped"
 >;
 
+export interface AlarmPlan {
+  readonly policyVersion: bigint;
+  readonly nextAlarmAt: number | null;
+  readonly previewStopped?: true;
+  /** Set where time moves with play. */
+  readonly played?: true;
+}
+
 /** When the native alarm fires next, from the clock facts and the wall time. */
-function alarmPlanOf(
-  owner: AlarmFacts,
-  wallTime: bigint,
-): { policyVersion: bigint; nextAlarmAt: number | null; previewStopped?: true } {
+function alarmPlanOf(owner: AlarmFacts, wallTime: bigint): AlarmPlan {
   const { policy, horizon, nextDueAt } = owner;
+  const clock = {
+    policyVersion: policy.version,
+    ...(policy.time === "play" && { played: true as const }),
+  };
   if (!policy.running || (!owner.continuation && nextDueAt === null))
-    return { policyVersion: policy.version, nextAlarmAt: null };
+    return { ...clock, nextAlarmAt: null };
   // A running preview with pending work rechecks the recorded stop once per minute.
   // Keeping this wake allows a later world-wide resume to restart every such partition.
   if (owner.previewStopped)
     return {
-      policyVersion: policy.version,
+      ...clock,
       nextAlarmAt: now() + 60_000,
       previewStopped: true as const,
     };
   const earned = clockEarnedSimulationTime(policy, wallTime);
   // Where time moves with play, only what the last act left to live through is ever due.
   if (policy.time === "play" && !owner.continuation && (nextDueAt ?? earned) > earned)
-    return { policyVersion: policy.version, nextAlarmAt: null };
+    return { ...clock, nextAlarmAt: null };
   const immediate =
     owner.continuation ||
     (nextDueAt !== null && nextDueAt <= horizon) ||
@@ -620,7 +629,7 @@ function alarmPlanOf(
   // Date's maximum timestamp is also within the integer-safe range used by native alarms.
   const deadline = BigInt(now()) + delay;
   return {
-    policyVersion: policy.version,
+    ...clock,
     nextAlarmAt: Number(deadline < 8_640_000_000_000_000n ? deadline : 8_640_000_000_000_000n),
   };
 }
@@ -2909,7 +2918,7 @@ export class PostgreSqlCommandOwner {
     wallTime = BigInt(now()),
     ownerGeneration?: bigint,
     place?: PostgreSqlPlaceJournal,
-  ): Promise<{ policyVersion: bigint; nextAlarmAt: number | null; previewStopped?: true }> {
+  ): Promise<AlarmPlan> {
     // A place's memory holds what the clock row would say once written, and the earliest deadline
     // of the acts still waiting for their write: the alarm covers the place whether or not they commit.
     // While a clock control waits for its write, the plan covers the place under either policy, so
