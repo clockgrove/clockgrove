@@ -83,12 +83,14 @@ import {
   currentVisitorTransition,
   deletableMedia,
   deleteExpiredObjects,
+  dropMediaWriting,
   type EffectIntentMetadata,
   erasedObjectsDeleted,
   expireIdleWorlds,
   forgetBroughtMedia,
   forgetGoneMedia,
   freshTraceId,
+  holdMediaWriting,
   ingestionArtifactStore,
   openedMedia,
   PostgreSqlActivations,
@@ -225,6 +227,7 @@ import {
 } from "./media-desk.js";
 import {
   catchUpWithDesk,
+  finishDue,
   MEDIA_GONE_ROUTE,
   type MediaGonePorts,
   takeGoneMessage,
@@ -3693,6 +3696,20 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         withHyperdrivePostgreSqlClient(connection, (client) =>
           openedMedia(client, worldAuthorization(context), scope, event, OPEN_WITHIN_S),
         ),
+      writings: {
+        hold: (scope, context, writing, words) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            holdMediaWriting(client, worldAuthorization(context), scope, writing, words),
+          ),
+        drop: (scope, context, writing) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            dropMediaWriting(client, worldAuthorization(context), scope, writing),
+          ),
+      },
+      eraseTorn: async (thing) => {
+        const ports = mediaGonePorts(env);
+        if (ports) await finishDue(ports, thing);
+      },
       mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
         const bringing = bringingOf(await installedPolicies(scope, context));
         // An unreadable cap lowers the level to off, as the Settings read reports it.

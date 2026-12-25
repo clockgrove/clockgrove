@@ -2,7 +2,7 @@
 // test-seconds: 7
 // test-claim: Taking a deleted photo or recording out of the world replays: from birth and from a
 //  snapshot, to a state without the thing wherever it lay (in a hand, a chest or on the floor),
-//  equal to what the commands left, in the scene feed and the rule pass too. What a turn stores
+//  equal to what the commands left, a writing, an answer and a tear included, in the scene feed and the rule pass too. What a turn stores
 //  after the deletion is swept, out of the bucket too, with nobody coming back. A world with nothing
 //  deleted replays to exactly the bytes it had, and a deletion changes no byte of the record before it.
 import { createHash, randomUUID } from "node:crypto";
@@ -116,6 +116,15 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
     const hand = await bring("hand", "sound");
     const kept = await bring("kept", "sound");
     const brought = [floor, chest, hand];
+    // Written on, answered with another and torn up: the replays below hold what each left.
+    const torn = await bring("torn", "photo");
+    const writing = "a".repeat(64);
+    await sql(`INSERT INTO clockgrove.media_writings (tenant_id,world_id,writing_id,principal_id,words)
+      VALUES ('${tenantId}','${worldId}','${writing}','${identity.principalId}','Noted')`);
+    await act("write", { target: kept.thing, writing }, "visitor.write");
+    await act("answer", { target: floor.thing, with: kept.thing }, "visitor.reply");
+    await act("tear", { target: torn.thing }, "visitor.tear");
+    await act("drop-torn", { kind: "drop", objectId: torn.thing });
 
     // Nothing deleted yet: the replay is the committed state, byte for byte.
     const whole = await replayed();
@@ -196,6 +205,9 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
     expect(text(after.state)).toBe(text(after.committed));
     for (const { thing } of brought) expect(text(after.state)).not.toContain(thing);
     expect(text(after.state)).toContain(kept.thing);
+    expect(after.state.entities.find(({ objectId }) => objectId === torn.thing)).toMatchObject({
+      useCondition: { broken: true },
+    });
     // The past before the deletions folds to the same bytes, from the same bytes.
     expect(text((await replayed(whole.head)).state)).toBe(undeleted);
     expect(await journal(whole.head)).toBe(record);

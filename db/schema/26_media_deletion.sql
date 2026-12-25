@@ -552,6 +552,8 @@ BEGIN
           pg_advisory_xact_lock(hashtextextended('brought-media/' || t || '/' || w, 1930));
   UPDATE clockgrove.media_desk_items AS kept SET state = 'erased', words = NULL, recorded_at = statement_timestamp()
    WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (t, w, item) AND kept.state <> 'erased';
+  -- What players wrote on it goes with it (issue 1932).
+  DELETE FROM clockgrove.media_writings AS mark WHERE mark.tenant_id = t AND mark.world_id = w AND mark.object_id = gone;
   INSERT INTO clockgrove.media_forgettings (tenant_id, world_id, object_id) VALUES (t, w, gone) ON CONFLICT DO NOTHING;
   fresh := FOUND;
   -- Its events, then what cites them, however far: a perception, its episode, a belief drawn from it.

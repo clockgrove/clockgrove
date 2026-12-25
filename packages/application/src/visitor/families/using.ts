@@ -4,26 +4,36 @@ import {
   decideVisitorUse,
   perceiveVisitorUse,
   replayVisitorUse,
+  tearThing,
   type VisitorUseTransition,
+  validSpeechText,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
-import { heldBy, refused, settling, withPerceptions } from "../act.js";
+import type { WorldCommandAppend } from "../../world-command/types.js";
+import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { joined, textsIn } from "../reading.js";
+import { holdsOnly, joined, textsIn } from "../reading.js";
 
 export const VISITOR_USE = "visitor.use";
+/** Tears up or breaks a brought thing in hand: recorded as a use, `tear`, that no tool made. */
+export const VISITOR_TEAR = "visitor.tear";
 
 type ObjectUse = Parameters<typeof decideVisitorUse>[3];
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    using: { readonly objectUse: ObjectUse; readonly confirmCommandId?: string };
+    using:
+      | { readonly objectUse: ObjectUse; readonly confirmCommandId?: string }
+      | { readonly tear: { readonly target: string } };
   }
 }
 
-export type VisitorUsePayload = Omit<VisitorUseTransition, "personaId"> & {
+export type VisitorUsePayload = Omit<VisitorUseTransition, "personaId" | "toolId" | "use"> & {
+  /** Absent when the visitor tore it with their own hands. */
+  readonly toolId?: VisitorUseTransition["toolId"];
+  readonly use: VisitorUseTransition["use"] | "tear";
   readonly confirmed?: true;
   readonly revision: string;
   readonly simulationTime: string;
@@ -43,12 +53,58 @@ export function replayRecordedUse(state: WorldState, payload: unknown): WorldSta
   });
 }
 
+/** Commits a use that left `after`, with what residents perceived of it. */
+function recordUse(
+  act: VisitorAct,
+  after: WorldState,
+  facts: Omit<VisitorUsePayload, "revision" | "simulationTime">,
+): WorldCommandAppend {
+  const { spaceId, commandId } = act;
+  const { targetId } = facts;
+  const next = createWorldState({ ...after, revision: act.state.revision + 1n });
+  const payload: VisitorUsePayload = {
+    ...facts,
+    revision: next.revision.toString(),
+    simulationTime: next.simulationTime.toString(),
+  };
+  const append = act.append(VISITOR_USE, payload, {
+    simulationTime: next.simulationTime,
+    settlement: { ...settling(act), action: { kind: "use", after: next } },
+    changed: next,
+  });
+  return withPerceptions(act, append, next, (perceivers, options) =>
+    perceiveVisitorUse(
+      next,
+      { eventId: append.events[0]!.eventId, commandId, targetId, spaceId },
+      perceivers,
+      options,
+    ),
+  );
+}
+
+function tear(act: VisitorAct, target: string): WorldCommandAppend {
+  // Its file is the live world's too, and can't be put back there.
+  if (act.locked.physicalBranch)
+    return refused({
+      code: "policy-denied",
+      reason: "Nothing can be torn up in a preview: its file belongs to the live world.",
+    });
+  const torn = tearThing(act.policy, act.current, act, target);
+  return torn.ok ? recordUse(act, torn.state, torn.transition) : refused(torn);
+}
+
 export const usingFamily: VisitorFamily<"using"> = {
   id: "using",
-  commands: [VISITOR_USE],
+  commands: [VISITOR_USE, VISITOR_TEAR],
   events: [VISITOR_USE],
   perceived: true,
-  decode({ payload }) {
+  decode({ type, payload }) {
+    if (type === VISITOR_TEAR) {
+      const { target } = payload;
+      return holdsOnly(payload, "target") && validSpeechText(target)
+        ? joined({ tear: { target } })
+        : undefined;
+    }
     const confirmation = confirmationOf(payload);
     const { use } = payload;
     if (
@@ -66,8 +122,10 @@ export const usingFamily: VisitorFamily<"using"> = {
     return joined({ objectUse, ...confirmation });
   },
   reads: ({ payload }) => ({ named: textsIn(payload) }),
-  run(act, { objectUse, confirmCommandId }) {
-    const { policy, current, state, spaceId, commandId } = act;
+  run(act, decided) {
+    if ("tear" in decided) return tear(act, decided.tear.target);
+    const { objectUse, confirmCommandId } = decided;
+    const { policy, current } = act;
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
     const found = findOperands(act, objectUse.toolId, objectUse.targetId);
@@ -80,26 +138,10 @@ export const usingFamily: VisitorFamily<"using"> = {
     const { personaId: _persona, ...facts } = settled.transition;
     const warned = confirm.warning(facts.targetId, facts.condition, { use: objectUse.use });
     if (warned) return warned;
-    const next = createWorldState({ ...settled.state, revision: state.revision + 1n });
-    const payload: VisitorUsePayload = {
+    return recordUse(act, settled.state, {
       ...(confirmCommandId !== undefined && { confirmed: true }),
       ...facts,
-      revision: next.revision.toString(),
-      simulationTime: next.simulationTime.toString(),
-    };
-    const append = act.append(VISITOR_USE, payload, {
-      simulationTime: next.simulationTime,
-      settlement: { ...settling(act), action: { kind: "use", after: next } },
-      changed: next,
     });
-    return withPerceptions(act, append, next, (perceivers, options) =>
-      perceiveVisitorUse(
-        next,
-        { eventId: append.events[0]!.eventId, commandId, targetId: action.targetId, spaceId },
-        perceivers,
-        options,
-      ),
-    );
   },
   replay: { [VISITOR_USE]: replayRecordedUse },
   recover({ payload, eventId, commandId }) {

@@ -124,6 +124,12 @@ export type VisitorAction =
       use: "strike" | "pry" | "open" | "consume";
       confirmCommandId?: string;
     }
+  /** Writes on a brought photo or recording in hand; the server keeps the words apart. */
+  | { kind: "write"; target: string; text: string }
+  /** Tears one up for good: its file and words are erased. */
+  | { kind: "tear"; target: string }
+  /** Answers one with the visitor's own, in their hands. */
+  | { kind: "reply"; target: string; with: string }
   | {
       kind: "referee";
       action: string;

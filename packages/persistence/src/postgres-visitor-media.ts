@@ -1,6 +1,12 @@
 import type { RuntimeAuthorizationContext, WorldPartitionScope } from "@clockgrove/application";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
-import { authorizeReader, broughtMediaWords, heldObject, lineage } from "./postgres-visitors.js";
+import {
+  authorizeReader,
+  broughtMediaWords,
+  heldObject,
+  lineage,
+  notWithdrawn,
+} from "./postgres-visitors.js";
 
 /** What a visitor viewed or played: its kind and words, and the desk item or the pack's asset it is. */
 export interface OpenedMedia {
@@ -56,6 +62,19 @@ export async function openedMedia(
   return words === undefined ? undefined : { kind, late, words, ...(opens && { mediaId }) };
 }
 
+/** Decision: a much answered thing names its 20 latest marks, a screen of them. */
+const MARKS_TOLD = 20;
+
+/** What was done to a thing besides leaving it: written on, torn up, or linked to another. */
+export interface ThingMark {
+  readonly eventId: string;
+  /** `answers`: it answers `other`; `answered`: `other` answers it. */
+  readonly act: "written" | "torn" | "answers" | "answered";
+  readonly personaId: string;
+  readonly simulationTime: bigint;
+  readonly other: string | null;
+}
+
 /** One recorded event that put a thing where others can find it, or brought it into the world. */
 export interface ThingLeaving {
   readonly eventId: string;
@@ -66,7 +85,8 @@ export interface ThingLeaving {
 
 /**
  * Who brought `objectId` into the caller's timeline and who last put it down, in or into other
- * hands, oldest first, through `through`; empty when nobody has.
+ * hands, oldest first, through `through`; empty when nobody has. And what was done to it since: at most
+ * the last `MARKS_TOLD`, oldest first.
  */
 export function thingLeavings(
   client: PostgreSqlClient,
@@ -74,9 +94,20 @@ export function thingLeavings(
   scope: Parameters<typeof authorizeReader>[2],
   objectId: string,
   through: bigint,
-): Promise<readonly ThingLeaving[]> {
+): Promise<{ readonly leavings: readonly ThingLeaving[]; readonly marks: readonly ThingMark[] }> {
   return withClientTransaction(client, { authorization }, async () => {
     const { cut } = await authorizeReader(client, authorization, scope);
+    const values = [
+      scope.tenantId,
+      scope.worldId,
+      scope.timelineId,
+      scope.partitionId,
+      scope.spaceId,
+      cut?.parent ?? null,
+      cut?.sequence ?? null,
+      through.toString(),
+      objectId,
+    ];
     const { rows } = await client.query(
       `SELECT DISTINCT ON (event_type) event_id AS "eventId",
          coalesce(payload#>>'{action,kind}','brought') AS act,payload->>'personaId' AS "personaId",
@@ -85,25 +116,35 @@ export function thingLeavings(
          AND (event_type='visitor.brought' OR event_type='visitor.mobility'
            AND payload#>>'{action,kind}' IN ('drop','placeInContainer','give'))
        ORDER BY event_type,partition_sequence DESC`,
-      [
-        scope.tenantId,
-        scope.worldId,
-        scope.timelineId,
-        scope.partitionId,
-        scope.spaceId,
-        cut?.parent ?? null,
-        cut?.sequence ?? null,
-        through.toString(),
-        objectId,
-      ],
+      values,
     );
-    return (rows as (Omit<ThingLeaving, "simulationTime"> & { simulationTime: string })[]).map(
-      ({ eventId, act, personaId, simulationTime }) => ({
-        eventId,
-        act,
-        personaId,
-        simulationTime: BigInt(simulationTime),
-      }),
+    // A link to a thing that was deleted is told no more.
+    const marks = await client.query(
+      `SELECT event_id AS "eventId",attribution->>'personaId' AS "personaId",
+         simulation_time::text AS "simulationTime",
+         CASE event_type WHEN 'visitor.written' THEN 'written' WHEN 'visitor.use' THEN 'torn'
+           ELSE CASE WHEN payload->>'objectId'=$9 THEN 'answers' ELSE 'answered' END END AS act,
+         CASE WHEN event_type='visitor.replied' THEN
+           CASE WHEN payload->>'objectId'=$9 THEN payload->>'answers' ELSE payload->>'objectId' END END AS other
+       ${lineage} AND partition_sequence<=$8 AND (
+         event_type='visitor.written' AND payload->>'objectId'=$9
+         OR event_type='visitor.use' AND payload->>'use'='tear' AND payload->>'targetId'=$9
+         OR event_type='visitor.replied' AND $9 IN (payload->>'objectId',payload->>'answers')
+           ${notWithdrawn(scope, "events.payload->>'objectId'")}${notWithdrawn(scope, "events.payload->>'answers'")})
+       ORDER BY partition_sequence DESC LIMIT ${MARKS_TOLD}`,
+      values,
     );
+    const timed = <T extends { simulationTime: string }>(row: T) => ({
+      ...row,
+      simulationTime: BigInt(row.simulationTime),
+    });
+    return {
+      leavings: (rows as (Omit<ThingLeaving, "simulationTime"> & { simulationTime: string })[]).map(
+        timed,
+      ),
+      marks: (marks.rows as (Omit<ThingMark, "simulationTime"> & { simulationTime: string })[])
+        .map(timed)
+        .reverse(),
+    };
   });
 }

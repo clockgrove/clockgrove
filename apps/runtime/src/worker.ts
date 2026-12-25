@@ -55,14 +55,18 @@ import {
   VISITOR_REFEREE,
   VISITOR_SENSE,
   VISITOR_SPEECH,
+  VISITOR_TEAR,
   VISITOR_TRANSITION,
   VISITOR_USE,
   VISITOR_WITHDRAW,
+  VISITOR_WRITE,
   type VisitorRefereePayload,
   type VisitorUsePayload,
+  validWriting,
   WORLD_INGEST_GRANT,
   type WorldCommandResult,
   WorldContinuationPendingError,
+  WRITING_LENGTH,
   withoutActBelief,
 } from "@clockgrove/application";
 import {
@@ -212,6 +216,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { WorldState } from "@clockgrove/domain";
+import { sha256Hex } from "@clockgrove/kernel";
 import {
   ActorMuteRefusedError,
   currentTrace,
@@ -482,6 +487,19 @@ export interface RuntimeOwnerBindings {
     context: TrustedContext,
     event: string,
   ) => Promise<Openable | undefined>;
+  /** Keeps a writing's checked words apart from the journal, for the command that names their id. */
+  readonly writings?: {
+    /** False when the command already holds other words. */
+    hold(
+      scope: RuntimeScope,
+      context: TrustedContext,
+      writing: string,
+      words: string,
+    ): Promise<boolean>;
+    drop(scope: RuntimeScope, context: TrustedContext, writing: string): Promise<void>;
+  };
+  /** Erases the file and words of a thing just torn up; what fails is tried again by the cron. */
+  readonly eraseTorn?: (thing: string) => Promise<void>;
   /** The optional media desk (`MEDIA_DESK`); absent or `invalid`, every media route answers off. */
   readonly mediaDesk?: MediaDeskPort | "invalid" | undefined;
   readonly observation?: {
@@ -1870,7 +1888,8 @@ export class RuntimeWorker {
       request,
       note,
       async () => {
-        const input = decodeWorldCommandInput(await request.json());
+        let input = decodeWorldCommandInput(await request.json());
+        let writing: HeldWriting | undefined;
         let sensitive: readonly string[] | undefined;
         let heard: readonly string[] | undefined;
         let seen: readonly string[] | undefined;
@@ -1908,12 +1927,24 @@ export class RuntimeWorker {
             if (metadata.length > 0) heard = metadata;
           } else heard = [...payload, ...metadata];
           if (texts.some((text) => findSensitiveText(text).length > 0)) sensitive = texts;
+          // The words can be erased, so from here on the command carries only their id.
+          if (input.command.type === VISITOR_WRITE) {
+            writing = heldWriting(input.command);
+            const { target } = input.command.payload as { target?: unknown };
+            const payload = { schemaVersion: 1, target, writing: writing.id };
+            input = {
+              ...input,
+              command: { ...input.command, payload } as WorldCommandInput["command"],
+            };
+            visitor = input.command;
+          }
         }
         return {
           input: { ...input, ...(mcpClientId === undefined ? {} : { mcpClientId }) },
           ...(sensitive === undefined ? {} : { sensitive }),
           ...(heard === undefined ? {} : { heard }),
           ...(seen === undefined ? {} : { seen }),
+          ...(writing === undefined ? {} : { writing }),
         };
       },
       (result, replayed) => worldResult(note, result, replayed, visitor),
@@ -2080,6 +2111,8 @@ export class RuntimeWorker {
           readonly heard?: readonly string[];
           /** A visitor's texts only its sender sees; judged in the background, never held. */
           readonly seen?: readonly string[];
+          /** Words others will read on a thing, kept apart from the command that names their id. */
+          readonly writing?: HeldWriting;
         }
       | {
           readonly resourceError:
@@ -2250,6 +2283,10 @@ export class RuntimeWorker {
         note.code = "world_mode_refused";
         return jsonResponse({ error: "world_mode_refused", ...prepared.mode }, 409);
       }
+      if (decoded.writing !== undefined) {
+        const unsafe = this.freeTextSafety(context, note);
+        if (unsafe !== undefined) return unsafe;
+      }
       // A stored command was judged when it was first sent; its replay answers without a new call.
       if (decoded.heard !== undefined) {
         const held = await this.personalDetails(decoded.heard, input.scope, context, note, request);
@@ -2263,13 +2300,20 @@ export class RuntimeWorker {
           context,
         });
       const submission = input;
-      const result = await withTrace(
-        {
-          ...(currentTrace() ?? { traceId: freshTraceId() }),
-          commandId: submission.command.commandId,
-        },
-        () => bindings.submit(submission, context),
-      );
+      const submit = () =>
+        withTrace(
+          {
+            ...(currentTrace() ?? { traceId: freshTraceId() }),
+            commandId: submission.command.commandId,
+          },
+          () => bindings.submit(submission, context),
+        );
+      const result =
+        decoded.writing === undefined
+          ? await submit()
+          : await this.submitWriting(submission, context, decoded.writing, submit);
+      if (submission.command.type === VISITOR_TEAR && result.outcome === "committed")
+        await this.eraseTorn(result);
       return answer(result, undefined, context.personaId);
     } catch (error) {
       return this.worldCommandFailure(
@@ -2279,6 +2323,37 @@ export class RuntimeWorker {
         input !== undefined && isVisitorCommand(input.command.type),
       );
     }
+  }
+
+  /** Holds a writing's words while its command is decided; only a committed one keeps them. */
+  private async submitWriting(
+    { scope, command }: WorldCommandInput,
+    context: TrustedContext,
+    { id, words }: HeldWriting,
+    submit: () => Promise<WorldCommandResult>,
+  ): Promise<WorldCommandResult> {
+    const { writings } = this.bindings;
+    if (writings === undefined) throw new WorldOwnerUnavailableError();
+    if (!(await writings.hold(scope, context, id, words)))
+      throw new CommandIdempotencyInvariantError(command.commandId);
+    let committed = false;
+    try {
+      const result = await submit();
+      committed = result.outcome === "committed";
+      return result;
+    } finally {
+      // An act that commits after this finds its words gone and fails; words already placed stay.
+      if (!committed) await writings.drop(scope, context, id).catch(() => undefined);
+    }
+  }
+
+  /** The torn thing is closed to everyone already; the desk and the world now erase what it held. */
+  private async eraseTorn({ events }: WorldCommandResult): Promise<void> {
+    const torn = events.find(({ type }) => type === VISITOR_USE);
+    if (torn)
+      await this.bindings
+        .eraseTorn?.((torn.payload as VisitorUsePayload).targetId)
+        .catch(() => undefined);
   }
 
   private worldCommandFailure(
@@ -4555,6 +4630,23 @@ function holdsOperateGrant(context: TrustedContext): boolean {
   return context.grants.some((grant) => grant === OPERATE_GRANT);
 }
 
+/** The words of a `visitor.write`, and the id its command and event carry in their place. */
+interface HeldWriting {
+  readonly id: string;
+  readonly words: string;
+}
+
+function heldWriting({ commandId, payload }: WorldCommandInput["command"]): HeldWriting {
+  const { text } = payload as { text?: unknown };
+  if (!validWriting(text) || Object.keys(payload as object).length !== 3)
+    throw new ContractDecodeError(
+      "payload",
+      `expected a target and 1 to ${WRITING_LENGTH} characters`,
+    );
+  // Of the command's id alone, so a repeat names the same words and the id says nothing of them.
+  return { id: sha256Hex(new TextEncoder().encode(`writing/${commandId}`)), words: text };
+}
+
 /** The free text a conversation call sends: Talk's text and a session's title. */
 function conversationTexts(route: ConversationRoute, body: unknown): string[] {
   if (
@@ -4674,6 +4766,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     // A successful use records resolved object IDs. Return the visitor's public operands.
     if (event.type === VISITOR_USE || event.type === VISITOR_REFEREE) {
       if (event.type === VISITOR_USE) {
+        if (command.type === VISITOR_TEAR) return event;
         const { toolId, targetId } = command.payload as VisitorUsePayload;
         const payload = { ...(event.payload as VisitorUsePayload), toolId, targetId };
         return { ...event, payload, payloadHash: computePayloadHash(payload) };

@@ -11,7 +11,9 @@ import {
   type RuntimeAuthorizationContext,
   replayVisitorSenses,
   usesVisitorSenses,
+  VISITOR_REPLY,
   VISITOR_WITHDRAW,
+  VISITOR_WRITE,
   type VisitorHoldings,
   visitorCommandGrant,
   visitorPossession,
@@ -158,7 +160,7 @@ export const heldObject =
  * moment asked for: a deleted thing is gone from its past too. An archived branch, which can record no
  * withdrawal, shows nothing the world forgot.
  */
-const notWithdrawn = ({ timelineId }: Route, object: string) => ` AND NOT EXISTS (
+export const notWithdrawn = ({ timelineId }: Route, object: string) => ` AND NOT EXISTS (
    SELECT 1 FROM clockgrove.events AS gone WHERE gone.tenant_id=$1 AND gone.world_id=$2
       AND gone.timeline_id IN ($3,$6) AND gone.event_type='visitor.withdrawn'
       AND gone.payload->>'objectId'=${object})${
@@ -230,6 +232,67 @@ async function readBrought(
     mediaId: row.mediaId,
     mediaKind: row.mediaKind === "sound" ? "sound" : "photo",
   }));
+}
+
+/** What is written on this lineage's brought things, and which of them answer one still in the world. */
+async function readMarks(client: PostgreSqlClient, scope: Route, cut: Cut | undefined) {
+  const { rows } = await client.query(
+    `SELECT payload->>'objectId' AS thing,count(*) FILTER (WHERE event_type='visitor.written')::int AS written,
+       bool_or(event_type='visitor.replied'${notWithdrawn(scope, "events.payload->>'answers'")}) AS answering
+     ${lineage} AND event_type IN ('visitor.written','visitor.replied') GROUP BY 1`,
+    [
+      scope.tenantId,
+      scope.worldId,
+      scope.timelineId,
+      scope.partitionId,
+      scope.spaceId,
+      cut?.parent ?? null,
+      cut?.sequence ?? null,
+    ],
+  );
+  const marked = rows as { thing: string; written: number; answering: boolean }[];
+  return {
+    written: new Map(marked.map(({ thing, written }) => [thing, written])),
+    answering: new Set(marked.flatMap(({ thing, answering }) => (answering ? [thing] : []))),
+  };
+}
+
+/**
+ * Keeps a writing's checked words under `writing` for the command that puts them on a thing; false
+ * when that command already holds other words. The journal carries the id alone.
+ */
+export async function holdMediaWriting(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<Route, "tenantId" | "worldId">,
+  writing: string,
+  words: string,
+): Promise<boolean> {
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query("SELECT clockgrove.hold_media_writing($1,$2,$3,$4) AS held", [
+      scope.tenantId,
+      scope.worldId,
+      writing,
+      words,
+    ]),
+  );
+  return (rows[0] as { held: boolean }).held;
+}
+
+/** Lets go of the words of a command that was refused; words already on a thing stay. */
+export async function dropMediaWriting(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<Route, "tenantId" | "worldId">,
+  writing: string,
+): Promise<void> {
+  await withClientTransaction(client, { authorization }, () =>
+    client.query("SELECT clockgrove.drop_media_writing($1,$2,$3)", [
+      scope.tenantId,
+      scope.worldId,
+      writing,
+    ]),
+  );
 }
 
 /** The key a desk item's writes lock, of a tenant ($1), world ($2) and item ($3). */
@@ -752,6 +815,10 @@ export async function lockedVisitorAnchor(
   const bringing = item === undefined ? undefined : await readBringingItem(client, scope, item);
   const deletable =
     thing === undefined ? undefined : await readDeletable(client, authorization, scope, thing);
+  const marks =
+    type === VISITOR_WRITE || type === VISITOR_REPLY
+      ? await readMarks(client, scope, cut)
+      : undefined;
   const withdrawal = deletable?.deletesAs && { held: deletable.held, by: deletable.deletesAs };
   let presentRecipient: VisitorHoldings["presentRecipient"];
   const recipient = namedPersona(payload);
@@ -783,6 +850,7 @@ export async function lockedVisitorAnchor(
     visitorAnchor,
     ...(brought.length ? { brought } : {}),
     ...(bringing ? { bringing } : {}),
+    ...(marks ? { marks } : {}),
     ...(withdrawal ? { withdrawal } : {}),
     ...(needsSenses
       ? { visitorSenses: (await readSenses(client, authorization, scope, values)).senses }

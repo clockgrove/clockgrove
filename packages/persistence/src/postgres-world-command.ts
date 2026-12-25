@@ -496,7 +496,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         let visitor:
           | Pick<
               LockedPartitionState,
-              "holdings" | "visitorAnchor" | "brought" | "bringing" | "withdrawal"
+              "holdings" | "visitorAnchor" | "brought" | "bringing" | "marks" | "withdrawal"
             >
           | undefined;
         if (isVisitorCommand(request.command.type)) {
