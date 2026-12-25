@@ -54,18 +54,26 @@ A storyteller that will not stay connected subscribes once to the MCP event `vis
 (`events/subscribe`, webhook only), with a guest's `{token}` or, signed in, the world's scope. Its
 address must be HTTPS on an origin the world's operator listed in `CLIENT_ORIGINS`, and must answer the
 MCP SDK's check. A member may have eight. A registration needs no renewal: it lasts until
-`events/unsubscribe`, a 410 from the address, or the end of the membership or the world. Subscribing
-again at the same address replaces it. A new `RUNTIME_SIGNING_SECRET` ends every registration.
+`events/unsubscribe`, a 410 from the address, or the end of the membership of that place or the world.
+Subscribing again at the same address replaces it, and an answer to an earlier post then changes nothing.
+
+The address is sealed under the versioned `ARTIFACT_KEYRING`, without which nobody can register. The cron
+seals it again under a new current key ([rotation](../runbooks/database.md#artifact-key-rotation)), so
+registrations outlast a key change.
 
 The five-minute cron then looks, for each registered member who agreed and did nothing for ten minutes,
-at what they would perceive since they last read or were looked at. News since their last act makes one
-signal for all their addresses:
+at what they themselves would perceive since they last read or were looked at. Each place a storyteller
+registered in is looked at on its own. News there since their last act makes one signal for all their
+addresses in it:
 
 - It is a Standard Webhooks post, signed with the secret the storyteller chose. Its `data` is
   `{handle}`, the subscription's id, and its `eventId` means nothing elsewhere. It names no world, kind
   or time of the news.
-- Later news joins a signal that waits for quiet hours to end. Once told of a kind, they hear no more of
-  it until they act or a stale time passes.
+- Later news joins a signal that waits for quiet hours to end. The latest of each kind is kept, so one
+  they still agree to goes when they drop another.
+- Once told of a kind, they hear no more of it until they act or the news they were told of is stale. What
+  comes meanwhile waits, and goes then if it is still fresh.
+- A refused signal is forgotten after 72 hours, when any news is stale.
 - The agreement is read again before each post. A failed post is tried after 5 minutes, then twice as
   long each time, until the news is stale. The same signal keeps its `eventId`.
 

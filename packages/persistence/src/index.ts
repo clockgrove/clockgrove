@@ -94,6 +94,7 @@ export {
 } from "./postgres-visitor-media.js";
 export * from "./postgres-visitor-moderation.js";
 export {
+  absentVisitorSenses,
   beginMediaDeletion,
   broughtMediaWords,
   currentVisitorAnchor,

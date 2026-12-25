@@ -3,6 +3,7 @@
 // the registration itself is kept beside the visitor's agreement (world-news.ts) for as long as their
 // game lasts, and the cron sends the signals (news-signals.ts). docs/protocols/world-news.md.
 
+import { generateDataKey, type WebCryptoKeyring } from "@clockgrove/persistence";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import {
   EVENTS_UNSUBSCRIBE_METHOD,
@@ -11,7 +12,7 @@ import {
   type EventsOptions,
   type WebhookSender,
 } from "@modelcontextprotocol/server/ext/events";
-import { EncryptJWT, jwtDecrypt } from "jose";
+import { base64url, EncryptJWT, jwtDecrypt } from "jose";
 import { now, toPlatform } from "./clock.js";
 import { type ClientSending, clientSender } from "./visitor-webhooks.js";
 import { NEWS_EVENT, WORLD_NEWS_ADDRESS_ROUTE } from "./world-news-kinds.js";
@@ -31,42 +32,54 @@ export interface NewsAddress {
   readonly secret: string;
 }
 
-/** A key of its own from the deployment's signing secret, so a sealed address opens nowhere else. */
-async function sealingKey(secret: string): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), "HKDF", false, [
-    "deriveBits",
-  ]);
-  const derived = {
-    name: "HKDF",
-    hash: "SHA-256",
-    salt: new Uint8Array(),
-    info: encoder.encode(SEALED),
-  };
-  return new Uint8Array(await crypto.subtle.deriveBits(derived, key, 256));
-}
+const aad = (kekId: string) => encoder.encode(`${SEALED}:${kekId}`);
 
-async function sealNewsAddress({ id, url, secret }: NewsAddress, signing: string): Promise<string> {
-  return new EncryptJWT({ url, secret })
+/**
+ * Seals under a key of its own, wrapped by the keyring's current one: `<key id>.<wrapped key>.<JWE>`.
+ * Changing any other secret, or adding a key to the ring, leaves it readable.
+ */
+async function sealNewsAddress(
+  { id, url, secret }: NewsAddress,
+  keyring: WebCryptoKeyring,
+): Promise<string> {
+  const { currentKekId } = keyring;
+  const key = await generateDataKey();
+  const jwe = await new EncryptJWT({ url, secret })
     .setProtectedHeader({ alg: "dir", enc: "A256GCM", typ: SEALED })
     .setSubject(id)
-    .encrypt(await sealingKey(signing));
+    .encrypt(key);
+  const wrapped = await keyring.wrap(currentKekId, key, aad(currentKekId));
+  return `${currentKekId}.${base64url.encode(wrapped)}.${jwe}`;
 }
 
-/** The address `sealed` holds; undefined when this deployment's present secret did not seal it. */
+/** The address `sealed` holds; undefined when the keyring no longer has its key, or did not seal it. */
 export async function openNewsAddress(
   sealed: string,
-  signing: string,
+  keyring: WebCryptoKeyring,
 ): Promise<NewsAddress | undefined> {
+  const [kekId = "", wrapped = "", ...jwe] = sealed.split(".");
   try {
-    const { payload } = await jwtDecrypt<{ url: string; secret: string }>(
-      sealed,
-      await sealingKey(signing),
-      { keyManagementAlgorithms: ["dir"], contentEncryptionAlgorithms: ["A256GCM"], typ: SEALED },
-    );
+    const key = await keyring.unwrap(kekId, base64url.decode(wrapped), aad(kekId));
+    const { payload } = await jwtDecrypt<{ url: string; secret: string }>(jwe.join("."), key, {
+      keyManagementAlgorithms: ["dir"],
+      contentEncryptionAlgorithms: ["A256GCM"],
+      typ: SEALED,
+    });
     return { id: payload.sub!, url: payload.url, secret: payload.secret };
   } catch {
     return undefined;
   }
+}
+
+/** `sealed`, its key wrapped again by the keyring's current one, so that the old one can be retired. */
+export async function resealNewsAddress(
+  sealed: string,
+  keyring: WebCryptoKeyring,
+): Promise<string> {
+  const { currentKekId } = keyring;
+  const [kekId = "", wrapped = "", ...jwe] = sealed.split(".");
+  const anew = await keyring.rewrap({ aad }, kekId, base64url.decode(wrapped), currentKekId);
+  return [currentKekId, base64url.encode(anew), ...jwe].join(".");
 }
 
 const payloadSchema = fromJsonSchema<{ handle: string }>({
@@ -99,12 +112,13 @@ export interface NewsCall {
   readonly visitor: () => Promise<{ readonly token: string; readonly scope: object }>;
   readonly principal: string;
   readonly sending: ClientSending;
-  readonly signing: string | undefined;
+  /** The keyring that seals the address; absent, none can be registered. */
+  readonly keys?: (() => Promise<WebCryptoKeyring>) | undefined;
 }
 
 /** The SDK's webhook options for `visitor.news`, which keep each registration with the visitor's agreement. */
 export function newsWebhooks(call: NewsCall): EventsOptions {
-  const { signing } = call;
+  const { keys } = call;
   const ask = async (change: { register?: string; end?: string }) => {
     const { token, scope } = await call.visitor().catch((error: unknown) => {
       throw error instanceof EventsError ? error : new EventsError("forbidden", "No such visitor");
@@ -135,7 +149,7 @@ export function newsWebhooks(call: NewsCall): EventsOptions {
       // Asked before the SDK posts to a new address, so only the visitor's own token makes it post.
       // A registration is always made again whole, so the address is checked again too.
       async get(id) {
-        if (!signing) throw new EventsError("forbidden", "News signals are not set up");
+        if (!keys) throw new EventsError("forbidden", "News signals are not set up");
         if (call.method !== EVENTS_UNSUBSCRIBE_METHOD) {
           await ask({});
           return undefined;
@@ -151,7 +165,7 @@ export function newsWebhooks(call: NewsCall): EventsOptions {
         };
       },
       async put({ id, url, secret }) {
-        await ask({ register: await sealNewsAddress({ id, url, secret }, signing!) });
+        await ask({ register: await sealNewsAddress({ id, url, secret }, await keys!()) });
       },
       delete: async (id) => (await ask({ end: id })) === "ended",
       async *listByName() {},

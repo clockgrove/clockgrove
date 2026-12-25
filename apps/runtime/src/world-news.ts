@@ -22,11 +22,13 @@ import {
   parseNewsChange,
 } from "./private-game-news.js";
 import type { RuntimeScope } from "./types.js";
-import { openNewsAddress } from "./visitor-news.js";
+import { type NewsCall, openNewsAddress } from "./visitor-news.js";
 import { listed } from "./visitor-webhooks.js";
 import { visitorPolicyOf } from "./visitors.js";
 import { WorldCatchingUpError, worldAuthorization } from "./world-commands.js";
 import {
+  LONGEST_FRESH_HOURS,
+  type NewsByKind,
   offeredWorldNews,
   staleAt,
   WORLD_NEWS_KINDS,
@@ -158,7 +160,7 @@ export async function holdNews(
 
 /** What the deployment gives a storyteller's registrations. */
 export interface NewsRegistering {
-  readonly signing: string | undefined;
+  readonly keys: NewsCall["keys"];
   readonly clientOrigins: ReadonlySet<string>;
   /** The caller is here: a private world that rests lives on, as when they come to play. */
   readonly arrive: (scope: RuntimeScope, context: TrustedExecutionContext) => Promise<void>;
@@ -170,7 +172,7 @@ export function worldNews(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
   ) => Promise<readonly unknown[]>,
-  { signing, clientOrigins, arrive }: NewsRegistering,
+  { keys, clientOrigins, arrive }: NewsRegistering,
 ) {
   // Its clock then keeps itself awake for what they agreed to (`unattended`).
   const wake = (scope: RuntimeScope, context: TrustedExecutionContext) =>
@@ -234,13 +236,13 @@ export function worldNews(
         );
       if (end !== undefined)
         return (await ask(
-          "SELECT clockgrove.forget_member_news_address($1, $2, $3, $4) AS answer",
+          "SELECT clockgrove.forget_member_news_address($1, $2, $3, $4, NULL) AS answer",
           [end],
         ))
           ? "ended"
           : "none";
       if (register === undefined) return "may";
-      const address = signing ? await openNewsAddress(register, signing) : undefined;
+      const address = keys && (await openNewsAddress(register, await keys()));
       if (address === undefined || !listed(clientOrigins, address.url)) return "refused";
       const answer = (await ask(
         "SELECT clockgrove.register_member_news_address($1, $2, $3, $4, $5, $6, $7) AS answer",
@@ -256,17 +258,19 @@ export type WorldNewsPort = ReturnType<typeof worldNews>;
 
 /**
  * Whether the member `authorization` names may be told now that `eventId`, news of `kind`, happened
- * in the world at `happenedAt` while they were away, as `decideNews` rules it. An approval is owed at
- * once to each address registered for them. Ask again with the same `eventId` to
+ * in the world at `happenedAt` while they were away, as `decideNews` rules it. The signal stands for the
+ * latest news of the `others` kinds too. An approval is owed at
+ * once to each address registered for them in that place. Ask again with the same `eventId` to
  * settle a delayed one; a settled one answers `deduplicated`, so it is sent once.
  */
 export function signalWorldNews(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
-  { worldId, timelineId }: Pick<RuntimeScope, "worldId" | "timelineId">,
+  { worldId, timelineId, spaceId }: Pick<RuntimeScope, "worldId" | "timelineId" | "spaceId">,
   kind: WorldNewsKind,
   eventId: string,
   happenedAt: Date,
+  others: NewsByKind = {},
 ) {
   const at = [authorization.tenantId, worldId, timelineId];
   return withClientTransaction(client, { authorization }, async () => {
@@ -286,8 +290,20 @@ export function signalWorldNews(
     );
     if (keep)
       await client.query(
-        "SELECT clockgrove.keep_member_news_signal($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)",
-        [...at, eventId, keep.version, JSON.stringify(keep.decision), kind, happenedAt, now],
+        "SELECT clockgrove.keep_member_news_signal($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10)",
+        [
+          ...at,
+          spaceId,
+          eventId,
+          keep.version,
+          JSON.stringify(keep.decision),
+          JSON.stringify({
+            ...others,
+            [kind]: others[kind] ?? { eventId, happenedAt: happenedAt.toISOString() },
+          }),
+          now,
+          LONGEST_FRESH_HOURS,
+        ],
       );
     return answer;
   });

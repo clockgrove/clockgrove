@@ -57,11 +57,12 @@ export async function sceneSenses(
   after: bigint,
   head: bigint,
   onHearing?: Parameters<typeof currentVisitorSenses>[5],
+  read = currentVisitorSenses,
 ) {
   let senses = emptyVisitorSenses;
   const changes: { sequence: bigint; senses: VisitorSenses }[] = [];
   try {
-    await currentVisitorSenses(
+    await read(
       client,
       authorization,
       scope,

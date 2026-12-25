@@ -1149,6 +1149,20 @@ function composeCanonicalState(
 
 const keyrings = new Map<string, Promise<WebCryptoKeyring>>();
 
+/** The keyring of `ARTIFACT_KEYRING`, read once per isolate and secret value. */
+function keyringOf(secret: string): Promise<WebCryptoKeyring> {
+  let keyring = keyrings.get(secret);
+  if (keyring === undefined) {
+    keyring = WebCryptoKeyring.fromJson(secret);
+    keyrings.set(secret, keyring);
+  }
+  return keyring;
+}
+
+/** What seals the addresses storytellers register for news; without a keyring none can. */
+export const newsKeys = ({ ARTIFACT_KEYRING }: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING">) =>
+  ARTIFACT_KEYRING === undefined ? undefined : () => keyringOf(ARTIFACT_KEYRING);
+
 /** The same encrypted private store used by conversations and deterministic policy evidence. */
 export async function composePrivateArtifactStore(
   env: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS">,
@@ -1156,14 +1170,9 @@ export async function composePrivateArtifactStore(
 ): Promise<PostgreSqlArtifactStore> {
   const secret = env.ARTIFACT_KEYRING;
   if (secret === undefined) throw new Error("private artifact keyring unavailable");
-  let keyring = keyrings.get(secret);
-  if (keyring === undefined) {
-    keyring = WebCryptoKeyring.fromJson(secret);
-    keyrings.set(secret, keyring);
-  }
   const bucket = env.ARTIFACTS_BUCKET;
   return new PostgreSqlArtifactStore(client, {
-    keyring: await keyring,
+    keyring: await keyringOf(secret),
     metrics: analyticsEngineMetrics(env.METRICS),
     ...(bucket === undefined ? {} : { bucket: workersR2Bucket(bucket) }),
   });
@@ -1805,18 +1814,19 @@ export async function deliverUsageWebhooks(env: RuntimeEnvironment) {
 
 /** Tells storytellers registered for players who are away that there is news, as a scheduled recovery. */
 export async function signalNews(env: RuntimeEnvironment) {
-  const signing = env.RUNTIME_SIGNING_SECRET;
+  const keys = newsKeys(env);
   const origins = clientOrigins(env.CLIENT_ORIGINS);
   // With no address an operator listed there is nobody to tell.
-  if (!env.HYPERDRIVE?.connectionString || !signing || origins.size === 0) return undefined;
+  if (!env.HYPERDRIVE?.connectionString || !keys || origins.size === 0) return undefined;
   const { world, codeVersion } = composeRuntime(env).authentication;
+  const keyring = await keys();
   return withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, (client) =>
     sweepNewsSignals(client, {
       reader: composeWorldOwnerReader(env, client),
       artifacts: composeArtifactStore(env, client),
       world,
       codeVersion,
-      signing,
+      keys: keyring,
       clientOrigins: origins,
       sender: clientSender({ clientOrigins: origins, readBody: boundedWorldMcpBody }),
     }),
@@ -1998,12 +2008,7 @@ function artifactSession(
   return async <T>(
     operation: (client: PostgreSqlClient, artifacts: PostgreSqlArtifactStore) => Promise<T>,
   ): Promise<T> => {
-    let keyring = keyrings.get(secret);
-    if (keyring === undefined) {
-      keyring = WebCryptoKeyring.fromJson(secret);
-      keyrings.set(secret, keyring);
-    }
-    const loaded = await keyring;
+    const loaded = await keyringOf(secret);
     return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) => {
       const bucket = env.ARTIFACTS_BUCKET;
       const options = {
@@ -3716,7 +3721,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         (operation) => withHyperdrivePostgreSqlClient(connection, operation),
         installedPolicies,
         {
-          signing: env.RUNTIME_SIGNING_SECRET,
+          keys: newsKeys(env),
           clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
           arrive: privateWorlds.arrive,
         },
@@ -4314,7 +4319,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           }),
         visitorLeaseOwner: (id) => durableObject(env, env.WORLD_DO, `visitor-webhook:${id}`),
         retainWebhookLease: waitUntil,
-        signingSecret: env.RUNTIME_SIGNING_SECRET,
+        newsKeys: newsKeys(env),
         fetch: (input: Request) => worker.fetch(input),
         ...(dependencies.worldMcpOwner && { owner: dependencies.worldMcpOwner }),
         ...(dependencies.worldMcpGames && { games: dependencies.worldMcpGames }),
@@ -4415,6 +4420,7 @@ export default {
             // shared call is charged to the guest's own MCP budgets too.
             runtime: (inner) => runtimeFetch(inner, env),
             retrySecret: env.RUNTIME_SIGNING_SECRET,
+            newsKeys: newsKeys(env),
             charge: guestMcpCharge(env),
             gazette: guestGazette(env),
             citations: guestCitations(env),

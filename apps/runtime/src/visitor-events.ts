@@ -85,7 +85,7 @@ export function guestEvents(
   scopeOf: (token: string) => Promise<Record<string, unknown>>,
   game: JsonSchemaType,
   read: (path: string, token: string) => Promise<Response>,
-  news?: Pick<NewsCall, "method" | "sending" | "signing"> & { readonly token: unknown },
+  news?: Pick<NewsCall, "method" | "sending" | "keys"> & { readonly token: unknown },
 ) {
   const extension = new EventsExtension({
     checkIntervalMs: 1000,

@@ -23,6 +23,7 @@ import {
   guestScenePosition,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
+  type WebCryptoKeyring,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
@@ -30,11 +31,11 @@ import { now, nowDate, toPlatform } from "./clock.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
-import { openNewsAddress, sendNews } from "./visitor-news.js";
+import { openNewsAddress, resealNewsAddress, sendNews } from "./visitor-news.js";
 import { listed } from "./visitor-webhooks.js";
 import { worldAuthorization } from "./world-commands.js";
 import { holdNews, type KeptNews, mayStillSend, signalWorldNews } from "./world-news.js";
-import { staleAt, type WorldNewsKind } from "./world-news-kinds.js";
+import { type NewsByKind, staleAt, type WorldNewsKind } from "./world-news-kinds.js";
 
 /**
  * Decision: a sweep takes no more members after 60 s, as the usage webhooks' sweep beside it. Any not
@@ -47,24 +48,28 @@ const BATCH = 10;
 const AWAY_MS = 10 * 60_000;
 /** Decision: a post that failed is tried again after one sweep, then twice as long each time, until stale. */
 const RETRY_MS = 5 * 60_000;
+/** Decision: 100 addresses a sweep are sealed again after a key change, so a thousand take an hour. */
+const RESEALED = 100;
 
 export interface NewsSweep {
   readonly reader: PostgreSqlWorldOwnerReader;
   readonly artifacts?: ArtifactStore;
   readonly world: WorldAuthorizationPort;
   readonly codeVersion: string;
-  /** `RUNTIME_SIGNING_SECRET`, which sealed the addresses. */
-  readonly signing: string;
+  /** `ARTIFACT_KEYRING`, which sealed the addresses. */
+  readonly keys: WebCryptoKeyring;
   /** `CLIENT_ORIGINS`: an origin no longer listed is sent nothing more. */
   readonly clientOrigins: ReadonlySet<string>;
   readonly sender: WebhookSender;
 }
 
-/** A member with something to look at, as the cron claimed them. */
+/** A member's place with something to look at, as the cron claimed it. */
 interface DueMember extends RuntimeScope {
   readonly principalId: PrincipalId;
   readonly lookedThrough: bigint;
   readonly actedAt: Date;
+  /** What was found before and not told yet. */
+  readonly waiting: NewsByKind;
 }
 
 interface News {
@@ -73,11 +78,19 @@ interface News {
   readonly happenedAt: Date;
 }
 
-interface KeptSignal extends News {
-  readonly version: number;
+interface KeptSignal {
+  readonly eventId: string;
   readonly status: DeliveryDecision["status"];
+  readonly told: NewsByKind;
   readonly decidedAt: Date;
 }
+
+const listNews = (news: NewsByKind): News[] =>
+  Object.entries(news).map(([kind, { eventId, happenedAt }]) => ({
+    kind: kind as WorldNewsKind,
+    eventId,
+    happenedAt: new Date(happenedAt),
+  }));
 
 /** One pass over everyone with news waiting. One member's failure never stops the others. */
 export async function sweepNewsSignals(client: PostgreSqlClient, sweep: NewsSweep) {
@@ -86,15 +99,21 @@ export async function sweepNewsSignals(client: PostgreSqlClient, sweep: NewsSwee
   const since = new Date(toPlatform(now()));
   const deadline = now() + SWEEP_MS;
   let broken: unknown;
+  try {
+    await reseal(client, sweep.keys);
+  } catch (error) {
+    broken = error;
+  }
   while (now() < deadline) {
     const at = nowDate();
     const { rows } = await client.query(
-      `SELECT tenant_id, principal_id, world_id, timeline_id, space_id, looked_through, acted_at
+      `SELECT tenant_id, principal_id, world_id, timeline_id, space_id, looked_through, acted_at,
+              waiting
          FROM clockgrove.due_member_news($1, $2, $3, $4)`,
       [since, at, new Date(at.getTime() - AWAY_MS), BATCH],
     );
     if (rows.length === 0) break;
-    for (const row of rows as Record<string, string>[]) {
+    for (const row of rows as DueRow[]) {
       // Whoever is left stays claimed until their lease ends.
       if (now() >= deadline) break;
       try {
@@ -108,7 +127,35 @@ export async function sweepNewsSignals(client: PostgreSqlClient, sweep: NewsSwee
   return told;
 }
 
-const dueMember = (row: Record<string, string>): DueMember => ({
+/** Seals again, under the keyring's current key, the addresses an older one sealed: that one can then go. */
+async function reseal(client: PostgreSqlClient, keys: WebCryptoKeyring) {
+  const { rows } = await client.query(
+    `SELECT tenant_id, principal_id, world_id, timeline_id, sealed
+       FROM clockgrove.member_news_addresses_to_reseal($1, $2, $3)`,
+    [keys.currentKekId, keys.kekIds, RESEALED],
+  );
+  for (const row of rows as Record<string, string>[]) {
+    const authorization: RuntimeAuthorizationContext = {
+      tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
+      principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
+      privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+    };
+    const anew = await resealNewsAddress(row.sealed!, keys);
+    await withClientTransaction(client, { authorization }, () =>
+      client.query("SELECT clockgrove.reseal_member_news_address($1, $2, $3, $4, $5)", [
+        row.tenant_id,
+        row.world_id,
+        row.timeline_id,
+        row.sealed,
+        anew,
+      ]),
+    );
+  }
+}
+
+type DueRow = Record<string, string> & { readonly waiting: never };
+
+const dueMember = (row: DueRow): DueMember => ({
   tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
   worldId: decodeOpaqueId(row.world_id, "WorldId"),
   timelineId: decodeOpaqueId(row.timeline_id, "TimelineId"),
@@ -116,73 +163,103 @@ const dueMember = (row: Record<string, string>): DueMember => ({
   principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
   lookedThrough: BigInt(row.looked_through!),
   actedAt: new Date(row.acted_at!),
+  waiting: row.waiting,
 });
 
 async function tellMember(
   client: PostgreSqlClient,
   sweep: NewsSweep,
-  { principalId, lookedThrough, actedAt, ...scope }: DueMember,
+  { principalId, lookedThrough, actedAt, waiting: before, ...scope }: DueMember,
   told: { sent: number; failed: number },
 ) {
   const context = await memberContext(sweep, principalId, scope);
   // Banned, or let in no longer: they stay claimed for a while, and are sent nothing.
   if (context === undefined) return;
   const authorization = worldAuthorization(context);
-  const at = [scope.tenantId, scope.worldId, scope.timelineId];
+  const at = [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId];
   const { news, signals } = await keptNews(client, authorization, at);
   if (news === undefined) return;
-  const waiting = signals.find(({ status }) => status === "delayed");
+  const delayed = signals.find(({ status }) => status === "delayed");
   let through: bigint | null = null;
-  let found: News[] = [];
-  if (news.agreement.on && (waiting || news.used < news.agreement.limit))
-    ({ through, found } = await newsSince(client, sweep, scope, context, lookedThrough, actedAt));
+  const found = listNews(before);
+  if (news.agreement.on && (delayed || news.used < news.agreement.limit)) {
+    const seen = await newsSince(client, sweep, scope, context, lookedThrough, actedAt);
+    through = seen.through;
+    found.push(...seen.found);
+  }
   const present = now();
-  const fresh = found.filter(
-    ({ kind, happenedAt }) =>
+  const latest = new Map<WorldNewsKind, News>();
+  for (const one of found) {
+    const { kind, happenedAt } = one;
+    if (
       news.agreement.kinds.includes(kind) &&
       happenedAt > actedAt &&
       present < staleAt(kind, happenedAt) &&
-      // Once told of a kind they hear no more of it until they act, or until what they were told is stale.
+      happenedAt >= (latest.get(kind)?.happenedAt ?? actedAt)
+    )
+      latest.set(kind, one);
+  }
+  // Once told of a kind they hear no more of it until they act, or until what they were told is stale:
+  // what comes meanwhile waits.
+  const telling = [...latest.values()].filter(
+    ({ kind }) =>
       !signals.some(
-        (signal) =>
-          signal.kind === kind &&
-          signal.status === "approved" &&
-          signal.decidedAt > actedAt &&
-          present < staleAt(kind, signal.decidedAt),
+        ({ status, decidedAt, told }) =>
+          status === "approved" &&
+          decidedAt > actedAt &&
+          told[kind] &&
+          present < staleAt(kind, new Date(told[kind].happenedAt)),
       ),
   );
-  if (waiting && waiting.happenedAt > actedAt) fresh.push(waiting);
-  // One signal says it all, so the news that lasts longest stands for the rest.
-  const [lasting] = fresh.sort(
+  // One signal says it all, so the news that lasts longest stands for the rest, each kept by its kind in
+  // case they change what they agree to before it goes.
+  const [lasting] = telling.sort(
     (a, b) => staleAt(b.kind, b.happenedAt) - staleAt(a.kind, a.happenedAt),
   );
-  const decide = (eventId: string, { kind, happenedAt }: News) =>
-    signalWorldNews(client, authorization, scope, kind, eventId, happenedAt);
-  // They came back since: what waited is no news to them, so it is settled as long past.
-  if (waiting && !lasting) await decide(waiting.eventId, { ...waiting, happenedAt: new Date(0) });
+  const waiting: NewsByKind = Object.fromEntries(
+    [...latest].map(([kind, { eventId, happenedAt }]) => [
+      kind,
+      { eventId, happenedAt: happenedAt.toISOString() },
+    ]),
+  );
+  let approved = false;
   if (lasting) {
-    const { reason } = await decide(waiting?.eventId ?? lasting.eventId, lasting);
-    // They changed their agreement while it waited: it is asked again under what they now want.
-    if (reason === "consent_changed") {
-      const renewed = sha256Hex(
-        new TextEncoder().encode(JSON.stringify([lasting.eventId, news.version])),
+    const decide = (eventId: string) =>
+      signalWorldNews(
+        client,
+        authorization,
+        scope,
+        lasting.kind,
+        eventId,
+        lasting.happenedAt,
+        waiting,
       );
-      await decide(renewed, lasting);
-    }
+    let decision = await decide(delayed?.eventId ?? lasting.eventId);
+    // They changed their agreement while it waited: it is asked again under what they now want.
+    if (decision.reason === "consent_changed")
+      decision = await decide(
+        sha256Hex(new TextEncoder().encode(JSON.stringify([lasting.eventId, news.version]))),
+      );
+    approved = decision.status === "approved";
+  } else if (delayed) {
+    // They came back since, or want none of it now: what waited is settled as long past.
+    const past = new Date(0);
+    await signalWorldNews(client, authorization, scope, "friend", delayed.eventId, past);
   }
   await post(client, sweep, authorization, at, actedAt, told);
   await withClientTransaction(client, { authorization }, () =>
-    client.query("SELECT clockgrove.member_news_looked($1, $2, $3, $4)", [
+    client.query("SELECT clockgrove.member_news_looked($1, $2, $3, $4, $5, $6::jsonb)", [
       ...at,
       through?.toString() ?? null,
+      JSON.stringify(approved ? {} : waiting),
     ]),
   );
 }
 
-/** Sends every signal now owed to the member's addresses, each if their agreement still allows it. */
+/** Sends every signal now owed to the member's addresses in a place, each if their agreement still allows it. */
 async function post(
   client: PostgreSqlClient,
-  { signing, clientOrigins, sender }: NewsSweep,
+  { keys, clientOrigins, sender }: NewsSweep,
   authorization: RuntimeAuthorizationContext,
   at: readonly string[],
   actedAt: Date,
@@ -194,23 +271,28 @@ async function post(
   const outcomes = await Promise.all(
     addresses.map(async ({ address, sealed, signalId, attempts, attemptAt }) => {
       if (signalId === null || attemptAt === null || attemptAt > time) return undefined;
-      const done = { address, signalId, again: null, id: undefined };
+      const done = { address, sealed, signalId, again: null, id: undefined };
       const signal = signals.find(({ eventId }) => eventId === signalId);
-      if (signal === undefined || signal.happenedAt <= actedAt) return done;
-      const may = mayStillSend(news, signal.kind, signal.happenedAt, time);
-      if (may === "wait") return undefined;
-      const to = await openNewsAddress(sealed, signing);
-      if (may === "drop" || to === undefined || !listed(clientOrigins, to.url)) return done;
-      const { tenantId, principalId } = authorization;
+      // Any kind it stands for that they still agree to is enough to send it.
+      const fresh = listNews(signal?.told ?? {})
+        .filter(({ happenedAt }) => happenedAt > actedAt)
+        .map(({ kind, happenedAt }) => ({
+          may: mayStillSend(news, kind, happenedAt, time),
+          until: staleAt(kind, happenedAt),
+        }));
+      const sending = fresh.filter(({ may }) => may === "send");
+      if (sending.length === 0) return fresh.some(({ may }) => may === "wait") ? undefined : done;
+      const to = await openNewsAddress(sealed, keys);
+      // Its key is not in the ring: it waits for that to be put back, until it is stale.
+      if (to === undefined) return undefined;
+      if (!listed(clientOrigins, to.url)) return done;
       // An id of its own: the event's would let one world's storytellers compare what they were told of.
-      const id = sha256Hex(
-        new TextEncoder().encode(JSON.stringify([signing, tenantId, principalId, to.id, signalId])),
-      );
+      const id = sha256Hex(new TextEncoder().encode(JSON.stringify([to.secret, to.id, signalId])));
       const outcome = await sendNews(to, id, time, sender);
       if (outcome === "gone") return { ...done, id: to.id };
       told[outcome] += 1;
       const again = new Date(time.getTime() + RETRY_MS * 2 ** attempts);
-      return outcome === "sent" || again.getTime() >= staleAt(signal.kind, signal.happenedAt)
+      return outcome === "sent" || again.getTime() >= Math.max(...sending.map(({ until }) => until))
         ? done
         : { ...done, again };
     }),
@@ -218,41 +300,41 @@ async function post(
   await withClientTransaction(client, { authorization }, async () => {
     for (const outcome of outcomes) {
       if (outcome === undefined) continue;
-      const { address, signalId, again, id } = outcome;
+      const { address, sealed, signalId, again, id } = outcome;
+      // Both are of the registration that was posted to, not of one made there since.
       if (id !== undefined)
-        await client.query("SELECT clockgrove.forget_member_news_address($1, $2, $3, $4)", [
-          ...at,
+        await client.query("SELECT clockgrove.forget_member_news_address($1, $2, $3, $4, $5)", [
+          ...at.slice(0, 3),
           id,
+          sealed,
         ]);
       else
-        await client.query("SELECT clockgrove.settle_member_news_address($1, $2, $3, $4, $5, $6)", [
-          ...at,
-          address,
-          signalId,
-          again,
-        ]);
+        await client.query(
+          "SELECT clockgrove.settle_member_news_address($1, $2, $3, $4, $5, $6, $7, $8)",
+          [...at, address, sealed, signalId, again],
+        );
     }
   });
 }
 
-/** The member's agreement, what was decided under it, and where they are to be told. */
+/** The member's agreement, what was decided under it of a place, and where they are to be told of it. */
 function keptNews(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   at: readonly string[],
 ) {
   return withClientTransaction(client, { authorization }, async () => {
-    const news: KeptNews | undefined = await holdNews(client, at, false);
-    // An upgraded row happened at no known time: '-infinity', which no Date holds.
+    const news: KeptNews | undefined = await holdNews(client, at.slice(0, 3), false);
+    // An upgraded row was decided at no known time: '-infinity', which no Date holds.
     const signals = await client.query(
-      `SELECT event_id AS "eventId", version, decision ->> 'status' AS status, kind,
-              greatest(happened_at, 'epoch') AS "happenedAt", greatest(decided_at, 'epoch') AS "decidedAt"
-         FROM clockgrove.member_news_decisions($1, $2, $3)`,
+      `SELECT event_id AS "eventId", decision ->> 'status' AS status, told,
+              greatest(decided_at, 'epoch') AS "decidedAt"
+         FROM clockgrove.member_news_decisions($1, $2, $3) WHERE space_id = $4`,
       at,
     );
     const addresses = await client.query(
       `SELECT address, sealed, signal_id AS "signalId", attempts, attempt_at AS "attemptAt"
-         FROM clockgrove.member_news_addresses_of($1, $2, $3)`,
+         FROM clockgrove.member_news_addresses_of($1, $2, $3, $4)`,
       at,
     );
     const date = (value: unknown) => new Date(value as string);
@@ -260,7 +342,6 @@ function keptNews(
       news,
       signals: (signals.rows as KeptSignal[]).map((row) => ({
         ...row,
-        happenedAt: date(row.happenedAt),
         decidedAt: date(row.decidedAt),
       })),
       addresses: (
@@ -309,6 +390,7 @@ async function newsSince(
     {
       after,
       stored,
+      absent: true,
       describe: false,
       cues: [],
       ...(artifacts && { artifacts }),

@@ -515,6 +515,28 @@ export function currentVisitorSenses(
   });
 }
 
+/**
+ * `currentVisitorSenses` for a member who is away, which the world itself reads to learn whether there is
+ * news for them (issue 2086). Only a system context that names that member and may see the public scene
+ * has it, and only while the database finds their own membership in force with the right to observe.
+ */
+export function absentVisitorSenses(...asked: Parameters<typeof currentVisitorSenses>) {
+  const [client, authorization, scope, through, onChange, onHearing] = asked;
+  return withClientTransaction(client, { authorization }, async () => {
+    if (
+      authorization.tenantId !== scope.tenantId ||
+      authorization.callerKind !== "system" ||
+      authorization.authentication?.method !== "system" ||
+      !authorization.privacyCeiling.allowedCategories.some(
+        (category) => category === "public_scene",
+      )
+    )
+      throw new AuthorizationRefusedError("You do not have permission to visit this world.");
+    const { values } = await authorize(client, { ...scope, watching: true });
+    return readSenses(client, authorization, scope, values, through, onChange, onHearing);
+  });
+}
+
 async function readListeners(
   client: PostgreSqlClient,
   values: HistoryValues,

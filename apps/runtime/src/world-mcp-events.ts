@@ -91,7 +91,7 @@ export function worldMcpEvents(
         visitor: async () => ({ token: credential, scope: Object(call.arguments) }),
         principal: subscriber.principalId,
         sending: subscriber,
-        signing: application.signingSecret,
+        keys: application.newsKeys,
       }),
     );
     registerNewsEvent(extension, newsInput);

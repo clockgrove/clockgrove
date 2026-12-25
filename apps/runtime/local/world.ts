@@ -120,8 +120,8 @@ export interface LocalWorldOptions {
     runtime: HyperdrivePostgreSqlClient;
     management: PostgreSqlManagementReaders;
     world: PostgreSqlWorldAuthorizationReader;
-    /** The run's `RUNTIME_SIGNING_SECRET`. */
-    signing: string;
+    /** The run's `ARTIFACT_KEYRING`. */
+    keyring: string;
   }) => void;
   /** Test journeys: answers every request the world's Worker makes to the internet. */
   readonly outbound?: (request: Request) => Promise<Response>;
@@ -666,7 +666,11 @@ export async function runLocalWorld(
           );
           // Miniflare resolves port zero only after startup. Never trust the request Host as our origin.
           let origin: string;
-          const signing = randomBytes(32).toString("hex");
+          const keyring = JSON.stringify({
+            version: 1,
+            current: "local-kek-1",
+            keys: { "local-kek-1": randomBytes(32).toString("base64url") },
+          });
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
               name: "clockgrove-world",
@@ -803,13 +807,9 @@ export async function runLocalWorld(
                 // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET
                 // signs scene joins and connection tickets.
                 MCP_CREDENTIAL_KEY: randomBytes(32).toString("base64url"),
-                RUNTIME_SIGNING_SECRET: signing,
+                RUNTIME_SIGNING_SECRET: randomBytes(32).toString("hex"),
                 USAGE_WEBHOOK_SECRET: randomBytes(32).toString("hex"),
-                ARTIFACT_KEYRING: JSON.stringify({
-                  version: 1,
-                  current: "local-kek-1",
-                  keys: { "local-kek-1": randomBytes(32).toString("base64url") },
-                }),
+                ARTIFACT_KEYRING: keyring,
                 PROVIDER_ENVIRONMENT: "local",
                 DURABLE_OBJECT_LOCATION_HINT: "wnam",
                 WORLD_REACTIONS_QUEUE_NAME: REACTIONS_QUEUE,
@@ -830,7 +830,7 @@ export async function runLocalWorld(
                 runtime: open(adminConnection(fixture.environment)),
                 management: new PostgreSqlManagementReaders(open(managementUrl)),
                 world: new PostgreSqlWorldAuthorizationReader(open(worldUrl)),
-                signing,
+                keyring,
               });
             }
             origin = new URL((await runtime.ready) as URL).origin;

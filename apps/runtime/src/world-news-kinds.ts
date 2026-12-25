@@ -72,6 +72,16 @@ export const NEWS_BY_TIME = (Object.keys(WORLD_NEWS_KINDS) as WorldNewsKind[]).f
   (kind) => "byTime" in WORLD_NEWS_KINDS[kind],
 );
 
+/** The longest any kind stays fresh, in hours. */
+export const LONGEST_FRESH_HOURS = Math.max(
+  ...Object.values(WORLD_NEWS_KINDS).map(({ staleAfterHours }) => staleAfterHours),
+);
+
+/** The latest news of each kind: the event it is of, and when that happened. */
+export type NewsByKind = Partial<
+  Record<WorldNewsKind, { readonly eventId: string; readonly happenedAt: string }>
+>;
+
 /** When news of `kind` that happened at `at` goes stale. */
 export const staleAt = (kind: WorldNewsKind, at: Date): number =>
   at.getTime() + WORLD_NEWS_KINDS[kind].staleAfterHours * 60 * 60 * 1000;

@@ -174,6 +174,11 @@ export class WebCryptoKeyring implements KeyEncryptionKeys {
     return new WebCryptoKeyring(current, keys);
   }
 
+  /** Every key it holds: what is sealed under one of them can be opened. */
+  get kekIds(): readonly string[] {
+    return [...this.#keys.keys()];
+  }
+
   async wrap(kekId: string, dataKey: WebCryptoKey, aad: Uint8Array): Promise<Uint8Array> {
     const kek = this.#kek(kekId);
     const nonce = crypto.getRandomValues(new Uint8Array(NONCE_BYTES));

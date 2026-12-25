@@ -47,6 +47,7 @@ import {
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import {
+  absentVisitorSenses,
   broughtMediaWords,
   type InstalledWorldResources,
   type PostgreSqlClient,
@@ -427,6 +428,8 @@ export async function readScenePerceptions(
   attachment: SceneConnectionAttachment,
   request: SceneFeedRequest & {
     readonly onVisibleTransition?: (cursor: string, personId: string, arrived: boolean) => void;
+    /** The world reads this for a member who is away, whose own senses then decide what is perceived. */
+    readonly absent?: true;
     /** A resident's words the reader heard: their frame carries them only in its description. */
     readonly onResidentSpeech?: (cursor: string, actorId: string, text: string) => void;
     readonly guestEvidence?: {
@@ -502,6 +505,7 @@ export async function readScenePerceptions(
       after,
       through,
       onHearing,
+      request.absent ? absentVisitorSenses : undefined,
     );
     return (sequence: bigint): SceneVisitor => ({
       policy: visitors,
