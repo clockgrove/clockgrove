@@ -2482,6 +2482,8 @@ export class SpaceDO extends OwnerAdapter {
   private played: Promise<void> | undefined;
   /** Whether this owner knows of all the time still to live through: a new one, or one that failed, asks the record. */
   private playedKnown = false;
+  /** Whether this world's time moves with play, which its birth settled; known once `playedKnown` is. */
+  private movesWithPlay = false;
 
   /**
    * Lives through the time a player's act took, after whatever an earlier act left. It runs on by
@@ -2489,6 +2491,7 @@ export class SpaceDO extends OwnerAdapter {
    * restart leaves is work the alarm finds due.
    */
   private livePlayed(scope: RuntimeScope): void {
+    this.movesWithPlay = true;
     const earlier = this.played ?? Promise.resolve();
     const living = earlier.then(
       () => this.playedThrough(scope),
@@ -2624,10 +2627,7 @@ export class SpaceDO extends OwnerAdapter {
                     this.playedKnown = true;
                   }
                   // Where time moves with play, the next act waits until this one's time is known.
-                  const stepped = () => {
-                    const facts = visiting ? journal.clockFacts(input.scope) : undefined;
-                    if (!visiting || (facts && facts.policy.time !== "play")) release();
-                  };
+                  const stepped = visiting && this.movesWithPlay ? () => undefined : release;
                   const result = await this.withOwner(
                     (owner) =>
                       owner.submit(input, context, () => this.now(), generation, {
