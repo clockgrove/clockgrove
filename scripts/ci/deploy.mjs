@@ -54,6 +54,7 @@ import {
   subprocessEvidence,
   validateEvidence,
 } from "./evidence.mjs";
+import { mcpAppsReport, mcpAppVariables, publishMcpApps, readMcpApps } from "./mcp-apps-deploy.mjs";
 import {
   assertContainerAccess,
   assertMediaDeskReady,
@@ -1101,6 +1102,7 @@ export async function runDeployment() {
     // named before anything is applied, and the token's reach to Cloudflare Containers is checked.
     assertMediaDeskReady(config, declarations, env);
     const deskFiles = await mediaDeskWorldFiles(config, world.directory);
+    const apps = await readMcpApps(config, world.directory, wrangler);
     if (config.mediaDesk) await assertContainerAccess(config, env.CLOUDFLARE_API_TOKEN);
     const telemetry = telemetrySecrets(env.TELEMETRY_OTLP_ENDPOINT, env.TELEMETRY_OTLP_HEADERS);
     const issuerKeys = trustedIssuerKeys(
@@ -1269,7 +1271,19 @@ export async function runDeployment() {
         wrangler,
       );
       if (definition) output.log(`private game definition: ${definition}`);
-      wrangler.vars = privateGameVariables(wrangler.vars, definition);
+      await publishMcpApps(
+        phase,
+        wranglerBin,
+        config.resources.buckets.assets,
+        work,
+        apps,
+        (stdout, stderr) => wranglerDiagnostics(`${stdout ?? ""}\n${stderr ?? ""}`),
+      );
+      for (const app of mcpAppsReport(apps)) output.log(`mcp app: ${JSON.stringify(app)}`);
+      wrangler.vars = {
+        ...privateGameVariables(wrangler.vars, definition),
+        ...mcpAppVariables(apps),
+      };
       const wranglerFile = path.join(work, "wrangler.json");
       await writeFile(wranglerFile, JSON.stringify(wrangler));
       if (fixture) {
