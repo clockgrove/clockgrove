@@ -32,7 +32,7 @@ import {
   type WorldKernelInput,
 } from "@clockgrove/kernel";
 import { TRUSTED_ID_PREFIX } from "../authority-decision.js";
-import { decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
+import { decodeCanonicalNode } from "../canonical-node.js";
 import { encodeUtilityInputs, routineCognitionReads } from "../decision-cognition-reads.js";
 import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalDispatchIntent, JournalExecuteRequest } from "../journal.js";

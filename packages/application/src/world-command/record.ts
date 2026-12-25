@@ -21,7 +21,11 @@ import type {
   JournalEventDraft,
   JournalExecuteRequest,
 } from "../journal.js";
-import { computePayloadHash, sealKernelPayload, verifyJournalRequest } from "../journal-verification.js";
+import {
+  computePayloadHash,
+  sealKernelPayload,
+  verifyJournalRequest,
+} from "../journal-verification.js";
 import { encodePartitionState, scheduleChanges } from "../partition-state.js";
 import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
