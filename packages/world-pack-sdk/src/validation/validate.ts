@@ -69,7 +69,7 @@ import {
   freeTextMaterials,
   parseMaterialClasses,
 } from "../materials.js";
-import { checkMediaFiles, type PackMedia, type PackMediaRecord } from "../media-files.js";
+import { checkMediaFiles, type PackMedia } from "../media-files.js";
 import { checkMigrationChains, parseMigration } from "../migrations.js";
 import { parseVisitorPolicy, VISITOR_POLICY_TYPE, type VisitorPolicy } from "../visitor-policy.js";
 import { parseWorldGenerator, WORLD_GENERATOR_TYPE } from "../world-generator.js";
@@ -740,9 +740,16 @@ export async function validateWorldPackSource(
   readonly elementClasses: readonly ElementClassRecord[];
   /** Things then places of the visitor policy with facts the record lacks. */
   readonly factSubjects: readonly FactSubject[];
+  /** The source lacks a file its policy names: `refusal` stands unless it builds `builtAs`. */
+  readonly copyOf?: { readonly builtAs: string; readonly refusal: Error };
 }> {
   const limits = resolveWorldPackLimits(ports);
-  const top = exact(input, ["manifest", "resources", "dependencyArtifacts"], ["media"], "source");
+  const top = exact(
+    input,
+    ["manifest", "resources", "dependencyArtifacts"],
+    ["media", "builtAs"],
+    "source",
+  );
   if (!isRecord(top.manifest)) return fail("MALFORMED_SOURCE", "manifest", "expected a record");
   const artifacts = array(top.dependencyArtifacts, "source.dependencyArtifacts").map(
     (item, index) => artifactRef(item, `source.dependencyArtifacts[${index}]`),
@@ -762,21 +769,21 @@ export async function validateWorldPackSource(
       fail("LIMIT_EXCEEDED", path, "resource exceeds the byte limit");
     resources.set(name, bytes);
   }
-  const media = new Map<string, PackMedia | PackMediaRecord>();
+  const { builtAs } = top;
+  if (builtAs !== undefined && typeof builtAs !== "string")
+    return fail("MALFORMED_SOURCE", "source.builtAs", "expected a content hash");
+  const media = new Map<string, PackMedia>();
   if (Object.hasOwn(top, "media")) {
     if (!isRecord(top.media))
       return fail("MALFORMED_SOURCE", "source.media", "expected a file inventory");
     for (const name of Object.keys(top.media).sort(compareText)) {
       const path = `media[${JSON.stringify(name)}]`;
-      const file = top.media[name];
-      const recorded = isRecord(file) && Object.hasOwn(file, "sha256");
-      const { bytes, sha256, type } = exact(file, [recorded ? "sha256" : "bytes"], ["type"], path);
+      const { bytes, type } = exact(top.media[name], ["bytes"], ["type"], path);
       if (type !== undefined && typeof type !== "string")
         return fail("MALFORMED_SOURCE", `${path}.type`, "expected a media type");
-      const typed = type !== undefined && { type };
-      if (recorded) media.set(name, { sha256: hash(sha256, `${path}.sha256`), ...typed });
-      else if (bytes instanceof Uint8Array) media.set(name, { bytes, ...typed });
-      else return fail("MALFORMED_SOURCE", path, "expected file bytes and their media type");
+      if (!(bytes instanceof Uint8Array))
+        return fail("MALFORMED_SOURCE", path, "expected file bytes and their media type");
+      media.set(name, { bytes, ...(type !== undefined && { type }) });
     }
   }
 
@@ -1488,7 +1495,12 @@ export async function validateWorldPackSource(
   const archetypeDocuments = archetypeDefinitions
     .map((item) => documentOf(item.record, item.located.entry))
     .sort(byIdentity);
-  const mediaFiles = await checkMediaFiles(visitorPolicy, visitorPolicyLoc, media, ports);
+  const { files: mediaFiles, absent } = checkMediaFiles(
+    visitorPolicy,
+    visitorPolicyLoc,
+    media,
+    builtAs !== undefined,
+  );
   const pack: ValidatedWorldPack = {
     schemaVersion: 2,
     id,
@@ -1541,6 +1553,7 @@ export async function validateWorldPackSource(
     }),
   };
   return {
+    ...(builtAs !== undefined && absent && { copyOf: { builtAs, refusal: absent } }),
     pack,
     materialClasses,
     freeTextMaterials: freeTextMaterials(

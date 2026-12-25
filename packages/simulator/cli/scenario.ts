@@ -129,7 +129,7 @@ export async function runNamedScenario(request: ScenarioRequest): Promise<Scenar
   const scenario = files.scenarios.find((item) => item.name === request.name);
   if (scenario === undefined)
     throw new Error("the resolved scenario is not among the pack's scenarios");
-  const wire = toWireRequest({
+  const wire = await toWireRequest({
     manifestBytes: files.manifest,
     resourceBytes: files.resources,
     media: files.media,

@@ -16,7 +16,6 @@ import {
   decodeResource,
   namedMediaFiles,
   type PackMedia,
-  type PackMediaRecord,
   parseVisitorPolicy,
   VISITOR_POLICY_TYPE,
   validateWorldPack,
@@ -52,7 +51,7 @@ const refusedFor = ({ code, path: at, message }: WorldPackIssue) =>
 interface PackSource {
   readonly manifest: Record<string, unknown>;
   readonly resources: Readonly<Record<string, Uint8Array>>;
-  readonly media?: Readonly<Record<string, PackMedia | PackMediaRecord>>;
+  readonly media?: Readonly<Record<string, PackMedia>>;
   readonly dependencyArtifacts: readonly unknown[];
 }
 

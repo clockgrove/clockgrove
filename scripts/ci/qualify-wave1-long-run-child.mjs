@@ -19,7 +19,7 @@ const { ResourceLedger, runInNode, WorkersSession } = await import(
 );
 
 const files = await readPackDirectory(packDirectory);
-const wire = toWireRequest({
+const wire = await toWireRequest({
   manifestBytes: files.manifest,
   resourceBytes: files.resources,
   media: files.media,

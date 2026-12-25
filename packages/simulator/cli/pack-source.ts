@@ -8,7 +8,6 @@ import {
   WorldPackError,
 } from "@clockgrove/world-pack-sdk";
 import { isFileSystemError, readBytes, UnreadableInput } from "./input.js";
-import type { MediaInventory } from "./media-records.js";
 
 export interface NamedBytes {
   readonly name: string;
@@ -21,7 +20,9 @@ export interface PackFiles {
   /** Resource bytes by manifest path. */
   readonly resources: Readonly<Record<string, Uint8Array>>;
   /** The `media/` files its things name and it has, by their path there; absent when none. */
-  readonly media?: MediaInventory;
+  readonly media?: Readonly<Record<string, PackMedia>>;
+  /** For a copy without `media`, such as an artifact: the content hash of the build that had it. */
+  readonly builtAs?: string;
   /** `scenarios/<name>.json`, by name. */
   readonly scenarios: readonly NamedBytes[];
   /** `goldens/<name>.json`, by name. */
@@ -31,17 +32,13 @@ export interface PackFiles {
 export interface SdkSource {
   readonly manifest: unknown;
   readonly resources: Readonly<Record<string, Uint8Array>>;
-  readonly media?: MediaInventory;
+  readonly media?: PackFiles["media"];
+  readonly builtAs?: string;
   readonly dependencyArtifacts: readonly [];
 }
 
-/** A pack read from its own directory: its media files are whole. */
-export interface PackDirectoryFiles extends PackFiles {
-  readonly media?: Readonly<Record<string, PackMedia>>;
-}
-
 /** What of a pack its SDK source is made of. */
-type SourceFiles = Pick<PackFiles, "manifest" | "resources" | "media">;
+type SourceFiles = Pick<PackFiles, "manifest" | "resources" | "media" | "builtAs">;
 
 /** Review copies written next to a golden; never goldens themselves. */
 export const ACTUAL_SUFFIX = ".actual.json";
@@ -131,7 +128,7 @@ export async function mediaFiles(
 }
 
 /** Reads `manifest.json`, `resources/**`, the `media/` files its things name, `scenarios/*.json` and `goldens/*.json`; nothing is written. */
-export async function readPackDirectory(directory: string): Promise<PackDirectoryFiles> {
+export async function readPackDirectory(directory: string): Promise<PackFiles> {
   const manifest = await readBytes(join(directory, "manifest.json"));
   const resources: Record<string, Uint8Array> = {};
   await walk(join(directory, "resources"), "", resources);
@@ -154,6 +151,7 @@ export function sdkSource(files: SourceFiles): SdkSource {
     manifest: decodeResource(files.manifest, "manifest.json"),
     resources: files.resources,
     ...(files.media && { media: files.media }),
+    ...(files.builtAs !== undefined && { builtAs: files.builtAs }),
     dependencyArtifacts: [],
   };
 }

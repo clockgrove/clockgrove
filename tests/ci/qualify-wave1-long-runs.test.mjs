@@ -392,7 +392,7 @@ it("dead-actors-inactive refuses an event the engine attributes to an actor afte
   document.equivalences = [];
   document.assertions = document.assertions.filter(({ run }) => run === "main");
   const run = await runInNode(
-    toWireRequest({
+    await toWireRequest({
       manifestBytes: files.manifest,
       resourceBytes: files.resources,
       media: files.media,

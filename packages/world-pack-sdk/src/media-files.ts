@@ -1,7 +1,6 @@
 import { MAX_SHOWN_BYTES } from "@clockgrove/contracts";
-import { fail } from "./errors.js";
+import { fail, WorldPackError } from "./errors.js";
 import { decodeResource } from "./manifest/encoding.js";
-import type { WorldPackPorts } from "./manifest/types.js";
 import { compareText, isRecord } from "./validation/shape.js";
 import { type FoundMedia, VISITOR_POLICY_TYPE, type VisitorPolicy } from "./visitor-policy.js";
 
@@ -18,22 +17,12 @@ export interface PackMedia {
   readonly type?: string;
 }
 
-/**
- * What stands for a media file in a copy of the source that others may read, such as a pack
- * artifact: enough to rebuild the same pack, and never the file.
- */
-export interface PackMediaRecord {
-  readonly sha256: string;
-  readonly type?: string;
-}
-
 /** The file a pack carries for the photograph, recording or film with this asset id. */
 export interface PackMediaFile {
   readonly assetId: string;
   /** Inside the pack's `media/` directory. */
   readonly path: string;
   readonly mediaType: string;
-  readonly sha256: string;
 }
 
 // The media types each kind takes.
@@ -87,14 +76,16 @@ export function namedMediaFiles(resources: Readonly<Record<string, Uint8Array>>)
 /**
  * Refuses a file the policy at `loc` names that `media` lacks, or that is no file of its thing's
  * kind, naming the thing and the file; and one in `media` that no thing names. Returns the files
- * by asset id.
+ * by asset id. In a copy of the source without its files, the first refusal for one it lacks is
+ * returned as `absent` instead: it stands unless the copy builds the pack it says it is of.
  */
-export async function checkMediaFiles(
+export function checkMediaFiles(
   policy: VisitorPolicy | undefined,
   loc: string,
-  media: ReadonlyMap<string, PackMedia | PackMediaRecord>,
-  ports: WorldPackPorts,
-): Promise<PackMediaFile[]> {
+  media: ReadonlyMap<string, PackMedia>,
+  copy: boolean,
+): { readonly files: PackMediaFile[]; readonly absent?: WorldPackError } {
+  let absent: WorldPackError | undefined;
   const files = new Map<string, PackMediaFile>();
   const named = new Set<string>();
   for (const [i, { id, media: medium }] of (policy?.entities ?? []).entries()) {
@@ -103,8 +94,12 @@ export async function checkMediaFiles(
     const at = `${loc}.entities[${i}].media.file`;
     const names = `"${id}" names ${PACK_MEDIA_DIRECTORY}/${file}`;
     const carried = media.get(file);
-    if (carried === undefined)
-      return fail("MISSING_MEDIA_FILE", at, `${names}, which the pack does not carry`);
+    if (carried === undefined) {
+      const missing = `${names}, which the pack does not carry`;
+      absent ??= new WorldPackError("MISSING_MEDIA_FILE", at, missing);
+      if (copy) continue;
+      throw absent;
+    }
     named.add(file);
     const { types, expected } = FORMATS[kind];
     const { type } = carried;
@@ -114,19 +109,19 @@ export async function checkMediaFiles(
         at,
         `${names}, which is ${type ?? "of no known type"}: a ${kind} is ${expected}`,
       );
-    // The build that wrote a record measured the file.
-    if ("bytes" in carried && carried.bytes.byteLength > LARGEST[kind])
+    if (carried.bytes.byteLength > LARGEST[kind])
       fail(
         "LIMIT_EXCEEDED",
         at,
         `${names}, which has ${carried.bytes.byteLength} bytes: a ${kind} has at most ${LARGEST[kind]}`,
       );
-    if (files.has(assetId)) continue;
-    const sha256 = "bytes" in carried ? await ports.sha256(carried.bytes) : carried.sha256;
-    files.set(assetId, { assetId, path: file, mediaType: type, sha256 });
+    files.set(assetId, { assetId, path: file, mediaType: type });
   }
   for (const file of media.keys())
     if (!named.has(file))
       fail("UNREFERENCED_RESOURCE", `media[${JSON.stringify(file)}]`, "no thing names this file");
-  return [...files.values()].sort((left, right) => compareText(left.assetId, right.assetId));
+  return {
+    files: [...files.values()].sort((left, right) => compareText(left.assetId, right.assetId)),
+    ...(absent && { absent }),
+  };
 }

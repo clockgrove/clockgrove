@@ -261,8 +261,8 @@ Things that share an `assetId` name the same file. The world's deploy gives the 
 to its [media desk](../../../docs/protocols/media-desk.md#opening-it), from which only a player who has
 played or viewed the thing gets one. It is sent exactly as given, so remove any
 metadata, such as where a photo was taken, before you add it. A built artifact, and so a
-game's web page, records the file's name, type and SHA-256 but never the file: choose a
-name that gives nothing away.
+game's web page, holds nothing of the file, not even a hash. It does hold this policy, so
+choose a file name that gives nothing away.
 Optional `playerId` names another entity that must be in reach and working to
 play the media. Optional `"needsLight": true` requires light to view it. Other
 fields and invalid values fail with `INVALID_POLICY`; a malformed asset id fails

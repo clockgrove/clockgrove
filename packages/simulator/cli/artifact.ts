@@ -1,7 +1,6 @@
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
-import type { PackMediaRecord, WorldPackArtifactRef } from "@clockgrove/world-pack-sdk";
+import type { WorldPackArtifactRef } from "@clockgrove/world-pack-sdk";
 import { UnreadableInput } from "./input.js";
-import { mediaRecords } from "./media-records.js";
 import { compareText, type NamedBytes, type PackFiles } from "./pack-source.js";
 
 export const PACK_ARTIFACT_KIND = "clockgrove.pack-artifact";
@@ -54,8 +53,8 @@ export function packArtifactDocument(
     source: {
       manifest: base64(files.manifest),
       resources: byPath(files.resources, base64),
-      // Never the files: a game's page publishes its artifact, before anyone has played.
-      ...(files.media && { media: mediaRecords(files.media) }),
+      // Nothing of `files.media`, not even a hash: a game's page publishes its artifact, before
+      // anyone has played.
     },
     scenarios: named(files.scenarios),
     goldens: named(files.goldens),
@@ -111,12 +110,6 @@ function namedList(value: unknown): NamedBytes[] {
   });
 }
 
-function mediaRecord(value: unknown): PackMediaRecord {
-  const typed = Object.hasOwn(fields(value), "type");
-  const file = closedRecord(value, ["sha256", ...(typed ? ["type"] : [])]);
-  return { sha256: text(file.sha256), ...(typed && { type: text(file.type) }) };
-}
-
 /** Reads a decoded document as a pack artifact; anything else is `NOT_PACK_ARTIFACT`. */
 export function readPackArtifact(document: unknown): PackArtifact {
   if (fields(document).kind !== PACK_ARTIFACT_KIND) return malformed();
@@ -131,12 +124,7 @@ export function readPackArtifact(document: unknown): PackArtifact {
   ]);
   if (root.version !== 1) return malformed();
   const reference = closedRecord(root.artifact, ARTIFACT_REF_FIELDS);
-  const carries = Object.hasOwn(fields(root.source), "media");
-  const source = closedRecord(root.source, [
-    "manifest",
-    "resources",
-    ...(carries ? ["media"] : []),
-  ]);
+  const source = closedRecord(root.source, ["manifest", "resources"]);
   const { bundleHash, ...withoutHash } = root;
   return {
     artifact: {
@@ -151,7 +139,7 @@ export function readPackArtifact(document: unknown): PackArtifact {
     },
     manifest: bytes(source.manifest),
     resources: byPath(fields(source.resources), bytes),
-    ...(carries && { media: byPath(fields(source.media), mediaRecord) }),
+    builtAs: text(reference.contentHash),
     scenarios: namedList(root.scenarios),
     goldens: namedList(root.goldens),
     bundleHash: text(bundleHash),

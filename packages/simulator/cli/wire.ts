@@ -1,6 +1,10 @@
-import { buildWorldPack, decodeResource, type PackMediaRecord } from "@clockgrove/world-pack-sdk";
+import {
+  buildWorldPack,
+  decodeResource,
+  type PackMedia,
+  type WorldPackIssue,
+} from "@clockgrove/world-pack-sdk";
 import { runScenario } from "../src/index.js";
-import { type MediaInventory, mediaRecords } from "./media-records.js";
 import { packPorts, ports } from "./ports.js";
 
 /**
@@ -11,7 +15,10 @@ import { packPorts, ports } from "./ports.js";
 export interface WireRequest {
   readonly manifest: string;
   readonly resources: Readonly<Record<string, string>>;
-  readonly media?: Readonly<Record<string, PackMediaRecord>>;
+  /** For a pack with media files, which stay behind: the content hash it builds with them. */
+  readonly builtAs?: string;
+  /** Why it doesn't build with them. */
+  readonly refused?: WorldPackIssue;
   readonly scenario: string;
 }
 
@@ -38,19 +45,32 @@ export function fromBase64(text: string): Uint8Array {
   return bytes;
 }
 
-export function toWireRequest(input: {
+export async function toWireRequest(input: {
   readonly manifestBytes: Uint8Array;
   readonly resourceBytes: Readonly<Record<string, Uint8Array>>;
   /** The pack's own `media`; `undefined` when it carries no file. */
-  readonly media: MediaInventory | undefined;
+  readonly media: Readonly<Record<string, PackMedia>> | undefined;
   readonly scenarioBytes: Uint8Array;
-}): WireRequest {
+}): Promise<WireRequest> {
+  let checked: Pick<WireRequest, "builtAs" | "refused"> = {};
+  if (input.media) {
+    const built = await buildWorldPack(
+      {
+        manifest: decodeResource(input.manifestBytes, "manifest.json"),
+        resources: input.resourceBytes,
+        media: input.media,
+        dependencyArtifacts: [],
+      },
+      packPorts,
+    );
+    checked = built.ok ? { builtAs: built.value.artifact.contentHash } : { refused: built.error };
+  }
   return {
     manifest: toBase64(input.manifestBytes),
     resources: Object.fromEntries(
       Object.entries(input.resourceBytes).map(([path, bytes]) => [path, toBase64(bytes)]),
     ),
-    ...(input.media && { media: mediaRecords(input.media) }),
+    ...checked,
     scenario: toBase64(input.scenarioBytes),
   };
 }
@@ -59,7 +79,7 @@ export async function runWire(request: WireRequest): Promise<WireResponse> {
   let source: {
     manifest: unknown;
     resources: Record<string, Uint8Array>;
-    media?: MediaInventory;
+    builtAs?: string;
     dependencyArtifacts: [];
   };
   let scenario: unknown;
@@ -69,7 +89,7 @@ export async function runWire(request: WireRequest): Promise<WireResponse> {
       resources: Object.fromEntries(
         Object.entries(request.resources).map(([path, text]) => [path, fromBase64(text)]),
       ),
-      ...(request.media && { media: request.media }),
+      ...(request.builtAs !== undefined && { builtAs: request.builtAs }),
       dependencyArtifacts: [],
     };
     scenario = decodeResource(fromBase64(request.scenario), "scenario");
@@ -82,6 +102,7 @@ export async function runWire(request: WireRequest): Promise<WireResponse> {
       message: error instanceof Error ? error.message : String(error),
     };
   }
+  if (request.refused) return { ok: false, stage: "build", ...request.refused };
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) return { ok: false, stage: "build", ...built.error };
   const ran = await runScenario({ artifact: built.value.artifact, source, scenario }, ports);

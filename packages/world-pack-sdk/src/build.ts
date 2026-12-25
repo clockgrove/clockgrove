@@ -65,7 +65,9 @@ export async function validateWorldPack(
   ports: WorldPackPorts,
 ): Promise<WorldPackResult<ValidatedWorldPack>> {
   try {
-    return { ok: true, value: (await validateWorldPackSource(source, ports)).pack };
+    const validated = await validateWorldPackSource(source, ports);
+    if (validated.copyOf) await buildValidated(validated, source, ports);
+    return { ok: true, value: validated.pack };
   } catch (error) {
     return refusal(error);
   }
@@ -137,7 +139,6 @@ async function assemble(
     ...(materialClasses.length ? { materialClasses } : {}),
     ...(facts.length ? { facts } : {}),
     ...(elementClasses.length ? { elementClasses } : {}),
-    ...(pack.mediaFiles ? { mediaFiles: pack.mediaFiles } : {}),
   });
   const artifact: WorldPackArtifactRef = Object.freeze({
     packId: pack.id,
@@ -203,7 +204,10 @@ async function buildValidated(
   );
   const facts = await proposeFacts(validated.factSubjects, validated.facts, ports.factProposal);
   const elementClasses = await sortMaterials(facts, validated.elementClasses, ports.materialSort);
-  return assemble(validated.pack, materialClasses, facts, elementClasses, source, ports);
+  const { pack, copyOf } = validated;
+  const built = await assemble(pack, materialClasses, facts, elementClasses, source, ports);
+  if (copyOf && built.artifact.contentHash !== copyOf.builtAs) throw copyOf.refusal;
+  return built;
 }
 
 /** Validates complete source and builds the immutable, content-addressed artifact reference. */
