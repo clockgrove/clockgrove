@@ -217,6 +217,8 @@ const farm = {
     ],
   },
 } satisfies Partial<Record<VisitorFamilyId, Case>>;
+/** A piece held unseen is offered to no model, so words never move one: only its named act does. */
+const unoffered: readonly VisitorFamilyId[] = ["holding"];
 
 /** Acts that take words of the player's own, on a plot of Tallowmere's that they own. */
 const LOT = "tallowmere.lot-2";
@@ -419,7 +421,7 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
 it("turns a guest's own words into one act of every family, or none", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
-  expect(Object.keys({ ...lighthouse, ...town, ...farm }).sort()).toEqual(
+  expect([...Object.keys({ ...lighthouse, ...town, ...farm }), ...unoffered].sort()).toEqual(
     visitorFamilies.map(({ id }) => id).sort(),
   );
   const start = await guestWorlds(onTestFinished);

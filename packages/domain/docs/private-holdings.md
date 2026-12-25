@@ -39,6 +39,8 @@ Hands are settled after every committed act, in the same commit:
 - The others there learn that something hidden was shown or passed, and to whom.
 - A piece played leaves the hand and is named to everyone who perceives it. Characters there may
   remember it. They notice nothing of a piece shown or passed.
+- Only the named act moves a piece. A player's own words never do, so no hand is offered to the model
+  that reads them.
 
 Refusals: `not-held`, in the same words whether another holds the piece or there is none; `absent`,
 when the other is not in the same place; and `not-playing`, when they have no hand of that deck.
