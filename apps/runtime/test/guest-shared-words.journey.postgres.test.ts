@@ -55,14 +55,26 @@ interface Case {
   readonly became?: object;
   /** Every event the act records, and what of each payload tells it from another act's. */
   readonly records: readonly { readonly type: string; readonly payload: object }[];
+  /** The words go on a thing, so no record of the attempt or its act may hold them. */
+  readonly apart?: true;
 }
 
+/** What the pack's author put on a thing players can carry. */
+const SKETCH = "A whale, drawn in tar.";
+const NOTE = "Rosebud behind the lamp";
 /** One act of every family; those of the lighthouse come in the order one guest can do them. */
 const lighthouse = {
   bringing: {
     words: "I pull the holiday snap out of my coat.",
     picks: act("bring", { item: PHOTO }),
     records: [{ type: "visitor.brought", payload: { mediaId: PHOTO } }],
+  },
+  marking: {
+    words: `I scribble ${NOTE} across my snap.`,
+    picks: act("write", { target: "*" }, blanks({ a0_first: "3", a0_last: "6" })),
+    became: { kind: "write", target: expect.any(String) },
+    records: [{ type: "visitor.written", payload: { mediaId: PHOTO } }],
+    apart: true,
   },
   attempting: {
     words: "I scratch a tally into the desk.",
@@ -149,6 +161,7 @@ const lighthouse = {
     ],
   },
 } satisfies Partial<Record<VisitorFamilyId, Case>>;
+const TEAR = "I rip my snap to shreds.";
 const town = {
   commons: {
     words: "I could knock up a lamp from that clay.",
@@ -210,14 +223,14 @@ const building = {
       "build",
       {},
       blanks({
-        a0_first: "10 low",
-        a0_last: "11 door",
-        a1_first: "16 green",
-        a1_last: "17 door",
-        a2_first: "3 the",
-        a2_last: "4 Snug",
-        a3_first: "5 a",
-        a3_last: "7 nook",
+        a0_first: "10",
+        a0_last: "11",
+        a1_first: "16",
+        a1_last: "17",
+        a2_first: "3",
+        a2_last: "4",
+        a3_first: "5",
+        a3_last: "7",
       }),
     ),
     became: {
@@ -248,7 +261,7 @@ const building = {
     picks: act(
       "describe",
       { spaceId: LOT },
-      blanks({ a0_first: "4 the", a0_last: "5 Den", a1_first: "6 a", a1_last: "8 cave" }),
+      blanks({ a0_first: "4", a0_last: "5", a1_first: "6", a1_last: "8" }),
     ),
     became: { kind: "describe", spaceId: LOT, name: "the Den", description: "a cold cave" },
     records: [
@@ -263,7 +276,7 @@ const building = {
     picks: act(
       "name",
       { objectId: "made-1" },
-      blanks({ a0_first: "4 Wick", a0_last: "4 Wick", a1_first: "5 small", a1_last: "7 bright" }),
+      blanks({ a0_first: "4", a0_last: "4", a1_first: "5", a1_last: "7" }),
     ),
     became: { kind: "name", objectId: "made-1", name: "Wick", description: "small and bright" },
     records: [
@@ -338,13 +351,19 @@ const OVER = "Bettany, two hundred and three of my water for four of your cress?
 const UNSAID = "I build a room here.";
 const UNSAID_BLANKS = ["a0_last", ...[1, 2, 3].flatMap((at) => [`a${at}_first`, `a${at}_last`])];
 const script = Object.fromEntries(
-  Object.values({ ...lighthouse, ...town, ...farm, ...building, ...inviting(""), ...help }).map(
-    ({ words, picks }) => [words, picks],
-  ),
+  Object.values({
+    ...lighthouse,
+    ...town,
+    ...farm,
+    ...building,
+    ...inviting(""),
+    ...help,
+  }).map(({ words, picks }) => [words, picks]),
 );
 const refereeScript: RefereeScript = {
   ...script,
   [NONE]: { kind: "none" },
+  [TEAR]: act("tear", { target: "*" }),
   [STORE]: act("move", { exit: "east" }),
   // A second consultation would be refused.
   [ONCE]: [act("say"), { refused: "referee-budget" }],
@@ -365,7 +384,7 @@ const refereeScript: RefereeScript = {
 /** Says each case's words in turn: each becomes its own family's one act, and nothing else. */
 async function sayEach(world: World, token: string, cases: Readonly<Record<string, Case>>) {
   const { events, read } = journalOf(world);
-  for (const [family, { words, picks, became, records }] of Object.entries(cases)) {
+  for (const [family, { words, picks, became, records, apart }] of Object.entries(cases)) {
     const before = (await events()).length;
     const { structured } = await world.call("shared_attempt", { token, text: words });
     expect(structured, `${family}: ${JSON.stringify(structured)}`).toMatchObject({
@@ -382,7 +401,8 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
       "SELECT inputs->'referee' AS referee FROM clockgrove.authority_decisions WHERE command_id=$1",
       [command.slice(0, -":act".length)],
     );
-    expect(kept?.referee).toMatchObject({ action: words, chosen: became ?? picks.act });
+    expect(kept?.referee).toMatchObject({ chosen: became ?? picks.act });
+    expect(kept?.referee.action).toBe(apart ? undefined : words);
   }
 }
 
@@ -406,11 +426,13 @@ it("turns a guest's own words into one act of every family, or none", {
       entities: policy.entities.map((item) =>
         item.id === "beacon.chest"
           ? { ...item, media: { kind: "recording", transcript: "Day nine. Fog." } }
-          : item.id === "beacon.glass"
-            ? { ...item, light: true }
-            : item.id === "beacon.master"
-              ? { ...item, manner: { heeds: ["take"] } }
-              : item,
+          : item.id === "beacon.axe-01"
+            ? { ...item, media: { kind: "photograph", description: SKETCH } }
+            : item.id === "beacon.glass"
+              ? { ...item, light: true }
+              : item.id === "beacon.master"
+                ? { ...item, manner: { heeds: ["take"] } }
+                : item,
       ),
     }),
   });
@@ -451,6 +473,27 @@ it("turns a guest's own words into one act of every family, or none", {
   expect(await head()).toEqual(still);
 
   await sayEach(world, token, lighthouse);
+  // What they wrote is on the print and in no record, and goes with it when their words tear it up.
+  const brought = (await events()).find(({ type }) => type === "visitor.brought");
+  const print = { token, target: brought!.payload.objectId };
+  expect((await call("shared_play", print)).value.media.words).toBe(
+    `Written on it: “${NOTE}”\nA pier in the rain.`,
+  );
+  const recorded = `SELECT count(*)::int AS holding FROM clockgrove.command_receipts AS r
+    LEFT JOIN clockgrove.events AS e USING (tenant_id,command_id)
+    LEFT JOIN clockgrove.authority_decisions AS d USING (tenant_id,command_id)
+    WHERE concat(convert_from(r.command_bytes,'UTF8'),r::text,e::text,d::text) LIKE $1`;
+  // The words they said aloud are found where a writing's are not.
+  expect(await read(recorded, ["%kettle%"], guest!.principal_id)).not.toEqual([{ holding: 0 }]);
+  for (const part of [NOTE, "Rosebud"])
+    expect(await read(recorded, [`%${part}%`], guest!.principal_id)).toEqual([{ holding: 0 }]);
+  // Words that would tear it up are only warned of: it is torn by naming the thing on the player's yes.
+  const warned = (await call("shared_attempt", { token, text: TEAR })).value.outcome;
+  expect(warned).toMatchObject({ status: "refused", code: "confirmation-required" });
+  expect((await call("shared_play", print)).value.media.words).toContain(NOTE);
+  const tear = await call("shared_tear", { ...print, confirm: warned.confirm });
+  expect(tear.value.outcome.status).toBe("committed");
+  expect((await call("shared_play", print)).value.outcome.code).toBe("unplayable");
 
   // The same attempt sent again answers from its receipts: the model is not asked a second time.
   const scope = await guestScope(world.world.origin, token);
@@ -473,6 +516,24 @@ it("turns a guest's own words into one act of every family, or none", {
   // A world started from the town's pack takes the same words, by the same step.
   const mine = (await call("start_world", { key: "mine" })).value;
   expect(mine.world.worldId).not.toBe(world.world.scope.worldId);
+  // Its author's picture is torn up there by whoever holds it, and is no player's to write on.
+  const own = { token: mine.token, target: "beacon.axe-01" };
+  await call("shared_carry", { token: mine.token, act: "pickup", thingId: own.target });
+  const refused = (await call("shared_write", { ...own, text: NOTE })).value.outcome;
+  expect(refused).toMatchObject({ code: "not-media", reason: expect.stringContaining("a player") });
+  const viewed = (await call("shared_play", own)).value;
+  expect(viewed.media.words).toBe(SKETCH);
+  const open = async () => {
+    const event = { version: 1, ...scope, ...mine.world, event: viewed.outcome.eventId };
+    return (await post("/v1/runtime/media/open", event, mine.token)).status;
+  };
+  expect(await open()).toBe(200);
+  const loss = (await call("shared_tear", own)).value.outcome;
+  expect(loss.reason).toContain("nobody in this world can view or play it again");
+  const torn = (await call("shared_tear", { ...own, confirm: loss.confirm })).value.outcome;
+  expect(torn.status).toBe("committed");
+  expect(await open()).toBe(404);
+  expect((await call("shared_play", own)).value.outcome.code).toBe("unplayable");
   const { words, picks } = lighthouse.moving;
   const went = (await call("shared_attempt", { token: mine.token, text: words })).value;
   expect(went).toMatchObject({

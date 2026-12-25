@@ -112,6 +112,7 @@ import {
   currentVisitorView,
   databaseFailureClass,
   type HydratedWorldOwner,
+  heldWords,
   type PlaceActGroup,
   type PlaceActOptions,
   PlaceBatchStaleError,
@@ -870,6 +871,17 @@ export class PostgreSqlCommandOwner {
       residents,
       passed: await passedAtDesk(this.client, worldAuthorization(context), scope),
     };
+  }
+
+  /** The words of an attempt whose command names them only by an id. */
+  private async heldAttempt(
+    { scope, command }: WorldCommandInput,
+    authorization: RuntimeAuthorizationContext,
+  ): Promise<{ readonly held?: string }> {
+    const { held } = command.payload as { readonly held?: unknown };
+    if (typeof held !== "string") return {};
+    const words = await heldWords(this.client, authorization, scope, held);
+    return words === undefined ? {} : { held: words };
   }
 
   /** Keep the scene feed and the visitor's view on the same partition head. */
@@ -1802,6 +1814,7 @@ export class PostgreSqlCommandOwner {
         ? {
             alias: this.model.words.alias,
             around: await this.surroundings(input.scope, context),
+            ...(await this.heldAttempt(input, authorization)),
           }
         : undefined;
     return executeWorldCommand(

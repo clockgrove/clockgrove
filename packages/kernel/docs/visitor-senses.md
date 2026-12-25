@@ -13,7 +13,7 @@ route never teaches a visitor a different route between the same rooms.
 `decideVisitorSense` lights or extinguishes a local loose or personally held `light`.
 Listening and touching find local things marked with the matching `discoverBy`.
 A found condition can override that sense with explicit actions. Free text
-requires explicit `referee` permission. A conditioned discovery, mark, break,
+requires explicit `referee` permission. A conditioned discovery, mark, break (a tear too),
 opening or consumption checks the acting room's darkness and the named sound's
 active source and silence rules at the time of the action. Hearing range does
 not affect whether a sound exists. A failed condition refuses the entire action

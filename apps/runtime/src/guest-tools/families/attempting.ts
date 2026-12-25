@@ -10,7 +10,13 @@ declare module "../family.js" {
 export const attemptingGuestFamily: GuestFamily<"attempting"> = {
   id: "attempting",
   look: { actions: [{ order: 30, actions: () => [{ kind: "attempt" }] }] },
-  commands: { "visitor.referee": { partitionRevision: true } },
+  commands: {
+    "visitor.referee": {
+      partitionRevision: true,
+      // Their words became writing on a thing, which goes when the thing is torn up or deleted.
+      erasable: ({ ruling }) => message(message(ruling)?.act)?.kind === "write",
+    },
+  },
   answered({ value, events, plain }) {
     // The player's words became an act of the world's list, told beside what that act did.
     const act = message(value.ruling);
