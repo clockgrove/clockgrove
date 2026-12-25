@@ -239,9 +239,9 @@ The runtime's `composeArtifactStore` (`apps/runtime/src/cloudflare-entry.ts`) us
 - **Data key:** `rotateDataKey(authorization, { tenantId, worldId, privacyClass })` adds version N+1 under the current KEK. New puts use the highest version; old artifacts keep theirs. Nothing is re-encrypted.
 - **KEK** (the `ARTIFACT_KEYRING` secret, a reviewed dual-key transition):
   1. Deploy a keyring holding the old and new KEK, with `current` set to the new one.
-  2. For each tenant, run `rewrapDataKeys(authorization, { fromKekId: "<old>" })` with a principal whose ceiling holds every private class. It rewrites only `kek_id` and `wrapped_key` and is idempotent. For each world with moderation case keys, its operator runs `PostgreSqlModerationReview.rewrapCaseKeys(authorization, tenantId, worldId, "<old>")` the same way, held evidence included. The five-minute cron does the same for [news registrations](../protocols/world-news.md), 100 a run.
-  3. When `SELECT count(*) FROM clockgrove.artifact_data_keys WHERE kek_id = '<old>'` and the same count on `clockgrove.moderation_case_keys` return 0, as does `SELECT count(*) FROM clockgrove.member_news_addresses WHERE split_part(sealed, '.', 1) = '<old>'` (as the migrator), deploy a keyring without the old KEK.
-- Removing a KEK that rows still reference makes their artifacts unreadable, refuses puts in their scope and holds back signals to those addresses. Restore the KEK and finish the rewrap.
+  2. For each tenant, run `rewrapDataKeys(authorization, { fromKekId: "<old>" })` with a principal whose ceiling holds every private class. It rewrites only `kek_id` and `wrapped_key` and is idempotent. For each world with moderation case keys, its operator runs `PostgreSqlModerationReview.rewrapCaseKeys(authorization, tenantId, worldId, "<old>")` the same way, held evidence included.
+  3. When `SELECT count(*) FROM clockgrove.artifact_data_keys WHERE kek_id = '<old>'` and the same count on `clockgrove.moderation_case_keys` both return 0 (as the migrator), [registrations](../protocols/world-news.md#telling-a-storyteller-that-has-gone) too, deploy a keyring without the old KEK.
+- Removing a KEK that rows still reference makes their artifacts unreadable and refuses puts in their scope. Restore the KEK and finish the rewrap.
 
 ## Table reference
 

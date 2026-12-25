@@ -58,8 +58,9 @@ MCP SDK's check. A member may have eight. A registration needs no renewal: it la
 Subscribing again at the same address replaces it, and an answer to an earlier post then changes nothing.
 
 The address is sealed under the versioned `ARTIFACT_KEYRING`, without which nobody can register. The cron
-seals it again under a new current key ([rotation](../runbooks/database.md#artifact-key-rotation)), so
-registrations outlast a key change.
+seals 100 a run again under a new current key ([rotation](../runbooks/database.md#artifact-key-rotation)),
+so registrations outlast a key change. An old key can go once `SELECT count(*) FROM
+clockgrove.member_news_addresses WHERE split_part(sealed, '.', 1) = '<old>'` returns 0.
 
 The five-minute cron then looks, for each registered member who agreed and did nothing for ten minutes,
 at what they themselves would perceive since they last read or were looked at. Each place a storyteller
