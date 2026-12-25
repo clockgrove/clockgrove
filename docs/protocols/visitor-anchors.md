@@ -47,6 +47,8 @@ partition lock, of visitors who may still visit. Resuming is never refused for i
 ## Room speech
 
 After joining, send `visitor.say` or `visitor.emote` with `{schemaVersion: 1, text: string}`.
+`visitor.say` may add `actorId`, the character it is said to; if that character hears it, it
+[stays to talk](../../packages/kernel/docs/characters.md#exchanges).
 For `visitor.whisper`, add `recipient: {kind: "persona", personaId: string}` or
 `recipient: {kind: "character", characterId: string}`.
 Text must be well-formed Unicode, nonblank, free of NUL and at most 512 UTF-16 code units.

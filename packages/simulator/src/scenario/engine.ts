@@ -1355,7 +1355,9 @@ export function createPlanExecution(
       ...(continuation === undefined ? {} : { continuation }),
       ...(reads === undefined ? {} : { learnedCognition: reads }),
       ...(witnessed ? { witnessedLead: witnessed } : {}),
-      ...(ctx.rooms !== undefined && command.type === "character.go" ? { rooms: ctx.rooms } : {}),
+      ...(ctx.rooms !== undefined && String(command.type) === "character.go"
+        ? { rooms: ctx.rooms }
+        : {}),
     } as unknown as WorldKernelInput;
   }
 

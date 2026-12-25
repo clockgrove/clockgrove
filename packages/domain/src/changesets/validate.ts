@@ -795,8 +795,7 @@ function ruleCycle(rules: readonly Parsed[], effects: readonly ChangesetCommandE
         return effect.emits.some(
           (e) => e.eventType === t.eventType && e.eventVersion === t.eventVersion,
         );
-      if (t.kind === "perception")
-        return effect.emits.some((e) => e.eventType === t.eventType);
+      if (t.kind === "perception") return effect.emits.some((e) => e.eventType === t.eventType);
       if (t.kind === "geofence") return effect.moves;
       if (t.kind === "threshold") return effect.quantities.includes(t.quantity);
       return false;

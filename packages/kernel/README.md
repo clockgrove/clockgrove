@@ -40,10 +40,11 @@ Import from `@clockgrove/kernel` (`src/index.ts`):
 - [Needs, comfort and health](docs/wellbeing.md): wellbeing systems and scheduled decisions.
 - [Utility decisions](docs/utility-decisions.md): scored decisions and movement choice.
 - [Lifecycle](docs/lifecycle.md): reproduction, aging and death.
+- [Characters' own acts](docs/characters.md): rules on what they perceive, exchanges.
 - [Rule evaluation](docs/rules.md): rule firing, cooldowns and intents.
 - [Graded surface state](docs/surfaces.md): surface marks, closed-form healing and repair.
 - [Live rows](docs/live-world.md): rows and running fingerprint.
 
 New subsystem contracts go in `docs/`, linked here.
 
-[word-budget]: # (324)
+[word-budget]: # (335)

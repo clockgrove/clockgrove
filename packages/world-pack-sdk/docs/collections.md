@@ -36,6 +36,8 @@ A resource listed in `manifest.rules`: a domain `RuleDefinition`, checked by
 `RuleValidationError` becomes `INVALID_RULE` at `manifest.rules[i]#<error.path>`, for example
 `manifest.rules[0]#rule.intents[0].commandType`. `ValidatedWorldPack.rules` holds the frozen
 definitions sorted by id then version; `ruleEntries` holds their resource entries.
+A `perception` trigger whose character is no actor of the perception policy is `INVALID_RULE` at
+`#rule.trigger.characterId` ([characters](../../kernel/docs/characters.md)).
 
 `lintWorldPack(validated)` returns advisory `{ code, path, message }` findings that never refuse a
 pack. `UNKNOWN_EVENT_VERSION` at `<resource path>#rule.trigger.eventVersion` flags an event trigger
@@ -252,4 +254,4 @@ thirst for water and `min(10000,wetness+rainIntensity)` for shelter. Zero need r
 See [routine declarations](../../domain/docs/utility.md#routine-repertoire), including
 `utility.familySafety`: stages, reunion distance, refuge and rain threshold.
 
-[word-budget]: # (1690)
+[word-budget]: # (1705)
