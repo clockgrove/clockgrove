@@ -83,7 +83,7 @@ export const may${Name} = (times: number) => times < MOST_${id.toUpperCase()};
     "packages/kernel/src/visitor": `import type { VisitorFamily } from "../family.js";
 
 ${declared("VisitorFamilies", "true")}
-export const ${id}Family: VisitorFamily<"${id}"> = { id: "${id}" };
+export const ${id}Family: VisitorFamily<"${id}"> = { id: "${id}", lengths: {} };
 `,
     "packages/application/src/visitor": `import { may${Name} } from "@clockgrove/kernel";
 import type { VisitorFamily } from "../family.js";
