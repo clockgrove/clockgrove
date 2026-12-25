@@ -26,11 +26,12 @@ import {
   visitorItemById,
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
+  type WorldSemanticEvent,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
+import { causedEvents } from "../causing.js";
 import { confirmationOf, confirming } from "../confirming.js";
-import { causedEvents } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
 import { type Named, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
 import { type VisitorOperands, withOperands } from "../operands.js";
@@ -333,8 +334,8 @@ const SUGGESTED = 4;
 function fitsNone({ acts }: VisitorWordsMenu) {
   const kinds = new Map<string, string>();
   // Leaving is always open, and is no answer to someone looking for what to do here.
-  for (const { act, says } of acts)
-    if (act.kind !== "leave" && !kinds.has(act.kind)) kinds.set(act.kind, says);
+  for (const { act, says, unseen } of acts)
+    if (!unseen && act.kind !== "leave" && !kinds.has(act.kind)) kinds.set(act.kind, says);
   const open = inWords([...kinds.values()].slice(0, SUGGESTED), "or");
   const reason = "Nothing you can do here matches that.";
   return refused({
@@ -551,7 +552,11 @@ export class RefereePrepared extends Error {
 }
 
 /** The kernel's own events of a death the referee settled, and of the successor it names. */
-function refereeDeathEvents(act: VisitorAct, state: WorldState, objectId: ObjectId) {
+function refereeDeathEvents(
+  act: VisitorAct,
+  state: WorldState,
+  objectId: ObjectId,
+): readonly WorldSemanticEvent[] {
   const intent = requestSuccessorIntent(state, act.behavior.policy, objectId);
   return causedEvents(act, state, [
     { type: "lifecycle.died", payload: { objectId, cause: "health", health: 0 } },

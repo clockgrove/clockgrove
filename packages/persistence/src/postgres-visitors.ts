@@ -103,6 +103,19 @@ async function authorize(
   };
 }
 
+/** The world's acts that read who holds what. Someone who goes takes along what they hold. */
+export function readsPossessions(type: string): boolean {
+  return (
+    type.startsWith("containment.") ||
+    type === "character.go" ||
+    type === "object.retire" ||
+    type === "object.create" ||
+    type === "world.space.move" ||
+    type.startsWith("world.component.") ||
+    type.startsWith("world.entity.")
+  );
+}
+
 export async function possessionsAt(
   client: PostgreSqlClient,
   scope: Route,
@@ -948,6 +961,7 @@ export function currentVisitorTransition(
     const { rows } = await client.query(
       `${speakerHistory} AND partition_sequence<=$10 AND event_type='visitor.mobility'
         AND payload->'witnesses' ? $11 AND payload->>'kind' IN ('pickup','drop','give')
+        AND NOT payload ? 'asked'
         ORDER BY partition_sequence DESC LIMIT 1`,
       [...values, through.toString(), actorId],
     );

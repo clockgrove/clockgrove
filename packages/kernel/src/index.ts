@@ -62,6 +62,7 @@ export * from "./systems/wellbeing/index.js";
 export * from "./time.js";
 export * from "./together.js";
 export * from "./transition.js";
+export { goingAlong } from "./visitor/characters.js";
 export { commonsVisitorMap } from "./visitor/commons-map.js";
 export * from "./visitor/effects.js";
 export * from "./visitor/families.js";
@@ -79,7 +80,7 @@ export {
 } from "./visitor/knowledge.js";
 export { burningSpaces, visitorDark } from "./visitor/light.js";
 export * from "./visitor/loads.js";
-export type { ObjectUse, VisitorMap } from "./visitor/map.js";
+export type { AskedActKind, ObjectUse, VisitorMap } from "./visitor/map.js";
 export * from "./visitor/mobility.js";
 export {
   containerOpen,
@@ -122,5 +123,6 @@ export {
   visitorItemById,
   visitorItemsOf,
 } from "./visitor/things.js";
+export * from "./visitor/ways.js";
 export * from "./visitor/witnesses.js";
 export * from "./world.js";

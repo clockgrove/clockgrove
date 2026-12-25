@@ -223,6 +223,16 @@ it("answers a bell only from where it was heard, breaking off a talk and telling
         },
       }),
     ]);
+
+    // Shown the hammer where it went, the pilot answers that by its own rule too.
+    await act("show", "visitor.use", { toolId: hammer, targetId: pilot, use: "show" }, RINGER);
+    expect(await events("character.called")).toContainEqual(
+      expect.objectContaining({
+        actor: pilot,
+        cause: "show:event:0",
+        payload: { objectId: pilot, text: "Who has my hammer?" },
+      }),
+    );
     await expectHistoryReplayInert(owner);
   });
 }, 180_000);

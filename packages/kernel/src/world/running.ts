@@ -13,6 +13,7 @@ import {
   deriveComfort,
   deriveEnvironmentState,
   dueSurfaceCrossings,
+  exchangesBrokenOff,
   expectedCrossings,
   isBeliefAct,
   isRegionCrossing,
@@ -37,10 +38,13 @@ import {
   sameCoordinates,
   shelterMatches,
   surfaceRainHold,
+  taskBodies,
+  taskDone,
   type WorldEntity,
   type WorldEvent,
   type WorldNeeds,
   type WorldState,
+  withContents,
   worldEventVersion,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
@@ -131,6 +135,9 @@ import { decisionSchedule, decisionsOf, dispatchWorldDecision } from "./schedule
 import { coverChanges, leavesStart, shelterAt, startLocation, walkLocationAt } from "./shelter.js";
 import { surfaceChecked } from "./surfaces.js";
 import { active, livingActorsOf } from "./things.js";
+
+/** What whoever talks with a character is told when it leaves to do what it promised. */
+const PROMISED_REASON = "I promised to go.";
 
 export function runWorld(
   context: WorldContext,
@@ -398,8 +405,40 @@ export function runWorld(
   function firePromises(at: SimTimeMs): boolean {
     for (const promise of current().promises ?? []) {
       if (promise.deadline > at) continue;
-      if (context.eventCount() >= payload.maxEvents) return false;
-      emit(event("social.promise-expired", promise.deadline, promise));
+      const { task } = promise;
+      const { entities } = current();
+      const bodies = taskBodies(promise, entities);
+      const moving = withContents(entities, bodies);
+      // A promised act is done at its time; one its promisor can no longer do is broken off, as is
+      // one that would take along what nobody judged, or a mover whose own command is what passes this time.
+      const goes =
+        task !== undefined &&
+        (mover === undefined || !moving.has(mover)) &&
+        taskDone(current(), promise) !== undefined;
+      const leaving = goes
+        ? livingActorsOf(current()).filter(({ objectId }) => moving.has(objectId))
+        : [];
+      const reason = PROMISED_REASON;
+      const brokenOff = goes
+        ? exchangesBrokenOff(current(), moving, { objectId: promise.promisorId, reason })
+        : [];
+      const size = leaving.reduce(
+        (sum, actor) => sum + integrationEvents(actor, at),
+        1 + brokenOff.length,
+      );
+      if (context.eventCount() + size > payload.maxEvents) {
+        if (context.eventCount() === 0) invalid("payload.maxEvents");
+        return false;
+      }
+      if (!goes) {
+        emit(event("social.promise-expired", promise.deadline, promise));
+        continue;
+      }
+      // What the old place did to them is settled before they leave it.
+      for (const actor of leaving) integrateActor(actor, at);
+      for (const { type, payload } of brokenOff) emit(event(type, promise.deadline, payload));
+      emit(event("social.promise-kept", promise.deadline, promise));
+      shelterChanged = true;
     }
     return true;
   }
@@ -2139,6 +2178,11 @@ export function runWorld(
           if (!firePromises(promiseTime)) {
             complete = false;
             break;
+          }
+          if (shelterChanged) {
+            redecideImpossible(promiseTime);
+            engine = run = buildRun();
+            shelterChanged = false;
           }
           continue;
         }

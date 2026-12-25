@@ -256,6 +256,8 @@ export interface WorldBehaviorSource {
   visitorPolicyFor?(): Promise<InstalledVisitorPolicy["policy"] | undefined>;
   /** The rooms a character's own rule may send it between, from the same resources. */
   roomsFor?(): Promise<readonly CharacterRoom[] | undefined>;
+  /** The pack's plain facts, which say what a body can climb and what it bears. */
+  visitorFactsFor?(): Promise<InstalledVisitorPolicy["facts"]>;
   behaviorFor(scope: {
     readonly tenantId: TenantId;
     readonly worldId: WorldId;

@@ -1,9 +1,17 @@
-import type { ThingWant, WorldEntity, WorldState } from "@clockgrove/domain";
+import {
+  isCharacter,
+  type ThingWant,
+  taskBodies,
+  type WorldEntity,
+  type WorldState,
+  withContents,
+} from "@clockgrove/domain";
 import {
   type LiveWorld,
   type OutOfReach,
   type ThingLookup,
   visitorItemById,
+  type WorldSemanticEvent,
 } from "@clockgrove/kernel";
 import type { LivePartition } from "../live-partition.js";
 import type { VisitorHoldings } from "../visitor/mobility.js";
@@ -19,6 +27,37 @@ export function* thingPairs(before: WorldState, after: WorldState): Iterable<Thi
 }
 
 type ThingPair = readonly [before: WorldEntity, after: WorldEntity];
+
+/**
+ * Who and what went to another room together (`gone`), and which of them the policy's ceilings are
+ * not asked of again (`walkers`). Those of a promise were judged when it was made, and it is broken
+ * off if anything was put in them since, so the world's clock is not refused for them. Of those who
+ * went by a character's own rule only the bodies were (`goingAlong`): each thing is asked of still.
+ */
+export function goneTogether(
+  events: readonly WorldSemanticEvent[],
+  before: { state(): WorldState },
+): { readonly gone: ReadonlySet<string>; readonly walkers: ReadonlySet<string> } {
+  const gone = new Set<string>();
+  const walkers = new Set<string>();
+  for (const event of events) {
+    if (event.type === "social.promise-kept" && event.payload.task) {
+      const { entities } = before.state();
+      for (const id of withContents(entities, taskBodies(event.payload, entities))) {
+        gone.add(id);
+        walkers.add(id);
+      }
+    } else if (event.type === "character.arrived") {
+      const { objectId, along = [] } = event.payload;
+      const { entities } = before.state();
+      const bodies = new Set<string>([objectId, ...along]);
+      for (const id of withContents(entities, bodies)) gone.add(id);
+      for (const entity of entities)
+        if (bodies.has(entity.objectId) && isCharacter(entity)) walkers.add(entity.objectId);
+    }
+  }
+  return { gone, walkers };
+}
 
 const mobilityCeilings = (policy: InstalledVisitorPolicy["policy"]) =>
   new Map((policy.mobility?.archetypes ?? []).map(({ id, mobility }) => [id, mobility]));
@@ -62,11 +101,13 @@ function ceilingOf(entity: WorldEntity, ceilings: ReadonlyMap<string, string>): 
 export function exceedsMobilityCeiling(
   things: Iterable<ThingPair>,
   policy: InstalledVisitorPolicy["policy"],
+  judged: ReadonlySet<string>,
 ) {
   if (!policy.mobility) return false;
   const ceilings = mobilityCeilings(policy);
   for (const [entity, updated] of things)
     if (
+      !judged.has(entity.objectId) &&
       visitorItemById(policy, entity.objectId) !== undefined &&
       exceedsCeiling(entity, updated, ceilings)
     )
@@ -124,6 +165,7 @@ export function changesPossessions(
   things: Iterable<ThingChange>,
   before: ThingLookup,
   holdings: VisitorHoldings,
+  judged: ReadonlySet<string>,
 ) {
   const held = new Set<string>(holdings.possessions.map(({ objectId }) => objectId));
   function possessed(id: string | undefined) {
@@ -134,6 +176,7 @@ export function changesPossessions(
     return false;
   }
   for (const [entity, after] of things) {
+    if (entity && judged.has(entity.objectId)) continue;
     const updated = after?.lifecycle?.status === "retired" ? undefined : after;
     if (
       entity &&

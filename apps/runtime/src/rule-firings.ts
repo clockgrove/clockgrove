@@ -139,8 +139,15 @@ function causeOf({ characterId, eventId }: Readonly<Record<string, unknown>>): P
   };
 }
 
-/** What a visitor's act was about: the things it used and whoever spoke or was spoken to. */
-const VISITOR_ABOUT = ["targetId", "toolId", "objectId", "speakerActorId", "recipientActorId"];
+/** What a visitor's act was about: who did it when asked, the things used, and whoever spoke or was spoken to. */
+const VISITOR_ABOUT = [
+  "asked",
+  "targetId",
+  "toolId",
+  "objectId",
+  "speakerActorId",
+  "recipientActorId",
+];
 
 /**
  * What the world's characters perceived of a command, as their rules read it. They are the

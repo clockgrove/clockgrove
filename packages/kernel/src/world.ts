@@ -108,7 +108,7 @@ export {
   type ResourceQuantityChanges,
   worldResourceTotals,
 } from "./world/conservation.js";
-export { integrateNeedsWith, worldContinuousAt } from "./world/continuous.js";
+export { integrateNeedsWith, neededUntilNow, worldContinuousAt } from "./world/continuous.js";
 export type {
   AuthoringKernelInput,
   ContainmentKernelInput,

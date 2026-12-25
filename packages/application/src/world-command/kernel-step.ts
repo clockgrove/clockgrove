@@ -6,6 +6,7 @@ import {
   type EventId,
   type RuleFiringId,
   type SimTimeMs,
+  type SpaceId,
 } from "@clockgrove/contracts";
 import {
   createWorldState,
@@ -21,6 +22,7 @@ import {
   createDeterministicIdSource,
   emptyVisitorSenses,
   executeWorldKernel,
+  goingAlong,
   type LiveWorld,
   type RelationshipPolicy,
   resolveLiveDecision,
@@ -54,6 +56,7 @@ import {
   changesPossessions,
   everyThing,
   exceedsMobilityCeiling,
+  goneTogether,
   outOfReach,
   possessionsAndChanges,
   thingPairs,
@@ -93,6 +96,21 @@ function totalRandomDraws(state: WorldKernelInput["randomState"]): string {
     .toString();
 }
 
+/** Who and what goes along with the character a `character.go` sends; undefined when they cannot. */
+function alongWith(
+  { attribution, payload }: JournalExecuteRequest["command"],
+  state: WorldState,
+  possessions: Parameters<typeof goingAlong>[1]["possessions"],
+  policy: Parameters<typeof goingAlong>[0],
+) {
+  const { effectiveActorId } = attribution;
+  const { toSpaceId } = payload as { readonly toSpaceId?: SpaceId };
+  const character = state.entities.find(({ objectId }) => objectId === effectiveActorId);
+  // The kernel says why nobody goes, or nowhere.
+  if (character === undefined || toSpaceId === undefined) return [];
+  return goingAlong(policy, { state, possessions }, character, toSpaceId);
+}
+
 export function runKernel(
   request: JournalExecuteRequest,
   behavior: WorldBehaviorPack,
@@ -109,6 +127,7 @@ export function runKernel(
     readonly id: RuleFiringId;
     readonly perceivedEventId: EventId | undefined;
     readonly rooms: readonly CharacterRoom[] | undefined;
+    readonly facts: InstalledVisitorPolicy["facts"];
   },
   authoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"],
   previewAccounting = false,
@@ -298,7 +317,27 @@ export function runKernel(
     const senses = locked.visitorSenses ?? emptyVisitorSenses;
     return runVisit(visit, request, locked, attribution, behavior, state, senses, perception);
   }
-  const input = inputOf(kernelCommand, state);
+  const going =
+    command.type === "character.go" && placementPolicy
+      ? alongWith(command, basis.state(), locked.holdings?.possessions ?? [], {
+          ...placementPolicy,
+          ...(firing?.facts && { facts: firing.facts }),
+        })
+      : [];
+  if (going === undefined)
+    return {
+      outcome: "rejected",
+      events: [],
+      projectionDelta: null,
+      stableResult: {
+        status: "refused",
+        refusal: { code: "precondition-failed", path: "payload.toSpaceId" },
+      },
+    };
+  const input = {
+    ...inputOf(kernelCommand, state),
+    ...(going.length > 0 && { along: going }),
+  };
   // The lazy time probe above never commits its drafts. Only the real command retains inputs.
   const committedInput = locked.physicalBranch
     ? input
@@ -374,6 +413,7 @@ export function runKernel(
       return decisions;
     });
   }
+  const { gone, walkers } = goneTogether(result.events, basis);
   const possessionChange =
     locked.holdings?.possessions.length &&
     changesPossessions(
@@ -382,6 +422,7 @@ export function runKernel(
         : possessionsAndChanges(live, world, locked.holdings),
       thingsOf(basis),
       locked.holdings,
+      gone,
     );
   if (
     possessionChange ||
@@ -389,6 +430,7 @@ export function runKernel(
       exceedsMobilityCeiling(
         live === undefined ? thingPairs(state, result.state) : changedThings(live),
         placementPolicy,
+        walkers,
       ))
   )
     return {

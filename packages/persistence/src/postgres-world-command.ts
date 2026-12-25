@@ -84,6 +84,7 @@ import {
   lockedPhysicalSounds,
   lockedVisitorAnchor,
   possessionsAt,
+  readsPossessions,
   withVisitorEvidence,
 } from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
@@ -658,15 +659,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               >;
             }
           }
-          if (
-            request.command.type.startsWith("containment.") ||
-            request.command.type === "object.retire" ||
-            request.command.type === "object.create" ||
-            request.command.type === "world.space.move" ||
-            request.command.type.startsWith("world.component.") ||
-            request.command.type.startsWith("world.entity.") ||
-            learning?.possessions
-          ) {
+          if (readsPossessions(request.command.type) || learning?.possessions) {
             visitor = {
               holdings: {
                 possessions: await possessionsAt(

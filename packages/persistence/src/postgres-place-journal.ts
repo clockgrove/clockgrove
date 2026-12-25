@@ -56,6 +56,7 @@ import {
   placeBrought,
   possessionsAt,
   readBringingItem,
+  readsPossessions,
 } from "./postgres-visitors.js";
 import {
   decodeLockedPartitionState,
@@ -1835,18 +1836,6 @@ function batchableRequest(request: JournalExecuteRequest): boolean {
       (request.command.payload as { confirmCommandId?: unknown } | null)?.confirmCommandId !==
         undefined
     )
-  );
-}
-
-/** The acts that read the place's possessions, as today's journal hands them over. */
-function readsPossessions(type: string): boolean {
-  return (
-    type.startsWith("containment.") ||
-    type === "object.retire" ||
-    type === "object.create" ||
-    type === "world.space.move" ||
-    type.startsWith("world.component.") ||
-    type.startsWith("world.entity.")
   );
 }
 

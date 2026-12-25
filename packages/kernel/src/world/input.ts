@@ -121,6 +121,8 @@ export interface WorldKernelInput
   readonly byCharacter?: true;
   /** The installed rooms and their open exits, given to a `character.go`. */
   readonly rooms?: readonly CharacterRoom[];
+  /** Who and what goes along with a `character.go` beside what is inside them (`goingAlong`). */
+  readonly along?: readonly ObjectId[];
   /** What the kernel's containment does not say about things; absent means nothing to say. */
   readonly outOfReach?: OutOfReach;
 }

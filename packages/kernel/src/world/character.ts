@@ -2,12 +2,14 @@ import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import {
   type CharacterEventData,
   entityIsActive,
+  exchangesBrokenOff,
   hasCharacter,
   isCharacter,
   isCharacterText,
-  openExchanges,
+  pendingTaskOf,
   type WorldEntity,
   type WorldState,
+  withContents,
 } from "@clockgrove/domain";
 import { invalid, RefusalSignal, type RegistrationResult, refusal } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
@@ -16,10 +18,10 @@ import { cancelSchedule } from "../scheduler.js";
 import { dwellChanges } from "../spatial/dwell.js";
 import type { VisitorMap } from "../visitor/map.js";
 import type { WorldCheckRegistry, WorldPrecondition } from "./checks.js";
+import { neededUntilNow } from "./continuous.js";
 import type { WorldCommandRegistry, WorldContext, WorldHandlerExtra } from "./input.js";
 import { executeWorldKernel } from "./nested.js";
 import { immediateCommandResult, physicalEmitter } from "./results.js";
-import { containmentPath, entitiesById } from "./things.js";
 
 /** An installed room a character can walk into: the frame it is laid out on and its open ways out. */
 export interface CharacterRoom {
@@ -66,6 +68,8 @@ export const CHARACTER_COMMAND_EVENTS: Readonly<Record<CharacterCommandType, rea
     "character.call": ["character.called"],
     "character.go": [
       "movement.interrupted",
+      "needs.changed",
+      "wellbeing.integrated",
       "exchange.ended",
       "character.left",
       "character.arrived",
@@ -128,15 +132,27 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
     rooms.find(({ id }) => id === actor.spaceId)?.exits.includes(toSpaceId) !== true
   )
     return refuse("payload.toSpaceId");
+  // On a lead, or bound by a promise to go, it goes nowhere of its own accord.
+  if (actor.useCondition?.lead !== undefined || pendingTaskOf(state, objectId) !== undefined)
+    return refuse("input.attribution");
+  const along = input.along ?? [];
+  const moving = withContents(state.entities, [objectId, ...along]);
+  // Nobody stays sheltered in what leaves, and nobody leaves from inside what stays.
+  if (
+    state.entities.some(({ objectId: id, locationId, containment }) =>
+      moving.has(id)
+        ? containment?.containerId !== undefined && !moving.has(containment.containerId)
+        : locationId !== undefined && moving.has(locationId),
+    )
+  )
+    return refuse("payload.toSpaceId");
   let { schedules } = input;
   const scheduleMutations = [];
-  // Its own walk ends, and so does that of whoever is walking to something it takes along.
-  const byId = entitiesById(state.entities);
+  // The walks of those who go end, and so does that of whoever is walking to something it takes along.
   const walkers = state.entities.filter(
     (entity) =>
       entity.movement?.status === "active" &&
-      (entity === actor ||
-        containmentPath(byId, entity.selectedAction?.targetObjectId ?? "").includes(objectId)),
+      (moving.has(entity.objectId) || moving.has(entity.selectedAction?.targetObjectId ?? "")),
   );
   for (const walker of walkers) {
     const working = context.workingState();
@@ -159,9 +175,10 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
     schedules = stopped.result.schedules;
     scheduleMutations.push(...stopped.result.scheduleMutations);
   }
-  for (const { actorId, personaId } of openExchanges(state))
-    if (actorId === objectId)
-      emit({ type: "exchange.ended", payload: { actorId, personaId, by: "character", reason } });
+  // What the old room did to them is settled before they leave it.
+  for (const settled of neededUntilNow(context.workingState(), input.pack.pack.policy, moving))
+    physicalEmitter(context)(settled);
+  exchangesBrokenOff(state, moving, { objectId, reason }).forEach(emit);
   const spaceId = decodeOpaqueId(toSpaceId, "SpaceId");
   emit({ type: "character.left", payload: { objectId, toSpaceId: spaceId, reason } });
   const arrived: CharacterEventData = {
@@ -171,18 +188,21 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
       fromSpaceId: actor.spaceId,
       spaceId,
       pose: { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin },
+      ...(along.length > 0 && { along }),
     },
   };
   emit(arrived);
-  // Time spent in the regions of the room it left counts no further.
+  // Time spent in the regions of the room they left counts no further.
   const { simulationTime } = state;
-  for (const change of dwellChanges(schedules, context.workingState(), {
-    ...arrived,
-    simulationTime,
-  })) {
-    scheduleMutations.push(change);
-    schedules = cancelSchedule(schedules, change.scheduleId);
-  }
+  for (const id of moving as ReadonlySet<ObjectId>)
+    for (const change of dwellChanges(schedules, context.workingState(), {
+      type: arrived.type,
+      payload: { objectId: id },
+      simulationTime,
+    })) {
+      scheduleMutations.push(change);
+      schedules = cancelSchedule(schedules, change.scheduleId);
+    }
   return immediateCommandResult(context, { schedules, scheduleMutations });
 }
 

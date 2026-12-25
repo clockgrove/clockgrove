@@ -1,6 +1,7 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import {
   createWorldState,
+  exchangesBrokenOff,
   isCharacter,
   movementCompletionTime,
   openExchanges,
@@ -18,41 +19,10 @@ import {
 import type { ControlRecord } from "../world-command/record.js";
 import { WORLD_COMMAND_ID_STREAM } from "../world-command/types.js";
 import type { VisitorAct } from "./act.js";
+import { causedEvents } from "./causing.js";
 
 /** How long an exchange stays open after its last word, in a player's own time. */
 export const EXCHANGE_LAPSE_MS = 5 * 60 * 1000;
-
-type ActEvents = Pick<VisitorAct, "commandId" | "attribution" | "behavior">;
-
-/** World events an act caused, following one another from `state`. */
-export function causedEvents(
-  { commandId, attribution, behavior }: ActEvents,
-  { tenantId, worldId, timelineId, partitionId, simulationTime, revision }: WorldState,
-  events: readonly Pick<WorldEvent, "type" | "payload">[],
-): WorldSemanticEvent[] {
-  return events.map((event, offset) => {
-    const eventIndex = Number(revision) + offset;
-    if (!Number.isSafeInteger(eventIndex)) throw new RangeError("Event index exhausted");
-    return {
-      schemaVersion: 1 as const,
-      tenantId,
-      worldId,
-      timelineId,
-      partitionId,
-      simulationTime,
-      attribution,
-      commandId,
-      eventIndex,
-      eventId: createDeterministicIdSource({
-        commandId,
-        eventIndex,
-        randomStream: WORLD_COMMAND_ID_STREAM,
-      }).next("EventId"),
-      policyVersions: { routine: behavior.policy.version },
-      ...event,
-    } as WorldSemanticEvent;
-  });
-}
 
 const followed = (state: WorldState, events: readonly WorldSemanticEvent[]) =>
   replayWorldEvents(state, events as readonly WorldEvent[]);
@@ -158,27 +128,49 @@ export function keepExchanges(
   };
 }
 
-/** Ends every exchange of a visitor who walks away, on the state their act left. */
-export function endExchanges(act: VisitorAct, after: WorldState): Caused | undefined {
-  const ended = openExchanges(act.state).flatMap(({ actorId, personaId }) =>
-    personaId === act.personaId
+/**
+ * Ends the exchanges an act breaks off, on the state it left: the visitor's own when they walk away
+ * or send the character away, and those of whoever it took out of the room (`gone`) with others, who
+ * are told why. `earlier` are the events the act caused before.
+ */
+export function endExchanges(
+  act: VisitorAct,
+  after: WorldState,
+  {
+    leaves = false,
+    gone = [],
+    earlier = [],
+  }: {
+    readonly leaves?: boolean;
+    readonly gone?: readonly ObjectId[];
+    readonly earlier?: readonly WorldSemanticEvent[] | undefined;
+  },
+): Caused | undefined {
+  const { state, personaId } = act;
+  const taken = new Set<string>(gone);
+  const own = openExchanges(state).flatMap((exchange) =>
+    exchange.personaId === personaId && (leaves || taken.has(exchange.actorId))
       ? [
           {
             type: "exchange.ended" as const,
-            payload: { actorId, personaId, by: "player" as const },
+            payload: { actorId: exchange.actorId, personaId, by: "player" as const },
           },
         ]
       : [],
   );
+  const others = exchangesBrokenOff(state, taken).filter(
+    ({ payload }) => payload.personaId !== personaId,
+  );
+  const ended = [...own, ...others];
   if (ended.length === 0) return undefined;
   // Moving what the visitor carries leaves the world's clock where it was.
   const at =
-    after.simulationTime < act.state.simulationTime
-      ? createWorldState({ ...after, simulationTime: act.state.simulationTime })
+    after.simulationTime < state.simulationTime
+      ? createWorldState({ ...after, simulationTime: state.simulationTime })
       : after;
   const lifecycle = causedEvents(act, at, ended);
   return {
-    lifecycle,
+    lifecycle: [...earlier, ...lifecycle],
     changed: followed(at, lifecycle),
     remaining: act.locked.document.schedules,
   };

@@ -1,6 +1,7 @@
 import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
 import { entityIsActive } from "./ecology/ecology.js";
+import { goneTo, withContents } from "./relocation.js";
 import type { SemanticPose } from "./spatial.js";
 import type { WorldEntity, WorldEvent, WorldState } from "./world.js";
 
@@ -36,6 +37,8 @@ export type CharacterEventData =
         fromSpaceId: SpaceId;
         spaceId: SpaceId;
         pose: SemanticPose;
+        /** What it holds and whoever it leads, with what they hold; absent when there is none. */
+        along?: readonly ObjectId[];
       }>;
     }>
   | Readonly<{ type: "exchange.opened"; payload: Exchange }>
@@ -105,6 +108,27 @@ export function isCharacter(entity: WorldEntity | undefined): entity is WorldEnt
   return entity !== undefined && entityIsActive(entity) && hasCharacter(entity);
 }
 
+/** What whoever talks with someone on a lead is told when they are taken out of the room. */
+const LED_AWAY = "I am being led away.";
+
+/**
+ * The ends of every exchange of those in `gone`, who leave the room: `goer` for its own `reason`,
+ * and the rest because it leads them.
+ */
+export function exchangesBrokenOff(
+  state: Pick<WorldState, "exchanges" | "simulationTime">,
+  gone: ReadonlySet<string>,
+  goer?: { readonly objectId: ObjectId; readonly reason: string },
+): readonly Extract<CharacterEventData, { type: "exchange.ended" }>[] {
+  return openExchanges(state).flatMap(({ actorId, personaId }) => {
+    if (!gone.has(actorId)) return [];
+    const reason = actorId === goer?.objectId ? goer.reason : LED_AWAY;
+    return [
+      { type: "exchange.ended" as const, payload: { actorId, personaId, by: "character", reason } },
+    ];
+  });
+}
+
 /** The state without the exchanges of a character that can no longer talk. */
 export function withoutExchangesOf(state: WorldState, actorId: ObjectId): WorldState {
   if (!state.exchanges?.some((exchange) => exchange.actorId === actorId)) return state;
@@ -153,15 +177,11 @@ export function reduceCharacterEvent(
       if (!isCharacterText(event.payload.reason)) fail("reason", "expected a line of text");
       return kept;
     case "character.arrived": {
-      const { fromSpaceId, spaceId, pose } = event.payload;
+      const { fromSpaceId, spaceId, pose, along = [] } = event.payload;
       if (character.spaceId !== fromSpaceId || spaceId === fromSpaceId)
         fail("fromSpaceId", "must be the room the character stands in");
       if (character.movement?.status === "active") fail("objectId", "is still walking");
-      // What a character carries goes with it.
-      const moved = new Set<string>([objectId]);
-      for (const carried of moved)
-        for (const entity of entities)
-          if (entity.containment?.containerId === carried) moved.add(entity.objectId);
+      const moved = withContents(entities, [objectId, ...along]);
       return {
         ...kept,
         entities: entities.map((entity) => {
@@ -171,14 +191,7 @@ export function reduceCharacterEvent(
             const { selectedAction: _gone, ...left } = entity;
             return left;
           }
-          const {
-            movement: _movement,
-            settledDwells: _dwells,
-            locationId: _location,
-            selectedAction: _action,
-            ...rest
-          } = entity;
-          return { ...rest, spaceId, pose };
+          return goneTo(entity, spaceId, pose);
         }),
       };
     }
