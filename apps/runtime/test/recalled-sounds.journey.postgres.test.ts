@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: Characters perceive and remember a visitor's sound alike live and when the journal is
-//   read again after cognition failed, and one who only heard it is never told whose it was
+//   read again after cognition failed, and one who only heard it is never told whose it was,
+//   and says so when asked how it knows
 
 import type { TalkReceipt } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
@@ -62,15 +63,25 @@ it("remembers a sound as it was heard, live and recovered", async () => {
         owner.request(path, { version: 1, ...owner.scope, ...fields });
       const created = await post("/v1/runtime/conversations/create", { actorId: "beacon.pilot" });
       const { sessionId } = created.body as { sessionId: string };
-      const talk = await post("/v1/runtime/talk", {
-        sessionId,
-        messageId: "ask",
-        text: "Did you hear a sound?",
-      });
-      expect(talk.status, JSON.stringify(talk.body)).toBe(200);
-      const { reply } = talk.body as TalkReceipt;
+      const say = async (messageId: string, text: string) => {
+        const talk = await post("/v1/runtime/talk", { sessionId, messageId, text });
+        expect(talk.status, JSON.stringify(talk.body)).toBe(200);
+        return (talk.body as TalkReceipt).reply;
+      };
+      const reply = await say("ask", "Did you hear a sound?");
       expect(reply.text).toContain("I heard visitor persona-runtime whistling");
       expect(reply.text).toContain("I heard someone singing, faintly, and could not tell who");
+      // Its source says as little: it heard the singing, and never learned whose it was.
+      const how = await say("how", "How do you know?");
+      const sung = how.grounding?.sources?.filter(({ claim }) => claim.includes("singing"));
+      expect(sung?.length).toBeGreaterThan(0);
+      for (const source of sung ?? [])
+        expect(source).toMatchObject({
+          words: "I heard it and did not see who it was",
+          how: { way: "heard", unknownWho: true },
+        });
+      expect(JSON.stringify(sung)).not.toContain("persona-runtime");
+      expect(how.text).toContain(`${sung?.[0]?.claim}: I heard it and did not see who it was`);
     },
     { referenceModel: true },
   );
