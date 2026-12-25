@@ -104,7 +104,7 @@ The character must be an actor of the pack's [perception](perception.md) policy.
 ### When a rule runs
 
 `perceivedRuleEvents` (`src/rules/perceived.ts`) turns a command's perceptions into events the
-rules read. A character never answers what it could not perceive, or missed for want of attention.
+rules read. A character never answers what it could not perceive, or missed through inattention.
 
 - `aboutId` names whoever acted or whatever was acted on, such as a character that was
   [asked](#asking) to use something or was [tended](#tending), or any amount units left or went to;
@@ -112,7 +112,7 @@ rules read. A character never answers what it could not perceive, or missed for 
 - A sound from the next room is recorded without its source, unless the perception policy's
   `knownSounds` says the character knows it. The record then keeps it as `recognizedId`: the thing
   struck, or whoever called, never the tool.
-- What a privacy rule keeps from the character never matches a named thing.
+- What privacy or another room hides from the character never matches a named thing.
 - A character may perceive its own act. `maxDepth` ends a chain.
 
 ### What a rule can have it do
@@ -136,8 +136,8 @@ A character stays while a [player](../../../docs/world-and-play.md#player) talks
   [guest talk](../../../docs/protocols/guest-talk.md)), or answers the player. The character stops walking.
 - While it is open, the character's routine decisions wait.
 - Each word keeps it open for five more minutes of the player's time.
-- It ends when the player leaves the room or [asks](#asking) the character to go, the character dies,
-  or it lapses.
+- It ends when the player leaves the room or the world or [asks](#asking) the character to go, the
+  character dies or it lapses.
 - It is broken off when the character goes by its own rule, keeps a promise to go, or is led away. The
   player is told why: the rule's `reason`, its promise or the lead.
 

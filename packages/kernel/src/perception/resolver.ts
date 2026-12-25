@@ -188,6 +188,8 @@ interface EventInput {
   readonly modality: PerceptionModality;
   readonly sourceRevision: bigint;
   readonly spaceId: string;
+  /** Where it happened, when that is not where its actor, or else its target, is. */
+  readonly subjectId?: string | undefined;
   readonly actorId: string | null;
   readonly targetId: string | null;
   readonly regionIds: readonly string[];
@@ -264,17 +266,22 @@ function parseModality(value: unknown, path: string): PerceptionModality {
 }
 
 function parseEvent(value: unknown): EventInput {
-  const raw = exact(value, "event", [
-    "actorId",
-    "eventId",
-    "modality",
-    "regionIds",
-    "sourceRevision",
-    "spaceId",
-    "targetId",
-    "type",
-    "version",
-  ]);
+  const raw = exact(
+    value,
+    "event",
+    [
+      "actorId",
+      "eventId",
+      "modality",
+      "regionIds",
+      "sourceRevision",
+      "spaceId",
+      "targetId",
+      "type",
+      "version",
+    ],
+    ["subjectId"],
+  );
   const eventId = text(raw.eventId, "event.eventId");
   const type = text(raw.type, "event.type");
   if (typeof raw.version !== "number" || !Number.isSafeInteger(raw.version))
@@ -301,6 +308,7 @@ function parseEvent(value: unknown): EventInput {
     modality,
     sourceRevision: raw.sourceRevision,
     spaceId: text(raw.spaceId, "event.spaceId"),
+    subjectId: raw.subjectId === undefined ? undefined : text(raw.subjectId, "event.subjectId"),
     actorId,
     targetId,
     regionIds,
@@ -608,6 +616,7 @@ function resolve(
     return stop("invalid-input", "anchor.observerId");
   if (event.actorId !== null) known(event.actorId, "event.actorId");
   if (event.targetId !== null) known(event.targetId, "event.targetId");
+  if (event.subjectId !== undefined) known(event.subjectId, "event.subjectId");
   if (!knownSpaces.has(event.spaceId))
     stop("precondition-failed", "event.spaceId", PERCEPTION_CHECKS.space);
   for (const [index, observerId] of policy.subscribers.entries())
@@ -637,7 +646,7 @@ function resolve(
   const localStatement = event.type === "social.demonstrated" || event.type === "visitor.speech";
   if (!telling && !localStatement && event.targetId !== null) add(event.targetId, "direct-target");
   if (event.actorId !== null) add(event.actorId, "event-actor");
-  const subject = byId.get(event.actorId ?? event.targetId ?? "")!;
+  const subject = byId.get(event.subjectId ?? event.actorId ?? event.targetId ?? "")!;
   if (subject.containerId !== undefined) add(subject.containerId, "containing-space");
   for (const observer of byId.values())
     if (observer.spaceId === event.spaceId) add(observer.id, "space-contents");

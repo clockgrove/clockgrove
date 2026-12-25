@@ -283,22 +283,24 @@ it("divides, joins, gives, makes and sells by whole units, and lets one leave it
   expect(events.reduce(reduceWorldEvent, start)).toEqual(world.state);
 });
 
+/** Everyone sees whatever happens within a metre of them. */
+const near = {
+  policyVersion: "near@1",
+  actors: ["beside", "beyond", "distant", "maker"],
+  modality: "sight",
+  modalities: {},
+  policy: {
+    version: 3,
+    modalities: [{ modality: "sight", range: 1000 }],
+    ...{ access: [], attention: [], occlusions: [], subscribers: [], viewers: [] },
+  },
+};
+
 it("lets whoever is near perceive an amount given, divided, joined or made, and answer each part of it", async () => {
   let world = await amountsWorld([
     ["woodpile", "log", 20],
     ["stack", "log", 4],
   ]);
-  const near = {
-    policyVersion: "near@1",
-    actors: ["maker"],
-    modality: "sight",
-    modalities: {},
-    policy: {
-      version: 3,
-      modalities: [{ modality: "sight", range: 1000 }],
-      ...{ access: [], attention: [], occlusions: [], subscribers: [], viewers: [] },
-    },
-  };
   /** What the maker's rules may answer of an act: its type and everything it was about. */
   const answered = (type: string, payload: Loose) => {
     const before = world.state;
@@ -325,6 +327,74 @@ it("lets whoever is near perceive an amount given, divided, joined or made, and 
   const made = answered("amount.make", make);
   const fence = world.state.entities.find(({ resource }) => resource?.kind === "fence")!.objectId;
   expect(made).toEqual([["amount.made", "maker", fence, "stack"]]);
+});
+
+it("shows what is done to a thing where the thing is, not beside whoever did it from another room", async () => {
+  const at = (x: number) => ({ frameId: "zone", frameVersion: 1, coordinates: [String(x), "0"] });
+  let world = await amountsWorld(
+    [
+      ["pile", "log", 20],
+      ["heap", "log", 4],
+      ["crate", "log", 1],
+      ["larder", "food", 9],
+      ["pantry", "food", 9],
+    ],
+    ({ initialState }) => {
+      const { entities } = initialState;
+      const maker = entities.find(({ objectId }: Loose) => objectId === "maker");
+      for (const objectId of ["beside", "beyond", "distant"])
+        entities.push({ ...structuredClone(maker), objectId });
+      for (const entity of entities) {
+        const { objectId } = entity;
+        const x = { beyond: 5000, distant: 9000, maker: 0, beside: 0, pantry: 0 }[
+          objectId as string
+        ];
+        entity.pose = { ...maker.pose, coordinates: at(x ?? 5000).coordinates };
+        if (x !== 0) entity.spaceId = "yard";
+      }
+    },
+  );
+  /** Who perceives an act of the maker's, and everything a rule of theirs may name in it. */
+  const seenBy = (type: string, payload: Loose) => {
+    const before = world.state;
+    const run = applyCommand(world, command(world, type, payload, "maker"));
+    world = run.world;
+    const kernelEvent = run.events[0]!;
+    const source = { eventId: type, commandId: type, kernelEvent };
+    const seen = worldPerceptions(before, [source], near).map(({ draft }) => draft);
+    return Object.fromEntries(
+      perceivedRuleEvents(seen, () => kernelEventAbout(kernelEvent)).map(({ payload }) => [
+        payload.characterId,
+        payload.about,
+      ]),
+    );
+  };
+  const divided = seenBy("amount.divide", { objectId: "pile", quantity: 8 });
+  const part = world.state.entities.find(({ made }) => made)!.objectId;
+  expect(divided).toEqual({ beyond: ["pile", part] });
+  expect(seenBy("amount.join", { fromObjectId: part, toObjectId: "heap" })).toEqual({
+    beyond: ["heap", part],
+  });
+  expect(seenBy("object.retire", { objectId: "crate", disposition: "discard" })).toEqual({
+    beyond: ["crate"],
+  });
+  // What passes to another room, or is eaten from one, is named only to those who took part.
+  const units = { kind: "food", quantity: 2 };
+  expect(
+    seenBy("resource.transfer", { fromObjectId: "pantry", toObjectId: "larder", ...units }),
+  ).toEqual({ beside: ["pantry"], maker: ["pantry"] });
+  expect(seenBy("resource.consume", { objectId: "larder", consumerId: "maker", ...units })).toEqual(
+    { beside: ["maker"], maker: ["maker", "larder"] },
+  );
+  // What someone carries is where they are, wherever it was picked up.
+  const carried = applyCommand(
+    world,
+    command(world, "containment.put", { objectId: "heap", containerId: "distant" }),
+  );
+  world = carried.world;
+  expect(seenBy("amount.divide", { objectId: "heap", quantity: 1 })).toEqual({
+    distant: ["heap", expect.any(String)],
+  });
 });
 
 it("lets a group act as one, and always leaves one of it to act", async () => {

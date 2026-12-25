@@ -35,6 +35,27 @@ const PERCEIVABLE: ReadonlySet<string> = new Set(PERCEIVABLE_EVENT_TYPES);
 /** The journal event type of a visitor's words (the application's `VISITOR_SPEECH`). */
 const VISITOR_SPEECH_EVENT_TYPE = "VisitorSpeech";
 
+/** Events that happen where their target is, whoever the command that made them is attributed to. */
+const AT_THEIR_TARGET: ReadonlySet<string> = new Set<WorldEvent["type"]>([
+  "object.created",
+  "object.retired",
+  "resource.offered",
+  "amount.divided",
+  "amount.joined",
+]);
+
+/** The outermost thing that `id` is inside, or itself: what is carried is where its carrier is. */
+function outermost(entities: WorldState["entities"], id: string): string {
+  const seen = new Set<string>();
+  for (let at = id; !seen.has(at); ) {
+    seen.add(at);
+    const inside = entities.find(({ objectId }) => objectId === at)?.containment?.containerId;
+    if (inside === undefined) return at;
+    at = inside;
+  }
+  return id;
+}
+
 /** A world's installed perception declaration. */
 export interface WorldPerceptionPolicy {
   /** `<resource id>@<version>` of the installed policy resource. */
@@ -215,7 +236,9 @@ export function worldPerceptionInput(
       id === null ? undefined : entities.find((candidate) => candidate.objectId === id);
     return typeof entity?.spaceId === "string" ? entity.spaceId : null;
   };
-  const spaceId = spaceOf(actorId) ?? spaceOf(targetId);
+  const subjectId =
+    targetId !== null && AT_THEIR_TARGET.has(event.type) ? outermost(entities, targetId) : null;
+  const spaceId = spaceOf(subjectId) ?? spaceOf(actorId) ?? spaceOf(targetId);
   if (spaceId === null || (actorId === null && targetId === null)) return result;
   const payload = event.payload as { readonly regionId?: unknown };
   const regionIds = typeof payload.regionId === "string" ? [payload.regionId] : [];
@@ -239,11 +262,29 @@ export function worldPerceptionInput(
       modality,
       sourceRevision: state.revision,
       spaceId,
-      actorId,
+      ...(subjectId !== null && { subjectId }),
+      // One who acts from another room takes no part where the thing is.
+      actorId: subjectId !== null && spaceOf(actorId) !== spaceId ? null : actorId,
       targetId,
       regionIds,
     },
   } as const;
+}
+
+/**
+ * The parties to an event that `observerId` can name: one in another room than the event is known
+ * only to those who take part in it.
+ */
+export function partiesKnownTo(
+  { entities }: WorldState,
+  event: Readonly<{ spaceId: string; actorId: string | null; targetId: string | null }>,
+  observerId: string,
+): { readonly actorId: string | null; readonly targetId: string | null } {
+  const { spaceId, actorId, targetId } = event;
+  if (observerId === actorId || observerId === targetId) return { actorId, targetId };
+  const here = (id: string | null) =>
+    entities.some((entity) => entity.objectId === id && entity.spaceId === spaceId) ? id : null;
+  return { actorId: here(actorId), targetId: here(targetId) };
 }
 
 export interface UseSource {
@@ -353,7 +394,7 @@ export function perceiveWorldEvent(
               targetId: null,
               ...(knows(reason) && { recognizedId: sounded! }),
             }
-          : { spaceId, regionIds, actorId, targetId },
+          : { spaceId, regionIds, ...partiesKnownTo(state, event, reason.observerId) },
     });
     perceptions.push({ commandId: source.commandId, draft });
     const episode = formEpisode(draft);

@@ -1,6 +1,7 @@
 import type { WorldState } from "@clockgrove/domain";
 import {
   type PerceptionSourceEvent,
+  partiesKnownTo,
   perceptionInputOf,
   roomAcoustics,
   type UseSource,
@@ -52,8 +53,9 @@ export function resolveAnchoredPerception(
     const item = visitorItemById(visitor.policy, id);
     return item ? visitorItem(visitor.policy, visitor, item, !dark)?.id : id;
   }
-  const actorId = publicId(event.actorId);
-  const targetId = publicId(event.targetId);
+  const parties = partiesKnownTo(state, event, anchor.observerId);
+  const actorId = publicId(parties.actorId);
+  const targetId = publicId(parties.targetId);
   return {
     resolverVersion: outcome.value.resolverVersion,
     reasonCode: reason.code,

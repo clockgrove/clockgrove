@@ -1,5 +1,5 @@
 import type { CognitiveEventDraft, PerceptionRecordedPayload } from "@clockgrove/contracts";
-import { type RulePerceptionTrigger, type WorldEvent, worldEventRole } from "@clockgrove/domain";
+import type { RulePerceptionTrigger, WorldEvent } from "@clockgrove/domain";
 import type { RuleTransitionEvent } from "./evaluate.js";
 
 /** The type of the transition event that stands for one character's perception of one event. */
@@ -19,31 +19,31 @@ export interface PerceivedRuleEvent extends RuleTransitionEvent {
   }>;
 }
 
-/** Whoever acted and whatever was acted on in a world event. */
+/** What a world event was about besides the actor and target a perception of it records. */
 export function kernelEventAbout(event: WorldEvent): readonly string[] {
-  const roles = (["actor", "target"] as const).flatMap((role) => worldEventRole(event, role) ?? []);
   switch (event.type) {
     // Its target is the place, so the thing that was taken or put there is named beside it.
     case "belief.acted":
       return event.payload.outcome === "taken" || event.payload.outcome === "put"
-        ? [...roles, event.payload.objectId]
-        : roles;
+        ? [event.payload.objectId]
+        : [];
     // Units go between amounts, so each one they came from or went to is named.
     case "amount.divided":
-      return [...roles, event.payload.objectId];
+      return [event.payload.objectId];
     case "amount.joined":
-      return [...roles, event.payload.fromObjectId];
+      return [event.payload.fromObjectId];
     case "amount.made":
-      return [...roles, ...event.payload.used.map(({ objectId }) => objectId)];
+      return event.payload.used.map(({ objectId }) => objectId);
     default:
-      return roles;
+      return [];
   }
 }
 
 /**
  * What a character's rules may answer among `perceptions`: only what it took in, so nothing it missed
- * for want of attention. What it took in whole is about everything `about` gives of the event; of a
- * reduced perception it knows only the source it recognized, as the record keeps it.
+ * for want of attention. What it took in whole is about the actor and target its record names and
+ * everything `about` gives of the event besides; of a reduced perception it knows only the source it
+ * recognized, as the record keeps it.
  */
 export function perceivedRuleEvents(
   perceptions: readonly CognitiveEventDraft[],
@@ -53,8 +53,9 @@ export function perceivedRuleEvents(
     if (draft.type !== "PerceptionRecorded") return [];
     const perception = draft.payload as unknown as PerceptionRecordedPayload;
     if (perception.detailLevel === "none") return [];
-    const recognized = perception.perceived?.recognizedId;
-    const reduced = recognized === undefined ? [] : [recognized];
+    const { actorId, targetId, recognizedId } = perception.perceived ?? {};
+    const known = [actorId, targetId, recognizedId].flatMap((id) => id ?? []);
+    const beside = perception.detailLevel === "full" ? about(perception.sourceEventId) : [];
     return [
       {
         type: PERCEIVED_EVENT_TYPE,
@@ -66,7 +67,7 @@ export function perceivedRuleEvents(
           characterId: draft.actorId,
           sense: perception.modality,
           eventType: perception.sourceEventType,
-          about: perception.detailLevel === "full" ? about(perception.sourceEventId) : reduced,
+          about: [...new Set([...known, ...beside])],
         },
       },
     ];

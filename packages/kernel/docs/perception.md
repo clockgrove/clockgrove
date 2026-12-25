@@ -8,7 +8,7 @@ A mismatched event `sourceRevision` yields `revision-conflict`. Hashes exclude i
 
 | Input | Exact keys |
 |---|---|
-| `event` | `version` (1), `type` (a perceivable movement, containment, object or resource event), `eventId`, `modality`, `sourceRevision` (bigint), `spaceId`, `actorId`, `targetId` (actor or target required), `regionIds` |
+| `event` | `version` (1), `type` (a perceivable movement, containment, object or resource event), `eventId`, `modality`, `sourceRevision` (bigint), `spaceId`, `actorId`, `targetId` (actor or target required), `regionIds`, optional `subjectId` |
 | `policy` | `version` (3), `modalities` (declared integer ranges), `occlusions`, `attention`, `access` (`deny` or `reduce` per observer), `subscribers`, `viewers` |
 
 Modalities: `sight`, `sound`, `smell`, `touch`, `social`, `system`, `interpreted`. Policy version 2, without `attention`, is also accepted.
@@ -36,7 +36,8 @@ Sources double as inclusion codes. Dead and retired entities never qualify.
 | `ancestor-space` | Occupants of ancestor places |
 | `explicit-subscriber` | Declared subscribers |
 
-The subject (actor, otherwise target) occupies `placeOf` its pose. `regionAncestors` follows
+A thing made, retired, divided or joined is `subjectId`, or whatever holds it, wherever its actor is.
+The subject (`subjectId`, else actor, else target) occupies `placeOf` its pose. `regionAncestors` follows
 [region parents](../../domain/docs/spatial.md#semantic-hierarchy-and-dwell).
 Unknown parents and cycles yield `invalid-input` at `sourceState.spatialRegions[i].parent...`.
 
