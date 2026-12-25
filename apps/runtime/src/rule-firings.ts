@@ -13,8 +13,6 @@ import {
   replayToSequence,
   replayVisitorEvent,
   ruleCommandId,
-  VISITOR_MEDIA,
-  VISITOR_SPEECH,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldCommandResult,
   type WorldPartitionScope,
@@ -85,8 +83,7 @@ export interface RulePassState {
   readonly packHash: string;
   readonly coveredSequence: bigint;
   readonly state: WorldState;
-  /** Whether a character's rule waits on a perception, once known, and the policy it perceives by. */
-  readonly answers?: boolean;
+  /** The policy its characters perceive by, in a world where one's rule waits on a perception. */
   readonly perception?: WorldPerceptionPolicy;
 }
 
@@ -302,8 +299,22 @@ export async function recordCommittedRuleFirings(
   const emptyChunk = nextValue?.eventCount === 0 ? held : undefined;
   if (covered >= to && emptyChunk === undefined) return { continue: false };
 
+  // The installed pack's rules (its content hash is the replay's); a pack without rules has no rows.
+  const installed = await new PostgreSqlWorldOwnerReader(client)
+    .installedResources(authorization, { tenantId, worldId, timelineId } as never, "rules")
+    .catch((error: unknown) => {
+      if (error instanceof JournalRouteNotFoundError) return undefined;
+      throw error;
+    });
+  const packRules = (installed?.resources ?? []).map((resource) =>
+    decodeResource(resource.content, resource.path),
+  ) as DeclaredRule[];
+  // Whether a character's rules wait on what it perceives: only then are perceptions worked out here,
+  // and the words of a room read, for whoever may answer them.
+  const answers = packRules.some(({ trigger }) => trigger.kind === "perception");
+
   // The next command's events: the run of events after the cursor that share its command ID.
-  const events = new PostgreSqlRuleReplayReader(client, authorization, scope.worldId);
+  const events = new PostgreSqlRuleReplayReader(client, authorization, scope.worldId, answers);
   const partition = { tenantId, timelineId, partitionId };
   const command: PhysicalReplayEvent[] = [];
   for (let from = covered + 1n; emptyChunk === undefined && from <= to; from += RULE_PASS_PAGE) {
@@ -329,34 +340,23 @@ export async function recordCommittedRuleFirings(
   const afterVisitor = (state: WorldState) =>
     visitorChanges.reduce((at, { type, payload }) => replayVisitorEvent(at, type, payload), state);
   // Rules read the acts of visitors only as what a character perceived of them.
-  const passOver = async () => {
-    const kept = reached(covered, owner.reached?.state?.packHash);
+  const passOver = async (
+    kept: Pick<RulePassState, "packHash" | "state" | "perception"> | undefined = reached(
+      covered,
+      owner.reached?.state?.packHash,
+    ),
+  ) => {
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     if (moved === "recorded" && kept) reach({ ...kept, state: afterVisitor(kept.state) });
     return { continue: moved === "recorded" && through < to };
   };
-  if (
-    visiting &&
-    visitorChanges.length > 0 &&
-    (held !== undefined || reached(covered, owner.reached?.state?.packHash)?.answers === false)
-  )
-    return passOver();
+  if (visiting && visitorChanges.length > 0 && (held !== undefined || !answers)) return passOver();
   if (held !== undefined && commandId !== held.nextCommandId) {
     if (command.some((event) => KERNEL_EVENT_TYPES.has(event.type)))
       throw new Error("a held rule group must be resumed by its continuation");
     return passOver();
   }
 
-  // The installed pack's rules (its content hash is the replay's); a pack without rules has no rows.
-  const installed = await new PostgreSqlWorldOwnerReader(client)
-    .installedResources(authorization, { tenantId, worldId, timelineId } as never, "rules")
-    .catch((error: unknown) => {
-      if (error instanceof JournalRouteNotFoundError) return undefined;
-      throw error;
-    });
-  const packRules = (installed?.resources ?? []).map((resource) =>
-    decodeResource(resource.content, resource.path),
-  ) as DeclaredRule[];
   const cutoffPartitionSequence = head?.partitionSequence ?? held?.cutoffPartitionSequence;
   const journalPosition = head === undefined ? held?.journalPosition : undefined;
   const ruleCutoff =
@@ -391,8 +391,6 @@ export async function recordCommittedRuleFirings(
         decodeCanonicalNode((source.payload as { kernelEvent: never }).kernelEvent),
       ) as WorldEvent & { readonly eventId: string },
     }));
-  // Whether a character's rules wait on what it perceives: only then is a perception worked out here.
-  const answers = rules.some(({ trigger }) => trigger.kind === "perception");
   const perception = !answers
     ? undefined
     : (reached(covered, packHash)?.perception ??
@@ -427,21 +425,12 @@ export async function recordCommittedRuleFirings(
     before,
     kernelEvents.map(({ event }) => event) as never,
   );
-  // The words of a room are read only for whoever may answer them.
-  const spoken =
-    perception !== undefined &&
-    command.some(({ type }) => type === VISITOR_MEDIA || type === VISITOR_SPEECH);
-  const sources = spoken
-    ? await new PostgreSqlRuleReplayReader(client, authorization, worldId, true).readPartition(
-        partition,
-        { from: head!.partitionSequence, to: through },
-      )
-    : command;
   const perceived =
     perception === undefined
       ? []
-      : perceivedEvents(atCursor.state, sources, perception, visiting ? undefined : after);
-  if (visiting && held === undefined && perceived.length === 0) return passOver();
+      : perceivedEvents(atCursor.state, command, perception, visiting ? undefined : after);
+  if (visiting && held === undefined && perceived.length === 0)
+    return passOver({ packHash, state: atCursor.state, ...(perception && { perception }) });
   const ruleEvents: readonly SourcedRuleEvent[] = [
     ...kernelEvents.map(({ source, event }) => ({
       ...event,
@@ -664,7 +653,7 @@ export async function recordCommittedRuleFirings(
     firings,
   );
   if (recorded === "moved") return { continue: false };
-  reach({ packHash, state: after, answers, ...(perception && { perception }) });
+  reach({ packHash, state: after, ...(perception && { perception }) });
   for (const firing of emitting) await run(firing);
   return { continue: through < to || heldGroup !== undefined };
 }

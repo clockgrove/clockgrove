@@ -241,3 +241,59 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
   if (irreversible) manifest.expectedSeedProjectionHash = "6079c346d9948d0b6ed72b48c25b560c0891752006b4695f712da914a4d0deb0";
   return source;
 }
+
+/** Why the pilot goes when the bell rings: what whoever it was talking with is told. */
+export const BELL_REASON = "The tower bell is ringing.";
+const literal = (value: string) => ({ op: "literal", type: "string", value });
+const answer = (characterId: string, sense: string, eventType: string, aboutId: string | null, commandType: string, payload: Record<string, string>) => ({
+  schemaVersion: 1,
+  id: `beacon.${characterId.slice(7)}-${commandType.slice(10)}-${sense}`,
+  version: 1,
+  trigger: { kind: "perception", characterId, sense, eventType, aboutId },
+  bindings: [],
+  condition: null,
+  intents: [{ commandType, commandVersion: 1, payload: Object.fromEntries(Object.entries(payload).map(([key, value]) => [key, literal(value)])) }],
+  budget: { maxDepth: 4, maxFanout: 1, cooldownMs: 0n },
+});
+
+/**
+ * The perception variant with a bell in the tower, one room up from the pilot and two from the
+ * keeper. Both go to it when they hear it; the keeper also turns at a voice and calls out at breaking glass, which the pilot answers.
+ */
+export async function buildBellWorldSource(): Promise<FixtureSource> {
+  const source = await buildVisitorWorldSource(true);
+  const { manifest, resources } = source;
+  const read = (path: string) => decodeResource(resources[path]!, path) as Json;
+  const write = async (path: string, value: unknown) => {
+    resources[path] = encodeResource(value);
+    return { path, version: 1, sha256: await sha256Hex(resources[path]) };
+  };
+  const visitors = read("policies/visitors.json");
+  visitors.entities.push({ id: "beacon.bell", name: "Bell", description: "A bronze bell on an iron bracket.", targetUses: ["strike"], visitorUses: ["strike"] });
+  visitors.mobility.archetypes.push({ id: "beacon.bell-kind", mobility: "anchored" });
+  manifest.policies.find((item: Json) => item.path === "policies/visitors.json").sha256 = (
+    await write("policies/visitors.json", visitors)
+  ).sha256;
+  // The perception variant makes the keeper a thing with a place of its own, which could then never walk.
+  const { "clockgrove.containment": _, ...components } = read("archetypes/keeper.json").components;
+  manifest.archetypes.find((item: Json) => item.path === "archetypes/keeper.json").sha256 = (
+    await write("archetypes/keeper.json", { ...read("archetypes/keeper.json"), components })
+  ).sha256;
+  const kind = read("archetypes/desk.json");
+  manifest.archetypes.push({ id: "beacon.bell-kind", ...(await write("archetypes/bell.json", { ...kind, id: "beacon.bell-kind" })) });
+  const placement = { ...read("actors/desk.json").placement, space: { id: "beacon.tower", version: 1 } };
+  manifest.actors.push({
+    id: "beacon.bell",
+    ...(await write("actors/bell.json", { ...read("actors/desk.json"), id: "beacon.bell", archetype: { id: "beacon.bell-kind", version: 1 }, placement })),
+  });
+  for (const rule of [
+    answer("beacon.pilot", "sound", "visitor.use", "beacon.bell", "character.go", { toSpaceId: "beacon.tower", reason: BELL_REASON }),
+    answer("beacon.master", "sound", "visitor.use", "beacon.bell", "character.go", { toSpaceId: "beacon.gallery", reason: BELL_REASON }),
+    answer("beacon.master", "sound", "VisitorSpeech", null, "character.turn", { towardId: "beacon.desk" }),
+    answer("beacon.master", "sound", "visitor.use", "beacon.glass", "character.call", { text: "Mind the glass!" }),
+    answer("beacon.pilot", "sound", "character.called", "beacon.master", "character.call", { text: "What broke?" }),
+  ])
+    manifest.rules.push({ id: rule.id, ...(await write(`rules/${rule.id}.json`, rule)) });
+  manifest.expectedSeedProjectionHash = "3d85514e489aba7fc599a94aee1beaaf98128ba2c9d61710ff5550db1591d992";
+  return source;
+}
