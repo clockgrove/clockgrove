@@ -1,10 +1,11 @@
-import { encodeResource, NAMED_RANDOM_ALGORITHM } from "@clockgrove/world-pack-sdk";
+import { encodeResource, NAMED_RANDOM_ALGORITHM, type PackMedia } from "@clockgrove/world-pack-sdk";
 
 export type Json = Record<string, any>;
 
 export interface FixtureSource {
   manifest: Json;
   resources: Record<string, Uint8Array>;
+  media?: Record<string, PackMedia>;
   dependencyArtifacts: [];
 }
 
@@ -208,5 +209,6 @@ export function reorderSource(source: FixtureSource): FixtureSource {
   const resources: Record<string, Uint8Array> = {};
   for (const key of Object.keys(source.resources).reverse())
     resources[key] = source.resources[key]!.slice();
-  return { manifest, resources, dependencyArtifacts: [] };
+  const media = source.media && Object.fromEntries(Object.entries(source.media).reverse());
+  return { manifest, resources, ...(media && { media }), dependencyArtifacts: [] };
 }

@@ -61,7 +61,8 @@ describe("native physical-owner runtime metrics (Wave 3 §20)", () => {
   it.skipIf(isNativeWorldOwnerChild())(
     "owns a finite native runtime and disposable PostgreSQL",
     async () => {
-      await runNativeWorldOwnerProcess(FILE);
+      // Sixteen acts sign in at once, beside the connections the owner keeps open for a second.
+      await runNativeWorldOwnerProcess(FILE, undefined, { connections: 32 });
     },
     210_000,
   );

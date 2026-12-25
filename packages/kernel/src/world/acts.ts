@@ -1,10 +1,12 @@
 import type {
   ContainmentCommandType,
   ContainmentPayload,
+  WorldBehaviorPolicy,
   WorldEntity,
   WorldState,
 } from "@clockgrove/domain";
 import type { RegistrationResult } from "../execute/refusal.js";
+import type { Scope } from "../scopes.js";
 import type { WorldCheckRegistry, WorldInvariantSubject, WorldPrecondition } from "./checks.js";
 import type { WorldContext, WorldKernelInput } from "./input.js";
 import type { physicalEmitter } from "./results.js";
@@ -24,6 +26,8 @@ export interface ActRun {
 
 /** One containment command. */
 export interface WorldAct {
+  /** What it reads, for its registration. */
+  readonly scope: Scope;
   /** The events it may journal. */
   readonly emits: readonly string[];
   /** The version of the check that it journals no others, where that is not 1. */
@@ -48,6 +52,14 @@ export interface ActCheckRegistries {
 
 /** One part of the containment commands: what one subject, or one visitor family, gives them. */
 export interface WorldActs {
+  /** The path its own rules refuse an actor's command at; undefined when they allow it. */
+  readonly refuses?: (
+    state: WorldState,
+    policy: WorldBehaviorPolicy,
+    type: string,
+    payload: unknown,
+    actorId: string,
+  ) => string | undefined;
   readonly acts: Readonly<Partial<Record<ContainmentCommandType, WorldAct>>>;
   readonly checks: readonly {
     /** Its place among the checks of every part, where no two share a number. */

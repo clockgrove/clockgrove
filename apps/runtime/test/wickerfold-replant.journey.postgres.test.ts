@@ -6,11 +6,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
+import { writeQuietWickerfold } from "../../../packages/simulator/test/fixtures/quiet-wickerfold.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { visitor } from "./guest-shared-world.js";
-import { type Call, HOUR, STILE, serving, wickerfold } from "./wickerfold-world.js";
+import { type Call, HOUR, STILE, serving } from "./wickerfold-world.js";
 
 type Plot = {
   plot: { water: number; food: number; seeds: number; fallow: boolean; crop: { stage: string } };
@@ -24,8 +25,10 @@ it("lets Wickerfold guests clear, replant from seed and refill in a live world, 
   const directory = await mkdtemp(path.join(tmpdir(), "wickerfold-replant-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const workerScript = bundleLocalWorker(directory);
+  // Growers with no working day, so only what the test sends happens.
+  const pack = writeQuietWickerfold(path.join(directory, "pack"));
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
-    const serve = serving(fixture, workerScript, wickerfold, path.join(directory, "games"));
+    const serve = serving(fixture, workerScript, await pack, path.join(directory, "games"));
     const done = { status: "committed", placeId: "wick.village", text: "Done." };
     const commons = async (call: Call, token: string, args: Record<string, unknown>) =>
       (await call("shared_commons", { token, plotId: STILE, ...args })).value.outcome;

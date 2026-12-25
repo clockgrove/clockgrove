@@ -34,6 +34,7 @@ import {
   JournalRouteNotFoundError,
   LivePartition,
   NO_METRICS,
+  readsPossessions,
   recordMetric,
   stateRowChanges,
   VISITOR_WITHDRAW,
@@ -351,6 +352,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   /** Acts stepped and not yet answered, by command ID. */
   readonly #pending = new Map<string, PendingAct>();
   #writing: Promise<void> | undefined;
+  /** The batches being written or notified, each with the committed head it was written on. */
+  readonly #unnotified = new Set<{ readonly from: bigint; readonly done: Promise<void> }>();
   /** Resolves when the next batch commits or the memory is thrown away: `#writing` spans batches. */
   #settled = Promise.withResolvers<void>();
   /** Set while the last write's connection stays open: gives it the next write. */
@@ -632,7 +635,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         append = step({
           ...locked,
           ...visiting?.locked,
-          ...(readsPossessions(request.command.type) || learning?.possessions
+          ...(readsPossessions(request.command) || learning?.possessions
             ? { holdings: { possessions: memory.visitors.possessions, presentPersonas: [] } }
             : {}),
           ...(evidence.bringing === undefined ? {} : { bringing: evidence.bringing }),
@@ -1340,6 +1343,17 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   }
 
   /**
+   * Resolves once the notifiers have run for every batched act a read of the place at `head` saw. A
+   * batch is visible to readers before its notifiers run, and the next may commit while they do, so
+   * several can be owed at once. One not yet committed is never waited for.
+   */
+  async notified(head: bigint): Promise<void> {
+    await Promise.all(
+      [...this.#unnotified].filter(({ from }) => head > from).map(({ done }) => done),
+    );
+  }
+
+  /**
    * Writes every act now queued as one batch over `connect`. Gives what answers them once they have
    * committed, or `undefined` when they did not and have been refused.
    */
@@ -1351,6 +1365,13 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     if (live.length === 0 || memory === undefined) return () => Promise.resolve();
     const first = live[0]!.request;
     const started = Date.now();
+    const notified = Promise.withResolvers<void>();
+    const owed = { from: memory.written.headSequence, done: notified.promise };
+    this.#unnotified.add(owed);
+    const settle = () => {
+      this.#unnotified.delete(owed);
+      notified.resolve();
+    };
     let results: JournalExecuteResult[];
     try {
       await this.options.testHooks?.beforeWrite?.(live.map((act) => act.request.command.commandId));
@@ -1388,6 +1409,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       results = storedAnswers(live, memory.written.headSequence, rows[0]);
     } catch (error) {
       this.#failed(error, first, live);
+      settle();
       return undefined;
     }
     // Acts queued meanwhile stepped on top of this batch: the next write starts just after it.
@@ -1399,7 +1421,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     this.batchesWritten += 1;
     this.actsWritten += live.length;
     const took = Date.now() - started;
-    return () => this.#answer(live, results, took);
+    return () => this.#answer(live, results, took).finally(settle);
   }
 
   /** Records and answers one committed batch's acts, in the order they were stepped. */
@@ -1989,18 +2011,6 @@ function batchableRequest(request: JournalExecuteRequest): boolean {
       (request.command.payload as { confirmCommandId?: unknown } | null)?.confirmCommandId !==
         undefined
     )
-  );
-}
-
-/** The acts that read the place's possessions, as today's journal hands them over. */
-function readsPossessions(type: string): boolean {
-  return (
-    type.startsWith("containment.") ||
-    type === "object.retire" ||
-    type === "object.create" ||
-    type === "world.space.move" ||
-    type.startsWith("world.component.") ||
-    type.startsWith("world.entity.")
   );
 }
 

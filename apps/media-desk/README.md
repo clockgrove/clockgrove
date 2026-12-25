@@ -1,10 +1,10 @@
 # @clockgrove/media-desk
 
 The media desk lets players send a photo or a voice recording into a world. It is an optional
-Node app: a world that does not turn it on deploys nothing for it, and the world itself never holds
-or serves media.
+Node app: a world that does not turn it on deploys nothing for it, and the world itself never
+holds media.
 
-A player sends a file together with a ticket the world signed. The desk holds the file in memory
+A signed-in player sends a file to the world, which passes it on with a one-use request it signed. The desk holds the file in memory
 where nobody can read it, checks it, makes a clean fresh copy, writes words for it (a description of
 a photo, or the text of a recording) and keeps the copy through GroveStore in the world owner's
 bucket. If any check fails, cannot run or runs out of time, the file is deleted and the sender gets a

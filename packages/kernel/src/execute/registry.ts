@@ -1,5 +1,6 @@
 import type { CommandEnvelope, SimTimeMs } from "@clockgrove/contracts";
 import type { NamedRandomState } from "@clockgrove/domain";
+import type { PlaceSeeds } from "../live-world/world-rows.js";
 import { sortedIdentity, validType, validVersion, versionKey } from "../reducers/registry.js";
 import type {
   DecisionDraft,
@@ -76,6 +77,12 @@ export interface CommandRegistration<TState, TInput, TEvent, TExtra> {
   readonly version: number;
   readonly owner: string;
   readonly expectedRevision: ExpectedRevisionPolicy;
+  /**
+   * What the command reads, from its payload and input before either is validated, so any field may
+   * be missing or of any type: on a live state it runs on that place, never on the whole state.
+   * A registry made with `scoped` refuses a command without one.
+   */
+  readonly scope?: (payload: Readonly<Record<string, unknown>>, input: TInput) => PlaceSeeds;
   /** Only registrations declared idempotent may succeed with zero events. */
   readonly idempotentNoOp?: boolean;
   /** Throws to refuse; a thrown signal becomes `invalid-input`. */
@@ -91,6 +98,12 @@ export interface CommandRegistration<TState, TInput, TEvent, TExtra> {
 export class CommandRegistry<TState, TInput, TEvent, TExtra> {
   readonly #commands = new Map<string, CommandRegistration<TState, TInput, TEvent, TExtra>>();
   readonly #types = new Set<string>();
+  readonly #scoped: boolean;
+
+  /** `scoped`: every command must say what it reads. */
+  constructor({ scoped = false }: { readonly scoped?: boolean } = {}) {
+    this.#scoped = scoped;
+  }
 
   register(registration: CommandRegistration<TState, TInput, TEvent, TExtra>): RegistrationResult {
     const candidate = registration as Partial<
@@ -113,6 +126,8 @@ export class CommandRegistry<TState, TInput, TEvent, TExtra> {
         versionKey(candidate.type, candidate.version),
       );
     const key = versionKey(candidate.type, candidate.version);
+    if (this.#scoped && typeof candidate.scope !== "function")
+      return registrationRefusal("missing-registration-part", `${key}.scope`);
     if (this.#commands.has(key)) return registrationRefusal("duplicate-registration", key);
     this.#commands.set(key, Object.freeze({ ...registration }));
     this.#types.add(candidate.type);

@@ -275,8 +275,8 @@ function assertFixturesAreRejected(files) {
     ],
     [
       "one group's read in the worker",
-      change(worker, "VisitorReads & {", "VisitorReads & { catch?(): void;"),
-      `${worker}: catch is read only by routes`,
+      change(worker, "VisitorReads & {", "VisitorReads & { plantedRead?(): void;"),
+      `${worker}: plantedRead is read only by routes`,
     ],
     [
       "a read in the shared file",

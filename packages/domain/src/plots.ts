@@ -1,6 +1,7 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
 import type { EcologyEventData, EcologyPolicy } from "./ecology/ecology.js";
+import { findEntity } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
@@ -135,6 +136,14 @@ export type VisitorPlotFact =
       plotId: string;
       helperPersonaId: string;
       /** Empty revokes the helper. */
+      uses: readonly PlotUse[];
+    }>
+  | Readonly<{
+      action: "plot-allow";
+      personaId: string;
+      plotId: string;
+      /** The grower asked to help, whose grant this sets; empty `uses` ends it. */
+      helperActorId: string;
       uses: readonly PlotUse[];
     }>
   | Readonly<{
@@ -297,7 +306,11 @@ export function plotDisagreement(
     const cursor = state.plots[index]!;
     if (cursor.plotId !== plot.id) return `state.plots[${index}].plotId`;
     const open = plot.ownerActorId === undefined;
-    if (cursor.grants.some((value) => open || value.actorId === plot.ownerActorId))
+    // An open plot's grants are the growers its holder has asked to help.
+    if (
+      cursor.grants.some((value) => value.actorId === plot.ownerActorId) ||
+      (open && cursor.holderPersonaId === undefined && cursor.grants.length > 0)
+    )
       return `state.plots[${index}].grants`;
     if (!open && cursor.holderPersonaId !== undefined)
       return `state.plots[${index}].holderPersonaId`;
@@ -314,7 +327,8 @@ export function openPlotHolderInPlace(
   plot: PlotDeclaration,
   key: "waterObjectId" | "foodObjectId",
 ): boolean {
-  const entity = (id: string | undefined) => state.entities.find((entry) => entry.objectId === id);
+  const entity = (id: string | undefined) =>
+    id === undefined ? undefined : findEntity(state.entities, id);
   const holder = entity(plot[key]);
   if (
     holder === undefined ||
@@ -343,7 +357,7 @@ export function plotOwnerDisagreement(
   for (const [index, plot] of (policy.plots?.entries ?? []).entries()) {
     const at = `policy.plots.entries[${index}]`;
     if (plot.ownerActorId !== undefined) {
-      const owner = state.entities.find((entry) => entry.objectId === plot.ownerActorId);
+      const owner = findEntity(state.entities, plot.ownerActorId);
       if (owner?.needs === undefined) return `${at}.ownerActorId`;
       continue;
     }
@@ -352,7 +366,7 @@ export function plotOwnerDisagreement(
   }
   const water = policy.plots?.water;
   const holdsWater = (id: string) => {
-    const entity = state.entities.find((entry) => entry.objectId === id);
+    const entity = findEntity(state.entities, id);
     return entity?.resource?.kind === "water" && entity.needs === undefined;
   };
   for (const [index, id] of (water?.sources ?? []).entries())
@@ -361,7 +375,10 @@ export function plotOwnerDisagreement(
     if (!holdsWater(vessel.objectId)) return `policy.plots.water.vessels[${index}].objectId`;
   return undefined;
 }
-/** Whether `actorId` may `use` the plot: its owner always may, anyone else only by grant. */
+/**
+ * Whether `actorId` may `use` the plot: its owner always may, anyone else only by a grant of its
+ * owner, or, on an open plot, of the visitor holding it.
+ */
 export function plotAllows(
   policy: WorldBehaviorPolicy,
   state: WorldState,
@@ -399,7 +416,11 @@ export function describePlotRefusal(
   );
   if (plot === undefined) return `There is no plot ${context.plotId ?? context.fromObjectId}.`;
   if (plot.ownerActorId === undefined)
-    return `Plot ${plot.name} is open to visitors; growers cannot tend it.`;
+    return refusal.check === "plot.holder@1"
+      ? `Plot ${plot.name} is open to visitors; a grower who helps uses its own can and basket.`
+      : refusal.check === "plot.permission@1"
+        ? `Plot ${plot.name} is open to visitors; no visitor holding it has asked you to ${refusal.path.split(".").at(-1)} it.`
+        : `Plot ${plot.name} is open to visitors; you cannot do that to it now.`;
   const owned = `Plot ${plot.name} belongs to ${plot.ownerActorId}`;
   switch (refusal.check) {
     case "plot.permission@1":
@@ -438,7 +459,7 @@ export function cropSpent(
 ): boolean {
   const stages = policy.ecology?.plants.find((entry) => entry.objectId === plantId)?.stages;
   const entry = state.ecology?.plants.find((value) => value.objectId === plantId);
-  const food = state.entities.find((value) => value.objectId === plantId)?.resource?.quantity ?? 0;
+  const food = findEntity(state.entities, plantId)?.resource?.quantity ?? 0;
   return (
     stages !== undefined &&
     entry !== undefined &&

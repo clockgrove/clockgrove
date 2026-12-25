@@ -25,6 +25,7 @@ import {
   MediaDeskRadio,
   MediaDeskSounds,
 } from "../../packages/client/src/index.ts";
+import { writeAuthoredLighthouse } from "../../packages/simulator/test/fixtures/authored-lighthouse.ts";
 import { root } from "../../scripts/ci/evidence.mjs";
 import {
   mediaDeskDeployment,
@@ -53,6 +54,10 @@ const radio = {
   visitor: "nova",
   places: { "Cave mouth": { ambience: "drip" } },
 };
+const JPEG = Buffer.from(
+  "\xff\xd8\xff\xe0\0\x10JFIF\0\x01\x01\0\0\x01\0\x01\0\0\xff\xd9",
+  "latin1",
+);
 const deskSecrets = [
   "MEDIA_DESK_OWNER_TOKEN",
   "MEDIA_DESK_STORE_ACCESS_KEY_ID",
@@ -96,6 +101,11 @@ function boundDesk(deployment: ReturnType<typeof mediaDeskDeployment>, port: num
 /** The scratch world's repository with the desk turned on in its environment. */
 async function worldWithDesk() {
   const directory = await scratch.scratchWorld(scratch.head);
+  // Its pack is the lighthouse, its lamp's photograph a file the pack carries.
+  const asset = { assetId: "asset.moons", file: "prints/moons.jpg" };
+  const media = { "beacon.lamp": { kind: "photograph", description: "Two moons.", ...asset } };
+  const files = { [asset.file]: JPEG, "unnamed.jpg": JPEG };
+  await writeAuthoredLighthouse(directory, media, files, { id: scratch.harbour.id });
   const file = (kind: string) =>
     path.join(directory, `deploy/environments/${environment}${kind}.json`);
   const config = JSON.parse(await readFile(file(""), "utf8"));
@@ -214,9 +224,11 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
 
   // The world's look file and sound set, read as the desk will read them.
   const files = await mediaDeskWorldFiles(config, world.directory);
+  const moons = { assetId: "asset.moons", path: "prints/moons.jpg", mediaType: "image/jpeg" };
   expect(files).toEqual({
     picture: path.join(world.directory, "picture"),
     sounds: path.join(world.directory, "sounds"),
+    media: [{ ...moons, bytes: expect.anything() }],
   });
 
   // Its dry run: what the one deploy would create, and where.
@@ -229,6 +241,7 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
     bucket: { name: name("media"), locationHint: "wnam" },
     look: "picture/look.json",
     soundSet: "sounds/set.json",
+    media: ["media/prints/moons.jpg"],
     keys: "the world's and the desk's Ed25519 keys, made by OpenTofu",
     world: ["MEDIA_DESK", "MEDIA_DESK_SIGNING_JWK"],
     secrets: deskSecrets,
@@ -251,10 +264,17 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
   await withMediaDeskFiles(checkout, files, () => cp(checkout, image, { recursive: true }));
   expect(await readdir(path.join(checkout, "apps/media-desk"))).toEqual([]);
   expect((await readdir(path.join(image, "apps/media-desk/world"))).sort()).toEqual([
+    "media",
     "picture",
     "sounds",
   ]);
-  for (const setting of ["MEDIA_DESK_LOOK_DIR", "MEDIA_DESK_SOUND_SET"]) {
+  // Of the pack's own media, only the file a thing names, and the index it opens by.
+  expect(await readdir(path.join(image, "apps/media-desk/world/media"))).toHaveLength(2);
+  for (const setting of [
+    "MEDIA_DESK_LOOK_DIR",
+    "MEDIA_DESK_SOUND_SET",
+    "MEDIA_DESK_AUTHORED_DIR",
+  ]) {
     expect(deskEnv[setting]).toMatch(/^\/clockgrove\/apps\/media-desk\/world\//u);
     deskEnv[setting] = deskEnv[setting].replace("/clockgrove", image);
   }
@@ -346,8 +366,23 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
       ["pictures", "sounds", "ambience"].map((route) => `${worldConfig.url}/${route}`),
     );
 
+    // The author's photograph, with uploads off, to the world's signed request and no other: not
+    // the same one again, one signed for something else, a guessed name, or none.
+    const asset = async (token = "") => {
+      const headers = { authorization: `Bearer ${token}` };
+      const response = await deskFetch(`${worldConfig.url}/asset`, { method: "POST", headers });
+      const bytes = Buffer.from(await response.arrayBuffer());
+      return response.ok ? [response.headers.get("content-type"), bytes] : response.status;
+    };
+    const signed = await signer.request(scope, "asset", "player", "asset.moons");
+    expect(await asset(signed), stderr).toEqual(["image/jpeg", JPEG]);
+    const brought = await signer.request(scope, "file", "player", "asset.moons");
+    for (const token of [signed, brought, undefined]) expect(await asset(token)).toBe(401);
+    for (const guess of ["beacon.lamp", "prints/moons.jpg", "0", "index.json"])
+      expect(await asset(await signer.request(scope, "asset", "player", guess))).toBe(404);
+
     // Uploads are off on this desk, and say so.
-    const upload = await deskFetch(`${worldConfig.url}/upload/intake`, { method: "POST" });
+    const upload = await deskFetch(`${worldConfig.url}/intake`, { method: "POST" });
     expect(upload.status).toBe(503);
     expect(await upload.json()).toEqual({ error: "media-part-off", part: "uploads" });
   } finally {
@@ -357,7 +392,7 @@ it("deploys the desk with the world's own deploy, offline as far as it goes, and
   }
 }, 120_000);
 
-it("stops before anything is applied at a look file or sound set the desk would refuse, or a radio play with no voices", async () => {
+it("stops before anything is applied at a look file, sound set or media file it would refuse, or a radio play with no voices", async () => {
   const world = await readWorld(await worldWithDesk());
   const { config } = await readWorldEnvironment(world, environment);
   const check = () => mediaDeskWorldFiles(config, world.directory);
@@ -378,4 +413,7 @@ it("stops before anything is applied at a look file or sound set the desk would 
   await rm(path.join(world.directory, "sounds"), { recursive: true });
   await symlink("/etc/hostname", path.join(world.directory, "picture/extra.png"));
   await expect(check()).rejects.toThrow("picture/extra.png is a symbolic link");
+  await rm(path.join(world.directory, "picture/extra.png"));
+  await rm(path.join(world.directory, "media/prints/moons.jpg"));
+  await expect(check()).rejects.toThrow('"beacon.lamp" names media/prints/moons.jpg');
 });

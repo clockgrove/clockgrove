@@ -425,12 +425,22 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
       let release = () => {};
       let held: Promise<void> = Promise.resolve();
       let fail = false;
+      const head = async () =>
+        BigInt(await truth("SELECT max(partition_sequence) FROM clockgrove.events"));
+      // How many acts were notified once a read made between the commit and its notifiers went on.
+      const readers: Promise<number>[] = [];
       await withClient(fixture.environment, async (raw) => {
         const { client, statements } = recording(raw);
-        const journal = new PostgreSqlPlaceJournal(client, {
+        const journal: PostgreSqlPlaceJournal = new PostgreSqlPlaceJournal(client, {
           ownerGeneration: generation,
           notifier,
-          testHooks: { beforeWrite: () => held, failBeforeCommit: () => fail },
+          testHooks: {
+            beforeWrite: () => held,
+            failBeforeCommit: () => fail,
+            afterCommit: async () => {
+              readers.push(journal.notified(await head()).then(() => notified.length));
+            },
+          },
         });
         const [first, second, third] = weather(world, "held", 3);
         held = new Promise((resolve) => {
@@ -450,6 +460,8 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
         expect(answered).toEqual([]);
         expect(notified).toEqual([]);
+        // A read that saw nothing of the batch does not wait for it.
+        await journal.notified(await head());
         for (const command of [first!, second!, third!])
           expect(await commandCounts(truth, command.commandId)).toBe("0|0|0");
         release();
@@ -457,6 +469,8 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         expect(answered).toEqual([first!.commandId, second!.commandId, third!.commandId]);
         // Each in its own act's trace, though one write answers them all.
         expect(notified).toEqual([first!, second!, third!].map(traceOf));
+        expect(notified).toHaveLength(3);
+        expect(await Promise.all(readers)).toEqual([1, 3]);
         const before = await canonicalRows(truth);
         // The write fails inside the batch function: no act is answered, notified or stored.
         fail = true;
@@ -524,6 +538,101 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         expect(lone).toBeInstanceOf(JournalRevisionConflictError);
         expect(lone).toMatchObject({ kind: "clock-policy" });
         expect(await commandCounts(truth, after!.commandId)).toBe("0|0|0");
+      });
+    });
+  });
+
+  it("holds a read back for the notifiers of every batch it saw, and for no batch still being written", async () => {
+    const world = await testWorld();
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+      const generation = await claim(fixture, provisioned, "owner-a");
+      const truth = truthOf(fixture);
+      const head = async () =>
+        BigInt(await truth("SELECT max(head_sequence) FROM clockgrove.timeline_partitions"));
+      const [writing, notify, write] = Array.from({ length: 3 }, () =>
+        Promise.withResolvers<void>(),
+      );
+      const heads: bigint[] = [];
+      const notified: string[] = [];
+      const notifier: JournalPostCommitNotifier = {
+        notify: async ({ events }) => {
+          await notify!.promise;
+          notified.push(events[0]!.commandId);
+        },
+      };
+      let lose = false;
+      await withClient(fixture.environment, async (client) => {
+        // The connection an owner gives: the next batch is written while the last one's acts are answered.
+        const journal: PostgreSqlPlaceJournal = new PostgreSqlPlaceJournal(
+          (work) =>
+            work({
+              query: async (text, values) => {
+                const answer = await client.query(text, values);
+                if (lose && text.includes(BATCH)) throw new Error("the reply was lost");
+                return answer;
+              },
+            }),
+          {
+            ownerGeneration: generation,
+            notifier,
+            testHooks: {
+              // Each act arrives while the one before it is being written, so it is the next batch.
+              beforeWrite: async () => {
+                heads.push(await head());
+                const next = acts.shift();
+                if (next) await arrive(next);
+                else if (!lose) {
+                  writing!.resolve();
+                  await write!.promise;
+                }
+              },
+            },
+          },
+        );
+        const [first, second, third, last] = weather(world, "overlapping", 4);
+        const acts = [second!, third!];
+        const answers: Promise<unknown>[] = [];
+        const arrive = async (command: Act) => {
+          const stepped = Promise.withResolvers<void>();
+          answers.push(
+            submit(
+              provisioned,
+              journal.forAct({ notifier, stepped: () => stepped.resolve() }),
+              command,
+            ),
+          );
+          await stepped.promise;
+        };
+        await arrive(first!);
+        await writing!.promise;
+        // Two batches are committed and unnotified, and a third is on its way to PostgreSQL.
+        const [born, one, two] = heads;
+        expect(born! < one! && one! < two!).toBe(true);
+        await journal.notified(born!);
+        const readers = [one!, two!].map((saw) => journal.notified(saw).then(() => [...notified]));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(notified).toEqual([]);
+        notify!.resolve();
+        expect(await Promise.all(readers)).toEqual([
+          [first!.commandId],
+          [first!.commandId, second!.commandId],
+        ]);
+        write!.resolve();
+        await Promise.all(answers);
+        // A batch committed and its reply lost, as when its owner ends there, notifies nobody and holds
+        // nobody back, and its act's retry finds the first answer.
+        lose = true;
+        await expect(submit(provisioned, journal, last!)).rejects.toThrow();
+        lose = false;
+        await journal.notified(await head());
+        expect(notified).toHaveLength(3);
+        expect(await commandCounts(truth, last!.commandId)).toBe("1|1|1");
+        expect((await submit(provisioned, journal, last!)).value).toMatchObject({
+          status: "committed",
+        });
+        expect(await commandCounts(truth, last!.commandId)).toBe("1|1|1");
       });
     });
   });

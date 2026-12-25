@@ -59,15 +59,17 @@ export interface KernelDefinition<
       | {
           readonly holds: (state: TState) => boolean;
           readonly state: TState;
-          readonly place: boolean;
+          /** The place the act runs on; absent when it runs on the whole state. */
+          readonly place?: LivePlace<TState>;
+          readonly fingerprint?: string | undefined;
         }
       | undefined,
   ) => TState;
   /**
-   * What an act reads, when it reads only some things and their place; `undefined` for an act that
-   * reads the whole state. On a live state with places, such an act runs on its place.
+   * The place an act runs on, from the `seeds` its registration's scope names: what every act of
+   * these registries reads besides. `undefined` runs the act on the whole state.
    */
-  readonly scope?: (input: TInput) => PlaceSeeds | undefined;
+  readonly scope?: (input: TInput, seeds: PlaceSeeds) => PlaceSeeds | undefined;
   readonly revisionOf: (state: TState) => bigint;
   readonly deriveDelta: (initial: TState, final: TState) => ProjectionDelta<TState>;
 }
@@ -339,12 +341,13 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
     }) as unknown as CommandEnvelope<string, unknown>;
   } else throw signal("unsupported-input", "input.kind");
 
-  // An act the definition scopes runs on its place: the live rows it reads, not the whole state.
+  // An act whose registration has a scope runs on its place: the live rows it reads, not the whole state.
   let place: LivePlace<TState> | undefined;
-  if (live !== undefined && typeof live.place === "function" && definition.scope !== undefined) {
+  if (live !== undefined && typeof live.place === "function" && registration.scope !== undefined) {
     let seeds: PlaceSeeds | undefined;
     try {
-      seeds = definition.scope(input);
+      seeds = registration.scope(payload, input);
+      if (definition.scope !== undefined) seeds = definition.scope(input, seeds);
     } catch {
       seeds = undefined;
     }
@@ -378,7 +381,11 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
             holds: (candidate: TState) =>
               typeof live.holds === "function" ? live.holds(candidate) : candidate === live.state,
             state: place?.state ?? live.state,
-            place: place !== undefined && place.whole !== true,
+            ...(place === undefined || place.whole === true ? {} : { place }),
+            // Read only by an act that goes on from a stopped one: it hashes every row since the last.
+            get fingerprint() {
+              return live.fingerprint;
+            },
           },
     );
     const versions = deriveVersions(input, type, version);
@@ -503,21 +510,8 @@ function execute<TState, TInput extends ExecutorInput, TEvent extends DraftEvent
     if (events.length === 0 && registration.idempotentNoOp !== true)
       throw signal("empty-result", "events");
 
-    // Authoritative state: only the emitted events, applied in emitted order, which is what
-    // `working` is. Outside production they are applied once more, as replay applies them.
-    let final = working;
-    if (mode !== "production") {
-      final = state;
-      events.forEach((event, index) => {
-        const reducer = definition.reducers.lookup(event.type, event.schemaVersion);
-        if (reducer === undefined) throw signal("unknown-event-version", `events[${index}].type`);
-        try {
-          final = reducer(final, event);
-        } catch {
-          throw signal("reducer-failed", `events[${index}]`);
-        }
-      });
-    }
+    // Authoritative state: only the emitted events, each applied once, in emitted order.
+    const final = working;
 
     if (snapshot() !== before) throw signal("mutation-detected", "input");
 

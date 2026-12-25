@@ -120,6 +120,7 @@ export function encodeUtilityInputs(
 ): readonly EncodedUtilityInput[] {
   if (captures.length !== draftCount)
     throw new TypeError("utility captures must match the committed routine drafts");
+  // One step's decisions are made on much the same place: the text of what they share is remembered.
   return captures.map((capture) => {
     const { text, bytes } = canonicalDocumentText(capture);
     return { document: text, hash: sha256Hex(bytes) };

@@ -21,8 +21,7 @@ export function canonicalBytes(value: unknown): Uint8Array<ArrayBuffer> {
 
 /** Keep a tagged document and the exact versioned UTF-8 bytes that identify it. */
 export function canonicalDocument(value: unknown) {
-  const node = canonicalNode(value);
-  return { node, bytes: utf8.encode(serializeNode(node)) };
+  return { node: canonicalNode(value), bytes: canonicalBytes(value) };
 }
 
 /** `canonicalDocument` with the document as JSON text, encoded once for the text and its bytes. */
@@ -34,8 +33,4 @@ export function canonicalDocumentText(value: unknown) {
 /** `canonicalBytes` of a value whose node is already JSON text. */
 export function canonicalTextBytes(text: string): Uint8Array<ArrayBuffer> {
   return utf8.encode(`[${JSON.stringify(CANONICAL_ENCODING_VERSION)},${text}]`);
-}
-
-function serializeNode(node: readonly unknown[]): string {
-  return JSON.stringify([CANONICAL_ENCODING_VERSION, node]);
 }

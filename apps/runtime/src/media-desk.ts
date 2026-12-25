@@ -1,9 +1,9 @@
-// The world's side of the optional media desk (issue 1926; docs/protocols/media-desk.md). The world
-// signs upload tickets, file requests and erase requests with its Ed25519 key, accepts only a
-// receipt the desk signed for this world and this sender, and keeps the item's id, kind and words.
-// It passes a file through to a player who may open it and never keeps one. Before a player's first ticket it shows them
-// what happens to the file and takes their yes, and it records each ticket so the player alone can
-// follow it (issue 1929).
+// The world's side of the optional media desk (issue 1926; docs/protocols/media-desk.md). A photo or
+// recording comes in on a request of the player's own (issue 2228): the world checks who sends it,
+// passes the bytes to the desk as they arrive, with a one-use request signed by its Ed25519 key, and
+// keeps no copy. It accepts only a receipt the desk signed for this world and this sender, and keeps
+// the item's id, kind and words. Before a player's first file it shows them what happens to it and
+// takes their yes, and it records each upload so the player alone can follow it (issue 1929).
 
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
@@ -29,13 +29,14 @@ import {
   type PostgreSqlClient,
   withClientTransaction,
 } from "@clockgrove/persistence";
-import { decodeJwt, importJWK, type JWK, jwtVerify, SignJWT } from "jose";
+import { importJWK, type JWK, jwtVerify, SignJWT } from "jose";
 import { now as wallClock } from "./clock.js";
 import type { RuntimeScope } from "./types.js";
 
 const DESK = "clockgrove-media-desk";
 const ALG = "EdDSA";
-export const UPLOAD_LIFETIME_S = 600;
+/** How long an upload the desk hasn't answered keeps its place, and how long a media pass lives. */
+const UPLOAD_LIFETIME_S = 600;
 const REQUEST_LIFETIME_S = 300;
 // Decision: 10 MiB of AAC at 24 kbps is under an hour, and an hour of speech is under 10,000 words.
 export const MAX_WORDS = 65_536;
@@ -48,9 +49,17 @@ const COMPARED_AT_ONCE = 50;
 const ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 // The desk answers an erase within its own deadline; the world gives up a little after.
 const ERASE_TIMEOUT_MS = 30_000;
-// Decision: a player asking whether their page upload is ready waits at most 10 s for the desk's
-// answer, one store read there; a desk that takes longer reads as unreachable, and they ask again.
-const PAGE_ANSWER_TIMEOUT_MS = 10_000;
+// Decision: a player asking how their file's check went waits at most 10 s for the desk's answer,
+// one store read there; a desk that takes longer reads as unreachable, and they ask again.
+const ANSWER_TIMEOUT_MS = 10_000;
+// Decision: the desk gives one file 60 s from the world's request to its verdict; the world gives up
+// a little after.
+const INTAKE_TIMEOUT_MS = 75_000;
+// Decision: a check usually ends in seconds. A sender waits at most 20 s for it once their whole file
+// is with the desk, within the minute most apps wait for a tool; after that they ask again.
+const VERDICT_TIMEOUT_MS = 20_000;
+/** The most bytes the desk takes of a kind (`MAX_BYTES` in apps/media-desk/src/desk.ts). */
+export const MAX_SENT_BYTES = { photo: 25 * 1024 * 1024, sound: 10 * 1024 * 1024 } as const;
 // Decision: a Settings read waits on the optional desk no longer than this; the desk checks its
 // budget again before it makes anything, so a read that could not ask lets nothing past it.
 const BUDGET_TIMEOUT_MS = 2_000;
@@ -59,7 +68,7 @@ export type MediaKind = "photo" | "sound";
 export type WorldMode = "invited" | "open";
 /** What the desk may keep of an item, from the world's bringing rules: its file, or only words. */
 export type MediaKeep = "file" | "words";
-/** The author's optional filters, signed into each ticket: `words` null when bad language is off. */
+/** The author's optional filters, signed into each intake request: `words` null when bad language is off. */
 export interface MediaFilters {
   readonly violence: boolean;
   readonly hate: boolean;
@@ -159,8 +168,8 @@ export interface MediaGoneMessage {
 
 /** Signs what the world asks of the desk and checks what the desk hands back. */
 export interface MediaDeskSigner {
-  /** An upload ticket whose `jti` is `id`, the ticket id the world records. */
-  ticket(
+  /** Passes the desk one file of the sender's; its `jti` is `id`, the upload the world records. */
+  intake(
     world: MediaWorld,
     sender: string,
     kind: MediaKind,
@@ -171,7 +180,7 @@ export interface MediaDeskSigner {
   ): Promise<string>;
   request(
     world: MediaWorld,
-    purpose: "file" | "erase",
+    purpose: "file" | "erase" | "asset",
     sender: string,
     item: string,
   ): Promise<string>;
@@ -179,22 +188,14 @@ export interface MediaDeskSigner {
   pass(world: MediaWorld, sender: string, media: readonly string[]): Promise<string>;
   /** Asks the desk whether the owner's budget is spent. */
   budget(world: MediaWorld, sender: string): Promise<string>;
-  /** Asks the desk what it answered the sender's upload through the page on ticket `ticket`. */
-  answer(world: MediaWorld, sender: string, ticket: string): Promise<string>;
+  /** Asks the desk what it answered the sender's file on the intake request `upload`. */
+  answer(world: MediaWorld, sender: string, upload: string): Promise<string>;
   /** Asks the desk which of the world's items it no longer keeps. */
   compare(world: MediaWorld): Promise<string>;
   /** The desk's signed message that an item is gone; undefined for anything else. */
   gone(token: string): Promise<MediaGoneMessage | undefined>;
-  /**
-   * The desk's receipt for this world and sender. `anyAge` accepts one past its `exp`, for an
-   * erase only: the receipt still proves whose item it is.
-   */
-  receipt(
-    world: MediaWorld,
-    token: string,
-    sender: string,
-    options?: { readonly anyAge?: boolean },
-  ): Promise<MediaReceipt>;
+  /** The desk's receipt for this world and sender. */
+  receipt(world: MediaWorld, token: string, sender: string): Promise<MediaReceipt>;
 }
 
 /** `origin` is the world's runtime origin, named with each world in what it signs and requires. */
@@ -225,23 +226,23 @@ export function mediaDeskSigner(
       .sign(await worldKey);
   };
   return {
-    ticket: (world, sender, kind, mode, keep, filters, id) =>
+    intake: (world, sender, kind, mode, keep, filters, id) =>
       sign(
         world,
-        "media-ticket+jwt",
+        "media-intake+jwt",
         { kind, mode, keep, filters: { ...filters } },
         sender,
-        UPLOAD_LIFETIME_S,
+        REQUEST_LIFETIME_S,
         id,
       ),
     request: (world, purpose, sender, item) =>
       sign(world, `media-${purpose}+jwt`, { item }, sender, REQUEST_LIFETIME_S),
-    // A pass lives as long as an upload ticket: a client reads its settings again within it.
+    // A client reads its settings again within a pass's life.
     pass: (world, sender, media) =>
       sign(world, "media-pass+jwt", { media: media.join(" ") }, sender, UPLOAD_LIFETIME_S),
     budget: (world, sender) => sign(world, "media-budget+jwt", {}, sender, REQUEST_LIFETIME_S),
-    answer: (world, sender, ticket) =>
-      sign(world, "media-answer+jwt", { ticket }, sender, REQUEST_LIFETIME_S),
+    answer: (world, sender, upload) =>
+      sign(world, "media-answer+jwt", { upload }, sender, REQUEST_LIFETIME_S),
     compare: (world) => sign(world, "media-compare+jwt", {}, "world", REQUEST_LIFETIME_S),
     async gone(token) {
       if (token.length > MAX_GONE_LENGTH) return undefined;
@@ -272,12 +273,10 @@ export function mediaDeskSigner(
         return undefined;
       return { world: aud.slice(named.length), sender, item };
     },
-    async receipt(world, token, sender, options = {}) {
+    async receipt(world, token, sender) {
       if (token.length > MAX_RECEIPT_LENGTH) throw new MediaReceiptRefusedError("too long");
       let payload: Record<string, unknown>;
       try {
-        // Any age: checked as at its own issue, so only `exp` is set aside.
-        const at = options.anyAge ? Number(decodeJwt(token).iat) * 1000 : now();
         ({ payload } = await jwtVerify(token, await deskKey, {
           algorithms: [ALG],
           typ: "media-receipt+jwt",
@@ -285,7 +284,7 @@ export function mediaDeskSigner(
           audience: await worldIssuer(origin, world),
           subject: sender,
           requiredClaims: ["iat", "exp"],
-          currentDate: new Date(at),
+          currentDate: new Date(now()),
         }));
       } catch {
         throw new MediaReceiptRefusedError("not the desk's receipt for this sender");
@@ -327,7 +326,7 @@ export interface MediaItems {
   /**
    * Keeps a receipt's item in `state` unless the world has it already, and answers the state it
    * has. With `room`, an item the world doesn't have yet is kept only if the caller may still
-   * bring one of its kind, counted as for a ticket with `room.ticket`'s place free for it, and the
+   * bring one of its kind, counted as for a send with `room.upload`'s place free for it, and the
    * count and the record are one step; otherwise nothing is recorded and the answer says why.
    */
   keep(
@@ -335,8 +334,8 @@ export interface MediaItems {
     scope: RuntimeScope,
     receipt: MediaReceipt,
     state: "kept" | "words",
-    room?: { readonly limits: MediaLimits; readonly ticket?: string },
-  ): Promise<MediaItemState | MediaTicketRefusal>;
+    room?: { readonly limits: MediaLimits; readonly upload: string },
+  ): Promise<MediaItemState | MediaSendRefusal>;
   /** The caller's item. */
   find(
     authorization: RuntimeAuthorizationContext,
@@ -363,7 +362,7 @@ export interface MediaLimits {
 }
 
 /**
- * One lock per world and kind, held to the end of the transaction: a new ticket and a new item of
+ * One lock per world and kind, held to the end of the transaction: a new upload and a new item of
  * the kind are counted one at a time, so two can't both take the last place.
  */
 async function lockKind(client: PostgreSqlClient, scope: RuntimeScope, kind: MediaKind) {
@@ -375,7 +374,7 @@ async function lockKind(client: PostgreSqlClient, scope: RuntimeScope, kind: Med
 
 /**
  * Why the caller has no room for one more of a kind, under `lockKind`: muted, or the player's or
- * the world's limit full. `ticket`, a ticket of the caller's still being checked, is the place the
+ * the world's limit full. `upload`, one of the caller's still being checked, is the place the
  * new one takes, so it isn't counted against it.
  */
 async function noRoom(
@@ -383,21 +382,21 @@ async function noRoom(
   scope: RuntimeScope,
   kind: MediaKind,
   limits: MediaLimits,
-  ticket?: string,
-): Promise<MediaTicketRefusal | undefined> {
+  upload?: string,
+): Promise<MediaSendRefusal | undefined> {
   const world = [scope.tenantId, scope.worldId, kind];
   const { rows } = await client.query("SELECT clockgrove.media_desk_room($1,$2,$3) AS room", world);
   const room = (rows[0] as { room: { muted: boolean; mine: number; world: number } | null }).room;
   if (room === null) throw new Error("media desk room unavailable");
   if (room.muted) return "player_muted";
   const own =
-    ticket === undefined
+    upload === undefined
       ? 0
       : (
           await client.query(
             `SELECT 1 AS own FROM clockgrove.media_desk_tickets WHERE tenant_id=$1 AND world_id=$2
                AND kind=$3 AND ticket_id=$4 AND state='checking' AND expires_at > statement_timestamp()`,
-            [...world, ticket],
+            [...world, upload],
           )
         ).rows.length;
   if (room.mine - own >= limits.perVisitor) return "player_limit";
@@ -428,8 +427,8 @@ export class PostgreSqlMediaItems implements MediaItems {
     scope: RuntimeScope,
     receipt: MediaReceipt,
     state: "kept" | "words",
-    room?: { readonly limits: MediaLimits; readonly ticket?: string },
-  ): Promise<MediaItemState | MediaTicketRefusal> {
+    room?: { readonly limits: MediaLimits; readonly upload: string },
+  ): Promise<MediaItemState | MediaSendRefusal> {
     return withClientTransaction(this.client, { authorization }, async () => {
       // The kind's lock before the item's, as everywhere, so the count and the insert are one step.
       if (room !== undefined) await lockKind(this.client, scope, receipt.kind);
@@ -441,7 +440,7 @@ export class PostgreSqlMediaItems implements MediaItems {
         );
         const refusal =
           rows.length === 0
-            ? await noRoom(this.client, scope, receipt.kind, room.limits, room.ticket)
+            ? await noRoom(this.client, scope, receipt.kind, room.limits, room.upload)
             : undefined;
         if (refusal !== undefined) return refusal;
       }
@@ -539,7 +538,7 @@ export class PostgreSqlMediaItems implements MediaItems {
 }
 
 /**
- * What a player is told before their first ticket: who will see what they bring, which services
+ * What a player is told before their first file: who will see what they bring, which services
  * check it and how to delete it. `version` is the SHA-256 of the rest, so a yes is to these words:
  * when they change, the player is asked again.
  */
@@ -607,7 +606,7 @@ export async function findersNotice(view: BringingView | undefined, expires?: tr
 
 /** What the desk answered a player's upload: one of its refusal categories. */
 const DESK_REFUSED = {
-  ticket: "This upload had no valid ticket from the world, so nothing was kept.",
+  ticket: "This file came without a valid request from the world, so nothing was kept.",
   "too-large": "This file is too large to send, so nothing was kept.",
   "unsupported-type":
     "This kind of file can't be sent here. Send a photo or a voice recording instead.",
@@ -632,62 +631,72 @@ const DESK_REFUSED = {
     "This file's words include language this world doesn't allow, so it was deleted and nothing was kept.",
   budget: "This world has used up its budget for files, so nothing was kept.",
 } as const;
-/** The desk answers that mean a check, or the desk, is down, and `unreachable`: nothing was judged. */
-const NOT_CHECKED = ["unreachable", "check-failed", "timeout", "busy", "photos-off"] as const;
-export const MEDIA_OUTCOMES = [
-  ...(Object.keys(DESK_REFUSED) as (keyof typeof DESK_REFUSED)[]),
-  ...NOT_CHECKED,
-] as const;
-export type MediaOutcome = (typeof MEDIA_OUTCOMES)[number];
-
-/** The sentence a player hears for a ticket that couldn't be checked, whatever the cause. */
-export const NOT_CHECKED_REASON =
-  "It couldn't be checked just now, so nothing was kept. Carry on playing, and try again later.";
+/** The desk's categories for a file it didn't judge, each with its sentence, and the world's own. */
+const NOT_CHECKED = {
+  "check-failed": "This file couldn't be checked, so it was deleted and nothing was kept.",
+  timeout: "Checking this file took too long, so it was deleted and nothing was kept.",
+  busy: "Too many files are being checked right now. Please try again in a little while.",
+  "photos-off": "Photos can't be accepted right now, so nothing was kept.",
+  /** The desk never had all of it. */
+  unreachable:
+    "It couldn't be checked just now, so nothing was kept. Carry on playing, and try again later.",
+  /** The desk had all of it, and its answer never came. */
+  expired:
+    "We never heard how its check went. Ask about it again, or delete it to be sure nothing is kept.",
+} as const;
 const NO_LONGER_ALLOWED =
   "This world no longer takes this kind of file, so it was deleted and nothing was kept.";
-/** A ticket refused when its receipt came, because the player or the world had no room left. */
-const NO_ROOM: Readonly<Record<string, string>> = {
+/** Why the world itself keeps nothing of an upload the desk may have passed. */
+const NOT_KEPT = {
+  "not-allowed": NO_LONGER_ALLOWED,
+  erased: "You deleted this file, so nothing was kept.",
   "player-muted":
     "A moderator muted you before this file was kept, so it was deleted and nothing was kept.",
   "player-limit":
     "You've brought as many of these as this world lets one player bring, so it was deleted and nothing was kept.",
   "world-limit":
     "This world has taken as many of these as it can hold, so it was deleted and nothing was kept.",
+} as const;
+/** The one sentence for each outcome of an upload that didn't pass. */
+const OUTCOME_REASONS: Readonly<Record<string, string>> = {
+  ...DESK_REFUSED,
+  ...NOT_CHECKED,
+  ...NOT_KEPT,
 };
 
-export type MediaTicketState = "checking" | "passed" | "refused" | "unchecked";
+export type MediaUploadState = "checking" | "passed" | "refused" | "unchecked";
 
-/** A ticket as its player follows it. */
-export interface MediaTicket {
-  readonly ticketId: string;
+/** An upload as its player follows it. */
+export interface MediaUpload {
+  readonly uploadId: string;
   readonly kind: MediaKind;
-  readonly state: MediaTicketState;
-  /** Refused or unchecked: what the desk answered, `unreachable`, `expired` or `not-allowed`. */
+  readonly state: MediaUploadState;
+  /** Refused or unchecked: what the desk answered, or the world's own outcome (`NOT_CHECKED`, `NOT_KEPT`). */
   readonly outcome?: string;
   /** Passed: the item the desk's receipt named. */
   readonly item?: string;
 }
 
-/** What the world records of a ticket, before its expiry is read into it. */
-export interface MediaTicketRow extends MediaTicket {
+/** What the world records of an upload, before its expiry is read into it. */
+export interface MediaUploadRow extends MediaUpload {
   /** Still `checking`, past its life: no answer came. */
   readonly expired: boolean;
 }
 
-export type MediaTicketAnswer =
+export type MediaUploadAnswer =
   | { readonly state: "passed"; readonly kind: MediaKind; readonly item: string }
   | { readonly state: "refused" | "unchecked"; readonly outcome: string };
 
 /**
- * The ticket an answer leaves, or why it can't be taken: a ticket is answered once. A receipt for
- * it may still pass a ticket that ran out or couldn't be checked, since the desk did check it, and
+ * The upload an answer leaves, or why it can't be taken: one is answered once. A receipt for
+ * it may still pass one that ran out or couldn't be checked, since the desk did check it, and
  * the same receipt again answers the same.
  */
-export function answerTicket(
-  row: MediaTicketRow,
-  answer: MediaTicketAnswer,
-): MediaTicket | "used" | "mismatch" {
-  const base = { ticketId: row.ticketId, kind: row.kind };
+export function answerUpload(
+  row: MediaUploadRow,
+  answer: MediaUploadAnswer,
+): MediaUpload | "used" | "mismatch" {
+  const base = { uploadId: row.uploadId, kind: row.kind };
   if (answer.state === "passed") {
     if (answer.kind !== row.kind) return "mismatch";
     if (row.state === "passed") return row.item === answer.item ? view(row) : "used";
@@ -698,38 +707,30 @@ export function answerTicket(
   return { ...base, state: answer.state, outcome: answer.outcome };
 }
 
-/** A recorded ticket as its player sees it: one that ran out unanswered couldn't be checked. */
-function view(row: MediaTicketRow): MediaTicket {
-  const { expired, ...ticket } = row;
+/** A recorded upload as its player sees it: one that ran out unanswered couldn't be checked. */
+function view(row: MediaUploadRow): MediaUpload {
+  const { expired, ...upload } = row;
   return expired
-    ? { ticketId: row.ticketId, kind: row.kind, state: "unchecked", outcome: "expired" }
-    : ticket;
+    ? { uploadId: row.uploadId, kind: row.kind, state: "unchecked", outcome: "expired" }
+    : upload;
 }
 
-/** A ticket for the player's status: its state, and in plain words why when it didn't pass. */
-export function followTicket(row: MediaTicketRow): Record<string, unknown> {
-  const ticket = view(row);
-  const reason =
-    ticket.state === "unchecked"
-      ? NOT_CHECKED_REASON
-      : ticket.state === "refused"
-        ? ticket.outcome === "not-allowed"
-          ? NO_LONGER_ALLOWED
-          : (NO_ROOM[ticket.outcome ?? ""] ??
-            DESK_REFUSED[ticket.outcome as keyof typeof DESK_REFUSED])
-        : undefined;
-  return { ...ticket, ...(reason && { reason }) };
+/** An upload for the player's status: its state, and in plain words why when it didn't pass. */
+export function followUpload(row: MediaUploadRow): Record<string, unknown> {
+  const upload = view(row);
+  const reason = upload.outcome === undefined ? undefined : OUTCOME_REASONS[upload.outcome];
+  return { ...upload, ...(reason && { reason }) };
 }
 
-/** Why the world gives no ticket, in the order it asks. */
-export type MediaTicketRefusal = "player_muted" | "player_limit" | "world_limit";
+/** Why the world takes no file, in the order it asks. */
+export type MediaSendRefusal = "player_muted" | "player_limit" | "world_limit";
 
-// Decision: a status read is a short list. A player keeps their latest 20 finished tickets per
-// world; tickets still being checked are never dropped, so the limits count them.
-export const FINISHED_TICKETS_KEPT = 20;
+// Decision: a status read is a short list. A player keeps their latest 20 finished uploads per
+// world; those still being checked are never dropped, so the limits count them.
+export const FINISHED_UPLOADS_KEPT = 20;
 
-/** A player's yes and tickets in one world; each is theirs alone. */
-export interface MediaTickets {
+/** A player's yes and uploads in one world; each is theirs alone. */
+export interface MediaUploads {
   /** The version of the notice the player said yes to, if they have. */
   agreed(
     authorization: RuntimeAuthorizationContext,
@@ -744,48 +745,48 @@ export interface MediaTickets {
   ): Promise<void>;
   withdraw(authorization: RuntimeAuthorizationContext, scope: RuntimeScope): Promise<void>;
   /**
-   * Records a ticket being checked, unless the player is muted or the player's or the world's
+   * Records an upload being checked, unless the player is muted or the player's or the world's
    * limit for the kind has no room; the count and the record are one step.
    */
   issue(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
-    ticket: { readonly id: string; readonly kind: MediaKind; readonly lifetimeS: number },
+    upload: { readonly id: string; readonly kind: MediaKind; readonly lifetimeS: number },
     limits: { readonly perVisitor: number; readonly worldTotal: number },
-  ): Promise<MediaTicketRefusal | undefined>;
-  /** The player's latest tickets, newest first. */
+  ): Promise<MediaSendRefusal | undefined>;
+  /** The player's latest uploads, newest first. */
   list(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
-  ): Promise<readonly MediaTicketRow[]>;
+  ): Promise<readonly MediaUploadRow[]>;
   find(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     id: string,
-  ): Promise<MediaTicketRow | undefined>;
-  /** Takes an answer for the player's ticket, once (`answerTicket`); undefined, no such ticket. */
+  ): Promise<MediaUploadRow | undefined>;
+  /** Takes an answer for the player's upload, once (`answerUpload`); undefined, no such upload. */
   answer(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     id: string,
-    answer: MediaTicketAnswer,
-  ): Promise<MediaTicketRow | "used" | "mismatch" | undefined>;
+    answer: MediaUploadAnswer,
+  ): Promise<MediaUploadRow | "used" | "mismatch" | undefined>;
 }
 
-const TICKET_COLUMNS = `ticket_id, kind, state, outcome, item_id,
+const UPLOAD_COLUMNS = `ticket_id, kind, state, outcome, item_id,
   (state = 'checking' AND expires_at <= statement_timestamp()) AS expired`;
 
-interface TicketRecord {
+interface UploadRecord {
   ticket_id: string;
   kind: MediaKind;
-  state: MediaTicketState;
+  state: MediaUploadState;
   outcome: string | null;
   item_id: string | null;
   expired: boolean;
 }
 
-const ticketRow = (row: TicketRecord): MediaTicketRow => ({
-  ticketId: row.ticket_id,
+const uploadRow = (row: UploadRecord): MediaUploadRow => ({
+  uploadId: row.ticket_id,
   kind: row.kind,
   state: row.state,
   ...(row.outcome !== null && { outcome: row.outcome }),
@@ -793,8 +794,8 @@ const ticketRow = (row: TicketRecord): MediaTicketRow => ({
   expired: row.expired,
 });
 
-/** The yes and tickets in the world's PostgreSQL; the tables' policies show each player only their own. */
-export class PostgreSqlMediaTickets implements MediaTickets {
+/** The yes and uploads in the world's PostgreSQL; the tables' policies show each player only their own. */
+export class PostgreSqlMediaUploads implements MediaUploads {
   constructor(private readonly client: PostgreSqlClient) {}
 
   async agreed(
@@ -844,28 +845,28 @@ export class PostgreSqlMediaTickets implements MediaTickets {
   async issue(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
-    ticket: { readonly id: string; readonly kind: MediaKind; readonly lifetimeS: number },
+    upload: { readonly id: string; readonly kind: MediaKind; readonly lifetimeS: number },
     limits: { readonly perVisitor: number; readonly worldTotal: number },
-  ): Promise<MediaTicketRefusal | undefined> {
+  ): Promise<MediaSendRefusal | undefined> {
     const world = [scope.tenantId, scope.worldId];
     return withClientTransaction(this.client, { authorization }, async () => {
-      // One ticket or new item of a kind at a time per world.
-      await lockKind(this.client, scope, ticket.kind);
-      const refusal = await noRoom(this.client, scope, ticket.kind, limits);
+      // One upload or new item of a kind at a time per world.
+      await lockKind(this.client, scope, upload.kind);
+      const refusal = await noRoom(this.client, scope, upload.kind, limits);
       if (refusal !== undefined) return refusal;
       await this.client.query(
         `DELETE FROM clockgrove.media_desk_tickets WHERE tenant_id=$1 AND world_id=$2 AND ticket_id IN (
            SELECT ticket_id FROM clockgrove.media_desk_tickets WHERE tenant_id=$1 AND world_id=$2
              AND (state <> 'checking' OR expires_at <= statement_timestamp())
            ORDER BY issued_at DESC, ticket_id OFFSET $3)`,
-        [...world, FINISHED_TICKETS_KEPT],
+        [...world, FINISHED_UPLOADS_KEPT],
       );
       await this.client.query(
         `INSERT INTO clockgrove.media_desk_tickets
            (tenant_id,world_id,ticket_id,principal_id,kind,state,issued_at,expires_at)
          VALUES ($1,$2,$3,$4,$5,'checking',statement_timestamp(),
            statement_timestamp() + make_interval(secs => $6))`,
-        [...world, ticket.id, authorization.principalId, ticket.kind, ticket.lifetimeS],
+        [...world, upload.id, authorization.principalId, upload.kind, upload.lifetimeS],
       );
       return undefined;
     });
@@ -874,37 +875,37 @@ export class PostgreSqlMediaTickets implements MediaTickets {
   async list(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
-  ): Promise<readonly MediaTicketRow[]> {
+  ): Promise<readonly MediaUploadRow[]> {
     const { rows } = await withClientTransaction(
       this.client,
       { authorization, begin: "BEGIN READ ONLY" },
       () =>
         this.client.query(
-          `SELECT ${TICKET_COLUMNS} FROM clockgrove.media_desk_tickets
+          `SELECT ${UPLOAD_COLUMNS} FROM clockgrove.media_desk_tickets
            WHERE tenant_id=$1 AND world_id=$2 ORDER BY issued_at DESC, ticket_id LIMIT $3`,
-          [scope.tenantId, scope.worldId, FINISHED_TICKETS_KEPT],
+          [scope.tenantId, scope.worldId, FINISHED_UPLOADS_KEPT],
         ),
     );
-    return (rows as TicketRecord[]).map(ticketRow);
+    return (rows as UploadRecord[]).map(uploadRow);
   }
 
   async find(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     id: string,
-  ): Promise<MediaTicketRow | undefined> {
+  ): Promise<MediaUploadRow | undefined> {
     const { rows } = await withClientTransaction(
       this.client,
       { authorization, begin: "BEGIN READ ONLY" },
       () =>
         this.client.query(
-          `SELECT ${TICKET_COLUMNS} FROM clockgrove.media_desk_tickets
+          `SELECT ${UPLOAD_COLUMNS} FROM clockgrove.media_desk_tickets
            WHERE tenant_id=$1 AND world_id=$2 AND ticket_id=$3`,
           [scope.tenantId, scope.worldId, id],
         ),
     );
-    const row = rows[0] as TicketRecord | undefined;
-    return row && ticketRow(row);
+    const row = rows[0] as UploadRecord | undefined;
+    return row && uploadRow(row);
   }
 
   // The runtime role can't change a row, so an answer is a delete and an insert in one transaction.
@@ -912,23 +913,23 @@ export class PostgreSqlMediaTickets implements MediaTickets {
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     id: string,
-    answer: MediaTicketAnswer,
-  ): Promise<MediaTicketRow | "used" | "mismatch" | undefined> {
+    answer: MediaUploadAnswer,
+  ): Promise<MediaUploadRow | "used" | "mismatch" | undefined> {
     const key = [scope.tenantId, scope.worldId, id];
     return withClientTransaction(this.client, { authorization }, async () => {
-      // Answers to one ticket run one after another, so only the first is taken.
+      // Answers to one upload run one after another, so only the first is taken.
       await this.client.query(
         "SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended('media_desk_ticket' || '/' || $1 || '/' || $2 || '/' || $3, 1929))",
         key,
       );
       const { rows } = await this.client.query(
-        `SELECT ${TICKET_COLUMNS}, issued_at, expires_at FROM clockgrove.media_desk_tickets
+        `SELECT ${UPLOAD_COLUMNS}, issued_at, expires_at FROM clockgrove.media_desk_tickets
          WHERE tenant_id=$1 AND world_id=$2 AND ticket_id=$3`,
         key,
       );
-      const row = rows[0] as (TicketRecord & { issued_at: Date; expires_at: Date }) | undefined;
+      const row = rows[0] as (UploadRecord & { issued_at: Date; expires_at: Date }) | undefined;
       if (row === undefined) return undefined;
-      const next = answerTicket(ticketRow(row), answer);
+      const next = answerUpload(uploadRow(row), answer);
       if (typeof next === "string") return next;
       await this.client.query(
         "DELETE FROM clockgrove.media_desk_tickets WHERE tenant_id=$1 AND world_id=$2 AND ticket_id=$3",
@@ -985,7 +986,7 @@ export interface MediaDeskPort extends DeskAccess {
     context: TrustedExecutionContext,
   ): Promise<BringingView | undefined>;
   items<T>(operation: (items: MediaItems) => Promise<T>): Promise<T>;
-  tickets<T>(operation: (tickets: MediaTickets) => Promise<T>): Promise<T>;
+  uploads<T>(operation: (uploads: MediaUploads) => Promise<T>): Promise<T>;
   /** What became of items brought into the world; absent, erasing one touches the item alone. */
   readonly brought?: BroughtMedia;
   /** True in a private game, whose items go with it when it expires: the notice says so. */
@@ -1021,14 +1022,7 @@ export interface BroughtMedia {
   ): Promise<DeletableMedia | undefined>;
 }
 
-export type MediaRoute =
-  | "status"
-  | "consent"
-  | "ticket"
-  | "report"
-  | "receipt"
-  | "collect"
-  | "erase";
+export type MediaRoute = "status" | "consent" | "send" | "collect" | "erase";
 /**
  * `open` and `file` are the opening of what was played or brought; `open` also answers in a world
  * without a desk, for what its pack's author put there.
@@ -1037,9 +1031,7 @@ export type MediaPath = MediaRoute | "open" | "file";
 export const MEDIA_ROUTES: Readonly<Record<string, MediaPath>> = {
   "/v1/runtime/media/status": "status",
   "/v1/runtime/media/consent": "consent",
-  "/v1/runtime/media/report": "report",
-  "/v1/runtime/media/ticket": "ticket",
-  "/v1/runtime/media/receipt": "receipt",
+  "/v1/runtime/media/send": "send",
   "/v1/runtime/media/collect": "collect",
   "/v1/runtime/media/open": "open",
   "/v1/runtime/media/file": "file",
@@ -1049,19 +1041,16 @@ export const MEDIA_ROUTES: Readonly<Record<string, MediaPath>> = {
 export interface MediaRequest {
   readonly scope: RuntimeScope;
   readonly kind?: MediaKind;
-  readonly receipt?: string;
   readonly item?: string;
   /** Erase: the brought thing, by its id in the world, in place of its item. */
   readonly thing?: string;
-  /** Receipt (optional), report and collect: the ticket the answer is for. */
-  readonly ticketId?: string;
+  /** Collect: the upload the answer is for. Erase: the caller's upload, in place of its item. */
+  readonly uploadId?: string;
   /** Consent: the version of the notice the player says yes to, or false to take the yes back. */
   readonly agree?: string | false;
   /** Open and file: the caller's own play, and what their app can present (`text` when it doesn't say). */
   readonly event?: string;
   readonly presents?: ClientPresents;
-  /** Report: what the desk answered, or `unreachable`. */
-  readonly outcome?: MediaOutcome;
 }
 
 /**
@@ -1077,7 +1066,7 @@ export function bringable(
   return view.level === "full" ? "file" : "words";
 }
 
-/** The author's filters as the ticket carries them to the desk; the pack alone sets them. */
+/** The author's filters as the world's request carries them to the desk; the pack alone sets them. */
 export function mediaFilters(view: BringingView): MediaFilters {
   const { violence, hate, badLanguage } = view.filters;
   return { violence, hate, words: badLanguage === null ? null : [...badLanguage] };
@@ -1087,10 +1076,8 @@ const scopeKeys = ["version", "tenantId", "worldId", "timelineId", "spaceId"];
 const routeKeys: Record<MediaPath, readonly string[]> = {
   status: [],
   consent: ["agree"],
-  ticket: ["kind"],
-  report: ["ticketId", "outcome"],
-  receipt: ["receipt"],
-  collect: ["ticketId"],
+  send: ["kind"],
+  collect: ["uploadId"],
   open: ["event"],
   file: ["event"],
   erase: ["item"],
@@ -1104,13 +1091,16 @@ const uuid = (value: unknown, path: string, what: string): string => {
 
 export function decodeMediaRequest(route: MediaPath, value: unknown): MediaRequest {
   const v = record(value, "media");
-  // An erase names its item, or the receipt that proves the item the sender's, for one the
-  // world never kept, or the thing it became.
-  const other = route === "erase" && ["receipt", "thing"].find((field) => field in v);
+  // An erase names its item, the thing it became or the upload it was sent as.
   // A file is asked for by the caller's play, or by the item they brought.
-  const fields = other ? [other] : route === "file" && "item" in v ? ["item"] : routeKeys[route];
+  const fields =
+    route === "erase" && ("thing" in v || "uploadId" in v)
+      ? ["thing" in v ? "thing" : "uploadId"]
+      : route === "file" && "item" in v
+        ? ["item"]
+        : routeKeys[route];
   const opens = route === "open" || route === "file";
-  const optional = route === "receipt" ? ["ticketId"] : opens ? ["presents"] : [];
+  const optional = opens ? ["presents"] : [];
   exactKeys(v, [...scopeKeys, ...fields], optional, "media");
   literalVersion(v.version, 1, "media.version");
   const scope = decodeBrowserScope({
@@ -1120,7 +1110,7 @@ export function decodeMediaRequest(route: MediaPath, value: unknown): MediaReque
     spaceId: v.spaceId,
   }) as RuntimeScope;
   if (route === "status") return { scope };
-  if (route === "ticket") return { scope, kind: literal(v.kind, ["photo", "sound"], "media.kind") };
+  if (route === "send") return { scope, kind: literal(v.kind, ["photo", "sound"], "media.kind") };
   if (route === "consent") {
     if (v.agree === false) return { scope, agree: false };
     const notice = string(v.agree, "media.agree");
@@ -1138,24 +1128,22 @@ export function decodeMediaRequest(route: MediaPath, value: unknown): MediaReque
         presents: literal(v.presents, CLIENT_PRESENTS, "media.presents"),
       }),
     };
-  if (route === "report")
-    return {
-      scope,
-      ticketId: uuid(v.ticketId, "media.ticketId", "ticket id"),
-      outcome: literal(v.outcome, MEDIA_OUTCOMES, "media.outcome"),
-    };
-  if (route === "collect")
-    return { scope, ticketId: uuid(v.ticketId, "media.ticketId", "ticket id") };
-  if (fields[0] === "receipt")
-    return {
-      scope,
-      receipt: string(v.receipt, "media.receipt"),
-      ...(v.ticketId !== undefined && {
-        ticketId: uuid(v.ticketId, "media.ticketId", "ticket id"),
-      }),
-    };
+  if (fields[0] === "uploadId")
+    return { scope, uploadId: uuid(v.uploadId, "media.uploadId", "upload id") };
   if (fields[0] === "thing") return { scope, thing: decodeOpaqueId(v.thing, "ObjectId") };
   return { scope, item: uuid(v.item, "media.item", "desk item id") };
+}
+
+/** A send's request, from the address the file is posted to: its body is the file alone. */
+export function sendFields(url: string): Record<string, unknown> {
+  const { version, ...fields } = Object.fromEntries(new URL(url).searchParams);
+  return { ...fields, version: version === "1" ? 1 : version };
+}
+
+/** A player's file as it arrives, and its length when the sender says it. */
+export interface SentFile {
+  readonly body: ReadableStream<Uint8Array> | null;
+  readonly length: string | null;
 }
 
 export interface MediaAnswer {
@@ -1167,8 +1155,8 @@ export interface MediaAnswer {
 
 const refused = (status: number, error: string): MediaAnswer => ({ status, body: { error } });
 
-/** Why the world gave no ticket, each in plain words. */
-const TICKET_REFUSALS = {
+/** Why the world took no file, each in plain words. */
+const SEND_REFUSALS = {
   media_consent_needed:
     "Read what happens to what you bring, and say yes to it, before you send anything.",
   media_not_allowed: "This world doesn't take this kind of file.",
@@ -1176,34 +1164,10 @@ const TICKET_REFUSALS = {
   media_player_limit: "You've brought as many of these as this world lets one player bring.",
   media_world_limit: "This world has taken as many of these as it can hold.",
 } as const;
-const noTicket = (error: keyof typeof TICKET_REFUSALS): MediaAnswer => ({
+const notTaken = (error: keyof typeof SEND_REFUSALS): MediaAnswer => ({
   status: 403,
-  body: { error, reason: TICKET_REFUSALS[error] },
+  body: { error, reason: SEND_REFUSALS[error] },
 });
-
-/** A ticket's answer as the player hears it. */
-function answered(result: MediaTicketRow | "used" | "mismatch" | undefined): MediaAnswer {
-  if (result === undefined) return refused(404, "media_ticket_not_found");
-  if (result === "used") return refused(409, "media_ticket_used");
-  if (result === "mismatch") return refused(422, "media_receipt_refused");
-  return { status: 200, body: { ticket: followTicket(result) } };
-}
-
-/** The desk's receipt, or undefined when it is not one for this world and sender. */
-async function checkedReceipt(
-  port: MediaDeskPort,
-  world: MediaWorld,
-  token: string,
-  sender: string,
-  anyAge = false,
-): Promise<MediaReceipt | undefined> {
-  try {
-    return await port.signer.receipt(world, token, sender, { anyAge });
-  } catch (error) {
-    if (error instanceof MediaReceiptRefusedError) return;
-    throw error;
-  }
-}
 
 /**
  * Sends the desk an erase request for the item, waiting at most 30 s; true only once the desk
@@ -1283,66 +1247,151 @@ export async function deskBudgetSpent(
   }
 }
 
-/**
- * What the desk answered an upload through its page, as the desk's `/upload/answer` names it, and
- * the id of the item the ticket gives, whichever way the file was sent and however long ago.
- */
-type DeskPageAnswer = { readonly item: string } & (
+/** What the desk answered one file, and the id of the item its intake request gives. */
+type DeskAnswer = { readonly item: string } & (
   | { readonly status: "waiting" }
   | { readonly status: "passed"; readonly receipt: string }
   | { readonly status: "refused"; readonly category: string }
 );
 
+function deskAnswer(body: Record<string, unknown>): DeskAnswer | undefined {
+  const { item } = body;
+  if (typeof item !== "string" || !ITEM_ID.test(item)) return;
+  if (body.status === "waiting") return { item, status: "waiting" };
+  if (body.status === "passed" && typeof body.receipt === "string")
+    return { item, status: "passed", receipt: body.receipt };
+  if (body.status === "refused" && typeof body.category === "string")
+    return { item, status: "refused", category: body.category };
+  return;
+}
+
 /**
- * Asks the desk, waiting at most 10 s, what it answered the sender's page upload on `ticket`;
- * undefined when it can't be reached or answers outside its contract.
+ * Asks the desk, waiting at most 10 s, what it answered the sender's `upload`; undefined when it
+ * can't be reached or answers outside its contract.
  */
-export async function deskPageAnswer(
+export async function askDeskAnswer(
   port: DeskAccess,
   world: MediaWorld,
   sender: string,
-  ticket: string,
-): Promise<DeskPageAnswer | undefined> {
-  const request = await port.signer.answer(world, sender, ticket);
+  upload: string,
+): Promise<DeskAnswer | undefined> {
+  const request = await port.signer.answer(world, sender, upload);
   try {
-    const answer = await port.fetch(`${port.url}/upload/answer`, {
+    const answer = await port.fetch(`${port.url}/intake/answer`, {
       method: "POST",
       headers: { authorization: `Bearer ${request}` },
-      signal: AbortSignal.timeout(PAGE_ANSWER_TIMEOUT_MS),
+      signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS),
     });
-    if (answer.status !== 200) return;
-    const body = (await answer.json()) as Record<string, unknown>;
-    const { item } = body;
-    if (typeof item !== "string" || !ITEM_ID.test(item)) return;
-    if (body.status === "waiting") return { item, status: "waiting" };
-    if (body.status === "passed" && typeof body.receipt === "string")
-      return { item, status: "passed", receipt: body.receipt };
-    if (body.status === "refused" && typeof body.category === "string")
-      return { item, status: "refused", category: body.category };
+    if (answer.status === 200) return deskAnswer((await answer.json()) as Record<string, unknown>);
   } catch {
     // Unreachable, timed out or not JSON: no answer.
   }
   return undefined;
 }
 
-/** A ticket as collect answers it: with the item's words and what was kept once it passed. */
+/** What became of a file passed to the desk, as far as the world saw. */
+type Passed =
+  /** The desk's own answer; a refusal a person may look at again carries its appeal token. */
+  | { readonly answer: Verdict; readonly appealToken?: string }
+  /** It grew past its kind's limit, and the rest was never read. */
+  | "too-large"
+  /** The desk never had all of it, or said something else: the sender or the desk went away. */
+  | "not-taken"
+  /** The desk has all of it and hasn't answered yet. */
+  | "checking";
+type Verdict =
+  | { readonly status: "passed"; readonly receipt: string }
+  | { readonly status: "refused"; readonly category: string };
+
+/**
+ * Passes a player's file to the desk as it arrives, on `request`, which the desk takes once. The
+ * bytes are counted and let go: none is kept or logged here, and past `limit` no more is read.
+ */
+async function passToDesk(
+  port: DeskAccess,
+  request: string,
+  { body, length }: { body: ReadableStream<Uint8Array>; length: string | null },
+  limit: number,
+): Promise<Passed> {
+  let size = 0;
+  let whole = false;
+  const waiting = new AbortController();
+  let timer = setTimeout(() => waiting.abort(), INTAKE_TIMEOUT_MS);
+  const reader = body.getReader();
+  const counted = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          const { value, done } = await reader.read();
+          if (done) {
+            if (length !== null && Number(length) !== size)
+              throw new Error("the file is shorter than its sender said");
+            whole = true;
+            clearTimeout(timer);
+            timer = setTimeout(() => waiting.abort(), VERDICT_TIMEOUT_MS);
+            return controller.close();
+          }
+          size += value.byteLength;
+          if (size > limit) throw new Error("the file is over its kind's limit");
+          controller.enqueue(value);
+        } catch (error) {
+          // The request is dropped, not ended: a file cut short must never look whole to the desk.
+          waiting.abort();
+          controller.error(error);
+        }
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  try {
+    const response = await port.fetch(`${port.url}/intake`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${request}`, "content-type": "application/octet-stream" },
+      body: counted,
+      signal: waiting.signal,
+      // Node's fetch asks for it with a body that streams.
+      duplex: "half",
+    } as RequestInit);
+    const said = (await response.json()) as Record<string, unknown>;
+    if (said.status === "passed" && typeof said.receipt === "string")
+      return { answer: { status: "passed", receipt: said.receipt } };
+    if (said.error === "media-refused" && typeof said.category === "string")
+      return {
+        answer: { status: "refused", category: said.category },
+        ...(typeof said.appealToken === "string" && { appealToken: said.appealToken }),
+      };
+    if (size <= limit) return "not-taken";
+  } catch {
+    // Unreachable, cut off or not JSON: what the world saw of the file says which.
+  } finally {
+    clearTimeout(timer);
+    // A desk that answered before the whole file came wants no more of it.
+    if (!whole) {
+      waiting.abort();
+      await reader.cancel().catch(() => undefined);
+    }
+  }
+  return size > limit ? "too-large" : whole ? "checking" : "not-taken";
+}
+
+/** An upload as collect answers it: with the item's words and what was kept once it passed. */
 async function collected(
   port: MediaDeskPort,
   authorization: RuntimeAuthorizationContext,
   scope: RuntimeScope,
-  row: MediaTicketRow | undefined,
+  row: MediaUploadRow | undefined,
 ): Promise<MediaAnswer> {
-  if (row === undefined) return refused(404, "media_ticket_not_found");
-  const ticket = followTicket(row);
+  if (row === undefined) return refused(404, "media_upload_not_found");
+  const upload = followUpload(row);
   const item =
     row.state === "passed"
       ? await port.items((store) => store.find(authorization, scope, row.item as string))
       : undefined;
-  // An item erased since is no longer in the world: the ticket alone says it passed.
-  if (item === undefined || item.state === "erased") return { status: 200, body: { ticket } };
+  // An item erased since is no longer in the world: the upload alone says it passed.
+  if (item === undefined || item.state === "erased") return { status: 200, body: { upload } };
   return {
     status: 200,
-    body: { ticket, words: item.words, kept: item.state === "kept" ? "file" : "words" },
+    body: { upload, words: item.words, kept: item.state === "kept" ? "file" : "words" },
   };
 }
 
@@ -1378,13 +1427,147 @@ async function eraseItem(
   return brought === undefined ? {} : { brought };
 }
 
-/** One media route for an authorized member; the caller has checked the scope and the persona. */
+/**
+ * The item the caller's upload gave, for them to erase though the world never heard of it: the
+ * desk's answer lasts a day, its file until it is erased. The desk works the item out from the
+ * player and the upload, so an id that isn't theirs names nothing of anyone's. While the file may
+ * still be in its check there is nothing to erase yet.
+ */
+async function uploadedItem(
+  port: MediaDeskPort,
+  authorization: RuntimeAuthorizationContext,
+  scope: RuntimeScope,
+  sender: string,
+  uploadId: string,
+): Promise<
+  | { readonly refusal: MediaAnswer }
+  | { readonly item: string; readonly row: MediaUploadRow | undefined }
+> {
+  const row = await port.uploads((store) => store.find(authorization, scope, uploadId));
+  if (row?.item !== undefined) return { item: row.item, row };
+  const answer = await askDeskAnswer(port, scope, sender, uploadId);
+  if (answer === undefined) return { refusal: refused(502, "media_desk_unreachable") };
+  if (answer.status === "waiting" && row?.state === "checking" && !row.expired)
+    return {
+      refusal: {
+        status: 409,
+        body: {
+          error: "media_still_checking",
+          reason: "This file is still being checked. Delete it once its check is over.",
+        },
+      },
+    };
+  return { item: answer.item, row };
+}
+
+/**
+ * Keeps what the desk passed as the caller's own, as the rules stand now, and marks their upload.
+ * Answers with the refusal that left the upload as it was, or with the thing to take out of the
+ * world, where the rules no longer take an item that had been brought.
+ */
+async function keepPassed(
+  port: MediaDeskPort,
+  uploadId: string,
+  token: string,
+  scope: RuntimeScope,
+  context: TrustedExecutionContext,
+  authorization: RuntimeAuthorizationContext,
+): Promise<{ readonly refusal?: MediaAnswer; readonly withdraw?: string }> {
+  const sender = context.principalId;
+  const no = (status: number, error: string) => ({ refusal: refused(status, error) });
+  let receipt: MediaReceipt;
+  try {
+    receipt = await port.signer.receipt(scope, token, sender);
+  } catch (error) {
+    if (error instanceof MediaReceiptRefusedError) return no(422, "media_receipt_refused");
+    throw error;
+  }
+  const passed = { state: "passed", kind: receipt.kind, item: receipt.item } as const;
+  const row = await port.uploads((store) => store.find(authorization, scope, uploadId));
+  const next = row && answerUpload(row, passed);
+  if (next === "mismatch") return no(422, "media_receipt_refused");
+  // Answered meanwhile, by another request of the same player: it stands as it was answered.
+  if (next === undefined || next === "used") return {};
+  const mark = (answer: MediaUploadAnswer) =>
+    port.uploads((store) => store.answer(authorization, scope, uploadId, answer));
+  const existing = await port.items((store) => store.find(authorization, scope, receipt.item));
+  if (existing?.state === "erased") return no(410, "media_item_erased");
+  // The rules as they are now decide what stays, whatever the world already has: under `words`
+  // the world keeps the words, with no rule for the kind nothing. The desk holds a file only for
+  // a `file` receipt whose item the world hasn't reduced to its words; that file is erased, and
+  // confirmed gone, before anything less than `file` is recorded, so no row the world writes here
+  // ever names a file its rules don't let it keep. What the rules no longer take at all is erased
+  // whole, with the thing it became if it was brought.
+  const view = await port.bringing(scope, context);
+  const keeps = bringable(view, receipt.kind);
+  const rule = receipt.kind === "photo" ? view?.photograph : view?.recording;
+  const dropped = async (outcome: string) => {
+    const gone = await eraseItem(port, authorization, scope, receipt.item, receipt, sender);
+    if ("refusal" in gone) return gone;
+    await mark({ state: "refused", outcome });
+    return gone.brought?.here ? { withdraw: gone.brought.thing } : {};
+  };
+  if (keeps === undefined || rule === undefined) return dropped("not-allowed");
+  const fileAtDesk = receipt.keep === "file" && existing?.state !== "words";
+  if (fileAtDesk && keeps !== "file" && !(await deskErase(port, scope, sender, receipt.item)))
+    return no(502, "media_desk_unreachable");
+  const wanted = fileAtDesk && keeps === "file" ? "kept" : "words";
+  // A new item takes a place under the player's and the world's limits as an upload does, counted
+  // with the insert, so one that ran out never lets a player keep more than the limits allow; its
+  // own upload, still being checked, is the place it takes. The insert and the erased marker share
+  // the item's key, so an erased item never comes back.
+  const room = { limits: rule, upload: uploadId };
+  const state = await port.items(async (store) => {
+    const held = await store.keep(authorization, scope, receipt, wanted, room);
+    if (wanted === "kept" || held !== "kept") return held;
+    await store.settle(authorization, scope, receipt, "words");
+    return store.keep(authorization, scope, receipt, wanted);
+  });
+  if (state === "erased") return no(410, "media_item_erased");
+  // No room: the world keeps only the erased marker, so the receipt is spent.
+  if (state !== "kept" && state !== "words") return dropped(state.replace("_", "-"));
+  await mark(passed);
+  return {};
+}
+
+/** Records the desk's verdict on the caller's upload, once it gave one, and answers how it stands. */
+async function settleUpload(
+  port: MediaDeskPort,
+  uploadId: string,
+  verdict: Verdict | undefined,
+  scope: RuntimeScope,
+  context: TrustedExecutionContext,
+  authorization: RuntimeAuthorizationContext,
+): Promise<MediaAnswer> {
+  let withdraw: string | undefined;
+  if (verdict?.status === "passed") {
+    const kept = await keepPassed(port, uploadId, verdict.receipt, scope, context, authorization);
+    if (kept.refusal !== undefined) return kept.refusal;
+    withdraw = kept.withdraw;
+  } else if (verdict?.status === "refused") {
+    // In the desk's own word; a category the world doesn't know wasn't judged.
+    const { category } = verdict;
+    const judged = Object.hasOwn(DESK_REFUSED, category);
+    const state = judged ? "refused" : "unchecked";
+    const outcome = judged || Object.hasOwn(NOT_CHECKED, category) ? category : "check-failed";
+    await port.uploads((store) => store.answer(authorization, scope, uploadId, { state, outcome }));
+  }
+  const row = await port.uploads((store) => store.find(authorization, scope, uploadId));
+  const answer = await collected(port, authorization, scope, row);
+  return withdraw === undefined ? answer : { ...answer, withdraw };
+}
+
+/**
+ * One media route for an authorized member; the caller has checked the scope and the persona. `file`
+ * is what a `send` brings: nothing of it is read before every check here has passed.
+ */
 export async function answerMedia(
   port: MediaDeskPort,
   route: MediaRoute,
   input: MediaRequest,
   context: TrustedExecutionContext,
   authorization: RuntimeAuthorizationContext,
+  file?: SentFile,
 ): Promise<MediaAnswer> {
   const sender = context.principalId;
   const { scope } = input;
@@ -1394,207 +1577,122 @@ export async function answerMedia(
     const notice = await mediaNotice(bringing, port.expires);
     if (route === "consent") {
       if (input.agree === false)
-        await port.tickets((store) => store.withdraw(authorization, scope));
+        await port.uploads((store) => store.withdraw(authorization, scope));
       else if (input.agree !== notice.version)
         return { status: 409, body: { error: "media_notice_changed", notice } };
       else {
         const findersOpen = keepsFiles(bringing);
-        await port.tickets((store) =>
+        await port.uploads((store) =>
           store.agree(authorization, scope, notice.version, findersOpen),
         );
       }
       return { status: 200, body: { agreed: input.agree !== false } };
     }
-    const [agreed, tickets] = await port.tickets(
+    const [agreed, uploads] = await port.uploads(
       async (store) =>
         [await store.agreed(authorization, scope), await store.list(authorization, scope)] as const,
     );
     return {
       status: 200,
-      body: { notice, agreed: agreed === notice.version, tickets: tickets.map(followTicket) },
+      body: { notice, agreed: agreed === notice.version, uploads: uploads.map(followUpload) },
     };
   }
-  if (route === "report") {
-    const outcome = input.outcome as MediaOutcome;
-    const state = (NOT_CHECKED as readonly string[]).includes(outcome) ? "unchecked" : "refused";
-    return answered(
-      await port.tickets((store) =>
-        store.answer(authorization, scope, input.ticketId as string, { state, outcome }),
-      ),
-    );
-  }
-  if (route === "ticket") {
+  if (route === "send") {
     const kind = input.kind as MediaKind;
     const view = await port.bringing(scope, context);
-    // No ticket before the player said yes to the notice as it stands now.
+    // Nothing is taken before the player said yes to the notice as it stands now.
     const notice = await mediaNotice(view, port.expires);
-    const agreed = await port.tickets((store) => store.agreed(authorization, scope));
-    if (agreed !== notice.version) return noTicket("media_consent_needed");
-    // Only a kind the world's bringing rules let members bring gets a ticket, and the ticket
+    const agreed = await port.uploads((store) => store.agreed(authorization, scope));
+    if (agreed !== notice.version) return notTaken("media_consent_needed");
+    // Only a kind the world's bringing rules let members bring is taken, and the world's request
     // carries what the rules let the desk keep of it.
     const keep = bringable(view, kind);
     const rule = kind === "photo" ? view?.photograph : view?.recording;
     if (view === undefined || keep === undefined || rule === undefined)
-      return noTicket("media_not_allowed");
-    const id = crypto.randomUUID();
-    const refusal = await port.tickets((store) =>
-      store.issue(authorization, scope, { id, kind, lifetimeS: UPLOAD_LIFETIME_S }, rule),
+      return notTaken("media_not_allowed");
+    if (!file?.body) return refused(400, "media_file_missing");
+    const limit = MAX_SENT_BYTES[kind];
+    const tooLarge = { error: "media_too_large", reason: DESK_REFUSED["too-large"] };
+    if (Number(file.length) > limit) return { status: 413, body: tooLarge };
+    const uploadId = crypto.randomUUID();
+    const refusal = await port.uploads((store) =>
+      store.issue(authorization, scope, { id: uploadId, kind, lifetimeS: UPLOAD_LIFETIME_S }, rule),
     );
-    if (refusal !== undefined) return noTicket(`media_${refusal}`);
+    if (refusal !== undefined) return notTaken(`media_${refusal}`);
     const mode = await port.mode(scope, context);
-    const ticket = await port.signer.ticket(
-      scope,
-      sender,
-      kind,
-      mode,
-      keep,
-      mediaFilters(view),
-      id,
-    );
-    return {
-      status: 200,
-      body: {
-        ticket,
-        ticketId: id,
-        mode,
-        deskUrl: `${port.url}/intake`,
-        // The desk's one-time upload page; the ticket rides in the fragment, which no server sees.
-        pageUrl: `${port.url}/upload#${ticket}`,
-        expiresInS: UPLOAD_LIFETIME_S,
-      },
-    };
-  }
-  if (route === "receipt") {
-    const receipt = await checkedReceipt(port, scope, input.receipt as string, sender);
-    if (receipt === undefined) return refused(422, "media_receipt_refused");
-    // A receipt that names its ticket answers it: only the player's own, and only once.
-    const ticketId = input.ticketId;
-    const passed = { state: "passed", kind: receipt.kind, item: receipt.item } as const;
-    if (ticketId !== undefined) {
-      const ticket = await port.tickets((store) => store.find(authorization, scope, ticketId));
-      const next = ticket && answerTicket(ticket, passed);
-      if (typeof next !== "object") return answered(next);
-    }
-    const follow = (answer: MediaTicketAnswer) =>
-      ticketId === undefined
+    const filters = mediaFilters(view);
+    const request = await port.signer.intake(scope, sender, kind, mode, keep, filters, uploadId);
+    const passed = await passToDesk(port, request, { body: file.body, length: file.length }, limit);
+    const verdict: Verdict | undefined =
+      passed === "checking"
         ? undefined
-        : port.tickets((store) => store.answer(authorization, scope, ticketId, answer));
-    const existing = await port.items((store) => store.find(authorization, scope, receipt.item));
-    if (existing?.state === "erased") return refused(410, "media_item_erased");
-    // The rules as they are now decide what stays, whatever the world already has: under `words`
-    // the world keeps the words, with no rule for the kind nothing. The desk holds a file only for
-    // a `file` receipt whose item the world hasn't reduced to its words; that file is erased, and
-    // confirmed gone, before anything less than `file` is recorded, so no row the world writes here
-    // ever names a file its rules don't let it keep. What the rules no longer take at all is erased
-    // whole, with the thing it became if it was brought.
-    const view = await port.bringing(scope, context);
-    const keeps = bringable(view, receipt.kind);
-    const rule = receipt.kind === "photo" ? view?.photograph : view?.recording;
-    const dropped = async (outcome: string, answer: MediaAnswer): Promise<MediaAnswer> => {
-      const gone = await eraseItem(port, authorization, scope, receipt.item, receipt, sender);
-      if ("refusal" in gone) return gone.refusal;
-      await follow({ state: "refused", outcome });
-      return { ...answer, ...(gone.brought?.here && { withdraw: gone.brought.thing }) };
-    };
-    if (keeps === undefined || rule === undefined)
-      return dropped("not-allowed", refused(403, "media_not_allowed"));
-    const fileAtDesk = receipt.keep === "file" && existing?.state !== "words";
-    if (fileAtDesk && keeps !== "file" && !(await deskErase(port, scope, sender, receipt.item)))
-      return refused(502, "media_desk_unreachable");
-    const wanted = fileAtDesk && keeps === "file" ? "kept" : "words";
-    // A new item takes a place under the player's and the world's limits as a ticket does, counted
-    // with the insert, so neither a ticket answered early nor one that ran out lets a player keep
-    // more than the limits allow; its own ticket, still being checked, is the place it takes. The
-    // insert and the erased marker share the item's key, so an erased item never comes back.
-    const room = { limits: rule, ...(ticketId !== undefined && { ticket: ticketId }) };
-    const state = await port.items(async (store) => {
-      const held = await store.keep(authorization, scope, receipt, wanted, room);
-      if (wanted === "kept" || held !== "kept") return held;
-      await store.settle(authorization, scope, receipt, "words");
-      return store.keep(authorization, scope, receipt, wanted);
-    });
-    // No room: the world keeps only the erased marker, so the receipt is spent.
-    if (state !== "kept" && state !== "words" && state !== "erased")
-      return dropped(state.replace("_", "-"), noTicket(`media_${state}`));
-    if (state === "erased") return refused(410, "media_item_erased");
-    await follow(passed);
-    return {
-      status: 200,
-      body: {
-        item: receipt.item,
-        kind: receipt.kind,
-        words: receipt.words,
-        kept: state === "kept" ? "file" : "words",
-      },
-    };
+        : typeof passed === "string"
+          ? { status: "refused", category: passed === "too-large" ? passed : "unreachable" }
+          : passed.answer;
+    const answer = await settleUpload(port, uploadId, verdict, scope, context, authorization);
+    if (passed === "too-large") return { status: 413, body: { ...tooLarge, ...answer.body } };
+    return typeof passed === "string" || passed.appealToken === undefined
+      ? answer
+      : { ...answer, body: { ...answer.body, appealToken: passed.appealToken } };
   }
   if (route === "collect") {
-    const ticketId = input.ticketId as string;
-    const find = () => port.tickets((store) => store.find(authorization, scope, ticketId));
-    const row = await find();
-    // Only the caller's own ticket: another player's reads as none.
-    if (row === undefined) return refused(404, "media_ticket_not_found");
-    let withdraw: string | undefined;
-    // The desk is asked only while its answer can still change the ticket: one being checked, or
+    const uploadId = input.uploadId as string;
+    const row = await port.uploads((store) => store.find(authorization, scope, uploadId));
+    // Only the caller's own upload: another player's reads as none.
+    if (row === undefined) return refused(404, "media_upload_not_found");
+    let verdict: Verdict | undefined;
+    // The desk is asked only while its answer can still change the upload: one being checked, or
     // one that ran out or couldn't be checked, since a receipt still passes those.
     if (row.state === "checking" || row.state === "unchecked") {
-      const answer = await deskPageAnswer(port, scope, sender, ticketId);
+      const answer = await askDeskAnswer(port, scope, sender, uploadId);
       if (answer === undefined) return refused(502, "media_desk_unreachable");
-      if (answer.status === "passed") {
-        // Recorded exactly as a receipt the player brought, with its ticket; a refusal for want of
-        // room or rules marks the ticket refused, and any other leaves it as it was.
-        const kept = await answerMedia(
-          port,
-          "receipt",
-          { scope, receipt: answer.receipt, ticketId },
-          context,
-          authorization,
-        );
-        if (kept.status !== 200 && kept.status !== 403) return kept;
-        withdraw = kept.withdraw;
-      } else if (answer.status === "refused") {
-        // As a report, but in the desk's own word; a category the world doesn't know wasn't judged.
-        const known = (MEDIA_OUTCOMES as readonly string[]).includes(answer.category);
-        const outcome = known ? answer.category : "check-failed";
-        const state = (NOT_CHECKED as readonly string[]).includes(outcome)
-          ? "unchecked"
-          : "refused";
-        await port.tickets((store) =>
-          store.answer(authorization, scope, ticketId, { state, outcome }),
-        );
-      }
+      if (answer.status !== "waiting") verdict = answer;
     }
-    const answer = await collected(port, authorization, scope, await find());
-    return withdraw === undefined ? answer : { ...answer, withdraw };
+    return settleUpload(port, uploadId, verdict, scope, context, authorization);
   }
   const asked = scope as MediaDeletionScope;
-  // An erase names a kept item, or brings the desk's receipt, of any age, for one the world never
-  // kept: a sender who lost the race to register it can still have it erased.
-  let target: MediaReceipt | undefined;
-  let brought: DeletableMedia | undefined;
-  if (input.receipt !== undefined) {
-    target = await checkedReceipt(port, scope, input.receipt, sender, true);
-    if (target === undefined) return refused(422, "media_receipt_refused");
-    brought = await port.brought?.find(authorization, asked, target.item);
-  } else {
-    brought = await port.brought?.find(authorization, asked, (input.item ?? input.thing) as string);
-    const item = input.item ?? brought?.item;
-    const found =
-      item === undefined
-        ? undefined
-        : await port.items((store) => store.find(authorization, scope, item));
-    if (found !== undefined && found.state !== "erased") target = found;
-    else if (brought === undefined || !(brought.held || brought.here || brought.elsewhere))
-      return refused(404, "media_item_not_found");
+  let item = input.item;
+  if (input.uploadId !== undefined) {
+    const sent = await uploadedItem(port, authorization, scope, sender, input.uploadId);
+    if ("refusal" in sent) return sent.refusal;
+    item = sent.item;
+    const kept = await port.items((store) => store.find(authorization, scope, item as string));
+    if (kept === undefined) {
+      const row = sent.row;
+      // Marked erased in the world too, so no receipt for it is ever taken.
+      const own = row && ({ item, kind: row.kind, keep: "file", words: "" } as const);
+      const gone = await eraseItem(port, authorization, scope, item, own, sender);
+      if ("refusal" in gone) return gone.refusal;
+      if (row !== undefined)
+        await port.uploads((store) =>
+          store.answer(authorization, scope, row.uploadId, { state: "refused", outcome: "erased" }),
+        );
+      return erasedItem(gone.brought);
+    }
   }
+  let target: MediaReceipt | undefined;
+  const brought = await port.brought?.find(authorization, asked, (item ?? input.thing) as string);
+  const named = item ?? brought?.item;
+  const found =
+    named === undefined
+      ? undefined
+      : await port.items((store) => store.find(authorization, scope, named));
+  if (found !== undefined && found.state !== "erased") target = found;
+  else if (brought === undefined || !(brought.held || brought.here || brought.elsewhere))
+    return refused(404, "media_item_not_found");
   // The desk knows the item as its sender's, whoever deletes it. One already erased, whose thing is
   // still there because its withdrawal was lost, has nothing left at the desk.
-  const item = target?.item ?? brought!.item;
+  const erasing = target?.item ?? brought!.item;
   const heldAs = target ? sender : brought!.held ? brought!.sender : undefined;
-  const gone = await eraseItem(port, authorization, scope, item, target, heldAs);
+  const gone = await eraseItem(port, authorization, scope, erasing, target, heldAs);
   if ("refusal" in gone) return gone.refusal;
-  if (gone.brought === undefined) return { status: 200, body: { erased: true } };
-  const { here, elsewhere, thing } = gone.brought;
+  return erasedItem(gone.brought);
+}
+
+/** The answer to an erase that is done, with the thing to take out of the world if it was brought. */
+function erasedItem(brought: DeletableMedia | undefined): MediaAnswer {
+  if (brought === undefined) return { status: 200, body: { erased: true } };
+  const { here, elsewhere, thing } = brought;
   return {
     status: 200,
     body: { erased: true, thing: elsewhere ? "elsewhere" : "withdrawn" },
@@ -1626,14 +1724,26 @@ export interface Openable {
   readonly late: boolean;
   readonly mediaId?: string | undefined;
   readonly assetId?: string | undefined;
+  /** Whether the pack carries the asset's file, which the world's deploy gives its desk. */
+  readonly carried?: boolean | undefined;
 }
+
+/** Whether the pack carries the file of its author's asset `assetId`. */
+export const carriesAsset = (
+  entities: readonly {
+    readonly media?: { readonly assetId?: string; readonly file?: string };
+  }[],
+  assetId: string | undefined,
+): boolean =>
+  assetId !== undefined &&
+  entities.some(({ media }) => media?.assetId === assetId && media.file !== undefined);
 
 export type MediaOpening = {
   readonly kind: (typeof MEDIUM_KINDS)[keyof typeof MEDIUM_KINDS];
   readonly words: string;
 } & (
   | { /** `media/file` gives the file to the same request. */ readonly file: true }
-  | { readonly assetId: string }
+  | { readonly assetId: string /** As above. */; readonly file?: true }
   | { readonly reason: string }
 );
 
@@ -1655,14 +1765,15 @@ export function mediaOpening(
   entitlements: MediaEntitlements,
   desk: DeskAccess | undefined,
 ): MediaOpening {
-  const { mediaId, assetId, words, late } = media;
+  const { mediaId, assetId, carried, words, late } = media;
   const kind = MEDIUM_KINDS[media.kind];
   const allowed = entitlements[kind];
   const only = (reason: string) => ({ kind, words, reason });
   if (!allowed.allowed) return only(MEDIA_REFUSAL_SENTENCES[allowed.reason]);
   if (mediaId === undefined && assetId === undefined) return only(WORDS_ONLY);
   if (late) return only(TOO_LATE);
-  if (mediaId === undefined) return { kind, words, assetId: assetId! };
+  if (mediaId === undefined)
+    return { kind, words, assetId: assetId!, ...(carried && desk && { file: true as const }) };
   return desk ? { kind, words, file: true } : only(NO_FILE);
 }
 
@@ -1696,12 +1807,15 @@ export async function mediaFile(
   const opening = mediaOpening(media, entitlements, desk);
   if (!("file" in opening))
     return refuse(403, "media_file_refused", "reason" in opening ? opening.reason : WORDS_ONLY);
-  const request = await desk.signer.request(world, "file", sender, media.mediaId!);
+  const authored = media.mediaId === undefined;
+  const route = authored ? "asset" : "file";
+  const id = authored ? media.assetId! : media.mediaId!;
+  const request = await desk.signer.request(world, route, sender, id);
   // Only the wait for the desk to begin is limited here: the rest goes as fast as the player reads.
   const waiting = new AbortController();
   const timer = setTimeout(() => waiting.abort(), FILE_TIMEOUT_MS);
   const answer = await desk
-    .fetch(`${desk.url}/file`, {
+    .fetch(`${desk.url}/${route}`, {
       method: "POST",
       headers: { authorization: `Bearer ${request}` },
       signal: waiting.signal,
@@ -1710,9 +1824,12 @@ export async function mediaFile(
     .finally(() => clearTimeout(timer));
   if (answer?.status === 200 && answer.body) {
     const length = answer.headers.get("content-length");
+    const brought = media.kind === "photograph" ? "image/jpeg" : "audio/mp4";
+    // The author's file is of the type the pack's build read from it.
+    const type = (authored && answer.headers.get("content-type")) || brought;
     return new Response(answer.body, {
       headers: {
-        "content-type": media.kind === "photograph" ? "image/jpeg" : "audio/mp4",
+        "content-type": type,
         ...(length !== null && { "content-length": length }),
         "cache-control": "private, no-store",
         "content-disposition": "attachment",
@@ -1721,7 +1838,8 @@ export async function mediaFile(
     });
   }
   await answer?.body?.cancel().catch(() => undefined);
-  // The desk no longer has it: deleted there, whether or not the world has heard.
-  if (answer?.status === 404) return refuse(404, NOT_OPENED.error, NOT_OPENED.reason);
+  // The desk no longer has it: deleted there, whether or not the world has heard. The author's own
+  // is never deleted, so its words stand.
+  if (answer?.status === 404 && !authored) return refuse(404, NOT_OPENED.error, NOT_OPENED.reason);
   return refuse(502, "media_desk_unreachable", NO_FILE);
 }

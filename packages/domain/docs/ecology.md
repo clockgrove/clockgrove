@@ -66,7 +66,7 @@ evaporationRemainder, integratedAt}` and applies them atomically.
 
 Optional `policy.processes` declares scheduled off-screen principals, at most 64. Each has a unique
 `id`, a `principalId`, positive bigint `firstAtMs` and `periodMs` (at most 2^53), and a
-`resource.transfer` command with its version-1 payload. `state.processes` holds `{processId,
+`resource.transfer` or [`amount.settle`](amounts.md#rules-over-world-time) command with its version-1 payload. `state.processes` holds `{processId,
 nextAt}` in policy order. Genesis picks the first cadence instant at or after its epoch.
 
 `process.command-attempted@1` advances the cursor and records the command identity with its success
@@ -82,7 +82,8 @@ a journaled cause:
 - rain collection;
 - a finite plant-stage yield, also after [replanting](plots.md#open-plots-and-visitors);
 - an ordinary transfer from an existing holder, or a settled [trade](trades.md);
-- a declared finite boundary exchange, or its purse payment.
+- a declared finite boundary exchange, or its purse payment;
+- a [recipe or rule](amounts.md) that makes it.
 
 Spoilage, spoiling stages, evaporation, consumption, discard and [plot](plots.md) watering are
 journaled removals. Actors and processes use the
@@ -119,4 +120,4 @@ A paying boundary's export names `paymentObjectId`, another holder of the actor'
 `resource.boundary-paid@1` crediting quantity times `perUnit` from the purse
 ([finite boundary trips](../../kernel/docs/containment.md#finite-boundary-trips)).
 
-[word-budget]: # (930)
+[word-budget]: # (940)

@@ -8,7 +8,7 @@ export type Item = VisitorMap["entities"][number];
 export type Condition = NonNullable<VisitorMap["stateConditions"]>[number];
 
 /** What the handle of a thing whose own id is not public starts with. */
-const HANDLE = "visitor-object-";
+export const HANDLE = "visitor-object-";
 
 /**
  * What a pack's items say, found without walking them. One made over another finds that one's items
@@ -75,33 +75,39 @@ class ItemIndex {
     return this.#lights;
   }
 }
-/** The lists a map's items are in: the pack's own, then what visitors brought. */
-type Items = Pick<VisitorMap, "entities" | "brought">;
+/** The lists a map's items are in: the pack's own, what visitors brought, then what acts made. */
+type Items = Pick<VisitorMap, "entities" | "brought" | "heaps">;
 
 // Each index is kept by the list it is built from, not by the map holding it: an act or a look makes
 // new maps around a pack's lists (its facts, the rooms visitors built), and finds the indexes again.
 const itemIndexes = new WeakMap<VisitorMap["entities"], ItemIndex>();
-/** By the list of what was brought, each made over the index of the pack's own list. */
-const broughtIndexes = new WeakMap<VisitorMap["entities"], ItemIndex>();
+/** By each further list, made over the index of the lists before it. */
+const laterIndexes = new WeakMap<VisitorMap["entities"], ItemIndex>();
 const conditionIndexes = new WeakMap<
   readonly Condition[],
   ReadonlyMap<string, readonly Condition[]>
 >();
 
-export function indexedItems({ entities, brought }: Items): ItemIndex {
+export function indexedItems({ entities, brought, heaps }: Items): ItemIndex {
   let index = op(itemIndexes.get(entities));
   if (!index) {
     index = new ItemIndex();
     for (const item of entities) index.add(item);
     op(itemIndexes.set(entities, index));
   }
-  if (!brought?.length) return index;
-  const known = op(broughtIndexes.get(brought));
-  if (known?.base === index) return known;
-  const over = new ItemIndex(index);
-  for (const item of brought) over.add(item);
-  op(broughtIndexes.set(brought, over));
-  return over;
+  for (const later of [brought, heaps]) {
+    if (!later?.length) continue;
+    const known = op(laterIndexes.get(later));
+    if (known?.base === index) {
+      index = known;
+      continue;
+    }
+    const over: ItemIndex = new ItemIndex(index);
+    for (const item of later) over.add(item);
+    op(laterIndexes.set(later, over));
+    index = over;
+  }
+  return index;
 }
 
 /**

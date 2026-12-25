@@ -15,7 +15,7 @@ Later tools take `{gameId,token}`. Reads preserve turn/journal. Hide app-only tw
   `withdraw_invitation`, `remove_visitor`; anyone `leave_game`.
 - `make_pass {token,gameId?}`, then [elsewhere](../private-games/carry-on.md)
   `use_pass {pass,endOld?}`, like `join_game` or `shared_join`.
-- `game_media`/`game_media_page`/`game_media_bring`/`game_media_delete`:
+- `game_media`/`game_media_send`/`game_media_bring`/`game_media_delete`:
   [media](../private-games/media.md); then `act` `bring {item}`/`play {objectId}`.
 - `news {on?,kinds?,timeZone?,quietHours?,limit?,handle?}` sets a
   [game's](../private-games/news.md) or [world's](../world-news.md) news agreement.

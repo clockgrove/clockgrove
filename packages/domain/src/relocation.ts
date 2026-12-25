@@ -1,5 +1,6 @@
 import type { SpaceId, SpatialFrameId } from "@clockgrove/contracts";
 import { BELIEF_ACT_KINDS } from "./belief-acts.js";
+import { entitiesInside, entitiesNaming, findEntity, withEntities } from "./entity-list.js";
 import type { SemanticPose } from "./spatial.js";
 import type { WorldEntity, WorldState } from "./world.js";
 
@@ -8,16 +9,10 @@ export function withContents(
   entities: readonly WorldEntity[],
   bodies: Iterable<string>,
 ): ReadonlySet<string> {
-  const inside = new Map<string, string[]>();
-  for (const { objectId, containment } of entities) {
-    const container = containment?.containerId;
-    if (container === undefined) continue;
-    const contents = inside.get(container) ?? [];
-    contents.push(objectId);
-    inside.set(container, contents);
-  }
   const moving = new Set(bodies);
-  for (const id of moving) for (const child of inside.get(id) ?? []) moving.add(child);
+  // In id order, as the state lists them, whatever order the list's references hold them in.
+  for (const id of moving)
+    for (const child of [...entitiesInside(entities, id)].sort()) moving.add(child);
   return moving;
 }
 
@@ -51,22 +46,21 @@ export function relocated(
   const frame = state.spatialFrames.find((candidate) => candidate.frameId === frameId);
   if (frame === undefined) return undefined;
   const moving = withContents(state.entities, bodies);
-  const left = new Set(moving);
   const pose = { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin };
-  const entities: WorldEntity[] = [];
-  for (const entity of state.entities) {
-    if (!left.delete(entity.objectId)) {
-      if (entity.locationId !== undefined && moving.has(entity.locationId)) return undefined;
-      const choice = entity.selectedAction;
-      if (choice?.targetObjectId && moving.has(choice.targetObjectId) && LOCAL.has(choice.kind))
-        return undefined;
-      entities.push(entity);
-    } else {
-      if (entity.lifecycle && entity.lifecycle.status !== "active") return undefined;
-      const container = entity.containment?.containerId;
-      if (container !== undefined && !moving.has(container)) return undefined;
-      entities.push(goneTo(entity, spaceId, pose));
+  const gone: [objectId: string, after: WorldEntity][] = [];
+  for (const id of moving) {
+    const entity = findEntity(state.entities, id);
+    if (entity === undefined) return undefined;
+    if (entity.lifecycle && entity.lifecycle.status !== "active") return undefined;
+    const container = entity.containment?.containerId;
+    if (container !== undefined && !moving.has(container)) return undefined;
+    for (const naming of entitiesNaming(state.entities, id)) {
+      if (moving.has(naming)) continue;
+      const { locationId, selectedAction } = findEntity(state.entities, naming)!;
+      if (locationId === id) return undefined;
+      if (selectedAction?.targetObjectId === id && LOCAL.has(selectedAction.kind)) return undefined;
     }
+    gone.push([id, goneTo(entity, spaceId, pose)]);
   }
-  return left.size ? undefined : entities;
+  return withEntities(state.entities, gone);
 }

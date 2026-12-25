@@ -1,9 +1,11 @@
 import { decodeOpaqueId, type ObjectId, type SimTimeMs } from "@clockgrove/contracts";
 import { THING_WANTS, type ThingWant } from "../belief-acts.js";
+import { findEntity } from "../entity-list.js";
 import { EnvironmentValidationError } from "../environment/environment.js";
 import { LIFECYCLE_MAX_KINDS, LIFECYCLE_MAX_STAGES } from "../lifecycle/lifecycle.js";
 import { FIXED_POINT_LIMIT } from "../spatial/parse.js";
 import type { WellbeingPolicy } from "../wellbeing/wellbeing.js";
+import type { WorkPolicy } from "../work.js";
 import type { WorldEntity } from "../world.js";
 
 export const UTILITY_POLICY_VERSION = 1;
@@ -164,6 +166,8 @@ export interface UtilityPolicy {
   }>;
   /** What characters want done with things, 1 to 64, sorted by unique actor and thing. */
   readonly wants?: readonly ThingWant[];
+  /** The residents' working day ([work](../../docs/work.md)); `validateWorkPolicy` checks it. */
+  readonly work?: WorkPolicy;
 }
 
 export type ScriptedKind = "belief" | "memory";
@@ -330,6 +334,7 @@ export function validateUtilityPolicy(
     value !== null && typeof value === "object" && Object.hasOwn(value, "repertoire");
   const hasFamilySafety =
     value !== null && typeof value === "object" && Object.hasOwn(value, "familySafety");
+  const hasWork = value !== null && typeof value === "object" && Object.hasOwn(value, "work");
   const hasPoints =
     value !== null && typeof value === "object" && Object.hasOwn(value, "decisionPoints");
   const hasWants = value !== null && typeof value === "object" && Object.hasOwn(value, "wants");
@@ -353,6 +358,7 @@ export function validateUtilityPolicy(
       ...(hasRepertoire ? ["repertoire"] : []),
       ...(hasFamilySafety ? ["familySafety"] : []),
       ...(hasWants ? ["wants"] : []),
+      ...(hasWork ? ["work"] : []),
     ],
     path,
   );
@@ -896,15 +902,15 @@ export function scriptedCognitionDisagreement(
   if (policy.utility === undefined) return "state.scriptedCognition";
   for (const [index, entry] of record.entries.entries()) {
     const at = `state.scriptedCognition.entries[${index}]`;
-    const actor = state.entities.find((candidate) => candidate.objectId === entry.actorId);
+    const actor = findEntity(state.entities, entry.actorId);
     if (actor === undefined || actor.needs === undefined) return `${at}.actorId`;
     // A dead actor never decides again, so its entries no longer apply and are not checked further.
     if (actor.lifecycle?.status === "dead") continue;
     if (!entityActive(actor)) return `${at}.actorId`;
-    const target = state.entities.find((candidate) => candidate.objectId === entry.targetObjectId);
+    const target = findEntity(state.entities, entry.targetObjectId);
     if (target === undefined || !isUtilityTarget(target)) return `${at}.targetObjectId`;
     if (entry.attributedTo !== undefined) {
-      const source = state.entities.find((candidate) => candidate.objectId === entry.attributedTo);
+      const source = findEntity(state.entities, entry.attributedTo);
       if (source === undefined || source.needs === undefined) return `${at}.attributedTo`;
     }
   }

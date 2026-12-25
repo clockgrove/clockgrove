@@ -145,6 +145,7 @@ function visit(alice: Visitor) {
       at: true,
     },
     { key: "say", by: alice, type: "visitor.say", input: { text: "Thank you" } },
+    { key: "sing", by: alice, type: "visitor.sound", input: { action: { kind: "sing" } } },
     { key: "up", by: alice, input: "north", at: true },
     { key: "far", type: "visitor.whisper", input: { text: "Gone?", recipient: to } },
     { key: "snuff", type: "visitor.sense", input: sense("extinguish", "beacon.hammer") },

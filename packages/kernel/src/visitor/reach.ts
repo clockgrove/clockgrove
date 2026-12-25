@@ -20,6 +20,7 @@ import {
   type Condition,
   foundCondition,
   groupDenial,
+  HANDLE,
   type Item,
   indexedItems,
   visitorHandle,
@@ -310,6 +311,23 @@ export function resolveVisitorSource(
   const resolved = resolveVisitorTarget(policy, current, visitor, operand);
   if (resolved.ok) return resolved.objectId;
   return visitorItemsOf(policy, [operand]).find((item) => !item.discoverBy && !item.group)?.id;
+}
+
+/**
+ * Whom a visitor names to trade with or to ask for help: the canonical id of a grower they can tell
+ * apart, by its public handle, or the operand itself when the pack's policy lists nothing by it (another
+ * visitor, or a grower left out of the policy). Undefined for a grower they have not found or know only as one of a group.
+ */
+export function resolveVisitorParty(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+  operand: string,
+): string | undefined {
+  const known = resolveVisitorSource(policy, current, visitor, operand);
+  if (known !== undefined) return known;
+  if (operand.startsWith(HANDLE) || visitorItemsOf(policy, [operand]).length > 0) return undefined;
+  return operand;
 }
 
 export function visitorConditionDenial(

@@ -1,6 +1,6 @@
 {
   "name": "game_media",
-  "description": "What the player is bringing into this private game, and what will happen to it: `notice` (who will see a photo or recording they bring, the services that check it, how to delete it and that it goes when the game expires, and its `version`), whether they `agreed` to it, and `tickets`, their latest upload tickets, newest first, each `checking`, `passed` (with its `item`), `refused` (with the `reason`) or `unchecked`. The file itself never goes through here: it goes from the player to the world's media desk.",
+  "description": "What the player is bringing into this private game, and what will happen to it: `notice` (who will see a photo or recording they bring, the services that check it, how to delete it and that it goes when the game expires, and its `version`), whether they `agreed` to it, and `uploads`, what they sent lately, newest first, each `checking`, `passed` (with its `item`), `refused` (with the `reason`) or `unchecked`. The player sends a file themselves, from an app that offers it; nobody can send one for them by a link.",
   "inputSchema": {
     "type": "object",
     "properties": {

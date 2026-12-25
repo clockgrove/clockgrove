@@ -1,5 +1,5 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import type {
   CarryingFact,
   decideVisitorAction,
@@ -75,7 +75,8 @@ export interface VisitorPlace {
   readonly policy: VisitorMap;
   readonly anchor: SpaceId | undefined;
   readonly personaId: string;
-  readonly world: Pick<WorldState, "commons" | "simulationTime">;
+  readonly world: Pick<WorldState, "commons" | "plots" | "simulationTime" | "trades">;
+  readonly behavior: WorldBehaviorPolicy;
 }
 
 /** A recorded visitor event, as a replay or the perception catch-up reads it. */
@@ -87,6 +88,7 @@ export interface RecordedVisitorEvent {
   readonly payload?: unknown;
   readonly payloadHash?: string;
   readonly simulationTime?: bigint | string;
+  readonly attribution?: { readonly personaId?: string };
 }
 
 /** Who perceives a recorded act, on the state after it; `undefined` when nobody could. */
@@ -117,13 +119,19 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
   /** Reads a command, or `undefined` when it isn't one of this family's. */
   decode(command: VisitorCommand): DecideVisitorAct<VisitorFamilies[Id]> | undefined;
   /**
-   * The things the act names and the spaces it reaches besides the visitor's own, when it reads only
-   * those. A family without it, or an answer of `undefined`, reads the world whole.
+   * The things the act names, read with what they hold, those read with their whole room (`things`),
+   * and the spaces it reaches besides the visitor's own, when it reads only those. A family without it, or an answer of `undefined`, reads the world whole.
    */
   reads?(
     command: Pick<VisitorCommand, "type" | "payload">,
     place: VisitorPlace,
-  ): { readonly named?: Iterable<string>; readonly spaces?: readonly SpaceId[] } | undefined;
+  ):
+    | {
+        readonly named?: Iterable<string>;
+        readonly things?: readonly string[];
+        readonly spaces?: readonly SpaceId[];
+      }
+    | undefined;
   /**
    * The acts of this family open to a visitor where they stand, which their own words may become.
    * One that turns out not to be allowed is refused as the named command is.
