@@ -6,6 +6,7 @@ import { openBlobStore } from "@clockgrove/grovestore";
 import { decodeJwt } from "jose";
 import { describe, expect, it, vi } from "vitest";
 import { memoryAnswers } from "../src/answers.js";
+import { createDesk } from "../src/desk.js";
 import { groveAnswers } from "../src/keep.js";
 import { REFUSAL_REASONS } from "../src/refusals.js";
 import { fixture, startDesk } from "./recorded.js";
@@ -150,6 +151,7 @@ describe("the desk takes a file only from its world and keeps its answer for it"
           if (answer.status === "passed") throw new Error("the store is out");
           await kept.record(answer, untilMs);
         },
+        finish: kept.finish,
         read: (item, atMs) => kept.read(item, atMs),
         erase: (item) => kept.erase(item),
       },
@@ -185,6 +187,7 @@ describe("the desk takes a file only from its world and keeps its answer for it"
           }
           await kept.record(answer, untilMs);
         },
+        finish: kept.finish,
         read: (item, atMs) => kept.read(item, atMs),
         erase: (item) => kept.erase(item),
       },
@@ -230,7 +233,7 @@ describe("the desk takes a file only from its world and keeps its answer for it"
     const answer = async () =>
       desk.desk.answer(await desk.answerRequest(decodeJwt(ticket).jti as string));
     expect(await desk.desk.intake(ticket, sound.slice())).toMatchObject({ category: "timeout" });
-    return { desk, late, answer };
+    return { desk: { ...desk, jti: decodeJwt(ticket).jti as string }, late, answer };
   }
   const timedOut = { status: "refused", category: "timeout", reason: REFUSAL_REASONS.timeout };
 
@@ -267,6 +270,64 @@ describe("the desk takes a file only from its world and keeps its answer for it"
     await desk.close();
   });
 
+  it("never gives a pass that landed after its deadline from another desk on the store", async () => {
+    const store = await openBlobStore(`file://${await mkdtemp(join(tmpdir(), "answers-"))}`);
+    const kept = groveAnswers(store);
+    const paused = Promise.withResolvers<void>();
+    let landed = false;
+    const { desk, late, answer } = await lateDesk(kept, {
+      async erase(item) {
+        landed = true;
+        await paused.promise;
+        await kept.erase(item);
+      },
+    });
+    const { item } = (await answer())!;
+    late.resolve();
+    await vi.waitFor(() => expect(landed).toBe(true), 5_000);
+    // The late pass is in the store, and the desk that took it back has not corrected it yet.
+    expect(await kept.read(item, Date.now())).toMatchObject({ status: "passed" });
+    expect(await answer()).toMatchObject(timedOut);
+    const fresh = await createDesk({ ...desk.deps, answers: groveAnswers(store) });
+    const read = async (jti: string) => fresh.answer(await desk.answerRequest(jti));
+    expect(await read(desk.jti)).toEqual({ item, status: "waiting" });
+    paused.resolve();
+    await desk.desk.settled();
+    expect(await read(desk.jti)).toEqual({ item, ...timedOut });
+    await fresh.close();
+    await desk.close();
+  });
+
+  it("gives a pass kept in time from another desk once the store took that it is finished", async () => {
+    const store = await openBlobStore(`file://${await mkdtemp(join(tmpdir(), "answers-"))}`);
+    const kept = groveAnswers(store);
+    let tries = 0;
+    const desk = await startDesk("clear", {
+      eraseRetryMs: 5,
+      answers: {
+        ...kept,
+        async finish(item, untilMs) {
+          tries += 1;
+          if (tries === 1) throw new Error("the store is out");
+          await kept.finish(item, untilMs);
+        },
+      },
+    });
+    const ticket = await desk.worldTicket({ kind: "sound", mode: "invited" });
+    const passed = await desk.desk.intake(ticket, sound.slice());
+    expect(passed).toMatchObject({ status: "passed" });
+    await desk.desk.settled();
+    const fresh = await createDesk({ ...desk.deps, answers: groveAnswers(store) });
+    const { item, receipt } = passed as { item: string; receipt: string };
+    expect(await fresh.answer(await desk.answerRequest(decodeJwt(ticket).jti as string))).toEqual({
+      item,
+      status: "passed",
+      receipt,
+    });
+    await fresh.close();
+    await desk.close();
+  });
+
   it("keeps the refusal of a pass taken back though the store erases slower than the deadline", async () => {
     const kept = memoryAnswers();
     const slow = Promise.withResolvers<void>();
@@ -298,18 +359,23 @@ describe("the desk takes a file only from its world and keeps its answer for it"
     const answer = { item, status: "passed", receipt: "PLANTED-RECEIPT" } as const;
     const until = Date.now() + 60_000;
     await groveAnswers(store).record(answer, until);
+    expect(await groveAnswers(store).read(item, Date.now())).toEqual({
+      ...answer,
+      unfinished: true,
+    });
+    await groveAnswers(store).finish(item, until);
     expect(await groveAnswers(store).read(item, Date.now())).toEqual(answer);
     expect(await groveAnswers(store).read(randomUUID(), Date.now())).toBeUndefined();
     expect(await groveAnswers(store).read(item, until)).toBeUndefined();
 
-    const holding = async () => {
+    const holding = async (text = "PLANTED-RECEIPT") => {
       const files = await readdir(folder, { recursive: true, withFileTypes: true });
       const bytes = await Promise.all(
         files
           .filter((file) => file.isFile())
           .map((file) => readFile(join(file.parentPath, file.name))),
       );
-      return bytes.filter((found) => found.includes("PLANTED-RECEIPT")).length;
+      return bytes.filter((found) => found.includes(text)).length;
     };
     expect(await holding()).toBe(1);
     // An erase that failed once its bytes were gone is done again, and one of nothing is no failure.
@@ -317,6 +383,7 @@ describe("the desk takes a file only from its world and keeps its answer for it"
     await expect(groveAnswers(store).erase(item)).rejects.toThrow("the store is out");
     for (const _ of [1, 2]) await groveAnswers(store).erase(item);
     expect(await holding()).toBe(0);
+    expect(await holding(`finished ${item}`)).toBe(0);
     expect(await groveAnswers(store).read(item, Date.now())).toBeUndefined();
   });
 });

@@ -38,6 +38,11 @@ export async function handleAdmittedWorldMcpRequest(
     const principalId = await admission.begin(credential);
     if (application.owner !== undefined && principalId !== application.owner)
       return refusal(403, "authorization_refused");
+    // Before the body: a file in it is sent as it is read, and only a POST runs a tool.
+    if (request.method !== "POST") {
+      await admission.chargeBody(principalId, 0);
+      return refusal(405, "method_refused");
+    }
     let body: McpExchange | Response = { text: "", byteLength: 0 };
     let invalidBody = false;
     let charged = false;
@@ -62,7 +67,6 @@ export async function handleAdmittedWorldMcpRequest(
       );
     if (body instanceof Response) return body;
     if (invalidBody) return refusal(413, "invalid_request_body");
-    if (request.method !== "POST") return refusal(405, "method_refused");
     const admitted = admitWorldMcpGames(application, admission, credential, principalId);
     return await handleWorldMcpRequest(
       admitted,

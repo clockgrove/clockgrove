@@ -29,29 +29,47 @@ export type DeskAnswerView = { readonly item: string } & (
 );
 
 /**
- * The desk's answers, by item id. `record` keeps one until `untilMs`; `read` gives it back any
- * number of times before then; `erase` resolves only once nothing of it is left, since a pass's
- * receipt holds the item's words. Shared by every desk on the store and kept across restarts.
+ * An answer as the store holds it. A pass is `unfinished` until the desk that gave it says it was
+ * kept in time: its own write may land after its deadline, when that desk may be gone, so an
+ * unfinished pass is no answer to any desk that reads it.
+ */
+export type StoredAnswer = DeskAnswer & { readonly unfinished?: true };
+
+/**
+ * The desk's answers, by item id. `record` keeps one until `untilMs`; `finish` makes a recorded pass
+ * count, holds none of its words and may be repeated; `read` gives an answer back any number of
+ * times before it expires; `erase` resolves only once nothing of it is left, since a pass's receipt
+ * holds the item's words. Shared by every desk on the store and kept across restarts.
  */
 export interface DeskAnswers {
   record(answer: DeskAnswer, untilMs: number): Promise<void>;
-  read(item: string, atMs: number): Promise<DeskAnswer | undefined>;
+  finish(item: string, untilMs: number): Promise<void>;
+  read(item: string, atMs: number): Promise<StoredAnswer | undefined>;
   erase(item: string): Promise<void>;
 }
 
 /** One process's memory: enough for a single desk and for tests. */
 export function memoryAnswers(): DeskAnswers {
   const answers = new Map<string, { answer: DeskAnswer; until: number }>();
+  const finished = new Map<string, number>();
   return {
     async record(answer, untilMs) {
       answers.set(answer.item, { answer, until: untilMs });
     },
+    async finish(item, untilMs) {
+      finished.set(item, untilMs);
+    },
     async read(item, atMs) {
       for (const [id, kept] of answers) if (kept.until <= atMs) answers.delete(id);
-      return answers.get(item)?.answer;
+      for (const [id, until] of finished) if (until <= atMs) finished.delete(id);
+      const answer = answers.get(item)?.answer;
+      return answer?.status === "passed" && !finished.has(item)
+        ? { ...answer, unfinished: true }
+        : answer;
     },
     async erase(item) {
       answers.delete(item);
+      finished.delete(item);
     },
   };
 }

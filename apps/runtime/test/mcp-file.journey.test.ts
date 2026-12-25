@@ -11,6 +11,7 @@ import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { guestFileTools } from "../src/guest-tools/send-file.js";
 import { sharedPlay } from "../src/guest-tools/shared-play.js";
 import { readMcpExchange } from "../src/mcp-file.js";
+import { handleAdmittedWorldMcpRequest } from "../src/world-mcp-admission.js";
 import { memberFileTools } from "../src/world-mcp-media.js";
 import type { WorldMcpReadApplication } from "../src/world-mcp-reads.js";
 import { runsTool } from "../src/world-mcp-server.js";
@@ -140,7 +141,7 @@ it("sends a file only under an id the MCP SDK takes, and in an exchange it runs"
         id,
       ).toEqual([]);
       // Before the file, it is refused before anything is asked.
-      const named = call(upload, ARGUMENTS, "}}}").replace("{", `{"jsonrpc":"2.0","id":${id},`);
+      const named = `{"jsonrpc":"2.0","id":${id},${call(upload, ARGUMENTS, "}}}").slice(1)}`;
       expect((await post(named, 16_384)).asked, id).toEqual([]);
     }
     for (const id of ["7", '"seven"']) {
@@ -200,6 +201,37 @@ it("records no yes or no for arguments their tool doesn't take, as guest or memb
         });
         expect(asked, `${name} ${agree}`).toEqual([]);
       }
+    }
+});
+
+it("takes a member's file only from a POST, and reads nothing of any other request", async () => {
+  const scope = { tenantId: "t", worldId: "w", timelineId: "l", spaceId: "s" };
+  const args = { scope, kind: "photo", agree: "a".repeat(64) };
+  for (const file of [randomBytes(64), randomBytes(200 * 1024)])
+    for (const method of ["PUT", "PATCH", "DELETE", "POST"]) {
+      const asked: string[] = [];
+      const fetch = async (request: Request) => {
+        asked.push(new URL(request.url).pathname.split("/").at(-1)!);
+        await request.arrayBuffer();
+        return Response.json({ agreed: true });
+      };
+      const admission = { begin: async () => "member", chargeBody: async () => undefined };
+      const request = new Request(`${WORLD}/mcp`, {
+        method,
+        headers: {
+          authorization: "Bearer member",
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: call(file.toString("base64"), args).replace("game_media_send", "media_send"),
+      });
+      const answer = await handleAdmittedWorldMcpRequest(
+        { fetch } as unknown as Parameters<typeof handleAdmittedWorldMcpRequest>[0],
+        admission as unknown as Parameters<typeof handleAdmittedWorldMcpRequest>[1],
+        request,
+      );
+      if (method === "POST") expect(asked.slice(0, 2)).toEqual(["consent", "send"]);
+      else expect([answer.status, asked, request.bodyUsed], method).toEqual([405, [], false]);
     }
 });
 
