@@ -24,11 +24,27 @@ export const AUTHORING_COMPILER_VERSION = "world-changeset@1";
 export const AUTHORING_COMPILER_OUTPUT = z.strictObject({ changeset: z.string() });
 
 /**
- * The world as an author may show it to a model: not who visits it, what each of them found, or what is
- * in whose hands. A proposal is still validated against the world whole.
+ * The world as an author may show it to a model: not who visits it, what each of them found, what is
+ * in whose hands, who plays or talks with whom, or who a plot, room or promise names. A proposal is
+ * still validated against the world whole.
  */
-export function authoringView({ visitors: _, ...world }: WorldState): WorldState {
-  return { ...world, entities: world.entities.map(({ heldBy: _held, ...thing }) => thing) };
+export function authoringView({
+  visitors = [],
+  games: _games,
+  exchanges: _exchanges,
+  ...world
+}: WorldState): WorldState {
+  const people = new Set<unknown>(
+    visitors.flatMap((one) => [one.principalId, one.worldMembershipId, one.personaId]),
+  );
+  const unnamed = (value: unknown): unknown => {
+    if (people.has(value)) return "a visitor";
+    if (Array.isArray(value)) return value.map(unnamed);
+    if (value === null || typeof value !== "object") return value;
+    return Object.fromEntries(Object.entries(value).map(([key, part]) => [key, unnamed(part)]));
+  };
+  const entities = world.entities.map(({ heldBy: _held, ...thing }) => thing);
+  return unnamed({ ...world, entities }) as WorldState;
 }
 
 /** Retrieve only authorized physical and installed authoring context, propose, then validate.

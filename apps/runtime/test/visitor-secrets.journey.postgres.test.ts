@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 4
 // test-claim: What a visitor holds in a closed hand and what they alone found, now rows of the
-//   world's state, are in no answer another visitor is given and in no author's prompt
+//   world's state, are in no answer another visitor is given and in no author's prompt, which
+//   names no visitor either
 
 import { VISITOR_SENSE } from "@clockgrove/application";
 import { decodeOpaqueId, NO_SCENE_INTEREST } from "@clockgrove/contracts";
@@ -14,7 +15,7 @@ import {
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
-import { compileAuthoringRequest } from "../src/authoring-compiler.js";
+import { authoringView, compileAuthoringRequest } from "../src/authoring-compiler.js";
 import { readGuestPerceptions, readVisitorPage } from "../src/guest-perceptions.js";
 import {
   PostgreSqlAwaySummaryReader,
@@ -116,7 +117,8 @@ it("answers another visitor without what is held or was found", async () => {
     // The finder feels along the wall and closes a hand on the relic before anyone else is here.
     await submit("finder-join");
     await submit("feel", sense("touch"), null, finder, VISITOR_SENSE);
-    await submit("take", { kind: "pickup", objectId: "beacon.hammer" }, 0n);
+    // The game that takes the finder in records two events of its own.
+    await submit("take", { kind: "pickup", objectId: "beacon.hammer" }, 2n);
     await submit("away", "north");
     const answers: unknown[] = [await submit("other-join", undefined, null, other)];
     await submit("back", "south");
@@ -139,6 +141,10 @@ it("answers another visitor without what is held or was found", async () => {
     for (const value of ["beacon.hammer", PLANTED.found]) expect(own).toContain(value);
     for (const value of ["heldBy", "beacon.desk", finder.worldMembershipId])
       expect(rows).toContain(value);
+    const parts = await sql(
+      "SELECT string_agg(held::text,' ') FROM clockgrove.partition_states held",
+    );
+    for (const value of ["vigil", finder.worldMembershipId]) expect(parts).toContain(value);
     // What an author's request shows a model holds the things, and nothing of who visits.
     let prompt = "";
     await sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-author')
@@ -166,6 +172,17 @@ it("answers another visitor without what is held or was found", async () => {
     expect(prompt).toContain("beacon.hammer");
     for (const value of [finder.worldMembershipId, finder.personaId, "heldBy", "discoveries"])
       expect(prompt, value).not.toContain(value);
+    // Nor does it name them where a plot, a promise or a talk does.
+    const { personaId } = finder;
+    const shown = authoringView({
+      visitors: [finder],
+      entities: [],
+      plots: [{ plotId: "bed", holderPersonaId: personaId, helpers: [{ personaId, uses: [] }] }],
+      promises: [{ promiseId: "word", recipientId: personaId, deadline: 1n }],
+      exchanges: [{ actorId: "keeper", personaId, until: 1n }],
+    } as never);
+    expect(shown).toMatchObject({ plots: [{ plotId: "bed" }], promises: [{ deadline: 1n }] });
+    expect(text(shown)).not.toContain(personaId);
 
     // The other visitor was told the finder is there, and what they said, but none of the rest.
     expect(text(answers)).toContain("Hello again");

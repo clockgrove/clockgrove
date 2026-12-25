@@ -111,6 +111,26 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
           ? { ...item, name: PLANTED.found, discoverBy: "touch" }
           : item;
       }),
+      // A game that starts with the world takes in whoever arrives.
+      games: [
+        {
+          id: "vigil",
+          name: "Vigil",
+          about: "Keep the light.",
+          players: { min: 1, max: 4 },
+          start: { on: "world" },
+          endings: [
+            {
+              id: "dawn",
+              name: "Dawn",
+              how: "Time passes.",
+              says: "It is dawn.",
+              when: { is: "elapsed", ms: 1_000_000_000 },
+              result: "win",
+            },
+          ],
+        },
+      ],
     });
     source.resources[path] = bytes;
     source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
