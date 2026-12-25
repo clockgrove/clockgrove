@@ -30,7 +30,9 @@ Each fact comes with the senses that told it:
 
 The body fact `senses` limits a visitor to those it lists; without it they have all of them. A
 character is seen, never handled. To a visitor without sight, a look names what is there and
-describes none of it (`sightless`), so the look beside the answer tells no more than the answer.
+describes none of it. A look gives an exact count (`counted`), and what can be made from those counts
+(`makes`), only of held amounts whose number looking closely would tell (`canCount`). So the look
+beside the answer tells no more than the answer.
 
 ## What is not told
 

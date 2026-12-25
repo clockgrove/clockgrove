@@ -57,10 +57,38 @@ const ALTERED: ReadonlySet<string> = new Set(["marked", "opened", "broken", "con
 
 type Learned = Omit<ExaminedFact, "senses"> & { readonly by: readonly FactSense[] };
 
+/** The senses that tell how many there are of an amount. */
+const COUNTED_BY: readonly FactSense[] = ["sight", "touch"];
+
 /** The senses every visitor's body has: all of them unless the pack's facts list fewer. */
-export function visitorBodySenses(policy: Pick<CarryingMap, "facts">): readonly FactSense[] {
-  const own = visitorFact(policy as CarryingMap, VISITOR_BODY_KIND, "senses");
+export function visitorBodySenses(
+  policy: Pick<CarryingMap, "bodySenses" | "facts">,
+): readonly FactSense[] {
+  const own = policy.bodySenses ?? visitorFact(policy as CarryingMap, VISITOR_BODY_KIND, "senses");
   return FACT_SENSES.filter((sense) => !Array.isArray(own) || own.includes(sense));
+}
+
+/** The senses of a visitor's body that reach a thing at hand, in the light or the dark. */
+function sensesReaching(
+  policy: Pick<CarryingMap, "bodySenses" | "facts">,
+  thing: WorldEntity,
+  lit: boolean,
+): readonly FactSense[] {
+  return visitorBodySenses(policy).filter(
+    (sense) =>
+      (lit || sense !== "sight") &&
+      // Nobody is handled by being looked at.
+      (sense === "sight" || !hasCharacter(thing)),
+  );
+}
+
+/** Whether a visitor's body can count an amount in its hands, as looking closely at it would. */
+export function canCount(
+  policy: Pick<CarryingMap, "bodySenses" | "facts">,
+  thing: WorldEntity,
+  lit: boolean,
+): boolean {
+  return sensesReaching(policy, thing, lit).some((sense) => COUNTED_BY.includes(sense));
 }
 
 /**
@@ -125,7 +153,7 @@ function factsOf(
       ? [
           {
             fact: "amount",
-            by: ["sight", "touch"] as const,
+            by: COUNTED_BY,
             value: inHand ? thing.resource!.quantity : countInWords(thing.resource!.quantity),
             words: amountInWords(kind, thing.resource!.quantity),
           },
@@ -169,12 +197,7 @@ export function examineThing(
   );
   // In the dark only what is in hand, or was found by touch or ear, can be told from the rest.
   if (!thing || !view || !(lit || inHand || item.discoverBy)) return unknown;
-  const senses = visitorBodySenses(policy).filter(
-    (sense) =>
-      (lit || sense !== "sight") &&
-      // Nobody is handled by being looked at.
-      (sense === "sight" || !hasCharacter(thing)),
-  );
+  const senses = sensesReaching(policy, thing, lit);
   const facts = factsOf(policy, current.state, thing, inHand).flatMap(
     ({ by, fact, value, words }) => {
       const told = senses.filter((sense) => by.includes(sense));

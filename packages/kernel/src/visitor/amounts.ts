@@ -142,29 +142,32 @@ export function heldAmounts(
     );
 }
 
-/** What a visitor knows to the unit: the amounts in their own hands. */
+/** What a visitor knows to the unit: the amounts in their own hands that their body `counts`. */
 export function countedAmounts(
   policy: Pick<VisitorMap, "amounts">,
   current: MobilityState,
   personaId: WorldPersonaId,
+  counts: (thing: WorldEntity) => boolean = () => true,
 ): readonly { readonly id: ObjectId; readonly count: number; readonly unit: string }[] {
-  return heldAmounts(current, personaId).flatMap(({ objectId, resource }) => {
+  const held = heldAmounts(current, personaId).filter(counts);
+  return held.flatMap(({ objectId, resource }) => {
     const kind = amountKind(policy, resource!.kind);
     const count = resource!.quantity;
     return kind ? [{ id: objectId, count, unit: count === 1 ? kind.one : kind.many }] : [];
   });
 }
 
-/** What a visitor has enough of in their hands to make once. */
+/** What a visitor has enough of in their hands to make once, by the amounts their body `counts`. */
 export function makeableFrom(
   { amounts }: Pick<VisitorMap, "amounts">,
   current: MobilityState,
   personaId: WorldPersonaId,
+  counts: (thing: WorldEntity) => boolean = () => true,
 ): readonly { readonly id: string; readonly name: string }[] {
   const recipes = amounts?.recipes ?? [];
   if (recipes.length === 0) return [];
   const held = new Map<string, number>();
-  for (const { resource } of heldAmounts(current, personaId))
+  for (const { resource } of heldAmounts(current, personaId).filter(counts))
     held.set(resource!.kind, (held.get(resource!.kind) ?? 0) + resource!.quantity);
   return recipes
     .filter(({ uses }) => uses.every(({ kind, quantity }) => (held.get(kind) ?? 0) >= quantity))

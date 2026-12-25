@@ -1,6 +1,7 @@
 import type { BringingPolicy } from "@clockgrove/contracts";
 import type { AmountsPolicy, CommonsPolicy, GameDeclaration } from "@clockgrove/domain";
 import type { StandingSound } from "../standing-sounds.js";
+import type { FactSense } from "./plain-facts.js";
 import type { VisitorMobility } from "./possessions.js";
 
 export interface Description {
@@ -89,8 +90,11 @@ export interface VisitorMap {
    * a list of its own so that a new one never copies the pack's; the index of a map's items covers both.
    */
   readonly brought?: VisitorMap["entities"];
-  /** Its visitors' bodies have no sight: a look names what is there and describes none of it. */
-  readonly sightless?: true;
+  /**
+   * The senses its visitors' bodies have, when they lack any. Without sight a look names what is
+   * there and describes none of it.
+   */
+  readonly bodySenses?: readonly FactSense[];
   /** The kinds of the world's behaviour policy that come in amounts (`withAmounts`). */
   readonly amounts?: AmountsPolicy;
   /** What acts divided off or made, as if it followed `brought`; read from the state each time. */

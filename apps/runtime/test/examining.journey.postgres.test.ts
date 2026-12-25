@@ -46,10 +46,12 @@ const lighthouse = async (
   facts = FACTS,
   extra: object = {},
   stacks?: Record<string, readonly [string, number]>,
+  recipes?: readonly object[],
 ) =>
   (await guestWorlds(onTestFinished))("facts", true, undefined, {
     facts,
     ...(stacks && { stacks }),
+    ...(recipes && { recipes }),
     policy: ({ spaces }) => ({
       ...extra,
       spaces: spaces.map((room) => (room.id === "beacon.gallery" ? { ...room, dark: true } : room)),
@@ -279,7 +281,15 @@ it("tells a body that only hears nothing by sight, in the answer or the look bes
   const hears = FACTS.map((each) =>
     each.fact === "senses" ? { ...each, value: ["hearing"] } : each,
   );
-  const { call } = await lighthouse(onTestFinished, hears);
+  const cord = {
+    id: "cord",
+    name: "A cord",
+    uses: [{ kind: "log", quantity: 8 }],
+    makes: { kind: "coin", quantity: 1 },
+  };
+  const stacks = { "axe-01": ["log", 20], chest: ["coin", 3] } as const;
+  const world = (facts: typeof FACTS) => lighthouse(onTestFinished, facts, {}, stacks, [cord]);
+  const [{ call }, sighted] = await Promise.all([world(hears), world(FACTS)]);
   const [one, other] = [
     (await call("shared_join")).value as Guest,
     (await call("shared_join")).value as Guest,
@@ -296,6 +306,26 @@ it("tells a body that only hears nothing by sight, in the answer or the look bes
   const things = JSON.stringify(look);
   expect(things).toContain("beacon.desk");
   expect(things).not.toMatch(/deep mark|bolted/u);
+  /** What a player's look and close look tell of the twenty logs in their hands. */
+  const holding = async (at: typeof call, token: string) => {
+    const logs = "beacon.axe-01";
+    const { look } = (await at("shared_carry", { token, act: "pickup", thingId: logs })).value;
+    const { outcome } = (await at("shared_examine", { token, target: logs })).value;
+    const amount = outcome.examined.facts.find(({ fact }: { fact: string }) => fact === "amount");
+    return { counted: look.counted, makes: look.makes, amount: amount?.value };
+  };
+  expect(await holding(call, one.token)).toEqual({});
+  const { token } = (await sighted.call("shared_join")).value as Guest;
+  expect(await holding(sighted.call, token)).toEqual({
+    counted: [{ id: "beacon.axe-01", count: 20, unit: "logs" }],
+    makes: [{ id: "cord", name: "A cord" }],
+    amount: 20,
+  });
+  // They may still try, and are answered as anyone is.
+  const cut = { kind: "amount-divide", objectId: "beacon.axe-01", quantity: 4 };
+  const divided = (await call("shared_commons", { token: one.token, ...cut })).value;
+  expect(divided.outcome.status).toBe("committed");
+  expect(divided.look).not.toHaveProperty("counted");
   // Nor do they see another look closely.
   const { items } = (await call("shared_wait", { token: other.token })).value;
   expect(items.filter(({ category }: { category: string }) => category === "examine")).toEqual([]);

@@ -1,12 +1,14 @@
 // test-tier: 0
 // test-seconds: 0.1
-// test-claim: Looking closely weighs and counts an amount as it is now, to the unit only for its
-//   holder, tells a body without sight nothing by sight, and is seen by characters with needs alone
+// test-claim: Looking closely weighs and counts an amount as it is now, to the unit only for a
+//   holder whose senses reach it, tells a body without sight nothing by sight, and is seen by characters with needs alone
 
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldEntity } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
+  canCount,
+  countedAmounts,
   emptyVisitorSenses,
   examineThing,
   examiningWitnesses,
@@ -91,7 +93,7 @@ it("tells a body without sight nothing by sight, in the look beside the answer t
     facts: [],
   });
   const observer = { personaId: me, senses: emptyVisitorSenses };
-  const blind = Object.assign(map(false), { sightless: true } as const);
+  const blind = Object.assign(map(false), { bodySenses: ["hearing"] } as const);
   const look = lookAsVisitor(blind, zone, state, [], observer);
   expect(look).toMatchObject({ name: "Zone", description: "You cannot see." });
   expect(look.ok && look.entities).toContainEqual({
@@ -100,6 +102,25 @@ it("tells a body without sight nothing by sight, in the look beside the answer t
     description: "You cannot see it.",
   });
   expect(JSON.stringify(look)).not.toMatch(/mark|twenty|several/iu);
+});
+
+it("counts what is held only by a sense that reaches it", () => {
+  const possessions = ["pile", "flock"].map((objectId) => ({
+    objectId,
+    holder: { kind: "persona", personaId: me },
+  }));
+  const flock = logs("flock", 5, { needs: {} } as never);
+  const current = { state: { entities: [logs("pile", 17), flock] }, possessions } as never;
+  const counted = (lit: boolean, ...own: object[]) => {
+    const policy = map(false, ...own);
+    return countedAmounts(policy, current, me, (held) => canCount(policy, held, lit)).map(
+      ({ count }) => count,
+    );
+  };
+  const body = (...senses: string[]) => fact("visitor", "senses", senses);
+  expect([counted(true), counted(false)]).toEqual([[17, 5], [17]]);
+  expect([counted(true, body("touch")), counted(true, body("sight"))]).toEqual([[17], [17, 5]]);
+  expect([counted(false, body("sight")), counted(true, body("hearing"))]).toEqual([[], []]);
 });
 
 it("is seen by every living character there", () => {
