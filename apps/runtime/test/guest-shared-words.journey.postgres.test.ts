@@ -4,6 +4,7 @@
 //   shared world become that one named act and nothing more, recorded and replayed with no model;
 //   words that fit none are refused with what they could try, at no cost in time.
 
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { VisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -25,51 +26,32 @@ import {
   poster,
   type World,
 } from "./guest-shared-world.js";
-import { type Case, type FamilyWords, PHOTO, picksOf } from "./guest-word-case.js";
+import { type Case, type FamilyWords, PHOTO } from "./guest-word-case.js";
 import { wickerfold } from "./wickerfold-world.js";
-
-declare global {
-  interface ImportMeta {
-    /** Vite's, which Vitest runs these files through: a file it finds is one the test imports. */
-    glob<T>(
-      pattern: string,
-      options: { readonly eager: true; readonly import: string },
-    ): Readonly<Record<string, T>>;
-  }
-}
 
 const tallowmere = fileURLToPath(new URL("../../../worlds/tallowmere", import.meta.url));
 
-/** Every family's part, by its file's name. */
-const familyWords = Object.fromEntries(
-  Object.entries(
-    import.meta.glob<FamilyWords>("./guest-shared-words/*.ts", { eager: true, import: "words" }),
-  ).flatMap(([file, words]) =>
-    words ? [[file.slice("./guest-shared-words/".length, -".ts".length), words]] : [],
-  ),
+/** Every family's part, from its own file. */
+// @ts-expect-error -- Vite's own, which Vitest runs this through: each file found is one it imports.
+const found: Readonly<Record<string, FamilyWords | undefined>> = import.meta.glob(
+  "./guest-shared-words/*.ts",
+  { eager: true, import: "words" },
 );
-
-const said = Object.entries(familyWords)
-  .flatMap(([id, words]) => ("says" in words ? [{ id, ...words }] : []))
+const families = Object.entries(found).flatMap(([file, words]) =>
+  words ? [{ id: basename(file, ".ts"), ...words }] : [],
+);
+const said = families
+  .flatMap((family) => ("says" in family ? [family] : []))
   .sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
 
 /** One world's cases, by family, in the order its guest says them. */
 const casesOf = (world: "lighthouse" | "town" | "farm") =>
   Object.fromEntries(said.filter((one) => one.world === world).map(({ id, says }) => [id, says]));
 
-/** What the stub picks for every family's words. */
-const familyScript: RefereeScript = Object.assign(
-  {},
-  ...said.map(({ id, says, script }) => ({ ...picksOf({ [id]: says }), ...script })),
-);
-
 /** The lighthouse with what every family's case needs in it. */
 const lighthouseFor = {
-  stacks: Object.assign({}, ...said.map(({ stacks }) => stacks)) as Record<
-    string,
-    readonly [string, number]
-  >,
-  policy: (policy: VisitorPolicy): Record<string, unknown> => ({
+  stacks: Object.assign({}, ...said.map(({ stacks }) => stacks)),
+  policy: (policy: VisitorPolicy) => ({
     ...Object.assign({}, ...said.map((one) => one.policy)),
     entities: policy.entities.map((item) =>
       Object.assign({}, item, ...said.map(({ things }) => things?.[item.id])),
@@ -78,7 +60,10 @@ const lighthouseFor = {
 };
 
 const NONE = "I turn the lighthouse into a swan.";
-const refereeScript: RefereeScript = { ...familyScript, [NONE]: { kind: "none" } };
+const refereeScript: RefereeScript = Object.assign(
+  { [NONE]: { kind: "none" } },
+  ...said.map(({ says, script }) => ({ [says.words]: says.picks, ...script })),
+);
 
 /** Says each case's words in turn: each becomes its own family's one act, and nothing else. */
 async function sayEach(world: World, token: string, cases: Readonly<Record<string, Case>>) {
@@ -109,15 +94,12 @@ it("turns a guest's own words into one act of every family, or none", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
   // A family words never reach says so in its file; one with no file fails here.
-  expect(Object.keys(familyWords).sort()).toEqual(visitorFamilies.map(({ id }) => id).sort());
+  expect(families.map(({ id }) => id).sort()).toEqual(visitorFamilies.map(({ id }) => id).sort());
   const [lighthouse, town, farm] = [casesOf("lighthouse"), casesOf("town"), casesOf("farm")];
   const start = await guestWorlds(onTestFinished);
   const market = start("market", true, tallowmere, { refereeScript });
   const green = start("green", true, wickerfold, { refereeScript });
-  const world = await start("hall", true, undefined, {
-    refereeScript,
-    ...lighthouseFor,
-  });
+  const world = await start("hall", true, undefined, { refereeScript, ...lighthouseFor });
   const { call } = world;
   const { token } = (await call("shared_join")).value;
   const { events, head, read, replays } = journalOf(world);

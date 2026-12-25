@@ -48,13 +48,14 @@ const later = readdirSync(migrations)
   .sort()
   .map((name) => readFileSync(new URL(name, migrations), "utf8"));
 
+const DEFINITION =
+  /^(?:DROP FUNCTION (?:IF EXISTS )?clockgrove\.(\w+)[^;]*;|CREATE (?:OR REPLACE )?FUNCTION clockgrove\.(\w+)\([\s\S]*?\bAS (\$\w*\$)[\s\S]*?\3[^;]*;)/gmu;
 /** Each statement that drops or defines one of the database's own functions, and the one it names. */
 const definitions = (sql: string) =>
-  [
-    ...sql.matchAll(
-      /^(?:DROP FUNCTION (?:IF EXISTS )?clockgrove\.(\w+)[^;]*;|CREATE (?:OR REPLACE )?FUNCTION clockgrove\.(\w+)\([\s\S]*?\bAS (\$\w*\$)[\s\S]*?\3[^;]*;)/gmu,
-    ),
-  ].map(([statement, dropped, defined]) => ({ statement, name: dropped ?? defined }));
+  [...sql.matchAll(DEFINITION)].map(([statement, dropped, defined]) => ({
+    statement,
+    name: dropped ?? defined,
+  }));
 
 /** `upgrade` on a database that already has `after`: what those replace of its functions stays. */
 function upgradeBefore(after: readonly string[]) {

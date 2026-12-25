@@ -81,10 +81,7 @@ it("merges two branches that each add a sentence to a different section of one d
   const text = (words) => `${"word ".repeat(words).trim()}\n\n[word-budget]: # (${words + 2})\n`;
   await commit({ "a.md": sections(doc(10, 10), text(5)) });
   const base = git("rev-parse", "HEAD");
-  for (const [branch, words] of [
-    ["one", [13, 5]],
-    ["two", [10, 9]],
-  ]) {
+  for (const [branch, words] of Object.entries({ one: [13, 5], two: [10, 9] })) {
     git("checkout", "-qb", branch, base);
     await commit({ "a.md": sections(doc(words[0], words[0]), text(words[1])) });
   }
