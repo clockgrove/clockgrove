@@ -2,12 +2,18 @@ import { DISCLOSURE_POLICY_TYPE, decodeDisclosurePolicy } from "@clockgrove/cont
 import {
   BeliefPolicyError,
   beliefPolicyOf,
+  characterRooms,
   consolidationPolicyOf,
   perceptionPolicyOf,
   RelationshipPolicyError,
   relationshipPolicyOf,
 } from "@clockgrove/kernel";
-import { decodeResource, type ValidatedWorldPack } from "@clockgrove/world-pack-sdk";
+import {
+  decodeResource,
+  parseVisitorPolicy,
+  type ValidatedWorldPack,
+  VISITOR_POLICY_TYPE,
+} from "@clockgrove/world-pack-sdk";
 import { behaviorPackOf, type GenesisBundle } from "../genesis.js";
 import type { ScenarioDocument } from "./document.js";
 import type { PlanContext, Sha256 } from "./engine.js";
@@ -34,6 +40,9 @@ export function scenarioContext(
     value: decodeResource(resources[entry.path] as Uint8Array, entry.path),
   }));
   const perception = perceptionPolicyOf(installed);
+  const visitors = installed.find(
+    ({ value }) => isRecord(value) && value.type === VISITOR_POLICY_TYPE,
+  )?.value;
   const disclosure = installed.find(
     ({ value }) => isRecord(value) && value.type === DISCLOSURE_POLICY_TYPE,
   );
@@ -77,6 +86,9 @@ export function scenarioContext(
     behaviorPack,
     sha256,
     cognition,
+    ...(visitors === undefined
+      ? {}
+      : { rooms: characterRooms(parseVisitorPolicy(visitors), pack.spaces) }),
     ...(disclosure === undefined ? {} : { disclosure: decodeDisclosurePolicy(disclosure.value) }),
   };
 }

@@ -6,7 +6,7 @@ import {
   sha256Hex,
   type WorldKernelInput,
 } from "@clockgrove/kernel";
-import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
+import { buildWorldPack, decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
 import { evaluateEquivalence } from "../../src/scenario/compare.js";
@@ -385,5 +385,72 @@ describe("a reaction tree past its budget of commands", () => {
     expect(budget.every((firing: Rec) => firing.disposition === "suppressed")).toBe(true);
     const suppressed = new Set(budget.map((firing: Rec) => firing.firingId));
     expect(run.events.filter((event: Rec) => suppressed.has(event.ruleFiringId))).toEqual([]);
+  }, 120_000);
+});
+
+// Issue 2178: the keeper shuts the gate on seeing the companion set out.
+describe("a character's rule on what it perceives", () => {
+  it("has the one who saw it act, names what it saw, and replays in every advance mode", async () => {
+    const reference = await loadPack(join(WORLDS_ROOT, "fixture", "reference"));
+    const manifest = structuredClone(reference.source.manifest) as Rec;
+    const resources = { ...reference.source.resources };
+    // The dependent sees the companion only dimly, so its rule on who set out never runs.
+    for (const name of ["keeper", "dependent"]) {
+      const id = `fixture.${name}-shuts-gate`;
+      const path = `rules/${name}-shuts-gate.json`;
+      const portalId = { op: "literal", type: "string", value: "fixture.fence-gate" };
+      const bytes = encodeResource({
+        schemaVersion: 1,
+        id,
+        version: 1,
+        trigger: {
+          kind: "perception",
+          characterId: `fixture.${name}`,
+          sense: "sight",
+          eventType: "movement.started",
+          aboutId: "fixture.companion",
+        },
+        bindings: [],
+        condition: null,
+        intents: [{ commandType: "portal.close", commandVersion: 1, payload: { portalId } }],
+        budget: { maxDepth: 2, maxFanout: 1, cooldownMs: 0n },
+      });
+      resources[path] = bytes;
+      manifest.rules.push({ id, version: 1, path, sha256: sha256Hex(bytes) });
+    }
+    const source = { ...reference.source, manifest, resources } as typeof reference.source;
+    const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
+    if (!built.ok) throw new Error(`reference build failed: ${JSON.stringify(built.error)}`);
+    const file = reference.scenarios.find((entry) => entry.name === "walk-out-of-den");
+    if (file === undefined) throw new Error("walk-out-of-den is missing");
+    const scenario = decodeResource(file.bytes, "walk-out-of-den.json") as Rec;
+    const { bundle } = await runOk({
+      artifact: built.value.artifact,
+      source,
+      scenario: { ...scenario, assertions: [] },
+    });
+    const shut = (bundle as Rec).runs.map((run: Rec) => {
+      expect(run.replay.matches).toBe(true);
+      const firings = run.rules.firings.filter(({ ruleId }: Rec) => /shuts-gate/.test(ruleId));
+      const [first] = firings;
+      const seen = run.events.find(
+        ({ eventId }: Rec) => eventId === first.trigger.perceived.eventId,
+      );
+      expect(seen).toMatchObject({
+        type: "movement.started",
+        payload: { objectId: "fixture.companion" },
+      });
+      expect(first).toMatchObject({
+        ruleId: "fixture.keeper-shuts-gate",
+        trigger: { kind: "perception", perceived: { characterId: "fixture.keeper" } },
+        disposition: "committed",
+      });
+      expect(
+        run.events.find(({ ruleFiringId }: Rec) => ruleFiringId === first.firingId),
+      ).toMatchObject({ type: "portal.closed", payload: { portalId: "fixture.fence-gate" } });
+      return firings.map((entry: Rec) => [entry.ruleId, entry.trigger.firedAt, entry.disposition]);
+    });
+    expect(new Set(shut.flat().map(([ruleId]: [string]) => ruleId)).size).toBe(1);
+    expect(shut[1]).toEqual(shut[0]);
   }, 120_000);
 });
