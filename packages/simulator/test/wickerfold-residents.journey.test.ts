@@ -202,6 +202,27 @@ it("offers a visitor only what it can keep to: within its reserve, its space and
   expect(chosen(both(4))?.type).toBe("trade.accept");
   expect(chosen(both(5))?.type).toBe("trade.decline");
 
+  // Six water in the can, two kept: an offer for five waits, so the can is filled though over half
+  // full; one for four is taken at once, and without an offer there is no draw.
+  const drawing = {
+    ...policy,
+    utility: {
+      ...policy.utility!,
+      work: {
+        ...policy.utility!.work!,
+        residents: [{ actorId: SORREL, tasks: ["draw", "trade"] }],
+      },
+    },
+  } as unknown as WorldBehaviorPolicy;
+  const six = (now: WorldState, trades: Trades) =>
+    change({ ...now, trades }, "wick.can-sorrel", {
+      resource: { kind: "water", quantity: 6 },
+    }) as WorldState;
+  const asked = (quantity: number) => six(state, [asks(quantity).trades[1]!] as unknown as Trades);
+  expect(chosen(asked(5), SORREL, drawing)?.type).toBe("water.draw");
+  expect(chosen(asked(4), SORREL, drawing)?.type).toBe("trade.accept");
+  expect(chosen(six(state, []), SORREL, drawing)?.type).toBe("trade.offer");
+
   // The visitor's bed grows elsewhere: no offer is made there, and one made is taken back.
   const away = (now: WorldState) =>
     change(now, "wick.crop-green-1", { spaceId: "wick.private" }) as WorldState;

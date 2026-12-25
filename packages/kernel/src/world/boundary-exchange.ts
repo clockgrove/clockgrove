@@ -136,18 +136,18 @@ export function boundaryJournalDisagreement(
   }
   const mismatch = boundaryExchangeDisagreement(executing.policy, final);
   if (mismatch !== undefined) return mismatch;
-  // Only a crossing changes the ledger, so a day without one needs no replay.
-  if (!events.some(crossing))
-    return canonicalSerialize(initial.boundaryExchanges ?? null) ===
-      canonicalSerialize(final.boundaryExchanges ?? null)
-      ? undefined
-      : "state.boundaryExchanges";
   const command = commandPayload as { boundaryId?: string; paymentObjectId?: string } | null;
   if (
     command?.boundaryId !== undefined &&
     events.length !== (command.paymentObjectId === undefined ? 3 : 4)
   )
     return "events";
+  // Only a crossing changes the ledger, so a day without one needs no replay.
+  if (!events.some(crossing))
+    return canonicalSerialize(initial.boundaryExchanges ?? null) ===
+      canonicalSerialize(final.boundaryExchanges ?? null)
+      ? undefined
+      : "state.boundaryExchanges";
   let state = initial;
   for (let index = 0; index < events.length; index++) {
     const event = events[index]!;

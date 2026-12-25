@@ -192,6 +192,17 @@ it("journals a finite carried boundary import/export with literal actor, source,
       payload,
     ),
   ).toMatchObject({ check: "boundary.journaled-exchange@1" });
+  // An exchange that journals nothing is refused, though it changed nothing.
+  expect(
+    checkWorldInvariants(
+      initial.state,
+      initial.state,
+      [],
+      "boundary.exchange",
+      initial.template.pack.pack.policy,
+      payload,
+    ),
+  ).toMatchObject({ check: "boundary.journaled-exchange@1", path: "events" });
   for (const quantity of [-1, 0, 4]) {
     const forgedQuantity = imported.events.map((event) =>
       event.type === "resource.boundary-exchanged"
