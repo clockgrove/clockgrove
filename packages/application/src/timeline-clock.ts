@@ -2,6 +2,9 @@ import { ContractDecodeError } from "@clockgrove/contracts";
 import { SPATIAL_MAX_TIME } from "@clockgrove/domain";
 import type { GenesisClockPolicy } from "./world-birth.js";
 
+/** The journal event that records each change of a timeline's clock. */
+export const CLOCK_POLICY_CHANGED = "ClockPolicyChanged";
+
 /** Canonical timeline policy; physical simulation state advances independently. */
 export interface TimelineClockPolicy {
   readonly schemaVersion: 1;

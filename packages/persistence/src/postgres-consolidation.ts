@@ -46,8 +46,8 @@ import {
   type WakeCapabilityReader,
 } from "./postgres-consolidation-wakes.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
-import { readLine } from "./postgres-undo.js";
 import { withClientTransaction } from "./postgres-transaction.js";
+import { readLine } from "./postgres-undo.js";
 import { ensureWorldGraph } from "./postgres-world-graph.js";
 import { sha256Hex } from "./r2-bucket.js";
 

@@ -95,11 +95,12 @@ BEGIN
     EXECUTE format('ALTER TABLE clockgrove.%I FORCE ROW LEVEL SECURITY', one);
   END LOOP;
 END $$;
--- The images and the points are read by the functions below alone.
+-- The images and the points are read by the functions below alone. Whoever may read an event may read
+-- that it was taken back, so nobody is shown one as in play.
 CREATE POLICY undo_lines_tenant ON clockgrove.undo_lines FOR SELECT TO clockgrove_runtime
-  USING (tenant_id = clockgrove.runtime_tenant_id());
+  USING (clockgrove.has_runtime_context(tenant_id));
 CREATE POLICY taken_back_tenant ON clockgrove.taken_back FOR SELECT TO clockgrove_runtime
-  USING (tenant_id = clockgrove.runtime_tenant_id());
+  USING (clockgrove.has_runtime_context(tenant_id));
 CREATE POLICY taken_back_rows_owner ON clockgrove.taken_back_rows FOR SELECT TO clockgrove_runtime
   USING (clockgrove.runtime_can_access(tenant_id, 'operator_evidence'));
 GRANT SELECT ON clockgrove.undo_lines, clockgrove.taken_back, clockgrove.taken_back_rows TO clockgrove_runtime;

@@ -1086,6 +1086,68 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION clockgrove.rebase_activation_order() RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'rebase_activation_order needs a read committed transaction'
+      USING ERRCODE = '25000';
+  END IF;
+  LOCK TABLE clockgrove.journal_events, clockgrove.actor_activation_policies,
+    clockgrove.member_feed_cursors IN EXCLUSIVE MODE;
+  -- Administrative repair changes the coordinate system, not the member's read progress.
+  -- The table lock excludes runtime writers while its monotonic guard is suspended.
+  ALTER TABLE clockgrove.member_feed_cursors DISABLE TRIGGER guard_feed_cursor;
+  WITH cursors AS (
+    SELECT DISTINCT tenant_id, world_id, timeline_id,
+      event_cursor_transaction AS transaction_id, event_cursor AS position
+    FROM clockgrove.actor_activation_policies
+    UNION
+    SELECT tenant_id, world_id, timeline_id, transaction_id, journal_position
+    FROM clockgrove.member_feed_cursors
+  ), keys AS (
+    -- A cursor sorts after an event with the same pair: that event is at, not below, the cursor.
+    SELECT tenant_id, world_id, timeline_id, transaction_id, position, 1 AS is_cursor,
+      NULL::text AS event_id
+    FROM cursors
+    UNION ALL
+    SELECT tenant_id, world_id, timeline_id, transaction_id, journal_position, 0, event_id
+    FROM clockgrove.journal_events
+  ), ranked AS (
+    SELECT keys.*, count(*) FILTER (WHERE is_cursor = 1) OVER (
+      PARTITION BY tenant_id, world_id, timeline_id
+      ORDER BY transaction_id, position, is_cursor ROWS UNBOUNDED PRECEDING) AS cursors_at_or_below
+    FROM keys
+  ), rebased_events AS (
+    UPDATE clockgrove.journal_events AS e
+    SET transaction_id = r.cursors_at_or_below::text::xid8
+    FROM ranked AS r
+    WHERE r.is_cursor = 0 AND e.tenant_id = r.tenant_id AND e.event_id = r.event_id
+  ), rebased_member_cursors AS (
+    UPDATE clockgrove.member_feed_cursors AS c
+    SET transaction_id = (r.cursors_at_or_below - 1)::text::xid8,
+      journal_position = (SELECT coalesce(max(journal_position), 0) FROM clockgrove.journal_events)
+    FROM ranked AS r
+    WHERE r.is_cursor = 1 AND c.tenant_id = r.tenant_id AND c.world_id = r.world_id
+      AND c.timeline_id = r.timeline_id AND c.transaction_id = r.transaction_id
+      AND c.journal_position = r.position
+  )
+  UPDATE clockgrove.actor_activation_policies AS p
+  SET event_cursor_transaction = (r.cursors_at_or_below - 1)::text::xid8,
+    event_cursor = (SELECT coalesce(max(journal_position), 0) FROM clockgrove.journal_events)
+  FROM ranked AS r
+  WHERE r.is_cursor = 1 AND p.tenant_id = r.tenant_id AND p.world_id = r.world_id
+    AND p.timeline_id = r.timeline_id AND p.event_cursor_transaction = r.transaction_id
+    AND p.event_cursor = r.position;
+  ALTER TABLE clockgrove.member_feed_cursors ENABLE TRIGGER guard_feed_cursor;
+  -- What undo notes is keyed by the old cluster's transactions, so no act before here can go back.
+  DELETE FROM clockgrove.undo_requests;
+  DELETE FROM clockgrove.undo_points;
+  DELETE FROM clockgrove.undo_images;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION clockgrove.delete_kept_worlds(t text, doomed text[]) RETURNS void
 LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
 BEGIN
@@ -1393,11 +1455,12 @@ BEGIN
     EXECUTE format('ALTER TABLE clockgrove.%I FORCE ROW LEVEL SECURITY', one);
   END LOOP;
 END $$;
--- The images and the points are read by the functions below alone.
+-- The images and the points are read by the functions below alone. Whoever may read an event may read
+-- that it was taken back, so nobody is shown one as in play.
 CREATE POLICY undo_lines_tenant ON clockgrove.undo_lines FOR SELECT TO clockgrove_runtime
-  USING (tenant_id = clockgrove.runtime_tenant_id());
+  USING (clockgrove.has_runtime_context(tenant_id));
 CREATE POLICY taken_back_tenant ON clockgrove.taken_back FOR SELECT TO clockgrove_runtime
-  USING (tenant_id = clockgrove.runtime_tenant_id());
+  USING (clockgrove.has_runtime_context(tenant_id));
 CREATE POLICY taken_back_rows_owner ON clockgrove.taken_back_rows FOR SELECT TO clockgrove_runtime
   USING (clockgrove.runtime_can_access(tenant_id, 'operator_evidence'));
 GRANT SELECT ON clockgrove.undo_lines, clockgrove.taken_back, clockgrove.taken_back_rows TO clockgrove_runtime;

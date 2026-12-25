@@ -55,8 +55,8 @@ import {
   readsPossessions,
   recordMetric,
   stateRowChanges,
-  undoActionOf,
   UtilityPrepared,
+  undoActionOf,
   visitorsOf,
 } from "@clockgrove/application";
 import {
@@ -84,12 +84,12 @@ import {
 import { assertPreviewRunActive } from "./postgres-preview-runs.js";
 import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
-import { takeBack } from "./postgres-undo.js";
 import {
   afterWorldCommandCommit,
   installAuthorization,
   withClientTransaction,
 } from "./postgres-transaction.js";
+import { takeBack } from "./postgres-undo.js";
 import {
   admitVisitor,
   lockedGoneThing,
@@ -591,9 +591,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         const append = await asWorldOwner(this.client, request.authorization, owner, async () => {
           const cognition = await readPartitionCognition(this.client, key, physicalBranch);
           const locked = decodeLockedPartitionState(
-            control
-              ? { ...record(aggregate, "partition state"), declaresGames }
-              : aggregate,
+            control ? { ...record(aggregate, "partition state"), declaresGames } : aggregate,
             schedules,
             continuation,
             cognition,

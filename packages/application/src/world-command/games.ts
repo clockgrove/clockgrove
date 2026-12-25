@@ -21,11 +21,11 @@ import {
 } from "@clockgrove/kernel";
 import { isTrustedId } from "../authority-decision.js";
 import { decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
-import { CLOCK_POLICY_CHANGED, JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
+import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
 import { encodePartitionState, plainValue } from "../partition-state.js";
-import { transitionTimelineClockPolicy } from "../timeline-clock.js";
+import { CLOCK_POLICY_CHANGED, transitionTimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { visitorOf } from "../visitor/bodies.js";
 import { VISITOR_COMMONS, VISITOR_TRANSITION } from "../visitor/events.js";

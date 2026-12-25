@@ -262,11 +262,15 @@ it("refuses a restore whose transaction IDs are ahead of the cluster, and a reba
     // A cluster whose counter is behind the dump's IDs refuses the rows, before anything reads them.
     const original = dump();
     for (const [table, column, constraint] of [
-      ["actor_activation_policies", "event_cursor_transaction", "cursor_not_ahead"],
-      ["events", "transaction_id", "transaction_not_ahead"],
+      [
+        "actor_activation_policies",
+        "event_cursor_transaction",
+        "actor_activation_policies_cursor_not_ahead",
+      ],
+      ["journal_events", "transaction_id", "events_transaction_not_ahead"],
     ] as const)
       expect(await restore(`clockgrove_${table}_ahead`, ahead(original, table, column))).toContain(
-        `violates check constraint "${table}_${constraint}"`,
+        `violates check constraint "${constraint}"`,
       );
 
     // The repair: two distinct cursors, so every ID becomes 0, 1 or 2, below any cluster's counter.

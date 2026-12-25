@@ -398,7 +398,7 @@ it("bounds journal ranges by authorized spaces before reading or selecting a hea
       "UPDATE clockgrove.world_memberships SET revoked_at=statement_timestamp() WHERE space_id='space-b'",
     );
     // Collect real selectivity statistics for the freshly seeded range-plan fixture.
-    await sql("ANALYZE clockgrove.events");
+    await sql("ANALYZE clockgrove.journal_events");
     try {
       const eventPlans: Record<string, unknown>[] = [];
       const instrumented: PostgreSqlClient = {
@@ -408,7 +408,7 @@ it("bounds journal ranges by authorized spaces before reading or selecting a hea
             await client.query("SET LOCAL enable_seqscan=off");
             const explained = await client.query(`EXPLAIN (ANALYZE, FORMAT JSON) ${text}`, values);
             const collect = (node: Record<string, unknown>) => {
-              if (node["Relation Name"] === "events") eventPlans.push(node);
+              if (node["Relation Name"] === "journal_events") eventPlans.push(node);
               for (const child of (node.Plans ?? []) as Record<string, unknown>[]) collect(child);
             };
             collect(

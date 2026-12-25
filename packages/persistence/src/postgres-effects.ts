@@ -188,13 +188,13 @@ export class PostgreSqlEffects {
           (tenant_id,world_id,timeline_id,partition_id,space_id,dispatch_id,event_id,channel,status,privacy_class,payload)
           SELECT tenant_id,world_id,timeline_id,partition_id,space_id,$5,event_id,
           'external-effects','pending','conversation',jsonb_build_object('effectId',$4::text)
-          FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+          FROM clockgrove.journal_events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
           AND event_id=$6 AND space_id=$7 AND privacy_class='conversation'
           ON CONFLICT DO NOTHING`,
             dispatchValues,
           );
         const dispatch = await this.client.query(
-          `SELECT 1 FROM clockgrove.event_dispatches d JOIN clockgrove.events e
+          `SELECT 1 FROM clockgrove.event_dispatches d JOIN clockgrove.journal_events e
           ON e.tenant_id=d.tenant_id AND e.event_id=d.event_id
           WHERE d.tenant_id=$1 AND d.world_id=$2 AND d.timeline_id=$3 AND d.dispatch_id=$5
           AND d.event_id=$6 AND d.space_id=$7 AND d.channel='external-effects'
@@ -245,7 +245,7 @@ export class PostgreSqlEffects {
           i.policy_version AS "policyVersion",i.arguments_hash AS "argumentsHash",
           i.arguments_artifact_id AS "argumentsArtifactId",i.reserved_microusd::text AS "reservedMicrousd"
         FROM clockgrove.event_dispatches d
-        JOIN clockgrove.events e ON e.tenant_id=d.tenant_id AND e.event_id=d.event_id
+        JOIN clockgrove.journal_events e ON e.tenant_id=d.tenant_id AND e.event_id=d.event_id
         JOIN clockgrove.effect_intents i ON i.tenant_id=d.tenant_id AND i.world_id=d.world_id
           AND i.timeline_id=d.timeline_id AND i.effect_id=$7 AND i.space_id=d.space_id
         JOIN clockgrove.timelines t ON t.tenant_id=i.tenant_id AND t.world_id=i.world_id

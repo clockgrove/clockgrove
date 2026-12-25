@@ -87,7 +87,7 @@ it.skipIf(parent)("reads each day past the previous cut, chained to its event", 
       reader: RuntimeAuthorizationContext = authorization,
       partition: WorldPartitionScope = scope,
     ) => {
-      await owner.sql("ANALYZE clockgrove.events");
+      await owner.sql("ANALYZE clockgrove.journal_events");
       return owner.withSqlClient(async (client) => {
         let rows = 0;
         let counted = 0;

@@ -419,7 +419,8 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
 it("turns a guest's own words into one act of every family, or none", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
-  expect(Object.keys({ ...lighthouse, ...town, ...farm }).sort()).toEqual(
+  // Words alone never take an act back: an undo is asked for by name.
+  expect([...Object.keys({ ...lighthouse, ...town, ...farm }), "undoing"].sort()).toEqual(
     visitorFamilies.map(({ id }) => id).sort(),
   );
   const start = await guestWorlds(onTestFinished);

@@ -8,9 +8,8 @@ import {
   undoneFactOf,
 } from "@clockgrove/domain";
 import { encodeCanonicalNode } from "../../canonical-node.js";
-import { CLOCK_POLICY_CHANGED } from "../../event-registry.js";
 import { computePayloadHash } from "../../journal-verification.js";
-import type { TimelineClockPolicy } from "../../timeline-clock.js";
+import { CLOCK_POLICY_CHANGED, type TimelineClockPolicy } from "../../timeline-clock.js";
 import type { WorldCommandAppend } from "../../world-command/types.js";
 import { refused, type VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";

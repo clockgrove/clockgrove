@@ -444,7 +444,7 @@ fixtureIt(
         await owner.sql(
           `SELECT count(*) FILTER (WHERE pg_visible_in_snapshot(e.xmin::text::xid8, m.barrier_snapshot)
                     IS DISTINCT FROM (e.partition_sequence <= (h->>'headSequence')::bigint)) || '/' || (count(*) > 0)
-             FROM clockgrove.events AS e
+             FROM clockgrove.journal_events AS e
              JOIN clockgrove.fork_manifests AS m ON m.branch_timeline_id = '${branch}'
              LEFT JOIN LATERAL jsonb_array_elements(m.manifest->'partitionHeads') AS h ON h->>'partitionId' = e.partition_id
             WHERE e.timeline_id = m.parent_timeline_id`,

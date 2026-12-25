@@ -1,4 +1,3 @@
-import type { TakenBack } from "../visitor/families/undoing.js";
 import {
   type AuthorityDecisionInputs,
   type BeliefRevisedPayload,
@@ -52,6 +51,7 @@ import type {
 import type { RuntimeAuthorizationContext } from "../persistence.js";
 import { encodeUtilityDecisions } from "../replay.js";
 import type { ClockCommand, TimelineClockPolicy } from "../timeline-clock.js";
+import type { TakenBack } from "../visitor/families/undoing.js";
 import type {
   BringingItem,
   BroughtThing,
