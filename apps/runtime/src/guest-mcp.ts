@@ -4,13 +4,14 @@ import type { GuestEdition, PublishedCitations } from "./gazette.js";
 import { guestTools } from "./guest-tools/index.js";
 import { privateAnswers } from "./guest-tools/private-play.js";
 import { game, list, message, object } from "./guest-tools/schema.js";
-import { sendGuestFile } from "./guest-tools/send-file.js";
+import { guestFileTools } from "./guest-tools/send-file.js";
 import { NOT_SHARED, sharedPlay } from "./guest-tools/shared-play.js";
 import { type McpExchange, readMcpExchange } from "./mcp-file.js";
 import { guestEvents } from "./visitor-events.js";
 import {
   answerStatelessMcp,
   boundedWorldMcpBody,
+  runsTool,
   WORLD_MCP_MAX_REQUEST_BYTES,
 } from "./world-mcp-server.js";
 
@@ -95,11 +96,10 @@ export async function handleGuestMcpRequest(
   };
   let exchange: McpExchange | Response;
   try {
-    exchange = await readMcpExchange(
-      request,
-      WORLD_MCP_MAX_REQUEST_BYTES,
-      sendGuestFile(call, () => sharedPlay(guest, world, WORLD_MCP_MAX_REQUEST_BYTES)),
-    );
+    exchange = await readMcpExchange(request, WORLD_MCP_MAX_REQUEST_BYTES, {
+      ...guestFileTools(call, () => sharedPlay(guest, world, WORLD_MCP_MAX_REQUEST_BYTES)),
+      runs: (...tried) => runsTool(request, ...tried),
+    });
   } catch {
     return Response.json(
       { jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid_request_body" } },

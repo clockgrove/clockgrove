@@ -804,6 +804,20 @@ it("takes a thing out with its words, when it was brought during the deletion, a
   expect(things(await call(id, token))).not.toContain("Print");
   expect(await withdrawals()).toBe(1);
 
+  // The same for one they delete by its upload, which another request collects and brings.
+  const crossed = await uncollected(call, id, token);
+  desk.state.meanwhile = async () => {
+    desk.state.meanwhile = async () => {};
+    const { upload } = await call(`${id}/media/collect`, token, { version: 1, uploadId: crossed });
+    await call(`${id}/act`, token, { kind: "bring", item: upload.item });
+  };
+  expect(await call(`${id}/media/erase`, token, { version: 1, uploadId: crossed })).toEqual({
+    erased: true,
+    thing: "withdrawn",
+  });
+  expect(things(await call(id, token))).not.toContain("Print");
+  expect(await withdrawals()).toBe(2);
+
   // The operator stops taking files while one is being checked: it passes, and nothing of it stays.
   const held = desk.files.size;
   const uploadId = await uncollected(call, id, token);

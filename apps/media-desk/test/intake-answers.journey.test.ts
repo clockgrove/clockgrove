@@ -207,6 +207,89 @@ describe("the desk takes a file only from its world and keeps its answer for it"
     await desk.close();
   });
 
+  /** A desk whose pass is kept only once `late` is resolved, after its deadline, over `kept`. */
+  async function lateDesk(
+    kept: ReturnType<typeof memoryAnswers>,
+    over: Partial<ReturnType<typeof memoryAnswers>> = {},
+  ) {
+    const late = Promise.withResolvers<void>();
+    const desk = await startDesk("clear", {
+      deadlineMs: 1_500,
+      eraseRetryMs: 5,
+      answers: {
+        ...kept,
+        async record(answer, untilMs) {
+          if (answer.status === "passed") await late.promise;
+          await kept.record(answer, untilMs);
+        },
+        ...over,
+      },
+    });
+    const ticket = await desk.worldTicket({ kind: "sound", mode: "invited" });
+    const answer = async () =>
+      desk.desk.answer(await desk.answerRequest(decodeJwt(ticket).jti as string));
+    expect(await desk.desk.intake(ticket, sound.slice())).toMatchObject({ category: "timeout" });
+    return { desk, late, answer };
+  }
+  const timedOut = { status: "refused", category: "timeout", reason: REFUSAL_REASONS.timeout };
+
+  it("never gives a pass that a read already under way saw before its correction finished", async () => {
+    const kept = memoryAnswers();
+    const held = Promise.withResolvers<void>();
+    let sawPass = false;
+    const { desk, late, answer } = await lateDesk(kept, {
+      async read(item, atMs) {
+        const found = await kept.read(item, atMs);
+        if (found?.status === "passed") {
+          sawPass = true;
+          await held.promise;
+        }
+        return found;
+      },
+      // Leaves the late pass in the store until a read has it.
+      async erase(item) {
+        await vi.waitFor(() => expect(sawPass).toBe(true), 5_000);
+        await kept.erase(item);
+      },
+    });
+    late.resolve();
+    // The read that saw the pass is among these, still under way when the correction finishes.
+    const reads: ReturnType<typeof answer>[] = [];
+    await vi.waitFor(() => {
+      reads.push(answer());
+      expect(sawPass).toBe(true);
+    }, 5_000);
+    await desk.desk.settled();
+    held.resolve();
+    for (const read of await Promise.all(reads)) expect(read).toMatchObject(timedOut);
+    expect(await answer()).toMatchObject(timedOut);
+    await desk.close();
+  });
+
+  it("keeps the refusal of a pass taken back though the store erases slower than the deadline", async () => {
+    const kept = memoryAnswers();
+    const slow = Promise.withResolvers<void>();
+    let erases = 0;
+    const { desk, late, answer } = await lateDesk(kept, {
+      async erase(item) {
+        erases += 1;
+        if (erases === 1) await slow.promise;
+        await kept.erase(item);
+      },
+    });
+    late.resolve();
+    await vi.waitFor(() => expect(erases).toBe(1), 5_000);
+    // Longer than the desk's own deadline: an erase given up on would be tried again by now.
+    await new Promise((resolve) => setTimeout(resolve, 1_800));
+    expect(await answer()).toMatchObject(timedOut);
+    slow.resolve();
+    await desk.desk.settled();
+    const { item } = (await answer())!;
+    expect(await answer()).toEqual({ item, ...timedOut });
+    expect(await kept.read(item, Date.now())).toEqual({ item, ...timedOut });
+    await desk.close();
+  });
+
   it("keeps answers in the owner's store across restarts until they expire or are erased", async () => {
     const folder = await mkdtemp(join(tmpdir(), "answers-"));
     const store = await openBlobStore(`file://${folder}`);

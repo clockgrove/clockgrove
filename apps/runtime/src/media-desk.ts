@@ -1667,7 +1667,7 @@ export async function answerMedia(
         await port.uploads((store) =>
           store.answer(authorization, scope, row.uploadId, { state: "refused", outcome: "erased" }),
         );
-      return { status: 200, body: { erased: true } };
+      return erasedItem(gone.brought);
     }
   }
   let target: MediaReceipt | undefined;
@@ -1686,8 +1686,13 @@ export async function answerMedia(
   const heldAs = target ? sender : brought!.held ? brought!.sender : undefined;
   const gone = await eraseItem(port, authorization, scope, erasing, target, heldAs);
   if ("refusal" in gone) return gone.refusal;
-  if (gone.brought === undefined) return { status: 200, body: { erased: true } };
-  const { here, elsewhere, thing } = gone.brought;
+  return erasedItem(gone.brought);
+}
+
+/** The answer to an erase that is done, with the thing to take out of the world if it was brought. */
+function erasedItem(brought: DeletableMedia | undefined): MediaAnswer {
+  if (brought === undefined) return { status: 200, body: { erased: true } };
+  const { here, elsewhere, thing } = brought;
   return {
     status: 200,
     body: { erased: true, thing: elsewhere ? "elsewhere" : "withdrawn" },

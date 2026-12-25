@@ -30,10 +30,12 @@ exchanges of at most 128 KiB, and the MCP SDK parses a body only whole.
 Allow a narrow format exception in `apps/runtime/src/mcp-file.ts`. It is not a JSON parser. It reads
 up to the 128 KiB limit; a body that fits is parsed by `JSON.parse` as before. In a longer one it
 finds, within the limit, the `upload` argument of the message's `params.arguments`, closes the
-brackets around it and gives that to `JSON.parse`. Only when the result is a `tools/call` that names a
-tool that takes a file does it go on: it passes the string up to its closing quote on as bytes,
+brackets around it and gives that to `JSON.parse`. Only when the result is, by the MCP SDK's own
+schemas, a `tools/call` that names a tool that takes a file, with arguments its schema takes, does it
+go on: it passes the string up to its closing quote on as bytes,
 decoded by `Buffer`. Before it ends the file it reads the rest of the message and has `JSON.parse`
-read it whole, with an empty `upload`; a message that is not the call it began as breaks the file off.
+read it whole, with an empty `upload`; a message that is not the call it began as, or that the SDK
+does not run when it is tried on a tool that does nothing, breaks the file off.
 Anything else over the limit is refused as before.
 
 ## Consequences

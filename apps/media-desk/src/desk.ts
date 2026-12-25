@@ -401,6 +401,8 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   // Answers of passes taken back, not yet corrected in the store: `close` waits for them too, since
   // the desk that follows knows only what the store says.
   const correcting = new Set<Promise<void>>();
+  /** How many corrections have finished, so a read can tell that one did while it was under way. */
+  let corrections = 0;
   // Set when `close` starts: nothing new is admitted or appealed, while the checks under way drain
   // with the save loop still running for them; `closed` follows once they have.
   let closing = false;
@@ -871,20 +873,39 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   /**
    * Replaces a pass that was taken back in the store of answers, once its own write settled: a write
    * the deadline left behind can still land, with a receipt that holds the item's words. Tries until
-   * the store holds the refusal alone; until then the desk answers it from memory.
+   * the store holds the refusal alone; until then the desk answers it from memory. Each step waits
+   * for the one before it to end, however slow: an erase given up on could land after the refusal
+   * was kept, and lose it.
    */
   async function correctAnswer(refused: DeskAnswer, writing: Promise<void>): Promise<void> {
     await writing.catch(noop);
     for (let wait = eraseRetryMs; ; wait = Math.min(wait * 2, MAX_ERASE_RETRY_MS)) {
       try {
-        await bounded(deadlineMs, () => answers.erase(refused.item));
-        await bounded(deadlineMs, () => answers.record(refused, now() + ANSWER_MS));
+        await answers.erase(refused.item);
+        await answers.record(refused, now() + ANSWER_MS);
         break;
       } catch {
         await sleep(wait);
       }
     }
     takenBack.delete(refused.item);
+    corrections += 1;
+  }
+
+  /**
+   * How the check of an item's file stands now: the one place that says so. A pass counts only once
+   * its check is over, and never once taken back, also when the correction finished while the store
+   * was being read: what was read may then be the very pass it replaced, so the store is read again.
+   */
+  async function standing(item: string): Promise<DeskAnswerView> {
+    for (;;) {
+      const before = corrections;
+      const kept = await answers.read(item, now());
+      const instead = takenBack.get(item);
+      if (instead !== undefined) return instead;
+      if (before !== corrections) continue;
+      return kept === undefined || working.has(item) ? { item, status: "waiting" } : kept;
+    }
   }
 
   /**
@@ -1340,12 +1361,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       const request = await verified(() => tickets.verifyAnswerRequest(answerRequestToken));
       if (request === undefined) return undefined;
       // Another world's or another player's request gives another id, which has no answer.
-      const item = itemOf(request);
-      const kept = await answers.read(item, now());
-      // Looked at after the read: a pass counts only once its check is over, and never once taken back.
-      const instead = takenBack.get(item);
-      if (instead !== undefined) return instead;
-      return kept === undefined || working.has(item) ? { item, status: "waiting" } : kept;
+      return standing(itemOf(request));
     },
 
     async erase(worldRequestToken) {

@@ -7,8 +7,12 @@ import type { PrincipalId } from "@clockgrove/contracts";
 import { isGuestPrincipal } from "./guest-shared.js";
 import { type McpExchange, readMcpExchange } from "./mcp-file.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
-import { sendMemberFile } from "./world-mcp-media.js";
-import { handleWorldMcpRequest, WORLD_MCP_MAX_REQUEST_BYTES } from "./world-mcp-server.js";
+import { memberFileTools } from "./world-mcp-media.js";
+import {
+  handleWorldMcpRequest,
+  runsTool,
+  WORLD_MCP_MAX_REQUEST_BYTES,
+} from "./world-mcp-server.js";
 
 function refusal(status: number, message: string): Response {
   return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, { status });
@@ -38,15 +42,14 @@ export async function handleAdmittedWorldMcpRequest(
     let invalidBody = false;
     let charged = false;
     try {
-      body = await readMcpExchange(
-        request,
-        WORLD_MCP_MAX_REQUEST_BYTES,
-        sendMemberFile(application, credential, async () => {
+      body = await readMcpExchange(request, WORLD_MCP_MAX_REQUEST_BYTES, {
+        ...memberFileTools(application, credential, async () => {
           // A file's exchange takes the most an exchange can, before any of the file is read.
           charged = true;
           await admission.chargeBody(principalId, WORLD_MCP_MAX_REQUEST_BYTES);
         }),
-      );
+        runs: (...tried) => runsTool(request, ...tried),
+      });
     } catch (error) {
       if (error instanceof WorldMcpAdmissionRefusedError) throw error;
       invalidBody = true;

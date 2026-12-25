@@ -562,6 +562,30 @@ export async function answerStatelessMcp(
   }
 }
 
+/**
+ * Whether the MCP SDK would run a tool called `name` with `schema` on `message`, as `request`'s
+ * headers and the whole message stand: tried on a tool that does nothing.
+ */
+export async function runsTool(
+  request: Request,
+  message: string,
+  name: string,
+  schema: JsonSchemaType,
+): Promise<boolean> {
+  let ran = false;
+  await answerStatelessMcp(
+    request,
+    message,
+    (server) =>
+      server.registerTool(name, { inputSchema: fromJsonSchema(schema) }, () => {
+        ran = true;
+        return { content: [] };
+      }),
+    { name: "clockgrove-world-file", instructions: "" },
+  );
+  return ran;
+}
+
 // The callback is deployment-owned. The subscriber can never choose another destination.
 export function worldWebhookSender(endpoint: string): WebhookSender {
   return async ({ url, body, headers, signal }) => {

@@ -2,8 +2,8 @@
 // through its host's connection sends a file as the member that connection is signed in as.
 import { fromJsonSchema, type JsonSchemaType, type McpServer } from "@modelcontextprotocol/server";
 import { appOnly, kind, message, object, text } from "./guest-tools/schema.js";
-import { isKind, missingFile } from "./guest-tools/send-file.js";
-import { type FileSender, UPLOAD } from "./mcp-file.js";
+import { missingFile } from "./guest-tools/send-file.js";
+import { type FileTools, UPLOAD } from "./mcp-file.js";
 import type { WorldMcpReadApplication } from "./world-mcp-reads.js";
 
 const SEND = "media_send";
@@ -34,34 +34,32 @@ const ask = (
   );
 };
 
+const fileSchema = object({ agree, kind: kind("photo", "sound"), scope, upload: UPLOAD }, [
+  "agree",
+]);
+
 /** Sends an exchange's file into the world its call names, as the signed-in member. */
-export const sendMemberFile =
-  (
-    application: WorldMcpReadApplication,
-    credential: string,
-    charge: () => Promise<void>,
-  ): FileSender =>
-  ({ name, args }, file) => {
-    if (name !== SEND) return undefined;
-    return (async () => {
-      const { scope, kind, agree, ...unknown } = args;
-      const place = message(scope);
-      if (place === undefined || !isKind(kind) || Object.keys(unknown).length > 0)
-        return Response.json(
-          { error: "file_not_last", reason: "Put the file last, after its scope and kind." },
-          { status: 400 },
-        );
-      await charge();
-      if (agree !== undefined) {
-        const said = { ...place, agree };
-        const agreed = await ask(application, credential, "consent", said);
-        if (!agreed.ok) return agreed;
-      }
-      const query = new URLSearchParams({ version: "1", kind });
-      for (const [key, value] of Object.entries(place)) query.set(key, String(value));
-      return ask(application, credential, `send?${query}`, file);
-    })();
-  };
+export const memberFileTools = (
+  application: WorldMcpReadApplication,
+  credential: string,
+  charge: () => Promise<void>,
+): Pick<FileTools, "schemas" | "send"> => ({
+  schemas: { [SEND]: fileSchema },
+  async send({ args }, file) {
+    const { scope, kind, agree } = args as {
+      scope: Record<string, string>;
+      kind: string;
+      agree?: string;
+    };
+    await charge();
+    if (agree !== undefined) {
+      const agreed = await ask(application, credential, "consent", { ...scope, agree });
+      if (!agreed.ok) return agreed;
+    }
+    const query = new URLSearchParams({ version: "1", kind, ...scope });
+    return ask(application, credential, `send?${query}`, file);
+  },
+});
 
 export function registerMediaTools(
   server: McpServer,
@@ -116,10 +114,7 @@ export function registerMediaTools(
   tool(
     SEND,
     "Sends one photo (`kind: photo`, at most 25 MiB) or recording (`kind: sound`, at most 10 MiB) the player chose into a world, and answers where it stands, as `media_collect` does. For the player's app, which holds the file. Before the first one, show the player the `notice` from `media_status` and, only when they say yes to it, pass its `version` as `agree`.",
-    {
-      ...(object({ agree, kind: kind("photo", "sound"), scope, upload: UPLOAD }) as object),
-      required: ["kind", "scope", "upload"],
-    } as JsonSchemaType,
+    fileSchema,
     () => sent ?? missingFile(),
     true,
   );

@@ -3,6 +3,12 @@
 // small limit, the world never holds a file whole, and whoever sends it is known before it is read.
 // Written by hand: docs/adr/2026-12-24-mcp-file-argument-reader.md.
 import { Buffer } from "node:buffer";
+import {
+  fromJsonSchema,
+  isJSONRPCRequest,
+  isSpecType,
+  type JsonSchemaType,
+} from "@modelcontextprotocol/server";
 import { MAX_SENT_BYTES } from "./media-desk.js";
 
 type Fields = Record<string, unknown>;
@@ -13,14 +19,21 @@ export interface FileCall {
   readonly args: Fields;
 }
 
-/**
- * Sends the call's file into the world as its caller and gives the world's answer; undefined when the
- * call names no tool that takes a file.
- */
-export type FileSender = (
-  call: FileCall,
-  file: ReadableStream<Uint8Array>,
-) => Promise<Response> | undefined;
+/** The tools of one `/mcp` that take a file. */
+export interface FileTools {
+  /** The input schema of each, by its name. */
+  readonly schemas: Readonly<Record<string, JsonSchemaType>>;
+  /**
+   * Sends the file of a call whose arguments fit its tool's schema into the world as its caller, and
+   * gives the world's answer.
+   */
+  send(call: FileCall, file: ReadableStream<Uint8Array>): Promise<Response>;
+  /**
+   * Whether the MCP SDK would run the tool `name`, with its `schema`, on `message`: the whole
+   * exchange with an empty `upload`.
+   */
+  runs(message: string, name: string, schema: JsonSchemaType): Promise<boolean>;
+}
 
 /** An exchange's body without its file, and the world's answer to the file it carried. */
 export interface McpExchange {
@@ -38,11 +51,6 @@ export const UPLOAD = {
 const QUOTE = 0x22;
 const BACKSLASH = 0x5c;
 
-const fields = (value: unknown): Fields | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Fields)
-    : undefined;
-
 /**
  * The most base64 read of a call's file, dropped ones included: its kind's own limit. A kind the
  * world doesn't know has the smaller one.
@@ -50,24 +58,21 @@ const fields = (value: unknown): Fields | undefined =>
 const mostRead = ({ args }: FileCall) =>
   Math.ceil(MAX_SENT_BYTES[args.kind === "photo" ? "photo" : "sound"] / 3) * 4;
 
-/**
- * The `tools/call` a body holds, when its arguments have an `upload`. One read only as far as its
- * file must already name its method and tool; its `jsonrpc` and `id` may follow, as the MCP SDK's
- * own client writes them.
- */
-function fileCall(body: unknown, whole: boolean): FileCall | undefined {
-  const input = fields(body);
-  const params = fields(input?.params);
-  const args = fields(params?.arguments);
-  if (input?.method !== "tools/call" || typeof params?.name !== "string") return undefined;
+/** The `tools/call` a body holds, by the MCP SDK's own schemas, when its arguments have an `upload`. */
+function fileCall(body: unknown): FileCall | undefined {
+  if (!isJSONRPCRequest(body) || !isSpecType.CallToolRequest(body)) return undefined;
+  const { name, arguments: args } = body.params;
   if (typeof args?.upload !== "string") return undefined;
-  const { jsonrpc, id } = input;
-  if (jsonrpc !== "2.0" && (whole || jsonrpc !== undefined)) return undefined;
-  if (typeof id !== "string" && typeof id !== "number" && (whole || id !== undefined))
-    return undefined;
   const { upload: _upload, ...rest } = args;
-  return { name: params.name, args: rest };
+  return { name, args: rest };
 }
+
+const schemaOf = ({ schemas }: FileTools, { name }: FileCall) =>
+  Object.hasOwn(schemas, name) ? schemas[name] : undefined;
+
+/** Whether the arguments before a file are all its tool's own, by the tool's schema. */
+const fits = async ({ args }: FileCall, schema: JsonSchemaType) =>
+  !("issues" in (await fromJsonSchema(schema)["~standard"].validate({ ...args, upload: "" })));
 
 /** A base64 string in a JSON body, decoded piece by piece; it throws on anything else. */
 class Base64Text {
@@ -124,9 +129,11 @@ function openFile(
       // An argument is three objects deep: the message, its params and their arguments.
       if (key === "upload" && closers.join("") === "}}}") {
         const head = text(bytes.subarray(0, index));
-        const partial = JSON.parse(`${head}""}}}`) as unknown;
-        const call = fileCall(partial, false);
-        return call && { head, at: index, id: (partial as Fields).id, call };
+        const partial = JSON.parse(`${head}""}}}`) as Fields;
+        // The method and the tool must be known by now; `jsonrpc` and `id` may follow the file, as
+        // the MCP SDK's own client writes them, and are checked before it ends.
+        const call = fileCall({ jsonrpc: "2.0", id: 0, ...partial });
+        return call && { head, at: index, id: partial.id, call };
       }
       opened = index;
       key = "";
@@ -150,17 +157,27 @@ const refusal = (id: unknown, status: number, message: string, data?: unknown) =
     { status, headers: { "cache-control": "no-store" } },
   );
 
+/** A call whose arguments before its file aren't those of its tool: nothing is asked or sent. */
+const early = () =>
+  Response.json(
+    {
+      error: "file_not_last",
+      reason: "Put the file last, after who is sending it, where it goes and its kind.",
+    },
+    { status: 400 },
+  );
+
 /**
  * Reads one exchange of at most `max` bytes, the file it may carry apart. The file goes to `send` as
- * it arrives, and ends for `send` only once the rest of the message proved to be that same call: one
- * that isn't breaks the file off, so nothing of it is kept. A caller the world doesn't know, or a
- * file over its kind's limit, ends the exchange there with the world's refusal, the rest unread.
- * Throws when the body is too large or isn't text.
+ * it arrives, and ends for `send` only once the rest of the message proved to be that same call and
+ * one the MCP SDK runs: any other breaks the file off, so nothing of it is kept. A caller the world
+ * doesn't know, or a file over its kind's limit, ends the exchange there with the world's refusal,
+ * the rest unread. Throws when the body is too large or isn't text.
  */
 export async function readMcpExchange(
   request: Pick<Request, "body">,
   max: number,
-  send: FileSender,
+  tools: FileTools,
 ): Promise<McpExchange | Response> {
   const reader = request.body?.getReader();
   if (!reader) return { text: "", byteLength: 0 };
@@ -190,8 +207,9 @@ export async function readMcpExchange(
     } catch {
       // Malformed JSON is the caller's to refuse.
     }
-    const call = fileCall(parsed, true);
-    if (call === undefined) return { text: body, byteLength: whole.length };
+    const call = fileCall(parsed);
+    const schema = call && schemaOf(tools, call);
+    if (call === undefined || schema === undefined) return { text: body, byteLength: whole.length };
     // Small enough to be here whole: sent the same way.
     const { params } = parsed as { params: { arguments: Fields } };
     const { upload } = params.arguments;
@@ -203,10 +221,12 @@ export async function readMcpExchange(
     } catch {
       return { text: body, byteLength: whole.length };
     }
-    const sent = await send(call, new Blob([bytes as Uint8Array<ArrayBuffer>]).stream());
-    return sent === undefined
-      ? { text: body, byteLength: whole.length }
-      : { text: JSON.stringify(parsed), byteLength: max, sent };
+    const message = JSON.stringify(parsed);
+    // The SDK says itself what is wrong with a call it doesn't run.
+    if (!(await tools.runs(message, call.name, schema)))
+      return { text: message, byteLength: whole.length };
+    const sent = await tools.send(call, new Blob([bytes as Uint8Array<ArrayBuffer>]).stream());
+    return { text: message, byteLength: max, sent };
   }
 
   // Over the limit: only a file that began within it may be the reason. Where it ends, or how the
@@ -218,7 +238,8 @@ export async function readMcpExchange(
   } catch {
     // Not JSON, or not text, before the file.
   }
-  if (open === undefined) throw await tooLarge();
+  const schema = open && schemaOf(tools, open.call);
+  if (open === undefined || schema === undefined) throw await tooLarge();
   const { head, call, id } = open;
 
   const decoder = new Base64Text();
@@ -226,15 +247,15 @@ export async function readMcpExchange(
   let tail: Uint8Array | undefined;
   let read = 0;
   let invalid: "invalid_file" | "invalid_request_body" | undefined;
-  /** The next piece of the file still in base64; `tail` is what follows its closing quote. */
-  const piece = async (): Promise<string> => {
+  /** The next of the file's base64, counted; `tail` is what follows its closing quote. */
+  const piece = async (): Promise<Uint8Array> => {
     const first = next;
     next = undefined;
     const bytes = first ?? (await reader.read()).value;
     if (bytes === undefined) throw new Error("the body ended inside the file");
     const close = bytes.indexOf(QUOTE);
     if (close >= 0) tail = bytes.subarray(close + 1);
-    const part = Buffer.from(close < 0 ? bytes : bytes.subarray(0, close)).toString("latin1");
+    const part = close < 0 ? bytes : bytes.subarray(0, close);
     read += part.length;
     return part;
   };
@@ -250,8 +271,9 @@ export async function readMcpExchange(
     invalid = "invalid_request_body";
     body = await message();
     const parsed = JSON.parse(body) as { params: { arguments: Fields } };
-    const same = JSON.stringify(fileCall(parsed, true)) === JSON.stringify(call);
+    const same = JSON.stringify(fileCall(parsed)) === JSON.stringify(call);
     if (!same || parsed.params.arguments.upload !== "") throw new Error("not the call it began as");
+    if (!(await tools.runs(body, call.name, schema))) throw new Error("not a call the SDK runs");
     invalid = undefined;
   };
   let unwanted = false;
@@ -261,7 +283,7 @@ export async function readMcpExchange(
       async pull(controller) {
         const read = (async () => {
           for (;;) {
-            const bytes = decoder.push(await piece());
+            const bytes = decoder.push(Buffer.from(await piece()).toString("latin1"));
             const last = tail === undefined ? undefined : decoder.end();
             if (unwanted) return;
             if (tail !== undefined) await complete();
@@ -282,9 +304,7 @@ export async function readMcpExchange(
     },
     { highWaterMark: 0 },
   );
-  const answered = send(call, file);
-  if (answered === undefined) throw await tooLarge();
-  const sent = await answered;
+  const sent = (await fits(call, schema)) ? await tools.send(call, file) : early();
   // A piece the world had asked for when it answered is let in first.
   await reading;
   if (invalid !== undefined) {
@@ -296,7 +316,8 @@ export async function readMcpExchange(
   const ends = sent.status === 401 || sent.status === 413;
   const most = mostRead(call);
   while (!ends && tail === undefined && read <= most) await piece();
-  if (tail === undefined) {
+  // Its end may have come in the very chunk that took it over: it is over all the same.
+  if (tail === undefined || (!sent.ok && read > most)) {
     await tooLarge();
     const refused = (await sent.json().catch(() => undefined)) as Fields | undefined;
     return refusal(

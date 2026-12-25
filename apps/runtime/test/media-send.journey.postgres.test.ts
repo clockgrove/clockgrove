@@ -337,6 +337,27 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
         thing: "withdrawn",
       });
 
+      // Deleted by its upload while another session of theirs collects it and brings it in: it
+      // leaves the world all the same.
+      desk.state.silent = true;
+      await media(token, "consent", { agree: version });
+      const crossed = uploadOf(await send(token, PHOTO)).uploadId;
+      desk.state.silent = false;
+      let raced: unknown;
+      desk.state.meanwhile = async () => {
+        desk.state.meanwhile = async () => {};
+        const collected = await media(token, "collect", { uploadId: crossed });
+        const again = { token, item: uploadOf(collected).item };
+        raced = ((await guestApp.tool("shared_bring", again)).value.outcome as Body).thingId;
+      };
+      expect(await media(token, "erase", { uploadId: crossed })).toEqual({
+        status: 200,
+        body: { erased: true, thing: "withdrawn" },
+      });
+      expect(raced).toEqual(expect.any(String));
+      const seen = (await guestApp.tool("shared_look", { token })).value;
+      expect(JSON.stringify(seen)).not.toContain(raced);
+
       // A private game is the same, for its own players alone; the world's owner may delete there.
       const start = async () => {
         const { gameId, token: held } = (await guestApp.tool("start_game", {})).value;

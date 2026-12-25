@@ -8,6 +8,12 @@
 import { randomBytes } from "node:crypto";
 import { expect, it } from "vitest";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
+import { guestFileTools } from "../src/guest-tools/send-file.js";
+import { sharedPlay } from "../src/guest-tools/shared-play.js";
+import { readMcpExchange } from "../src/mcp-file.js";
+import { memberFileTools } from "../src/world-mcp-media.js";
+import type { WorldMcpReadApplication } from "../src/world-mcp-reads.js";
+import { runsTool } from "../src/world-mcp-server.js";
 
 const WORLD = "https://world.example";
 const EXCHANGE = 128 * 1024;
@@ -15,7 +21,7 @@ const PLAYER = { gameId: "00000000-0000-4000-8000-000000002228", token: "guest" 
 const ARGUMENTS = { ...PLAYER, kind: "photo", agree: "a".repeat(64) };
 
 /** Posts `body` in chunks of `size`; answers with what the games were asked and how much was read. */
-async function post(body: string, size: number, refuses = false) {
+async function post(body: string, size: number, refuses = false, changed: object = {}) {
   const bytes = new TextEncoder().encode(body);
   let read = 0;
   const asked: { path: string; file?: Buffer | "broken off" }[] = [];
@@ -25,6 +31,7 @@ async function post(body: string, size: number, refuses = false) {
       headers: {
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
+        ...changed,
       },
       body: new ReadableStream<Uint8Array>(
         {
@@ -119,14 +126,96 @@ it("breaks the file off when the rest of the message is not the call it began as
   }
 });
 
+it("sends a file only under an id the MCP SDK takes, and in an exchange it runs", async () => {
+  for (const file of [randomBytes(64), randomBytes(200 * 1024)]) {
+    const upload = file.toString("base64");
+    for (const id of ["1.5", "null", "true", "{}", "[1]"]) {
+      const { status, asked } = await post(
+        call(upload, ARGUMENTS, `}},"jsonrpc":"2.0","id":${id}}`),
+        16_384,
+      );
+      expect(status, id).toBe(400);
+      expect(
+        asked.filter((one) => one.file instanceof Buffer),
+        id,
+      ).toEqual([]);
+      // Before the file, it is refused before anything is asked.
+      const named = call(upload, ARGUMENTS, "}}}").replace("{", `{"jsonrpc":"2.0","id":${id},`);
+      expect((await post(named, 16_384)).asked, id).toEqual([]);
+    }
+    for (const id of ["7", '"seven"']) {
+      const sent = await post(call(upload, ARGUMENTS, `}},"jsonrpc":"2.0","id":${id}}`), 16_384);
+      expect(file.equals(sent.asked.at(-1)!.file as Buffer), id).toBe(true);
+    }
+    // Members of the envelope the SDK refuses, known only after the file, and headers it refuses.
+    for (const [end, headers] of [
+      ['}},"jsonrpc":"2.0","id":1,"more":1}', {}],
+      ['},"_meta":1},"jsonrpc":"2.0","id":1}', {}],
+      [undefined, { accept: "text/plain" }],
+      [undefined, { "mcp-protocol-version": "never" }],
+    ] as const) {
+      const { asked } = await post(call(upload, ARGUMENTS, end), 16_384, false, headers);
+      expect(
+        asked.filter((one) => one.file instanceof Buffer),
+        String(end),
+      ).toEqual([]);
+    }
+  }
+});
+
+it("records no yes or no for arguments their tool doesn't take, as guest or member", async () => {
+  const scope = { tenantId: "t", worldId: "w", timelineId: "l", spaceId: "s" };
+  for (const upload of ["AAAA", randomBytes(200 * 1024).toString("base64")])
+    for (const agree of [false, null, "", "A".repeat(64), 1]) {
+      expect((await post(call(upload, { ...ARGUMENTS, agree }), 16_384)).asked).toEqual([]);
+      for (const [name, args] of [
+        ["shared_media_send", { token: "guest", kind: "photo", agree }],
+        ["media_send", { scope, kind: "photo", agree }],
+      ] as const) {
+        const asked: string[] = [];
+        const fetch = async (request: Request) => {
+          asked.push(request.url);
+          return Response.json({ scope });
+        };
+        const body = call(upload, args).replace("game_media_send", name);
+        const request = new Request(`${WORLD}/mcp`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+          },
+          body,
+        });
+        const files =
+          name === "media_send"
+            ? memberFileTools({ fetch } as WorldMcpReadApplication, "member", async () => {
+                asked.push("charged");
+              })
+            : guestFileTools(fetch as never, () =>
+                sharedPlay({ games: fetch, runtime: fetch }, WORLD, EXCHANGE),
+              );
+        await readMcpExchange(request, EXCHANGE, {
+          ...files,
+          runs: (...tried) => runsTool(request, ...tried),
+        });
+        expect(asked, `${name} ${agree}`).toEqual([]);
+      }
+    }
+});
+
 it("reads no more of a refused file than its own kind may hold, and gives the reason either way", async () => {
   const { agree: _agree, ...unsaid } = ARGUMENTS;
   const sound = { ...unsaid, kind: "sound" };
   const limit = (10 * 1024 * 1024 * 4) / 3;
-  const over = await post(call("A".repeat(24 * 1024 * 1024), sound), 65_536, true);
-  expect(over.status).toBe(403);
-  expect(over.text).toContain("media_consent_needed");
-  expect(over.read).toBeLessThan(limit + 3 * 65_536);
+  const long = call("A".repeat(24 * 1024 * 1024), sound);
+  // The last two hold the file's end in the chunk that passes the limit, and in the only one.
+  for (const size of [65_536, 3 << 20, 10 << 20, 15 << 20, 13 << 20, 32 << 20]) {
+    const over = await post(long, size, true);
+    expect(over.status, `chunks of ${size}`).toBe(403);
+    expect(over.text).toContain("media_consent_needed");
+    expect(over.read, `chunks of ${size}`).toBeLessThan(limit + 3 * size);
+    if (size < 13 << 20) expect(over.read).toBeLessThan(long.length);
+  }
   // One it may hold is let in, so that the app has the reason as its tool's answer.
   const within = await post(call("A".repeat(1024 * 1024), sound), 65_536, true);
   expect(within.status).toBe(200);

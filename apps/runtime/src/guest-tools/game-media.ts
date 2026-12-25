@@ -1,11 +1,9 @@
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
-import { UPLOAD } from "../mcp-file.js";
 import { defineGuestTool } from "./registry.js";
-import { appOnly, type Fields, game, kind, object, text } from "./schema.js";
-import { missingFile, SEND_GAME } from "./send-file.js";
+import { appOnly, type Fields, game, object, text } from "./schema.js";
+import { GAME_FILE, missingFile, SEND_GAME } from "./send-file.js";
 
 const uuid = { type: "string", pattern: "^[0-9a-f-]{36}$" } as const;
-const NOTICE = "^[0-9a-f]{64}$";
 
 /** The steps by which a player brings a photo or recording into a private game and deletes it. */
 const steps: readonly {
@@ -31,15 +29,7 @@ const steps: readonly {
     name: SEND_GAME,
     description:
       "Sends one photo (`kind: photo`, at most 25 MiB) or recording (`kind: sound`, at most 10 MiB) the player chose into this private game, and answers where it stands, as game_media_bring does. For the player's app, which holds the file. Before the first one, show the player the `notice` from game_media and, only when they say yes to it, pass its `version` as `agree`. A file the media desk refused may come with an `appealToken`.",
-    properties: {
-      agree: {
-        type: "string",
-        pattern: NOTICE,
-        description: "The `version` of the notice game_media shows, to say yes to it first.",
-      },
-      kind: kind("photo", "sound"),
-      upload: UPLOAD,
-    },
+    properties: GAME_FILE,
     optional: ["agree"],
     annotations: { readOnlyHint: false, destructiveHint: false },
     appOnly: true,
