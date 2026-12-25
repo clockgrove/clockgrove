@@ -99,6 +99,43 @@ it("lets a visitor leave: what they held lies where they stood, the game goes on
   expect(world.resume(issuer, journal).visitors()).toEqual([{ guestId: "guest-3", name: "Cal" }]);
 });
 
+it("names whoever left the author's photograph, one who went away with it too, and no undone act", async () => {
+  const { issuer, world, join } = await lighthouse((definition) => ({
+    ...definition,
+    policy: {
+      ...definition.policy,
+      entities: definition.policy.entities.map((item) =>
+        item.id === hammer
+          ? { ...item, media: { kind: "photograph", description: "Two moons." } }
+          : item,
+      ),
+    },
+  }));
+  const alone = world.start(issuer, { name: "Eve" });
+  const placed = { by: null, turn: null, causes: [] };
+  expect(alone.whoLeft?.(hammer)).toMatchObject(placed);
+  alone.act({ kind: "pickup", objectId: hammer });
+  alone.act({ kind: "drop", objectId: hammer });
+  expect(alone.whoLeft?.(hammer)).toMatchObject({ by: { name: "You" }, turn: 2 });
+  alone.undo();
+  expect(alone.whoLeft?.(hammer)).toMatchObject(placed);
+
+  const ada = world.start(issuer, { name: "Ada" });
+  const bo = join(ada, "Bo");
+  bo.act({ kind: "pickup", objectId: hammer });
+  expect(ada.whoLeft?.(hammer)).toMatchObject({ refusal: { code: "unknown-target" } });
+  bo.act(north);
+  bo.leave();
+  ada.act(north);
+  expect(ada.act({ kind: "play", objectId: hammer }).media).toEqual({
+    objectId: hammer,
+    medium: "photograph",
+    words: "Two moons.",
+  });
+  expect(ada.whoLeft?.(hammer)).toMatchObject({ by: { name: "Bo" }, turn: 2 });
+  expect(world.replay(ada.snapshot().journal)).toEqual(ada.snapshot());
+});
+
 it("lets the leading visitor remove another, whose session is then refused", async () => {
   const { issuer, world, join } = await lighthouse();
   const ada = world.start(issuer, { name: "Ada" });

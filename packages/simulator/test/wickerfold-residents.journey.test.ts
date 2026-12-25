@@ -2,8 +2,9 @@
 // test-seconds: 15
 // test-claim: with no model, Wickerfold's growers water, draw, harvest, clear, plant, store and answer
 //  offers of their own accord, each act caused by its decision, and a day by hours equals it in one go
-import type { CommandId } from "@clockgrove/contracts";
+import type { CommandId, ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import {
+  type LearnedCognition,
   TRADE_PAYLOAD_SCHEMAS,
   type WorldBehaviorPolicy,
   type WorldState,
@@ -242,4 +243,48 @@ it("offers a visitor only what it can keep to: within its reserve, its space and
   expect(TRADE_PAYLOAD_SCHEMAS["trade.offer"].safeParse(bounded!.payload).success).toBe(true);
   expect(bounded!.payload.tradeId).not.toContain(long);
   expect(made!.payload.tradeId).not.toContain(SORREL);
+});
+
+it("does its work before what it wants with a thing it was told of, and that when idle", async () => {
+  const path = "policies/behavior.json";
+  const { policy: authored } = decodeResource(pack.source.resources[path]!, path) as {
+    policy: WorldBehaviorPolicy;
+  };
+  const BETTANY = "wick.bettany" as ObjectId;
+  const LARDER = "wick.larder" as ObjectId;
+  const thingId = "wick.lantern" as ObjectId;
+  const policy: WorldBehaviorPolicy = {
+    ...authored,
+    utility: {
+      ...authored.utility!,
+      wants: [{ actorId: BETTANY, thingId, want: "look", weight: 10_000 }],
+    },
+  };
+  const dawn = (await live([until(6n * HOUR - 1n)])).finalState as WorldState;
+  const belief = { ref: "learned:told", actorId: BETTANY, thingId, placeId: LARDER };
+  const learned = {
+    schemaVersion: 1,
+    source: "learned",
+    entries: [],
+    whereabouts: [{ ...belief, value: 9_000, effectiveAt: 0n as SimTimeMs, seen: false }],
+  } as unknown as LearnedCognition;
+  const chosen = (time: bigint, wetness = 0) => {
+    const entities = dawn.entities
+      // With no roof to seek, being wet leaves her nothing to seek at all.
+      .filter((item) => item.shelter === undefined || item.objectId === LARDER)
+      .map((item) =>
+        item.objectId === BETTANY ? { ...item, needs: { ...item.needs!, wetness } } : item,
+      );
+    const state = { ...dawn, entities } as WorldState;
+    const actor = entities.find((item) => item.objectId === BETTANY)!;
+    const command = "command" as CommandId;
+    const { trace } = scoreUtility(state, actor, time as SimTimeMs, policy, command, learned);
+    const wanted = trace.candidates.find(({ action }) => action.kind === "look-for");
+    expect(wanted).toMatchObject({ action: { targetObjectId: LARDER, thingId } });
+    expect(wanted!.excludedReason).toBeUndefined();
+    return trace.selectedAction.kind;
+  };
+  expect(chosen(6n * HOUR - 1n)).toBe("look-for");
+  expect(chosen(6n * HOUR)).toBe("water-plot");
+  expect(chosen(6n * HOUR, 8_000)).toBe("water-plot");
 });

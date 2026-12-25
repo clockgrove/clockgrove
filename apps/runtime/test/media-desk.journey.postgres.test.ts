@@ -1,11 +1,11 @@
 // test-tier: 0
 // test-seconds: 8
 // test-claim: With the media desk on, the world signs a member's ticket for a kind its bringing
-//   rules allow, and link and erase requests, keeps only a desk-signed receipt's id, kind and words
+//   rules allow, and erase requests, keeps only a desk-signed receipt's id, kind and words
 //   for that member and world, forgets an item only once the desk confirms its erase and never
 //   takes its receipt again, and erases an unregistered item on its expired receipt.
 
-// Issue 1926: with the media desk turned on, the world signs a member's upload ticket, link request
+// Issue 1926: with the media desk turned on, the world signs a member's upload ticket
 // and erase request for a kind its bringing rules allow, accepts only a receipt the desk signed for
 // this world and this member, and keeps the item's id, kind and words, never the file; it forgets
 // an item only once the desk has erased it, and never takes its receipt again. Real dev:world:
@@ -212,24 +212,36 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
         status: 422,
         body: { error: "media_receipt_refused" },
       });
-    expect(await media("link", { item })).toEqual({
-      status: 404,
-      body: { error: "media_item_not_found" },
-    });
+    const file = (which: string, bearer = credential) =>
+      fetch(new URL("/v1/runtime/media/file", live.origin), {
+        method: "POST",
+        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+        body: JSON.stringify({ version: 1, ...live.scope, item: which, presents: "pictures" }),
+      });
+    const nothing = async (which: string) => {
+      const answer = await file(which);
+      expect([answer.status, ((await answer.json()) as { error: string }).error]).toEqual([
+        404,
+        "media_not_opened",
+      ]);
+    };
+    await nothing(item);
     const accepted = await media("receipt", { receipt: await receipt(desk.privateJwk) });
     expect(accepted).toEqual({ status: 200, body: { item, kind: "photo", words, kept: "file" } });
     const replay = await receipt(desk.privateJwk);
     expect(await media("receipt", { receipt: replay })).toEqual(accepted);
     expect(await kept()).toBe(`${item}|${principalId}|photo|kept|${words}`);
 
-    // A link request is the member's to post to the desk; the world never sees the link.
-    const link = await media("link", { item });
-    expect(link.body).toMatchObject({ deskUrl: `${deskUrl}/links`, expiresInS: 300 });
-    const linkClaims = await jwtVerify(link.body.request!, world.publicKey, {
-      typ: "media-link+jwt",
-      audience: DESK,
-    });
-    expect(linkClaims.payload).toMatchObject({ iss: WORLD, sub: principalId, item });
+    // Their own file comes only as their settings let it: this world shows no pictures, so the desk
+    // isn't asked. There is no link to ask for.
+    const withheld = await file(item);
+    expect([withheld.status, ((await withheld.json()) as { error: string }).error]).toEqual([
+      403,
+      "media_file_refused",
+    ]);
+    expect((await file(item, "none")).status).toBe(401);
+    const link = new URL("/v1/runtime/media/link", live.origin);
+    expect((await fetch(link, { method: "POST" })).status).toBe(404);
 
     // A desk that doesn't confirm leaves the item kept; once it confirms, the world forgets it.
     expect(await media("erase", { item })).toEqual({
@@ -246,7 +258,7 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
       body: { error: "media_item_erased" },
     });
     expect(await kept()).toBe(`${item}|${principalId}|photo|erased`);
-    expect((await media("link", { item })).status).toBe(404);
+    await nothing(item);
     expect((await media("erase", { item })).status).toBe(404);
 
     // A finished item whose sender never registered it, back after its receipt expired: the
@@ -303,7 +315,7 @@ it("signs a member's tickets and requests, keeps only a desk receipt's words, an
     });
     expect(erasing).toEqual({ status: 200, body: { erased: true } });
     expect(erased).toEqual([item, late, raced]);
-    expect((await media("link", { item: raced })).status).toBe(404);
+    await nothing(raced);
     expect(await kept()).toBe(
       `${item}|${principalId}|photo|erased\n${late}|${principalId}|photo|erased\n${raced}|${principalId}|photo|erased`,
     );

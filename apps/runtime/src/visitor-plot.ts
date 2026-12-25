@@ -64,7 +64,10 @@ type Refusal = { readonly ok: false; readonly error: string; readonly reason: st
 
 const DECIMAL = /^(0|[1-9][0-9]{0,18})$/u;
 
-function behaviorPolicy(resources: InstalledWorldResources): WorldBehaviorPolicy | undefined {
+/** The installed pack's behavior policy, where it declares one. */
+export function behaviorPolicy(
+  resources: InstalledWorldResources,
+): WorldBehaviorPolicy | undefined {
   for (const { kind, content, path } of resources.resources) {
     if (kind !== "policies") continue;
     const value = decodeResource(content, path) as { type?: unknown; policy?: unknown };

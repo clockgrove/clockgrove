@@ -1,4 +1,10 @@
-import { LIFECYCLE_MAX_LINEAGE, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import {
+  LIFECYCLE_MAX_LINEAGE,
+  sameCoordinates,
+  shelterMatches,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
 
 /**
  * The needs actors that are still alive. Without lifecycle state nothing ever dies, so every needs
@@ -24,6 +30,59 @@ export function entitiesById(entities: readonly WorldEntity[]): ReadonlyMap<stri
   for (const entity of entities) if (!byId.has(entity.objectId)) byId.set(entity.objectId, entity);
   return byId;
 }
+/** The object and everything it is inside, innermost first. */
+export function containmentPath(
+  byId: ReadonlyMap<string, WorldEntity>,
+  id: string,
+): readonly string[] {
+  const path: string[] = [];
+  let at: string | undefined = id;
+  while (at !== undefined && !path.includes(at)) {
+    path.push(at);
+    at = byId.get(at)?.containment?.containerId;
+  }
+  return path;
+}
+
+export function samePose(left: WorldEntity, right: WorldEntity): boolean {
+  return (
+    left.pose.frameId === right.pose.frameId &&
+    left.pose.frameVersion === right.pose.frameVersion &&
+    sameCoordinates(left.pose.coordinates, right.pose.coordinates)
+  );
+}
+
+/** Whether a place can itself be carried off, so that knowing of it is not knowing where it is. */
+export function canBeCarried(place: WorldEntity): boolean {
+  return (
+    place.containment !== undefined &&
+    place.shelter === undefined &&
+    place.portal === undefined &&
+    place.blockingRadius === undefined
+  );
+}
+
+/**
+ * Whether a place is where its pose says. Containment leaves the pose of what it moves behind, so a
+ * place in anyone's hands is not there, nor is one that can be carried and is inside something
+ * standing elsewhere.
+ */
+export function standsAtItsPose(
+  byId: ReadonlyMap<string, WorldEntity>,
+  place: WorldEntity,
+): boolean {
+  const path = containmentPath(byId, place.objectId);
+  if (path.some((id) => byId.get(id)?.needs !== undefined)) return false;
+  const outermost = byId.get(path.at(-1)!);
+  return (
+    !canBeCarried(place) ||
+    outermost === undefined ||
+    outermost.objectId === place.objectId ||
+    samePose(outermost, place) ||
+    shelterMatches(place, outermost)
+  );
+}
+
 export function children(state: WorldState, id: string): readonly WorldEntity[] {
   return state.entities.filter((entity) => entity.containment?.containerId === id);
 }
