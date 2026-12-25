@@ -2,7 +2,8 @@
 // Each family of visitor act has a file in the kernel and one in the application, so two features
 // that each add one merge side by side (packages/kernel/docs/visitor-families.md). This holds the
 // layout: each list equals its directory, each file declares its own id, no family reads another,
-// and the long files the families came from hold none of their rules.
+// and the long files the families came from, with the code that builds a look, hold none of their
+// rules.
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -12,6 +13,7 @@ import ts from "typescript";
 const kernel = "packages/kernel/src";
 const application = "packages/application/src";
 const guest = "apps/runtime/src/guest-tools";
+const looks = "apps/runtime/src/visitor-looks";
 
 /** `interface` is what a family's file extends; `suffix` ends the constant it exports. */
 const places = [
@@ -19,6 +21,8 @@ const places = [
   { root: `${application}/visitor`, interface: "VisitorFamilies", suffix: "Family", every: true },
   // A family with nothing to show or say has no file here.
   { root: guest, interface: "GuestFamilies", suffix: "GuestFamily", every: false },
+  // Nor here a family that adds nothing to a player's look.
+  { root: looks, interface: "LookFamilies", suffix: "LookFamily", every: false },
 ];
 
 /** The files that keep public entry points and wiring, and everything each may declare. */
@@ -81,7 +85,119 @@ const entryPoints = {
     "visitorCommandGrant",
     "visitorPossession",
   ],
+  [`${looks}/registered.ts`]: [
+    "OwnerReads",
+    "glancedThings",
+    "inOrder",
+    "listed",
+    "lookFamilies",
+    "lookFields",
+    "lookParts",
+    "mapParts",
+    "ownerReads",
+    "seenMap",
+  ],
 };
+
+/** The long file whose class builds a look, and the interfaces only a look's families add to. */
+const owner = "apps/runtime/src/world-commands.ts";
+const lookInterfaces = ["LookFields", "LookReads"];
+
+/** Its parts that build a look, and everything each takes from the file's imports and its own. */
+const lookBuilders = {
+  glancedLook: [
+    "AuthorizationRefusedError",
+    "KeptLooks",
+    "RuntimeScope",
+    "TrustedExecutionContext",
+    "VISITOR_DENIED",
+    "assertWorldCommandContext",
+    "isWorldWatcher",
+    "sightOf",
+    "this.reader",
+    "this.visitorStanding",
+    "worldAuthorization",
+  ],
+  look: [
+    "KeptLooks",
+    "RuntimeScope",
+    "TrustedExecutionContext",
+    "VisitorLook",
+    "this.glancedLook",
+    "this.projectLook",
+    "this.visitorRead",
+    "this.visitorSight",
+  ],
+  lookWithState: [
+    "HydratedWorldOwner",
+    "RuntimeScope",
+    "TrustedExecutionContext",
+    "VisitorLook",
+    "this.projectLook",
+    "this.visitorRead",
+    "this.visitorSight",
+  ],
+  projectLook: [
+    "PostgreSqlCommandOwner",
+    "TrustedExecutionContext",
+    "VisitorLook",
+    "WorldState",
+    "isWorldGuest",
+    "lookAsVisitor",
+    "lookFields",
+    "publicVisitor",
+    "sightOf",
+    "this.client",
+  ],
+  sightOf: [
+    "InstalledVisitorPolicy",
+    "PlaceGlance",
+    "Standing",
+    "WorldPersonaId",
+    "WorldState",
+    "emptyVisitorSenses",
+    "seenMap",
+  ],
+  sightedRead: [
+    "RuntimeScope",
+    "SightedRead",
+    "TrustedExecutionContext",
+    "publicVisitor",
+    "this.client",
+    "this.visitorRead",
+    "this.visitorSight",
+  ],
+  visitorSight: [
+    "PostgreSqlCommandOwner",
+    "currentVisitorView",
+    "sightOf",
+    "this.client",
+    "this.visitorStanding",
+  ],
+  visitorStanding: [
+    "HeardChange",
+    "InstalledVisitorPolicy",
+    "SpaceId",
+    "currentVisitorAnchor",
+    "currentVisitorSenses",
+    "glancedThings",
+    "this.client",
+    "usesVisitorSenses",
+    "watcherPlace",
+    "worldAuthorization",
+  ],
+};
+
+/** What reads the world as one visitor, and who beside `lookBuilders` may ask it. */
+const visitorReads = [
+  "glancedLook",
+  "projectLook",
+  "sightedRead",
+  "visitorRead",
+  "visitorSight",
+  "visitorStanding",
+];
+const visitorReaders = ["constructor", "visitorMap"];
 
 /** The packages a family's file may name, by the index each name opens. */
 const packages = {
@@ -330,14 +446,87 @@ export function visitorFamilyProblems(files) {
         /^(?:visitor\.[a-z]|(?:plot|trade)-)/u.test(node.text)
       )
         problems.push(`${file}: names ${JSON.stringify(node.text)}, which is a family's own`);
-      if (
-        ts.isIdentifier(node) &&
-        /^[a-z]+Family$/u.test(node.text) &&
-        all.has(node.text.slice(0, -6))
-      )
+      if (ts.isIdentifier(node) && all.has(/^([a-z]+)(?:Guest|Look)?Family$/u.exec(node.text)?.[1]))
         problems.push(`${file}: names ${node.text}; it asks the list, never one family`);
     });
   }
+  problems.push(...lookProblems(asts));
+  return problems;
+}
+
+const nameOf = (node) => (ts.isConstructorDeclaration(node) ? "constructor" : node.name?.getText());
+
+/** Every departure from a look built by its families: what the shared files say of one of them. */
+function lookProblems(asts) {
+  const problems = [];
+  const elsewhere = `what a family adds to a look goes in ${looks}/families/`;
+  const given = new Map(lookInterfaces.map((name) => [name, new Set()]));
+  for (const [file, ast] of asts)
+    for (const name of lookInterfaces) {
+      const members = declaredMembers(ast, name) ?? [];
+      if (file.startsWith(`${looks}/families/`))
+        for (const member of members) given.get(name).add(member);
+      else if (members.length) problems.push(`${file}: gives ${name} ${members[0]}; ${elsewhere}`);
+    }
+  const ast = asts.get(owner);
+  const registered = asts.get(`${looks}/registered.ts`);
+  /** A family's own field or read, wherever `node` writes one. */
+  const refuseFields = (file, node) =>
+    walk(node, (part) => {
+      const name =
+        (ts.isPropertyAssignment(part) ||
+          ts.isShorthandPropertyAssignment(part) ||
+          ts.isPropertySignature(part)) &&
+        part.name.getText();
+      // `watching` is also a fact of the caller's, which the builder hands on.
+      if (name && name !== "watching" && given.get("LookFields").has(name))
+        problems.push(`${file}: gives a look's ${name}; ${elsewhere}`);
+    });
+  refuseFields(`${looks}/registered.ts`, registered);
+
+  const own = new Set(topLevelNames(ast));
+  for (const node of ast.statements)
+    if (ts.isImportDeclaration(node))
+      walk(node, (part) => {
+        if ((ts.isImportSpecifier(part) || ts.isNamespaceImport(part)) && part.name)
+          own.add(part.name.text);
+      });
+  if (topLevelNames(ast).includes("VisitorLook"))
+    problems.push(`${owner}: declares VisitorLook; ${elsewhere}`);
+  const parts = ast.statements.flatMap((statement) =>
+    ts.isClassDeclaration(statement) ? [...statement.members] : [statement],
+  );
+  const found = new Set();
+  for (const part of parts) {
+    const name = nameOf(part);
+    if (given.get("LookReads").has(name))
+      problems.push(`${owner}: declares ${name}, a family's own read; ${elsewhere}`);
+    const allowed = Object.hasOwn(lookBuilders, name ?? "") ? lookBuilders[name] : undefined;
+    if (allowed) {
+      found.add(name);
+      refuseFields(owner, part);
+    }
+    const taken = new Set();
+    walk(part, (node) => {
+      if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword)
+        taken.add(`this.${node.name.text}`);
+      const { parent } = node;
+      if (
+        ts.isIdentifier(node) &&
+        own.has(node.text) &&
+        !(parent.name === node && !ts.isShorthandPropertyAssignment(parent))
+      )
+        taken.add(node.text);
+    });
+    for (const use of taken) {
+      const refused = allowed
+        ? !allowed.includes(use)
+        : !visitorReaders.includes(name) && visitorReads.some((read) => use === `this.${read}`);
+      if (refused) problems.push(`${owner}: ${name} takes ${use}; ${elsewhere}`);
+    }
+  }
+  for (const name of Object.keys(lookBuilders))
+    if (!found.has(name)) problems.push(`${owner}: has no ${name}, which builds a look`);
   return problems;
 }
 
@@ -441,11 +630,72 @@ function assertFixturesAreRejected(files) {
         ),
         `the visitor family check must refuse ${why} in ${file}`,
       );
+  const intoOwner = (before, code) =>
+    change(owner, (text) => {
+      assert(text.includes(before), `${owner} must hold ${before}`);
+      return text.replace(before, () => `${code}\n${before}`);
+    });
+  const project = "    const fields = await lookFields({";
+  for (const [why, planted, file, problem] of [
+    [
+      "a family's own read among the owner's",
+      intoOwner(
+        "  private async projectLook(",
+        "  async visitorGames(scope, context) { return (await this.visitorRead(scope, context)).state; }",
+      ),
+      owner,
+      "visitorGames takes this.visitorRead",
+    ],
+    [
+      "a listed read that returns to the owner",
+      intoOwner("  private async projectLook(", "  async visitorPlot() {}"),
+      owner,
+      "declares visitorPlot",
+    ],
+    [
+      "a family's rule in the look",
+      intoOwner(project, "    const made = visitorDark(sight.policy, view.spaceId, world);"),
+      owner,
+      "projectLook takes visitorDark",
+    ],
+    [
+      "a family's field in the look",
+      intoOwner(project, "    if (world.commons) return { ...view, made: [] };"),
+      owner,
+      "gives a look's made",
+    ],
+    [
+      "a family's field in what goes through them",
+      change(`${looks}/registered.ts`, (t) =>
+        t.replace("const fields: Partial<LookFields> = {};", "const fields = { made: [] };"),
+      ),
+      `${looks}/registered.ts`,
+      "gives a look's made",
+    ],
+    [
+      "a look's shape in the owner",
+      append(owner, "type VisitorLook = { readonly made: true };"),
+      owner,
+      "declares VisitorLook",
+    ],
+    [
+      "a field outside a family's file",
+      append(`${looks}/registered.ts`, "interface LookFields { readonly games: true }"),
+      `${looks}/registered.ts`,
+      "gives LookFields games",
+    ],
+  ])
+    assert(
+      visitorFamilyProblems(planted).some(
+        (found) => found.startsWith(`${file}: `) && found.includes(problem),
+      ),
+      `the visitor family check must refuse ${why}`,
+    );
 }
 
 export async function checkVisitorFamilies(root) {
   const files = new Map();
-  for (const source of [kernel, application, guest])
+  for (const source of [kernel, application, guest, looks])
     for (const entry of await readdir(path.join(root, source), {
       recursive: true,
       withFileTypes: true,
@@ -455,6 +705,7 @@ export async function checkVisitorFamilies(root) {
       const file = path.relative(root, absolute).split(path.sep).join("/");
       files.set(file, await readFile(absolute, "utf8"));
     }
+  files.set(owner, await readFile(path.join(root, owner), "utf8"));
   const problems = visitorFamilyProblems(files);
   assert.deepEqual(problems, [], problems.join("\n"));
   assertFixturesAreRejected(files);
