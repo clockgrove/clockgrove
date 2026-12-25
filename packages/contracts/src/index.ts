@@ -15,6 +15,8 @@ export * from "./conformance.js";
 export * from "./consolidation.js";
 export * from "./conversations.js";
 export * from "./day-feed.js";
+export * from "./deed-policy.js";
+export * from "./deeds.js";
 export * from "./deliveries.js";
 export * from "./diff/index.js";
 export * from "./disclosure.js";

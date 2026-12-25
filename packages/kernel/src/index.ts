@@ -4,6 +4,7 @@ export * from "./cognition/beliefs.js";
 export * from "./cognition/compiled-policy.js";
 export * from "./cognition/consolidation.js";
 export * from "./cognition/decision-distillation.js";
+export * from "./cognition/deeds.js";
 export * from "./cognition/episodes.js";
 export * from "./cognition/fold.js";
 export * from "./cognition/maintenance.js";
@@ -23,6 +24,7 @@ export {
   worldPerceptions,
 } from "./cognition/perceptions.js";
 export * from "./cognition/policy-counterfactual.js";
+export * from "./cognition/regard.js";
 export * from "./cognition/relationships.js";
 export * from "./cognition/teaching-choice.js";
 export * from "./deterministic-id.js";

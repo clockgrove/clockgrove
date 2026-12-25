@@ -1,0 +1,56 @@
+// test-tier: 0
+// test-seconds: 0.4
+// test-claim: The database searches a belief about a deed by the same words the engine discloses and
+//   answers with
+
+import { type BelievedDeed, type DeedKind, memorySearchText } from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+import { openJournalDatabase } from "./journal-request.js";
+
+const seen = { at: 1, source: "seen", since: 1 } as const;
+const told = { at: 1, source: "told", tellerId: "smith", since: 1 } as const;
+const doer = { personId: "ada", confidence: 9000, source: "seen", since: 1 } as const;
+const cases: [DeedKind, BelievedDeed, string][] = [
+  [
+    "took",
+    { ...seen, placeId: "hall", thingId: "stew", part: true, ownerId: "keeper", doer },
+    "ada took some of stew of keeper in hall seen",
+  ],
+  [
+    "forced",
+    { ...seen, source: "heard", heard: { at: "yard", distance: 1, way: "hall" } },
+    "someone forced something toward hall heard",
+  ],
+  [
+    "broke",
+    { ...told, thingId: "jar", doer: { ...doer, personId: undefined, height: "tall" } as never },
+    "someone tall broke jar told by smith",
+  ],
+  ["shoved", { ...told, ownerId: "keeper", doer }, "ada shoved keeper told by smith"],
+  ["shoved", seen, "someone shoved someone seen"],
+  ["gave", { ...seen, thingId: "jar", ownerId: "keeper", doer }, "ada gave jar to keeper seen"],
+  ["returned", { ...seen, ownerId: "keeper" }, "someone returned something to keeper seen"],
+];
+
+it("says each deed as the engine does", async () => {
+  const database = await openJournalDatabase(1);
+  try {
+    for (const [relation, deed, words] of cases) {
+      const payload = {
+        proposition: { subject: "deed:1", relation, object: "smith" },
+        deed,
+        status: "active",
+        confidence: 9000,
+      };
+      const text = `belief ${words} (active, confidence 9000)`;
+      expect(memorySearchText("belief", payload as never)).toBe(text);
+      expect(
+        await database.truth(
+          `SELECT clockgrove.cognitive_search_text('BeliefRevised', '${JSON.stringify(payload)}'::jsonb)`,
+        ),
+      ).toBe(text);
+    }
+  } finally {
+    await database.close();
+  }
+});

@@ -246,6 +246,83 @@ export function beliefRevisionId(beliefId: string, timelineId: string, revision:
   return `belief-revision:${sha256Hex(canonicalBytes([beliefId, timelineId, revision]))}`;
 }
 
+/** Refuses a history that is not this belief's latest revisions, each linked to the one before. */
+export function checkBeliefHistory(
+  history: readonly BeliefHistoryRevision[],
+  beliefId: string,
+): void {
+  const first = history[0]?.payload.revision ?? 1;
+  history.forEach(({ payload: revision }, index) => {
+    const before = history[index - 1];
+    if (
+      revision.beliefId !== beliefId ||
+      !Number.isInteger(first) ||
+      first < 1 ||
+      revision.revision !== first + index ||
+      (revision.revision === 1 && revision.previousRevisionId !== null) ||
+      (before !== undefined &&
+        revision.previousRevisionId !==
+          beliefRevisionId(beliefId, before.timelineId, before.payload.revision))
+    )
+      throw new RangeError(
+        "belief history must be this belief's latest revisions, ascending and contiguous, each linked to the one before",
+      );
+  });
+}
+
+/** The revision after `last` that `episode` causes, as the event that records it. */
+export function beliefRevisionDraft(
+  last: BeliefHistoryRevision | undefined,
+  episode: RevisingEpisode,
+  ownerActorId: string,
+  held: Pick<
+    BeliefRevisedPayload,
+    "proposition" | "deed" | "confidence" | "status" | "evidence"
+  > & { readonly testimony: boolean },
+  policy: BeliefPolicy,
+  scope: BeliefScope,
+): CognitiveEventDraft {
+  const beliefId = beliefIdOf(scope.worldId, ownerActorId, held.proposition);
+  const revision = (last?.payload.revision ?? 0) + 1;
+  const payload: BeliefRevisedPayload = {
+    beliefId,
+    provenance: {
+      ownerActorId,
+      sources: episode.provenance.sources.map(({ kind, id, revision: at }) => ({
+        kind,
+        id,
+        revision: at,
+      })),
+      acquisition: held.testimony ? "testimony" : "direct-perception",
+      epistemic: held.testimony ? "hearsay" : "direct",
+      policyVersion: policy.policyVersion,
+      modelVersion: "none",
+    },
+    proposition: held.proposition,
+    ...(held.deed === undefined ? {} : { deed: held.deed }),
+    confidence: held.confidence,
+    status: held.status,
+    revision,
+    previousRevisionId:
+      last === undefined
+        ? null
+        : beliefRevisionId(beliefId, last.timelineId, last.payload.revision),
+    episodeId: episode.episodeId,
+    evidence: held.evidence,
+    simulationTime: episode.simulationTime,
+  };
+  return {
+    schemaVersion: BELIEF_REVISED_SCHEMA_VERSION,
+    eventId: decodeOpaqueId(beliefRevisionId(beliefId, scope.timelineId, revision), "EventId"),
+    type: "BeliefRevised",
+    actorId: ownerActorId,
+    simulationTime: BigInt(episode.simulationTime),
+    privacyClass: COGNITIVE_PRIVACY_CLASS,
+    payloadHash: `sha256:${sha256Hex(canonicalBytes(payload))}`,
+    payload: payload as unknown as Readonly<Record<string, unknown>>,
+  };
+}
+
 /** What one episode says about one belief of its owner: `subject` does or does not `relation`. */
 export interface BeliefEvidenceInput {
   readonly relation: BeliefRelation;
@@ -354,23 +431,7 @@ export function reviseBelief(
     object: ownerActorId,
   };
   const beliefId = beliefIdOf(scope.worldId, ownerActorId, proposition);
-  const first = history[0]?.payload.revision ?? 1;
-  history.forEach(({ payload: revision }, index) => {
-    const before = history[index - 1];
-    if (
-      revision.beliefId !== beliefId ||
-      !Number.isInteger(first) ||
-      first < 1 ||
-      revision.revision !== first + index ||
-      (revision.revision === 1 && revision.previousRevisionId !== null) ||
-      (before !== undefined &&
-        revision.previousRevisionId !==
-          beliefRevisionId(beliefId, before.timelineId, before.payload.revision))
-    )
-      throw new RangeError(
-        "belief history must be this belief's latest revisions, ascending and contiguous, each linked to the one before",
-      );
-  });
+  checkBeliefHistory(history, beliefId);
   if (history.some(({ payload }) => payload.episodeId === episode.episodeId)) return undefined;
   const last = history.at(-1);
   const previous = last?.payload;
@@ -404,43 +465,20 @@ export function reviseBelief(
     confidence = Math.max(0, previous.confidence - policy.weakening);
     status = confidence < policy.contradictedBelow ? "contradicted" : "weakened";
   }
-  const revision = (previous?.revision ?? 0) + 1;
-  const payload: BeliefRevisedPayload = {
-    beliefId,
-    provenance: {
-      ownerActorId,
-      sources: episode.provenance.sources.map(({ kind, id, revision: at }) => ({
-        kind,
-        id,
-        revision: at,
-      })),
-      acquisition: testimony === undefined ? "direct-perception" : "testimony",
-      epistemic: testimony === undefined ? "direct" : "hearsay",
-      policyVersion: policy.policyVersion,
-      modelVersion: "none",
+  return beliefRevisionDraft(
+    last,
+    episode,
+    ownerActorId,
+    {
+      proposition,
+      confidence,
+      status,
+      evidence: evidence.evidence,
+      testimony: testimony !== undefined,
     },
-    proposition,
-    confidence,
-    status,
-    revision,
-    previousRevisionId:
-      last === undefined
-        ? null
-        : beliefRevisionId(beliefId, last.timelineId, last.payload.revision),
-    episodeId: episode.episodeId,
-    evidence: evidence.evidence,
-    simulationTime: episode.simulationTime,
-  };
-  return {
-    schemaVersion: BELIEF_REVISED_SCHEMA_VERSION,
-    eventId: decodeOpaqueId(beliefRevisionId(beliefId, scope.timelineId, revision), "EventId"),
-    type: "BeliefRevised",
-    actorId: ownerActorId,
-    simulationTime: BigInt(episode.simulationTime),
-    privacyClass: COGNITIVE_PRIVACY_CLASS,
-    payloadHash: `sha256:${sha256Hex(canonicalBytes(payload))}`,
-    payload: payload as unknown as Readonly<Record<string, unknown>>,
-  };
+    policy,
+    scope,
+  );
 }
 
 /**
@@ -480,7 +518,20 @@ export function learnedCognition(
       if (seen === undefined || seen.revision < belief.revision)
         latest.set(belief.beliefId, belief);
     }
+    const gone = goneThings([...latest.values()], policy.contradictedBelow);
+    for (const [thingId, belief] of gone)
+      contradicted.push(
+        entry(
+          `${LEARNED_REF_PREFIX}${belief.beliefId}@${belief.revision}`,
+          "belief",
+          actorId,
+          thingId,
+          belief.confidence,
+          belief.simulationTime,
+        ),
+      );
     for (const belief of latest.values()) {
+      if (belief.deed !== undefined || gone.has(belief.proposition.subject)) continue;
       const ref = `${LEARNED_REF_PREFIX}${belief.beliefId}@${belief.revision}`;
       const made = entry(
         ref,
@@ -528,6 +579,39 @@ export function learnedCognition(
   };
   validateLearnedCognition(cognition);
   return cognition;
+}
+
+/**
+ * The things the holder believes someone took whole or broke, and did not bring back since, each
+ * with the belief that says so: what it once knew of the thing no longer holds.
+ */
+function goneThings(
+  held: readonly BeliefRevisedPayload[],
+  floor: number,
+): ReadonlyMap<string, BeliefRevisedPayload> {
+  const latest = new Map<string, BeliefRevisedPayload>();
+  for (const belief of held) {
+    const { deed, proposition } = belief;
+    if (deed?.thingId === undefined || deed.part || belief.confidence < floor) continue;
+    if (belief.status === "contradicted" || belief.evidenceStatus === "contradicted") continue;
+    if (!["took", "broke", "returned"].includes(proposition.relation)) continue;
+    const other = latest.get(deed.thingId);
+    if (
+      other === undefined ||
+      other.deed!.at < deed.at ||
+      (other.deed!.at === deed.at && other.beliefId < belief.beliefId)
+    )
+      latest.set(deed.thingId, belief);
+  }
+  for (const [thingId, { proposition }] of latest)
+    if (proposition.relation === "returned") latest.delete(thingId);
+  // Meeting the thing after the deed says more than the deed does.
+  for (const { deed, proposition, simulationTime, consolidationId } of held) {
+    const gone = deed === undefined ? latest.get(proposition.subject) : undefined;
+    if (gone !== undefined && consolidationId === undefined && simulationTime > gone.deed!.at)
+      latest.delete(proposition.subject);
+  }
+  return latest;
 }
 
 function byRef(left: LearnedEntry, right: LearnedEntry): number {

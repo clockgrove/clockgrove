@@ -2,7 +2,10 @@ import {
   type AudienceInclusionReason,
   COGNITIVE_PRIVACY_CLASS,
   type CognitiveEventDraft,
+  DEFAULT_DEED_POLICY,
+  type DeedPolicy,
   decodeOpaqueId,
+  decodePerceptionRecorded,
   PERCEPTION_RECORDED_SCHEMA_VERSION,
   type PerceivedEvent,
   type PerceptionRecordedPayload,
@@ -25,7 +28,14 @@ import {
   resolveAudience,
 } from "../perception/resolver.js";
 import { sha256Hex } from "../perception/sha256.js";
-import { formEpisode } from "./episodes.js";
+import {
+  type DoneDeed,
+  deedOfEvent,
+  installedDeedPolicy,
+  type ObservedDeed,
+  observeDeed,
+} from "./deeds.js";
+import { formDeedEpisode, formEpisode } from "./episodes.js";
 
 /** The pack policy resource that declares a world's cognitive actors and their perception policy. */
 export const PERCEPTION_POLICY_TYPE = "clockgrove.perception-policy";
@@ -45,6 +55,8 @@ export interface WorldPerceptionPolicy {
   readonly modalities: Readonly<Record<string, string>>;
   /** The kernel audience resolver's policy (version 3). */
   readonly policy: Readonly<Record<string, unknown>>;
+  /** Whose things are whose and what deeds weigh; absent, `DEFAULT_DEED_POLICY`. */
+  readonly deeds?: DeedPolicy;
 }
 
 /**
@@ -97,7 +109,9 @@ export function perceptionPolicyOf(
     | undefined;
   const open = visitors?.spaces.filter((space) => space.denyEntry === undefined) ?? [];
   const accessible = new Set(open.map((space) => space.id));
+  const deeds = installedDeedPolicy(installed);
   return {
+    ...(deeds === undefined ? {} : { deeds }),
     ...(visitors === undefined
       ? {}
       : {
@@ -165,9 +179,13 @@ export function foldWorldPerceptions(
   const perceptions: RecordedPerception[] = [];
   let state = stateBefore;
   for (const source of events) {
+    const done = deedOfEvent(state, source.kernelEvent, policy.deeds ?? DEFAULT_DEED_POLICY);
     state = replayWorldEvents(state, [source.kernelEvent]);
-    const perceived = perceiveWorldEvent(state, source, policy, declared);
-    perceptions.push(...perceived.perceptions, ...perceived.episodes);
+    const perceived = perceiveWorldEvent(state, source, policy, declared, done);
+    perceptions.push(
+      ...perceived.perceptions,
+      ...perceived.episodes.map(({ commandId, draft }) => ({ commandId, draft })),
+    );
   }
   return { perceptions, state };
 }
@@ -245,27 +263,34 @@ export interface UseSource {
   readonly targetId: string;
   readonly spaceId: string;
   /** Defaults to "visitor.use". */
-  readonly type?: "visitor.use" | "visitor.media";
+  readonly type?: "visitor.use" | "visitor.media" | "visitor.mobility";
   /** Defaults to "sound". */
   readonly modality?: "sound" | "sight";
 }
 
+/** An episode, with what its owner could tell of the deed it is about. */
+export interface PerceivedEpisode extends RecordedPerception {
+  readonly deed?: ObservedDeed;
+}
+
 /**
  * One event's perceptions, in observer order, and the episodes they form, in the same order,
- * resolved against `state`, the state after the event. Internal to the cognition folds.
+ * resolved against `state`, the state after the event. `done` is the deed the event did, if any.
+ * Internal to the cognition folds.
  */
 export function perceiveWorldEvent(
   state: WorldState,
   source: PerceptionSourceEvent | UseSource,
   policy: WorldPerceptionPolicy,
   declared: ReadonlySet<string>,
+  done?: DoneDeed,
 ): {
   readonly perceptions: RecordedPerception[];
-  readonly episodes: RecordedPerception[];
+  readonly episodes: PerceivedEpisode[];
   readonly shelterVisit?: { readonly actorId: string; readonly shelterId: string };
 } {
   const perceptions: RecordedPerception[] = [];
-  const formed: RecordedPerception[] = [];
+  const formed: PerceivedEpisode[] = [];
   const input =
     "kernelEvent" in source
       ? worldPerceptionInput(state, source, policy)
@@ -328,8 +353,22 @@ export function perceiveWorldEvent(
           : { spaceId, regionIds, actorId, targetId },
     });
     perceptions.push({ commandId: source.commandId, draft });
-    const episode = formEpisode(draft);
-    if (episode !== undefined) formed.push({ commandId: source.commandId, draft: episode });
+    const deed =
+      done &&
+      observeDeed(
+        done,
+        state.worldId,
+        spaceId,
+        decodePerceptionRecorded(draft.payload),
+        policy.deeds ?? DEFAULT_DEED_POLICY,
+      );
+    const episode = formEpisode(draft) ?? (deed && formDeedEpisode(draft));
+    if (episode !== undefined)
+      formed.push({
+        commandId: source.commandId,
+        draft: episode,
+        ...(deed === undefined ? {} : { deed }),
+      });
   }
   return result;
 }

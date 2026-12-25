@@ -33,7 +33,8 @@ import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { WORLD_COMMAND_ID_STREAM } from "../../world-command/types.js";
 import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
 import { confirmationOf, confirming } from "../confirming.js";
-import type { VisitorFamily } from "../family.js";
+import { deedOfUse, perceiveDeed, type RecordedDeed } from "../deeds.js";
+import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
 import { joined } from "../reading.js";
 
 export const VISITOR_REFEREE = "visitor.referee";
@@ -391,6 +392,7 @@ export interface VisitorRefereePayload {
   readonly outcome: ReturnType<typeof settleVisitorReferee>["outcome"] & {
     readonly confirmed?: true;
   };
+  readonly deed?: RecordedDeed;
 }
 
 export function publicVisitorRefereePayload({
@@ -529,6 +531,17 @@ function prepare(
 
 const REFEREE_FIELDS = ["schemaVersion", "action", "toolId", "targetId", "confirmCommandId"];
 
+function perceived(event: Omit<RecordedVisitorEvent, "type">): PerceiveRecorded {
+  const { eventId, commandId } = event;
+  const { effect, deed } = event.payload as VisitorRefereePayload;
+  const { transition } = effect;
+  if (!transition) return () => undefined;
+  const { targetId, spaceId } = transition;
+  if (deed) return perceiveDeed(event, deed, { targetId, spaceId });
+  return (state, policy, options) =>
+    perceiveVisitorUse(state, { commandId, eventId, targetId, spaceId }, policy, options);
+}
+
 export const attemptingFamily: VisitorFamily<"attempting"> = {
   id: "attempting",
   commands: [VISITOR_REFEREE],
@@ -550,7 +563,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     return joined({ referee, ...confirmation });
   },
   run(act, { referee, confirmCommandId }) {
-    const { spaceId, commandId } = act;
+    const { commandId } = act;
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
     const context: Context = {
@@ -581,7 +594,8 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       });
       if (warned) return { ...warned, referee: settled.evidence };
     }
-    const payload = publicVisitorRefereePayload(settled);
+    const deed = transition && deedOfUse(act, transition);
+    const payload = { ...publicVisitorRefereePayload(settled), ...(deed && { deed }) };
     const lifecycle = transition?.killed
       ? refereeDeathEvents(act, settled.state, transition.targetId)
       : [];
@@ -627,40 +641,22 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     };
     if (!transition || append.outcome === "rejected") return append;
     if (lifecycle.length && act.perception) return act.perceiveEvents(next, append);
-    return withPerceptions(act, append, next, (policy, options) =>
-      perceiveVisitorUse(
-        next,
-        {
-          eventId: append.events[0]!.eventId,
-          commandId,
-          targetId: transition.targetId,
-          spaceId,
-        },
-        policy,
-        options,
-      ),
+    const recorded = {
+      payload,
+      eventId: append.events[0]!.eventId,
+      commandId,
+      attribution: act.attribution,
+    };
+    return withPerceptions(
+      act,
+      append,
+      next,
+      (policy, options) => perceived(recorded)(next, policy, options) ?? [],
     );
   },
   replay: {
     [VISITOR_REFEREE]: (state, payload) =>
       replayRecordedReferee(state, (payload as VisitorRefereePayload).effect),
   },
-  recover({ payload, eventId, commandId, privacyClass }) {
-    if (privacyClass !== "public_scene") return null;
-    const { transition } = (payload as VisitorRefereePayload).effect;
-    return (state, policy, options) =>
-      transition
-        ? perceiveVisitorUse(
-            state,
-            {
-              commandId,
-              eventId,
-              targetId: transition.targetId,
-              spaceId: transition.spaceId,
-            },
-            policy,
-            options,
-          )
-        : undefined;
-  },
+  recover: (event) => (event.privacyClass === "public_scene" ? perceived(event) : null),
 };

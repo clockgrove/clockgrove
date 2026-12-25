@@ -1,3 +1,11 @@
+import {
+  type BelievedDeed,
+  DEED_ID_PATTERN,
+  DEED_KINDS,
+  type DeedKind,
+  decodeBelievedDeed,
+  isDeedKind,
+} from "./deeds.js";
 import type { EventId } from "./ids.js";
 import type { PrivacyCategory } from "./privacy.js";
 import {
@@ -393,10 +401,13 @@ export type BeliefStatus = (typeof BELIEF_STATUSES)[number];
 export const BELIEF_EVIDENCE = ["supports", "contradicts"] as const;
 export type BeliefEvidence = (typeof BELIEF_EVIDENCE)[number];
 
-/** What a belief holds: `subject` stands in `relation` to `object`. */
+/**
+ * What a belief holds: `subject` stands in `relation` to `object`. A belief about a deed has the
+ * deed's ID as its subject, the kind of deed as its relation and its holder as its object.
+ */
 export interface BeliefProposition {
   readonly subject: string;
-  readonly relation: BeliefRelation;
+  readonly relation: BeliefRelation | DeedKind;
   readonly object: string;
 }
 
@@ -422,7 +433,9 @@ export interface BeliefRevisedPayload {
   readonly beliefId: string;
   readonly provenance: CognitiveProvenance;
   readonly proposition: BeliefProposition;
-  /** Basis points, 0 to 10000. */
+  /** What is believed of the deed; present exactly when the relation is a kind of deed. */
+  readonly deed?: BelievedDeed;
+  /** Basis points, 0 to 10000. For a deed, how sure its holder is that it happened. */
   readonly confidence: number;
   readonly status: BeliefStatus;
   /**
@@ -461,7 +474,7 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
       "evidence",
       "simulationTime",
     ],
-    ["consolidationId", "revisionSummary", "evidenceStatus"],
+    ["consolidationId", "revisionSummary", "evidenceStatus", "deed"],
     path,
   );
   const beliefId = string(input.beliefId, `${path}.beliefId`);
@@ -469,6 +482,17 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
     throw new ContractDecodeError(`${path}.beliefId`, "expected a belief: ID");
   const proposition = record(input.proposition, `${path}.proposition`);
   exactKeys(proposition, ["subject", "relation", "object"], [], `${path}.proposition`);
+  const subject = string(proposition.subject, `${path}.proposition.subject`);
+  const relation = literal(
+    proposition.relation,
+    [...BELIEF_RELATIONS, ...DEED_KINDS],
+    `${path}.proposition.relation`,
+  );
+  const deed = optional(input, "deed", decodeBelievedDeed, path);
+  if (isDeedKind(relation) !== (deed !== undefined))
+    throw new ContractDecodeError(`${path}.deed`, "required exactly for a belief about a deed");
+  if (deed !== undefined && !DEED_ID_PATTERN.test(subject))
+    throw new ContractDecodeError(`${path}.proposition.subject`, "expected a deed: ID");
   const confidence = nonNegativeInteger(input.confidence, `${path}.confidence`);
   if (confidence > 10000)
     throw new ContractDecodeError(`${path}.confidence`, "expected at most 10000 basis points");
@@ -533,10 +557,11 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
     beliefId,
     provenance,
     proposition: freeze({
-      subject: string(proposition.subject, `${path}.proposition.subject`),
-      relation: literal(proposition.relation, BELIEF_RELATIONS, `${path}.proposition.relation`),
+      subject,
+      relation,
       object: string(proposition.object, `${path}.proposition.object`),
     }),
+    ...(deed === undefined ? {} : { deed }),
     confidence,
     status,
     revision,

@@ -25,8 +25,10 @@ import {
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
-import { type Held, refused, settling, type VisitorAct } from "./act.js";
+import { type Held, refused, settling, type VisitorAct, withPerceptions } from "./act.js";
+import { deedOfMove, perceiveDeed, type RecordedDeed } from "./deeds.js";
 import { VISITOR_TRANSITION } from "./events.js";
+import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
 
 export interface VisitorHoldings {
   readonly possessions: readonly Possession[];
@@ -213,12 +215,36 @@ export function refusedMovement(
 
 /** Moves one thing within the visitor's room and records it. */
 export function moveThing(act: VisitorAct, held: Held, action: LocalAction): WorldCommandAppend {
-  const movement = movePossessions(act, held, action);
-  if (!movement.ok) return refusedMovement(movement);
-  return act.append(VISITOR_TRANSITION, null, {
+  const moved = movePossessions(act, held, action);
+  if (!moved.ok) return refusedMovement(moved);
+  const deed = deedOfMove(act, action);
+  const movement = deed ? { ...moved, payload: { ...moved.payload, deed } } : moved;
+  const append = act.append(VISITOR_TRANSITION, null, {
     movement,
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
   });
+  const [event] = append.events;
+  const perceive =
+    event && recoverMobility({ ...event, commandId: act.commandId, attribution: act.attribution });
+  if (!perceive) return append;
+  return withPerceptions(
+    act,
+    append,
+    movement.next,
+    (policy, options) => perceive(movement.next, policy, options) ?? [],
+  );
+}
+
+/** Moving a thing is seen, by those with the light to see it, when it did a deed. */
+export function recoverMobility(
+  event: Omit<RecordedVisitorEvent, "type">,
+): PerceiveRecorded | undefined {
+  const { action, spaceId, deed } = event.payload as Movement["payload"] & {
+    readonly deed?: RecordedDeed;
+  };
+  return deed && action.kind !== "crossSpace"
+    ? perceiveDeed(event, deed, { type: "visitor.mobility", targetId: action.objectId, spaceId })
+    : undefined;
 }
 
 /** Apply only the recorded physical effects. Possessions fold separately by object and timeline. */

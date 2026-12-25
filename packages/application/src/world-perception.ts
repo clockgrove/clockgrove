@@ -619,6 +619,7 @@ export function physicalSources(
     readonly privacyClass?: string;
     readonly payload?: unknown;
     readonly simulationTime?: bigint | string;
+    readonly attribution?: { readonly personaId?: string };
   }[],
 ): PhysicalSource[] {
   const sources: PhysicalSource[] = [];

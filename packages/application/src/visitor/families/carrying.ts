@@ -4,7 +4,7 @@ import { heldBy, refused } from "../act.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { heldByActor, moveThing, replayMobility } from "../mobility.js";
+import { heldByActor, moveThing, recoverMobility, replayMobility } from "../mobility.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
 type CarryingAction = Extract<MobilityAction, { kind: "pickup" | "drop" | "give" }>;
@@ -45,6 +45,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
   order: 1,
   commands: [VISITOR_MOBILITY],
   events: [VISITOR_MOBILITY],
+  perceived: true,
   decode: ({ payload, installed }) =>
     installed.spaceDefinitions && holdsOnly(payload, "action")
       ? joined({ action: decodeCarrying(payload.action) })
@@ -66,6 +67,8 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     } as CarryingAction);
   },
   replay: { [VISITOR_MOBILITY]: replayMobility },
+  // For every family that records a move.
+  recover: recoverMobility,
   holder(payload) {
     if (!("action" in payload) || !("personaId" in payload)) return undefined;
     const action = decodeCarrying(payload.action);

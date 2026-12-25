@@ -1,6 +1,8 @@
 import type {
   AttributionEnvelope,
   BeliefRelation,
+  DeedClaim,
+  DeedKind,
   ObjectId,
   PartitionId,
   PolicyVersionSet,
@@ -437,7 +439,9 @@ export type WorldEvent = WorldEventScope &
               payload: Readonly<{
                 recipientId: string;
                 subjectId: string;
-                relation: BeliefRelation;
+                relation: BeliefRelation | DeedKind;
+                /** What the speaker says of the deed `subjectId`, for a kind of deed. */
+                deed?: DeedClaim;
               }>;
             }>
           | Readonly<{

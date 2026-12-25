@@ -152,6 +152,15 @@ export const TESTIMONY_SALIENCE_POLICY = Object.freeze({
   threshold: SALIENCE_POLICY.threshold,
 });
 
+/**
+ * A deed an observer can tell was done always forms an episode, however lightly its event would
+ * otherwise weigh: a belief cites the episode it came from. It scores its threshold.
+ */
+export const DEED_SALIENCE_POLICY = Object.freeze({
+  version: "clockgrove-deed-salience@1",
+  threshold: SALIENCE_POLICY.threshold,
+});
+
 /** Whether a perception takes the testimony fast path (`TESTIMONY_SALIENCE_POLICY`). */
 export function testimonyFastPath(perception: PerceptionRecordedPayload): boolean {
   return (
@@ -235,6 +244,20 @@ export function formEpisode(
     policyVersion: policy.version,
     score,
     threshold: policy.threshold,
+    reason,
+  });
+}
+
+/** The episode a perception of a deed forms where `formEpisode` gives none, or undefined. */
+export function formDeedEpisode(perception: CognitiveEventDraft): CognitiveEventDraft | undefined {
+  if (perception.type !== "PerceptionRecorded") return undefined;
+  const perceived = decodePerceptionRecorded(perception.payload);
+  const { reason } = perceptionSalience(perceived);
+  if (reason === "unperceived" || perceived.perceived === undefined) return undefined;
+  return episodeDraft(perception, perceived, {
+    policyVersion: DEED_SALIENCE_POLICY.version,
+    score: DEED_SALIENCE_POLICY.threshold,
+    threshold: DEED_SALIENCE_POLICY.threshold,
     reason,
   });
 }

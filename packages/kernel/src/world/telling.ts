@@ -1,7 +1,10 @@
 import {
   BELIEF_RELATIONS,
   type BeliefRelation,
+  DEED_ID_PATTERN,
   decodeAttributionEnvelope,
+  decodeDeedClaim,
+  isDeedKind,
 } from "@clockgrove/contracts";
 import {
   distanceFloor,
@@ -40,6 +43,8 @@ export function validateTeachPayload(payload: unknown): void {
       ].includes(key)
     )
       invalid("payload");
+  // A lesson is about what a thing does, never about what someone did.
+  if (isDeedKind(value.relation)) invalid("payload.relation");
   validateTellPayload({
     schemaVersion: value.schemaVersion,
     recipientId: value.recipientId,
@@ -70,7 +75,7 @@ export function validateTellPayload(payload: unknown): void {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
   const value = payload as Record<string, unknown>;
   for (const member of Object.keys(value)) {
-    if (!["schemaVersion", "recipientId", "subjectId", "relation"].includes(member))
+    if (!["schemaVersion", "recipientId", "subjectId", "relation", "deed"].includes(member))
       invalid("payload");
   }
   if (value.schemaVersion !== 1) invalid("payload.schemaVersion");
@@ -79,7 +84,17 @@ export function validateTellPayload(payload: unknown): void {
     if (typeof id !== "string" || id.length === 0 || id.length > 512 || id.trim() !== id)
       invalid(`payload.${member}`);
   }
-  if (!BELIEF_RELATIONS.includes(value.relation as BeliefRelation)) invalid("payload.relation");
+  if (!isDeedKind(value.relation)) {
+    if (!BELIEF_RELATIONS.includes(value.relation as BeliefRelation)) invalid("payload.relation");
+    if ("deed" in value) invalid("payload.deed");
+    return;
+  }
+  if (!DEED_ID_PATTERN.test(value.subjectId as string)) invalid("payload.subjectId");
+  try {
+    decodeDeedClaim(value.deed);
+  } catch {
+    invalid("payload.deed");
+  }
 }
 
 export function tellPresence({ state, input, command }: WorldPrecondition): string | undefined {
@@ -110,9 +125,9 @@ export function tellPresence({ state, input, command }: WorldPrecondition): stri
 
 export function runTell(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
   const { state, input } = context;
-  const { recipientId, subjectId, relation } = context.payload as TellPayload;
+  const { recipientId, subjectId, relation, deed } = context.payload as TellPayload;
   if (context.command.type === "social.teach") {
-    const { topic, learningGoal, evidence } = context.payload as TeachPayload;
+    const { relation, topic, learningGoal, evidence } = context.payload as TeachPayload;
     context.emit({
       type: "social.taught",
       schemaVersion: 1,
@@ -136,7 +151,7 @@ export function runTell(context: WorldContext): HandlerOutput<WorldState, WorldH
       simulationTime: state.simulationTime,
       attribution: decodeAttributionEnvelope(input.attribution),
       policyVersions: input.policies.policyVersions,
-      payload: { recipientId, subjectId, relation },
+      payload: { recipientId, subjectId, relation, ...(deed === undefined ? {} : { deed }) },
     });
   }
   return immediateCommandResult(context);
@@ -176,7 +191,10 @@ export function registerTelling(
     version: 1,
     commands: ["social.tell", "social.teach"],
     check: ({ state, command }) => {
-      const { subjectId } = command.payload as TellPayload;
+      const { subjectId, deed } = command.payload as TellPayload;
+      // The deed told of may be false, and what it was done to may be gone; it is not yet to come.
+      if (deed !== undefined)
+        return BigInt(deed.at) <= state.simulationTime ? undefined : "payload.deed.at";
       return state.entities.some(
         (entity) => entity.objectId === subjectId && entityIsActive(entity),
       )

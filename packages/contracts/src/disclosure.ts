@@ -1,4 +1,5 @@
 import type { BeliefRevisedPayload, EpisodeRecordedPayload } from "./cognitive-events.js";
+import { type BelievedDeed, deedWords, isDeedKind } from "./deeds.js";
 import { decodeOpaqueId } from "./ids.js";
 import {
   array,
@@ -215,6 +216,22 @@ export function memorySearchText(
 ): string {
   if (kind === "episode")
     return `episode ${payload.sourceEventType} ${payload.participants.join(" ")} in ${payload.place.spaceId}`;
-  const { subject, relation, object } = payload.proposition;
-  return `belief ${subject} ${relation} ${object} (${payload.status}, confidence ${payload.confidence})`;
+  return `belief ${beliefWords(payload)} (${payload.status}, confidence ${payload.confidence})`;
+}
+
+/** What a belief says, without how sure its holder is: for a deed, who did what, and who told it. */
+export function beliefWords(
+  {
+    proposition,
+    deed,
+  }: {
+    readonly proposition: Readonly<Record<"subject" | "relation" | "object", string>>;
+    readonly deed?: BelievedDeed;
+  },
+  nameOf: (id: string) => string = (id) => id,
+): string {
+  const { subject, relation, object } = proposition;
+  return deed !== undefined && isDeedKind(relation)
+    ? deedWords(relation, deed, nameOf)
+    : `${nameOf(subject)} ${relation} ${nameOf(object)}`;
 }
