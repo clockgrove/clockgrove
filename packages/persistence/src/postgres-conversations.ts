@@ -2258,10 +2258,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
   }
 
-  /**
-   * Moves the turn from the phase this holder last saw, under its lease epoch, inside the caller's
-   * transaction. Undefined when either moved on: a cancel, or a newer incarnation's claim.
-   */
   /** Keeps how many sentences of its reply a turn aloud said, from the first. */
   private async spokenSentences(fiber: TurnFiber, count: number | null): Promise<void> {
     await this.client.query(
@@ -2272,6 +2268,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
     );
   }
 
+  /**
+   * Moves the turn from the phase this holder last saw, under its lease epoch, inside the caller's
+   * transaction. Undefined when either moved on: a cancel, or a newer incarnation's claim.
+   */
   private async moveTurnHere(
     fiber: TurnFiber,
     to: TurnPhase,
