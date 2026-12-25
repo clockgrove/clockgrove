@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 4
-// test-claim: Visitors see a local drop, hear it through an exit, inspect their room and recover
-//   missed perceptions over authenticated scene sockets.
+// test-claim: Visitors see a local drop, hear it through an exit, inspect their room, hear a strike
+//   however late it is delivered and recover missed perceptions over authenticated scene sockets.
 
 import { decodeCanonicalNode } from "@clockgrove/application";
 import {
@@ -302,7 +302,22 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
       await expect
         .poll(() => resumed.perceptions[3]?.description)
         .toEqual("A".repeat(4096 - ending.length) + ending);
+      // Next door heard both drops and the transfer; only the strikes follow there.
+      await expect.poll(() => adjacent.perceptions).toHaveLength(3);
+      const heard = resumed.perceptions.length;
+      const nextDoorHeard = adjacent.perceptions.length;
       await strikeWithHammer(owner, resumed.perceptions, adjacent.perceptions);
+      // Whoever catches up from the journal hears the strikes as those who were connected did.
+      for (const [live, before, credential] of [
+        [resumed, heard, undefined],
+        [adjacent, nextDoorHeard, nextDoor],
+      ] as const) {
+        live.socket.close();
+        const replay = await open(credential, live.perceptions[before - 1]!.cursor);
+        await expect.poll(() => replay.perceptions).toEqual(live.perceptions.slice(before));
+        expect(replay.perceptions).toHaveLength(2);
+        replay.socket.close();
+      }
     } finally {
       for (const socket of sockets) socket.close();
     }
@@ -341,11 +356,13 @@ async function strikeWithHammer(
   await refuse("beacon.chair", "policy-denied", "Visitors may not use the target that way.");
   await refuse("beacon.chest", "target-unsupported", "The target does not support that use.");
   await refuse(desk, "unknown-use", "That use is not supported.", "polish");
-  const strike = async (key: string, targetId: string, condition: object) => {
+  const query = new URLSearchParams(owner.scope);
+  const strike = async (key: string, targetId: string, condition: object, late = false) => {
     const fields = { toolId, targetId, use: "strike" };
     const eventId = `${key}:event:0`;
     const before = perceptions.length;
     const remote = adjacent.length;
+    if (late) await owner.request(`/scene/hold?${query}&authorization`, null);
     expect(await issue(key, "visitor.use", fields)).toMatchObject({
       events: [
         {
@@ -356,6 +373,14 @@ async function strikeWithHammer(
         },
       ],
     });
+    if (late) {
+      // Delivery starts again only once the strike's cue, which lives two seconds, has expired.
+      await expect
+        .poll(async () => (await owner.request(`/scene/held?${query}`, null)).body)
+        .toEqual({ held: true });
+      await owner.clock.advance(2_001);
+      await owner.request(`/scene/release?${query}`, null);
+    }
     await expect
       .poll(() => perceptions.slice(before))
       .toMatchObject([
@@ -379,7 +404,7 @@ async function strikeWithHammer(
   };
   await strike("dent", desk, { mark: 3 });
   await issue("carry-tool", "visitor.mobility", { action: { kind: "pickup", objectId: toolId } });
-  await strike("shatter", glass, { mark: 3, broken: true });
+  await strike("shatter", glass, { mark: 3, broken: true }, true);
   const settled = await owner.request(
     `/scene/perception-passes?${new URLSearchParams(owner.scope)}`,
     null,

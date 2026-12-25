@@ -65,12 +65,14 @@ function movementKind(type: string): SceneCueKind | undefined {
   }
 }
 
-/** Only public physical changes can identify a visitor sound source. */
-export function visitorSoundTarget(event: StoredEvent): ObjectId | undefined {
+/** Where a visitor's recorded act on a thing sounds. Only public physical changes do. */
+export function visitorSoundSource(
+  event: StoredEvent,
+): Pick<VisitorUsePayload, "targetId" | "spaceId"> | undefined {
   if (event.privacyClass !== "public_scene") return undefined;
   if (event.type === VISITOR_REFEREE)
-    return (event.payload as VisitorRefereePayload).effect.transition?.targetId;
-  if (event.type === VISITOR_USE) return (event.payload as VisitorUsePayload)?.targetId;
+    return (event.payload as VisitorRefereePayload).effect.transition ?? undefined;
+  if (event.type === VISITOR_USE) return event.payload as VisitorUsePayload;
   return undefined;
 }
 
@@ -95,7 +97,7 @@ export function collectSceneCues(
         ? effect
         : undefined;
     const weather = event.type === "weather.changed" || event.type === "weather.transitioned";
-    const target = visitorSoundTarget(event);
+    const target = visitorSoundSource(event)?.targetId;
     const automatic = target ? "sound" : weather ? "particle" : movementKind(event.type);
     if (!automatic && !declared) continue;
     const add = (kind: SceneCueKind, objectId?: ObjectId, pose?: LivingPose) => {
