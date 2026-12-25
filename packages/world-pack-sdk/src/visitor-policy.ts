@@ -15,6 +15,7 @@ import { characterEntityMovable, movableCharacterMessage } from "./game/subjects
 import { parseGame } from "./game.js";
 import { type GameDeclaration, parseGames } from "./games-policy.js";
 import { parseVisitorMobility, type VisitorMobility } from "./mobility-policy.js";
+import { type KnowHow, parseKnowHow, parseTiredness, type Tiredness } from "./people-policy.js";
 import { validatePhrase } from "./perception-description.js";
 import { deepFreeze } from "./validation/collections.js";
 import {
@@ -59,8 +60,8 @@ interface VisitorEntity extends Description {
   readonly manner?: VisitorManner;
 }
 
-/** What a character does of what it is asked: go, take, drop, give or use something. */
-export const ASKED_ACTS = ["go", "take", "drop", "give", "use"] as const;
+/** What a character does of what it is asked: `teach` is to teach the asker, `lift` to lift with them. */
+export const ASKED_ACTS = ["go", "take", "drop", "give", "use", "teach", "lift"] as const;
 
 /** A character's own rules for what visitors offer it and ask of it. */
 export interface VisitorManner {
@@ -136,9 +137,13 @@ function foundMedia(media: unknown, path: string, thing: string): FoundMedia {
   };
 }
 
+/** Decision: a week, so that a way there and back still fits an order's thirty days. */
+const MAX_WAY_MINUTES = 10_080;
+
 /**
  * What a passage allows a carrying visitor: how wide it is, the grams it bears, and a climb; and
- * whether it takes a second person: `high` a leg up, `steady` someone steadying it.
+ * whether it takes a second person: `high` a leg up, `steady` someone steadying it. `minutes` is the
+ * world time it takes a character sent through it with an order.
  */
 export interface VisitorWay {
   readonly width?: "tight" | "ordinary" | "wide";
@@ -146,6 +151,7 @@ export interface VisitorWay {
   readonly climb?: true;
   readonly high?: true;
   readonly steady?: true;
+  readonly minutes?: number;
 }
 
 interface VisitorExit {
@@ -160,7 +166,7 @@ function way(value: unknown, path: string): VisitorWay {
   const raw = exact(
     value,
     [],
-    ["width", "bears", "climb", "high", "steady"],
+    ["width", "bears", "climb", "high", "steady", "minutes"],
     path,
     "INVALID_POLICY",
   );
@@ -174,12 +180,19 @@ function way(value: unknown, path: string): VisitorWay {
     bears = nonNegativeInteger(raw.bears, `${path}.bears`, "INVALID_POLICY");
     if (!bears) fail("INVALID_POLICY", `${path}.bears`, "expected positive grams");
   }
+  let minutes: number | undefined;
+  if (Object.hasOwn(raw, "minutes")) {
+    minutes = nonNegativeInteger(raw.minutes, `${path}.minutes`, "INVALID_POLICY");
+    if (!minutes || minutes > MAX_WAY_MINUTES)
+      fail("INVALID_POLICY", `${path}.minutes`, "expected 1 to 10080 minutes");
+  }
   return {
     ...(Object.hasOwn(raw, "width") && { width: raw.width as NonNullable<VisitorWay["width"]> }),
     ...(bears !== undefined && { bears }),
     ...(raw.climb === true && { climb: true as const }),
     ...(raw.high === true && { high: true as const }),
     ...(raw.steady === true && { steady: true as const }),
+    ...(minutes !== undefined && { minutes }),
   };
 }
 
@@ -227,7 +240,7 @@ export interface VisitorPolicy {
   readonly maximumPlayers?: number;
   /**
    * How long kinds of act take where time moves with play, in milliseconds of world time, instead of
-   * the engine's own lengths; 0 takes no time. Talk, sounds, showing and looking closely never take any.
+   * the engine's own lengths; 0 takes no time. Talk, orders, sounds, showing and looking closely never take any.
    */
   readonly actLengths?: Readonly<Record<string, number>>;
   /** What ends a wait early where time moves with play. */
@@ -259,6 +272,10 @@ export interface VisitorPolicy {
   readonly mobility?: VisitorMobility;
   readonly commons?: CommonsPolicy;
   readonly games?: readonly GameDeclaration[];
+  /** What people here can know how to do, and which uses need it. */
+  readonly knowHow?: readonly KnowHow[];
+  /** How work tires people; absent, nobody tires. */
+  readonly tiredness?: Tiredness;
   readonly entities: readonly VisitorEntity[];
   readonly eventPhrasing?: readonly { readonly type: string; readonly text: string }[];
 }
@@ -621,6 +638,8 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       "mobility",
       "commons",
       "games",
+      "knowHow",
+      "tiredness",
       "eventPhrasing",
       "standingSounds",
       "stateConditions",
@@ -877,6 +896,12 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     ...(Object.hasOwn(policy, "games")
       ? { games: parseGames(policy.games, `${path}.games`, spaceIds, entityIds) }
       : {}),
+    ...(Object.hasOwn(policy, "knowHow") && {
+      knowHow: parseKnowHow(policy.knowHow, `${path}.knowHow`, entityIds),
+    }),
+    ...(Object.hasOwn(policy, "tiredness") && {
+      tiredness: parseTiredness(policy.tiredness, `${path}.tiredness`),
+    }),
     ...(eventPhrasing === undefined ? {} : { eventPhrasing }),
   };
   const kinds = new Set(parsed.mobility?.archetypes.map(({ id }) => id));

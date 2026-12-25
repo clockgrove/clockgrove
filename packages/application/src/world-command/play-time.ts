@@ -78,6 +78,8 @@ export function takingTime(
   { clockPolicy }: LockedPartitionState,
   policy: VisitorMap,
   now: SimTimeMs,
+  /** The act whose length it takes: the command itself, or the one it carries. */
+  act: { readonly type: string; readonly payload: unknown },
   append: WorldCommandAppend,
 ): WorldCommandAppend {
   if (
@@ -88,10 +90,7 @@ export function takingTime(
     append.takesNoTime
   )
     return append;
-  const length = visitorActLength(
-    policy,
-    visitorActKind(request.command.type, request.command.payload),
-  );
+  const length = visitorActLength(policy, visitorActKind(act.type, act.payload));
   return length === 0
     ? append
     : withClock(

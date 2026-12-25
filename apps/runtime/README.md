@@ -25,7 +25,7 @@ It returns the canonical-node `WorldCommandResult`:
 | 401 | authentication refusal |
 
 - Physical commands need committed world participation and `runtime:world-command`. Clock controls need
-  `runtime:world-clock`; surface repair needs `runtime:world-repair`. Workspace administration and
+  `runtime:world-clock`; surface repair and `object.restore` need `runtime:world-repair`. Workspace administration and
   `runtime:no-op` cannot substitute.
 - Unauthenticated callers and tenant outsiders learn nothing about readiness.
 - Forking a world (`runtime:world-author`) is a separate service: see

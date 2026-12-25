@@ -56,6 +56,7 @@ import {
   recordMetric,
   stateRowChanges,
   UtilityPrepared,
+  visitorsJudged,
   visitorsOf,
 } from "@clockgrove/application";
 import {
@@ -64,6 +65,7 @@ import {
   decodeEpisodeRecorded,
   isAuthoringCommandType,
 } from "@clockgrove/contracts";
+import { nextStepAt, passesOrder } from "./place-deadline.js";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import type { JournalFailureStage } from "./postgres-journal.js";
@@ -94,6 +96,7 @@ import {
   lockedGoneThing,
   placeBrought,
   readGameTable,
+  visitorRoles,
   withVisitorEvidence,
 } from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
@@ -550,8 +553,6 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           );
         } else if (request.command.type === MEDIA_WITHDRAWAL)
           admitted = await lockedGoneThing(this.client, place, request.command.payload);
-        const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
-        const holds = readsPossessions(request.command) || learning?.possessions;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
         const clockPolicy = await readTimelineClockPolicy(this.client, key);
@@ -677,6 +678,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               >;
             }
           }
+          const passes = passesOrder(nextStepAt(locked.document.state.orders), request.command);
+          const asked = PlaceVisitors.asked(request, caller, visitorPolicy, passes);
+          const holds = readsPossessions(request.command) || learning?.possessions || passes;
           let visiting: Partial<LockedPartitionState> = {};
           if (caller !== undefined || asked.everyone || holds) {
             const visitors = new PlaceVisitors(
@@ -684,6 +688,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               admitted.brought ?? (await placeBrought(this.client, place, physicalBranch)),
             );
             await visitors.readRights(this.client, place, asked);
+            const { state } = locked.document;
+            const led = visitorsJudged(request.command, state.lifts, visitorsOf(state));
             visiting = {
               ...(caller !== undefined
                 ? visitors.visitorFacts({ ...asked, caller }, request.command.payload).locked
@@ -692,6 +698,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   : {}),
               ...(holds && {
                 holdings: { possessions: visitors.possessions, presentPersonas: [] },
+              }),
+              ...(led.length > 0 && {
+                visitorRoles: await visitorRoles(this.client, place, led),
               }),
             };
           }
@@ -702,6 +711,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           if (
             (request.command.type === "visitor.use" ||
               request.command.type === "visitor.tear" ||
+              request.command.type === "visitor.try" ||
               request.command.type === "visitor.referee") &&
             fields &&
             typeof fields === "object" &&

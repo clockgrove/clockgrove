@@ -25,6 +25,7 @@ import {
 } from "../timeline-clock.js";
 import { RefereePrepared, withBrought } from "../visitor/families.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
+import { actsAmongPeople } from "./changes.js";
 import {
   GamesUnreadError,
   TrustedCommandIdRefusedError,
@@ -65,9 +66,13 @@ export async function runWorldCommand(
     authorityDecision.outcome === "allow" && isVisitorCommand(command.type)
       ? admitVisitorAct(request, ports.visitors)
       : undefined;
-  const { perceived: perceivable } = visit?.family ?? {};
-  // Whether residents perceive what the visitor does by this command.
-  const seen = perceivable === true || perceivable?.includes(command.type) === true;
+  // Whether residents perceive what the visitor does by this command. An act that carries another is
+  // perceived as that one is.
+  const {
+    family,
+    command: { type },
+  } = visit?.carried ?? { family: visit?.family, command };
+  const seen = family?.perceived === true || family?.perceived?.includes(type) === true;
   const kernel = ports.kernel ?? executeWorldKernel;
   const behavior =
     authorityDecision.outcome === "allow" &&
@@ -80,7 +85,7 @@ export async function runWorldCommand(
           timelineId: command.target.timelineId,
         })
       : undefined;
-  const goes = behavior !== undefined && command.type === "character.go";
+  const goes = behavior !== undefined && actsAmongPeople(command.type);
   const spaces = goes ? await ports.behavior.spacesFor?.() : undefined;
   const facts = goes ? await ports.behavior.visitorFactsFor?.() : undefined;
   const worldScope = {
@@ -123,7 +128,9 @@ export async function runWorldCommand(
   // A decision reads its actor's learned cognition only in a world whose declared actors learn: one
   // that declares perception and does not opt out of learning. The playground declares no perception.
   const learners =
-    behavior === undefined || beliefs === undefined || (visit && !seen)
+    behavior === undefined ||
+    beliefs === undefined ||
+    (visit && (!seen || family?.unlearned?.includes(type)))
       ? []
       : (perception?.actors ?? []).filter((id) => learningOn(beliefs, id));
   const journalRequest: JournalExecuteRequest = {
@@ -140,6 +147,7 @@ export async function runWorldCommand(
         : { status: "denied", reasonCode: authorityDecision.reasonCode },
     projectionDelta: null,
     ...(request.writing && { writing: request.writing }),
+    ...(request.byActor && { byActor: true }),
   };
   const fields = command.payload;
   const recipientId = command.attribution.effectiveActorId;

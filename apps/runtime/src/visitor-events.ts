@@ -8,6 +8,7 @@ import {
 } from "@modelcontextprotocol/server/ext/events";
 import { registerGuestMcpEvents } from "./guest-mcp-events.js";
 import { readVisitorEvents } from "./visitor-event-read.js";
+import { type NewsCall, newsWebhooks, registerNewsEvent } from "./visitor-news.js";
 
 const events = [
   [
@@ -62,6 +63,8 @@ export function registerVisitorEvents(extension: EventsExtension, visit: Visit, 
       description,
       inputSchema,
       payloadSchema: fields<unknown>(keys, optional),
+      // A guest's only webhook is for news.
+      ...(guest && { delivery: { webhook: false } as const }),
       async check(ctx, args, cursor) {
         try {
           // SEP-3415 default page when the client supplies no maximum.
@@ -82,8 +85,24 @@ export function guestEvents(
   scopeOf: (token: string) => Promise<Record<string, unknown>>,
   game: JsonSchemaType,
   read: (path: string, token: string) => Promise<Response>,
+  news?: Pick<NewsCall, "method" | "sending" | "keys"> & { readonly token: unknown },
 ) {
-  const extension = new EventsExtension({ checkIntervalMs: 1000, defaultNextPollMs: 1000 });
+  const extension = new EventsExtension({
+    checkIntervalMs: 1000,
+    defaultNextPollMs: 1000,
+    ...(news &&
+      runtime &&
+      newsWebhooks({
+        ...news,
+        runtime,
+        // The token, part of what the SDK digests into the subscription's id, tells guests apart.
+        principal: "guest",
+        async visitor() {
+          const token = String(news.token);
+          return { token, scope: await scopeOf(token) };
+        },
+      })),
+  });
   registerGuestMcpEvents(extension, game, read);
   registerVisitorEvents(
     extension,
@@ -100,6 +119,7 @@ export function guestEvents(
     },
     true,
   );
+  if (news && runtime) registerNewsEvent(extension, fields<unknown>(["token"]));
   return extension;
 }
 

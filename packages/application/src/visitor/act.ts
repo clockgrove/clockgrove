@@ -24,7 +24,7 @@ import type {
   WorldCommandPorts,
 } from "../world-command/types.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
-import type { InstalledVisitorPolicy } from "./family.js";
+import type { InstalledVisitorPolicy, JudgedAct } from "./family.js";
 import type { VisitorOffer, VisitorScene } from "./offers.js";
 
 /** What a committed act's perceptions are worked out with, when the world declares perception. */
@@ -58,6 +58,11 @@ export interface VisitorAct {
   offers(scene: VisitorScene): readonly VisitorOffer[];
   /** Commits the act: its own event, and what `record` says went with it. */
   append(type: string, payload: object | null, record?: ControlRecord): WorldCommandAppend;
+  /** The ordinary act this one carries: `judge` says what it would do or its refusal, `run` does it. */
+  readonly carried?: {
+    judge(): JudgedAct | { readonly refused: WorldCommandAppend };
+    run(): WorldCommandAppend;
+  };
   /** What residents perceived of world events the act caused, such as a death. */
   perceiveEvents(after: WorldState, append: WorldCommandAppend): WorldCommandAppend;
 }
@@ -75,6 +80,9 @@ const ANSWERS: ReadonlySet<string> = new Set([
   "already-bound",
   "no-exit",
   "unknown-space",
+  "same-space",
+  "too-many-orders",
+  "no-word",
 ]);
 
 /** An act that changed nothing, with the visitor's own reason. */

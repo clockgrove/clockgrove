@@ -1,11 +1,16 @@
-import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId, type SpatialFrameId } from "@clockgrove/contracts";
 import {
+  borneBy,
   type CharacterEventData,
+  carriedAlong,
+  characterHolder,
   entityIsActive,
   exchangesBrokenOff,
   hasCharacter,
   isCharacter,
   isCharacterText,
+  orderCarriedBy,
+  type PersonEventData,
   pendingTaskOf,
   type WorldEntity,
   type WorldState,
@@ -15,13 +20,23 @@ import { invalid, RefusalSignal, type RegistrationResult, refusal } from "../exe
 import type { HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
 import { cancelSchedule } from "../scheduler.js";
-import { gestureScope, goingScope } from "../scopes.js";
+import { gestureScope, goingScope, type Scope, togetherScope } from "../scopes.js";
 import { dwellChanges } from "../spatial/dwell.js";
+import { decideTeaching } from "../visitor/know-how.js";
+import {
+  decideLetGo,
+  decideLiftAsk,
+  decideLiftCarried,
+  exchangesLeft,
+  personNamed,
+} from "../visitor/lifts.js";
 import type { VisitorMap } from "../visitor/map.js";
+import { withOwners } from "../visitor/owning.js";
 import type { WorldCheckRegistry, WorldPrecondition } from "./checks.js";
 import { neededUntilNow } from "./continuous.js";
 import type { WorldCommandRegistry, WorldContext, WorldHandlerExtra } from "./input.js";
 import { executeWorldKernel } from "./nested.js";
+import { sharedWorld } from "./ownership.js";
 import { immediateCommandResult, physicalEmitter } from "./results.js";
 
 /** An installed room a character can walk into: the frame it is laid out on and its open ways out. */
@@ -56,6 +71,9 @@ const CHARACTER_ACTS = {
   "character.turn": ["towardId"],
   "character.call": ["text"],
   "character.go": ["toSpaceId", "reason"],
+  "character.teach": ["knowHow", "toId"],
+  "character.lift": ["objectId", "personId"],
+  "character.let-go": [],
 } as const;
 export type CharacterCommandType = keyof typeof CHARACTER_ACTS;
 export const CHARACTER_COMMAND_TYPES = Object.freeze(
@@ -74,7 +92,11 @@ export const CHARACTER_COMMAND_EVENTS: Readonly<Record<CharacterCommandType, rea
       "exchange.ended",
       "character.left",
       "character.arrived",
+      "lift.carried",
     ],
+    "character.teach": ["person.learned"],
+    "character.lift": ["lift.asked", "lift.answered", "lift.raised", "person.worked"],
+    "character.let-go": ["lift.answered", "lift.set-down"],
   });
 
 export function isCharacterCommand(type: string): type is CharacterCommandType {
@@ -91,8 +113,8 @@ function validatePayload(type: CharacterCommandType, payload: unknown): void {
   for (const key of keys) if (!isCharacterText(fields[key])) invalid(`payload.${key}`);
 }
 
-const refuse = (path: string): never => {
-  throw new RefusalSignal(refusal("precondition-failed", path));
+const refuse = (path: string, check?: string): never => {
+  throw new RefusalSignal(refusal("precondition-failed", path, check));
 };
 
 const find = (state: WorldState, id: string): WorldEntity | undefined =>
@@ -104,6 +126,71 @@ export function actingCharacter(state: WorldState, actorId: string | undefined):
   if (!isCharacter(actor) || actor.containment?.containerId !== undefined)
     return refuse("input.attribution");
   return actor;
+}
+
+/** What a character's own rule has it do with others, by the rules visitors are held to. */
+function runTogether(
+  context: WorldContext,
+  { objectId, spaceId }: WorldEntity,
+): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { state, input } = context;
+  if (input.people === undefined) return refuse("payload");
+  const { possessions } = input.people;
+  const { ownership } = input.pack.pack.policy;
+  const policy = withOwners(input.people.policy, ownership, sharedWorld(state));
+  const person = characterHolder(objectId);
+  const payload = context.payload as Record<string, string>;
+  const { type } = context.command as { readonly type: string };
+  let decided:
+    | { readonly ok: true; readonly events: readonly PersonEventData[] }
+    | { readonly ok: false; readonly code: string };
+  if (type === "character.let-go") decided = decideLetGo(state, { person, spaceId });
+  else {
+    const path = type === "character.teach" ? "toId" : "personId";
+    const other = personNamed(state, payload[path]!);
+    if (other === undefined) return refuse(`payload.${path}`);
+    decided =
+      type === "character.teach"
+        ? decideTeaching(policy, state, { person, spaceId }, payload.knowHow!, other)
+        : decideLiftAsk(
+            policy,
+            { state, possessions },
+            { person, spaceId, roles: [] },
+            decodeOpaqueId(payload.objectId, "ObjectId"),
+            other,
+            input.people.roles ?? {},
+          );
+  }
+  if (!decided.ok)
+    return decided.code === "not-yours"
+      ? refuse("payload.objectId", "ownership.consent@1")
+      : refuse("payload");
+  decided.events.forEach(physicalEmitter(context) as (event: PersonEventData) => void);
+  return immediateCommandResult(context);
+}
+
+/** How a character takes what it bears with others to another room; refused when one of them cannot. */
+function carryingTo(
+  { state, input }: WorldContext,
+  { objectId, spaceId }: WorldEntity,
+  toSpaceId: string,
+  frameId: SpatialFrameId,
+) {
+  if (input.people === undefined) return refuse("payload.toSpaceId");
+  const { policy, possessions } = input.people;
+  const exits = policy.spaces.find(({ id }) => id === spaceId)?.exits ?? [];
+  for (const { name, to, way } of exits) {
+    if (to !== toSpaceId || way?.high || way?.steady) continue;
+    const decided = decideLiftCarried(
+      policy,
+      { state, possessions },
+      { person: characterHolder(objectId), spaceId, roles: [] },
+      { spaceId: decodeOpaqueId(toSpaceId, "SpaceId"), frameId, exit: name },
+      input.people.roles ?? {},
+    );
+    if (decided.ok) return decided.events[0];
+  }
+  return refuse("payload.toSpaceId");
 }
 
 function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
@@ -123,6 +210,7 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
     emit({ type: "character.called", payload: { objectId, text: payload.text! } });
     return immediateCommandResult(context);
   }
+  if ((command.type as string) !== "character.go") return runTogether(context, actor);
   const { toSpaceId, reason } = payload as { toSpaceId: string; reason: string };
   const rooms = input.rooms ?? [];
   const room = rooms.find(({ id }) => id === toSpaceId);
@@ -133,10 +221,17 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
     rooms.find(({ id }) => id === actor.spaceId)?.exits.includes(toSpaceId) !== true
   )
     return refuse("payload.toSpaceId");
-  // On a lead, or bound by a promise to go, it goes nowhere of its own accord.
-  if (actor.useCondition?.lead !== undefined || pendingTaskOf(state, objectId) !== undefined)
+  // On a lead, on an errand or bound by a promise to go, it goes nowhere of its own accord.
+  if (
+    actor.useCondition?.lead !== undefined ||
+    orderCarriedBy(state, objectId) !== undefined ||
+    pendingTaskOf(state, objectId) !== undefined
+  )
     return refuse("input.attribution");
-  const along = input.along ?? [];
+  const lift =
+    borneBy(state, characterHolder(objectId)) &&
+    carryingTo(context, actor, toSpaceId, frame.frameId);
+  const along = lift ? carriedAlong(lift.payload) : (input.along ?? []);
   const moving = withContents(state.entities, [objectId, ...along]);
   // Nobody stays sheltered in what leaves, and nobody leaves from inside what stays.
   if (
@@ -179,9 +274,9 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
   // What the old room did to them is settled before they leave it.
   for (const settled of neededUntilNow(context.workingState(), input.pack.pack.policy, moving))
     physicalEmitter(context)(settled);
-  exchangesBrokenOff(state, moving, { objectId, reason }).forEach(emit);
+  if (lift) exchangesLeft(state, lift.payload.bearers, moving, reason).forEach(emit);
+  else exchangesBrokenOff(state, moving, { objectId, reason }).forEach(emit);
   const spaceId = decodeOpaqueId(toSpaceId, "SpaceId");
-  emit({ type: "character.left", payload: { objectId, toSpaceId: spaceId, reason } });
   const arrived: CharacterEventData = {
     type: "character.arrived",
     payload: {
@@ -192,7 +287,11 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
       ...(along.length > 0 && { along }),
     },
   };
-  emit(arrived);
+  if (lift) physicalEmitter(context)(lift);
+  else {
+    emit({ type: "character.left", payload: { objectId, toSpaceId: spaceId, reason } });
+    emit(arrived);
+  }
   // Time spent in the regions of the room they left counts no further.
   const { simulationTime } = state;
   for (const id of moving as ReadonlySet<ObjectId>)
@@ -207,6 +306,13 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
   return immediateCommandResult(context, { schedules, scheduleMutations });
 }
 
+const scopes: Readonly<Partial<Record<CharacterCommandType, Scope>>> = {
+  "character.go": goingScope,
+  "character.teach": togetherScope,
+  "character.lift": togetherScope,
+  "character.let-go": togetherScope,
+};
+
 /** The acts of characters, and the reach of a character at a door. */
 export function registerCharacterCommands(
   commands: WorldCommandRegistry,
@@ -218,7 +324,7 @@ export function registerCharacterCommands(
       version: 1,
       owner: WORLD_OWNER,
       expectedRevision: "required",
-      scope: type === "character.go" ? goingScope : gestureScope,
+      scope: scopes[type] ?? gestureScope,
       validatePayload: (payload) => validatePayload(type, payload),
       handler: runCharacterAct,
     });

@@ -1,0 +1,115 @@
+import { fail } from "./errors.js";
+import { uses } from "./game/acts.js";
+import { exact, text } from "./validation/shape.js";
+
+const CODE = "INVALID_POLICY";
+
+interface KnownUse {
+  readonly use: (typeof uses)[number];
+  readonly targetId: string;
+}
+
+/** One thing a person can know: the uses that need it, and the ways to come by it. */
+export interface KnowHow {
+  readonly id: string;
+  /** What it is called, as it follows "how to do": "picking a simple lock". */
+  readonly name: string;
+  /** The uses refused to whoever does not know it. */
+  readonly opens: readonly KnownUse[];
+  /** The things it can be read in. */
+  readonly readIn?: readonly string[];
+  /** The use that works it out for whoever does it. */
+  readonly workedOutBy?: { readonly kind: "use" } & KnownUse;
+  /** The characters who know it when the world begins. */
+  readonly knownBy?: readonly string[];
+}
+
+/** How work tires: each act adds `restMs` of rest needed, and none may bring it past `limit` acts. */
+export interface Tiredness {
+  readonly limit: number;
+  readonly restMs: number;
+}
+
+// Decision: the private game's bounds, which kept what one person can know or be to a few lines.
+const KNOW_HOW_LIMIT = 16;
+const TIREDNESS_LIMIT = 8;
+// Decision: a week, so that no one act tires anyone for longer than a story may leave them.
+const MOST_REST_MS = 7 * 24 * 60 * 60 * 1000;
+const NAME_LIMIT = 120;
+
+function list(value: unknown, path: string): readonly unknown[] {
+  if (!Array.isArray(value) || value.length === 0) fail(CODE, path, "expected at least one");
+  return value;
+}
+
+function wholeNumber(value: unknown, path: string, most: number): number {
+  if (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > most)
+    fail(CODE, path, `expected a whole number from 1 to ${most}`);
+  return value as number;
+}
+
+/** Parses the policy's `knowHow`; everything it names is one of the policy's entities. */
+export function parseKnowHow(
+  value: unknown,
+  path: string,
+  entities: ReadonlySet<string>,
+): readonly KnowHow[] {
+  const thing = (id: unknown, at: string) => {
+    const name = text(id, at, CODE);
+    if (!entities.has(name)) fail(CODE, at, "expected a visitor entity");
+    return name;
+  };
+  const things = (ids: unknown, at: string) => {
+    const named = list(ids, at).map((id, i) => thing(id, `${at}[${i}]`));
+    if (new Set(named).size !== named.length) fail(CODE, at, "expected each once");
+    return named;
+  };
+  const usedOn = ({ use, targetId }: { use?: unknown; targetId?: unknown }, at: string) => ({
+    use: uses.find((one) => one === use) ?? fail(CODE, `${at}.use`, `expected ${uses.join(", ")}`),
+    targetId: thing(targetId, `${at}.targetId`),
+  });
+  const kinds = list(value, path).map((raw, i): KnowHow => {
+    const at = `${path}[${i}]`;
+    const rule = exact(
+      raw,
+      ["id", "name", "opens"],
+      ["readIn", "workedOutBy", "knownBy"],
+      at,
+      CODE,
+    );
+    const name = text(rule.name, `${at}.name`, CODE);
+    if (name.length > NAME_LIMIT)
+      fail(CODE, `${at}.name`, `expected at most ${NAME_LIMIT} characters`);
+    let workedOutBy: KnowHow["workedOutBy"];
+    if (Object.hasOwn(rule, "workedOutBy")) {
+      const where = `${at}.workedOutBy`;
+      const done = exact(rule.workedOutBy, ["kind", "use", "targetId"], [], where, CODE);
+      if (done.kind !== "use") fail(CODE, `${where}.kind`, "expected use");
+      workedOutBy = { kind: "use", ...usedOn(done, where) };
+    }
+    return {
+      id: text(rule.id, `${at}.id`, CODE),
+      name,
+      opens: list(rule.opens, `${at}.opens`).map((entry, j) => {
+        const where = `${at}.opens[${j}]`;
+        return usedOn(exact(entry, ["use", "targetId"], [], where, CODE), where);
+      }),
+      ...(Object.hasOwn(rule, "readIn") && { readIn: things(rule.readIn, `${at}.readIn`) }),
+      ...(workedOutBy && { workedOutBy }),
+      ...(Object.hasOwn(rule, "knownBy") && { knownBy: things(rule.knownBy, `${at}.knownBy`) }),
+    };
+  });
+  if (kinds.length > KNOW_HOW_LIMIT)
+    fail(CODE, path, `expected 1 to ${KNOW_HOW_LIMIT} kinds of know-how`);
+  if (new Set(kinds.map(({ id }) => id)).size !== kinds.length)
+    fail(CODE, path, "duplicate know-how");
+  return kinds;
+}
+
+export function parseTiredness(value: unknown, path: string): Tiredness {
+  const { limit, restMs } = exact(value, ["limit", "restMs"], [], path, CODE);
+  return {
+    limit: wholeNumber(limit, `${path}.limit`, TIREDNESS_LIMIT),
+    restMs: wholeNumber(restMs, `${path}.restMs`, MOST_REST_MS),
+  };
+}

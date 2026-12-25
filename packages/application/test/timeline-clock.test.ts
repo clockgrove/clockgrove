@@ -160,8 +160,9 @@ describe("committed timeline clock policy", () => {
     expect(visitorActKind("visitor.use", { use: "feed" })).toBe("feed");
     expect(visitorActKind("visitor.use", { use: "strike" })).toBe("use");
     expect(visitorActKind("visitor.mobility", { action: { kind: "pickup" } })).toBe("pickup");
-    // These hold acts of many kinds, each with its own length, and a wait lasts as asked.
-    const mixed = ["visitor.commons", "visitor.mobility", "visitor.sense", "visitor.wait"];
+    // These hold acts of many kinds, each with its own length, a try is as long as the act it
+    // carries, and a wait lasts as asked.
+    const mixed = "commons mobility sense try wait".split(" ").map((name) => `visitor.${name}`);
     const others = visitorFamilies.flatMap(({ commands }) => commands);
     for (const type of others.filter((type) => !mixed.includes(type)))
       expect(VISITOR_ACT_KINDS).toContain(visitorActKind(type, {}));

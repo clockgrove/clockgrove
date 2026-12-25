@@ -218,16 +218,21 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     return (rows[0] as { answer: "invited" | "refused" | "one" }).answer;
   }
 
-  /** Whether a private world's clock may rest until someone comes; null for a town, which never rests. */
+  /**
+   * Whether a private world's clock may rest until someone comes: not while a member who is away waits
+   * to be told of any of the kinds of `news`. Null for a town, which never rests.
+   */
   async unattended(
     authorization: RuntimeAuthorizationContext,
     worldId: string,
+    news: readonly string[],
   ): Promise<boolean | null> {
     const { rows } = await withClientTransaction(this.client, { authorization }, () =>
-      this.client.query("SELECT clockgrove.world_unattended($1, $2) AS unattended", [
-        authorization.tenantId,
-        worldId,
-      ]),
+      this.client.query(
+        `SELECT CASE WHEN alone THEN NOT clockgrove.world_awaits_news($1, $2, $3) ELSE alone END AS unattended
+           FROM clockgrove.world_unattended($1, $2) AS alone`,
+        [authorization.tenantId, worldId, news],
+      ),
     );
     return (rows[0] as { unattended: boolean | null }).unattended;
   }

@@ -137,8 +137,8 @@ export const PINNED = new Map([
     "The deferred constraint trigger membership_ends_news: AFTER DELETE OR UPDATE, executing forget_member_news at commit.",
   ],
   [
-    "8acc3abea1b8dedaa13a2e2412a196fc",
-    "clockgrove.forget_member_news(): deletes the news agreement of a member with no membership left in force, by the rule (issue 2210); it reads only the scope and principal of OLD, and returns NULL.",
+    "34744c45c4dafb227a387f3e2ad854f9",
+    "clockgrove.forget_member_news(): deletes the news agreement of a member with no membership left in force, by the rule (issue 2210), and what was registered in a place where they have none left (issue 2086); it reads only the scope, place and principal of OLD, and returns NULL.",
   ],
 ]);
 

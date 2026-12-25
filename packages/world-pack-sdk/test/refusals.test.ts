@@ -772,8 +772,19 @@ const cases: Case[] = [
   ],
   [
     "INVALID_POLICY",
-    "manifest.policies[2].belongings[0].ownerId",
-    (c) => addDeedPolicy(c, { belongings: [{ objectId: "unit.actor", ownerId: "unit.nobody" }] }),
+    "manifest.policies[1]#policy.ownership.belongings[0].owner.objectId",
+    (c) =>
+      (behaviorPolicy(c).ownership = {
+        schemaVersion: 1,
+        belongings: [
+          { objectId: "unit.actor", owner: { kind: "character", objectId: "unit.nobody" } },
+        ],
+      }),
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].confidence.seen",
+    (c) => addDeedPolicy(c, { confidence: { seen: -1, heard: 0 } }),
   ],
   [
     "INVALID_POLICY",

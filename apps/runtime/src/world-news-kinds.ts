@@ -1,4 +1,8 @@
 export const WORLD_NEWS_ROUTE = "/v1/runtime/visitors/news";
+/** Where a storyteller's registration for a visitor is kept. */
+export const WORLD_NEWS_ADDRESS_ROUTE = `${WORLD_NEWS_ROUTE}/address`;
+/** The MCP event a storyteller registers for. */
+export const NEWS_EVENT = "visitor.news";
 
 /**
  * What a world's rules let happen while a player is away. A rule of play that lands in the living
@@ -7,6 +11,8 @@ export const WORLD_NEWS_ROUTE = "/v1/runtime/visitors/news";
 export interface WorldNewsRules {
   /** Someone else may act there. */
   readonly others?: boolean;
+  /** Someone who lives there may act where a player can perceive it. */
+  readonly residents?: boolean;
   /** A game there waits for whose go it is. */
   readonly turns?: boolean;
   /** Time skips ahead only on every player's word. */
@@ -15,14 +21,70 @@ export interface WorldNewsRules {
   readonly lapses?: boolean;
 }
 
-/** The news a world can hold for a player who is away, each where the rule it comes from applies. */
+interface NewsKindRule {
+  readonly where: keyof WorldNewsRules;
+  /** Time alone can bring it, so a private world wakes for it. */
+  readonly byTime?: true;
+  /** How long after it happened it is still worth telling; a later signal is dropped. */
+  readonly staleAfterHours: number;
+  readonly description: string;
+}
+
+/**
+ * The news a world can hold for a player who is away, each where the rule it comes from applies.
+ * Decision (issue 2086): a day, so news of one evening still goes the next morning whatever the quiet
+ * hours, and yesterday's is not told as new; a turn waits for its player, so it is worth telling for three.
+ */
 export const WORLD_NEWS_KINDS = {
-  turn: { where: "turns", description: "It is your turn in a game you are in." },
-  skip: { where: "skips", description: "The others want to skip ahead and wait for your word." },
-  friend: { where: "others", description: "Someone you share this world with did something." },
-  claim: { where: "lapses", description: "A place you claimed is about to lapse." },
-} as const satisfies Record<string, { where: keyof WorldNewsRules; description: string }>;
+  turn: {
+    where: "turns",
+    byTime: true,
+    staleAfterHours: 72,
+    description: "It is your turn in a game you are in.",
+  },
+  skip: {
+    where: "skips",
+    staleAfterHours: 24,
+    description: "The others want to skip ahead and wait for your word.",
+  },
+  friend: {
+    where: "others",
+    staleAfterHours: 24,
+    description: "Someone you share this world with did something.",
+  },
+  resident: {
+    where: "residents",
+    byTime: true,
+    staleAfterHours: 24,
+    description: "Someone who lives here said or did something where you are.",
+  },
+  claim: {
+    where: "lapses",
+    byTime: true,
+    staleAfterHours: 24,
+    description: "A place you claimed is about to lapse.",
+  },
+} as const satisfies Record<string, NewsKindRule>;
 export type WorldNewsKind = keyof typeof WORLD_NEWS_KINDS;
+
+/** The kinds that time alone can bring. */
+export const NEWS_BY_TIME = (Object.keys(WORLD_NEWS_KINDS) as WorldNewsKind[]).filter(
+  (kind) => "byTime" in WORLD_NEWS_KINDS[kind],
+);
+
+/** The longest any kind stays fresh, in hours. */
+export const LONGEST_FRESH_HOURS = Math.max(
+  ...Object.values(WORLD_NEWS_KINDS).map(({ staleAfterHours }) => staleAfterHours),
+);
+
+/** The latest news of each kind: the event it is of, and when that happened. */
+export type NewsByKind = Partial<
+  Record<WorldNewsKind, { readonly eventId: string; readonly happenedAt: string }>
+>;
+
+/** When news of `kind` that happened at `at` goes stale. */
+export const staleAt = (kind: WorldNewsKind, at: Date): number =>
+  at.getTime() + WORLD_NEWS_KINDS[kind].staleAfterHours * 60 * 60 * 1000;
 
 /** The kinds a world under `rules` offers. */
 export function offeredWorldNews(rules: WorldNewsRules): WorldNewsKind[] {

@@ -1,5 +1,5 @@
 import { decodeOpaqueId, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import { borneBy, personaHolder, type WorldState } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
   decideVisitorAction,
@@ -7,6 +7,7 @@ import {
   visitorInventory,
 } from "@clockgrove/kernel";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
+import { carryTogether } from "../bearing.js";
 import { transitionFacts } from "../bodies.js";
 import { actsOfMove, perceivingActs } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
@@ -66,7 +67,9 @@ export const movingFamily: VisitorFamily<"moving"> = {
   id: "moving",
   commands: [VISITOR_JOIN, VISITOR_LEAVE, VISITOR_MOVE],
   events: [VISITOR_TRANSITION, VISITOR_MOBILITY],
-  perceived: [VISITOR_LEAVE],
+  // What several carry out together is seen from both rooms, and nothing is learned of a walk.
+  perceived: [VISITOR_LEAVE, VISITOR_MOVE],
+  unlearned: [VISITOR_MOVE],
   recordedDenials: ["entry-denied", "too-dark"],
   decode({ type, payload, installed, personaId }) {
     if (type === VISITOR_JOIN && holdsOnly(payload))
@@ -149,6 +152,8 @@ export const movingFamily: VisitorFamily<"moving"> = {
       return perceivingActs(act, append, putDown?.next ?? state);
     }
     const moved = transition?.kind === "moved" ? transition : undefined;
+    if (moved && borneBy(state, personaHolder(personaId), moved.fromSpaceId))
+      return carryTogether(act, moved);
     let settled: ReturnType<typeof settlingWhoLeft> | undefined;
     if (moved && visitorInventory(locked.holdings?.possessions ?? [], personaId).length > 0) {
       const held = heldBy(act);

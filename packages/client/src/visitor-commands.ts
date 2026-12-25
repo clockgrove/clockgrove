@@ -42,13 +42,22 @@ export interface VisitorExamined {
   }[];
 }
 
-export interface VisitorAnswer {
-  readonly characterId: string;
-  readonly outcome: "done" | "later";
-  /** Why later, in the world's words, and the simulation time it will be. */
-  readonly reason?: string;
-  readonly at?: string;
-}
+export type VisitorAnswer =
+  | {
+      readonly characterId: string;
+      readonly outcome: "done" | "later";
+      /** Why later, in the world's words, and the simulation time it will be. */
+      readonly reason?: string;
+      readonly at?: string;
+    }
+  /** About an order: it was `sent`, its carrier `answered` or is `kept`, or its word was `heard`. */
+  | {
+      readonly characterId?: string;
+      readonly outcome: (typeof ORDER_ANSWERS)[number];
+      readonly reason: string;
+    };
+
+const ORDER_ANSWERS = ["sent", "answered", "kept", "heard"] as const;
 
 export interface VisitorRefusal {
   readonly code: string;
@@ -87,6 +96,15 @@ function decimal(value: unknown, path: string): string {
 
 function decodeAnswer(value: unknown): VisitorAnswer {
   const answer = record(value, "answer");
+  const ordered = ORDER_ANSWERS.find((outcome) => outcome === answer.outcome);
+  if (ordered !== undefined)
+    return {
+      ...(answer.characterId !== undefined && {
+        characterId: string(answer.characterId, "answer.characterId"),
+      }),
+      outcome: ordered,
+      reason: string(answer.reason, "answer.reason"),
+    };
   const characterId = string(answer.characterId, "answer.characterId");
   if (answer.outcome === "done") return { characterId, outcome: "done" };
   if (answer.outcome !== "later")

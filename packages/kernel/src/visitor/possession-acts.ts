@@ -1,5 +1,13 @@
 import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldEntity } from "@clockgrove/domain";
+import {
+  borneBy,
+  characterHolder,
+  type Holder,
+  isBorne,
+  personaHolder,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   bodyOf,
   type CarryingRefusal,
@@ -7,10 +15,13 @@ import {
   carriedLoad,
   fitDenial,
   freeHands,
+  peopleToLift,
   thingName,
   tooMuchWhy,
   VISITOR_BODY_KIND,
+  visitorFact,
 } from "./loads.js";
+import { consentDenial } from "./owning.js";
 import {
   ceilingOf,
   containerOpen,
@@ -25,6 +36,27 @@ import {
 import { visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
 
+/** Whoever does an act: the visitor, or the character that acts as a persona of its own. */
+const doerOf = ({ asked, personaId }: Visitor): Holder =>
+  asked ? characterHolder(personaId as string as ObjectId) : personaHolder(personaId);
+
+/** What someone bears with others, which their hands and strength count beside what they hold. */
+export function sharedBy(state: WorldState, person: Holder): readonly ObjectId[] {
+  const lift = borneBy(state, person);
+  return lift === undefined ? [] : [lift.objectId];
+}
+
+/** The outermost thing `id` is in, or itself. */
+function outermostOf(entities: ReadonlyMap<string, WorldEntity>, id: string): string {
+  const seen = new Set<string>();
+  let at = id;
+  while (!seen.has(at)) {
+    seen.add(at);
+    at = entities.get(at)?.containment?.containerId ?? at;
+  }
+  return at;
+}
+
 /**
  * What every act that moves things in or out of a visitor's hands is refused for, whichever
  * family's it is; what passes is given to that family's rule.
@@ -37,7 +69,7 @@ function begin(
 ) {
   const { state, possessions } = current;
   const { spaceId, personaId, senses } = visitor;
-  const shared = visitor.shared ?? [];
+  const shared = visitor.shared ?? sharedBy(state, doerOf(visitor));
   const observer = visitor.asked?.by ?? personaId;
   if (action.kind !== "crossSpace") {
     const operands = [action.objectId];
@@ -74,6 +106,20 @@ function begin(
       if (moving.has(child) || held.has(child)) cycle = true;
       moving.add(child);
     }
+  }
+  // What several bear is in no one's hands to move, nor is what is inside it.
+  if (action.kind !== "crossSpace" && state.lifts !== undefined) {
+    const operands: string[] = [action.objectId];
+    if ("containerId" in action) operands.push(action.containerId);
+    for (const id of operands)
+      if (isBorne(state, outermostOf(entities, id)))
+        return {
+          ok: false,
+          code: "unavailable",
+          reason: "That is being carried by several people.",
+          versions: [],
+          objectIds: [],
+        } as const;
   }
   const mobility = policy.mobility;
   const container = "containerId" in action ? entities.get(action.containerId) : undefined;
@@ -142,6 +188,26 @@ function begin(
       at = parent ? entities.get(parent) : undefined;
     }
     return;
+  }
+  const theirs = consentDenial(policy, state, visitor, ...harmed());
+  if (theirs) return refuse(theirs.code, theirs.reason);
+  /** What the act takes or locks away, and whoever or whatever it goes to: not what is on them already. */
+  function harmed(): readonly [ids: readonly ObjectId[], to?: Holder | string] {
+    const mine = (id: ObjectId) => carriedBy(id) === personaId;
+    switch (action.kind) {
+      case "pickup":
+      case "removeFromContainer":
+        return [[...moving].filter((id) => !mine(id))];
+      case "placeInContainer":
+        return mine(action.objectId) && mine(action.containerId)
+          ? [[]]
+          : [[...moving], action.containerId];
+      case "give":
+        // What they only hold for the giver stays the giver's to answer for.
+        return action.hold ? [[]] : [[...moving], action.recipient];
+      default:
+        return [[]];
+    }
   }
   /** The entities after the acting thing moves into `containerId`, or out of any container. */
   function placed(containerId: ObjectId | undefined) {
@@ -259,17 +325,24 @@ function begin(
       next,
     );
   }
-  /** A carrying world's refusal of lifting `id` beside what the visitor carries already. */
+  /** The refusal of lifting `id` beside what the visitor carries already. */
   function tooMuchToLift(id: ObjectId) {
+    const what = capital(thingName(policy, id));
+    // One that says how many it takes is lifted by no fewer, however strong they are, and whether or
+    // not this world weighs what is carried.
+    if (!shared.includes(id) && (visitorFact(policy, id, "people") ?? 1) !== 1)
+      return refuse(
+        "too-much",
+        `${what} is too much for you to carry: it takes ${peopleToLift(policy, id)} to lift. You could ask someone here to lift it with you.`,
+      );
     if (!policy.carrying) return undefined;
     const after = { ...state, entities: placed(undefined) };
     const load = carriedLoad(policy, after, visitorBody, [...inventory, id], shared);
     if (load.band === "too-much") {
       const alone = carriedLoad(policy, after, visitorBody, [id], shared);
-      const what = thingName(policy, id);
       return refuse(
         "too-much",
-        `${capital(what)} is too much for you to carry: ${tooMuchWhy(load, alone)}. ${instead(id, alone.band !== "too-much")}`,
+        `${what} is too much for you to carry: ${tooMuchWhy(load, alone)}. ${instead(id, alone.band !== "too-much")}`,
       );
     }
     return undefined;
@@ -327,6 +400,7 @@ export type PossessionAnswer =
   | Refused<"gift-refused">
   | Refused<"will-not-climb">
   | Refused<"policy-denied" | "unavailable" | "anchored" | "space-only">
+  | Refused<"not-yours">
   | Refused<"absent">;
 
 /** One rule per kind of act, given by the family the act belongs to. */

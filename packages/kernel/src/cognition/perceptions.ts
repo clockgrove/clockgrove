@@ -12,6 +12,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   entityIsActive,
+  type OwnershipPolicy,
   replayWorldEvents,
   sameCoordinates,
   shelterMatches,
@@ -81,8 +82,10 @@ export interface WorldPerceptionPolicy {
   readonly modalities: Readonly<Record<string, string>>;
   /** The kernel audience resolver's policy (version 3). */
   readonly policy: Readonly<Record<string, unknown>>;
-  /** Whose things are whose and what deeds weigh; absent, `DEFAULT_DEED_POLICY`. */
+  /** What deeds weigh; absent, `DEFAULT_DEED_POLICY`. */
   readonly deeds?: DeedPolicy;
+  /** Whose things are whose, as the pack's behavior policy says. */
+  readonly ownership?: OwnershipPolicy;
 }
 
 /**
@@ -137,8 +140,13 @@ export function perceptionPolicyOf(
   const open = visitors?.spaces.filter((space) => space.denyEntry === undefined) ?? [];
   const accessible = new Set(open.map((space) => space.id));
   const deeds = installedDeedPolicy(installed);
+  const behavior = installed.find(
+    ({ value }) =>
+      (value as { type?: unknown } | null)?.type === "clockgrove.world-behavior-policy",
+  )?.value as { readonly policy: { readonly ownership?: OwnershipPolicy } } | undefined;
   return {
     ...(deeds === undefined ? {} : { deeds }),
+    ...(behavior?.policy.ownership && { ownership: behavior.policy.ownership }),
     ...(visitors === undefined
       ? {}
       : {
@@ -210,7 +218,7 @@ export function foldWorldPerceptions(
   for (const source of events) {
     const done = agreed.has(source.eventId)
       ? []
-      : deedsOfEvent(state, source.kernelEvent, policy.deeds ?? DEFAULT_DEED_POLICY);
+      : deedsOfEvent(state, source.kernelEvent, policy.ownership);
     const before = state;
     state = replayWorldEvents(state, [source.kernelEvent]);
     const perceived = perceiveWorldEvent(state, source, policy, declared, done, before);
@@ -239,6 +247,7 @@ export function worldPerceptionInput(
 ) {
   const event = source.kernelEvent;
   if (!PERCEIVABLE.has(event.type)) return {};
+  if (event.type === "order.tried" && event.payload.fetched === undefined) return {};
   const entities = state.entities;
   const role = (name: "actor" | "target"): string | null => {
     const id =
@@ -267,10 +276,10 @@ export function worldPerceptionInput(
   if (spaceId === null || (actorId === null && targetId === null)) return result;
   const payload = event.payload as { readonly regionId?: unknown };
   const regionIds = typeof payload.regionId === "string" ? [payload.regionId] : [];
-  // A call is heard, whatever sense the world's other events reach by, unless the policy says.
+  // Words are heard, whatever sense the world's other events reach by, unless the policy says.
   const modality =
     policy.modalities[event.type] ??
-    (event.type === "character.called" ? "sound" : policy.modality);
+    (event.type === "character.called" || event.type === "order.told" ? "sound" : policy.modality);
   const recipientId =
     event.type === "confrontation.resolved"
       ? event.payload.residentId
@@ -356,6 +365,20 @@ export interface PerceivedEpisode extends RecordedPerception {
   readonly deeds?: readonly ObservedDeed[];
 }
 
+/** Everyone who lifts, carries or sets a thing down together, each as an observer knows them. */
+function bearersOf(event: WorldEvent): readonly string[] | undefined {
+  switch (event.type) {
+    case "lift.raised":
+    case "lift.carried":
+    case "lift.set-down":
+      return event.payload.bearers.map((one) =>
+        one.kind === "persona" ? one.personaId : one.objectId,
+      );
+    default:
+      return undefined;
+  }
+}
+
 /** What the resolver is asked of `source`: a kernel event, or a visitor's recorded act. */
 export function perceptionInputOf(
   state: WorldState,
@@ -400,6 +423,35 @@ export function perceiveWorldEvent(
   const perceptions: RecordedPerception[] = [];
   const formed: PerceivedEpisode[] = [];
   const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
+  if (lapsed?.type === "lift.carried" && before !== undefined) {
+    // What several carry out is seen from the room it leaves too, as the same act: where all stood
+    // before it, at the revision it produced.
+    const sides = [state, { ...before, revision: state.revision }].map((at) =>
+      perceiveWorldEvent(at, source, policy, declared),
+    );
+    // Whoever could tell it from both rooms knows it as the one they told it better from.
+    const fuller = new Map<string, (typeof sides)[number]>();
+    const clarity = (side: (typeof sides)[number] | undefined, observerId: string) =>
+      ["none", "reduced", "full"].indexOf(
+        side?.perceptions
+          .filter(({ draft }) => draft.actorId === observerId)
+          .map(({ draft }) => decodePerceptionRecorded(draft.payload).detailLevel)[0] ?? "",
+      );
+    for (const side of sides)
+      for (const { draft } of side.perceptions)
+        if (clarity(side, draft.actorId) > clarity(fuller.get(draft.actorId), draft.actorId))
+          fuller.set(draft.actorId, side);
+    const kept = <Record extends RecordedPerception>(
+      of: (side: (typeof sides)[number]) => readonly Record[],
+    ) =>
+      sides
+        .flatMap((side) => of(side).filter(({ draft }) => fuller.get(draft.actorId) === side))
+        .sort((a, b) => compareText(a.draft.actorId, b.draft.actorId));
+    return {
+      perceptions: kept(({ perceptions }) => perceptions),
+      episodes: kept(({ episodes }) => episodes),
+    };
+  }
   if (lapsed?.type === "claim.lapsed" && lapsed.payload.place === "space") {
     // A lapsed room is no object: whoever is in it with full sight of its origin perceives it.
     const { spaceId } = lapsed.payload;
@@ -423,6 +475,7 @@ export function perceiveWorldEvent(
     );
   }
   const input = perceptionInputOf(state, source, policy);
+  const bearers = "kernelEvent" in source ? bearersOf(source.kernelEvent) : undefined;
   const [first] = done;
   const { shelterVisit } = input;
   const result = {
@@ -462,7 +515,12 @@ export function perceiveWorldEvent(
     policy.knownSounds[observerId]!.includes(sounded);
   for (const reason of reasons) {
     const sense = reason.heardIn === undefined ? modality : "sound";
-    const whole = { spaceId, regionIds, ...partiesKnownTo(state, event, reason.observerId) };
+    const whole = {
+      spaceId,
+      regionIds,
+      ...partiesKnownTo(state, event, reason.observerId),
+      ...(bearers && { actorIds: bearers }),
+    };
     const draft = perceptionDraft({
       source: {
         eventId: source.eventId,
@@ -651,6 +709,7 @@ function perceptionDraft(input: {
     readonly spaceId: string;
     readonly regionIds: readonly string[];
     readonly actorId: string | null;
+    readonly actorIds?: readonly string[];
     readonly targetId: string | null;
     readonly recognizedId?: string;
   };
@@ -668,6 +727,9 @@ function perceptionDraft(input: {
           regionIds: perceived.regionIds,
           ...(reason.detailLevel === "full" && perceived.actorId !== null
             ? { actorId: perceived.actorId }
+            : {}),
+          ...(reason.detailLevel === "full" && perceived.actorIds !== undefined
+            ? { actorIds: perceived.actorIds }
             : {}),
           ...(reason.detailLevel === "full" && perceived.targetId !== null
             ? { targetId: perceived.targetId }

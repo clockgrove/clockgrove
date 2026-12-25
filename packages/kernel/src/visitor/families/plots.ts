@@ -362,7 +362,12 @@ function plotJournalDisagreement(
         problem = "payload.afterMs";
     } else if (event.type === "claim.lapsed") {
       const { payload } = event;
-      const id = payload.place === "plot" ? payload.plotId : payload.spaceId;
+      const id =
+        payload.place === "plot"
+          ? payload.plotId
+          : payload.place === "space"
+            ? payload.spaceId
+            : payload.objectId;
       const claim = claimOn(state, payload.place, id);
       if (claim?.deadline !== event.simulationTime) problem = "simulationTime";
       else if (canonicalSerialize(payload) !== canonicalSerialize(claimLapse(state, policy, claim)))

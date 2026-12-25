@@ -1,5 +1,10 @@
 import type { BringingPolicy } from "@clockgrove/contracts";
-import type { AmountsPolicy, CommonsPolicy, GameDeclaration } from "@clockgrove/domain";
+import type {
+  AmountsPolicy,
+  CommonsPolicy,
+  GameDeclaration,
+  OwnershipPolicy,
+} from "@clockgrove/domain";
 import type { StandingSound } from "../standing-sounds.js";
 import type { FactSense } from "./plain-facts.js";
 import type { VisitorMobility } from "./possessions.js";
@@ -33,8 +38,26 @@ export interface VisitorMap {
   readonly standingSounds?: readonly StandingSound[];
   readonly mobility?: VisitorMobility;
   readonly commons?: CommonsPolicy;
+  /** Whose things are whose, as the world's behaviour policy says ([ownership](../../../domain/docs/ownership.md)). */
+  readonly ownership?: OwnershipPolicy;
+  /**
+   * More than one player has been in the world, so harm to what is another's needs their yes
+   * (`withOwners`). Absent, no one's is asked.
+   */
+  readonly consent?: true;
   /** The games the pack declares ([games](../../../domain/docs/games.md)). */
   readonly games?: readonly GameDeclaration[];
+  /** What people here can know how to do ([people](../../../domain/docs/people.md)). */
+  readonly knowHow?: readonly {
+    readonly id: string;
+    readonly name: string;
+    /** The uses only those who know it may do. */
+    readonly opens: readonly { readonly use: ObjectUse; readonly targetId: string }[];
+    readonly readIn?: readonly string[];
+    readonly workedOutBy?: { readonly use: ObjectUse; readonly targetId: string };
+  }[];
+  /** Each act of work takes `restMs` of world time to rest from, and `limit` of them wear one out. */
+  readonly tiredness?: { readonly limit: number; readonly restMs: number };
   /** The world opts into carrying ([carrying](../../docs/carrying.md)). */
   readonly carrying?: true;
   readonly entrySpaceId: string;
@@ -58,6 +81,8 @@ export interface VisitorMap {
         readonly high?: true;
         /** It will not hold still for one person: someone must steady it (together.md). */
         readonly steady?: true;
+        /** World minutes a character sent through it takes ([orders](../../docs/orders.md)). */
+        readonly minutes?: number;
       };
     }[];
     readonly dark?: boolean;
@@ -116,4 +141,4 @@ export interface VisitorMap {
 export type ObjectUse = "strike" | "pry" | "open" | "consume";
 
 /** What a visitor may ask a character to do. */
-export type AskedActKind = "go" | "take" | "drop" | "give" | "use";
+export type AskedActKind = "go" | "take" | "drop" | "give" | "use" | "teach" | "lift";

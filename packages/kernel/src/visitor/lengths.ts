@@ -11,10 +11,11 @@ for (const { id, lengths } of visitorFamilies())
 /** Every kind of visitor act that has a length. */
 export const VISITOR_ACT_KINDS: readonly string[] = Object.freeze([...defaults.keys()].sort());
 
-/** Talk, answering one thing with another, sounds, showing, looking closely and a game's acts, which take no time in any world. */
+/** Talk, sending a character on an errand and what is said of it, answering one thing with another, sounds, showing, looking closely and a game's acts, which take no time in any world. */
 const TIMELESS: ReadonlySet<string> = new Set([
   "answer",
   "ask",
+  "detain",
   "emote",
   "examine",
   "game-agree",
@@ -22,7 +23,10 @@ const TIMELESS: ReadonlySet<string> = new Set([
   "game-invite",
   "game-join",
   "game-start",
+  "hear",
   "listen",
+  "order",
+  "question",
   "reply",
   "say",
   "show",

@@ -380,7 +380,7 @@ export async function handleWorldMcpRequest(
     },
     {
       name: "clockgrove-world",
-      events: (visitorEvent) =>
+      events: (call) =>
         worldMcpEvents(
           application,
           credential,
@@ -392,7 +392,7 @@ export async function handleWorldMcpRequest(
               }
             : undefined,
           subscriber && { ...subscriber, readBody: boundedWorldMcpBody },
-          visitorEvent,
+          call,
         ),
       ...(webhook && { webhook }),
       poll: true,
@@ -400,6 +400,13 @@ export async function handleWorldMcpRequest(
         "Successful world reads carry `debugger`, a path into the world debugger on the origin serving this MCP endpoint. The debugger is owner-only and opens after signing in.",
     },
   );
+}
+
+/** The request an events extension is built for: its method and, for one event, what it names. */
+export interface EventsCall {
+  readonly method: string;
+  readonly name: unknown;
+  readonly arguments: unknown;
 }
 
 /**
@@ -419,7 +426,7 @@ export async function answerStatelessMcp(
     readonly webhook?: true | ((request: Request) => Promise<Response>);
     /** Serves the world's MCP Apps; only with it are the resource methods answered. */
     readonly apps?: ServerExtension | undefined;
-    readonly events?: (visitorEvent: boolean) => EventsExtension;
+    readonly events?: (call: EventsCall) => EventsExtension;
   },
 ): Promise<Response> {
   try {
@@ -427,8 +434,10 @@ export async function answerStatelessMcp(
     if (typeof input !== "object" || input === null || Array.isArray(input))
       return refusal(400, "invalid_request_body");
 
-    const eventName = (input as { params?: { name?: unknown } }).params?.name;
+    const { method, params } = input as { method?: unknown; params?: Record<string, unknown> };
+    const eventName = params?.name;
     const visitorEvent = typeof eventName === "string" && eventName.startsWith("visitor.");
+    const call = { method: String(method), name: eventName, arguments: params?.arguments };
     const guestVisitor = info.name === "clockgrove-world-guest" && visitorEvent;
     if (
       !visitorEvent &&
@@ -476,10 +485,7 @@ export async function answerStatelessMcp(
           {
             instructions: info.instructions,
             ...((events || info.apps) && {
-              extensions: [
-                ...(events ? [events(visitorEvent)] : []),
-                ...(info.apps ? [info.apps] : []),
-              ],
+              extensions: [...(events ? [events(call)] : []), ...(info.apps ? [info.apps] : [])],
             }),
           },
         );

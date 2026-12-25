@@ -129,7 +129,10 @@ export function episodeRefusal(
         episode.place.regionIds.every((region) => perceived.regionIds.includes(region)),
     ) &&
     episode.participants.every((id) =>
-      seen.some((perceived) => perceived.actorId === id || perceived.targetId === id),
+      seen.some(
+        ({ actorId, actorIds, targetId }) =>
+          actorId === id || targetId === id || actorIds?.includes(id),
+      ),
     );
   if (!supported) return "episode-assertion-unsupported";
   const salience = perceptions

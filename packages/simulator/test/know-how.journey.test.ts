@@ -10,6 +10,7 @@ import { createPrivateGameWorld, createSimulatorPackPorts, seedGenesis } from ".
 import { ordinarySnapshot } from "../src/private-game.js";
 import { actions, shortestWalkthrough } from "../src/walkthrough.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
+import { KNOW_HOW_PLAYTEST } from "./fixtures/people-playtests.js";
 import { lighthouseSource } from "./fixtures/winnability.js";
 
 const uses: Record<string, object> = {
@@ -133,34 +134,29 @@ it("lets a visitor or a character who knows something teach another who is there
     visitors: { maximum: 2 },
   });
   const ana = world.start(issuer, { name: "Ana" });
-  ana.act(readChest);
-  ana.act(hammer);
-  ana.act(strike);
+  ana.act(KNOW_HOW_PLAYTEST.read[1]);
+  ana.act(KNOW_HOW_PLAYTEST.hammer[1]);
+  ana.act(KNOW_HOW_PLAYTEST.strike[1]);
   const joined = world.join(issuer, ana, { name: "Bo" });
   if (!joined.ok) throw new Error(joined.refusal.reason);
   const bo = joined.session;
-  const toBo = { kind: "teach", knowHow: "simple-locks", to: "visitor-person-2" } as const;
-  expect(
-    bo.act({ kind: "teach", knowHow: "simple-locks", to: "visitor-person-1" }).refusal?.code,
-  ).toBe("not-known");
-  ana.act(toBo);
+  expect(bo.act(KNOW_HOW_PLAYTEST.untaught[1]).refusal?.code).toBe("not-known");
+  ana.act(KNOW_HOW_PLAYTEST.toBo[1]);
   expect(bo.read().knowHow).toEqual([lockRecord({ kind: "taught", by: "visitor-person-1" })]);
-  expect(ana.act(toBo).refusal).toEqual({
+  expect(ana.act(KNOW_HOW_PLAYTEST.toBoAgain[1]).refusal).toEqual({
     code: "already-known",
     reason: "They already know that.",
   });
   // A character is taught and teaches by the same rule, only where it stands.
-  const toPilot = { kind: "teach", knowHow: "glass-cutting", to: "beacon.pilot" } as const;
-  expect(ana.act(toPilot).refusal).toEqual({
+  expect(ana.act(KNOW_HOW_PLAYTEST.toPilotAway[1]).refusal).toEqual({
     code: "not-present",
     reason: "The Pilot is not here.",
   });
-  ana.act(north);
-  bo.act(north);
-  const fromPilot = { kind: "learn", knowHow: "glass-cutting", from: "beacon.pilot" } as const;
-  expect(bo.act(fromPilot).refusal?.code).toBe("not-known");
-  expect(ana.act(toPilot).refusal).toBeUndefined();
-  expect(bo.act(fromPilot).knowHow).toEqual([
+  ana.act(KNOW_HOW_PLAYTEST.anaNorth[1]);
+  bo.act(KNOW_HOW_PLAYTEST.boNorth[1]);
+  expect(bo.act(KNOW_HOW_PLAYTEST.fromPilotEarly[1]).refusal?.code).toBe("not-known");
+  expect(ana.act(KNOW_HOW_PLAYTEST.toPilot[1]).refusal).toBeUndefined();
+  expect(bo.act(KNOW_HOW_PLAYTEST.fromPilot[1]).knowHow).toEqual([
     lockRecord({ kind: "taught", by: "visitor-person-1" }),
     glassRecord({ kind: "taught", by: "beacon.pilot" }),
   ]);

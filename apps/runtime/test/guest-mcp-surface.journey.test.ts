@@ -69,17 +69,22 @@ it("lets shared_retry resend exactly the commands the shared tools declare", () 
     "visitor.ask",
     "visitor.bring",
     "visitor.commons",
+    "visitor.detain",
     "visitor.emote",
     "visitor.examine",
+    "visitor.hear",
     "visitor.join",
     "visitor.leave",
     "visitor.mobility",
     "visitor.move",
+    "visitor.order",
     "visitor.play",
+    "visitor.question",
     "visitor.referee",
     "visitor.reply",
     "visitor.say",
     "visitor.tear",
+    "visitor.try",
     "visitor.use",
     "visitor.wait",
     "visitor.whisper",
@@ -99,8 +104,9 @@ it("gives every act the shared tools send a length where time moves with play", 
     "visitor.use": choices("shared_use", "use").map((use) => ({ use })),
     "visitor.ask": choices("shared_ask", "act").map((kind) => ({ action: { kind } })),
   };
-  // A wait's length is what its player asks for.
-  for (const type of [...retryableCommands].filter((type) => type !== "visitor.wait"))
+  // A wait's length is what its player asks for, and a try's is that of the act it carries.
+  const own = (type: string) => type !== "visitor.wait" && type !== "visitor.try";
+  for (const type of [...retryableCommands].filter(own))
     for (const payload of payloads[type] ?? [{}])
       expect(VISITOR_ACT_KINDS).toContain(visitorActKind(type, payload));
 });

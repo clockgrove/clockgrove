@@ -108,7 +108,7 @@ export async function startWorld(
     policy?: Record<string, unknown> | ((policy: VisitorPolicy) => Record<string, unknown>);
     dayLengthMs?: bigint;
     time?: ClockTime;
-    /** The pack's plain facts, sorted by subject and fact. */
+    /** The facts of its things, sorted by subject then fact; confirmed ones, unless they say. */
     facts?: readonly object[];
     /** The things that come in amounts, by archetype. */
     stacks?: Parameters<typeof comeInAmounts>[1];
@@ -117,6 +117,8 @@ export async function startWorld(
     onGuestAction?: LocalWorldOptions["onGuestAction"];
     privateGameNow?: () => number;
     refereeScript?: LocalWorldOptions["refereeScript"];
+    clientOrigins?: LocalWorldOptions["clientOrigins"];
+    outbound?: LocalWorldOptions["outbound"];
   } = {},
 ) {
   const pack = plain ?? join(work, "lighthouse");
@@ -131,7 +133,7 @@ export async function startWorld(
     }));
     const { manifest, resources } = source;
     const { dayLengthMs, facts, stacks, recipes } = extra;
-    if (facts) manifest.facts = facts;
+    if (facts) manifest.facts = facts.map((fact) => ({ status: "confirmed", ...fact }));
     if (stacks) await comeInAmounts(source, stacks, recipes);
     const rewrite = async (path: string, resource: unknown) => {
       resources[path] = encodeResource(resource);
@@ -182,6 +184,8 @@ export async function startWorld(
       privateGameDirectory: state,
       ...(extra.onGuestAction && { onGuestAction: extra.onGuestAction }),
       ...(extra.privateGameNow && { privateGameNow: extra.privateGameNow }),
+      ...(extra.clientOrigins && { clientOrigins: extra.clientOrigins }),
+      ...(extra.outbound && { outbound: extra.outbound }),
       sessionMs: 5 * 60_000,
       ...(sharedGuests && {
         refereeScript: {

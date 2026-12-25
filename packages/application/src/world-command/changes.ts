@@ -1,23 +1,37 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
+  carriedAlong,
+  characterHolder,
+  type Holder,
   isBuiltInKind,
   isCharacter,
+  type Lift,
+  orderPlace,
+  personaHolder,
+  sameHolder,
   type ThingWant,
   taskBodies,
+  underWay,
+  type VisitorBody,
   type WorldEntity,
   type WorldState,
   withContents,
 } from "@clockgrove/domain";
 import {
   type LiveWorld,
+  litFrom,
+  type OrderFacts,
   type OutOfReach,
   type ThingLookup,
   visitorItemById,
   type WorldSemanticEvent,
+  type WorldVisitors,
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import type { LivePartition } from "../live-partition.js";
 import type { VisitorHoldings } from "../visitor/mobility.js";
 import type { InstalledVisitorPolicy } from "../visitor-command.js";
+import type { LockedPartitionState } from "./types.js";
 
 /** Each thing in both states, as it was and as it is. */
 export function* thingPairs(before: WorldState, after: WorldState): Iterable<ThingPair> {
@@ -32,8 +46,8 @@ type ThingPair = readonly [before: WorldEntity, after: WorldEntity];
 
 /**
  * Who and what went to another room together (`gone`), and which of them the policy's ceilings are
- * not asked of again (`walkers`). Those of a promise were judged when it was made, and it is broken
- * off if anything was put in them since, so the world's clock is not refused for them. Of those who
+ * not asked of again (`walkers`). Those of a promise or an order were judged when it was made, and
+ * nobody goes if anything was put in them since, so the world's clock is not refused for them. Of those who
  * went by a character's own rule only the bodies were (`goingAlong`): each thing is asked of still.
  */
 export function goneTogether(
@@ -50,6 +64,22 @@ export function goneTogether(
         gone.add(id);
         walkers.add(id);
       }
+    } else if (event.type.startsWith("order.")) {
+      const { orderId, moved, fetched } = event.payload as {
+        readonly orderId: string;
+        readonly moved?: readonly string[];
+        readonly fetched?: string;
+      };
+      // What was fetched is in the carrier's hands, and is put down where they end.
+      const { entities, orders } = before();
+      const held = fetched ?? orders?.find((order) => order.orderId === orderId)?.fetched;
+      for (const id of [
+        ...(moved ?? []),
+        ...(held === undefined ? [] : withContents(entities, [held])),
+      ]) {
+        gone.add(id);
+        walkers.add(id);
+      }
     } else if (event.type === "character.arrived") {
       const { objectId, along = [] } = event.payload;
       const { entities } = before();
@@ -57,6 +87,12 @@ export function goneTogether(
       for (const id of withContents(entities, bodies)) gone.add(id);
       for (const entity of entities)
         if (bodies.has(entity.objectId) && isCharacter(entity)) walkers.add(entity.objectId);
+    } else if (event.type === "lift.carried") {
+      // Whether the thing, its bearers and what they hold may go was judged of each of them.
+      for (const id of withContents(before().entities, carriedAlong(event.payload))) {
+        gone.add(id);
+        walkers.add(id);
+      }
     }
   }
   return { gone, walkers };
@@ -75,9 +111,14 @@ export function outOfReach(
   thing: ThingLookup,
   holdings: VisitorHoldings | undefined,
   policy: InstalledVisitorPolicy["policy"] | undefined,
+  lifts: WorldState["lifts"] = [],
 ): { readonly outOfReach?: OutOfReach } {
   if (wants === undefined) return {};
-  const carried = (holdings?.possessions ?? []).map(({ objectId }) => objectId);
+  const carried = [
+    ...(holdings?.possessions ?? []),
+    // What several bear is in nobody's own hands, and no more at anyone else's.
+    ...lifts.filter(({ up }) => up),
+  ].map(({ objectId }) => objectId);
   const ceilings = policy?.mobility === undefined ? undefined : mobilityCeilings(policy);
   const fixed =
     policy === undefined || ceilings === undefined
@@ -91,6 +132,44 @@ export function outOfReach(
           );
         });
   return carried.length + fixed.length === 0 ? {} : { outOfReach: { carried, fixed } };
+}
+
+/** What a step reads beside the world for the orders under way; nothing in a world without any. */
+export function orderFacts(
+  { orders, lifts = [] }: Pick<WorldState, "orders" | "lifts">,
+  {
+    holdings,
+    visitorSenses,
+    visitorListeners,
+  }: Pick<LockedPartitionState, "holdings" | "visitorSenses" | "visitorListeners">,
+  policy: InstalledVisitorPolicy["policy"] | undefined,
+): { readonly orderFacts?: OrderFacts } {
+  const going = orders?.filter(underWay) ?? [];
+  if (going.length === 0) return {};
+  const possessions = holdings?.possessions ?? [];
+  const up = lifts.filter((lift) => lift.up);
+  const places = new Set(
+    going.flatMap((order) => (order.stage === "out" ? orderPlace(order) : [])),
+  );
+  const dark = [...places].flatMap((spaceId) => {
+    const lit = policy && litFrom(policy, spaceId);
+    return lit === undefined ? [] : [{ spaceId, litFrom: lit }];
+  });
+  return {
+    orderFacts: {
+      // What several bear lies nowhere to be found, and is on the hands of each who bears it.
+      carried: [...possessions, ...up].map(({ objectId }) => objectId),
+      // Whoever has agreed to a lift is waited for, though it is not yet up.
+      holding: [
+        ...possessions.map(({ holder }) => holder),
+        ...lifts.flatMap((lift) => lift.bearers),
+      ].flatMap((holder) => (holder.kind === "character" ? [holder.objectId] : [])),
+      ...(policy?.tiredness && { tiredness: policy.tiredness }),
+      dark,
+      burning: dark.length > 0 ? (visitorSenses?.burning ?? []) : [],
+      present: (visitorListeners ?? []).map(({ personaId, spaceId }) => ({ personaId, spaceId })),
+    },
+  };
 }
 
 /** How far a thing may move; undefined when the visitor policy says nothing of it. */
@@ -138,6 +217,54 @@ function exceedsCeiling(
   );
 }
 
+/** Whether a character's act reads the bodies, hands and rooms of people, as a visitor's does. */
+export const actsAmongPeople = (type: string) =>
+  ["character.go", "character.teach", "character.lift", "character.let-go"].includes(type);
+
+type Acting = Pick<JournalExecuteRequest["command"], "type" | "payload">;
+
+/** What an act does to a lift that others are in, when they are judged with whoever acts. */
+function liftingAct({ type, payload }: Acting): "carry" | "ask" | "accept" | undefined {
+  // A test of skill may cover going through a way.
+  if (type === "visitor.try") return liftingAct({ type: (payload as Acting).type, payload: {} });
+  if (type === "visitor.move" || type === "character.go") return "carry";
+  if (type === "character.lift") return "ask";
+  if (type !== "visitor.commons") return undefined;
+  const { kind, help } = (payload as { action?: { kind?: unknown; help?: unknown } }).action ?? {};
+  if (kind === "lift") return "ask";
+  return kind === "accept" && help === "lift" ? "accept" : undefined;
+}
+
+/**
+ * The visitors other than whoever acts whose roles `command` reads: every body of each persona that
+ * goes along when what several bear is taken through a way, whoever of them leads, and of each that
+ * agreed before to a lift which one more to agree sends up.
+ */
+export function visitorsJudged(
+  command: Pick<JournalExecuteRequest["command"], "type" | "payload" | "attribution">,
+  lifts: readonly Lift[] = [],
+  { using }: Pick<WorldVisitors, "using">,
+): readonly VisitorBody[] {
+  const act = liftingAct(command);
+  if (act === undefined || lifts.length === 0) return [];
+  const { personaId, effectiveActorId } = command.attribution;
+  const actor = command.type.startsWith("visitor.")
+    ? personaId && personaHolder(personaId)
+    : effectiveActorId && characterHolder(decodeOpaqueId(effectiveActorId, "ObjectId"));
+  if (!actor) return [];
+  const isActor = (one: Holder) => sameHolder(one, actor);
+  return lifts
+    .filter(({ up, people, bearers, asked }) =>
+      act === "carry"
+        ? up && bearers.some(isActor)
+        : !up && bearers.length + 1 >= people && (act === "ask" ? bearers : asked).some(isActor),
+    )
+    .flatMap(({ bearers }) => bearers)
+    .filter((one) => act === "carry" || !isActor(one))
+    .flatMap((one) => (one.kind === "persona" ? using(one.personaId) : []))
+    .filter(({ spaceId }) => spaceId !== null);
+}
+
 /**
  * Whether an act that is no visitor's own reads who holds what: it could change what is in a visitor's
  * hands, or it sends a character away with what it holds.
@@ -149,7 +276,7 @@ export function readsPossessions({
   const kind = (payload as { kind?: unknown } | null)?.kind;
   return (
     type.startsWith("containment.") ||
-    type === "character.go" ||
+    actsAmongPeople(type) ||
     type === "object.retire" ||
     type === "object.create" ||
     type === "world.space.move" ||
