@@ -25,13 +25,13 @@ const complete: {
   readonly [Id in VisitorDeclarationId as `${Id}Declaration`]: VisitorDeclaration<Id>;
 } = listed;
 
-// Each fails to compile, naming the field, while no declaration reads a field one of them adds.
-const undeclared: readonly [
-  Exclude<keyof VisitorPolicy, CorePolicyField | DeclaredField<"policy">>[],
-  Exclude<keyof VisitorSpace, CoreSpaceField | DeclaredField<"space">>[],
-  Exclude<keyof VisitorExit, CoreExitField | DeclaredField<"exit">>[],
-  Exclude<keyof VisitorEntity, CoreEntityField | DeclaredField<"entity">>[],
-] = [[], [], [], []] satisfies readonly [never[], never[], never[], never[]];
+// Fails to compile, naming the field, while no declaration reads a field one of them adds.
+type Undeclared =
+  | Exclude<keyof VisitorPolicy, CorePolicyField | DeclaredField<"policy">>
+  | Exclude<keyof VisitorSpace, CoreSpaceField | DeclaredField<"space">>
+  | Exclude<keyof VisitorExit, CoreExitField | DeclaredField<"exit">>
+  | Exclude<keyof VisitorEntity, CoreEntityField | DeclaredField<"entity">>;
+const undeclared: never[] = [] as Undeclared[];
 void undeclared;
 
 type Reader<Reading> = FieldReader<unknown, Reading>;

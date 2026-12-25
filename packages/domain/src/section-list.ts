@@ -23,13 +23,12 @@ import type {
 // Fails to compile while a section's file exports no section of its id.
 const complete: { readonly [Id in WorldSectionId as `${Id}Section`]: WorldSection<Id> } = listed;
 
-// Each fails to compile, naming the field, while no section declares a field one of them adds.
-type Undeclared<Fields, Declared> = Exclude<Fields, Declared>;
-const undeclared: readonly [
-  Undeclared<keyof WorldState, CoreStateField | SectionStateField>[],
-  Undeclared<keyof WorldEntity, CoreThingField | SectionThingField>[],
-  Undeclared<keyof WorldBehaviorPolicy, CorePolicyField | SectionPolicyField>[],
-] = [[], [], []] satisfies readonly [never[], never[], never[]];
+// Fails to compile, naming the field, while no section declares a field one of them adds.
+type Undeclared =
+  | Exclude<keyof WorldState, CoreStateField | SectionStateField>
+  | Exclude<keyof WorldEntity, CoreThingField | SectionThingField>
+  | Exclude<keyof WorldBehaviorPolicy, CorePolicyField | SectionPolicyField>;
+const undeclared: never[] = [] as Undeclared[];
 void undeclared;
 
 /** A section with the parts any section may have. */

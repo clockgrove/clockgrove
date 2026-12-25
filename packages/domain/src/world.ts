@@ -67,11 +67,7 @@ import type { ContainmentEventData } from "./events/containment-events.js";
 import type { MovementEventData } from "./events/movement-events.js";
 import type { PortalEventData } from "./events/portal-events.js";
 import { worldEventVersion } from "./events/world-events.js";
-import {
-  type Elsewhere,
-  type LifecycleEventData,
-  NOTHING_ELSEWHERE,
-} from "./lifecycle/lifecycle.js";
+import { type Elsewhere, NOTHING_ELSEWHERE } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
 import { validatePromisesAt } from "./promises.js";
 import type { PurchaseEventData } from "./purchase.js";
@@ -1461,7 +1457,7 @@ function reduceCoreEvent(
  */
 export function applyLifecycleDeath(
   state: WorldState,
-  payload: Extract<LifecycleEventData, { type: "lifecycle.died" }>["payload"],
+  payload: Parameters<typeof lifecycleDeath>[1],
   checked: WorldState = state,
 ): WorldState {
   return nextWorldState(checked, lifecycleDeath(state, payload));
