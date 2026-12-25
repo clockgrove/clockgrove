@@ -6,6 +6,12 @@ import {
   decodeBelievedDeed,
   isDeedKind,
 } from "./deeds.js";
+import {
+  BELIEF_RELATIONS,
+  type BeliefGuess,
+  type BeliefRelation,
+  decodeBeliefGuess,
+} from "./guesses.js";
 import type { EventId } from "./ids.js";
 import type { PrivacyCategory } from "./privacy.js";
 import {
@@ -386,14 +392,6 @@ export function decodeEpisodeRecorded(payload: unknown, path = "payload"): Episo
   });
 }
 
-export const BELIEF_RELATIONS = [
-  "relieves-hunger",
-  "relieves-thirst",
-  "shelters",
-  "is-at",
-] as const;
-export type BeliefRelation = (typeof BELIEF_RELATIONS)[number];
-
 export const BELIEF_STATUSES = [
   "active",
   "weakened",
@@ -448,6 +446,8 @@ export interface BeliefRevisedPayload {
   readonly proposition: BeliefProposition;
   /** What is believed of the deed; present exactly when the relation is a kind of deed. */
   readonly deed?: BelievedDeed;
+  /** How its holder guessed it; present exactly while nobody told or showed it so. */
+  readonly guess?: BeliefGuess;
   /** Basis points, 0 to 10000. For a deed, how sure its holder is that it happened. */
   readonly confidence: number;
   readonly status: BeliefStatus;
@@ -489,7 +489,7 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
       "evidence",
       "simulationTime",
     ],
-    ["consolidationId", "revisionSummary", "evidenceStatus", "deed", "lastEvidence"],
+    ["consolidationId", "revisionSummary", "evidenceStatus", "deed", "guess", "lastEvidence"],
     path,
   );
   const beliefId = string(input.beliefId, `${path}.beliefId`);
@@ -527,6 +527,15 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
   const status = literal(input.status, BELIEF_STATUSES, `${path}.status`);
   const provenance = decodeCognitiveProvenance(input.provenance, `${path}.provenance`);
   const consolidationId = optional(input, "consolidationId", consolidationIdValue, path);
+  const guess = optional(input, "guess", decodeBeliefGuess, path);
+  // Maintenance carries a guess on under its own provenance.
+  if (
+    consolidationId === undefined &&
+    (provenance.acquisition === "inference") !== (guess !== undefined)
+  )
+    throw new ContractDecodeError(`${path}.guess`, "required exactly for an inferred belief");
+  if (guess !== undefined && (deed !== undefined || provenance.epistemic !== "inferred"))
+    throw new ContractDecodeError(`${path}.guess`, "expected an inferred belief of no deed");
   const lastEvidence = optional(input, "lastEvidence", decodeBeliefLastEvidence, path);
   if (lastEvidence !== undefined && provenance.acquisition !== "consolidation")
     throw new ContractDecodeError(`${path}.lastEvidence`, "expected a consolidation revision");
@@ -580,6 +589,7 @@ export function decodeBeliefRevised(payload: unknown, path = "payload"): BeliefR
       object: string(proposition.object, `${path}.proposition.object`),
     }),
     ...(deed === undefined ? {} : { deed }),
+    ...(guess === undefined ? {} : { guess }),
     confidence,
     status,
     revision,

@@ -2,6 +2,7 @@ import {
   BELIEF_RELATIONS,
   BELIEF_REVISED_SCHEMA_VERSION,
   type BeliefEvidence,
+  type BeliefGuess,
   type BeliefLastEvidence,
   type BeliefProposition,
   type BeliefRelation,
@@ -10,9 +11,12 @@ import {
   COGNITIVE_PRIVACY_CLASS,
   type CognitiveEventDraft,
   type CognitiveSource,
+  ContractDecodeError,
   type DeedKind,
+  decodeGuessRules,
   decodeOpaqueId,
   type EpisodeRecordedPayload,
+  type GuessRule,
   type ObjectId,
   type SimTimeMs,
 } from "@clockgrove/contracts";
@@ -50,6 +54,8 @@ export interface BeliefPolicy {
   readonly episodeMemoryValue: number;
   /** The `freshness` the scorer reads for an unseen food holder the actor believes relieves hunger. */
   readonly assumedFreshness: number;
+  /** The rules by which characters guess one thing from others they believe (`docs/guesses.md`). */
+  readonly guesses?: readonly GuessRule[];
 }
 
 /** A belief policy resource that breaks the schema, at the offending path. */
@@ -91,7 +97,7 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
   const input = value as Record<string, unknown>;
   const keys = Object.keys(input);
   for (const key of keys)
-    if (!RESOURCE_KEYS.includes(key) && key !== "policyShadowSampleBp")
+    if (!RESOURCE_KEYS.includes(key) && key !== "policyShadowSampleBp" && key !== "guesses")
       bad(`policy.${key}`, "unknown member");
   for (const key of RESOURCE_KEYS) if (!keys.includes(key)) bad(`policy.${key}`, "missing member");
   if (input.type !== BELIEF_POLICY_TYPE) bad("policy.type", `expected ${BELIEF_POLICY_TYPE}`);
@@ -128,6 +134,7 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
   };
   return Object.freeze({
     policyVersion,
+    ...(input.guesses === undefined ? {} : { guesses: guessRules(input.guesses) }),
     ...(input.policyShadowSampleBp === undefined
       ? {}
       : { policyShadowSampleBp: input.policyShadowSampleBp as number }),
@@ -142,6 +149,15 @@ export function decodeBeliefPolicy(value: unknown, policyVersion: string): Belie
     episodeMemoryValue: points("episodeMemoryValue"),
     assumedFreshness: points("assumedFreshness"),
   });
+}
+
+function guessRules(value: unknown): readonly GuessRule[] {
+  try {
+    return decodeGuessRules(value, "policy.guesses");
+  } catch (error) {
+    if (!(error instanceof ContractDecodeError)) throw error;
+    throw new BeliefPolicyError(error.path, error.message.slice(error.path.length + 2));
+  }
 }
 
 /** The engine's policy for a pack without a belief policy resource: learning on for every actor. */
@@ -282,7 +298,13 @@ export function beliefRevisionDraft(
   held: Pick<
     BeliefRevisedPayload,
     "proposition" | "deed" | "confidence" | "status" | "evidence"
-  > & { readonly testimony: boolean },
+  > & {
+    /** Whether its holder was told it, or what it guessed it from; otherwise it saw it. */
+    readonly testimony?: boolean;
+    readonly guess?: BeliefGuess;
+    /** What a guess cites after the episode: the revisions it came from. */
+    readonly grounds?: readonly CognitiveSource[];
+  },
   policy: BeliefPolicy,
   scope: BeliefScope,
 ): CognitiveEventDraft {
@@ -292,18 +314,20 @@ export function beliefRevisionDraft(
     beliefId,
     provenance: {
       ownerActorId,
-      sources: episode.provenance.sources.map(({ kind, id, revision: at }) => ({
-        kind,
-        id,
-        revision: at,
-      })),
-      acquisition: held.testimony ? "testimony" : "direct-perception",
-      epistemic: held.testimony ? "hearsay" : "direct",
+      sources: [...episode.provenance.sources, ...(held.grounds ?? [])].map(
+        ({ kind, id, revision: at }) => ({ kind, id, revision: at }),
+      ),
+      ...(held.guess !== undefined
+        ? { acquisition: "inference", epistemic: "inferred" }
+        : held.testimony
+          ? { acquisition: "testimony", epistemic: "hearsay" }
+          : { acquisition: "direct-perception", epistemic: "direct" }),
       policyVersion: policy.policyVersion,
       modelVersion: "none",
     },
     proposition: held.proposition,
     ...(held.deed === undefined ? {} : { deed: held.deed }),
+    ...(held.guess === undefined ? {} : { guess: held.guess }),
     confidence: held.confidence,
     status: held.status,
     revision,
@@ -438,7 +462,7 @@ export function episodeEvidence(
   };
 }
 
-function isContradicted(belief: BeliefRevisedPayload): boolean {
+export function isContradicted(belief: BeliefRevisedPayload): boolean {
   return belief.status === "contradicted" || belief.evidenceStatus === "contradicted";
 }
 
@@ -489,6 +513,7 @@ export function reviseBelief(
   if (history.some(({ payload }) => payload.episodeId === episode.episodeId)) return undefined;
   const last = history.at(-1);
   const previous = last?.payload;
+  const guessed = previous?.guess !== undefined;
   let confidence: number;
   let status: BeliefStatus;
   const testimony = evidence.testimonyConfidence;
@@ -504,6 +529,7 @@ export function reviseBelief(
       testimony === 0 ||
       (previous !== undefined &&
         previous.provenance.epistemic !== "hearsay" &&
+        !guessed &&
         !(placed && isContradicted(previous))) ||
       (previous !== undefined && previous.confidence >= testimony)
     )
@@ -512,12 +538,13 @@ export function reviseBelief(
     status = "active";
   } else if (evidence.evidence === "supports") {
     confidence =
-      previous === undefined
+      previous === undefined || guessed
         ? policy.initialConfidence
         : Math.min(10000, previous.confidence + policy.reinforcement);
     if (placed) confidence = Math.max(confidence, policy.initialConfidence);
     status = "active";
-  } else if (placed) {
+  } else if (placed || guessed) {
+    // What it sees also ends a guess at once, whatever the guess is about.
     if (previous === undefined || isContradicted(previous)) return undefined;
     confidence = 0;
     status = "contradicted";
@@ -695,6 +722,53 @@ export function lastEvidenceOf(
   return { simulationTime, revision, epistemic: provenance.epistemic };
 }
 
+const WHEREABOUTS_DEEDS: readonly string[] = ["took", "broke", "returned"];
+
+/** The last deed that moved or ended each whole thing, of those the holder believes. */
+function lastDeeds(
+  held: readonly BeliefRevisedPayload[],
+  floor: number,
+): Map<string, BeliefRevisedPayload> {
+  const latest = new Map<string, BeliefRevisedPayload>();
+  for (const belief of held) {
+    const { deed, proposition } = belief;
+    if (deed?.thingId === undefined || deed.part || sureOfThing(belief) < floor) continue;
+    if (belief.status === "contradicted" || belief.evidenceStatus === "contradicted") continue;
+    if (!WHEREABOUTS_DEEDS.includes(proposition.relation)) continue;
+    const other = latest.get(deed.thingId);
+    if (other === undefined || doneAfter(belief, other)) latest.set(deed.thingId, belief);
+  }
+  return latest;
+}
+
+/**
+ * The beliefs of `latest`, one holder's latest revisions, that it goes by now: neither contradicted
+ * nor given up, nor overtaken by a later deed. Of the deeds done to a thing only the last counts.
+ */
+export function believedNow(
+  latest: readonly BeliefRevisedPayload[],
+  policy: BeliefPolicy,
+): readonly BeliefRevisedPayload[] {
+  const deeds = lastDeeds(latest, policy.contradictedBelow);
+  const taken = takenThings(latest, policy.contradictedBelow);
+  return latest.filter((belief) => {
+    const { deed, proposition, status } = belief;
+    if (isContradicted(belief) || status === "superseded") return false;
+    if (deed !== undefined)
+      return (
+        deed.thingId === undefined ||
+        deed.part === true ||
+        !WHEREABOUTS_DEEDS.includes(proposition.relation) ||
+        deeds.get(deed.thingId) === belief
+      );
+    const lost = taken.get(proposition.subject);
+    return (
+      lost === undefined ||
+      (proposition.relation === "is-at" ? learnedSince(belief, lost.belief) : lost.met)
+    );
+  });
+}
+
 /**
  * The things the holder believes someone took whole or broke, and did not bring back since, each
  * with the belief that says so. Where it knew the thing to be no longer holds, nor does what it was
@@ -704,15 +778,7 @@ function takenThings(
   held: readonly BeliefRevisedPayload[],
   floor: number,
 ): ReadonlyMap<string, { readonly belief: BeliefRevisedPayload; readonly met: boolean }> {
-  const latest = new Map<string, BeliefRevisedPayload>();
-  for (const belief of held) {
-    const { deed, proposition } = belief;
-    if (deed?.thingId === undefined || deed.part || sureOfThing(belief) < floor) continue;
-    if (belief.status === "contradicted" || belief.evidenceStatus === "contradicted") continue;
-    if (!["took", "broke", "returned"].includes(proposition.relation)) continue;
-    const other = latest.get(deed.thingId);
-    if (other === undefined || doneAfter(belief, other)) latest.set(deed.thingId, belief);
-  }
+  const latest = lastDeeds(held, floor);
   for (const [thingId, { proposition }] of latest)
     if (proposition.relation === "returned") latest.delete(thingId);
   // Meeting the thing after the deed says more than the deed does; being told of it does not.
@@ -724,7 +790,7 @@ function takenThings(
     if (taking === undefined || (proposition.relation === "is-at" && isContradicted(belief)))
       continue;
     const learned = lastEvidenceOf([belief]);
-    if (learned === undefined || learned.epistemic === "hearsay") continue;
+    if (learned?.epistemic !== "direct") continue;
     if (learned.simulationTime > taking.deed!.at) met.add(proposition.subject);
   }
   return new Map(
@@ -736,7 +802,10 @@ function takenThings(
  * Whether its holder learned where a thing is no earlier than `deed` took it away: by that very act,
  * or since.
  */
-function learnedSince(belief: BeliefRevisedPayload, { deed }: BeliefRevisedPayload): boolean {
+export function learnedSince(
+  belief: BeliefRevisedPayload,
+  { deed }: BeliefRevisedPayload,
+): boolean {
   const learned = lastEvidenceOf([belief]);
   if (learned === undefined) return false;
   if (learned.simulationTime !== deed!.at) return learned.simulationTime > deed!.at;

@@ -13,6 +13,7 @@ import {
   cognitionHash,
   cognitionTime,
   episodeEvidence,
+  guessRulesOf,
   learningOn,
   type PerceivedCognition,
   type PerceptionSourceEvent,
@@ -122,7 +123,7 @@ export interface PerceptionReplayBaseline {
   ) => ReadonlyMap<string, RelationshipOwnerDeath>;
   /** Private fold inputs at the cut for actors involved in this replay page. Never returned as the listener's drafts. */
   historyAtCut(
-    beliefs: readonly { actorId: string; beliefId: string }[],
+    beliefs: readonly BeliefHistoryKey[],
     relationships: readonly { actorId: string; relationshipId: string }[],
     from: number,
   ): Promise<{
@@ -142,6 +143,12 @@ export type PerceptionReplayPorts = PhysicalPartitionReplayPorts &
       actorId?: string,
     ) => Promise<PerceptionReplayBaseline | undefined>;
   };
+
+/** One belief of an actor, or, without a `beliefId`, all that the actor believes. */
+export interface BeliefHistoryKey {
+  readonly actorId: string;
+  readonly beliefId?: string;
+}
 
 /** Where recorded perceptions and the per-partition cursor are kept. */
 export interface PerceptionStorePort {
@@ -164,14 +171,14 @@ export interface PerceptionStorePort {
     perceptions: readonly RecordedPerception[],
   ): Promise<"recorded" | "moved">;
   /**
-   * The latest stored revision of each named belief on the scope's timeline. The batch's episodes are
+   * The latest stored revision of each belief asked for on the scope's timeline. The batch's episodes are
    * written in its own transaction, so no stored revision cites one: a pass that wrote one also moved
    * the cursor past the batch, whose record then answers "moved".
    */
   beliefHistory(
     authorization: RuntimeAuthorizationContext,
     scope: WorldPartitionScope,
-    beliefs: readonly { readonly actorId: string; readonly beliefId: string }[],
+    beliefs: readonly BeliefHistoryKey[],
   ): Promise<readonly BeliefHistoryRevision[]>;
   /**
    * The stored history the relationship fold needs on the scope's timeline: for each edge the actors
@@ -277,9 +284,11 @@ function beliefInputs(
   observe: boolean,
 ) {
   const touched = new Map<string, { actorId: string; beliefId: string }>();
+  // Rules read all that a character believes, once something may revise a belief of its own.
+  const guessing = new Set<string>();
   const observations: { entry: PerceivedCognition; beliefId: string; episodeId: string }[] = [];
   for (const entry of perceived) {
-    const { draft, holder, observedShelter, testimony, whereabouts } = entry;
+    const { draft, holder, observedShelter, testimony, whereabouts, deeds } = entry;
     if (draft.type !== "EpisodeRecorded") continue;
     const episode = decodeEpisodeRecorded(draft.payload);
     const touch = (actorId: string, proposition: Parameters<typeof beliefIdOf>[2]): string => {
@@ -296,6 +305,11 @@ function beliefInputs(
             relation: testimony.relation,
             ...(testimony.placeId === undefined ? {} : { placeId: testimony.placeId }),
           };
+    if (
+      (evidence !== undefined || whereabouts !== undefined || deeds !== undefined) &&
+      guessRulesOf(beliefs, draft.actorId).length > 0
+    )
+      guessing.add(draft.actorId);
     if (testimony !== undefined && evidence !== undefined)
       touch(testimony.speakerId, propositionOf(evidence, testimony.speakerId));
     const observed =
@@ -307,7 +321,9 @@ function beliefInputs(
     if (observed !== undefined)
       observations.push({ entry, beliefId, episodeId: episode.episodeId });
   }
-  return { touched: [...touched.values()], observations };
+  const named = [...touched.values()].filter(({ actorId }) => !guessing.has(actorId));
+  const whole = [...guessing].map((actorId): BeliefHistoryKey => ({ actorId }));
+  return { touched: [...named, ...whole], observations };
 }
 
 async function withBeliefRevisions(
@@ -331,7 +347,12 @@ async function withBeliefRevisions(
   );
   if (observations.length === 0) return { drafts: folded.perceptions };
   const before = new Map(history.map(({ payload }) => [payload.beliefId, payload]));
-  const after = new Map(folded.revisions.map(({ payload }) => [payload.episodeId, payload]));
+  // What the experience itself revised, not what was then guessed from it.
+  const after = new Map(
+    folded.revisions.flatMap(({ payload }) =>
+      payload.guess === undefined ? [[payload.episodeId, payload]] : [],
+    ),
+  );
   const checks: BeliefCheckSubject[] = [];
   for (const { entry, beliefId, episodeId } of observations) {
     const previous = before.get(beliefId);
@@ -510,6 +531,7 @@ export async function rebuildActorCognition(
       ? physicalSources(await ports.events.readPartition(partition, { from, to }))
       : await baseline.sources(from, to);
   const readBeliefs = new Set<string>();
+  const readKey = ({ actorId, beliefId }: BeliefHistoryKey) => beliefId ?? `all of ${actorId}`;
   const readRelationships = new Set<string>();
   for (
     let from = (baseline?.coveredPartitionSequence ?? 0n) + 1n;
@@ -537,7 +559,7 @@ export async function rebuildActorCognition(
         perceived.perceptions,
         beliefs,
         false,
-      ).touched.filter((key) => key.actorId !== actorId && !readBeliefs.has(key.beliefId));
+      ).touched.filter((key) => key.actorId !== actorId && !readBeliefs.has(readKey(key)));
       const edges =
         relating === undefined
           ? { touched: [], from: cognitionTime(state.simulationTime) }
@@ -552,9 +574,11 @@ export async function rebuildActorCognition(
       );
       if (neededBeliefs.length || neededEdges.length) {
         const prior = await baseline.historyAtCut(neededBeliefs, neededEdges, edges.from);
-        history.push(...prior.beliefs);
+        // All an actor believes can take in what was read of it before, and has been revised since.
+        const known = new Set(history.map(({ payload }) => payload.beliefId));
+        history.push(...prior.beliefs.filter(({ payload }) => !known.has(payload.beliefId)));
         relationshipHistory.push(...prior.relationships);
-        for (const key of neededBeliefs) readBeliefs.add(key.beliefId);
+        for (const key of neededBeliefs) readBeliefs.add(readKey(key));
         for (const key of neededEdges) readRelationships.add(key.relationshipId);
       }
     }
