@@ -289,6 +289,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       schedules: "readonly PublicScheduledAction[]",
       links: "PublicCausalLinks",
       "perceivedCause?": "PublicPerceivedCause",
+      "takenBack?": "true",
     },
     SceneEntity: { id: "string", label: "string", description: "string" },
     DiagnosticSceneProjection: {

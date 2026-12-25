@@ -32,7 +32,7 @@ GRANT SELECT, INSERT, DELETE ON clockgrove.media_desk_items TO clockgrove_runtim
 CREATE FUNCTION clockgrove.brought_media_words(t text, w text, tl text, played_event text) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT clockgrove.played_media_words(t, w, played.event_id)
-    FROM clockgrove.events AS played
+    FROM clockgrove.journal_events AS played
     LEFT JOIN LATERAL clockgrove.public_graph_fork_cut(t, w, tl) AS cut ON cut.partition_id = played.partition_id
    WHERE (played.tenant_id, played.world_id, played.timeline_id, played.event_id) = (t, w, tl, played_event)
      AND played.event_type = 'visitor.media' AND played.privacy_class = 'public_scene'
@@ -40,7 +40,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
      AND clockgrove.runtime_space_caller(t, w, tl, played.space_id)
      AND played.payload ->> 'spaceId' = coalesce((
        SELECT CASE WHEN visit.payload ->> 'kind' = 'left' THEN NULL ELSE visit.payload ->> 'spaceId' END
-         FROM clockgrove.events AS visit
+         FROM clockgrove.journal_events AS visit
          JOIN clockgrove.world_memberships AS m
            ON (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id, m.membership_id, m.persona_id)
             = (t, w, coalesce(cut.parent_timeline_id, tl), played.space_id, visit.principal_id,

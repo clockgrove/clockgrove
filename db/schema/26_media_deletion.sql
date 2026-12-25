@@ -1,6 +1,6 @@
 -- Really deleting a brought photo or recording (issue 1930): who may, what of it is forgotten, and
 -- the prompts that quoted its words.
-CREATE INDEX events_withdrawn_idx ON clockgrove.events (tenant_id, world_id, (payload ->> 'objectId'))
+CREATE INDEX events_withdrawn_idx ON clockgrove.journal_events (tenant_id, world_id, (payload ->> 'objectId'))
   WHERE event_type = 'visitor.withdrawn';
 
 -- Whether a brought thing's desk item is still kept: until it is erased the thing stays.
@@ -158,10 +158,10 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     SELECT l.timeline_id, l.parent_timeline_id FROM clockgrove.timelines AS l
      WHERE (l.tenant_id, l.world_id, l.timeline_id) = (t, w, tl)
   ), brought AS (
-    SELECT e.*, ARRAY(SELECT gone.timeline_id FROM clockgrove.events AS gone
+    SELECT e.*, ARRAY(SELECT gone.timeline_id FROM clockgrove.journal_events AS gone
         WHERE gone.tenant_id = t AND gone.world_id = w AND gone.event_type = 'visitor.withdrawn'
           AND gone.payload ->> 'objectId' = e.payload ->> 'objectId') AS withdrawn
-      FROM clockgrove.events AS e
+      FROM clockgrove.journal_events AS e
      WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought'
        AND key IN (e.payload ->> 'objectId', e.payload ->> 'mediaId')
   )
@@ -194,7 +194,7 @@ DECLARE
   allowed text := 'bringer';
 BEGIN
   IF NOT clockgrove.has_runtime_context(t) THEN RETURN false; END IF;
-  SELECT e.principal_id INTO bringer FROM clockgrove.events AS e
+  SELECT e.principal_id INTO bringer FROM clockgrove.journal_events AS e
    WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought' AND e.payload ->> 'mediaId' = item LIMIT 1;
   IF bringer IS NOT NULL THEN
     SELECT b.deletes_as INTO allowed FROM clockgrove.deletable_brought_media(t, w, tl, s, item, claimed) AS b;
@@ -558,7 +558,7 @@ BEGIN
   fresh := FOUND;
   -- Its events, then what cites them, however far: a perception, its episode, a belief drawn from it.
   WITH RECURSIVE cited(event_id) AS (
-    SELECT e.event_id FROM clockgrove.events AS e
+    SELECT e.event_id FROM clockgrove.journal_events AS e
      WHERE e.tenant_id = t AND e.world_id = w AND e.event_type LIKE 'visitor.%'
        AND clockgrove.event_names_thing(e.payload, gone)
     UNION SELECT own.event_id FROM clockgrove.cognitive_events AS own
@@ -600,7 +600,7 @@ DECLARE
   thing text;
   bringer text;
 BEGIN
-  SELECT e.payload ->> 'objectId', e.principal_id INTO thing, bringer FROM clockgrove.events AS e
+  SELECT e.payload ->> 'objectId', e.principal_id INTO thing, bringer FROM clockgrove.journal_events AS e
    WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought' AND e.payload ->> 'mediaId' = item LIMIT 1;
   IF thing IS NULL THEN RETURN; END IF;
   IF clockgrove.begun_deletion_as(t, w, item, bringer) IS NULL THEN

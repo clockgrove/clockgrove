@@ -464,13 +464,13 @@ CREATE TRIGGER clock_admissions_immutable_rows BEFORE UPDATE ON clockgrove.clock
 
 CREATE TRIGGER clock_admissions_immutable_truncate BEFORE TRUNCATE ON clockgrove.clock_admissions FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER partition_schedules_guard BEFORE DELETE OR UPDATE ON clockgrove.partition_schedules FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_partition_schedule();
+CREATE TRIGGER partition_schedules_guard BEFORE DELETE OR UPDATE ON clockgrove.partition_schedules FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_partition_schedule();
 
-CREATE TRIGGER partition_schedules_retire_done AFTER UPDATE ON clockgrove.partition_schedules REFERENCING NEW TABLE AS completed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.retire_done_schedules();
+CREATE TRIGGER partition_schedules_retire_done AFTER UPDATE ON clockgrove.partition_schedules REFERENCING NEW TABLE AS completed FOR EACH STATEMENT WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.retire_done_schedules();
 
-CREATE TRIGGER partition_states_guard BEFORE DELETE OR UPDATE ON clockgrove.partition_states FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_partition_state();
+CREATE TRIGGER partition_states_guard BEFORE DELETE OR UPDATE ON clockgrove.partition_states FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_partition_state();
 
-CREATE TRIGGER partition_world_process_deadline BEFORE INSERT OR UPDATE OF document, next_process_due_at ON clockgrove.partition_states FOR EACH ROW EXECUTE FUNCTION clockgrove.derive_world_process_deadline();
+CREATE TRIGGER partition_world_process_deadline BEFORE INSERT OR UPDATE OF document, next_process_due_at ON clockgrove.partition_states FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.derive_world_process_deadline();
 
 ALTER TABLE ONLY clockgrove.clock_admissions
     ADD CONSTRAINT clock_admissions_tenant_id_timeline_id_partition_id_fkey FOREIGN KEY (tenant_id, timeline_id, partition_id) REFERENCES clockgrove.partition_states(tenant_id, timeline_id, partition_id);

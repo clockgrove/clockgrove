@@ -22,9 +22,9 @@ CREATE INDEX media_writings_thing_idx ON clockgrove.media_writings (tenant_id, w
   WHERE object_id IS NOT NULL;
 CREATE INDEX media_writings_held_idx ON clockgrove.media_writings (tenant_id, world_id, recorded_at)
   WHERE object_id IS NULL;
-CREATE INDEX events_marks_idx ON clockgrove.events (tenant_id, world_id, (payload ->> 'objectId'))
+CREATE INDEX events_marks_idx ON clockgrove.journal_events (tenant_id, world_id, (payload ->> 'objectId'))
   WHERE event_type IN ('visitor.written', 'visitor.replied');
-CREATE INDEX events_torn_idx ON clockgrove.events (tenant_id, world_id, (payload ->> 'targetId'))
+CREATE INDEX events_torn_idx ON clockgrove.journal_events (tenant_id, world_id, (payload ->> 'targetId'))
   WHERE event_type = 'visitor.use' AND payload ->> 'use' = 'tear';
 
 -- Holds checked words for the command that writes them; false when that command's id already holds
@@ -87,7 +87,7 @@ BEGIN
   RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.place_media_writing() FROM PUBLIC;
-CREATE TRIGGER media_writing_placed AFTER INSERT ON clockgrove.events FOR EACH ROW
+CREATE TRIGGER media_writing_placed AFTER INSERT ON clockgrove.journal_events FOR EACH ROW
   WHEN (NEW.event_type = 'visitor.written') EXECUTE FUNCTION clockgrove.place_media_writing();
 
 -- Tearing a thing up queues its item to be erased, in the same transaction: from then on nobody opens
@@ -104,7 +104,7 @@ BEGIN
   RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.close_torn_media() FROM PUBLIC;
-CREATE TRIGGER media_torn AFTER INSERT ON clockgrove.events FOR EACH ROW
+CREATE TRIGGER media_torn AFTER INSERT ON clockgrove.journal_events FOR EACH ROW
   WHEN (NEW.event_type = 'visitor.use' AND NEW.payload ->> 'use' = 'tear') EXECUTE FUNCTION clockgrove.close_torn_media();
 
 -- What a play of a brought thing shows: what had been written on it by then, oldest first, then its own
@@ -113,7 +113,7 @@ CREATE FUNCTION clockgrove.played_media_words(t text, w text, played_event text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT coalesce((
       SELECT string_agg('Written on it: “' || mark.words || E'”\n', '' ORDER BY wrote.partition_sequence)
-        FROM clockgrove.events AS wrote
+        FROM clockgrove.journal_events AS wrote
         JOIN clockgrove.media_writings AS mark
           ON (mark.tenant_id, mark.world_id, mark.writing_id) = (t, w, wrote.payload ->> 'writingId')
        WHERE wrote.tenant_id = t AND wrote.world_id = w AND wrote.event_type = 'visitor.written'
@@ -123,7 +123,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
            SELECT 1 FROM clockgrove.public_graph_fork_cut(t, w, played.timeline_id) AS cut
             WHERE cut.partition_id = wrote.partition_id AND cut.parent_timeline_id = wrote.timeline_id
               AND wrote.partition_sequence <= cut.head_sequence))), '') || kept.words
-    FROM clockgrove.events AS played
+    FROM clockgrove.journal_events AS played
     JOIN clockgrove.media_desk_items AS kept
       ON (kept.tenant_id, kept.world_id, kept.item_id) = (t, w, played.payload ->> 'mediaId')
    WHERE played.tenant_id = t AND played.world_id = w AND played.event_id = played_event

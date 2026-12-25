@@ -8,6 +8,7 @@
 // own WHERE, of a JOIN … ON that filters it, or of the policy's USING or WITH CHECK, and `<alias>` can
 // name nothing else in scope there: no other FROM item, output column or PL/pgSQL variable.
 //
+// A function that must put SQL together is held to its reviewed form (DYNAMIC, issue 2172).
 // The check accepts only the SQL the schema uses (PR 1269's review), so it fails closed by
 // construction: each node kind with its known fields and enum values (FORMS, PLPGSQL_FORMS), the
 // statements a file or a body may hold, the built-in functions, operators and types the schema
@@ -142,6 +143,16 @@ export const PINNED = new Map([
   ],
 ]);
 
+// The functions that run SQL they put together, by signature, each with the digest of its parse tree.
+// The check cannot read such SQL, so it holds the function to its reviewed form instead: a change
+// fails until the digest changes, under review, and so does any mention of the table. Whatever names
+// the relations such a function reaches is listed too.
+export const DYNAMIC = new Map([
+  // Issue 2172: puts the rows of the stores `undo_stores()` names back to what `undo_images` holds.
+  ["clockgrove.take_back(jsonb,bool)", "4d34682ec1ca8a49375886122d9c1110"],
+  ["clockgrove.undo_stores()", "02d8cedf0022523a87762a4fa385cdff"],
+]);
+
 // The functions a read's own WHERE, JOIN … ON or policy expression may call beside the rule.
 // PostgreSQL fixes no order between the conjuncts of a clause, so any other call there could run on a
 // row the rule goes on to refuse. Each is read-only: a built-in without side effects, or a function
@@ -198,7 +209,7 @@ const FORMS = {
   CreateSchemaStmt: "schemaname",
   CreateStmt: "relation tableElts oncommit{ONCOMMIT_NOOP}",
   CreateTrigStmt:
-    "trigname relation funcname row events timing transitionRels columns whenClause isconstraint deferrable initdeferred",
+    "trigname relation funcname args row events timing transitionRels columns whenClause isconstraint deferrable initdeferred",
   DefElem:
     "defname{language|as|volatility|security|set|parallel|strict|security_invoker|rows|sequence_name|start|increment|minvalue|maxvalue|cache} arg defaction{DEFELEM_UNSPEC} location arg_location",
   DeleteStmt: "relation whereClause withClause",
@@ -256,7 +267,7 @@ const FORMS = {
   WindowDef: "partitionClause orderClause frameOptions location",
   WithClause: "ctes recursive location",
 };
-// PL/pgSQL: no EXECUTE, OPEN, ALIAS FOR or `#variable_conflict`, none of which the schema uses.
+// PL/pgSQL: no EXECUTE outside DYNAMIC, no OPEN, ALIAS FOR or `#variable_conflict`, none of which the schema uses.
 const PLPGSQL_FORMS = {
   PLpgSQL_condition: "condname",
   PLpgSQL_diag_item: "kind target",
@@ -1287,6 +1298,7 @@ export function membershipProblems(
   bans = BANS,
   pinned = PINNED,
   beside = BESIDE,
+  dynamic = DYNAMIC,
 ) {
   const problems = [];
   const used = new Set();
@@ -1354,6 +1366,19 @@ export function membershipProblems(
         problems.push(
           `${at}: only ${RULE} may be named membership_in_force; another could stand in for it through search_path`,
         );
+        continue;
+      }
+      if (kind === "CreateFunctionStmt" && dynamic.has(defined)) {
+        const digest = pin(stmt);
+        used.add(`dynamic ${defined}`);
+        if (digest !== dynamic.get(defined))
+          problems.push(
+            `${at}: ${defined} puts SQL together and is not the reviewed one; review it and list its digest ${digest} in DYNAMIC (scripts/check-membership-in-force.mjs)`,
+          );
+        if (MENTION.test(text))
+          problems.push(
+            `${at}: ${defined} puts SQL together, so it may not name world_memberships`,
+          );
         continue;
       }
       const label =
@@ -1531,6 +1556,9 @@ export function membershipProblems(
   for (const name of beside)
     if (!used.has(`beside ${name}`))
       problems.push(`stale BESIDE entry (no read's WHERE, ON or policy calls it): ${name}`);
+  for (const name of dynamic.keys())
+    if (!used.has(`dynamic ${name}`))
+      problems.push(`stale DYNAMIC function (not in db/schema): ${name}`);
   for (const [digest, what] of pinned)
     if (!used.has(digest)) problems.push(`PINNED statement ${digest} is not in db/schema: ${what}`);
   return problems;
@@ -1968,6 +1996,7 @@ export async function checkMembershipInForce(root) {
       ]),
       new Map([2, 94, 108, 109, 110].map((line) => [pinOf(at(line)), `fixture line ${line}`])),
       new Set(["current_setting", "left", "clockgrove.f"]),
+      new Map(),
     ),
     [
       "a.sql:4: clockgrove.f() is a BESIDE function, so it must be STABLE or IMMUTABLE",
@@ -2184,6 +2213,7 @@ export async function checkMembershipInForce(root) {
       new Map(),
       new Map(),
       new Set(),
+      new Map(),
     ),
     [
       'x.sql: PostgreSQL\'s parser refuses the file: syntax error at or near "SELECT"',
@@ -2220,6 +2250,7 @@ export async function checkMembershipInForce(root) {
       new Map(),
       new Map(reviewed.map((sql, index) => [pinOf(sql), `reviewed ${index}`])),
       new Set(),
+      new Map(),
     ),
     [
       unpinned(2, changed, "d.sql"),
@@ -2248,7 +2279,33 @@ export async function checkMembershipInForce(root) {
     ],
   ];
   const tabled = new Map(reviewed.slice(0, 3).map((sql) => [pinOf(sql), "guarded"]));
-  assert.deepEqual(membershipProblems(guarded, new Map(), new Map(), tabled, new Set()), []);
+  // A function that puts SQL together is the reviewed one, and never names the table.
+  const dynamic = (stores) =>
+    `CREATE FUNCTION clockgrove.dy() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE 'DELETE FROM ${stores}'; END $$;`;
+  const named = "clockgrove.dy()";
+  const refusals = (sql, digest) =>
+    membershipProblems(
+      [...guarded, ["y.sql", sql]],
+      new Map(),
+      new Map(),
+      tabled,
+      new Set(),
+      new Map([[named, digest]]),
+    ).map((problem) => problem.slice(0, 70));
+  assert.deepEqual(refusals(dynamic("clockgrove.a"), pinOf(dynamic("clockgrove.a"))), []);
+  assert.deepEqual(refusals(dynamic("clockgrove.b"), pinOf(dynamic("clockgrove.a"))), [
+    "y.sql:1: clockgrove.dy() puts SQL together and is not the reviewed one; review it".slice(
+      0,
+      70,
+    ),
+  ]);
+  assert.deepEqual(refusals(dynamic(WM), pinOf(dynamic(WM))), [
+    "y.sql:1: clockgrove.dy() puts SQL together, so it may not name world_memberships".slice(0, 70),
+  ]);
+  assert.deepEqual(
+    membershipProblems(guarded, new Map(), new Map(), tabled, new Set(), new Map()),
+    [],
+  );
   inject = (tree) =>
     JSON.stringify(tree, (_, node) => {
       if (
@@ -2261,7 +2318,7 @@ export async function checkMembershipInForce(root) {
     });
   try {
     assert.deepEqual(
-      membershipProblems(guarded, new Map(), new Map(), tabled, new Set()),
+      membershipProblems(guarded, new Map(), new Map(), tabled, new Set(), new Map()),
       [
         "g.sql:3: clockgrove.gd(): the check does not accept the field body.SelectStmt.targetList.ResTarget.val.SubLink.subselect.SelectStmt.whereClause.FuncCall.args.ColumnRef.added",
         "g.sql:3: clockgrove.gd(): the check does not accept the field body.SelectStmt.targetList.ResTarget.val.SubLink.subselect.SelectStmt.whereClause.FuncCall.added",

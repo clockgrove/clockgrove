@@ -367,29 +367,29 @@ CREATE INDEX graph_edges_to ON clockgrove.graph_edges USING btree (tenant_id, wo
 
 CREATE INDEX graph_evidence_event ON clockgrove.graph_evidence USING btree (tenant_id, event_id);
 
-CREATE TRIGGER graph_edges_guard BEFORE UPDATE ON clockgrove.graph_edges FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_graph_edge();
+CREATE TRIGGER graph_edges_guard BEFORE UPDATE ON clockgrove.graph_edges FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_graph_edge();
 
-CREATE TRIGGER graph_edges_no_delete BEFORE DELETE ON clockgrove.graph_edges FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER graph_edges_no_delete BEFORE DELETE ON clockgrove.graph_edges FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER graph_edges_no_truncate BEFORE TRUNCATE ON clockgrove.graph_edges FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER graph_evidence_no_delete BEFORE DELETE ON clockgrove.graph_evidence FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER graph_evidence_no_delete BEFORE DELETE ON clockgrove.graph_evidence FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER graph_evidence_no_truncate BEFORE TRUNCATE ON clockgrove.graph_evidence FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER graph_evidence_no_update BEFORE UPDATE ON clockgrove.graph_evidence FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER graph_evidence_no_update BEFORE UPDATE ON clockgrove.graph_evidence FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER graph_nodes_guard BEFORE UPDATE ON clockgrove.graph_nodes FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_graph_node();
+CREATE TRIGGER graph_nodes_guard BEFORE UPDATE ON clockgrove.graph_nodes FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_graph_node();
 
-CREATE TRIGGER graph_nodes_no_delete BEFORE DELETE ON clockgrove.graph_nodes FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER graph_nodes_no_delete BEFORE DELETE ON clockgrove.graph_nodes FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER graph_nodes_no_truncate BEFORE TRUNCATE ON clockgrove.graph_nodes FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 ALTER TABLE ONLY clockgrove.graph_edges
-    ADD CONSTRAINT graph_edges_tenant_id_ended_by_event_id_fkey FOREIGN KEY (tenant_id, ended_by_event_id) REFERENCES clockgrove.events(tenant_id, event_id);
+    ADD CONSTRAINT graph_edges_tenant_id_ended_by_event_id_fkey FOREIGN KEY (tenant_id, ended_by_event_id) REFERENCES clockgrove.journal_events(tenant_id, event_id);
 
 ALTER TABLE ONLY clockgrove.graph_edges
-    ADD CONSTRAINT graph_edges_tenant_id_source_event_id_fkey FOREIGN KEY (tenant_id, source_event_id) REFERENCES clockgrove.events(tenant_id, event_id);
+    ADD CONSTRAINT graph_edges_tenant_id_source_event_id_fkey FOREIGN KEY (tenant_id, source_event_id) REFERENCES clockgrove.journal_events(tenant_id, event_id);
 
 ALTER TABLE ONLY clockgrove.graph_edges
     ADD CONSTRAINT graph_edges_tenant_id_superseded_by_fkey FOREIGN KEY (tenant_id, superseded_by) REFERENCES clockgrove.graph_edges(tenant_id, edge_id);
@@ -404,23 +404,23 @@ ALTER TABLE ONLY clockgrove.graph_evidence
     ADD CONSTRAINT graph_evidence_tenant_id_edge_id_fkey FOREIGN KEY (tenant_id, edge_id) REFERENCES clockgrove.graph_edges(tenant_id, edge_id);
 
 ALTER TABLE ONLY clockgrove.graph_evidence
-    ADD CONSTRAINT graph_evidence_tenant_id_event_id_fkey FOREIGN KEY (tenant_id, event_id) REFERENCES clockgrove.events(tenant_id, event_id);
+    ADD CONSTRAINT graph_evidence_tenant_id_event_id_fkey FOREIGN KEY (tenant_id, event_id) REFERENCES clockgrove.journal_events(tenant_id, event_id);
 
 ALTER TABLE ONLY clockgrove.graph_nodes
-    ADD CONSTRAINT graph_nodes_tenant_id_first_event_id_fkey FOREIGN KEY (tenant_id, first_event_id) REFERENCES clockgrove.events(tenant_id, event_id);
+    ADD CONSTRAINT graph_nodes_tenant_id_first_event_id_fkey FOREIGN KEY (tenant_id, first_event_id) REFERENCES clockgrove.journal_events(tenant_id, event_id);
 
 ALTER TABLE ONLY clockgrove.graph_nodes
     ADD CONSTRAINT graph_nodes_tenant_id_world_id_timeline_id_fkey FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines(tenant_id, world_id, timeline_id);
 
 -- Source-claim rows and their projection are written together by accept_graph_claim.
 CREATE POLICY graph_edge_closer ON clockgrove.graph_edges FOR UPDATE USING ((edge_type NOT IN ('asserted','contradicts') AND clockgrove.runtime_can_access(tenant_id, access_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, access_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
-   FROM clockgrove.events ending
+   FROM clockgrove.journal_events ending
   WHERE ((ending.tenant_id = graph_edges.tenant_id) AND (ending.event_id = graph_edges.ended_by_event_id) AND (ending.world_id = graph_edges.world_id) AND (ending.timeline_id = graph_edges.timeline_id) AND (ending.privacy_class = graph_edges.access_class) AND (ending.recorded_at = graph_edges.recorded_to))))));
 
 CREATE POLICY graph_edge_reader ON clockgrove.graph_edges FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, access_class));
 
 CREATE POLICY graph_edge_writer ON clockgrove.graph_edges FOR INSERT WITH CHECK ((edge_type NOT IN ('asserted','contradicts') AND clockgrove.runtime_can_access(tenant_id, access_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (valid_to IS NULL) AND (EXISTS ( SELECT 1
-   FROM clockgrove.events source
+   FROM clockgrove.journal_events source
   WHERE ((source.tenant_id = graph_edges.tenant_id) AND (source.event_id = graph_edges.source_event_id) AND (source.world_id = graph_edges.world_id) AND (source.timeline_id = graph_edges.timeline_id) AND (source.privacy_class = graph_edges.access_class) AND (source.recorded_at = graph_edges.recorded_from))))));
 
 ALTER TABLE clockgrove.graph_edges ENABLE ROW LEVEL SECURITY;
@@ -440,11 +440,11 @@ CREATE POLICY graph_evidence_writer ON clockgrove.graph_evidence FOR INSERT WITH
 CREATE POLICY graph_node_reader ON clockgrove.graph_nodes FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, access_class));
 
 CREATE POLICY graph_node_reviser ON clockgrove.graph_nodes FOR UPDATE USING ((node_kind NOT IN ('claim','source','evidence') AND clockgrove.runtime_can_access(tenant_id, access_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)))) WITH CHECK ((clockgrove.runtime_can_access(tenant_id, access_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
-   FROM clockgrove.events source
+   FROM clockgrove.journal_events source
   WHERE ((source.tenant_id = graph_nodes.tenant_id) AND (source.event_id = graph_nodes.first_event_id) AND (source.world_id = graph_nodes.world_id) AND (source.timeline_id = graph_nodes.timeline_id) AND (source.privacy_class = graph_nodes.access_class))))));
 
 CREATE POLICY graph_node_writer ON clockgrove.graph_nodes FOR INSERT WITH CHECK ((node_kind NOT IN ('claim','source','evidence') AND clockgrove.runtime_can_access(tenant_id, access_class) AND (principal_id = clockgrove.runtime_principal_id()) AND (principal_id = ('system:world:'::text || world_id)) AND (EXISTS ( SELECT 1
-   FROM clockgrove.events source
+   FROM clockgrove.journal_events source
   WHERE ((source.tenant_id = graph_nodes.tenant_id) AND (source.event_id = graph_nodes.first_event_id) AND (source.world_id = graph_nodes.world_id) AND (source.timeline_id = graph_nodes.timeline_id) AND (source.privacy_class = graph_nodes.access_class))))));
 
 ALTER TABLE clockgrove.graph_nodes ENABLE ROW LEVEL SECURITY;
@@ -510,8 +510,8 @@ CREATE TABLE clockgrove.graph_claims (
   principal_id text NOT NULL,
   PRIMARY KEY (tenant_id, world_id, timeline_id, claim_id),
   UNIQUE (tenant_id, world_id, timeline_id, source_id, proposal_id),
-  FOREIGN KEY (tenant_id, source_event_id) REFERENCES clockgrove.events(tenant_id, event_id),
-  FOREIGN KEY (tenant_id, contradicted_event_id) REFERENCES clockgrove.events(tenant_id, event_id),
+  FOREIGN KEY (tenant_id, source_event_id) REFERENCES clockgrove.journal_events(tenant_id, event_id),
+  FOREIGN KEY (tenant_id, contradicted_event_id) REFERENCES clockgrove.journal_events(tenant_id, event_id),
   FOREIGN KEY (tenant_id, world_id, timeline_id, source_id, proposal_id)
     REFERENCES clockgrove.graph_proposals(tenant_id, world_id, timeline_id, source_id, proposal_id)
 );
@@ -549,7 +549,7 @@ BEGIN
 END $$;
 
 CREATE TRIGGER graph_proposal_bound BEFORE INSERT ON clockgrove.graph_proposals
-FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_graph_proposal();
+FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_graph_proposal();
 
 CREATE FUNCTION clockgrove.decide_graph_proposal(t text, w text, tl text, src text, p text, outcome text)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER
@@ -740,15 +740,15 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.accept_graph_claim(text,text,text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.accept_graph_claim(text,text,text,text,text,text,text) TO clockgrove_runtime;
 CREATE TRIGGER graph_proposals_no_update BEFORE UPDATE OR DELETE ON clockgrove.graph_proposals
-FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 CREATE TRIGGER graph_proposals_no_truncate BEFORE TRUNCATE ON clockgrove.graph_proposals
 FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 CREATE TRIGGER graph_claims_no_update BEFORE UPDATE OR DELETE ON clockgrove.graph_claims
-FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 CREATE TRIGGER graph_claims_no_truncate BEFORE TRUNCATE ON clockgrove.graph_claims
 FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 CREATE TRIGGER graph_proposal_decisions_no_update BEFORE UPDATE OR DELETE ON clockgrove.graph_proposal_decisions
-FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 CREATE TRIGGER graph_proposal_decisions_no_truncate BEFORE TRUNCATE ON clockgrove.graph_proposal_decisions
 FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -787,7 +787,7 @@ DECLARE
   physical regclass[] := ARRAY[
     'clockgrove.event_dispatches','clockgrove.inspector_accesses','clockgrove.runtime_operator_actions',
     'clockgrove.rule_firings','clockgrove.rule_pass_cursors','clockgrove.graph_evidence','clockgrove.graph_edges',
-    'clockgrove.graph_nodes','clockgrove.events','clockgrove.fork_manifests','clockgrove.authority_decisions',
+    'clockgrove.graph_nodes','clockgrove.journal_events','clockgrove.fork_manifests','clockgrove.authority_decisions',
     'clockgrove.command_receipts','clockgrove.clock_admissions','clockgrove.partition_schedules','clockgrove.snapshots',
     'clockgrove.artifact_references','clockgrove.partition_state_rows','clockgrove.partition_states','clockgrove.streams',
     'clockgrove.timeline_partitions','clockgrove.world_modes','clockgrove.world_memberships','clockgrove.timelines'
@@ -817,7 +817,7 @@ BEGIN
       DELETE FROM clockgrove.graph_evidence WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
       DELETE FROM clockgrove.graph_edges WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
       DELETE FROM clockgrove.graph_nodes WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
-      DELETE FROM clockgrove.events WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
+      DELETE FROM clockgrove.journal_events WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
       -- The originating fork receipt and decision are live; only its branch-owned manifest is retired.
       DELETE FROM clockgrove.fork_manifests WHERE tenant_id=p_tenant AND world_id=p_world AND branch_timeline_id=p_branch;
       WITH decisions AS (

@@ -28,29 +28,6 @@ declare module "../family.js" {
   }
 }
 
-/**
- * What the journal answered an undo under the place's lock: why not, or that the locked state is now
- * the world as it was just before the act.
- */
-export type TakenBack =
-  | {
-      readonly refused: string;
-      /** The personas of the players who have yet to agree, and what they agree to. */
-      readonly waiting?: readonly string[];
-      readonly undoId?: string;
-    }
-  | {
-      /** The revision the partition had: it only grows. */
-      readonly revision: bigint;
-      /** The clock's policy before the undo, and the wall time of it. */
-      readonly clock: TimelineClockPolicy;
-      readonly wallTime: bigint;
-      readonly acts: number;
-      readonly players: readonly string[];
-      /** What the acts taken back did to the world's games, as recorded. */
-      readonly facts: readonly unknown[];
-    };
-
 const UNDO_FIELDS: Readonly<Record<UndoAction["kind"], readonly string[]>> = {
   undo: [],
   "undo-agree": ["undoId"],

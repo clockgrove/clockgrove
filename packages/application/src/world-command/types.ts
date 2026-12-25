@@ -51,7 +51,6 @@ import type {
 import type { RuntimeAuthorizationContext } from "../persistence.js";
 import { encodeUtilityDecisions } from "../replay.js";
 import type { ClockCommand, TimelineClockPolicy } from "../timeline-clock.js";
-import type { TakenBack } from "../visitor/families/undoing.js";
 import type {
   BringingItem,
   BroughtThing,
@@ -96,6 +95,29 @@ export const DUE_WORK_ADVANCE_BUDGET = Object.freeze({ maxInputs: 16, maxEvents:
 
 /** Trusted commands derive every byte from their identity, so a retry sends identical bytes. */
 export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
+
+/**
+ * What the journal answered an undo under the place's lock: why not, or that the locked state is now
+ * the world as it was just before the act.
+ */
+export type TakenBack =
+  | {
+      readonly refused: string;
+      /** The personas of the players who have yet to agree, and what they agree to. */
+      readonly waiting?: readonly string[];
+      readonly undoId?: string;
+    }
+  | {
+      /** The revision the partition had: it only grows. */
+      readonly revision: bigint;
+      /** The clock's policy before the undo, and the wall time of it. */
+      readonly clock: TimelineClockPolicy;
+      readonly wallTime: bigint;
+      readonly acts: number;
+      readonly players: readonly string[];
+      /** What the acts taken back did to the world's games, as recorded. */
+      readonly facts: readonly unknown[];
+    };
 
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {

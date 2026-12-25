@@ -87,14 +87,18 @@ CREATE TABLE clockgrove.taken_back_rows (
   FOREIGN KEY (tenant_id, timeline_id) REFERENCES clockgrove.undo_lines (tenant_id, timeline_id)
 );
 
-DO $$
-DECLARE one text;
-BEGIN
-  FOREACH one IN ARRAY ARRAY['undo_lines','undo_points','undo_images','undo_requests','taken_back','taken_back_rows'] LOOP
-    EXECUTE format('ALTER TABLE clockgrove.%I ENABLE ROW LEVEL SECURITY', one);
-    EXECUTE format('ALTER TABLE clockgrove.%I FORCE ROW LEVEL SECURITY', one);
-  END LOOP;
-END $$;
+ALTER TABLE clockgrove.undo_lines ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.undo_lines FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.undo_points ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.undo_points FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.undo_images ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.undo_images FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.undo_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.undo_requests FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.taken_back ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.taken_back FORCE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.taken_back_rows ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.taken_back_rows FORCE ROW LEVEL SECURITY;
 -- The images and the points are read by the functions below alone. Whoever may read an event may read
 -- that it was taken back, so nobody is shown one as in play.
 CREATE POLICY undo_lines_tenant ON clockgrove.undo_lines FOR SELECT TO clockgrove_runtime
@@ -107,7 +111,6 @@ GRANT SELECT ON clockgrove.undo_lines, clockgrove.taken_back, clockgrove.taken_b
 
 -- The journal is `journal_events`. `events` is the journal in play, and every reader and writer uses
 -- it; a reader of the whole record names the table.
-ALTER TABLE clockgrove.events RENAME TO journal_events;
 CREATE VIEW clockgrove.events WITH (security_invoker = true) AS
   SELECT * FROM clockgrove.journal_events AS event
    WHERE (SELECT NOT EXISTS (SELECT FROM clockgrove.taken_back))
@@ -118,16 +121,6 @@ CREATE VIEW clockgrove.events WITH (security_invoker = true) AS
            AND gone.through_sequence >= event.partition_sequence
            AND gone.after_sequence < event.partition_sequence);
 GRANT SELECT, INSERT ON clockgrove.events TO clockgrove_runtime;
-
--- Whether this transaction is restoring a world: `take_back` says so, and only the schema's owner may.
--- Rows then go back to what they were, so the rules on how they may go forward do not apply.
-CREATE FUNCTION clockgrove.taking_back() RETURNS boolean
-LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
-  SELECT CASE WHEN current_user = pg_get_userbyid((SELECT nspowner FROM pg_namespace WHERE nspname = 'clockgrove'))
-    THEN coalesce(current_setting('app.taking_back', true) = pg_current_xact_id_if_assigned()::text, false) ELSE false END
-$$;
-REVOKE ALL ON FUNCTION clockgrove.taking_back() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.taking_back() TO clockgrove_runtime;
 
 -- The stores an undo restores, each after those its rows refer to, with their primary keys.
 CREATE FUNCTION clockgrove.undo_stores() RETURNS TABLE(place bigint, store text, keys text[])
@@ -199,35 +192,200 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.record_undo_state() FROM PUBLIC;
 
--- Every rule on how a followed store's rows may change steps aside while they go back, and each
--- store's writes keep their images. A trigger added to one of them later must do the same, as
--- `apps/runtime/test/undo-stores.postgres.test.ts` checks.
-DO $$
-DECLARE
-  held record;
-  made record;
-BEGIN
-  FOR made IN SELECT t.oid, t.tgname, t.tgrelid::regclass AS store, t.tgqual IS NOT NULL AS conditional FROM pg_trigger t
-      JOIN clockgrove.undo_stores() s ON t.tgrelid = ('clockgrove.' || s.store)::regclass
-     WHERE NOT t.tgisinternal AND (t.tgtype & 32) = 0 ORDER BY t.tgrelid::regclass::text, t.tgname LOOP
-    held := NULL;
-    SELECT pg_get_triggerdef(made.oid) AS def INTO held;
-    EXECUTE format('DROP TRIGGER %I ON %s', made.tgname, made.store);
-    EXECUTE CASE WHEN made.conditional THEN regexp_replace(held.def, ' WHEN \(', ' WHEN (NOT clockgrove.taking_back() AND ')
-      ELSE regexp_replace(held.def, ' EXECUTE FUNCTION ', ' WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION ') END;
-  END LOOP;
-  FOR held IN SELECT s.store, (SELECT string_agg(quote_literal(k), ', ' ORDER BY n) FROM unnest(s.keys) WITH ORDINALITY AS x(k, n)) AS keys
-      FROM clockgrove.undo_stores() s LOOP
-    EXECUTE format('CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.%I REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
-      WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images(%s)', held.store, held.keys);
-    EXECUTE format('CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.%I REFERENCING OLD TABLE AS changed %s FOR EACH STATEMENT
-      WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.%I(%s)', held.store,
-      CASE held.store WHEN 'partition_states' THEN 'NEW TABLE AS became' ELSE '' END,
-      CASE held.store WHEN 'partition_states' THEN 'record_undo_state' ELSE 'record_undo_images' END, held.keys);
-    EXECUTE format('CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.%I REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
-      WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images(%s)', held.store, held.keys);
-  END LOOP;
-END $$;
+-- Each store's writes keep their images. Every other trigger on one steps aside while its rows go back,
+-- and one added later must do the same, as `apps/runtime/test/undo-stores.postgres.test.ts` checks.
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.partition_states REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.partition_states REFERENCING OLD TABLE AS changed NEW TABLE AS became FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_state('tenant_id', 'timeline_id', 'partition_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.partition_states REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.partition_state_rows REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id', 'collection', 'row_key');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.partition_state_rows REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id', 'collection', 'row_key');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.partition_state_rows REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id', 'collection', 'row_key');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.partition_schedules REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id', 'schedule_id', 'idempotency_key');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.partition_schedules REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id', 'schedule_id', 'idempotency_key');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.partition_schedules REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id', 'schedule_id', 'idempotency_key');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.partition_cognition REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.partition_cognition REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.partition_cognition REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.document_change_sets REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'change_set_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.document_change_sets REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'change_set_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.document_change_sets REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'change_set_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.actor_documents REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'document_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.actor_documents REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'document_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.actor_documents REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'document_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.actor_document_versions REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'document_id', 'version');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.actor_document_versions REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'document_id', 'version');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.actor_document_versions REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'document_id', 'version');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.actor_policy_bindings REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'binding_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.actor_policy_bindings REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'binding_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.actor_policy_bindings REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'binding_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.actor_policy_retirements REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'binding_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.actor_policy_retirements REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'binding_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.actor_policy_retirements REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'binding_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.actor_processes REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'process_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.actor_processes REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'process_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.actor_processes REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'process_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.actor_process_segments REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'process_id', 'segment');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.actor_process_segments REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'process_id', 'segment');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.actor_process_segments REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'process_id', 'segment');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.cognitive_events REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'event_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.cognitive_events REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'event_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.cognitive_events REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'event_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.cognitive_search REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'event_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.cognitive_search REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'event_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.cognitive_search REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'event_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.cognitive_embeddings REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'source_kind', 'source_id', 'revision', 'chunk_ordinal', 'source_hash', 'alias', 'version');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.cognitive_embeddings REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'source_kind', 'source_id', 'revision', 'chunk_ordinal', 'source_hash', 'alias', 'version');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.cognitive_embeddings REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'source_kind', 'source_id', 'revision', 'chunk_ordinal', 'source_hash', 'alias', 'version');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.actor_beliefs REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'actor_id', 'belief_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.actor_beliefs REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'actor_id', 'belief_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.actor_beliefs REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'actor_id', 'belief_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.actor_relationships REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'actor_id', 'relationship_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.actor_relationships REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'actor_id', 'relationship_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.actor_relationships REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'actor_id', 'relationship_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.consolidation_jobs REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'consolidation_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.consolidation_jobs REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'consolidation_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.consolidation_jobs REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'consolidation_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.consolidation_wake_inputs REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'consolidation_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.consolidation_wake_inputs REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'consolidation_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.consolidation_wake_inputs REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'consolidation_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.actor_activation_policies REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'actor_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.actor_activation_policies REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'actor_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.actor_activation_policies REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'actor_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.actor_activations REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'actor_id', 'causal_root');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.actor_activations REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'actor_id', 'causal_root');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.actor_activations REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'actor_id', 'causal_root');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.graph_nodes REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'node_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.graph_nodes REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'node_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.graph_nodes REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'node_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.graph_edges REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'edge_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.graph_edges REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'edge_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.graph_edges REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'edge_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.graph_evidence REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'edge_id', 'role');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.graph_evidence REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'edge_id', 'role');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.graph_evidence REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'edge_id', 'role');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.graph_claims REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'claim_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.graph_claims REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'claim_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.graph_claims REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'claim_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.graph_proposals REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'source_id', 'proposal_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.graph_proposals REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'source_id', 'proposal_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.graph_proposals REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'source_id', 'proposal_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.graph_proposal_decisions REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'source_id', 'proposal_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.graph_proposal_decisions REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'source_id', 'proposal_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.graph_proposal_decisions REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'source_id', 'proposal_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.perception_cursors REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.perception_cursors REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.perception_cursors REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.rule_firings REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'firing_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.rule_firings REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'firing_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.rule_firings REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'firing_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.rule_pass_cursors REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.rule_pass_cursors REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.rule_pass_cursors REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'timeline_id', 'partition_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.media_writings REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'writing_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.media_writings REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'writing_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.media_writings REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'writing_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.member_news_signals REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'principal_id', 'event_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.member_news_signals REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'principal_id', 'event_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.member_news_signals REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'principal_id', 'event_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.conversation_sessions REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'session_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.conversation_sessions REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'session_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.conversation_sessions REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'session_id');
 
 -- A private world can go back from its first moment, whichever of its two rows is written last.
 CREATE FUNCTION clockgrove.open_undo_line() RETURNS trigger
@@ -244,10 +402,6 @@ CREATE TRIGGER timelines_undo_line AFTER INSERT ON clockgrove.timelines
   FOR EACH ROW EXECUTE FUNCTION clockgrove.open_undo_line();
 CREATE TRIGGER kept_worlds_undo_line AFTER INSERT ON clockgrove_birth.kept_worlds
   FOR EACH ROW EXECUTE FUNCTION clockgrove.open_undo_line();
-INSERT INTO clockgrove.undo_lines (tenant_id, world_id, timeline_id)
-  SELECT k.tenant_id, k.world_id, l.timeline_id FROM clockgrove_birth.kept_worlds k
-    JOIN clockgrove.timelines l ON (l.tenant_id, l.world_id) = (k.tenant_id, k.world_id) AND l.parent_timeline_id IS NULL
-  ON CONFLICT DO NOTHING;
 
 -- Drops what no kept point needs: `keep` points stay, the latest.
 CREATE FUNCTION clockgrove.trim_undo(t text, tl text, keep integer) RETURNS void
@@ -523,15 +677,3 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.asked_undo(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.asked_undo(text,text) TO clockgrove_runtime;
-
--- What a moderator reviews, an erasure looks for and an expiry deletes is the record, in play or not.
-DO $$
-DECLARE one regprocedure;
-BEGIN
-  FOR one IN SELECT p.oid FROM pg_proc p WHERE p.pronamespace = 'clockgrove'::regnamespace AND p.proname = ANY (ARRAY[
-      'visitor_moderation_queue', 'about_erased_media', 'begin_media_deletion', 'brought_media_words', 'deletable_brought_media',
-      'delete_kept_worlds', 'desk_withdraws', 'erased_brought_things', 'forget_brought_media', 'forget_gone_media', 'forget_media_thing',
-      'gone_media_places', 'played_media_words', 'expire_idle_worlds', 'fork_barrier', 'retire_physical_branch']) ORDER BY p.proname LOOP
-    EXECUTE regexp_replace(pg_get_functiondef(one), 'clockgrove\.events\M', 'clockgrove.journal_events', 'g');
-  END LOOP;
-END $$;

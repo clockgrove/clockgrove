@@ -4,7 +4,7 @@
 SET check_function_bodies = false;
 SELECT pg_catalog.set_config('search_path', '', false);
 
-CREATE INDEX events_lifecycle_death ON clockgrove.events
+CREATE INDEX events_lifecycle_death ON clockgrove.journal_events
  (tenant_id,world_id,timeline_id,(payload->>'lifecycleActorId')) WHERE event_type='lifecycle.died';
 
 CREATE FUNCTION clockgrove.actor_death_recorded(t text,w text,tl text,a text) RETURNS boolean
@@ -1496,7 +1496,7 @@ ALTER TABLE ONLY clockgrove.cognitive_search FORCE ROW LEVEL SECURITY;
 -- longer holds words, whether its marker is still there or has gone.
 CREATE FUNCTION clockgrove.erased_brought_things(t text, w text) RETURNS TABLE(object_id text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT DISTINCT e.payload ->> 'objectId' FROM clockgrove.events AS e
+  SELECT DISTINCT e.payload ->> 'objectId' FROM clockgrove.journal_events AS e
    WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought'
      AND NOT EXISTS (SELECT 1 FROM clockgrove.media_desk_items AS kept
        WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (t, w, e.payload ->> 'mediaId')
@@ -1529,7 +1529,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
       WHERE source.id IS NOT NULL
   )
   SELECT EXISTS (SELECT 1 FROM cited CROSS JOIN gone
-     WHERE EXISTS (SELECT 1 FROM clockgrove.events AS shown
+     WHERE EXISTS (SELECT 1 FROM clockgrove.journal_events AS shown
              WHERE shown.tenant_id = t AND shown.world_id = w AND shown.event_id = cited.event_id
                AND shown.event_type LIKE 'visitor.%'
                AND clockgrove.event_names_thing(shown.payload, gone.object_id))
@@ -1824,17 +1824,17 @@ CREATE INDEX wake_triage_day ON clockgrove.wake_triage USING btree (tenant_id, w
 
 CREATE INDEX wake_triage_wall_day ON clockgrove.wake_triage USING btree (tenant_id, world_id, timeline_id, wall_day);
 
-CREATE TRIGGER actor_activation_policies_perception_cursor BEFORE INSERT OR UPDATE OF perception_cursor ON clockgrove.actor_activation_policies FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_perception_activation_cursor();
+CREATE TRIGGER actor_activation_policies_perception_cursor BEFORE INSERT OR UPDATE OF perception_cursor ON clockgrove.actor_activation_policies FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_perception_activation_cursor();
 
-CREATE TRIGGER actor_beliefs_guard BEFORE UPDATE ON clockgrove.actor_beliefs FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_actor_belief();
+CREATE TRIGGER actor_beliefs_guard BEFORE UPDATE ON clockgrove.actor_beliefs FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_actor_belief();
 
-CREATE TRIGGER actor_beliefs_no_delete BEFORE DELETE ON clockgrove.actor_beliefs FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER actor_beliefs_no_delete BEFORE DELETE ON clockgrove.actor_beliefs FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER actor_beliefs_no_truncate BEFORE TRUNCATE ON clockgrove.actor_beliefs FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER actor_relationships_guard BEFORE UPDATE ON clockgrove.actor_relationships FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_actor_relationship();
+CREATE TRIGGER actor_relationships_guard BEFORE UPDATE ON clockgrove.actor_relationships FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_actor_relationship();
 
-CREATE TRIGGER actor_relationships_no_delete BEFORE DELETE ON clockgrove.actor_relationships FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER actor_relationships_no_delete BEFORE DELETE ON clockgrove.actor_relationships FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER actor_relationships_no_truncate BEFORE TRUNCATE ON clockgrove.actor_relationships FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -1845,19 +1845,19 @@ CREATE TRIGGER actor_reply_shadow_no_delete BEFORE DELETE ON clockgrove.actor_re
 
 CREATE TRIGGER actor_reply_shadow_no_truncate BEFORE TRUNCATE ON clockgrove.actor_reply_shadow FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER cognitive_events_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.cognitive_events FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER cognitive_events_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.cognitive_events FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER cognitive_events_no_truncate BEFORE TRUNCATE ON clockgrove.cognitive_events FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER cognitive_search_no_delete BEFORE DELETE ON clockgrove.cognitive_search FOR EACH ROW WHEN (OLD.source_kind <> 'source' AND NOT clockgrove.about_erased_media(OLD.tenant_id, OLD.world_id, OLD.event_id)) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER cognitive_search_no_delete BEFORE DELETE ON clockgrove.cognitive_search FOR EACH ROW WHEN (NOT clockgrove.taking_back() AND (OLD.source_kind <> 'source' AND NOT clockgrove.about_erased_media(OLD.tenant_id, OLD.world_id, OLD.event_id))) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER cognitive_search_no_truncate BEFORE TRUNCATE ON clockgrove.cognitive_search FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER cognitive_search_no_update BEFORE UPDATE ON clockgrove.cognitive_search FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER cognitive_search_no_update BEFORE UPDATE ON clockgrove.cognitive_search FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER consolidation_jobs_guard BEFORE UPDATE ON clockgrove.consolidation_jobs FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_consolidation_job();
+CREATE TRIGGER consolidation_jobs_guard BEFORE UPDATE ON clockgrove.consolidation_jobs FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_consolidation_job();
 
-CREATE TRIGGER consolidation_jobs_no_delete BEFORE DELETE ON clockgrove.consolidation_jobs FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER consolidation_jobs_no_delete BEFORE DELETE ON clockgrove.consolidation_jobs FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER consolidation_jobs_no_truncate BEFORE TRUNCATE ON clockgrove.consolidation_jobs FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -1870,13 +1870,13 @@ CREATE TRIGGER moderation_shadow_no_delete BEFORE DELETE ON clockgrove.moderatio
 
 CREATE TRIGGER moderation_shadow_no_truncate BEFORE TRUNCATE ON clockgrove.moderation_shadow FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER partition_cognition_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.partition_cognition FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER partition_cognition_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.partition_cognition FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER partition_cognition_no_truncate BEFORE TRUNCATE ON clockgrove.partition_cognition FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER perception_cursors_guard BEFORE UPDATE ON clockgrove.perception_cursors FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_perception_cursor();
+CREATE TRIGGER perception_cursors_guard BEFORE UPDATE ON clockgrove.perception_cursors FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_perception_cursor();
 
-CREATE TRIGGER perception_cursors_no_delete BEFORE DELETE ON clockgrove.perception_cursors FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER perception_cursors_no_delete BEFORE DELETE ON clockgrove.perception_cursors FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER perception_cursors_no_truncate BEFORE TRUNCATE ON clockgrove.perception_cursors FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -2320,13 +2320,13 @@ $$;
 CREATE TRIGGER compiled_policy_artifacts_guard BEFORE INSERT ON clockgrove.compiled_policy_artifacts
   FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_compiled_policy_artifact();
 CREATE TRIGGER actor_policy_bindings_guard BEFORE INSERT ON clockgrove.actor_policy_bindings
-  FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_actor_policy_binding();
+  FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_actor_policy_binding();
 CREATE TRIGGER compiled_policy_artifacts_immutable_rows BEFORE UPDATE OR DELETE ON clockgrove.compiled_policy_artifacts
   FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 CREATE TRIGGER compiled_policy_artifacts_immutable_truncate BEFORE TRUNCATE ON clockgrove.compiled_policy_artifacts
   FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 CREATE TRIGGER actor_policy_bindings_immutable_rows BEFORE UPDATE OR DELETE ON clockgrove.actor_policy_bindings
-  FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+  FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 CREATE TRIGGER actor_policy_bindings_immutable_truncate BEFORE TRUNCATE ON clockgrove.actor_policy_bindings
   FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -2366,7 +2366,7 @@ CREATE TABLE clockgrove.actor_policy_retirements (
     FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines (tenant_id, world_id, timeline_id)
 );
 CREATE TRIGGER actor_policy_retirements_immutable_rows BEFORE UPDATE OR DELETE ON clockgrove.actor_policy_retirements
-  FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+  FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 CREATE TRIGGER actor_policy_retirements_immutable_truncate BEFORE TRUNCATE ON clockgrove.actor_policy_retirements
   FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 ALTER TABLE clockgrove.actor_policy_retirements ENABLE ROW LEVEL SECURITY;
@@ -2577,7 +2577,7 @@ CREATE POLICY shared_document_write_guard ON clockgrove.actor_documents AS RESTR
 CREATE POLICY shared_version_write_guard ON clockgrove.actor_document_versions AS RESTRICTIVE FOR INSERT WITH CHECK (actor_id IS NOT NULL OR clockgrove.runtime_principal_id()='system:world:'||world_id);
 CREATE POLICY shared_change_write_guard ON clockgrove.document_change_sets AS RESTRICTIVE FOR INSERT WITH CHECK (actor_id IS NOT NULL OR (clockgrove.runtime_principal_id()='system:world:'||world_id AND proposer='operator'));
 
-CREATE INDEX consolidation_public_events ON clockgrove.events
+CREATE INDEX consolidation_public_events ON clockgrove.journal_events
   (tenant_id,world_id,timeline_id,simulation_time DESC,event_id) WHERE privacy_class='public_scene';
 
 -- Canonical source history stays immutable. Deletion of an ingested observation invalidates its
@@ -2701,7 +2701,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.policy_choice_citations_observed(text,text,
 
 -- Actor consolidation can inspect the question actually offered, not the model prompt or response.
 -- Never filter outcomes here. Failed or untyped votes can invalidate a candidate window.
-CREATE INDEX events_consolidation_wake_choices ON clockgrove.events
+CREATE INDEX events_consolidation_wake_choices ON clockgrove.journal_events
   (tenant_id,world_id,timeline_id,(payload->>'objectId'),transaction_id DESC,journal_position DESC)
   WHERE event_type='WakeTriageRecorded' AND privacy_class='operator_evidence'
     AND attribution->>'effectiveActorId'='clockgrove:decision-shadow' AND payload->>'pointId'='wake-triage';
@@ -2762,7 +2762,7 @@ CREATE POLICY consolidation_wake_system ON clockgrove.consolidation_wake_inputs
           consolidation_wake_inputs.timeline_id,consolidation_wake_inputs.actor_id)
         AND j.state='requested' AND j.rebuild_document_id IS NULL));
 CREATE TRIGGER consolidation_wake_inputs_immutable BEFORE UPDATE OR DELETE ON clockgrove.consolidation_wake_inputs
-  FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+  FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 CREATE TRIGGER consolidation_wake_inputs_no_truncate BEFORE TRUNCATE ON clockgrove.consolidation_wake_inputs
   FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 GRANT SELECT,INSERT ON clockgrove.consolidation_wake_inputs TO clockgrove_runtime;
@@ -3275,7 +3275,7 @@ BEGIN
             'enabled', setting.enabled) ORDER BY setting.rule_id), '[]')
         FROM (SELECT DISTINCT ON (coalesce(payload->>'ruleId','')) payload->>'ruleId' AS rule_id,
                 (payload->>'enabled')::boolean AS enabled
-              FROM clockgrove.events WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_timeline
+              FROM clockgrove.journal_events WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_timeline
                 AND event_type='RuleControlChanged'
               ORDER BY coalesce(payload->>'ruleId',''), journal_position DESC) AS setting),
       'incomplete', (SELECT coalesce(jsonb_agg(head.partition_id ORDER BY head.partition_id),'[]')
@@ -3288,7 +3288,7 @@ BEGIN
           OR (EXISTS (SELECT 1 FROM clockgrove_birth.pack_installations install
               JOIN clockgrove_birth.pack_artifact_resources resource USING (tenant_id,pack_id,pack_version)
               WHERE install.tenant_id=p_tenant AND install.world_id=p_world AND resource.resource_kind='rules')
-            AND EXISTS (SELECT 1 FROM clockgrove.events event
+            AND EXISTS (SELECT 1 FROM clockgrove.journal_events event
               WHERE event.tenant_id=p_tenant AND event.world_id=p_world AND event.timeline_id=p_timeline
                 AND event.partition_id=head.partition_id AND event.partition_sequence > coalesce(cursor.covered_sequence,0)
                 AND event.event_type=ANY(p_kernel_events))))),
@@ -3324,7 +3324,7 @@ BEGIN
       'policy', (SELECT coalesce(jsonb_agg(to_jsonb(policy)), '[]') FROM (
         SELECT state.clock_policy, state.fork_clock_policy, birth.clock_policy AS genesis_clock_policy,
                state.simulation_time::text AS simulation_time,
-               (SELECT event.payload FROM clockgrove.events AS event
+               (SELECT event.payload FROM clockgrove.journal_events AS event
                  WHERE event.tenant_id = state.tenant_id AND event.timeline_id = state.timeline_id
                    AND event.partition_id = state.partition_id AND event.event_type = 'ClockPolicyChanged'
                  ORDER BY event.partition_sequence DESC LIMIT 1) AS journal_clock_event

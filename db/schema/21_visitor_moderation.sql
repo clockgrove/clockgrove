@@ -19,7 +19,7 @@ CREATE TABLE clockgrove.visitor_reviews (
   flagged boolean NOT NULL,
   PRIMARY KEY (tenant_id, world_id, review_id),
   UNIQUE (tenant_id, event_id),
-  FOREIGN KEY (tenant_id, event_id) REFERENCES clockgrove.events
+  FOREIGN KEY (tenant_id, event_id) REFERENCES clockgrove.journal_events
 );
 
 CREATE TABLE clockgrove.visitor_moderator_actions (
@@ -39,7 +39,7 @@ CREATE INDEX visitor_actions_by_speaker ON clockgrove.visitor_moderator_actions
 CREATE INDEX visitor_mutes ON clockgrove.visitor_moderator_actions
   (tenant_id, world_id, speaker) WHERE action='mute';
 CREATE INDEX visitor_flag_targets ON clockgrove.visitor_reviews USING gin (targets) WHERE flagged;
-CREATE INDEX visitor_room_context ON clockgrove.events
+CREATE INDEX visitor_room_context ON clockgrove.journal_events
   (tenant_id, timeline_id, partition_id, (payload->>'spaceId'), partition_sequence)
   WHERE event_type='VisitorSpeech' AND payload->>'kind' IN ('say','emote');
 
@@ -163,7 +163,7 @@ BEGIN
   RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.review_visitor_speech() FROM PUBLIC;
-CREATE TRIGGER visitor_speech_review AFTER INSERT ON clockgrove.events FOR EACH ROW
+CREATE TRIGGER visitor_speech_review AFTER INSERT ON clockgrove.journal_events FOR EACH ROW
   -- A resident's answer is no guest's words to hold or review (issue 2192).
   WHEN (NEW.event_type='VisitorSpeech' AND NOT NEW.payload ? 'speakerActorId' OR NEW.event_type='visitor.written')
   EXECUTE FUNCTION clockgrove.review_visitor_speech();
@@ -177,7 +177,7 @@ RETURNS SETOF jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_c
       WHERE (tenant_id,world_id,writing_id)=(t,w,e.payload->>'writingId')),'') ELSE e.payload->>'text' END,'flagged',r.flagged,'action',a.action,'moderator',a.moderator,
     'context',ARRAY(SELECT prior.line FROM (
       SELECT c.payload->>'text' AS line,c.partition_sequence
-      FROM clockgrove.events c
+      FROM clockgrove.journal_events c
       WHERE c.tenant_id=t AND c.world_id=w AND c.partition_id=e.partition_id
         AND (c.timeline_id=e.timeline_id OR EXISTS (
           SELECT FROM clockgrove.public_graph_fork_cut(t,w,e.timeline_id) cut
@@ -188,7 +188,7 @@ RETURNS SETOF jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_c
         AND c.event_type='VisitorSpeech' AND c.payload->>'kind' IN ('say','emote')
       ORDER BY c.partition_sequence DESC LIMIT 3
     ) prior ORDER BY prior.partition_sequence))
-  FROM clockgrove.visitor_reviews r JOIN clockgrove.events e USING (tenant_id,event_id)
+  FROM clockgrove.visitor_reviews r JOIN clockgrove.journal_events e USING (tenant_id,event_id)
   LEFT JOIN clockgrove.visitor_moderator_actions a ON
     (a.tenant_id,a.world_id,a.review_id)=(r.tenant_id,r.world_id,r.review_id)
   WHERE r.tenant_id=t AND r.world_id=w AND r.review_id>after_id

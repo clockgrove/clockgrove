@@ -800,7 +800,7 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.retire_session_decisions() FROM PUBLIC;
 CREATE TRIGGER conversation_sessions_retire_decisions AFTER UPDATE OF state ON clockgrove.conversation_sessions
-  FOR EACH ROW WHEN (NEW.state = 'deleted' AND OLD.state <> 'deleted')
+  FOR EACH ROW WHEN (NOT clockgrove.taking_back() AND (NEW.state = 'deleted' AND OLD.state <> 'deleted'))
   EXECUTE FUNCTION clockgrove.retire_session_decisions();
 
 CREATE TABLE clockgrove.rerun_budgets (

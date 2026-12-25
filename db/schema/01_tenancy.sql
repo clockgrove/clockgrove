@@ -5,6 +5,18 @@ SELECT pg_catalog.set_config('search_path', '', false);
 
 CREATE SCHEMA clockgrove;
 
+-- Whether this transaction is restoring a world: `take_back` (30_undo.sql) says so, and only the
+-- schema's owner may. Rows then go back to what they were, so the rules on how they may go forward do
+-- not apply: every trigger on a store that goes back asks this first.
+CREATE FUNCTION clockgrove.taking_back() RETURNS boolean
+LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
+  SELECT CASE WHEN coalesce(current_setting('app.taking_back', true), '') = '' THEN false
+    ELSE current_user = pg_get_userbyid((SELECT nspowner FROM pg_namespace WHERE nspname = 'clockgrove'))
+      AND current_setting('app.taking_back', true) = pg_current_xact_id()::text END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.taking_back() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.taking_back() TO clockgrove_runtime;
+
 CREATE FUNCTION clockgrove.has_runtime_context(row_tenant_id text) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'

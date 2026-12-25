@@ -1886,7 +1886,7 @@ CREATE TABLE clockgrove.event_dispatches (
 
 ALTER TABLE ONLY clockgrove.event_dispatches FORCE ROW LEVEL SECURITY;
 
-CREATE TABLE clockgrove.events (
+CREATE TABLE clockgrove.journal_events (
     event_id text NOT NULL,
     tenant_id text NOT NULL,
     world_id text NOT NULL,
@@ -1922,9 +1922,9 @@ CREATE TABLE clockgrove.events (
     CONSTRAINT events_transaction_not_ahead CHECK ((transaction_id <= pg_current_xact_id()))
 );
 
-ALTER TABLE ONLY clockgrove.events FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY clockgrove.journal_events FORCE ROW LEVEL SECURITY;
 
-ALTER TABLE clockgrove.events ALTER COLUMN journal_position ADD GENERATED ALWAYS AS IDENTITY (
+ALTER TABLE clockgrove.journal_events ALTER COLUMN journal_position ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME clockgrove.events_journal_position_seq
     START WITH 1
     INCREMENT BY 1
@@ -2207,16 +2207,16 @@ ALTER TABLE ONLY clockgrove.event_dispatches
 ALTER TABLE ONLY clockgrove.event_dispatches
     ADD CONSTRAINT event_dispatches_tenant_id_event_id_channel_key UNIQUE (tenant_id, event_id, channel);
 
-ALTER TABLE ONLY clockgrove.events
+ALTER TABLE ONLY clockgrove.journal_events
     ADD CONSTRAINT events_journal_position_key UNIQUE (journal_position);
 
-ALTER TABLE ONLY clockgrove.events
+ALTER TABLE ONLY clockgrove.journal_events
     ADD CONSTRAINT events_pkey PRIMARY KEY (tenant_id, event_id);
 
-ALTER TABLE ONLY clockgrove.events
+ALTER TABLE ONLY clockgrove.journal_events
     ADD CONSTRAINT events_tenant_id_timeline_id_partition_id_partition_sequenc_key UNIQUE (tenant_id, timeline_id, partition_id, partition_sequence);
 
-ALTER TABLE ONLY clockgrove.events
+ALTER TABLE ONLY clockgrove.journal_events
     ADD CONSTRAINT events_tenant_id_timeline_id_stream_id_stream_sequence_key UNIQUE (tenant_id, timeline_id, stream_id, stream_sequence);
 
 ALTER TABLE ONLY clockgrove.fork_manifests
@@ -2244,44 +2244,44 @@ CREATE INDEX event_dispatches_pending_idx ON clockgrove.event_dispatches USING b
 
 CREATE INDEX event_dispatches_unconsumed_world_reactions ON clockgrove.event_dispatches USING btree (tenant_id, world_id, timeline_id, space_id, created_at) WHERE ((channel = 'world-reactions'::text) AND (consumed_at IS NULL));
 
-CREATE INDEX events_actor_simulation_time_idx ON clockgrove.events USING btree (tenant_id, timeline_id, actor_id, simulation_time) WHERE (actor_id IS NOT NULL);
+CREATE INDEX events_actor_simulation_time_idx ON clockgrove.journal_events USING btree (tenant_id, timeline_id, actor_id, simulation_time) WHERE (actor_id IS NOT NULL);
 
-CREATE INDEX events_append_lookup_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, journal_position);
+CREATE INDEX events_append_lookup_idx ON clockgrove.journal_events USING btree (tenant_id, timeline_id, partition_id, journal_position);
 
-CREATE INDEX events_birth_receipt_lookup ON clockgrove.events USING btree (tenant_id, world_id, command_id) WHERE (event_type = ANY (ARRAY['WorldGenesisCreated'::text, 'WorldSeedCommandApplied'::text, 'WorldProjectionVerified'::text, 'WorldReady'::text]));
+CREATE INDEX events_birth_receipt_lookup ON clockgrove.journal_events USING btree (tenant_id, world_id, command_id) WHERE (event_type = ANY (ARRAY['WorldGenesisCreated'::text, 'WorldSeedCommandApplied'::text, 'WorldProjectionVerified'::text, 'WorldReady'::text]));
 
-CREATE INDEX events_causation_idx ON clockgrove.events USING btree (tenant_id, causation_id) WHERE (causation_id IS NOT NULL);
+CREATE INDEX events_causation_idx ON clockgrove.journal_events USING btree (tenant_id, causation_id) WHERE (causation_id IS NOT NULL);
 
-CREATE INDEX events_presence_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(attribution->>'personaId'),partition_sequence DESC) WHERE event_type='VisitorTransition';
+CREATE INDEX events_presence_idx ON clockgrove.journal_events (tenant_id,timeline_id,partition_id,(attribution->>'personaId'),partition_sequence DESC) WHERE event_type='VisitorTransition';
 
-CREATE INDEX events_mobility_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(payload#>>'{action,objectId}'),partition_sequence DESC) WHERE event_type='visitor.mobility';
+CREATE INDEX events_mobility_idx ON clockgrove.journal_events (tenant_id,timeline_id,partition_id,(payload#>>'{action,objectId}'),partition_sequence DESC) WHERE event_type='visitor.mobility';
 
 -- Each visitor command reads the partition's brought things (issue 1930).
-CREATE INDEX events_brought_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,partition_sequence) WHERE event_type='visitor.brought';
+CREATE INDEX events_brought_idx ON clockgrove.journal_events (tenant_id,timeline_id,partition_id,partition_sequence) WHERE event_type='visitor.brought';
 
 -- The score several games between the same players carry, by its key, once the state no longer keeps it.
-CREATE INDEX events_game_table_idx ON clockgrove.events (tenant_id, timeline_id, partition_id, (payload #>> '{fact,table,key}'), partition_sequence DESC)
+CREATE INDEX events_game_table_idx ON clockgrove.journal_events (tenant_id, timeline_id, partition_id, (payload #>> '{fact,table,key}'), partition_sequence DESC)
   WHERE event_type = 'visitor.commons' AND payload #>> '{fact,table,key}' IS NOT NULL;
 
-CREATE INDEX events_visitor_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, principal_id, partition_sequence) WHERE (event_type = 'VisitorTransition'::text);
+CREATE INDEX events_visitor_idx ON clockgrove.journal_events USING btree (tenant_id, timeline_id, partition_id, principal_id, partition_sequence) WHERE (event_type = 'VisitorTransition'::text);
 
-CREATE INDEX events_clock_policy_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, partition_sequence) WHERE (event_type = 'ClockPolicyChanged'::text);
+CREATE INDEX events_clock_policy_idx ON clockgrove.journal_events USING btree (tenant_id, timeline_id, partition_id, partition_sequence) WHERE (event_type = 'ClockPolicyChanged'::text);
 
-CREATE INDEX events_command_idx ON clockgrove.events USING btree (tenant_id, command_id);
+CREATE INDEX events_command_idx ON clockgrove.journal_events USING btree (tenant_id, command_id);
 
-CREATE INDEX events_commit_order_idx ON clockgrove.events USING btree (tenant_id, world_id, timeline_id, transaction_id, journal_position);
+CREATE INDEX events_commit_order_idx ON clockgrove.journal_events USING btree (tenant_id, world_id, timeline_id, transaction_id, journal_position);
 
-CREATE INDEX events_correlation_idx ON clockgrove.events USING btree (tenant_id, correlation_id);
+CREATE INDEX events_correlation_idx ON clockgrove.journal_events USING btree (tenant_id, correlation_id);
 
-CREATE INDEX events_object_simulation_time_idx ON clockgrove.events USING btree (tenant_id, timeline_id, object_id, simulation_time) WHERE (object_id IS NOT NULL);
+CREATE INDEX events_object_simulation_time_idx ON clockgrove.journal_events USING btree (tenant_id, timeline_id, object_id, simulation_time) WHERE (object_id IS NOT NULL);
 
-CREATE INDEX events_partition_simulation_time_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, simulation_time, partition_sequence) WHERE (privacy_class = 'public_scene'::text);
+CREATE INDEX events_partition_simulation_time_idx ON clockgrove.journal_events USING btree (tenant_id, timeline_id, partition_id, simulation_time, partition_sequence) WHERE (privacy_class = 'public_scene'::text);
 
-CREATE INDEX events_privacy_idx ON clockgrove.events USING btree (tenant_id, privacy_class, recorded_at);
+CREATE INDEX events_privacy_idx ON clockgrove.journal_events USING btree (tenant_id, privacy_class, recorded_at);
 
-CREATE INDEX events_recorded_at_idx ON clockgrove.events USING btree (tenant_id, recorded_at);
+CREATE INDEX events_recorded_at_idx ON clockgrove.journal_events USING btree (tenant_id, recorded_at);
 
-CREATE INDEX events_rule_control_idx ON clockgrove.events USING btree (tenant_id, world_id, timeline_id, (coalesce(payload->>'ruleId', '')), journal_position DESC) WHERE (event_type = 'RuleControlChanged'::text);
+CREATE INDEX events_rule_control_idx ON clockgrove.journal_events USING btree (tenant_id, world_id, timeline_id, (coalesce(payload->>'ruleId', '')), journal_position DESC) WHERE (event_type = 'RuleControlChanged'::text);
 
 CREATE INDEX rule_firings_trigger_command_idx ON clockgrove.rule_firings USING btree (tenant_id, trigger_command_id, firing_id);
 
@@ -2297,9 +2297,9 @@ CREATE TRIGGER command_receipts_immutable_truncate BEFORE TRUNCATE ON clockgrove
 
 CREATE TRIGGER event_dispatches_consumption_guard BEFORE INSERT OR UPDATE ON clockgrove.event_dispatches FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_dispatch_consumption();
 
-CREATE TRIGGER events_transaction_stamp BEFORE INSERT ON clockgrove.events FOR EACH ROW EXECUTE FUNCTION clockgrove.stamp_event_transaction();
+CREATE TRIGGER events_transaction_stamp BEFORE INSERT ON clockgrove.journal_events FOR EACH ROW EXECUTE FUNCTION clockgrove.stamp_event_transaction();
 
-CREATE TRIGGER events_count_branches AFTER INSERT ON clockgrove.events REFERENCING NEW TABLE AS inserted_events FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.count_branch_events();
+CREATE TRIGGER events_count_branches AFTER INSERT ON clockgrove.journal_events REFERENCING NEW TABLE AS inserted_events FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.count_branch_events();
 
 CREATE TRIGGER fork_manifests_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.fork_manifests FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -2309,15 +2309,15 @@ CREATE TRIGGER inspector_accesses_immutable_rows BEFORE UPDATE ON clockgrove.ins
 
 CREATE TRIGGER inspector_accesses_immutable_truncate BEFORE TRUNCATE ON clockgrove.inspector_accesses FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER rule_firings_guard BEFORE UPDATE ON clockgrove.rule_firings FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_rule_firing();
+CREATE TRIGGER rule_firings_guard BEFORE UPDATE ON clockgrove.rule_firings FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_rule_firing();
 
-CREATE TRIGGER rule_firings_no_delete BEFORE DELETE ON clockgrove.rule_firings FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER rule_firings_no_delete BEFORE DELETE ON clockgrove.rule_firings FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER rule_firings_no_truncate BEFORE TRUNCATE ON clockgrove.rule_firings FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER rule_pass_cursors_guard BEFORE UPDATE ON clockgrove.rule_pass_cursors FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_rule_pass_cursor();
+CREATE TRIGGER rule_pass_cursors_guard BEFORE UPDATE ON clockgrove.rule_pass_cursors FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_rule_pass_cursor();
 
-CREATE TRIGGER rule_pass_cursors_no_delete BEFORE DELETE ON clockgrove.rule_pass_cursors FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER rule_pass_cursors_no_delete BEFORE DELETE ON clockgrove.rule_pass_cursors FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER rule_pass_cursors_no_truncate BEFORE TRUNCATE ON clockgrove.rule_pass_cursors FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -2348,12 +2348,12 @@ ALTER TABLE ONLY clockgrove.event_dispatches
     ADD CONSTRAINT event_dispatches_consumption_principal FOREIGN KEY (tenant_id, consumed_principal_id) REFERENCES clockgrove.tenant_principals(tenant_id, principal_id);
 
 ALTER TABLE ONLY clockgrove.event_dispatches
-    ADD CONSTRAINT event_dispatches_tenant_id_event_id_fkey FOREIGN KEY (tenant_id, event_id) REFERENCES clockgrove.events(tenant_id, event_id);
+    ADD CONSTRAINT event_dispatches_tenant_id_event_id_fkey FOREIGN KEY (tenant_id, event_id) REFERENCES clockgrove.journal_events(tenant_id, event_id);
 
 ALTER TABLE ONLY clockgrove.event_dispatches
     ADD CONSTRAINT event_dispatches_tenant_id_world_id_timeline_id_partition__fkey FOREIGN KEY (tenant_id, world_id, timeline_id, partition_id, space_id) REFERENCES clockgrove.timeline_partitions(tenant_id, world_id, timeline_id, partition_id, space_id);
 
-ALTER TABLE ONLY clockgrove.events
+ALTER TABLE ONLY clockgrove.journal_events
     ADD CONSTRAINT events_tenant_id_world_id_timeline_id_partition_id_space_i_fkey FOREIGN KEY (tenant_id, world_id, timeline_id, partition_id, space_id, stream_id) REFERENCES clockgrove.streams(tenant_id, world_id, timeline_id, partition_id, space_id, stream_id);
 
 ALTER TABLE ONLY clockgrove.fork_manifests
@@ -2381,7 +2381,7 @@ ALTER TABLE clockgrove.command_receipts ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.event_dispatches ENABLE ROW LEVEL SECURITY;
 
-ALTER TABLE clockgrove.events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.journal_events ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY fork_manifest_reader ON clockgrove.fork_manifests FOR SELECT USING (clockgrove.runtime_can_access(tenant_id, privacy_class));
 
@@ -2425,7 +2425,7 @@ CREATE POLICY tenant_isolation ON clockgrove.streams USING (clockgrove.has_runti
 
 CREATE POLICY tenant_privacy_isolation ON clockgrove.event_dispatches USING (clockgrove.runtime_can_access(tenant_id, privacy_class)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())) AND privacy_class = ANY ((SELECT clockgrove.runtime_privacy_classes())::text[]));
 
-CREATE POLICY tenant_privacy_isolation ON clockgrove.events USING (clockgrove.runtime_can_access(tenant_id, privacy_class)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())) AND privacy_class = ANY ((SELECT clockgrove.runtime_privacy_classes())::text[]));
+CREATE POLICY tenant_privacy_isolation ON clockgrove.journal_events USING (clockgrove.runtime_can_access(tenant_id, privacy_class)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())) AND privacy_class = ANY ((SELECT clockgrove.runtime_privacy_classes())::text[]));
 
 REVOKE ALL ON FUNCTION clockgrove.append_command(p_request jsonb, p_failure_stage text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.append_command(p_request jsonb, p_failure_stage text) TO clockgrove_runtime;
@@ -2477,7 +2477,7 @@ GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.command_receipts TO clockgrove_ru
 
 GRANT SELECT,INSERT ON TABLE clockgrove.event_dispatches TO clockgrove_runtime;
 
-GRANT SELECT,INSERT ON TABLE clockgrove.events TO clockgrove_runtime;
+GRANT SELECT,INSERT ON TABLE clockgrove.journal_events TO clockgrove_runtime;
 
 GRANT SELECT,USAGE ON SEQUENCE clockgrove.events_journal_position_seq TO clockgrove_runtime;
 

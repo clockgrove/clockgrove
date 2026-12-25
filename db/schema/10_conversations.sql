@@ -1617,7 +1617,7 @@ CREATE INDEX deliveries_delayed_actor_recipient ON clockgrove.deliveries USING b
 
 CREATE INDEX world_offers_actor ON clockgrove.world_offers USING btree (tenant_id, world_id, timeline_id, space_id, actor_id);
 
-CREATE TRIGGER actor_activation_delivery_immutable BEFORE UPDATE ON clockgrove.actor_activations FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_activation_delivery_intent();
+CREATE TRIGGER actor_activation_delivery_immutable BEFORE UPDATE ON clockgrove.actor_activations FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_activation_delivery_intent();
 
 CREATE TRIGGER actor_mute_changes_immutable_rows BEFORE UPDATE ON clockgrove.actor_mute_changes FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -1639,7 +1639,7 @@ CREATE TRIGGER conversation_participants_immutable_rows BEFORE DELETE OR UPDATE 
 
 CREATE TRIGGER conversation_participants_immutable_truncate BEFORE TRUNCATE ON clockgrove.conversation_participants FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER conversation_sessions_guard BEFORE INSERT OR UPDATE ON clockgrove.conversation_sessions FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_conversation_session();
+CREATE TRIGGER conversation_sessions_guard BEFORE INSERT OR UPDATE ON clockgrove.conversation_sessions FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_conversation_session();
 
 CREATE TRIGGER conversation_sessions_immutable_truncate BEFORE TRUNCATE ON clockgrove.conversation_sessions FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -3101,7 +3101,7 @@ BEGIN
 END $$;
 
 REVOKE ALL ON FUNCTION clockgrove.purge_deleted_session_judgements() FROM PUBLIC;
-CREATE TRIGGER conversation_sessions_purge_judgements AFTER UPDATE OF state ON clockgrove.conversation_sessions FOR EACH ROW WHEN (((new.state = 'deleted'::text) AND (old.state <> 'deleted'::text))) EXECUTE FUNCTION clockgrove.purge_deleted_session_judgements();
+CREATE TRIGGER conversation_sessions_purge_judgements AFTER UPDATE OF state ON clockgrove.conversation_sessions FOR EACH ROW WHEN (NOT clockgrove.taking_back() AND ((new.state = 'deleted'::text) AND (old.state <> 'deleted'::text))) EXECUTE FUNCTION clockgrove.purge_deleted_session_judgements();
 
 -- Tier 2: shreds a case's evidence: its data key and sealed messages, its eval label, the
 -- statements of reasons of the sanctions resting on it and, once no case keeps evidence on it and

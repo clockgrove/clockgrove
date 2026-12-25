@@ -1,7 +1,7 @@
 -- Retain SDK-validated catalog declarations alongside the artifact they describe.
 ALTER TABLE clockgrove_birth.pack_artifacts ADD COLUMN authoring_declarations jsonb;
 -- Find each branch rule's last authored revision at a committed transition.
-CREATE INDEX events_authored_rule_idx ON clockgrove.events
+CREATE INDEX events_authored_rule_idx ON clockgrove.journal_events
   (tenant_id,world_id,timeline_id,(payload->>'ruleId'),journal_position DESC)
   WHERE event_type='rule.authored';
 
