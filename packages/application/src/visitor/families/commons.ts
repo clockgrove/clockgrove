@@ -100,7 +100,6 @@ export const commonsFamily: VisitorFamily<"commons"> = {
   events: [VISITOR_COMMONS],
   decode: ({ payload }) =>
     holdsOnly(payload, "action") ? joined({ commons: decodeCommons(payload.action) }) : undefined,
-  // Building, describing and naming take words the player composes, which no list can hold.
   offers({ act, policy, state, people, personaId, spaceId }) {
     const rules = policy.commons;
     if (!rules) return [];
@@ -116,6 +115,33 @@ export const commonsFamily: VisitorFamily<"commons"> = {
       const found = rules.settings.find(({ id }) => id === settingId);
       return `${found?.name ?? settingId} to ${found?.options.find(({ id }) => id === optionId)?.label ?? optionId}`;
     };
+    // Judged with stand-in words: the player's own are judged when the act is played.
+    const NAME = { name: "a name", description: "a description" };
+    const composed = (
+      action: CommonsAction,
+      told: VisitorOffer["act"],
+      says: string,
+      what: string,
+      ways: VisitorOffer["asks"] = {},
+    ) =>
+      decideCommons(policy, state.commons, { personaId, roles, spaceId }, action).ok
+        ? [
+            offer(
+              told,
+              says,
+              VISITOR_COMMONS,
+              { action: told },
+              {
+                ...ways,
+                name: { kind: "words", says: `the name of ${what}` },
+                description: { kind: "words", says: `what ${what} is like` },
+              },
+            ),
+          ]
+        : [];
+    const admitted = (id: string) =>
+      state.commons?.rooms.find((room) => room.spaceId === id)?.admitted ?? [];
+    const others = people.filter(({ id }) => id !== personaId);
     const owned = (state.commons?.owners ?? []).flatMap(({ spaceId: id, personaIds }) =>
       personaIds.includes(personaId)
         ? [{ id, name: policy.spaces.find((space) => space.id === id)?.name ?? id }]
@@ -123,6 +149,16 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     );
     return [
       ...open({ kind: "claim" }, "claim this place as your own"),
+      ...composed(
+        { kind: "build", exit: "a way in", returnExit: "a way back", ...NAME },
+        { kind: "build" },
+        "build a new room that opens off this place",
+        "the new room",
+        {
+          exit: { kind: "words", says: "the name of the way into the new room" },
+          returnExit: { kind: "words", says: "the name of the way back out of it" },
+        },
+      ),
       ...owned.flatMap(({ id, name }) => [
         ...people.flatMap((person) =>
           open(
@@ -133,11 +169,48 @@ export const commonsFamily: VisitorFamily<"commons"> = {
         ...open({ kind: "access", spaceId: id, entry: "open" }, `open ${name} to everyone`),
         ...open(
           { kind: "access", spaceId: id, entry: "invited" },
-          `let only those you invite into ${name}`,
+          `let only those already invited into ${name}`,
+        ),
+        ...(others.length && open({ kind: "access", spaceId: id, entry: "invited" }, "").length
+          ? [
+              offer(
+                { kind: "access", spaceId: id, entry: "invited" },
+                `change which people are invited into ${name}, and let only them in`,
+                VISITOR_COMMONS,
+                { action: { kind: "access", spaceId: id, entry: "invited" } },
+                {
+                  admit: {
+                    kind: "some",
+                    says: "who is invited",
+                    of: others.map((person) => ({
+                      value: person.id,
+                      asks: `After the action, is ${person.name} invited? They are ${admitted(id).includes(person.id) ? "" : "not "}invited now, which stands unless the action changes it.`,
+                    })),
+                    // Those this look does not name stay as they are.
+                    keep: admitted(id).filter((one) => !others.some((person) => person.id === one)),
+                    orNone: true,
+                  },
+                },
+              ),
+            ]
+          : []),
+        ...composed(
+          { kind: "describe", spaceId: id, ...NAME },
+          { kind: "describe", spaceId: id },
+          `give ${name} a new name and description`,
+          "the place",
         ),
       ]),
       ...rules.recipes.flatMap(({ id, name }) =>
         open({ kind: "make", recipeId: id }, `make ${name} from the town's materials`),
+      ),
+      ...(state.commons?.objects ?? []).flatMap(({ objectId, name }) =>
+        composed(
+          { kind: "name", objectId, ...NAME },
+          { kind: "name", objectId },
+          `give ${name}, which you made, a new name and description`,
+          "the thing",
+        ),
       ),
       ...rules.settings.flatMap(({ id, options }) =>
         options.flatMap((option) =>

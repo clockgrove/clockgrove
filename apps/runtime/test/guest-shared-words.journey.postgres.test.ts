@@ -24,15 +24,36 @@ import { STILE, wickerfold } from "./wickerfold-world.js";
 
 const tallowmere = fileURLToPath(new URL("../../../worlds/tallowmere", import.meta.url));
 const PHOTO = "0b1f3c52-6a4e-4f0e-9d0a-5f4c1f6f2a11";
-const act = (kind: string, operands: object = {}) => ({
+const act = (kind: string, operands: object = {}, answers?: Readonly<Record<string, string>>) => ({
   kind: "act" as const,
   act: { kind, ...operands },
+  ...(answers && { answers }),
 });
+/** The digits of an amount, lowest first, as the questions about the act's `field`th blank ask. */
+const digits = (field: number, amount: number, places: number) =>
+  Object.fromEntries(
+    Array.from({ length: places }, (_, place) => [
+      `a${field}_${place}`,
+      String(Math.floor(amount / 10 ** place) % 10),
+    ]),
+  );
+/** The first question's answer is told apart, as the gateway asks it apart. */
+const blanks = (answers: Readonly<Record<string, string>>) => {
+  const [[_name, first], ...rest] = Object.entries(answers) as [
+    [string, string],
+    ...[string, string][],
+  ];
+  return { first, ...Object.fromEntries(rest) };
+};
+/** What a wide-open number, such as what a trade asks for, is told in. */
+const ANY = String(Number.MAX_SAFE_INTEGER).length;
 
 interface Case {
   readonly words: string;
   /** What the stub picks: an act of the list, or the step's own strike. */
   readonly picks: Extract<RefereeScript[string], { readonly kind: string }>;
+  /** The act with what it took from the words, when it took any. */
+  readonly became?: object;
   /** Every event the act records, and what of each payload tells it from another act's. */
   readonly records: readonly { readonly type: string; readonly payload: object }[];
 }
@@ -103,6 +124,8 @@ const town = {
     records: [{ type: "visitor.commons", payload: { fact: { action: "make", recipeId: "lamp" } } }],
   },
 } satisfies Partial<Record<VisitorFamilyId, Case>>;
+/** A claimed bed's can holds ten. */
+const WATER_PLACES = 2;
 const farm = {
   plots: {
     words: "This bed by the stile is mine now.",
@@ -112,24 +135,153 @@ const farm = {
     ],
   },
   trades: {
-    words: "Bettany, two of my water for one of your cress?",
-    picks: act("trade-offer", {
+    words: "Bettany, one of my water for four of your cress?",
+    picks: act(
+      "trade-offer",
+      { to: "wick.bettany", give: "water", want: "food" },
+      blanks({ ...digits(0, 1, WATER_PLACES), ...digits(1, 4, ANY) }),
+    ),
+    became: {
+      kind: "trade-offer",
       to: "wick.bettany",
       give: "water",
-      giveQuantity: 2,
       want: "food",
-      wantQuantity: 1,
-    }),
-    records: [{ type: "visitor.commons", payload: { fact: { action: "trade-offer" } } }],
+      giveQuantity: 1,
+      wantQuantity: 4,
+    },
+    records: [
+      {
+        type: "visitor.commons",
+        payload: {
+          fact: {
+            action: "trade-offer",
+            offer: { give: { kind: "water", quantity: 1 }, want: { kind: "food", quantity: 4 } },
+          },
+        },
+      },
+    ],
   },
 } satisfies Partial<Record<VisitorFamilyId, Case>>;
+
+/** Acts that take words of the player's own, on a plot of Tallowmere's that they own. */
+const LOT = "tallowmere.lot-1";
+const BUILD = "I build the Snug, a warm nook, by the low door and back by the green door.";
+const building = {
+  claim: {
+    words: "This plot is mine.",
+    picks: act("claim"),
+    records: [{ type: "visitor.commons", payload: { fact: { action: "claim" } } }],
+  },
+  build: {
+    words: BUILD,
+    picks: act(
+      "build",
+      {},
+      blanks({
+        a0_first: "10 low",
+        a0_last: "11 door",
+        a1_first: "16 green",
+        a1_last: "17 door",
+        a2_first: "3 the",
+        a2_last: "4 Snug",
+        a3_first: "5 a",
+        a3_last: "7 nook",
+      }),
+    ),
+    became: {
+      kind: "build",
+      exit: "low door",
+      returnExit: "green door",
+      name: "the Snug",
+      description: "a warm nook",
+    },
+    records: [
+      {
+        type: "visitor.commons",
+        payload: {
+          fact: {
+            action: "build",
+            spaceId: LOT,
+            exit: "low door",
+            returnExit: "green door",
+            name: "the Snug",
+            description: "a warm nook",
+          },
+        },
+      },
+    ],
+  },
+  describe: {
+    words: "Call the Snug the Den, a cold cave.",
+    picks: act(
+      "describe",
+      { spaceId: LOT },
+      blanks({ a0_first: "4 the", a0_last: "5 Den", a1_first: "6 a", a1_last: "8 cave" }),
+    ),
+    became: { kind: "describe", spaceId: LOT, name: "the Den", description: "a cold cave" },
+    records: [
+      {
+        type: "visitor.commons",
+        payload: { fact: { action: "describe", name: "the Den", description: "a cold cave" } },
+      },
+    ],
+  },
+  name: {
+    words: "My lamp is Wick, small and bright.",
+    picks: act(
+      "name",
+      { objectId: "made-1" },
+      blanks({ a0_first: "4 Wick", a0_last: "4 Wick", a1_first: "5 small", a1_last: "7 bright" }),
+    ),
+    became: { kind: "name", objectId: "made-1", name: "Wick", description: "small and bright" },
+    records: [
+      {
+        type: "visitor.commons",
+        payload: { fact: { action: "name", name: "Wick", description: "small and bright" } },
+      },
+    ],
+  },
+  leave: {
+    words: "Goodbye, I am done with this place.",
+    picks: act("leave"),
+    records: [{ type: "VisitorTransition", payload: { kind: "left" } }],
+  },
+} satisfies Readonly<Record<string, Case>>;
+
+/** Two of the four things a helper may be let do, and no more. */
+const help = {
+  allow: {
+    words: "Friend, water and harvest my bed while I am away.",
+    picks: act(
+      "plot-allow",
+      { plotId: STILE, personaId: "*" },
+      blanks({ a0_0: "no", a0_1: "yes", a0_2: "no", a0_3: "yes" }),
+    ),
+    became: {
+      kind: "plot-allow",
+      plotId: STILE,
+      personaId: expect.any(String),
+      uses: "harvest,water",
+    },
+    records: [
+      {
+        type: "visitor.commons",
+        payload: { fact: { action: "plot-allow", uses: ["harvest", "water"] } },
+      },
+    ],
+  },
+} satisfies Readonly<Record<string, Case>>;
 
 const NONE = "I turn the lighthouse into a swan.";
 const STORE = "Let me into the oil store.";
 const ONCE = "Hello again!";
 const TALK = "Bettany, how is your bed doing?";
+const UNSAID = "I build a room here.";
+const UNSAID_BLANKS = ["a0_last", ...[1, 2, 3].flatMap((at) => [`a${at}_first`, `a${at}_last`])];
 const script = Object.fromEntries(
-  Object.values({ ...lighthouse, ...town, ...farm }).map(({ words, picks }) => [words, picks]),
+  Object.values({ ...lighthouse, ...town, ...farm, ...building, ...help }).map(
+    ({ words, picks }) => [words, picks],
+  ),
 );
 const refereeScript: RefereeScript = {
   ...script,
@@ -138,6 +290,11 @@ const refereeScript: RefereeScript = {
   // A second consultation would be refused.
   [ONCE]: [act("say"), { refused: "referee-budget" }],
   [TALK]: act("talk", { to: "wick.bettany" }),
+  [UNSAID]: act(
+    "build",
+    {},
+    { first: "none", ...Object.fromEntries(UNSAID_BLANKS.map((name) => [name, "none"])) },
+  ),
 };
 
 /** What a world's own database and its owner's journal hold. */
@@ -180,16 +337,16 @@ function journalOf({ world, fixture }: World) {
 /** Says each case's words in turn: each becomes its own family's one act, and nothing else. */
 async function sayEach(world: World, token: string, cases: Readonly<Record<string, Case>>) {
   const { events, read } = journalOf(world);
-  for (const [family, { words, picks, records }] of Object.entries(cases)) {
+  for (const [family, { words, picks, became, records }] of Object.entries(cases)) {
     const before = (await events()).length;
     const { structured } = await world.call("shared_attempt", { token, text: words });
-    expect(structured, family).toMatchObject({
+    expect(structured, `${family}: ${JSON.stringify(structured)}`).toMatchObject({
       outcome: { status: "committed", ruling: { changed: true, disclosure } },
     });
     const recorded = (await events()).slice(before);
     expect(recorded, family).toMatchObject(records);
     if (picks.kind !== "act") continue;
-    expect(structured).toMatchObject({ outcome: { ruling: { act: picks.act } } });
+    expect(structured).toMatchObject({ outcome: { ruling: { act: became ?? picks.act } } });
     // The choice is kept with the attempt, whose own command recorded nothing in the world.
     const command = String(recorded[0]!.command);
     expect(command).toMatch(/:act$/u);
@@ -197,7 +354,7 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
       "SELECT inputs->'referee' AS referee FROM clockgrove.authority_decisions WHERE command_id=$1",
       [command.slice(0, -":act".length)],
     );
-    expect(kept?.referee).toMatchObject({ action: words, chosen: picks.act });
+    expect(kept?.referee).toMatchObject({ action: words, chosen: became ?? picks.act });
   }
 }
 
@@ -293,12 +450,28 @@ it("turns a guest's own words into one act of every family, or none", {
   });
 
   const guild = await market;
-  await sayEach(guild, (await guild.call("shared_join")).value.token, town);
+  const maker = (await guild.call("shared_join")).value.token;
+  await sayEach(guild, maker, town);
+  for (const exit of ["yard", "east plot"]) await guild.call("shared_go", { token: maker, exit });
+  const { claim, ...composed } = building;
+  await sayEach(guild, maker, { claim });
+  // Words that fit an act but leave out what it takes do nothing, and the answer says what to add.
+  const before = await journalOf(guild).head();
+  const unsaid = (await guild.call("shared_attempt", { token: maker, text: UNSAID })).value;
+  expect(unsaid.outcome).toEqual({
+    status: "refused",
+    code: "no-effect",
+    reason: expect.stringMatching(/leave something out\. .*the name of the new room; and what/u),
+  });
+  expect(await journalOf(guild).head()).toEqual(before);
+  await sayEach(guild, maker, composed);
   await journalOf(guild).replays();
 
   const lane = await green;
   const farmer = (await lane.call("shared_join")).value;
   await sayEach(lane, farmer.token, farm);
+  await lane.call("shared_join");
+  await sayEach(lane, farmer.token, help);
   const talked = (await lane.call("shared_attempt", { token: farmer.token, text: TALK })).value;
   expect(talked.outcome).toMatchObject({
     status: "committed",

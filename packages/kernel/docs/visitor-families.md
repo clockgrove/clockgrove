@@ -1,7 +1,7 @@
 # Families of visitor act
 
 What a visitor can do in a living world is a file per family of act (carrying, speech and so on) in
-the kernel and the application, so features that each add a family merge side by side.
+the kernel and the application, so features merge side by side.
 
 ## Where things are
 
@@ -22,7 +22,7 @@ a scene. `world.ts`, `world-command.ts` and `visitor-command.ts` keep entry poin
 
 1. Write its file in both packages. Each adds the id to `VisitorFamilies` and exports `<id>Family`.
    `sensing.ts` is a short pair to copy. `offers` lists its open acts for a
-   player's [own words](../../../docs/protocols/visitor-anchors.md).
+   player's [own words](../../../docs/protocols/visitor-anchors.md), with `asks` for operands.
 2. Add its line to both lists. The compiler refuses a family that is not listed.
 3. Run `pnpm format`, which sorts them.
 

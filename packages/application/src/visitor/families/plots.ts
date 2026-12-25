@@ -1,7 +1,6 @@
 import {
   type CommonsFact,
   PLOT_USES,
-  type PlotUse,
   type VisitorPlotFact,
   type VisitorTradeFact,
 } from "@clockgrove/domain";
@@ -15,7 +14,7 @@ import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
-import { amounts, offer, type VisitorOffer } from "../offers.js";
+import { mostOf, offer, type VisitorOffer } from "../offers.js";
 import { decodeAction, fieldsOf, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 
 declare module "../family.js" {
@@ -114,12 +113,6 @@ function plotFact(record: unknown): VisitorPlotFact | undefined {
   return undefined;
 }
 
-/** Each use alone, and all of them: what a helper is let do in one breath. */
-const PLOT_ALLOWANCES: readonly (readonly PlotUse[])[] = [
-  ...PLOT_USES.map((use) => [use]),
-  PLOT_USES,
-];
-
 /** The visitor as the plot rules read them, naming a water source by the handle they know it by. */
 function visitorOnPlots(act: VisitorAct) {
   const { policy, current, personaId, spaceId } = act;
@@ -153,13 +146,23 @@ export const plotsFamily: VisitorFamily<"plots"> = {
       const some = (
         kind: "plot-water" | "plot-harvest",
         available: number,
-        says: (quantity: number) => string,
-      ) =>
-        amounts(available, (quantity) => allowed({ kind, plotId, quantity })).map((quantity) =>
-          offer({ kind, plotId, quantity }, says(quantity), VISITOR_COMMONS, {
-            action: { kind, plotId, quantity },
-          }),
-        );
+        says: string,
+        amount: string,
+      ) => {
+        const most = mostOf(available, (quantity) => allowed({ kind, plotId, quantity }));
+        const act = { kind, plotId };
+        return most === 0
+          ? []
+          : [
+              offer(
+                act,
+                says,
+                VISITOR_COMMONS,
+                { action: act },
+                { quantity: { kind: "amount", says: amount, most } },
+              ),
+            ];
+      };
       const simple = (kind: "plot-claim" | "plot-clear" | "plot-plant", says: string) =>
         open({ kind, plotId }, `${says} ${name}`, { kind, plotId });
       const helpers = state.plots?.find((entry) => entry.plotId === plotId)?.helpers ?? [];
@@ -168,12 +171,14 @@ export const plotsFamily: VisitorFamily<"plots"> = {
         ...some(
           "plot-water",
           quantityOf(plot.waterObjectId),
-          (quantity) => `water ${name} with ${quantity} from its can`,
+          `water ${name} from its can`,
+          "how much water they pour",
         ),
         ...some(
           "plot-harvest",
           quantityOf(plot.plantId),
-          (quantity) => `harvest ${quantity} from ${name}`,
+          `harvest ${name}`,
+          "how much they harvest",
         ),
         ...simple("plot-clear", "clear the spent crop from"),
         ...simple("plot-plant", "plant"),
@@ -190,13 +195,26 @@ export const plotsFamily: VisitorFamily<"plots"> = {
         ...people
           .filter(({ id }) => id !== personaId)
           .flatMap(({ id, name: person }) => [
-            ...PLOT_ALLOWANCES.flatMap((uses) =>
-              open(
-                { kind: "plot-allow", plotId, personaId: id, uses },
-                `let ${person} ${uses.join(", ")} ${name}, and nothing else there`,
-                { kind: "plot-allow", plotId, personaId: id, uses: uses.join(",") },
-              ),
-            ),
+            ...(allowed({ kind: "plot-allow", plotId, personaId: id, uses: PLOT_USES })
+              ? [
+                  offer(
+                    { kind: "plot-allow", plotId, personaId: id },
+                    `let ${person} do some things on ${name}, and nothing else there`,
+                    VISITOR_COMMONS,
+                    { action: { kind: "plot-allow", plotId, personaId: id } },
+                    {
+                      uses: {
+                        kind: "some",
+                        says: `which of ${PLOT_USES.join(", ")} they may do`,
+                        of: PLOT_USES.map((use) => ({
+                          value: use,
+                          asks: `By the action, may ${person} ${use} there?`,
+                        })),
+                      },
+                    },
+                  ),
+                ]
+              : []),
             ...(helpers.some((helper) => helper.personaId === id)
               ? open(
                   { kind: "plot-allow", plotId, personaId: id, uses: [] },

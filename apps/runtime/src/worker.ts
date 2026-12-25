@@ -1900,7 +1900,6 @@ export class RuntimeWorker {
             offer: value.chosen,
             spaceId: value.visitorSpaceId,
             context,
-            replayed: replayed !== undefined,
             ...(mcpClientId !== undefined && { mcpClientId }),
           };
         return worldResult(note, result, replayed, visitor);
@@ -1919,9 +1918,9 @@ export class RuntimeWorker {
     request: Request,
     note: RequestNote,
     scope: RuntimeScope,
-    { attemptId, offer, spaceId, context, replayed, mcpClientId }: ChosenAct,
+    { attemptId, offer, spaceId, context, mcpClientId }: ChosenAct,
   ): Promise<Response> {
-    const { act, says, type, payload, resident } = offer;
+    const { act, says, type, payload, resident, heard: composed } = offer;
     const { personaId, worldMembershipId } = context;
     if (personaId === undefined || worldMembershipId === undefined)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
@@ -1945,7 +1944,7 @@ export class RuntimeWorker {
           text: payload.text,
         }),
       });
-      const answered = await this.guestTalk(talk, note);
+      const answered = await this.guestTalk(talk, note, spaceId);
       if (!answered.ok) return answered;
       const value = { status: "committed", visitorSpaceId: spaceId, ruling };
       const talked = { resident, answer: await answered.json() };
@@ -1959,36 +1958,18 @@ export class RuntimeWorker {
         200,
       );
     }
-    const heard = typeof payload.text === "string" ? [payload.text] : undefined;
+    const speech = typeof payload.text === "string" ? [payload.text] : undefined;
+    const heard = speech ?? composed;
     const id = `${attemptId}:act`;
     const { correlationId } = context;
     const who = { ...context, personaId, worldMembershipId };
-    const command = { scope, who, correlationId, id, type, payload, mcpClientId };
-    if (replayed) {
-      // An attempt answered before its act was played is taken up only where it was made.
-      const { stored } = await this.prepareVisitorCommand(command, context.principalId);
-      const look = stored ?? (await this.bindings.worldCommands?.look?.(scope, context));
-      if (!stored && !(look && "ok" in look && look.ok && look.spaceId === spaceId))
-        return told({
-          commandId: decodeOpaqueId(id, "CommandId"),
-          outcome: "rejected",
-          value: {
-            status: "refused",
-            refusal: {
-              code: "scene-changed",
-              path: "payload",
-              reason: "You have moved on since you said that. Say it again if you still mean it.",
-            },
-          },
-          events: [],
-        });
-    }
+    const command = { scope, who, correlationId, id, type, payload, mcpClientId, spaceId };
     for (let attempt = 1; ; attempt++) {
       let result: WorldCommandResult | undefined;
       const response = await this.visitorCommand(
         request,
         // Speech stands on nothing that moves; any other act names the state it is judged on.
-        { ...command, revision: heard === undefined },
+        { ...command, revision: speech === undefined },
         note,
         (settled) => {
           result = settled;
@@ -3226,7 +3207,12 @@ export class RuntimeWorker {
    * the author's plain line and no cause, unless moderation refused it: then no one speaks, and the
    * guest is told. Words a spent budget left unjudged are not kept: they get the plain line alone.
    */
-  private async guestTalk(request: Request, note: RequestNote): Promise<Response> {
+  private async guestTalk(
+    request: Request,
+    note: RequestNote,
+    /** The room the guest's words were said in, when they were chosen as talk there. */
+    spaceId?: SpaceId,
+  ): Promise<Response> {
     try {
       const identified = await this.authenticator.identify(request.clone());
       const talk = decodeGuestTalkRequest(await request.clone().json());
@@ -3249,7 +3235,25 @@ export class RuntimeWorker {
       note.authorization = "authorized";
       const unsafe = this.freeTextSafety(context, note);
       if (unsafe !== undefined) return unsafe;
-      const voice = await this.addressed(scope, actorId, context, note);
+      const talkId = guestTalkId(context.principalId, talk);
+      const who = { ...context, personaId, worldMembershipId };
+      // A talk whose first line is recorded is answered as it was, though the resident died since.
+      const begun = async () => {
+        const said = await this.prepareVisitorCommand(
+          {
+            scope,
+            who,
+            correlationId: metadata.correlationId,
+            id: `${talkId}:said`,
+            type: "visitor.say",
+            payload: { schemaVersion: 1, text: talk.text },
+          },
+          context.principalId,
+          identified.identity.externalIdentityId,
+        );
+        return said.stored?.value.status === "committed";
+      };
+      const voice = await this.addressed(scope, actorId, context, note, begun);
       if (voice instanceof Response) return voice;
       const { conversations: stores, turns: owners } = this.bindings;
       const plainLine = this.bindings.worldCommands?.plainLine;
@@ -3257,7 +3261,6 @@ export class RuntimeWorker {
         note.outcome = "unavailable";
         return jsonResponse({ error: "conversation_unavailable" }, 503);
       }
-      const talkId = guestTalkId(context.principalId, talk);
       const line = (
         suffix: string,
         type: string,
@@ -3275,6 +3278,8 @@ export class RuntimeWorker {
           payload,
           heard,
           lineNote,
+          // Only the first line stands on where the guest is: what follows answers it.
+          suffix === "said" || suffix === "plain" ? spaceId : undefined,
         );
       const sayNote: RequestNote = { ids: {}, authorization: "not_evaluated" };
       const say = await line("said", "visitor.say", { text: talk.text }, [talk.text], sayNote);
@@ -3382,6 +3387,7 @@ export class RuntimeWorker {
     fields: object,
     heard?: readonly string[],
     note: RequestNote = { ids: {}, authorization: "not_evaluated" },
+    spaceId?: SpaceId,
   ): Promise<WorldCommandResult | Response> {
     const { personaId, worldMembershipId } = context;
     if (personaId === undefined || worldMembershipId === undefined)
@@ -3396,6 +3402,7 @@ export class RuntimeWorker {
         id,
         type,
         payload: { schemaVersion: 1, ...fields },
+        spaceId,
       },
       note,
       (result) => {
@@ -3408,7 +3415,17 @@ export class RuntimeWorker {
 
   /** A visitor's command the server builds under a fixed id, or its earlier attempt and receipt. */
   private async prepareVisitorCommand(
-    { scope, who, correlationId, id, type, payload, revision, mcpClientId }: BuiltVisitorCommand,
+    {
+      scope,
+      who,
+      correlationId,
+      id,
+      type,
+      payload,
+      revision,
+      mcpClientId,
+      spaceId,
+    }: BuiltVisitorCommand,
     principalId: PrincipalId,
     externalIdentityId?: string,
   ): Promise<PreparedBuiltCommand> {
@@ -3428,6 +3445,7 @@ export class RuntimeWorker {
         epochs: built.epochs,
         requireVisitorIdentity: true,
         ...(mcpClientId !== undefined && { mcpClientId }),
+        ...(spaceId !== undefined && { visitorSpaceId: spaceId }),
         command: {
           schemaVersion: 1,
           commandId,
@@ -3656,7 +3674,7 @@ export class RuntimeWorker {
     actorId: string,
     context: TrustedContext,
     note: RequestNote,
-    allowDead = false,
+    allowDead: boolean | (() => Promise<boolean>) = false,
   ): Promise<Response | VoiceMode> {
     const select = this.bindings.observation?.select;
     if (select === undefined) return refusal(note, "inspector_unavailable", 503);
@@ -3664,7 +3682,10 @@ export class RuntimeWorker {
       { version: 1, ...scope, objectId: actorId } as EntitySelectionRequest,
       context,
     );
-    if (!allowDead && actor.physical.lifecycle === "dead") {
+    if (
+      actor.physical.lifecycle === "dead" &&
+      !(typeof allowDead === "function" ? await allowDead() : allowDead)
+    ) {
       note.outcome = "refused";
       return jsonResponse({ error: "conversation_not_active" }, 409);
     }
@@ -4737,7 +4758,6 @@ interface ChosenAct {
   readonly offer: VisitorOffer;
   readonly spaceId: SpaceId;
   readonly context: TrustedContext;
-  readonly replayed: boolean;
   readonly mcpClientId?: string;
 }
 
@@ -4754,6 +4774,8 @@ interface BuiltVisitorCommand {
   /** Reads the revision a first attempt is judged on. */
   readonly revision?: boolean;
   readonly mcpClientId?: string | undefined;
+  /** The room the act belongs to, checked by its owner under the lock. */
+  readonly spaceId?: SpaceId | undefined;
 }
 
 /** A world command's committed or rejected receipt, new or (`replayed`) stored. */

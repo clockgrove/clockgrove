@@ -44,7 +44,7 @@ import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { researchArtifactStore } from "../src/research.js";
 import { RunNotFoundError } from "../src/runs.js";
-import { installLocalReferee, wordsGateway } from "../src/visitor-referee.js";
+import { decisionWords, installLocalReferee } from "../src/visitor-referee.js";
 import { isWorldMcpRoute } from "../src/world-mcp-endpoint.js";
 import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
 
@@ -116,37 +116,64 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
   const wordsAlias = privateRefereeAlias({ alias: "local.words", provider: "scripted" });
   installLocalReferee({
     alias,
-    words: {
-      alias: wordsAlias,
-      gateway(action, decision, keep) {
-        const ruled = ruling(action);
-        if (!ruled || "code" in ruled) return ruled;
-        // A recorded act names its kind and operands; a strike or find is written as it is proposed.
-        const written = ruled.proposal as { kind?: unknown; act?: unknown };
-        const adapter: DecisionAdapter = {
-          scripted: true,
-          async decide({ question }) {
-            const labels = question.type === "choice" ? Object.keys(question.options) : [];
-            const label = labels.find((label) => {
-              const offered = decision.proposal(label);
-              return isDeepStrictEqual(
-                offered?.kind === "act" ? offered.act : offered,
-                written.kind === "act" ? written.act : written,
-              );
-            });
+    words: decisionWords(wordsAlias, ({ action, proposal }) => {
+      const ruled = ruling(action);
+      if (!ruled || "code" in ruled) return ruled;
+      // A recorded act names its kind and operands; a strike or find is written as it is proposed.
+      const written = ruled.proposal as {
+        kind?: unknown;
+        act?: unknown;
+        answers?: Readonly<Record<string, string>>;
+      };
+      const reply = (label: string | undefined) =>
+        // A ruling the menu never offered is a label no option has.
+        ({ type: "choice", label: label ?? "not-offered", confidence: null }) as const;
+      return {
+        scripted: true,
+        async decide({ question, questions = {} }) {
+          const usage = {
+            inputTokens: 0,
+            outputTokens: 0,
+            reportedCostUsd: 0,
+            responseModel: null,
+          };
+          // What the act takes from the words is recorded beside it, by question; the gateway
+          // passes the first question apart from the others.
+          if (!proposal) {
+            const { first, ...others } = written.answers ?? {};
             return {
-              // A ruling the menu never offered is a label no option has.
-              answer: { type: "choice", label: label ?? "not-offered", confidence: null },
-              inputTokens: 0,
-              outputTokens: 0,
-              reportedCostUsd: 0,
-              responseModel: null,
+              answer: reply(first),
+              answers: Object.fromEntries(
+                Object.keys(questions).map((name) => [name, reply(others[name])]),
+              ),
+              ...usage,
             };
-          },
-        };
-        return wordsGateway(wordsAlias, adapter, keep);
-      },
-    },
+          }
+          const labels = question.type === "choice" ? Object.keys(question.options) : [];
+          const label = labels.find((label) => {
+            const offered = proposal(label);
+            const listed = offered?.kind === "act" ? offered.act : offered;
+            const wanted = (written.kind === "act" ? written.act : written) as object;
+            // An operand recorded as `*`, such as a guest's own id, is whichever is listed first.
+            return (
+              listed !== undefined &&
+              isDeepStrictEqual(
+                listed,
+                Object.fromEntries(
+                  Object.entries(wanted).map(([field, value]) => [
+                    field,
+                    value === "*"
+                      ? Object.entries(listed).find(([name]) => name === field)?.[1]
+                      : value,
+                  ]),
+                ),
+              )
+            );
+          });
+          return { answer: reply(label), ...usage };
+        },
+      };
+    }),
     gateway(action) {
       const ruled = ruling(action);
       if (!ruled || "code" in ruled) return ruled;

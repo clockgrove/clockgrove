@@ -73,10 +73,13 @@ it(
         await owner.sql(
           `INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd) VALUES ('${owner.scope.tenantId}','${owner.scope.worldId}',true,1000000)`,
         );
+        const reserved = async () =>
+          Number(await owner.sql("SELECT spent_microusd FROM clockgrove.referee_budgets"));
         let revision = 0n;
         for (const [index, { action, expected }] of attempts.entries()) {
           const id = `attempt-${index}`;
           const eventId = `${id}:event:0`;
+          const before = await reserved();
           const result = await owner.submit({
             ...advanceCommand(owner.world, id, 0n, revision),
             type: "visitor.referee",
@@ -105,6 +108,8 @@ it(
               : { alias: "shared.referee", outcome: "completed" }),
           });
           expect(receipt.costMicrousd).toBeGreaterThan(0);
+          // The world's allowance was charged no less than the call came to.
+          expect((await reserved()) - before).toBeGreaterThanOrEqual(receipt.costMicrousd);
           if (outcome.changed) {
             expect([1, 2, 3]).toContain(outcome.mark);
             expect(effect.transition).toEqual({

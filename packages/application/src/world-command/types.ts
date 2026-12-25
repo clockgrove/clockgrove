@@ -347,6 +347,8 @@ export interface WorldCommandRequest {
   /** The partition and stream that hold the world's kernel state. */
   readonly route: WorldRoute;
   readonly authorityDecision: JournalAuthorityDecision;
+  /** The room a visitor's act belongs to: refused under the lock when they stand in another. */
+  readonly visitorSpaceId?: SpaceId;
   /**
    * The time a client command runs at (earned time), when ahead of the stored state. Canonical time
    * moves there with the command's own events; no integration of actors or plants is written.

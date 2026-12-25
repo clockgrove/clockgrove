@@ -210,6 +210,11 @@ export interface WorldCommandInput {
   readonly effect?: SceneCueKind;
   /** Verified credential client; set only by the trusted MCP composition, never the HTTP decoder. */
   readonly mcpClientId?: string;
+  /**
+   * The room an act chosen from a player's own words belongs to, set only by the worker that plays
+   * it: the owner refuses the act, under its lock, once they stand in another.
+   */
+  readonly visitorSpaceId?: SpaceId;
   readonly clockCommand?: ClockCommand;
   readonly scope: RuntimeScope;
   readonly epochs: RuntimeEpochs;
@@ -1945,7 +1950,7 @@ export class PostgreSqlCommandOwner {
     const words =
       command.type === VISITOR_REFEREE && this.model?.words && namesNothing(command.payload)
         ? {
-            alias: this.model.words.alias.alias,
+            alias: this.model.words.alias,
             around: await this.surroundings(input.scope, context),
           }
         : undefined;
@@ -1969,6 +1974,7 @@ export class PostgreSqlCommandOwner {
           : { clockCommand: input.clockCommand, trustedWallTime }),
         ...(run?.earned === undefined ? {} : { runAt: run.earned }),
         commandBytes: worldCommandBytes(input, context.principalId),
+        ...(input.visitorSpaceId && { visitorSpaceId: input.visitorSpaceId }),
         route: {
           partitionId: canonical.partitionId,
           spaceId: input.scope.spaceId,

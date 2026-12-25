@@ -1,4 +1,4 @@
-import type { AttributionEnvelope, ObjectId } from "@clockgrove/contracts";
+import type { AttributionEnvelope, ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import type { PlaceSeeds, VisitorSenses } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
@@ -24,6 +24,8 @@ export interface Visit {
   readonly admitted: AdmittedVisitorAct;
   readonly installed: InstalledVisitorPolicy;
   readonly referee: WorldCommandPorts["referee"];
+  /** The room the act was chosen in, when it holds only there. */
+  readonly from?: SpaceId;
 }
 
 /**
@@ -65,7 +67,7 @@ export function visitorPlace(
 
 /** Judges an admitted act on the locked state: its family records it, or it is refused. */
 export function runVisit(
-  { admitted, installed, referee }: Visit,
+  { admitted, installed, referee, from }: Visit,
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
   attribution: AttributionEnvelope,
@@ -75,6 +77,14 @@ export function runVisit(
   perception: ActPerception | undefined,
 ): WorldCommandAppend {
   const { family } = admitted;
+  if (from !== undefined && locked.visitorAnchor && locked.visitorAnchor !== from)
+    return {
+      ...refused({
+        code: "scene-changed",
+        reason: "You have moved on since you said that. Say it again if you still mean it.",
+      }),
+      visitorDenial: "policy-denied",
+    };
   const decided = admitted.decide(locked.visitorAnchor ?? null, { state, senses });
   if (!decided.ok) {
     const { visitorDenial, ...refusal } = refused(decided);

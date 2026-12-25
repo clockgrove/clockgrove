@@ -35,6 +35,7 @@ import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../
 import { confirmationOf, confirming } from "../confirming.js";
 import type { VisitorFamily } from "../family.js";
 import { type Named, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
+import { type VisitorOperands, withOperands } from "../operands.js";
 import { joined } from "../reading.js";
 
 export const VISITOR_REFEREE = "visitor.referee";
@@ -147,7 +148,11 @@ interface Receipt {
   readonly costMicrousd: number | null;
 }
 
-type Reply = { readonly record: Receipt } & (
+type Reply = {
+  readonly record: Receipt;
+  /** The second call, which found in the player's words what the chosen act still takes. */
+  readonly operandsRecord?: Receipt;
+} & (
   | { readonly status: "completed"; readonly value: { readonly proposal: unknown } }
   | { readonly status: "failed"; readonly code?: string; readonly rejectedProposal?: unknown }
 );
@@ -239,7 +244,15 @@ export interface RefereeEvidence {
   /** The act the model picked from the list. */
   readonly chosen?: VisitorOffer["act"];
   readonly receipt: Receipt;
+  /** The call that found what the act takes from the player's words, when it takes any. */
+  readonly operandsReceipt?: Receipt;
 }
+
+/** The receipts of a reply's calls, as the evidence keeps them. */
+const receiptsOf = ({ record, operandsRecord }: Reply) => ({
+  receipt: record,
+  ...(operandsRecord && { operandsReceipt: operandsRecord }),
+});
 
 type Prepared = Extract<ReturnType<typeof prepareVisitorReferee>, { ok: true }>;
 
@@ -278,19 +291,40 @@ function verifyReply({ current, visitor }: Context, prepared: Prepared, { record
     throw new TypeError("Visitor referee settlement context does not match the prepared request.");
 }
 
+/** An act the player's words fit, though they leave out something it takes. */
+interface Unsaid {
+  readonly offer: VisitorOffer;
+  readonly missing: readonly string[];
+}
+
 /** What the model chose of a words menu: an act of the list, or none. A strike or find is neither. */
 function chosenOf(
   { request: { menu } }: Prepared,
   reply: Reply,
-): VisitorOffer | "none" | undefined {
+): VisitorOffer | Unsaid | "none" | undefined {
   if (!menu || reply.status !== "completed") return undefined;
   const { proposal } = reply.value;
   if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undefined;
   if (proposal.kind === "none") return "none";
-  return proposal.kind === "act" && "offer" in proposal
-    ? menu.acts[Number(proposal.offer)]
-    : undefined;
+  const offer =
+    proposal.kind === "act" && "offer" in proposal ? menu.acts[Number(proposal.offer)] : undefined;
+  if (!offer?.asks) return offer;
+  const operands = "operands" in proposal ? (proposal.operands as VisitorOperands) : undefined;
+  if (!operands) return undefined;
+  return "missing" in operands
+    ? { offer, missing: operands.missing }
+    : withOperands(offer, operands.given);
 }
+
+const inWords = (parts: readonly string[], joint: string) =>
+  parts.length > 1 ? `${parts.slice(0, -1).join("; ")}; ${joint} ${parts.at(-1)}` : parts[0];
+
+/** The refusal of words that fit an act but leave out what it takes. */
+const leavesUnsaid = ({ offer, missing }: Unsaid) =>
+  refused({
+    code: "no-effect",
+    reason: `You could ${offer.says}, but your words leave something out. Say it again with ${inWords(missing, "and")}.`,
+  });
 
 /** How many open acts a refusal names: enough to show the sort of thing, few enough to read. */
 const SUGGESTED = 4;
@@ -298,15 +332,14 @@ const SUGGESTED = 4;
 /** The refusal of words that fit no act, naming a few of different kinds that are open now. */
 function fitsNone({ acts }: VisitorWordsMenu) {
   const kinds = new Map<string, string>();
-  for (const { act, says } of acts) if (!kinds.has(act.kind)) kinds.set(act.kind, says);
-  const open = [...kinds.values()].slice(0, SUGGESTED);
-  const last = open.pop();
+  // Leaving is always open, and is no answer to someone looking for what to do here.
+  for (const { act, says } of acts)
+    if (act.kind !== "leave" && !kinds.has(act.kind)) kinds.set(act.kind, says);
+  const open = inWords([...kinds.values()].slice(0, SUGGESTED), "or");
   const reason = "Nothing you can do here matches that.";
   return refused({
     code: "no-effect",
-    reason: last
-      ? `${reason} You could ${open.length ? `${open.join("; ")}; or ${last}` : last}.`
-      : reason,
+    reason: open ? `${reason} You could ${open}.` : reason,
   });
 }
 
@@ -322,12 +355,10 @@ export function settleVisitorReferee(
   const { state } = current;
   let { pair } = prepared;
   let publicTargetId: ObjectId | undefined;
-  const { record } = reply;
-
   const evidence: RefereeEvidence = {
     action: request.action,
     ...(pair && { pair }),
-    receipt: record,
+    ...receiptsOf(reply),
   };
   const disclosure = { voiceMode: "interpreted", text: "AI decision" } as const;
   const unchanged = (reason: string, code?: string) =>
@@ -654,9 +685,15 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     if (chosen === "none" || (chosen && spaceId === prepared.request.spaceId)) {
       verifyReply(context, prepared, reply);
       const { action, menu } = prepared.request;
-      const evidence: RefereeEvidence = { action, receipt: reply.record };
+      const evidence: RefereeEvidence = { action, ...receiptsOf(reply) };
       if (chosen === "none")
         return { ...fitsNone(menu!), visitorDenial: "policy-denied", referee: evidence };
+      if ("missing" in chosen)
+        return {
+          ...leavesUnsaid(chosen),
+          visitorDenial: "policy-denied",
+          referee: { ...evidence, chosen: chosen.offer.act },
+        };
       // The act is the sender's own next command, judged then as any other they send. Here only the
       // choice is recorded: it changes nothing and says nothing in the world.
       return {

@@ -13,6 +13,7 @@ import {
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
 import type { VisitorPayload } from "./family.js";
+import type { VisitorAsk } from "./operands.js";
 
 /** Someone or something a visitor's look names. */
 export interface Named {
@@ -33,6 +34,10 @@ export interface VisitorOffer {
   readonly payload: VisitorPayload;
   /** Said to this resident, who answers. */
   readonly resident?: Named;
+  /** What the act's own `action` still takes from the player's words, by its fields. */
+  readonly asks?: Readonly<Record<string, VisitorAsk>>;
+  /** The player's words this act shows others, beside a line of speech. */
+  readonly heard?: readonly string[];
 }
 
 /** What a visitor's look names beyond the locked state: read before the lock, so only named. */
@@ -77,8 +82,9 @@ export function offer(
   says: string,
   type: string,
   payload: object,
+  asks?: VisitorOffer["asks"],
 ): VisitorOffer {
-  return { act, says, type, payload: { schemaVersion: 1, ...payload } };
+  return { act, says, type, payload: { schemaVersion: 1, ...payload }, ...(asks && { asks }) };
 }
 
 /** The scene an admitted act's visitor stands in, or `undefined` where a look shows nothing. */
@@ -141,18 +147,15 @@ export function visitorScene(
   };
 }
 
-/** The whole amounts offered one by one, before the most there is. */
-const AMOUNTS = [1, 2, 3, 4, 5] as const;
-
-/** The amounts up to `available` that `allowed` takes: the first few, and the most of all. */
-export function amounts(available: number, allowed: (quantity: number) => boolean): number[] {
-  const small = AMOUNTS.filter((quantity) => quantity <= available && allowed(quantity));
+/** The most of `available` that `allowed` takes, 0 for none. */
+export function mostOf(available: number, allowed: (quantity: number) => boolean): number {
+  if (available < 1 || !allowed(1)) return 0;
   // What a vessel or a soil still takes is one bound, so the most is found by halving.
-  let [most, over] = [small.at(-1) ?? 0, available + 1];
+  let [most, over] = [1, available + 1];
   while (over - most > 1) {
     const middle = Math.floor((most + over) / 2);
     if (allowed(middle)) most = middle;
     else over = middle;
   }
-  return most > (small.at(-1) ?? 0) ? [...small, most] : small;
+  return most;
 }

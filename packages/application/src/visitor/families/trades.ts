@@ -16,8 +16,6 @@ declare module "../family.js" {
   }
 }
 
-/** The amounts either side of an offered trade: one partner is then at most 18 choices. */
-const TRADE_QUANTITIES = [1, 2, 3] as const;
 const TRADE_KINDS: readonly unknown[] = ["food", "water"];
 const TRADE_ACTION_FIELDS: Readonly<Record<VisitorTradeAction["kind"], readonly string[]>> = {
   "trade-offer": ["to", "give", "giveQuantity", "want", "wantQuantity"],
@@ -76,18 +74,27 @@ export const tradesFamily: VisitorFamily<"trades"> = {
           const one = { ...some, giveQuantity: 1, wantQuantity: 1 };
           // Who may trade with whom does not turn on the amounts, except what one has to give.
           if (!decideVisitorTrade(behavior, state, act, one).ok) return [];
-          return TRADE_QUANTITIES.filter((most) => most <= (held(give) ?? 0)).flatMap(
-            (giveQuantity) =>
-              TRADE_QUANTITIES.map((wantQuantity) => {
-                const action = { ...some, giveQuantity, wantQuantity };
-                return offer(
-                  action,
-                  `offer ${name} ${giveQuantity} ${give} for ${wantQuantity} ${want}`,
-                  VISITOR_COMMONS,
-                  { action },
-                );
-              }),
-          );
+          return [
+            offer(
+              some,
+              `offer ${name} some of your ${give} for some ${want}`,
+              VISITOR_COMMONS,
+              { action: some },
+              {
+                giveQuantity: {
+                  kind: "amount",
+                  says: `how much ${give} they offer to give`,
+                  most: held(give) ?? 1,
+                },
+                // What is asked for is bounded by no rule but being a whole number.
+                wantQuantity: {
+                  kind: "amount",
+                  says: `how much ${want} they ask for`,
+                  most: Number.MAX_SAFE_INTEGER,
+                },
+              },
+            ),
+          ];
         }),
       ),
       ...state.trades.flatMap((trade) => {
