@@ -1,5 +1,6 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
+import { findEntity, withEntities } from "./entity-list.js";
 import { exactRecord, fail, literal, oneOf } from "./spatial/parse.js";
 import { sameCoordinates } from "./spatial/reduce.js";
 import {
@@ -139,7 +140,7 @@ const active = (entity: WorldEntity | undefined) =>
   entity.lifecycle?.status !== "dead" &&
   entity.lifecycle?.status !== "retired";
 function place(state: WorldState, id: string): WorldEntity {
-  const entity = state.entities.find((e) => e.objectId === id);
+  const entity = findEntity(state.entities, id);
   if (
     !entity ||
     entity.movement?.status === "active" ||
@@ -185,9 +186,9 @@ export function confrontationDisagreement(
       progress.residentId !== declaration.residentId
     )
       return "state.confrontations";
-    const resident = state.entities.find((e) => e.objectId === declaration.residentId);
-    const player = state.entities.find((e) => e.objectId === declaration.playerId);
-    const origin = state.entities.find((e) => e.objectId === declaration.at);
+    const resident = findEntity(state.entities, declaration.residentId);
+    const player = findEntity(state.entities, declaration.playerId);
+    const origin = findEntity(state.entities, declaration.at);
     if (!resident?.needs || !player?.needs || !origin) return "policy.confrontations";
     for (const id of [
       declaration.at,
@@ -305,16 +306,23 @@ export function reduceConfrontation(
     } = entity;
     return { ...rest, pose: destination.pose, spaceId: destination.spaceId };
   };
-  const moved = state.entities.map(move);
-  const entities = moved.map((entity) => {
-    if (entity.objectId !== p.playerId && entity.objectId !== p.residentId) return entity;
-    const previous = state.entities.find((e) => e.objectId === entity.objectId)!;
+  const parties = [p.playerId, p.residentId].flatMap((id) => findEntity(state.entities, id) ?? []);
+  const moved = withEntities(
+    state.entities,
+    parties.map((entity) => [entity.objectId, move(entity)]),
+  );
+  const settled = (previous: WorldEntity): WorldEntity => {
+    const entity = findEntity(moved, previous.objectId)!;
     const covers = moved.filter((shelter) => shelterMatches(entity, shelter));
     const shelter =
       covers.find((s) => s.objectId === previous.locationId) ??
       covers.sort((a, b) => (a.objectId < b.objectId ? -1 : a.objectId > b.objectId ? 1 : 0))[0];
     return shelter ? { ...entity, locationId: shelter.objectId } : entity;
-  });
+  };
+  const entities = withEntities(
+    moved,
+    parties.map((previous) => [previous.objectId, settled(previous)]),
+  );
   return {
     confrontations,
     entities,

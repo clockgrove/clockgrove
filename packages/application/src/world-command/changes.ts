@@ -34,12 +34,13 @@ type ThingPair = readonly [before: WorldEntity, after: WorldEntity];
  */
 export function goneAsPromised(
   events: readonly WorldSemanticEvent[],
-  before: { state(): WorldState },
+  /** The world before the step, or the place of it the step ran on, which holds all who go. */
+  before: () => WorldState,
 ): ReadonlySet<string> {
   return new Set(
     events.flatMap((event) => {
       if (event.type !== "social.promise-kept" || !event.payload.task) return [];
-      const { entities } = before.state();
+      const { entities } = before();
       return [...withContents(entities, taskBodies(event.payload, entities))];
     }),
   );

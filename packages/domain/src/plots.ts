@@ -1,6 +1,7 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
 import type { EcologyEventData, EcologyPolicy } from "./ecology/ecology.js";
+import { findEntity } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
@@ -314,7 +315,8 @@ export function openPlotHolderInPlace(
   plot: PlotDeclaration,
   key: "waterObjectId" | "foodObjectId",
 ): boolean {
-  const entity = (id: string | undefined) => state.entities.find((entry) => entry.objectId === id);
+  const entity = (id: string | undefined) =>
+    id === undefined ? undefined : findEntity(state.entities, id);
   const holder = entity(plot[key]);
   if (
     holder === undefined ||
@@ -343,7 +345,7 @@ export function plotOwnerDisagreement(
   for (const [index, plot] of (policy.plots?.entries ?? []).entries()) {
     const at = `policy.plots.entries[${index}]`;
     if (plot.ownerActorId !== undefined) {
-      const owner = state.entities.find((entry) => entry.objectId === plot.ownerActorId);
+      const owner = findEntity(state.entities, plot.ownerActorId);
       if (owner?.needs === undefined) return `${at}.ownerActorId`;
       continue;
     }
@@ -352,7 +354,7 @@ export function plotOwnerDisagreement(
   }
   const water = policy.plots?.water;
   const holdsWater = (id: string) => {
-    const entity = state.entities.find((entry) => entry.objectId === id);
+    const entity = findEntity(state.entities, id);
     return entity?.resource?.kind === "water" && entity.needs === undefined;
   };
   for (const [index, id] of (water?.sources ?? []).entries())
@@ -438,7 +440,7 @@ export function cropSpent(
 ): boolean {
   const stages = policy.ecology?.plants.find((entry) => entry.objectId === plantId)?.stages;
   const entry = state.ecology?.plants.find((value) => value.objectId === plantId);
-  const food = state.entities.find((value) => value.objectId === plantId)?.resource?.quantity ?? 0;
+  const food = findEntity(state.entities, plantId)?.resource?.quantity ?? 0;
   return (
     stages !== undefined &&
     entry !== undefined &&
