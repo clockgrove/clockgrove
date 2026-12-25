@@ -172,6 +172,12 @@ export type VisitorAction =
       use: ObjectUse | "show" | "feed" | "lead" | "unlead" | "bind";
       confirmCommandId?: string;
     }
+  /** Writes on a brought photo or recording in hand; the server keeps the words apart. */
+  | { kind: "write"; target: string; text: string }
+  /** Tears one up for good: its file and words are erased. Warned of first, then confirmed. */
+  | { kind: "tear"; target: string; confirmCommandId?: string }
+  /** Answers one with the visitor's own, in their hands. */
+  | { kind: "reply"; target: string; with: string }
   | { kind: "mobility"; action: HandledThing | { kind: "pickup"; objectId: string } }
   | { kind: "ask"; characterId: string; action: AskedAction }
   | {

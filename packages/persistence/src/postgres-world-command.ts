@@ -497,7 +497,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         };
         const place = { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId };
         let caller: PlaceCaller | undefined;
-        let admitted: Pick<LockedPartitionState, "brought" | "bringing" | "withdrawal"> = {};
+        let admitted: Pick<LockedPartitionState, "brought" | "bringing" | "marks" | "withdrawal"> =
+          {};
         if (isVisitorCommand(request.command.type)) {
           const { worldMembershipId, personaId } = request.command.attribution;
           if (!worldMembershipId || !personaId)
@@ -510,7 +511,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             { ...place, worldMembershipId, personaId },
             request.authorization,
             roles,
-            request.command.payload,
+            request.command,
           );
         } else if (request.command.type === MEDIA_WITHDRAWAL)
           admitted = await lockedGoneThing(this.client, place, request.command.payload);
@@ -663,6 +664,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const fields = request.command.payload;
           if (
             (request.command.type === "visitor.use" ||
+              request.command.type === "visitor.tear" ||
               request.command.type === "visitor.referee") &&
             fields &&
             typeof fields === "object" &&
@@ -777,7 +779,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               JSON.stringify({
                 route: request.route,
                 principalId: request.authorization.principalId,
-                prepared: encodeCanonicalNode(append.prepared),
+                prepared: encodeCanonicalNode(append.recorded),
               }),
             ],
           );

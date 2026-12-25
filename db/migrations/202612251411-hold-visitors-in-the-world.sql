@@ -395,10 +395,16 @@ DECLARE
   opts clockgrove.visitor_moderation_settings;
   targets text[];
   flagged boolean;
+  said text := NEW.payload->>'text';
 BEGIN
   SELECT * INTO opts FROM clockgrove.visitor_moderation_settings
     WHERE tenant_id=NEW.tenant_id AND world_id=NEW.world_id;
   IF NOT FOUND THEN RETURN NEW; END IF;
+  -- Words written on a thing are in no event (issue 1932): whoever is there may read them.
+  IF NEW.event_type='visitor.written' THEN
+    SELECT words INTO said FROM clockgrove.media_writings
+      WHERE (tenant_id,world_id,writing_id)=(NEW.tenant_id,NEW.world_id,NEW.payload->>'writingId');
+  END IF;
   IF opts.terms IS NULL THEN
     targets := NULL;
   ELSIF NEW.payload->>'kind'='whisper' THEN
@@ -444,8 +450,8 @@ BEGIN
       WHERE EXISTS (
         SELECT FROM unnest(ARRAY[principal_id,persona_id]) AS name
         -- Opaque IDs can contain regular expression punctuation.
-        WHERE length(name) BETWEEN 1 AND length(NEW.payload->>'text')
-          AND (NEW.payload->>'text') ~ ('(?i)(^|[^[:alnum:]_])' ||
+        WHERE length(name) BETWEEN 1 AND length(said)
+          AND said ~ ('(?i)(^|[^[:alnum:]_])' ||
             regexp_replace(name,'([\\.^$|?*+(){}\[\]])','\\\1','g') || '($|[^[:alnum:]_])'))
     )
     SELECT ARRAY(SELECT principal_id FROM named
@@ -465,7 +471,7 @@ BEGIN
   IF opts.terms IS NULL THEN RETURN NEW; END IF;
   SELECT EXISTS (SELECT FROM unnest(opts.terms) term
     -- PostgreSQL's q option quotes the entire remaining pattern, i folds case.
-    WHERE (NEW.payload->>'text') ~ ('(?iq)' || term)) INTO flagged;
+    WHERE said ~ ('(?iq)' || term)) INTO flagged;
   INSERT INTO clockgrove.visitor_reviews
     VALUES(NEW.tenant_id, NEW.world_id, opts.last_id, NEW.event_id, NEW.principal_id, targets, flagged);
   RETURN NEW;

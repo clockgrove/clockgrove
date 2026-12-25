@@ -65,6 +65,7 @@ import {
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
   requireVisitor,
+  tornThings,
   visitorHeard,
   withdrawnThings,
 } from "@clockgrove/persistence";
@@ -802,6 +803,7 @@ export async function readScenePerceptions(
       });
     }
   };
+  let torn: ReadonlySet<string> | undefined;
   for await (const entry of sceneHistory(
     client,
     authorization,
@@ -919,6 +921,11 @@ export async function readScenePerceptions(
           ? undefined
           : await broughtMediaWords(client, authorization, scope, event.eventId);
       if (mediaId !== undefined && brought === undefined) continue;
+      // The author's words stay in the pack, but nobody is told them once the thing was torn up.
+      if (mediaId === undefined) {
+        torn ??= await tornThings(client, authorization, scope);
+        if (torn.has(objectId)) continue;
+      }
       const text = brought === undefined ? played.text! : perceivedWords(brought);
       const map = visitors ?? visitor?.policy;
       const item = map?.entities.find(({ id }) => id === objectId);

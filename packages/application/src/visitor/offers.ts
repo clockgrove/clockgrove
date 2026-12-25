@@ -13,7 +13,7 @@ import {
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
 import type { VisitorPayload } from "./family.js";
-import type { VisitorAsk } from "./operands.js";
+import type { VisitorAsk, WordsRange } from "./operands.js";
 
 /** Someone or something a visitor's look names. */
 export interface Named {
@@ -38,6 +38,10 @@ export interface VisitorOffer {
   readonly resident?: Named;
   /** What the act's own `action` still takes from the player's words, by its fields. */
   readonly asks?: Readonly<Record<string, VisitorAsk>>;
+  /** The payload field that is the player's sentence whole; a chosen act's payload holds it. */
+  readonly whole?: "text";
+  /** Where in their sentence the words this act writes on a thing stand: they are in no record. */
+  readonly writes?: WordsRange;
   /** The player's words this act shows others, beside a line of speech. */
   readonly heard?: readonly string[];
   /** The invitations the act rewrites, as it was listed: it is refused once they have changed. */

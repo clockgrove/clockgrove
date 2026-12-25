@@ -36,7 +36,9 @@ import {
   NO_METRICS,
   readsPossessions,
   recordMetric,
+  VISITOR_REPLY,
   VISITOR_WITHDRAW,
+  VISITOR_WRITE,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
@@ -540,7 +542,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const caller = callerOf(request);
     if (isVisitorCommand(request.command.type) && caller === undefined) return alone();
     // A withdrawal is rare and reads what no act before it left in memory, which is read afresh after.
-    if (request.command.type === VISITOR_WITHDRAW) return alone();
+    // So are writing on a thing and answering one.
+    if (READ_AFRESH.has(request.command.type)) return alone();
     const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
     // An exact retry is the same bytes from the same visitor: another's answer is not theirs.
     const { principalId, worldMembershipId, personaId } = request.command.attribution;
@@ -1543,6 +1546,9 @@ function rollbackWatching(
     },
   };
 }
+
+/** Rare acts that read of the journal what a place keeps no memory of. */
+const READ_AFRESH: ReadonlySet<string> = new Set([VISITOR_REPLY, VISITOR_WITHDRAW, VISITOR_WRITE]);
 
 /** SQLSTATE 42883, undefined_function. */
 const UNDEFINED_FUNCTION = "42883";

@@ -92,6 +92,7 @@ export {
   openedMedia,
   type ThingLeaving,
   thingLeavings,
+  tornThings,
 } from "./postgres-visitor-media.js";
 export * from "./postgres-visitor-moderation.js";
 export {
@@ -99,8 +100,11 @@ export {
   broughtMediaWords,
   type DeletableMedia,
   deletableMedia,
+  dropMediaWriting,
   erasedObjectsDeleted,
   forgetBroughtMedia,
+  heldWords,
+  holdMediaWriting,
   MEDIA_ITEM_LOCK,
   type MediaDeletionScope,
   passedAtDesk,

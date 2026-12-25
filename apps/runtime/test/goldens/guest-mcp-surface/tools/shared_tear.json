@@ -1,0 +1,34 @@
+{
+  "name": "shared_tear",
+  "description": "Tear up or break a photo or recording in your hands, for good: nobody here can view or play it again, the file and words of one a player brought are erased, and the world records that you did it. It can't be undone, so the first call only warns, with code `confirmation-required`, the loss in `reason` and a `confirm`: tell your player, and only on their yes call again with the same `target` and that `confirm`. `target` is its id or name from shared_look. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "target": {
+        "type": "string",
+        "minLength": 1
+      },
+      "confirm": {
+        "type": "string",
+        "minLength": 1
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "token",
+      "target"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

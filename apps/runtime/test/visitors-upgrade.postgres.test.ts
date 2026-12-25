@@ -101,6 +101,11 @@ it("gives a stored world the visitors its journal tells of", async () => {
       psqlQuery(fixture.tools, fixture.environment, `BEGIN; ${upgrade} COMMIT;`, {
         viaStdin: true,
       });
+    // What it replaces of the database's functions is what a new database has.
+    const functions = () =>
+      sql(`SELECT string_agg(pg_get_functiondef(p.oid), '' ORDER BY p.oid::regprocedure::text)
+        FROM pg_proc AS p WHERE p.pronamespace='clockgrove'::regnamespace AND p.prokind='f'`);
+    const declared = await functions();
     for (const stateHash of [
       old.stateHash,
       previousWorldStateHash(before),
@@ -114,6 +119,7 @@ it("gives a stored world the visitors its journal tells of", async () => {
         stateHash: written.stateHash,
       });
     }
+    expect(await functions()).toBe(declared);
 
     // Found after another thing, one whose ID is a word of the stored form is still found.
     await sql(`SET session_replication_role=replica;

@@ -43,8 +43,8 @@ async function finish(ports: MediaGonePorts, gone: GoneMedia): Promise<boolean> 
   return ports.sql((client) => goneMediaDone(client, gone));
 }
 
-/** Finishes the queued items due, or only `item`; what fails stays queued. */
-async function finishDue(ports: MediaGonePorts, item?: string) {
+/** Finishes the queued items due, or only `item`, by its id or its thing's; what fails stays queued. */
+export async function finishDue(ports: MediaGonePorts, item?: string) {
   const due = await ports.sql((client) => goneMediaDue(client, FINISHED_A_PASS, item));
   let deleted = 0;
   for (const gone of due) if (await finish(ports, gone).catch(() => false)) deleted += 1;
