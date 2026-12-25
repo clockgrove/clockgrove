@@ -15,12 +15,21 @@ export const BODY_FACTS = ["hands", "reach", "strength", "senses", "height", "me
 export const PLACE_FACTS = ["light", "weather", "ground", "grip", "passages", "footing"] as const;
 /** What a thing starts as and holds; the author declares these, a build never proposes them. */
 export const THING_STATE_FACTS = ["wetness", "heat", "holds", "amount", "capacity"] as const;
+/**
+ * What a thing does when it is used on a character: the kind of food it is, how much hunger it takes
+ * away, and whether it serves as a lead or a bandage. Declared by the author, never proposed.
+ */
+export const THING_TENDING_FACTS = ["food", "feeds", "serves"] as const;
+/** The kinds of food a body eats, and whether it comes when led. */
+export const BODY_TENDING_FACTS = ["eats", "led"] as const;
 /** What rains, shines or stands in a place; declared by the author, never proposed. */
 export const PLACE_STATE_FACTS = ["sky", "water"] as const;
 export type PlainFactName =
   | (typeof THING_FACTS)[number]
   | (typeof THING_STATE_FACTS)[number]
+  | (typeof THING_TENDING_FACTS)[number]
   | (typeof BODY_FACTS)[number]
+  | (typeof BODY_TENDING_FACTS)[number]
   | (typeof PLACE_FACTS)[number]
   | (typeof PLACE_STATE_FACTS)[number];
 export const FACT_SIZES = ["palm", "hand", "armful", "two-person", "fixed"] as const;
@@ -39,6 +48,10 @@ export const FACT_GRIPS = ["slick", "loose", "firm"] as const;
 /** How a thing goes with its bearer: held, or pushed on wheels like a cart. */
 export const FACT_MOVES = ["carried", "rolled"] as const;
 export const FACT_FOOTINGS = ["firm", "soft", "rough"] as const;
+/** What a thing is for on a body: led by it, or its wound bound with it. */
+export const FACT_SERVICES = ["lead", "bandage"] as const;
+/** Whether a body comes on a lead. */
+export const FACT_LED = ["comes", "balks"] as const;
 export const FACT_STATUSES = ["proposed", "confirmed", "sealed"] as const;
 /** Kinds of material, softest first; `mends` lists the kinds a body knows how to mend. */
 export const MATERIAL_KINDS = [
@@ -110,13 +123,16 @@ const has = <T extends string>(list: readonly T[], value: unknown): value is T =
 const isFactName = (value: unknown): value is PlainFactName =>
   has(THING_FACTS, value) ||
   has(THING_STATE_FACTS, value) ||
+  has(THING_TENDING_FACTS, value) ||
   has(BODY_FACTS, value) ||
+  has(BODY_TENDING_FACTS, value) ||
   has(PLACE_FACTS, value) ||
   has(PLACE_STATE_FACTS, value);
 
 export function factKind(fact: PlainFactName): "thing" | "body" | "place" {
-  if (has(THING_FACTS, fact) || has(THING_STATE_FACTS, fact)) return "thing";
-  return has(BODY_FACTS, fact) ? "body" : "place";
+  if (has(THING_FACTS, fact) || has(THING_STATE_FACTS, fact) || has(THING_TENDING_FACTS, fact))
+    return "thing";
+  return has(BODY_FACTS, fact) || has(BODY_TENDING_FACTS, fact) ? "body" : "place";
 }
 
 function phrase(value: unknown): string | undefined {
@@ -173,6 +189,20 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return has(FACT_MOVES, value) ? value : undefined;
     case "footing":
       return has(FACT_FOOTINGS, value) ? value : undefined;
+    case "feeds":
+      return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 10_000
+        ? value
+        : undefined;
+    case "serves":
+      return has(FACT_SERVICES, value) ? value : undefined;
+    case "led":
+      return has(FACT_LED, value) ? value : undefined;
+    case "eats": {
+      if (!Array.isArray(value)) return undefined;
+      const foods = value.map(phrase);
+      if (!foods.every((food) => food !== undefined)) return undefined;
+      return new Set(foods).size === foods.length ? foods.sort(compareText) : undefined;
+    }
     case "senses": {
       if (!Array.isArray(value) || !value.every((sense) => has(FACT_SENSES, sense)))
         return undefined;

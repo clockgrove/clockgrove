@@ -1,0 +1,67 @@
+import { AuthorizationRefusedError } from "@clockgrove/application";
+import { decodeObservationRequest } from "@clockgrove/contracts";
+import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { OBSERVE_GRANT } from "../inspector.js";
+import type { RuntimeScope } from "../types.js";
+import { isWorldWatcher, WorldOwnerUnavailableError } from "../world-commands.js";
+import type { GrantRight, RouteServer } from "./group.js";
+import { jsonResponse, type RequestNote, readMetadata } from "./requests.js";
+
+/** The reads `worldCommands` serves a visitor. Each group's file adds the ones it asks for. */
+// biome-ignore lint/suspicious/noEmptyInterface: each group's file adds its reads
+export interface VisitorReads {}
+
+interface VisitorRead<Name extends keyof VisitorReads, Query> {
+  readonly name: Name;
+  /** The request carries its scope in a field of its own; without it, the body is the scope. */
+  readonly scopeApart?: true;
+  /** Takes a query out of a body that is otherwise the scope. */
+  readonly split?: (body: unknown) => { readonly scope: unknown; readonly query: Query };
+  /** Asks for the read; an answer that isn't `ok` is the world's refusal. */
+  readonly ask: (
+    read: NonNullable<VisitorReads[Name]>,
+    scope: RuntimeScope,
+    context: TrustedContext,
+    query: Query,
+  ) => Promise<{ readonly answer: unknown; readonly ok: boolean }>;
+}
+
+/** Answers what a visitor reads of the world they are in. */
+export async function visitorRead<Name extends keyof VisitorReads, Query = undefined>(
+  server: RouteServer,
+  request: Request,
+  note: RequestNote,
+  right: GrantRight,
+  { name, scopeApart, split, ask }: VisitorRead<Name, Query>,
+): Promise<Response> {
+  try {
+    let input!: { readonly scope: unknown };
+    const identified = await server.authenticator.identifyWith(request, async () => {
+      input = (await request.json()) as typeof input;
+      return scopeApart ? input?.scope : input;
+    });
+    const { scope: body, query } = split?.(input) ?? {
+      scope: scopeApart ? input.scope : input,
+      query: input as Query,
+    };
+    const { version: _version, ...scope } = decodeObservationRequest(body);
+    const metadata = readMetadata(identified.correlationHeader);
+    note.ids = { ...scope, ...metadata };
+    const context = await server.authenticator
+      .authorize(identified, metadata, right.grant, right.access)
+      .catch(async (error: unknown) => {
+        if (!right.watchers || !(error instanceof AuthorizationRefusedError)) throw error;
+        const observer = await server.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+        if (!isWorldWatcher(observer)) throw error;
+        return observer;
+      });
+    note.authorization = "authorized";
+    const read = server.bindings.worldCommands?.[name];
+    if (!read) throw new WorldOwnerUnavailableError();
+    const { answer, ok } = await ask(read, scope, context, query);
+    note.outcome = ok ? "read" : "refused";
+    return jsonResponse(answer, ok ? 200 : 409);
+  } catch (error) {
+    return server.worldCommandFailure(note, error, true, true);
+  }
+}

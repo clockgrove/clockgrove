@@ -12,4 +12,6 @@
 `{eventId,category,text|speech,why:{reasonCode,modality,causes}}` without consuming perceptions.
 Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.
 
-[word-budget]: # (38)
+`shared_carry {act,thingId,toId?,key?}`, `shared_use {toolId,targetId,use,key?}`, `shared_ask {characterId,act,...,key?}`: [handling things and characters](../../../../packages/kernel/docs/characters.md).
+
+[word-budget]: # (49)
