@@ -39,6 +39,8 @@ export async function standInDesk(words: () => string) {
     meanwhile: async () => {},
     /** Drops the connection once the whole file is there, so the world has no answer yet. */
     silent: false,
+    /** What the desk refuses every file with. */
+    refuses: undefined as { category: string; reason: string } | undefined,
     /** Another receipt than the desk's own, for the item it gave. */
     receipt: undefined as ((item: string) => Promise<string>) | undefined,
   };
@@ -107,8 +109,8 @@ export async function standInDesk(words: () => string) {
       }
       const { owner, iss, sub, kind, keep, jti } = claims;
       const item = itemOf(owner, jti);
-      const refusal = { category: "personal-text", reason: PERSONAL_TEXT };
-      const refused = intake.bytes.includes("personal");
+      const refusal = state.refuses ?? { category: "personal-text", reason: PERSONAL_TEXT };
+      const refused = state.refuses !== undefined || intake.bytes.includes("personal");
       if (!refused) files.set(item, { owner: String(owner), bytes: intake.bytes });
       const kept = { item, kind, keep, words: words(), aud: iss, sub };
       const passed = async () => ({

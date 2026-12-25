@@ -261,8 +261,8 @@ export async function answerGameMedia(
         },
         async begin(_authorization, _asked, item) {
           admitted = deletable(item);
-          // An item the game never kept is the caller's by the desk's receipt for their own upload.
-          return admitted !== undefined || route !== "erase";
+          // An item the game never kept is the caller's by their own upload, or the desk's receipt for it.
+          return admitted !== undefined || route !== "erase" || input.uploadId !== undefined;
         },
         async forget(_authorization, _asked, item, own) {
           const target = admitted ?? (own && { item, kind: own.kind, viewer });

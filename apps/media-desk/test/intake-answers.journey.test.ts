@@ -169,6 +169,44 @@ describe("the desk takes a file only from its world and keeps its answer for it"
     await desk.close();
   });
 
+  it("never gives the receipt of a pass whose answer was kept only after the deadline", async () => {
+    const kept = memoryAnswers();
+    const late = Promise.withResolvers<void>();
+    let writing = false;
+    const desk = await startDesk("clear", {
+      deadlineMs: 1_500,
+      eraseRetryMs: 5,
+      answers: {
+        async record(answer, untilMs) {
+          if (answer.status === "passed") {
+            writing = true;
+            await late.promise;
+          }
+          await kept.record(answer, untilMs);
+        },
+        read: (item, atMs) => kept.read(item, atMs),
+        erase: (item) => kept.erase(item),
+      },
+    });
+    const ticket = await desk.worldTicket({ kind: "sound", mode: "invited" });
+    const sending = desk.desk.intake(ticket, sound.slice());
+    const answer = async () =>
+      desk.desk.answer(await desk.answerRequest(decodeJwt(ticket).jti as string));
+    await vi.waitFor(() => expect(writing).toBe(true), 5_000);
+    expect(await answer()).toMatchObject({ status: "waiting" });
+    expect(await sending).toMatchObject({ error: "media-refused", category: "timeout" });
+    const refused = { status: "refused", category: "timeout", reason: REFUSAL_REASONS.timeout };
+    const { item } = (await answer())!;
+    expect(await answer()).toEqual({ item, ...refused });
+    // The write the deadline left behind lands now, with its receipt: the store ends without it.
+    late.resolve();
+    await desk.desk.settled();
+    expect(await kept.read(item, Date.now())).toEqual({ item, ...refused });
+    expect(await answer()).toEqual({ item, ...refused });
+    expect(desk.items.size).toBe(0);
+    await desk.close();
+  });
+
   it("keeps answers in the owner's store across restarts until they expire or are erased", async () => {
     const folder = await mkdtemp(join(tmpdir(), "answers-"));
     const store = await openBlobStore(`file://${folder}`);

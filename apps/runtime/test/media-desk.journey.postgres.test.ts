@@ -110,5 +110,57 @@ it("signs the desk's requests, keeps only a desk receipt's words, and forgets an
     expect(await kept()).toBe(`${item}|${principalId}|photo|erased`);
     expect((await file(credential)).status).toBe(404);
     expect((await media(credential, "erase", { item })).status).toBe(404);
+    desk.state.receipt = undefined;
+
+    // A file the desk didn't judge: its own sentence for it, on the send, in the list and later.
+    for (const [category, reason] of [
+      ["photos-off", "Photos can't be accepted right now, so nothing was kept."],
+      ["busy", "Too many files are being checked right now. Please try again in a little while."],
+      ["timeout", "Checking this file took too long, so it was deleted and nothing was kept."],
+      ["check-failed", "This file couldn't be checked, so it was deleted and nothing was kept."],
+    ] as const) {
+      desk.state.refuses = { category, reason };
+      const { upload } = (await send(credential, "a photo")).body as {
+        upload: { uploadId: string };
+      };
+      expect(upload).toMatchObject({ state: "unchecked", outcome: category, reason });
+      const { uploads } = (await media(credential, "status")).body as { uploads: unknown[] };
+      expect(uploads[0]).toEqual(upload);
+      const { uploadId } = upload;
+      expect((await media(credential, "collect", { uploadId })).body).toEqual({ upload });
+    }
+    desk.state.refuses = undefined;
+
+    // A file that passed after the world stopped waiting, whose player comes back once the desk's
+    // answer is gone too: they erase it by its upload, nobody else can, and it never comes back.
+    desk.state.silent = true;
+    const { upload } = (await send(credential, "a photo")).body as { upload: { uploadId: string } };
+    desk.state.silent = false;
+    const [[late, answered]] = [...desk.answers].slice(-1) as [[string, Record<string, unknown>]];
+    desk.answers.delete(late);
+    const byUpload = { uploadId: upload.uploadId };
+    expect(await media(credential, "erase", byUpload)).toMatchObject({
+      status: 409,
+      body: { error: "media_still_checking" },
+    });
+    await sql("UPDATE clockgrove.media_desk_tickets SET expires_at = issued_at");
+    const latest = async () =>
+      ((await media(credential, "status")).body as { uploads: unknown[] }).uploads[0];
+    expect(await latest()).toMatchObject({ state: "unchecked", outcome: "expired" });
+    await media(live.owner.credential, "erase", byUpload);
+    expect(desk.files.has(late)).toBe(true);
+    desk.state.down = true;
+    expect((await media(credential, "erase", byUpload)).status).toBe(502);
+    desk.state.down = false;
+    expect(await media(credential, "erase", byUpload)).toEqual(erased);
+    expect(desk.files.has(late)).toBe(false);
+    expect(await latest()).toMatchObject({
+      state: "refused",
+      outcome: "erased",
+      reason: "You deleted this file, so nothing was kept.",
+    });
+    desk.answers.set(late, answered);
+    expect((await media(credential, "collect", byUpload)).body.words).toBeUndefined();
+    expect(await kept()).not.toContain(words);
   });
 }, 240_000);

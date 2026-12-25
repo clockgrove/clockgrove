@@ -11,6 +11,10 @@ export const SEND_GAME = "game_media_send";
 export const missingFile = (): Response =>
   Response.json({ error: "invalid_file" }, { status: 400 });
 
+export const isKind = (kind: unknown): kind is "photo" | "sound" =>
+  kind === "photo" || kind === "sound";
+
+/** A call whose arguments before its file aren't those of its tool: nothing is asked or sent. */
 const early = () =>
   Response.json(
     {
@@ -24,13 +28,15 @@ const early = () =>
 export const sendGuestFile =
   (call: GuestToolContext["call"], play: () => SharedPlay): FileSender =>
   ({ name, args }, file) => {
-    if (name !== undefined && name !== SEND_SHARED && name !== SEND_GAME) return undefined;
-    const { token, gameId, kind, agree } = args;
-    if (typeof token !== "string" || typeof kind !== "string") return Promise.resolve(early());
-    if (name === SEND_GAME || (name === undefined && gameId !== undefined))
+    if (name !== SEND_SHARED && name !== SEND_GAME) return undefined;
+    const { token, gameId, kind, agree, ...unknown } = args;
+    if (typeof token !== "string" || !isKind(kind) || Object.keys(unknown).length > 0)
+      return Promise.resolve(early());
+    if (name === SEND_GAME)
       return typeof gameId === "string" && /^[a-f0-9-]{36}$/u.test(gameId)
         ? sendToGame(call, { token, gameId, kind, agree }, file)
         : Promise.resolve(early());
+    if (gameId !== undefined) return Promise.resolve(early());
     return sendToWorld(play(), { token, kind, agree }, file);
   };
 

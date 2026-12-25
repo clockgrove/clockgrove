@@ -7,9 +7,9 @@ import { MAX_SENT_BYTES } from "./media-desk.js";
 
 type Fields = Record<string, unknown>;
 
-/** A tool call as far as it is known when its file begins; `name` may still be to come. */
+/** A `tools/call` as far as it is known when its file begins. */
 export interface FileCall {
-  readonly name: string | undefined;
+  readonly name: string;
   readonly args: Fields;
 }
 
@@ -35,9 +35,6 @@ export const UPLOAD = {
     "The file's bytes in base64. Put it last: the world checks who is sending before it reads the file.",
 } as const;
 
-// The largest permitted file in base64: the most that is read, and dropped, of a file the world
-// refused for a reason the app can show.
-const MAX_DRAINED = Math.ceil(MAX_SENT_BYTES.photo / 3) * 4;
 const QUOTE = 0x22;
 const BACKSLASH = 0x5c;
 
@@ -46,15 +43,30 @@ const fields = (value: unknown): Fields | undefined =>
     ? (value as Fields)
     : undefined;
 
-/** The call a body holds, when its arguments have an `upload`. */
-function fileCall(body: unknown): FileCall | undefined {
+/**
+ * The most base64 read of a call's file, dropped ones included: its kind's own limit. A kind the
+ * world doesn't know has the smaller one.
+ */
+const mostRead = ({ args }: FileCall) =>
+  Math.ceil(MAX_SENT_BYTES[args.kind === "photo" ? "photo" : "sound"] / 3) * 4;
+
+/**
+ * The `tools/call` a body holds, when its arguments have an `upload`. One read only as far as its
+ * file must already name its method and tool; its `jsonrpc` and `id` may follow, as the MCP SDK's
+ * own client writes them.
+ */
+function fileCall(body: unknown, whole: boolean): FileCall | undefined {
   const input = fields(body);
-  const params = input?.method === "tools/call" || input?.method === undefined ? input?.params : {};
-  const call = fields(params);
-  const args = fields(call?.arguments);
+  const params = fields(input?.params);
+  const args = fields(params?.arguments);
+  if (input?.method !== "tools/call" || typeof params?.name !== "string") return undefined;
   if (typeof args?.upload !== "string") return undefined;
+  const { jsonrpc, id } = input;
+  if (jsonrpc !== "2.0" && (whole || jsonrpc !== undefined)) return undefined;
+  if (typeof id !== "string" && typeof id !== "number" && (whole || id !== undefined))
+    return undefined;
   const { upload: _upload, ...rest } = args;
-  return { name: typeof call?.name === "string" ? call.name : undefined, args: rest };
+  return { name: params.name, args: rest };
 }
 
 /** A base64 string in a JSON body, decoded piece by piece; it throws on anything else. */
@@ -87,24 +99,46 @@ class Base64Text {
   }
 }
 
-/** Where `bytes` ends inside a string: the index of its opening quote, and what closes the rest. */
-function openString(bytes: Uint8Array): { at: number; closers: string } | undefined {
+const text = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+
+/** Where the file of a call opens in the start of its body, and what stands before it. */
+function openFile(
+  bytes: Uint8Array,
+): { head: string; at: number; id: unknown; call: FileCall } | undefined {
   const closers: string[] = [];
-  let at = -1;
+  let opened = -1;
+  // The last string, and then whether a colon followed it: what the next string is the value of.
+  let last = "";
+  let key = "";
   for (let index = 0; index < bytes.length; index++) {
-    const byte = bytes[index];
-    if (at >= 0) {
+    const byte = bytes[index]!;
+    if (opened >= 0) {
       if (byte === BACKSLASH) index++;
-      else if (byte === QUOTE) at = -1;
-    } else if (byte === QUOTE) at = index;
+      else if (byte === QUOTE) {
+        last = index - opened === 7 ? text(bytes.subarray(opened + 1, index)) : "";
+        opened = -1;
+      }
+      continue;
+    }
+    if (byte === QUOTE) {
+      // An argument is three objects deep: the message, its params and their arguments.
+      if (key === "upload" && closers.join("") === "}}}") {
+        const head = text(bytes.subarray(0, index));
+        const partial = JSON.parse(`${head}""}}}`) as unknown;
+        const call = fileCall(partial, false);
+        return call && { head, at: index, id: (partial as Fields).id, call };
+      }
+      opened = index;
+      key = "";
+    } else if (byte === 0x3a) key = last;
     else if (byte === 0x7b) closers.unshift("}");
     else if (byte === 0x5b) closers.unshift("]");
     else if (byte === 0x7d || byte === 0x5d) closers.shift();
+    // Anything else but white space is a value of its own, or parts two of them.
+    if (byte !== 0x3a && byte !== QUOTE && byte > 0x20) key = "";
   }
-  return at < 0 ? undefined : { at, closers: closers.join("") };
+  return undefined;
 }
-
-const text = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 
 const refusal = (id: unknown, status: number, message: string, data?: unknown) =>
   Response.json(
@@ -118,8 +152,10 @@ const refusal = (id: unknown, status: number, message: string, data?: unknown) =
 
 /**
  * Reads one exchange of at most `max` bytes, the file it may carry apart. The file goes to `send` as
- * it arrives. A caller the world doesn't know, or a file over its limit, ends the exchange there with
- * the world's refusal, the rest unread. Throws when the body is too large or isn't text.
+ * it arrives, and ends for `send` only once the rest of the message proved to be that same call: one
+ * that isn't breaks the file off, so nothing of it is kept. A caller the world doesn't know, or a
+ * file over its kind's limit, ends the exchange there with the world's refusal, the rest unread.
+ * Throws when the body is too large or isn't text.
  */
 export async function readMcpExchange(
   request: Pick<Request, "body">,
@@ -154,7 +190,7 @@ export async function readMcpExchange(
     } catch {
       // Malformed JSON is the caller's to refuse.
     }
-    const call = fileCall(parsed);
+    const call = fileCall(parsed, true);
     if (call === undefined) return { text: body, byteLength: whole.length };
     // Small enough to be here whole: sent the same way.
     const { params } = parsed as { params: { arguments: Fields } };
@@ -173,24 +209,23 @@ export async function readMcpExchange(
       : { text: JSON.stringify(parsed), byteLength: max, sent };
   }
 
-  // Over the limit: only a file may still be arriving, in an argument that began before it.
+  // Over the limit: only a file that began within it may be the reason. Where it ends, or how the
+  // body was cut into chunks, makes no difference.
   const start = Buffer.concat(chunks);
-  const open = openString(start);
-  if (open === undefined) throw await tooLarge();
-  const head = text(start.subarray(0, open.at));
-  let partial: unknown;
+  let open: ReturnType<typeof openFile>;
   try {
-    partial = JSON.parse(`${head}""${open.closers}`);
+    open = openFile(start.subarray(0, max));
   } catch {
-    throw await tooLarge();
+    // Not JSON, or not text, before the file.
   }
-  const call = fileCall(partial);
-  if (call === undefined || !/"upload"\s*:\s*$/u.test(head)) throw await tooLarge();
+  if (open === undefined) throw await tooLarge();
+  const { head, call, id } = open;
 
   const decoder = new Base64Text();
   let next: Uint8Array | undefined = start.subarray(open.at + 1);
   let tail: Uint8Array | undefined;
-  let invalid = false;
+  let read = 0;
+  let invalid: "invalid_file" | "invalid_request_body" | undefined;
   /** The next piece of the file still in base64; `tail` is what follows its closing quote. */
   const piece = async (): Promise<string> => {
     const first = next;
@@ -199,7 +234,25 @@ export async function readMcpExchange(
     if (bytes === undefined) throw new Error("the body ended inside the file");
     const close = bytes.indexOf(QUOTE);
     if (close >= 0) tail = bytes.subarray(close + 1);
-    return Buffer.from(close < 0 ? bytes : bytes.subarray(0, close)).toString("latin1");
+    const part = Buffer.from(close < 0 ? bytes : bytes.subarray(0, close)).toString("latin1");
+    read += part.length;
+    return part;
+  };
+  /** The message without its file, once the file has ended and the rest is read. */
+  const message = async (): Promise<string> => {
+    const rest = [tail!];
+    if (!(await fill(rest, max))) throw new Error("the message goes on after its file");
+    return `${head}""${text(Buffer.concat(rest))}`;
+  };
+  let body: string | undefined;
+  /** Reads the rest and refuses any message but the call the file was sent for. */
+  const complete = async () => {
+    invalid = "invalid_request_body";
+    body = await message();
+    const parsed = JSON.parse(body) as { params: { arguments: Fields } };
+    const same = JSON.stringify(fileCall(parsed, true)) === JSON.stringify(call);
+    if (!same || parsed.params.arguments.upload !== "") throw new Error("not the call it began as");
+    invalid = undefined;
   };
   let unwanted = false;
   let reading: Promise<unknown> = Promise.resolve();
@@ -211,6 +264,7 @@ export async function readMcpExchange(
             const bytes = decoder.push(await piece());
             const last = tail === undefined ? undefined : decoder.end();
             if (unwanted) return;
+            if (tail !== undefined) await complete();
             if (bytes.length) controller.enqueue(bytes);
             if (last?.length) controller.enqueue(last);
             if (tail !== undefined) return controller.close();
@@ -218,7 +272,7 @@ export async function readMcpExchange(
           }
         })();
         reading = read.catch(() => {
-          invalid = true;
+          invalid ??= "invalid_file";
         });
         await read;
       },
@@ -228,26 +282,34 @@ export async function readMcpExchange(
     },
     { highWaterMark: 0 },
   );
-  const { id } = partial as Fields;
   const answered = send(call, file);
   if (answered === undefined) throw await tooLarge();
   const sent = await answered;
   // A piece the world had asked for when it answered is let in first.
   await reading;
-  if (invalid) {
+  if (invalid !== undefined) {
     await tooLarge();
-    return refusal(id, 400, "invalid_file");
+    return refusal(id, 400, invalid);
   }
-  if (tail === undefined && (sent.status === 401 || sent.status === 413)) {
+  // Refused for a reason the app can show before all of it was read: the rest is dropped, so that
+  // the app gets the reason as its tool's answer, but never more than a file of its kind may hold.
+  const ends = sent.status === 401 || sent.status === 413;
+  const most = mostRead(call);
+  while (!ends && tail === undefined && read <= most) await piece();
+  if (tail === undefined) {
     await tooLarge();
     const refused = (await sent.json().catch(() => undefined)) as Fields | undefined;
-    return refusal(id, sent.status, String(refused?.error ?? "file_refused"), refused);
+    return refusal(
+      id,
+      sent.ok ? 413 : sent.status,
+      String(refused?.error ?? "file_refused"),
+      refused,
+    );
   }
-  // Refused for another reason before all of it was read: the rest is dropped, so that the app gets
-  // the reason as its tool's answer.
-  for (let dropped = 0; tail === undefined; )
-    if ((dropped += (await piece()).length) > MAX_DRAINED) throw await tooLarge();
-  const rest = [tail];
-  if (!(await fill(rest, max))) throw await tooLarge();
-  return { text: `${head}""${text(Buffer.concat(rest))}`, byteLength: max, sent };
+  try {
+    body ??= await message();
+  } catch {
+    throw await tooLarge();
+  }
+  return { text: body, byteLength: max, sent };
 }

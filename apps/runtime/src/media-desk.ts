@@ -631,26 +631,37 @@ const DESK_REFUSED = {
     "This file's words include language this world doesn't allow, so it was deleted and nothing was kept.",
   budget: "This world has used up its budget for files, so nothing was kept.",
 } as const;
-/** The desk answers that mean a check, or the desk, is down, and `unreachable`: nothing was judged. */
-const NOT_CHECKED = ["unreachable", "check-failed", "timeout", "busy", "photos-off"] as const;
-const MEDIA_OUTCOMES = [
-  ...(Object.keys(DESK_REFUSED) as (keyof typeof DESK_REFUSED)[]),
-  ...NOT_CHECKED,
-] as const;
-
-/** The sentence a player hears for an upload that couldn't be checked, whatever the cause. */
-export const NOT_CHECKED_REASON =
-  "It couldn't be checked just now, so nothing was kept. Carry on playing, and try again later.";
+/** The desk's categories for a file it didn't judge, each with its sentence, and the world's own. */
+const NOT_CHECKED = {
+  "check-failed": "This file couldn't be checked, so it was deleted and nothing was kept.",
+  timeout: "Checking this file took too long, so it was deleted and nothing was kept.",
+  busy: "Too many files are being checked right now. Please try again in a little while.",
+  "photos-off": "Photos can't be accepted right now, so nothing was kept.",
+  /** The desk never had all of it. */
+  unreachable:
+    "It couldn't be checked just now, so nothing was kept. Carry on playing, and try again later.",
+  /** The desk had all of it, and its answer never came. */
+  expired:
+    "We never heard how its check went. Ask about it again, or delete it to be sure nothing is kept.",
+} as const;
 const NO_LONGER_ALLOWED =
   "This world no longer takes this kind of file, so it was deleted and nothing was kept.";
-/** An upload refused when its receipt came, because the player or the world had no room left. */
-const NO_ROOM: Readonly<Record<string, string>> = {
+/** Why the world itself keeps nothing of an upload the desk may have passed. */
+const NOT_KEPT = {
+  "not-allowed": NO_LONGER_ALLOWED,
+  erased: "You deleted this file, so nothing was kept.",
   "player-muted":
     "A moderator muted you before this file was kept, so it was deleted and nothing was kept.",
   "player-limit":
     "You've brought as many of these as this world lets one player bring, so it was deleted and nothing was kept.",
   "world-limit":
     "This world has taken as many of these as it can hold, so it was deleted and nothing was kept.",
+} as const;
+/** The one sentence for each outcome of an upload that didn't pass. */
+const OUTCOME_REASONS: Readonly<Record<string, string>> = {
+  ...DESK_REFUSED,
+  ...NOT_CHECKED,
+  ...NOT_KEPT,
 };
 
 export type MediaUploadState = "checking" | "passed" | "refused" | "unchecked";
@@ -660,7 +671,7 @@ export interface MediaUpload {
   readonly uploadId: string;
   readonly kind: MediaKind;
   readonly state: MediaUploadState;
-  /** Refused or unchecked: what the desk answered, `unreachable`, `expired` or `not-allowed`. */
+  /** Refused or unchecked: what the desk answered, or the world's own outcome (`NOT_CHECKED`, `NOT_KEPT`). */
   readonly outcome?: string;
   /** Passed: the item the desk's receipt named. */
   readonly item?: string;
@@ -707,15 +718,7 @@ function view(row: MediaUploadRow): MediaUpload {
 /** An upload for the player's status: its state, and in plain words why when it didn't pass. */
 export function followUpload(row: MediaUploadRow): Record<string, unknown> {
   const upload = view(row);
-  const reason =
-    upload.state === "unchecked"
-      ? NOT_CHECKED_REASON
-      : upload.state === "refused"
-        ? upload.outcome === "not-allowed"
-          ? NO_LONGER_ALLOWED
-          : (NO_ROOM[upload.outcome ?? ""] ??
-            DESK_REFUSED[upload.outcome as keyof typeof DESK_REFUSED])
-        : undefined;
+  const reason = upload.outcome === undefined ? undefined : OUTCOME_REASONS[upload.outcome];
   return { ...upload, ...(reason && { reason }) };
 }
 
@@ -1041,7 +1044,7 @@ export interface MediaRequest {
   readonly item?: string;
   /** Erase: the brought thing, by its id in the world, in place of its item. */
   readonly thing?: string;
-  /** Collect: the upload the answer is for. */
+  /** Collect: the upload the answer is for. Erase: the caller's upload, in place of its item. */
   readonly uploadId?: string;
   /** Consent: the version of the notice the player says yes to, or false to take the yes back. */
   readonly agree?: string | false;
@@ -1088,11 +1091,11 @@ const uuid = (value: unknown, path: string, what: string): string => {
 
 export function decodeMediaRequest(route: MediaPath, value: unknown): MediaRequest {
   const v = record(value, "media");
-  // An erase names its item, or the thing it became.
+  // An erase names its item, the thing it became or the upload it was sent as.
   // A file is asked for by the caller's play, or by the item they brought.
   const fields =
-    route === "erase" && "thing" in v
-      ? ["thing"]
+    route === "erase" && ("thing" in v || "uploadId" in v)
+      ? ["thing" in v ? "thing" : "uploadId"]
       : route === "file" && "item" in v
         ? ["item"]
         : routeKeys[route];
@@ -1125,7 +1128,7 @@ export function decodeMediaRequest(route: MediaPath, value: unknown): MediaReque
         presents: literal(v.presents, CLIENT_PRESENTS, "media.presents"),
       }),
     };
-  if (route === "collect")
+  if (fields[0] === "uploadId")
     return { scope, uploadId: uuid(v.uploadId, "media.uploadId", "upload id") };
   if (fields[0] === "thing") return { scope, thing: decodeOpaqueId(v.thing, "ObjectId") };
   return { scope, item: uuid(v.item, "media.item", "desk item id") };
@@ -1425,6 +1428,39 @@ async function eraseItem(
 }
 
 /**
+ * The item the caller's upload gave, for them to erase though the world never heard of it: the
+ * desk's answer lasts a day, its file until it is erased. The desk works the item out from the
+ * player and the upload, so an id that isn't theirs names nothing of anyone's. While the file may
+ * still be in its check there is nothing to erase yet.
+ */
+async function uploadedItem(
+  port: MediaDeskPort,
+  authorization: RuntimeAuthorizationContext,
+  scope: RuntimeScope,
+  sender: string,
+  uploadId: string,
+): Promise<
+  | { readonly refusal: MediaAnswer }
+  | { readonly item: string; readonly row: MediaUploadRow | undefined }
+> {
+  const row = await port.uploads((store) => store.find(authorization, scope, uploadId));
+  if (row?.item !== undefined) return { item: row.item, row };
+  const answer = await askDeskAnswer(port, scope, sender, uploadId);
+  if (answer === undefined) return { refusal: refused(502, "media_desk_unreachable") };
+  if (answer.status === "waiting" && row?.state === "checking" && !row.expired)
+    return {
+      refusal: {
+        status: 409,
+        body: {
+          error: "media_still_checking",
+          reason: "This file is still being checked. Delete it once its check is over.",
+        },
+      },
+    };
+  return { item: answer.item, row };
+}
+
+/**
  * Keeps what the desk passed as the caller's own, as the rules stand now, and marks their upload.
  * Answers with the refusal that left the upload as it was, or with the thing to take out of the
  * world, where the rules no longer take an item that had been brought.
@@ -1510,9 +1546,10 @@ async function settleUpload(
     withdraw = kept.withdraw;
   } else if (verdict?.status === "refused") {
     // In the desk's own word; a category the world doesn't know wasn't judged.
-    const known = (MEDIA_OUTCOMES as readonly string[]).includes(verdict.category);
-    const outcome = known ? verdict.category : "check-failed";
-    const state = (NOT_CHECKED as readonly string[]).includes(outcome) ? "unchecked" : "refused";
+    const { category } = verdict;
+    const judged = Object.hasOwn(DESK_REFUSED, category);
+    const state = judged ? "refused" : "unchecked";
+    const outcome = judged || Object.hasOwn(NOT_CHECKED, category) ? category : "check-failed";
     await port.uploads((store) => store.answer(authorization, scope, uploadId, { state, outcome }));
   }
   const row = await port.uploads((store) => store.find(authorization, scope, uploadId));
@@ -1614,13 +1651,28 @@ export async function answerMedia(
     return settleUpload(port, uploadId, verdict, scope, context, authorization);
   }
   const asked = scope as MediaDeletionScope;
+  let item = input.item;
+  if (input.uploadId !== undefined) {
+    const sent = await uploadedItem(port, authorization, scope, sender, input.uploadId);
+    if ("refusal" in sent) return sent.refusal;
+    item = sent.item;
+    const kept = await port.items((store) => store.find(authorization, scope, item as string));
+    if (kept === undefined) {
+      const row = sent.row;
+      // Marked erased in the world too, so no receipt for it is ever taken.
+      const own = row && ({ item, kind: row.kind, keep: "file", words: "" } as const);
+      const gone = await eraseItem(port, authorization, scope, item, own, sender);
+      if ("refusal" in gone) return gone.refusal;
+      if (row !== undefined)
+        await port.uploads((store) =>
+          store.answer(authorization, scope, row.uploadId, { state: "refused", outcome: "erased" }),
+        );
+      return { status: 200, body: { erased: true } };
+    }
+  }
   let target: MediaReceipt | undefined;
-  const brought = await port.brought?.find(
-    authorization,
-    asked,
-    (input.item ?? input.thing) as string,
-  );
-  const named = input.item ?? brought?.item;
+  const brought = await port.brought?.find(authorization, asked, (item ?? input.thing) as string);
+  const named = item ?? brought?.item;
   const found =
     named === undefined
       ? undefined
@@ -1630,9 +1682,9 @@ export async function answerMedia(
     return refused(404, "media_item_not_found");
   // The desk knows the item as its sender's, whoever deletes it. One already erased, whose thing is
   // still there because its withdrawal was lost, has nothing left at the desk.
-  const item = target?.item ?? brought!.item;
+  const erasing = target?.item ?? brought!.item;
   const heldAs = target ? sender : brought!.held ? brought!.sender : undefined;
-  const gone = await eraseItem(port, authorization, scope, item, target, heldAs);
+  const gone = await eraseItem(port, authorization, scope, erasing, target, heldAs);
   if ("refusal" in gone) return gone.refusal;
   if (gone.brought === undefined) return { status: 200, body: { erased: true } };
   const { here, elsewhere, thing } = gone.brought;

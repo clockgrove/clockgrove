@@ -2,7 +2,7 @@
 // through its host's connection sends a file as the member that connection is signed in as.
 import { fromJsonSchema, type JsonSchemaType, type McpServer } from "@modelcontextprotocol/server";
 import { appOnly, kind, message, object, text } from "./guest-tools/schema.js";
-import { missingFile } from "./guest-tools/send-file.js";
+import { isKind, missingFile } from "./guest-tools/send-file.js";
 import { type FileSender, UPLOAD } from "./mcp-file.js";
 import type { WorldMcpReadApplication } from "./world-mcp-reads.js";
 
@@ -42,21 +42,22 @@ export const sendMemberFile =
     charge: () => Promise<void>,
   ): FileSender =>
   ({ name, args }, file) => {
-    if (name !== undefined && name !== SEND) return undefined;
+    if (name !== SEND) return undefined;
     return (async () => {
-      const place = message(args.scope);
-      if (place === undefined || typeof args.kind !== "string")
+      const { scope, kind, agree, ...unknown } = args;
+      const place = message(scope);
+      if (place === undefined || !isKind(kind) || Object.keys(unknown).length > 0)
         return Response.json(
           { error: "file_not_last", reason: "Put the file last, after its scope and kind." },
           { status: 400 },
         );
       await charge();
-      if (args.agree !== undefined) {
-        const said = { ...place, agree: args.agree };
+      if (agree !== undefined) {
+        const said = { ...place, agree };
         const agreed = await ask(application, credential, "consent", said);
         if (!agreed.ok) return agreed;
       }
-      const query = new URLSearchParams({ version: "1", kind: args.kind });
+      const query = new URLSearchParams({ version: "1", kind });
       for (const [key, value] of Object.entries(place)) query.set(key, String(value));
       return ask(application, credential, `send?${query}`, file);
     })();

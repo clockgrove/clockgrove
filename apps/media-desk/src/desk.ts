@@ -1,7 +1,13 @@
 // The desk: holds a sent file in memory, checks it in a fixed order, cleans it, writes its words and
 // keeps it. No dependency or option turns off holding, matching, the refusals or the cleaning.
 import { createHash, randomUUID } from "node:crypto";
-import { ANSWER_MS, type DeskAnswers, type DeskAnswerView, memoryAnswers } from "./answers.js";
+import {
+  ANSWER_MS,
+  type DeskAnswer,
+  type DeskAnswers,
+  type DeskAnswerView,
+  memoryAnswers,
+} from "./answers.js";
 import {
   blurBoxes,
   CleanError,
@@ -170,7 +176,7 @@ export interface Desk {
   counts(): OwnerCounts;
   /** Files held in memory right now. */
   heldCount(): number;
-  /** Resolves once the store has confirmed every erasure the desk started. */
+  /** Resolves once the store has confirmed every erasure, and every corrected answer, the desk started. */
   settled(): Promise<void>;
   /**
    * Lists the store's holding place and erases every item no check is working on that is older
@@ -363,6 +369,9 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   const erasing = new Map<string, Promise<void>>();
   // Ids written to the store's holding place by a check still under way; the sweep leaves them.
   const working = new Set<string>();
+  // Passes the desk took back while their answer may still reach the store: what it says instead,
+  // until the store says the same.
+  const takenBack = new Map<string, DeskAnswer>();
   // The SHA-256 of every file a player sent, its clean copy and its kept copy: never made from.
   // The kept copies' digests are saved with the ledger, so a restart forgets none of them.
   const keptMedia = new Set<string>(loaded.playerMedia ?? []);
@@ -389,6 +398,9 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   const settling = new Set<Promise<void>>();
   // Checks under way, from the file's arrival to its finish or correction: `close` drains them.
   const checking = new Set<Promise<unknown>>();
+  // Answers of passes taken back, not yet corrected in the store: `close` waits for them too, since
+  // the desk that follows knows only what the store says.
+  const correcting = new Set<Promise<void>>();
   // Set when `close` starts: nothing new is admitted or appealed, while the checks under way drain
   // with the save loop still running for them; `closed` follows once they have.
   let closing = false;
@@ -857,14 +869,35 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   }
 
   /**
-   * Counts the pass, saves it, finishes the item and keeps the answer for the world, all within the deadline: only then is it a kept item whose file can be sent. If the save,
-   * the finish or the answer fails or the deadline passes, the receipt never reaches the sender:
-   * the item is erased, the pass uncounted, and the sender refused.
+   * Replaces a pass that was taken back in the store of answers, once its own write settled: a write
+   * the deadline left behind can still land, with a receipt that holds the item's words. Tries until
+   * the store holds the refusal alone; until then the desk answers it from memory.
+   */
+  async function correctAnswer(refused: DeskAnswer, writing: Promise<void>): Promise<void> {
+    await writing.catch(noop);
+    for (let wait = eraseRetryMs; ; wait = Math.min(wait * 2, MAX_ERASE_RETRY_MS)) {
+      try {
+        await bounded(deadlineMs, () => answers.erase(refused.item));
+        await bounded(deadlineMs, () => answers.record(refused, now() + ANSWER_MS));
+        break;
+      } catch {
+        await sleep(wait);
+      }
+    }
+    takenBack.delete(refused.item);
+  }
+
+  /**
+   * Counts the pass, saves it, finishes the item and keeps the answer for the world, all within the
+   * deadline: only then is it a kept item whose file can be sent, and its answer one the world can
+   * read. If the save, the finish or the answer fails or the deadline passes, the receipt never
+   * leaves the desk: the item is erased, the pass uncounted, and the sender refused.
    */
   async function finalize(state: AdmissionState, passed: Passed): Promise<IntakeResult> {
     const deadline = state.expiry.signal;
     counts.passed += 1;
     let finishing: Promise<void> | undefined;
+    let answering: Promise<void> | undefined;
     try {
       await savedThrough(markChanged(), deadline);
       // Under `words` the item is never kept: the erase confirms, by reading the store, that
@@ -873,15 +906,23 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
         passed.keep === "file" ? keeper.finish(passed.item) : keeper.erase(passed.item),
       );
       await within(deadline, () => finishing ?? Promise.resolve());
-      await within(deadline, () => keepAnswer(state.ticket, passed));
+      deadline.throwIfAborted();
+      answering = keepAnswer(state.ticket, passed);
+      await within(deadline, () => answering ?? Promise.resolve());
       return passed;
     } catch {
       counts.passed -= 1;
       discard(passed.item, finishing);
-      const refused = await refuseWithAppeal(
-        state.ticket,
-        deadline.aborted ? "timeout" : "check-failed",
-      );
+      const category = deadline.aborted ? "timeout" : "check-failed";
+      if (answering !== undefined) {
+        const { reason } = refusal(category);
+        const instead = { item: passed.item, status: "refused", category, reason } as const;
+        takenBack.set(passed.item, instead);
+        const corrected = correctAnswer(instead, answering);
+        correcting.add(corrected);
+        void corrected.finally(() => correcting.delete(corrected));
+      }
+      const refused = await refuseWithAppeal(state.ticket, category);
       // The correction stays marked until a save holds it, however long the store is out.
       markChanged();
       return refused;
@@ -1057,6 +1098,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       }
       await Promise.allSettled([...admitting, ...checking]);
     }
+    while (correcting.size > 0) await Promise.all([...correcting]);
     closed = true;
     wake?.();
     await loopDone;
@@ -1227,7 +1269,8 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     },
 
     async settled() {
-      while (erasing.size > 0) await Promise.all([...erasing.values()]);
+      while (erasing.size > 0 || correcting.size > 0)
+        await Promise.all([...erasing.values(), ...correcting]);
     },
 
     sweep,
@@ -1298,7 +1341,11 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       if (request === undefined) return undefined;
       // Another world's or another player's request gives another id, which has no answer.
       const item = itemOf(request);
-      return (await answers.read(item, now())) ?? { item, status: "waiting" };
+      const kept = await answers.read(item, now());
+      // Looked at after the read: a pass counts only once its check is over, and never once taken back.
+      const instead = takenBack.get(item);
+      if (instead !== undefined) return instead;
+      return kept === undefined || working.has(item) ? { item, status: "waiting" } : kept;
     },
 
     async erase(worldRequestToken) {

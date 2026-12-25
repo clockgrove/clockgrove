@@ -55,11 +55,14 @@ const steps: readonly {
   {
     name: "game_media_delete",
     description:
-      "Really deletes a photo or recording the player brought into this private game (the world's owner may delete anyone's): the media desk erases the file, the game erases its words, characters forget it, and the thing leaves the game for good, undo included. Name it by `thingId`, its id in look, or by `item`, the desk's item id. It can't undo copies in the player's own messages or saved by them or anyone who opened it, a line a character has already said about it, or this chat until it ends.",
-    properties: { thingId: text, item: uuid },
-    optional: ["thingId", "item"],
+      "Really deletes a photo or recording the player brought into this private game (the world's owner may delete anyone's): the media desk erases the file, the game erases its words, characters forget it, and the thing leaves the game for good, undo included. Name it by `thingId`, its id in look, by `item`, the desk's item id, or by `uploadId`, for a file they sent and never heard the end of. It can't undo copies in the player's own messages or saved by them or anyone who opened it, a line a character has already said about it, or this chat until it ends.",
+    properties: { thingId: text, item: uuid, uploadId: uuid },
+    optional: ["thingId", "item", "uploadId"],
     annotations: { readOnlyHint: false, destructiveHint: true },
-    asks: ({ thingId, item }) => ["erase", thingId === undefined ? { item } : { thing: thingId }],
+    asks: ({ thingId, item, uploadId }) => [
+      "erase",
+      thingId ? { thing: thingId } : item ? { item } : { uploadId },
+    ],
   },
 ];
 

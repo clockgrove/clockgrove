@@ -473,6 +473,13 @@ it("keeps the words beside the history, lets characters quote them without effec
     thing: "withdrawn",
   });
   expect(game()).toEqual(won);
+  // What they sent and never collected they delete by its upload.
+  const uploadId = await uncollected(call, id, bo);
+  expect(desk.files.size).toBe(1);
+  await call(`${id}/media/erase`, bo, { version: 1, uploadId });
+  expect(desk.files.size).toBe(0);
+  const { upload } = await call(`${id}/media/collect`, bo, { version: 1, uploadId });
+  expect(upload).toMatchObject({ state: "refused", outcome: "erased" });
   await games.close();
 }, 30_000);
 

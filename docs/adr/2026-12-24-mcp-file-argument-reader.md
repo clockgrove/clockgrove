@@ -29,15 +29,22 @@ exchanges of at most 128 KiB, and the MCP SDK parses a body only whole.
 
 Allow a narrow format exception in `apps/runtime/src/mcp-file.ts`. It is not a JSON parser. It reads
 up to the 128 KiB limit; a body that fits is parsed by `JSON.parse` as before. In a longer one it
-finds the string left open there, closes the brackets around it and gives that to `JSON.parse`. Only
-when the result is a call whose last argument so far is `upload` does it go on: it passes the string
-up to its closing quote on as bytes, decoded by `Buffer`, and lets the SDK parse the exchange with an
-empty `upload`. Anything else over the limit is refused as before.
+finds, within the limit, the `upload` argument of the message's `params.arguments`, closes the
+brackets around it and gives that to `JSON.parse`. Only when the result is a `tools/call` that names a
+tool that takes a file does it go on: it passes the string up to its closing quote on as bytes,
+decoded by `Buffer`. Before it ends the file it reads the rest of the message and has `JSON.parse`
+read it whole, with an empty `upload`; a message that is not the call it began as breaks the file off.
+Anything else over the limit is refused as before.
 
 ## Consequences
 
 - `upload` must be the last argument of a large call; the tool says so, and a call with the sender,
-  kind or place after it is refused with `file_not_last`.
+  kind or place after it is refused with `file_not_last`. The method and the tool's name come before
+  the arguments, as the MCP SDK's own client writes them; `jsonrpc` and `id`, which it writes last, are
+  checked before the file ends.
+- A yes (`agree`) is recorded before the file is read, since nothing is taken without one. A message
+  found malformed after its file leaves that yes, which its player can take back.
 - `apps/runtime/test/media-send.journey.postgres.test.ts` sends a file over 1 MiB through the MCP SDK's
-  own client and compares every byte.
+  own client and compares every byte; `mcp-file.journey.test.ts` cuts the body in chunks of several
+  sizes.
 - If the SDK or a parser for Workers gains streamed string arguments, this file goes.
