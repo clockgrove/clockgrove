@@ -188,6 +188,7 @@ doesn't link here.
 - [packages/kernel/docs/executor.md](../packages/kernel/docs/executor.md): acts that leave the clock where it was
 - [packages/kernel/docs/lifecycle.md](../packages/kernel/docs/lifecycle.md): births, ages and deaths that fall due
 - [packages/kernel/docs/live-world.md](../packages/kernel/docs/live-world.md): needs settled up to the world's clock
+- [packages/kernel/docs/orders.md](../packages/kernel/docs/orders.md): characters sent off with an order, and when word comes back
 - [packages/kernel/docs/relationships.md](../packages/kernel/docs/relationships.md): feelings that fade with time
 - [packages/kernel/docs/rules.md](../packages/kernel/docs/rules.md): the order of rules that fire at one time
 - [packages/kernel/docs/scheduler.md](../packages/kernel/docs/scheduler.md): catching up on time that has passed

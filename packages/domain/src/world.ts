@@ -161,6 +161,14 @@ import {
 } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
 import {
+  MAX_ORDERS,
+  type OrderEventData,
+  reduceOrderEvent,
+  validateOrders,
+  validateOrdersAt,
+  type WorldOrder,
+} from "./orders.js";
+import {
   applyOwnershipConsent,
   applyOwnershipPass,
   lapseOwnership,
@@ -426,6 +434,8 @@ export interface WorldNeeds {
 
 export interface WorldState {
   readonly promises?: readonly WorldPromise[];
+  /** Orders players gave characters, in id order; absent until the first. */
+  readonly orders?: readonly WorldOrder[];
   readonly confrontations?: readonly ConfrontationProgress[];
   /** Characters and players talking with each other; absent while nobody is. */
   readonly exchanges?: readonly Exchange[];
@@ -596,6 +606,7 @@ export type WorldEvent = WorldEventScope &
               type: "social.lead-followed";
               payload: Readonly<{ guideId: string; invitationId: string; movementId: string }>;
             }>
+          | OrderEventData
           | PromiseEventData
           | ConfrontationEventData
           | CharacterEventData
@@ -933,6 +944,10 @@ export function validateWorldState(state: WorldState): void {
   if (Object.hasOwn(state, "boundaryExchanges"))
     validateOwnedPart(state.boundaryExchanges, validateBoundaryExchangeState);
   if (Object.hasOwn(state, "plots")) validateOwnedPart(state.plots, validatePlotState);
+  if (Object.hasOwn(state, "orders")) {
+    validateOwnedPart(state.orders, validateOrders);
+    validateOrdersAt(state.orders!, state.simulationTime);
+  }
   if (Object.hasOwn(state, "claims")) validateOwnedPart(state.claims, validateWorldClaims);
   if (Object.hasOwn(state, "trades")) validateOwnedPart(state.trades, validateTradeState);
   if (Object.hasOwn(state, "commons")) validateOwnedPart(state.commons, validateStateCommons);
@@ -1276,6 +1291,7 @@ const STATE_PARTS: Partial<Record<keyof WorldState, StatePart>> = {
     Number.POSITIVE_INFINITY,
   ),
   trades: statePart(validateTradeState, (r: TradeOffer) => r.tradeId, MAX_OPEN_TRADES),
+  orders: statePart(validateOrders, (r: WorldOrder) => r.orderId, MAX_ORDERS),
   processes: statePart(validateWorldProcessState, (r: WorldProcessState) => r.processId, 64),
   surfaces: statePart(
     validateSurfaceState,
@@ -1433,6 +1449,8 @@ function validateChange(before: WorldState, next: WorldState, changes: EntityCha
     }
     validatePromisesAt(next.promises ?? [], next.simulationTime);
   }
+  if (next.orders !== before.orders || next.simulationTime !== before.simulationTime)
+    validateOrdersAt(next.orders ?? [], next.simulationTime);
   for (const [key, part] of Object.entries(STATE_PARTS) as [keyof WorldState, StatePart][])
     if (next[key] !== before[key] && Object.hasOwn(next, key))
       validateChangedPart(before[key], next[key], part);
@@ -1612,12 +1630,14 @@ export function advanceWorldClock(
     | "revision"
     | "simulationTime"
     | "promises"
+    | "orders"
   >,
   event: Extract<WorldEvent, { type: "time.advanced" }>,
 ): Pick<WorldState, "revision" | "simulationTime"> {
   const advanced = advancedBy(state, event);
   requireNoPayload(event);
   validatePromisesAt(state.promises ?? [], advanced.simulationTime);
+  validateOrdersAt(state.orders ?? [], advanced.simulationTime);
   return advanced;
 }
 
@@ -1783,6 +1803,15 @@ export function reducePlaceEvent(
         promises: state.promises!.filter((p) => p !== promise),
       });
     }
+    case "order.given":
+    case "order.moved":
+    case "order.told":
+    case "order.tried":
+    case "order.held":
+    case "order.stopped":
+    case "order.arrived":
+    case "order.reported":
+      return nextWorldState(state, { ...advanced, ...reduceOrderEvent(state, event) });
     case "social.waited":
     case "social.refused":
     case "social.told":

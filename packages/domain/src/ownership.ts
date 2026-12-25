@@ -249,6 +249,22 @@ export function withheldFrom(
   return { ...found, owner };
 }
 
+/**
+ * Whose the thing is when those who act on it together may not harm it: one of them, or their
+ * household, owning it is a yes, and else each of them needs its owner's.
+ */
+export function withheldFromDoers(
+  state: OwnedWorld,
+  policy: OwnershipPolicy | undefined,
+  thingId: string,
+  doers: readonly Holder[],
+): ReturnType<typeof withheldFrom> {
+  const [theirs] = doers.flatMap((who) => withheldFrom(state, policy, thingId, who) ?? []);
+  return theirs && !doers.some((who) => owns(state, policy, theirs.owner, who))
+    ? theirs
+    : undefined;
+}
+
 /** One passing of a thing from one owner to another, as an event records it. */
 export interface OwnershipPass {
   readonly objectId: ObjectId;

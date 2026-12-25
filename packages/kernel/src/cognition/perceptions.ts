@@ -247,6 +247,7 @@ export function worldPerceptionInput(
 ) {
   const event = source.kernelEvent;
   if (!PERCEIVABLE.has(event.type)) return {};
+  if (event.type === "order.tried" && event.payload.fetched === undefined) return {};
   const entities = state.entities;
   const role = (name: "actor" | "target"): string | null => {
     const id =
@@ -275,10 +276,10 @@ export function worldPerceptionInput(
   if (spaceId === null || (actorId === null && targetId === null)) return result;
   const payload = event.payload as { readonly regionId?: unknown };
   const regionIds = typeof payload.regionId === "string" ? [payload.regionId] : [];
-  // A call is heard, whatever sense the world's other events reach by, unless the policy says.
+  // Words are heard, whatever sense the world's other events reach by, unless the policy says.
   const modality =
     policy.modalities[event.type] ??
-    (event.type === "character.called" ? "sound" : policy.modality);
+    (event.type === "character.called" || event.type === "order.told" ? "sound" : policy.modality);
   const recipientId =
     event.type === "confrontation.resolved"
       ? event.payload.residentId

@@ -193,8 +193,8 @@ Cognitive and interpreted entities offer Talk until death. Actors and canonical 
 
 Why’s optional `perceivedCause` names the event a character's own rule answered, and its command, one of `links.parents`.
 
-Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition) and `visitorReferee` require matching
-`public_scene` journal `eventId` in `grounding.citations`. Irreversible acts carry `confirmed:true`.
+Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition), `visitorReferee` and [`orderSteps`](../../packages/kernel/docs/orders.md) require matching
+`public_scene` `eventId` in `grounding.citations`. Irreversible acts carry `confirmed:true`.
 `visitorReferee` includes `eventId`, engine `reason`, boolean `changed` and
 `disclosure` (`voiceMode:"interpreted"`, `text:"AI decision"`).
 Refusals allow known `code` values. Only successful strikes carry `mark` (1–3)/`lost:{kind,quantity}` or confirmation.

@@ -58,6 +58,8 @@ export interface VisitorMap {
         readonly high?: true;
         /** It will not hold still for one person: someone must steady it (together.md). */
         readonly steady?: true;
+        /** World minutes a character sent through it takes ([orders](../../docs/orders.md)). */
+        readonly minutes?: number;
       };
     }[];
     readonly dark?: boolean;

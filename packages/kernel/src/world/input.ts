@@ -132,6 +132,22 @@ export interface WorldKernelInput
   readonly along?: readonly ObjectId[];
   /** What the kernel's containment does not say about things; absent means nothing to say. */
   readonly outOfReach?: OutOfReach;
+  /** What the step reads beside the world for the orders under way; absent, there is nothing to say. */
+  readonly orderFacts?: OrderFacts;
+}
+
+/** What a caller keeps beside the world that a step of an order meets, as it is when the step runs. */
+export interface OrderFacts {
+  /** Things in the hands of a visitor or a character, by the caller's ledger. */
+  readonly carried: readonly string[];
+  /** The characters whose hands hold any of those. */
+  readonly holding: readonly string[];
+  /** Places sent to that are dark, and the rooms where a flame lights each. */
+  readonly dark: readonly { readonly spaceId: string; readonly litFrom: readonly string[] }[];
+  /** What burns, wherever it is; nothing when no place sent to is dark. */
+  readonly burning: readonly string[];
+  /** Where each visitor is. */
+  readonly present: readonly { readonly personaId: string; readonly spaceId: string }[];
 }
 
 /** Things no character can take, by a ledger the caller keeps beside the world's containment. */

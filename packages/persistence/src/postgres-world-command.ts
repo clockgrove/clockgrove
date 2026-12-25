@@ -64,6 +64,7 @@ import {
   decodeEpisodeRecorded,
   isAuthoringCommandType,
 } from "@clockgrove/contracts";
+import { nextStepAt, passesOrder } from "./place-deadline.js";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import type { JournalFailureStage } from "./postgres-journal.js";
@@ -537,8 +538,6 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           );
         } else if (request.command.type === MEDIA_WITHDRAWAL)
           admitted = await lockedGoneThing(this.client, place, request.command.payload);
-        const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
-        const holds = readsPossessions(request.command) || learning?.possessions;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
         const clockPolicy = await readTimelineClockPolicy(this.client, key);
@@ -664,6 +663,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               >;
             }
           }
+          const passes = passesOrder(nextStepAt(locked.document.state.orders), request.command);
+          const asked = PlaceVisitors.asked(request, caller, visitorPolicy, passes);
+          const holds = readsPossessions(request.command) || learning?.possessions || passes;
           let visiting: Partial<LockedPartitionState> = {};
           if (caller !== undefined || asked.everyone || holds) {
             const visitors = new PlaceVisitors(

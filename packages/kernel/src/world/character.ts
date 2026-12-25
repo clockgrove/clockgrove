@@ -6,6 +6,7 @@ import {
   hasCharacter,
   isCharacter,
   isCharacterText,
+  orderCarriedBy,
   pendingTaskOf,
   type WorldEntity,
   type WorldState,
@@ -133,8 +134,12 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
     rooms.find(({ id }) => id === actor.spaceId)?.exits.includes(toSpaceId) !== true
   )
     return refuse("payload.toSpaceId");
-  // On a lead, or bound by a promise to go, it goes nowhere of its own accord.
-  if (actor.useCondition?.lead !== undefined || pendingTaskOf(state, objectId) !== undefined)
+  // On a lead, on an errand or bound by a promise to go, it goes nowhere of its own accord.
+  if (
+    actor.useCondition?.lead !== undefined ||
+    orderCarriedBy(state, objectId) !== undefined ||
+    pendingTaskOf(state, objectId) !== undefined
+  )
     return refuse("input.attribution");
   const along = input.along ?? [];
   const moving = withContents(state.entities, [objectId, ...along]);

@@ -42,7 +42,8 @@ far as the visitor could know them, unless:
 - it goes back to its owner.
 
 Setting a thing down and carrying it through a door are never refused. When a visitor asks a character
-to do it, both need the owner's yes; when either is the owner, that is the yes.
+to do it, or [sends one](../../kernel/docs/orders.md) for the thing, both need the owner's yes; when either is
+the owner, that is the yes.
 
 The other two consent rules hold beside this one. What use does to a thing is on record, and the
 world's owner puts it back with `object.restore {objectId}` (`runtime:world-repair`; refused to

@@ -20,6 +20,7 @@ import "./shared-go.js";
 import "./shared-carry.js";
 import "./shared-use.js";
 import "./shared-ask.js";
+import "./shared-order.js";
 import "./shared-attempt.js";
 import "./shared-emote.js";
 import "./shared-bring.js";

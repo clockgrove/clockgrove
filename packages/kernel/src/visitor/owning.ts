@@ -7,6 +7,7 @@ import {
   owns,
   type WorldState,
   withheldFrom,
+  withheldFromDoers,
 } from "@clockgrove/domain";
 import type { VisitorSenses } from "./knowledge.js";
 import { capital, thingName } from "./loads.js";
@@ -102,10 +103,9 @@ export function consentDenial(
     typeof to === "string" ? (ownerOf(state, ownership, to)?.owner ?? undefined) : to;
   const acting = doers(taker);
   for (const id of ids) {
-    const [theirs] = acting.flatMap((who) => withheldFrom(state, ownership, id, who) ?? []);
+    const theirs = withheldFromDoers(state, ownership, id, acting);
     if (theirs === undefined) continue;
     const { owner } = theirs;
-    if (acting.some((who) => owns(state, ownership, owner, who))) continue;
     if (receiver !== undefined) {
       if (receiver.kind === "household") {
         if (owner.kind === "household" && owner.householdId === receiver.householdId) continue;

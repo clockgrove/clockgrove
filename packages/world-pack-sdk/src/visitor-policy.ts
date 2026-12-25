@@ -136,9 +136,13 @@ function foundMedia(media: unknown, path: string, thing: string): FoundMedia {
   };
 }
 
+/** Decision: a week, so that a way there and back still fits an order's thirty days. */
+const MAX_WAY_MINUTES = 10_080;
+
 /**
  * What a passage allows a carrying visitor: how wide it is, the grams it bears, and a climb; and
- * whether it takes a second person: `high` a leg up, `steady` someone steadying it.
+ * whether it takes a second person: `high` a leg up, `steady` someone steadying it. `minutes` is the
+ * world time it takes a character sent through it with an order.
  */
 export interface VisitorWay {
   readonly width?: "tight" | "ordinary" | "wide";
@@ -146,6 +150,7 @@ export interface VisitorWay {
   readonly climb?: true;
   readonly high?: true;
   readonly steady?: true;
+  readonly minutes?: number;
 }
 
 interface VisitorExit {
@@ -160,7 +165,7 @@ function way(value: unknown, path: string): VisitorWay {
   const raw = exact(
     value,
     [],
-    ["width", "bears", "climb", "high", "steady"],
+    ["width", "bears", "climb", "high", "steady", "minutes"],
     path,
     "INVALID_POLICY",
   );
@@ -174,12 +179,19 @@ function way(value: unknown, path: string): VisitorWay {
     bears = nonNegativeInteger(raw.bears, `${path}.bears`, "INVALID_POLICY");
     if (!bears) fail("INVALID_POLICY", `${path}.bears`, "expected positive grams");
   }
+  let minutes: number | undefined;
+  if (Object.hasOwn(raw, "minutes")) {
+    minutes = nonNegativeInteger(raw.minutes, `${path}.minutes`, "INVALID_POLICY");
+    if (!minutes || minutes > MAX_WAY_MINUTES)
+      fail("INVALID_POLICY", `${path}.minutes`, "expected 1 to 10080 minutes");
+  }
   return {
     ...(Object.hasOwn(raw, "width") && { width: raw.width as NonNullable<VisitorWay["width"]> }),
     ...(bears !== undefined && { bears }),
     ...(raw.climb === true && { climb: true as const }),
     ...(raw.high === true && { high: true as const }),
     ...(raw.steady === true && { steady: true as const }),
+    ...(minutes !== undefined && { minutes }),
   };
 }
 

@@ -303,7 +303,7 @@ holds depends on its hands, its strength and each thing's mass and size, read fr
 [plain facts](facts.md). Omit it and visitors carry as before. Any other value refuses with
 `INVALID_POLICY` at `.carrying`.
 
-An exit may add `way: {width?, bears?, climb?, high?, steady?}`:
+An exit may add `way: {width?, bears?, climb?, high?, steady?, minutes?}`:
 
 - `width` is `tight`, `ordinary` (the default) or `wide`.
 - `bears` is the positive integer grams the way takes.
@@ -311,6 +311,8 @@ An exit may add `way: {width?, bears?, climb?, high?, steady?}`:
 - `high: true` marks a way out of one person's reach. It takes a leg up from someone there.
 - `steady: true` marks a way that will not hold still for one person, such as a loose ladder.
   Someone must steady it.
+- `minutes` is how many world minutes, 1 to 10,080, the way takes a character sent through it with an
+  [order](../../kernel/docs/orders.md); five when omitted. A player's own move is unchanged.
 
 `high` and `steady` apply in any shared game ([together](../../kernel/docs/together.md)),
 whether or not it carries. The space a `high` or `steady` way leaves must have another way out,

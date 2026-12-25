@@ -45,6 +45,8 @@ something that stays cannot be led out. Of an animal they have not found, a visi
 
 ## Asking
 
+To send one on an errand, see [orders](orders.md).
+
 `visitor.ask` holds a `characterId` and one `action`:
 
 - `{kind:"go", exit}`
@@ -122,7 +124,7 @@ read. A character never answers what it missed.
 | --- | --- | --- |
 | `character.turn` | `towardId` | the thing is not in the character's room |
 | `character.call` | `text`, at most 512 characters | |
-| `character.go` | `toSpaceId`, `reason` | no open exit of its room leads there; it is on a lead or has promised to go; it, or whoever it leads, cannot take the way ([leading](#leading)), or the mobility policy keeps something they take in the room |
+| `character.go` | `toSpaceId`, `reason` | no open exit of its room leads there; it is on a lead or errand, or promised to go; it, or whoever it leads, cannot take the way ([leading](#leading)), or the mobility policy keeps something they take in the room |
 | `portal.open`, `portal.close` | `portalId` | the door is not in the character's room |
 
 A rule may name any catalogued command. Each runs as the character; a gone, dead or carried one is refused. `character.go` crosses one room by the visitor policy's ways, without closed rooms and ways that take two people. It ends its walk and records `character.left` and `character.arrived`. What it holds and whoever it leads go too
@@ -140,8 +142,8 @@ A character stays while a [player](../../../docs/world-and-play.md#player) talks
 - Each word keeps it open five minutes of the player's time.
 - It ends when the player leaves the room or the world or [asks](#asking) the character to go, the
   character dies or it lapses.
-- It is broken off when the character goes by its own rule, keeps a promise to go, or is led away. The
-  player is told why: the rule's `reason`, its promise or the lead.
+- It is broken off when the character goes by its own rule, a promise or an errand, or is led away. The
+  player is told why.
 
 Whispers, emotes and a member's private Talk open none.
 

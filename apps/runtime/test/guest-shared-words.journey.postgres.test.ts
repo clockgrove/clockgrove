@@ -177,6 +177,14 @@ const lighthouse = {
     ],
   },
 } satisfies Partial<Record<VisitorFamilyId, Case>>;
+/** Once the keeper has been sent on an errand. */
+const errand = {
+  ordering: {
+    words: "Keeper, where are you off to?",
+    picks: act("question", { characterId: "beacon.master" }),
+    records: [{ type: "order.held", payload: {} }],
+  },
+} satisfies Partial<Record<VisitorFamilyId, Case>>;
 const TEAR = "I rip my snap to shreds.";
 const town = {
   commons: {
@@ -388,6 +396,7 @@ const UNSAID_BLANKS = ["a0_last", ...[1, 2, 3].flatMap((at) => [`a${at}_first`, 
 const script = Object.fromEntries(
   Object.values({
     ...lighthouse,
+    ...errand,
     ...town,
     ...farm,
     ...building,
@@ -446,7 +455,7 @@ it("turns a guest's own words into one act of every family, or none", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
   expect(
-    [...Object.keys({ ...lighthouse, ...town, ...farm, ...shared }), ...WORDLESS].sort(),
+    [...Object.keys({ ...lighthouse, ...errand, ...town, ...farm, ...shared }), ...WORDLESS].sort(),
   ).toEqual(visitorFamilies.map(({ id }) => id).sort());
   for (const family of visitorFamilies.filter(({ id }) => WORDLESS.includes(id)))
     expect(family.offers({} as never), family.id).toEqual([]);
@@ -488,7 +497,7 @@ it("turns a guest's own words into one act of every family, or none", {
             : item.id === "beacon.glass"
               ? { ...item, light: true }
               : item.id === "beacon.master"
-                ? { ...item, manner: { heeds: ["take"] } }
+                ? { ...item, manner: { heeds: ["go", "take", "drop"] } }
                 : item,
       ),
     }),
@@ -529,7 +538,21 @@ it("turns a guest's own words into one act of every family, or none", {
   });
   expect(await head()).toEqual(still);
 
-  await sayEach(world, token, lighthouse);
+  const { moving, ...here } = lighthouse;
+  await sayEach(world, token, here);
+  // The keeper goes nowhere with the chair in their arms.
+  const keeper = { token, characterId: "beacon.master" };
+  await call("shared_ask", { ...keeper, act: "drop", thingId: "beacon.chair" });
+  const sent = await call("shared_order", {
+    ...keeper,
+    act: "send",
+    place: "beacon.gallery",
+    task: "find",
+    thing: "beacon.chair",
+  });
+  expect(sent.value.outcome).toMatchObject({ status: "committed" });
+  await sayEach(world, token, errand);
+  await sayEach(world, token, { moving });
   // What they wrote is on the print and in no record, and goes with it when their words tear it up.
   const brought = (await events()).find(({ type }) => type === "visitor.brought");
   const print = { token, target: brought!.payload.objectId };

@@ -15,6 +15,7 @@ import {
   decodeDeedPolicy,
   type ObjectId,
   type PerceptionRecordedPayload,
+  type WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
   type Holder,
@@ -190,10 +191,11 @@ export function deedsOfEvent(
   const along =
     event.type === "amount.made"
       ? event.payload.used.slice(1).map(({ objectId }) => objectId)
-      : CARRIES.has(event.type)
-        ? thingsInside(before, (event.payload as { readonly objectId: string }).objectId)
-        : [];
-  for (const id of along) {
+      : event.type === "order.tried"
+        ? event.payload.fetched && thingsInside(before, event.payload.fetched)
+        : CARRIES.has(event.type) &&
+          thingsInside(before, (event.payload as { readonly objectId: string }).objectId);
+  for (const id of along || []) {
     const deed = deedOfEvent(before, event, policy, id);
     if (deed !== undefined && deed.kind !== "gave") deeds.push({ ...deed, inside: true });
   }
@@ -217,6 +219,8 @@ function deedOfEvent(
   let into: string | undefined;
   let kind: DeedKind = "took";
   let part = false;
+  /** The player who sent whoever did it: what is theirs is fetched for them. */
+  let sentBy: string | undefined;
   switch (event.type) {
     case "resource.consumed":
       doerId = event.payload.consumerId;
@@ -259,6 +263,15 @@ function deedOfEvent(
       into = outcome === "taken" ? actorId : placeId;
       break;
     }
+    case "order.tried": {
+      const { orderId, objectId, fetched } = event.payload;
+      if (fetched === undefined) return undefined;
+      doerId = objectId;
+      thingId = fetched;
+      into = objectId;
+      sentBy = before.orders?.find((order) => order.orderId === orderId)?.personaId;
+      break;
+    }
     case "object.retired":
       thingId = event.payload.objectId;
       kind = "broke";
@@ -269,9 +282,14 @@ function deedOfEvent(
   thingId = alongId ?? thingId;
   if (doerId === undefined || !isSomeone(entityOf(before, doerId))) return undefined;
   if (thingId === doerId) return undefined;
-  const doer = { kind: "character", objectId: doerId as ObjectId } as const;
+  const doers: readonly Holder[] = [
+    { kind: "character", objectId: doerId as ObjectId },
+    ...(sentBy === undefined
+      ? []
+      : [{ kind: "persona", personaId: sentBy as WorldPersonaId } as const]),
+  ];
   // What is its household's is its own to do as it likes with; what it may only use is still another's.
-  const { ownerId, allowed } = ownerToDoers(before, policy, thingId, doerId, [doer]);
+  const { ownerId, allowed } = ownerToDoers(before, policy, thingId, doerId, doers);
   // What goes into anything the doer carries is with the doer, whosever the bag is.
   const kept = into !== undefined && keeperOf(before, into) === doerId;
   const taker = into === undefined ? undefined : kept ? doerId : ownerOfThing(before, policy, into);

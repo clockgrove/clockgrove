@@ -82,7 +82,7 @@ export interface VisitorPlace {
   readonly policy: VisitorMap;
   readonly anchor: SpaceId | undefined;
   readonly personaId: string;
-  readonly world: Pick<WorldState, "commons" | "plots" | "simulationTime" | "trades">;
+  readonly world: Pick<WorldState, "commons" | "orders" | "plots" | "simulationTime" | "trades">;
   readonly behavior: WorldBehaviorPolicy;
 }
 

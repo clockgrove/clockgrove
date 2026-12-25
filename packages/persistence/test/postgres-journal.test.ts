@@ -6,14 +6,20 @@ import { processDeadline } from "../src/place-deadline.js";
 import { mapDatabaseError } from "../src/postgres-journal.js";
 
 describe("PostgreSQL journal adapter", () => {
-  it("finds a place's next deadline among its processes, promises and claims", () => {
-    const due = (processes: bigint, promises: bigint, claims: bigint) =>
+  it("finds a place's next deadline among its processes, promises, claims and orders", () => {
+    const due = (processes: bigint, promises: bigint, claims: bigint, orders: bigint) =>
       processDeadline({
         processes: [{ nextAt: processes }],
         promises: [{ deadline: promises }],
         claims: [{ deadline: claims }],
+        orders: [{ nextAt: null }, { nextAt: orders }],
       } as unknown as Parameters<typeof processDeadline>[0]);
-    expect([due(1n, 2n, 3n), due(2n, 1n, 3n), due(3n, 2n, 1n)]).toEqual([1n, 1n, 1n]);
+    expect([
+      due(1n, 2n, 3n, 4n),
+      due(2n, 1n, 3n, 4n),
+      due(3n, 2n, 1n, 4n),
+      due(4n, 3n, 2n, 1n),
+    ]).toEqual([1n, 1n, 1n, 1n]);
   });
 
   it("preserves SQLSTATE and safe function context from plain driver values", () => {

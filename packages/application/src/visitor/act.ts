@@ -80,6 +80,9 @@ const ANSWERS: ReadonlySet<string> = new Set([
   "already-bound",
   "no-exit",
   "unknown-space",
+  "same-space",
+  "too-many-orders",
+  "no-word",
 ]);
 
 /** An act that changed nothing, with the visitor's own reason. */

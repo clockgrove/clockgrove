@@ -82,7 +82,7 @@ export {
   withoutVisitorFacts,
 } from "./visitor/bodies.js";
 export { canCount, visitorBodySenses } from "./visitor/body-senses.js";
-export { goingAlong, heldByCharacter } from "./visitor/characters.js";
+export { goingAlong, heldByCharacter, LATER_MS } from "./visitor/characters.js";
 export { commonsVisitorMap } from "./visitor/commons-map.js";
 export * from "./visitor/effects.js";
 export * from "./visitor/families.js";
@@ -98,7 +98,7 @@ export {
   type VisitorSenses,
   type VisitorTransition,
 } from "./visitor/knowledge.js";
-export { burningSpaces, visitorDark } from "./visitor/light.js";
+export { burningSpaces, litFrom, visitorDark } from "./visitor/light.js";
 export * from "./visitor/loads.js";
 export type { AskedActKind, ObjectUse, VisitorMap } from "./visitor/map.js";
 export * from "./visitor/mobility.js";

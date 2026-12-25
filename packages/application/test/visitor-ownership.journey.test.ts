@@ -50,7 +50,7 @@ const policy = {
     ...["box", "coins", "logs", "bell", "bag", "purse", "vase"].map((id) => item(id)),
     item(KEEPER, { ...uses, name: "Keeper", proper: true }),
     item("stranger", { targetUses: ["strike"] }),
-    item("porter", { manner: { heeds: ["take", "drop", "use"] } }),
+    item("porter", { manner: { heeds: ["take", "drop", "use", "go"] } }),
   ],
   mobility: {
     archetypes: [{ id: "reference.weather", mobility: "world", container: { open: true } }],
@@ -282,8 +282,8 @@ class World {
 }
 
 /** A world Ada and Bob have both come into. */
-async function town() {
-  const world = new World(ownership);
+async function town(owned = ownership) {
+  const world = new World(owned);
   for (const one of [ada, bob]) expect(await world.act(one, "visitor.join", {})).toBe("");
   return world;
 }
@@ -343,6 +343,41 @@ it("asks the yes of a visitor and of the character they ask, whose is what it ta
   expect(await world.ask(ada, { kind: "drop", objectId: "stone" })).toBe("");
   expect(world.owner("stone")).toBeUndefined();
   await world.replays();
+});
+
+it("lets a character sent for another's thing bring it only by a yes that stands when they are there", async () => {
+  const { open: _open, ...shut } = ownership;
+  const allow = (to: object, allowed = true) => ({
+    ...{ actorId: KEEPER, objectId: "bell", to, allowed },
+  });
+  const porter = { kind: "character", objectId: "porter" };
+  /** What came of sending the porter for the bell, and where it is, with what the keeper says before and since. */
+  const fetched = async (owned: OwnershipPolicy, before: object[], since: object[] = []) => {
+    const world = await town(owned);
+    const say = async (yes: object) =>
+      expect(await world.act(KEEPER, "object.allow", yes)).toBe("");
+    for (const yes of before) await say(yes);
+    const task = { kind: "take", objectId: "bell" };
+    const order = { characterId: "porter", place: "square", task, word: "return" };
+    expect(await world.act(ada, "visitor.order", order)).toBe("");
+    for (const yes of since) await say(yes);
+    const targetTime = world.state.simulationTime + 1_200_000n;
+    const until = { targetTime, maxInputs: 1000, maxEvents: 1000 };
+    expect(await world.act(null, "world.advance", until)).toBe("");
+    await world.replays();
+    return [world.state.orders?.[0]?.outcome?.result, world.thing("bell").spaceId];
+  };
+  const both = [allow(persona(ada)), allow(porter)];
+  const [kept, brought] = [
+    ["refused", "square"],
+    ["done", den.spaceId],
+  ];
+  expect(await fetched(shut, [])).toEqual(kept);
+  expect(await fetched(shut, [allow(persona(ada))])).toEqual(kept);
+  expect(await fetched(shut, both)).toEqual(brought);
+  expect(await fetched(shut, [], both)).toEqual(brought);
+  expect(await fetched(shut, both, [allow(persona(ada), false)])).toEqual(kept);
+  expect(await fetched(ownership, [])).toEqual(brought);
 });
 
 it("names nothing a visitor cannot see in refusing them", async () => {

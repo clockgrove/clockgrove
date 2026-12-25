@@ -62,6 +62,7 @@ import {
   everyThing,
   exceedsMobilityCeiling,
   goneTogether,
+  orderFacts,
   outOfReach,
   possessionsAndChanges,
   thingPairs,
@@ -296,6 +297,7 @@ export function runKernel(
         locked.holdings,
         placementPolicy,
       ),
+      ...orderFacts(state, locked, placementPolicy),
     }) as unknown as WorldKernelInput;
   // On a live world, `state` names its version and holds only its own fields until read whole.
   let state = world?.current ?? locked.document.state;

@@ -1,4 +1,4 @@
-import type { ObjectId } from "@clockgrove/contracts";
+import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type ContainmentPayload,
   type Holder,
@@ -14,6 +14,7 @@ import {
   type WorldEntity,
   type WorldState,
   withheldFrom,
+  withheldFromDoers,
   withInside,
 } from "@clockgrove/domain";
 import { thingsScope } from "../scopes.js";
@@ -53,6 +54,26 @@ export const harmsAnother = (
 ): boolean =>
   withInside(state, thingId).some(
     (id) => withheldFromCharacter(state, policy, id, characterId) !== undefined,
+  );
+
+/**
+ * Whether a character sent by a player may not fetch the thing, for it or what is inside it is
+ * another's: as when they are asked to take what is at hand, both need that owner's yes.
+ */
+export const keptFromErrand = (
+  state: WorldState,
+  { ownership }: Pick<WorldBehaviorPolicy, "ownership">,
+  thingId: string,
+  characterId: string,
+  personaId: string,
+): boolean =>
+  sharedWorld(state) &&
+  withInside(state, thingId).some(
+    (id) =>
+      withheldFromDoers(state, ownership, id, [
+        theCharacter(characterId),
+        { kind: "persona", personaId: personaId as WorldPersonaId },
+      ]) !== undefined,
   );
 
 /** The payload fields in which a command names what it takes, uses up or does away with. */

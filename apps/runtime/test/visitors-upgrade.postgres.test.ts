@@ -39,10 +39,24 @@ import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 const migrations = new URL("../../../db/migrations/", import.meta.url);
-// The release, and the later one that replaces a function it replaced too.
-const upgrade = ["-hold-visitors-in-the-world.sql", "-replay-ownership.sql"]
-  .map((named) => readdirSync(migrations).find((name) => name.endsWith(named))!)
-  .map((release) => readFileSync(new URL(release, migrations), "utf8"))
+const release = readdirSync(migrations).find((name) =>
+  name.endsWith("-hold-visitors-in-the-world.sql"),
+)!;
+const upgrade = readFileSync(new URL(release, migrations), "utf8");
+/** The functions of the database a release replaces, each by its name. */
+const replaced = (text: string) =>
+  [
+    ...text.matchAll(
+      /^CREATE OR REPLACE FUNCTION (clockgrove\.\w+)\([\s\S]*?\bAS (\$\w*\$)[\s\S]*?\2;/gmu,
+    ),
+  ].map(([definition, name]) => ({ definition, name }));
+/** What later releases made of the functions this one replaces. The numbered ones came before the dated. */
+const replacedSince = readdirSync(migrations)
+  .filter((name) => /^\d{12}-.*\.sql$/u.test(name) && name > release)
+  .sort()
+  .flatMap((name) => replaced(readFileSync(new URL(name, migrations), "utf8")))
+  .filter(({ name }) => replaced(upgrade).some((own) => own.name === name))
+  .map(({ definition }) => definition)
   .join("\n");
 
 /** The state as the release before held it: nothing in it says what visitors did. */
@@ -102,7 +116,7 @@ it("gives a stored world the visitors its journal tells of", async () => {
       psqlQuery(fixture.tools, fixture.environment, `BEGIN; ${upgrade} COMMIT;`, {
         viaStdin: true,
       });
-    // What it replaces of the database's functions is what a new database has.
+    // What it replaces of the database's functions is, with the releases after it, what a new database has.
     const functions = () =>
       sql(`SELECT string_agg(pg_get_functiondef(p.oid), '' ORDER BY p.oid::regprocedure::text)
         FROM pg_proc AS p WHERE p.pronamespace='clockgrove'::regnamespace AND p.prokind='f'`);
@@ -120,6 +134,8 @@ it("gives a stored world the visitors its journal tells of", async () => {
         stateHash: written.stateHash,
       });
     }
+    if (replacedSince)
+      await psqlQuery(fixture.tools, fixture.environment, replacedSince, { viaStdin: true });
     expect(await functions()).toBe(declared);
 
     // Found after another thing, one whose ID is a word of the stored form is still found.

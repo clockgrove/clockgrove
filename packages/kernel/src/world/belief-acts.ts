@@ -93,7 +93,7 @@ function isAt(thing: WorldEntity, place: WorldEntity): boolean {
  * A thing to carry, an amount of a kind the pack declares included: no one, no food or water others
  * walk to, and nothing the world stands on.
  */
-function movable(state: WorldState, thing: WorldEntity): boolean {
+export function movable(state: WorldState, thing: WorldEntity): boolean {
   return (
     thing.containment !== undefined &&
     thing.needs === undefined &&
