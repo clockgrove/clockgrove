@@ -65,13 +65,42 @@ export const confrontationScope: Scope = (payload, input) => {
   return { things: strings([consequence?.playerTo, consequence?.residentTo]) };
 };
 
-/** A walk or a passage: the mover's room, and what time changes while they are on their way. */
-export const movingScope: Scope = (payload, input) => ({
-  ...thingsScope("objectId", "portalId")(payload, input),
-  timed: true,
-});
+/**
+ * Whoever has promised to go somewhere by `through`, with what they hold: they go at their time, and
+ * what is in any of those goes too. At most the first `most`, in the order they go. A command that
+ * does not pass a promise's deadline reads nothing of it.
+ */
+const goingBy = (input: WorldKernelInput, through: unknown, most?: number): readonly string[] =>
+  typeof through !== "bigint"
+    ? []
+    : (headerOf(input).promises ?? [])
+        .filter(({ task, deadline }) => task !== undefined && deadline <= through)
+        .sort(
+          (left, right) =>
+            Number(left.deadline > right.deadline) - Number(left.deadline < right.deadline),
+        )
+        .slice(0, most)
+        .flatMap(taskThings);
 
-/** What time alone changes, wherever it is. */
+/**
+ * A walk or a passage: the mover's room, and what time changes while they are on their way, which is
+ * at most one decision interval (`movement.passed-time`).
+ */
+export const movingScope: Scope = (payload, input) => {
+  const { simulationTime } = headerOf(input);
+  return {
+    ...thingsScope("objectId", "portalId")(payload, input),
+    named: goingBy(
+      input,
+      simulationTime === undefined
+        ? undefined
+        : simulationTime + input.pack.pack.policy.decisionIntervalMs,
+    ),
+    timed: true,
+  };
+};
+
+/** What time alone changes, wherever it is, for a command that settles it now and passes no time. */
 export const timedScope: Scope = () => ({ timed: true });
 
 /** A choice an actor makes now: their room, what they could choose, and what time has changed. */
@@ -84,18 +113,26 @@ export const choiceScope: Scope = (payload, input) => ({
   sought: true,
 });
 
+/** A scheduled decision: the choice, and what time brings on the way to when it falls due. */
+export const dueChoiceScope: Scope = (payload, input) => {
+  const { scheduleId } = (input.input as { scheduled?: { scheduleId?: unknown } }).scheduled ?? {};
+  const item = (input.schedules as readonly ScheduledItem<unknown>[]).find(
+    ({ id }) => id === scheduleId,
+  );
+  return { ...choiceScope(payload, input), named: goingBy(input, item?.dueAt) };
+};
+
 /**
  * Time passing to `targetTime`: what time alone changes, and the room of each actor whose decision
- * falls due on the way, in the order they are dispatched and no more than the step may decide. A room only an event on the way
+ * falls due on the way, in the order they are dispatched and no more than the step may decide, and
+ * whoever goes as they promised, no more than the step may tell of. A room only an event on the way
  * leads to is read when it does.
  */
 export const passingScope: Scope = (payload, input) => {
   const target = payload.targetTime;
-  const most = Math.min(
-    ...[payload.maxInputs, payload.maxEvents].map((bound) =>
-      typeof bound === "number" && bound >= 0 ? bound : 0,
-    ),
-  );
+  const [maxInputs, maxEvents] = [payload.maxInputs, payload.maxEvents].map((bound) =>
+    typeof bound === "number" && bound >= 0 ? bound : 0,
+  ) as [number, number];
   const due = (Array.isArray(input.schedules) ? (input.schedules as readonly unknown[]) : [])
     .filter((item): item is ScheduledItem<{ readonly objectId: ObjectId }> => {
       const { dueAt, kind } = (item ?? {}) as { dueAt?: unknown; kind?: unknown };
@@ -107,9 +144,14 @@ export const passingScope: Scope = (payload, input) => {
       );
     })
     .sort(compareSchedules)
-    .slice(0, most)
+    .slice(0, Math.min(maxInputs, maxEvents))
     .map((item) => item.payload?.objectId);
-  return { things: due, timed: true, ...(due.length === 0 ? {} : { sought: true }) };
+  return {
+    things: due,
+    named: goingBy(input, target, maxEvents),
+    timed: true,
+    ...(due.length === 0 ? {} : { sought: true }),
+  };
 };
 
 /** A thing made: its room, what is to hold it, and whether its id is taken. */
@@ -320,9 +362,5 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
   }
   const refuge = policy.utility?.familySafety?.refugeObjectId;
   if (refuge !== undefined) referenced.push(refuge);
-  // Whoever has promised to go somewhere goes at their time, with what they hold and what is in it.
-  const named = [...(seeds.named ?? [])];
-  for (const promise of headerOf(input).promises ?? [])
-    if (promise.task !== undefined) named.push(...taskThings(promise));
-  return { ...seeds, referenced, named };
+  return { ...seeds, referenced };
 }

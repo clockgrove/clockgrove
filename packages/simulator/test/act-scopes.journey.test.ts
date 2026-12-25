@@ -1,6 +1,6 @@
 // test-tier: 0
-// test-seconds: 8
-// test-claim: every command in the kernel's registry says what it reads, and in a village with weather, plants, plots and trades each one runs on that place, as the whole world runs it, in the same counted steps with 128 things as with 12,800; so does a step of time with nothing due, one with work due costs by its events, and one event reduced checks only what it changed; a word that is also some distant thing's id brings in no room, what is elsewhere still decides what the whole world would, and whoever promised to go goes with what they carry
+// test-seconds: 11
+// test-claim: every command in the kernel's registry says what it reads, and in a village with weather, plants, plots and trades each one runs on that place, as the whole world runs it, in the same counted steps with 128 things as with 12,800; so does a step of time with nothing due, one with work due costs by its events, and one event reduced checks only what it changed; a word that is also some distant thing's id brings in no room, what is elsewhere still decides what the whole world would, and whoever promised to go goes with what they carry, read only by a command that passes their time and never with who else shelters where they do
 
 import { join } from "node:path";
 import type { CommandId } from "@clockgrove/contracts";
@@ -20,9 +20,12 @@ import {
   WORLD_OWNER,
   type WorldKernelInput,
   worldRegistryIdentity,
+  worldStateFingerprint,
 } from "@clockgrove/kernel";
 import { buildWorldPack, validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { createScheduleQueue } from "../../kernel/src/scheduler.js";
+import { dispatchWorldDecision } from "../../kernel/src/world.js";
 import { listWalks } from "../../kernel/test/list-walks.js";
 import { scenarioInput, scenarios } from "../../kernel/test/weather-needs.scenario.js";
 import { behaviorPackOf, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
@@ -71,6 +74,8 @@ interface Change {
   readonly policy?: object;
   /** Hands the schedules over in the reverse of the order they are dispatched in. */
   readonly reversed?: boolean;
+  /** How long after the world is born everyone's first decision falls due. */
+  readonly idle?: bigint;
 }
 
 /** The village with food in every bed and basket, some loose things and, in lanes nobody visits, the rest. */
@@ -107,9 +112,11 @@ type World = Pick<WorldKernelInput, "schedules" | "randomState"> & {
 const opened = (size: number, change?: Change): World => ({
   live: LiveWorld.from(village(size, change)),
   policy: { ...pack.policy, ...change?.policy },
-  schedules: (change?.reversed
-    ? seeded.value.bundle.schedules.toReversed()
-    : seeded.value.bundle.schedules) as WorldKernelInput["schedules"],
+  schedules: (
+    (change?.reversed
+      ? seeded.value.bundle.schedules.toReversed()
+      : seeded.value.bundle.schedules) as World["schedules"]
+  ).map((item) => ({ ...item, dueAt: (item.dueAt + (change?.idle ?? 0n)) as typeof item.dueAt })),
   randomState: base.randomState,
 });
 
@@ -168,8 +175,21 @@ function run(
       },
     },
   } as unknown as WorldKernelInput;
+  // The first decision of the queue is dispatched as the scheduler does it, by no one's command.
+  const scheduled =
+    type === "world.decision"
+      ? dispatchWorldDecision(createScheduleQueue(world.schedules)[0]!)
+      : undefined;
+  const dispatched = scheduled && {
+    input: { kind: "scheduled", scheduled },
+    ids: createDeterministicIdSource({
+      commandId: scheduled.commandId,
+      eventIndex: 0,
+      randomStream: "routine",
+    }),
+  };
   const before = world.live.steps();
-  const outcome = executeWorldKernel(input, {
+  const outcome = executeWorldKernel({ ...input, ...dispatched } as WorldKernelInput, {
     mode: test ? "test" : "production",
     live: world.live,
   });
@@ -389,15 +409,16 @@ it("checks of one event only what it changed", () => {
 });
 
 /** The one act's counted steps in a village changed alike at both sizes, which it must keep. */
-function kept(change: Change, type: string, payload: object) {
+function kept(change: Change, type: string, payload: object, version = 1) {
   const [near, far] = SIZES.map((size) => {
-    const { outcome, steps } = run(opened(size, change), "one", type, 1, payload);
+    const { outcome, steps } = run(opened(size, change), "one", type, version, payload);
     if (!outcome.ok) throw new Error(`${type} ${outcome.error.path}`);
     return { events: outcome.result.events, access: outcome.result.access, steps };
   });
   expect(far).toEqual(near);
   // In test mode the whole world must give the same.
-  expect(run(opened(SIZES[0], change), "one", type, 1, payload, true).outcome.ok).toBe(true);
+  const checked = run(opened(SIZES[0], change), "one", type, version, payload, true).outcome;
+  expect(checked.ok || checked.error).toBe(true);
   return near!;
 }
 
@@ -453,26 +474,27 @@ it("reads the room of no one a step stops before", () => {
   expect(reversed).toEqual(given);
 });
 
-it("keeps a promise to go on the place of whoever goes and what they carry", () => {
-  const createdAt = born.simulationTime;
-  const task = {
+/** Corwin's word to go to the lane `after` so long, with the purse. */
+const errand = (after: bigint) => ({
+  promiseId: "errand",
+  promisorId: "wick.corwin",
+  recipientId: "ada",
+  text: "Corwin will go after that.",
+  createdAt: born.simulationTime,
+  deadline: born.simulationTime + after,
+  task: {
     kind: "go",
     spaceId: "wick.lane",
     frameId: pose.frameId,
     carried: ["purse"],
     inside: ["coin", basket, can],
     led: [],
-  };
-  const promise = {
-    promiseId: "errand",
-    promisorId: "wick.corwin",
-    recipientId: "ada",
-    text: "Corwin will go after that.",
-    createdAt,
-    deadline: createdAt + 1_000n,
-    task,
-  };
-  const change = { state: { promises: [promise] } };
+  },
+});
+
+it("keeps a promise to go on the place of whoever goes and what they carry", () => {
+  const createdAt = born.simulationTime;
+  const change = { state: { promises: [errand(1_000n)] } };
   const step = { targetTime: createdAt + 2_000n, maxInputs: 64, maxEvents: 4_096 };
   const { events, steps } = kept(change, "world.advance", step);
   expect(steps).toContainEqual(["materialized", 0]);
@@ -492,6 +514,69 @@ it("keeps a promise to go on the place of whoever goes and what they carry", () 
     expect(replayed.thing(id)?.spaceId).toBe("wick.lane");
     expect(state.entities.find(({ objectId }) => objectId === id)?.spaceId).toBe("wick.lane");
   }
+});
+
+it("reads who goes as they promised only when their time is passed, and none who shelter with them", () => {
+  const minute = 60_000n;
+  const goers = new Set<string>(["wick.corwin", basket!, can!, "purse", "coin"]);
+  const under = (made: WorldEntity) =>
+    ({ ...sent(made, "far-0"), locationId: "roof" }) as WorldEntity;
+  const change = {
+    things: (near: Things) => [
+      ...near.map((made) => (goers.has(made.objectId) ? under(made) : made)),
+      thing("roof", "far-0", { shelter: { rainProtection: 10_000 } }),
+    ],
+    // Everything else in the world shelters where they do.
+    far: under,
+    state: { promises: [errand(5n * minute)] },
+    idle: HOUR,
+  };
+  const pass = (ms: bigint, more: object = {}) =>
+    kept(change, "world.advance", {
+      targetTime: born.simulationTime + ms,
+      maxInputs: 64,
+      maxEvents: 4_096,
+      ...more,
+    });
+  const read = ({ access }: ReturnType<typeof kept>) =>
+    [...goers].filter((id) =>
+      access!.reads.some(([table, key]) => table === "thing" && key === id),
+    );
+
+  const rain = kept(change, "world.weather.set", PAYLOADS["world.weather.set"]!, 2);
+  const early = pass(minute);
+  const due = pass(6n * minute);
+  // Every actor is read with any place.
+  for (const act of [rain, early]) expect(read(act)).toEqual(["wick.corwin"]);
+  expect(read(due)).toEqual([...goers]);
+  expect(due.events.map(({ type }) => type)).toContain("social.promise-kept");
+  // A walk reads whoever may go before it ends.
+  const walk = { ...PAYLOADS["movement.start"]!, objectId: "wick.bettany" };
+  expect(read(kept(change, "movement.start", walk))).toEqual(
+    pack.policy.decisionIntervalMs < 5n * minute ? read(rain) : [...goers],
+  );
+
+  // A scheduled decision passes the time until it is due.
+  const decided = kept(change, "world.decision", { actorId: "wick.bettany" });
+  expect(read(decided)).toEqual([...goers]);
+  expect(decided.events.map(({ type }) => type)).toContain("social.promise-kept");
+
+  // The recorded promise leads there in the same steps too, reading neither room.
+  const replayed = SIZES.map((size) => {
+    let state = village(size, change);
+    const live = LiveWorld.from(state);
+    return due.events.flatMap((event) => {
+      const before = Object.entries(live.steps());
+      const { reads } = live.replay(event);
+      const after = new Map(Object.entries(live.steps()));
+      state = reduceWorldEvent(state, event);
+      if (event.type !== "social.promise-kept") return [];
+      expect(live.stateHash).toBe(worldStateFingerprint(state));
+      return [[reads, before.map(([key, count]) => [key, after.get(key)! - count])]];
+    });
+  });
+  expect(replayed[0]).toHaveLength(1);
+  expect(replayed[1]).toEqual(replayed[0]);
 });
 
 it("settles an encounter under the shelter that covers where it sends someone", () => {

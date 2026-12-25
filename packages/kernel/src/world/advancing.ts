@@ -5,7 +5,7 @@ import { invalid, RefusalSignal, type RegistrationResult, refusal } from "../exe
 import type { CommandRegistration, HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
 import { createScheduleQueue } from "../scheduler.js";
-import { choiceScope, passingScope, timedScope } from "../scopes.js";
+import { dueChoiceScope, passingScope, timedScope } from "../scopes.js";
 import type { ScheduledKernelInput } from "../transition.js";
 import { FIRST_DUE_CHECK } from "./checks.js";
 import { worldInputIdentity } from "./decoding.js";
@@ -141,7 +141,7 @@ export function registerScheduledDecision(scheduled: WorldCommandRegistry): Regi
     version: 1,
     owner: WORLD_OWNER,
     expectedRevision: "none",
-    scope: choiceScope,
+    scope: dueChoiceScope,
     // A decision that repeats the actor's selection journals no event.
     idempotentNoOp: true,
     validatePayload: (payload) => {

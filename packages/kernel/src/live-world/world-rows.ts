@@ -359,7 +359,10 @@ export interface PlaceSeeds {
   /** Things read with their whole space. */
   readonly things?: readonly string[];
   readonly spaces?: readonly string[];
-  /** Things read with what holds or shelters them and what is in them, but not their spaces. */
+  /**
+   * Things read with what is in them, but not their spaces: of what holds or shelters one, only that
+   * thing is read, never what else is there.
+   */
   readonly named?: readonly string[];
   /** Things a rule only asks about: read with what holds or shelters them, never what is in them. */
   readonly referenced?: readonly string[];
@@ -889,9 +892,9 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
     crosses ? payload.portalId : undefined,
     isRecord(action) ? action.targetObjectId : undefined,
   ]);
-  // Someone who does what they promised goes with all they carry.
+  // Someone who does what they promised goes with all they carry, to a bare spot in another room.
   if (event.type === "social.promise-kept" && event.payload.task !== undefined)
-    return { things: taskThings(event.payload), spaces: [event.payload.task.spaceId] };
+    return { named: taskThings(event.payload) };
   return asksOnly(event.type) ? { referenced: [...things, ...referenced] } : { things, referenced };
 }
 
@@ -1380,8 +1383,9 @@ export class LiveWorld implements LiveRows<WorldState> {
       const id = queue[next]!;
       const thing = things.get(id)!;
       const isLocal = local.has(id);
-      want(thing.locationId, isLocal);
-      want(isRecord(thing.containment) ? thing.containment.containerId : undefined, isLocal);
+      // What holds or shelters a thing is in its space, so it is the act's own when that space is.
+      want(thing.locationId);
+      want(isRecord(thing.containment) ? thing.containment.containerId : undefined);
       // An actor's chosen action names its target, which may be anywhere.
       want(isRecord(thing.selectedAction) ? thing.selectedAction.targetObjectId : undefined);
       if (!isLocal) continue;

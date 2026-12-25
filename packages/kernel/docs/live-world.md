@@ -184,9 +184,10 @@ moved is counted.
 
 A place is part of the live state. Its own things are every thing in some spaces (those named, and
 those of the things named), the things named without their spaces (`seeds.named`), and whatever
-holds, shelters or is held or sheltered by one of those. Beside them are the header, their per-thing
+is held or sheltered by one of those. Beside them are the header, their per-thing
 records, and the things a rule only asks about: every actor and its chosen target, every portal,
-whoever has still to cross a portal the seeds name, and what the owner lists in `seeds.referenced` (what burns or sounds, say). Each of these comes with only
+whoever has still to cross a portal the seeds name, and what the owner lists in `seeds.referenced` (what burns or sounds, say). Each of these, and each
+of `seeds.named`, comes with only
 what holds or shelters it, never with what else that shelter or container holds. Every actor is there because the decision queue, wellbeing
 and lifecycle checks read all of them; every portal because the sides of a guarded anchor graph
 depend on all of them. The whole lineage of the dead is there too: no thing leads to it, and the
@@ -228,7 +229,7 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
 - A step of time (`world.advance`) runs on the place of what time alone changes (`timed` seeds): every
   actor, plant, perishable and water holder, whatever a scheduled item or a declared process names,
   the covers in a space where an actor is walking, whoever has [promised to go](characters.md#asking)
-  somewhere with what they carry, and the room of each actor whose decision falls due
+  somewhere by then with what they carry, and the room of each actor whose decision falls due
   on the way, in the order they are dispatched and up to as many as the step may decide, with what they could seek. A plain thing has no time of its own, so none is read. Work
   that falls due costs by its events. The look for due work an owner makes before an act at a later
   time is the same step, `lazy`.
