@@ -1,0 +1,57 @@
+import type { SpaceId, SpatialFrameId } from "@clockgrove/contracts";
+import type { SemanticPose } from "./spatial.js";
+import type { WorldEntity, WorldState } from "./world.js";
+
+/** `bodies` and everything inside them, by id. */
+export function withContents(
+  entities: readonly WorldEntity[],
+  bodies: Iterable<string>,
+): ReadonlySet<string> {
+  const inside = new Map<string, string[]>();
+  for (const { objectId, containment } of entities) {
+    const container = containment?.containerId;
+    if (container === undefined) continue;
+    const contents = inside.get(container) ?? [];
+    contents.push(objectId);
+    inside.set(container, contents);
+  }
+  const moving = new Set(bodies);
+  for (const id of moving) for (const child of inside.get(id) ?? []) moving.add(child);
+  return moving;
+}
+
+/** An entity gone to another space: in no shelter, on no walk; an actor chooses anew there. */
+export function goneTo(entity: WorldEntity, spaceId: SpaceId, pose: SemanticPose): WorldEntity {
+  const { locationId: _location, movement: _route, ...body } = entity;
+  if (!body.needs && !body.conversationMode) return { ...body, spaceId, pose };
+  const { selectedAction: _choice, settledDwells: _dwells, ...actor } = body;
+  return { ...actor, spaceId, pose };
+}
+
+/**
+ * The entities after `bodies`, with all that is inside them, went to the origin of another space's
+ * frame. Undefined when they cannot: one of them or the frame is gone, or someone who stays
+ * shelters in what would leave.
+ */
+export function relocated(
+  state: Pick<WorldState, "entities" | "spatialFrames">,
+  bodies: Iterable<string>,
+  { spaceId, frameId }: { readonly spaceId: SpaceId; readonly frameId: SpatialFrameId },
+): readonly WorldEntity[] | undefined {
+  const frame = state.spatialFrames.find((candidate) => candidate.frameId === frameId);
+  if (frame === undefined) return undefined;
+  const moving = withContents(state.entities, bodies);
+  const left = new Set(moving);
+  const pose = { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin };
+  const entities: WorldEntity[] = [];
+  for (const entity of state.entities) {
+    if (!left.delete(entity.objectId)) {
+      if (entity.locationId !== undefined && moving.has(entity.locationId)) return undefined;
+      entities.push(entity);
+    } else {
+      if (entity.lifecycle && entity.lifecycle.status !== "active") return undefined;
+      entities.push(goneTo(entity, spaceId, pose));
+    }
+  }
+  return left.size ? undefined : entities;
+}

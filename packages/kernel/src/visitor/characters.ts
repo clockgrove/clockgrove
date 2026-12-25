@@ -1,0 +1,78 @@
+import type { ObjectId } from "@clockgrove/contracts";
+import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { bodyKind, bodyOf, type CarryingMap, capital, thingName } from "./loads.js";
+import type { VisitorMap } from "./map.js";
+import type { MobilityState } from "./possessions.js";
+import { visitorItemById } from "./things.js";
+
+type Exit = VisitorMap["spaces"][number]["exits"][number];
+
+/** Someone rather than something: a character or an animal, alive and in the world. */
+export function isCharacter(entity: WorldEntity): boolean {
+  return (
+    Boolean(entity.needs || entity.conversationMode) &&
+    (!entity.lifecycle || entity.lifecycle.status === "active")
+  );
+}
+
+/** The pack's name for someone, as it begins a sentence. */
+export const personName = (policy: VisitorMap, id: string) => capital(thingName(policy, id));
+
+/** What the pack says of how a character answers visitors. */
+export const mannerOf = (policy: VisitorMap, id: string) => visitorItemById(policy, id)?.manner;
+
+/** Whether `ids` names the thing itself or its kind. */
+export const namesThing = (ids: readonly string[], thing: WorldEntity) =>
+  ids.includes(thing.objectId) || ids.includes(bodyKind(thing));
+
+/** What a character holds, in stable identity order. */
+export function heldByCharacter(possessions: MobilityState["possessions"], id: ObjectId) {
+  return possessions
+    .flatMap(({ objectId, holder }) =>
+      holder.kind === "character" && holder.objectId === id ? [objectId] : [],
+    )
+    .sort();
+}
+
+/** Why someone who has promised to go somewhere takes on nothing else until they have. */
+export function promisedDenial(policy: VisitorMap, state: WorldState, id: ObjectId) {
+  return state.promises?.some(({ promisorId, task }) => task && promisorId === id)
+    ? `${personName(policy, id)} has promised to go somewhere, and will do nothing else first.`
+    : undefined;
+}
+
+/** A character's own reason not to take `thing`, or undefined when it takes it. */
+export function giftDenial(
+  policy: VisitorMap,
+  state: WorldState,
+  character: WorldEntity,
+  thing: WorldEntity,
+): string | undefined {
+  const wants = mannerOf(policy, character.objectId)?.wants;
+  if (wants && !namesThing(wants, thing))
+    return `${personName(policy, character.objectId)} does not want ${thingName(policy, thing.objectId)}.`;
+  return promisedDenial(policy, state, character.objectId);
+}
+
+/** The characters here on a lead that is among `held`, in the state's order. */
+export function onLead(state: WorldState, spaceId: string, held: readonly string[]) {
+  return state.entities.filter(
+    (entity) =>
+      entity.useCondition?.lead !== undefined &&
+      held.includes(entity.useCondition.lead) &&
+      entity.spaceId === spaceId &&
+      isCharacter(entity),
+  );
+}
+
+/** Whether the pack's mobility keeps someone's kind of body in its own room. */
+export function staysInRoom({ mobility }: VisitorMap, body: WorldEntity) {
+  const profile = mobility?.archetypes.find(({ id }) => id === bodyKind(body));
+  return profile !== undefined && profile.mobility !== "world";
+}
+
+/** Why a body cannot climb `exit`, from the hands its kind has; undefined when it can take it. */
+export function climbDenial(policy: CarryingMap, body: WorldEntity, exit: Exit) {
+  if (!exit.way?.climb || bodyOf(policy, bodyKind(body)).hands > 0) return undefined;
+  return `${personName(policy, body.objectId)} has no hands to climb ${exit.name} with.`;
+}

@@ -4,6 +4,7 @@ import { isBroughtArchetype } from "../brought.js";
 import {
   bodyOf,
   type CarryingRefusal,
+  capital,
   carriedLoad,
   fitDenial,
   freeHands,
@@ -25,8 +26,6 @@ import {
 import { visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
 
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-
 /**
  * What every act that moves things in or out of a visitor's hands is refused for, whichever
  * family's it is; what passes is given to that family's rule.
@@ -40,6 +39,7 @@ function begin(
   const { state, possessions } = current;
   const { spaceId, personaId, senses } = visitor;
   const shared = visitor.shared ?? [];
+  const observer = visitor.asked?.by ?? personaId;
   if (action.kind !== "crossSpace") {
     const operands = [action.objectId];
     if ("containerId" in action) operands.push(action.containerId);
@@ -51,7 +51,7 @@ function begin(
         state,
         spaceId,
         id,
-        senses && { personaId, senses },
+        senses && { personaId: observer, senses },
       );
       if (denial) return { ...denial, versions: [], objectIds: [] } as const;
     }
@@ -116,7 +116,10 @@ function begin(
       return refuse("space-only", "That object must stay in this room.");
   }
 
-  const visitorBody = freeHands(bodyOf(policy, VISITOR_BODY_KIND), visitor.steadying);
+  const visitorBody = freeHands(
+    bodyOf(policy, visitor.asked?.body ?? VISITOR_BODY_KIND),
+    visitor.steadying,
+  );
   /** Who holds the inventory root that `id` is in, if a visitor does. */
   function carriedBy(id: ObjectId): WorldPersonaId | undefined {
     let at: WorldEntity | undefined = entities.get(id);
@@ -154,7 +157,14 @@ function begin(
     return (
       [objectId, containerId].every(
         (id) =>
-          !id || !visitorTargetDenial(policy, state, spaceId, id, senses && { personaId, senses }),
+          !id ||
+          !visitorTargetDenial(
+            policy,
+            state,
+            spaceId,
+            id,
+            senses && { personaId: observer, senses },
+          ),
       ) && resolve(policy, visitor, act, into ? [...things, into] : things).denial === null
     );
   }
@@ -302,6 +312,8 @@ export type PossessionAnswer =
   | Refused<"inaccessible">
   | Refused<"full">
   | Refused<"gift-refused">
+  | Refused<"will-not-climb">
+  | Refused<"space-only">
   | Refused<"absent">;
 
 /** One rule per kind of act, given by the family the act belongs to. */

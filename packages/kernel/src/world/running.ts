@@ -29,11 +29,13 @@ import {
   ROUTINE_REPERTOIRE_KINDS,
   reduceSurfaceTraffic,
   regionsContaining,
+  relocated,
   removableLifecycleDead,
   type SurfaceRainHold,
   type SurfaceRainSettlement,
   shelterMatches,
   surfaceRainHold,
+  taskBodies,
   type WorldEntity,
   type WorldEvent,
   type WorldNeeds,
@@ -394,8 +396,28 @@ export function runWorld(
   function firePromises(at: SimTimeMs): boolean {
     for (const promise of current().promises ?? []) {
       if (promise.deadline > at) continue;
-      if (context.eventCount() >= payload.maxEvents) return false;
-      emit(event("social.promise-expired", promise.deadline, promise));
+      const { task, promisorId } = promise;
+      const promisor = objectsOf(current(), promisorId);
+      // A promised act is done at its time; one its promisor can no longer do is broken off, as is
+      // that of a mover whose own command is what passes this time.
+      const goes =
+        task !== undefined &&
+        promisorId !== mover &&
+        promisor !== undefined &&
+        relocated(current(), taskBodies(promise), task) !== undefined;
+      const size = goes ? 1 + integrationEvents(promisor, at) : 1;
+      if (context.eventCount() + size > payload.maxEvents) {
+        if (context.eventCount() === 0) invalid("payload.maxEvents");
+        return false;
+      }
+      if (!goes) {
+        emit(event("social.promise-expired", promise.deadline, promise));
+        continue;
+      }
+      // What the old place did to them is settled before they leave it.
+      integrateActor(promisor, at);
+      emit(event("social.promise-kept", promise.deadline, promise));
+      shelterChanged = true;
     }
     return true;
   }
@@ -2105,6 +2127,11 @@ export function runWorld(
           if (!firePromises(promiseTime)) {
             complete = false;
             break;
+          }
+          if (shelterChanged) {
+            redecideImpossible(promiseTime);
+            engine = run = buildRun();
+            shelterChanged = false;
           }
           continue;
         }

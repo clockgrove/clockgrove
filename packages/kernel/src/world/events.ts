@@ -5,6 +5,7 @@ import type { ContainmentPayload, MovementCommandType, WorldEntity } from "@cloc
  * `world.advance` emits for its time, other than `time.advanced`.
  */
 export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
+  "social.promise-kept",
   "social.promise-expired",
   "environment.phase-changed",
   "weather.transitioned",
@@ -44,6 +45,7 @@ export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
 ]);
 // Enforced by the resource event-authority invariant. Weather has no process-event exception.
 export const WORLD_COMMAND_AUTHORITY_EVENTS: readonly string[] = Object.freeze([
+  "social.promise-kept",
   "social.promise-expired",
   "weather.changed",
   "needs.changed",

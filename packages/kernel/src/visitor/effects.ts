@@ -21,6 +21,21 @@ export interface VisitorUseTransition {
   readonly condition: UseCondition;
 }
 
+/** What a visitor does to a character or an animal with a thing they hold. */
+export const TENDING_USES = ["show", "feed", "lead", "unlead", "bind"] as const;
+export type TendingUse = (typeof TENDING_USES)[number];
+
+/** A recorded use's effects: on its target, and on the thing used when that was used up. */
+export interface RecordedUse {
+  readonly spaceId: SpaceId;
+  readonly use?: ObjectUse | TendingUse;
+  readonly toolId?: ObjectId;
+  readonly targetId: ObjectId;
+  /** The target's condition after it; absent when nothing marks it any more. */
+  readonly condition?: UseCondition;
+  readonly toolCondition?: UseCondition;
+}
+
 function hardness(material: string) {
   return material === "steel" ? 2 : material === "glass" ? 0 : 1;
 }
@@ -42,7 +57,8 @@ function settle(
   const broken = target.breakable && force >= 3;
   if (previous?.mark && previous.mark >= mark && !broken)
     return { condition: previous, grade: mark };
-  const { damageEventId: _previousCause, ...condition } = previous ?? {};
+  // A deeper wound is an open one again.
+  const { damageEventId: _previousCause, bound: _bound, ...condition } = previous ?? {};
   return {
     grade: mark,
     condition: {
@@ -61,21 +77,26 @@ export function describeUseCondition(condition?: UseCondition): string {
   if (condition.opened) text += " It has been opened.";
   if (condition.broken) text += " It is broken.";
   if (condition.consumed) text += " It has been consumed.";
+  if (condition.bound) text += " The wound is bound.";
+  if (condition.lead) text += " It is on a lead.";
   return text;
 }
 
 /** Replay the recorded condition without consulting current policy or recomputing force. */
-export function replayVisitorUse(
-  state: WorldState,
-  transition: Omit<VisitorUseTransition, "personaId" | "toolId"> &
-    Partial<Pick<VisitorUseTransition, "toolId">>,
-): WorldState {
+export function replayVisitorUse(state: WorldState, transition: RecordedUse): WorldState {
   const index = state.entities.findIndex(({ objectId }) => objectId === transition.targetId);
   const target = state.entities[index];
   if (!target || target.spaceId !== transition.spaceId)
     throw new Error("Missing visitor use target in recorded space.");
   const entities = [...state.entities];
-  entities[index] = { ...target, useCondition: transition.condition };
+  const conditioned = ({ useCondition: _before, ...thing }: WorldEntity, after?: UseCondition) =>
+    after ? { ...thing, useCondition: after } : thing;
+  entities[index] = conditioned(target, transition.condition);
+  if (transition.toolCondition) {
+    const tool = state.entities.findIndex(({ objectId }) => objectId === transition.toolId);
+    if (tool < 0) throw new Error("Missing the thing a visitor used up.");
+    entities[tool] = conditioned(entities[tool]!, transition.toolCondition);
+  }
   const next = { ...state, entities };
   validateWorldState(next);
   return next;

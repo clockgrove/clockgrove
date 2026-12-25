@@ -79,7 +79,7 @@ export {
 } from "./visitor/knowledge.js";
 export { burningSpaces, visitorDark } from "./visitor/light.js";
 export * from "./visitor/loads.js";
-export type { ObjectUse, VisitorMap } from "./visitor/map.js";
+export type { AskedActKind, ObjectUse, VisitorMap } from "./visitor/map.js";
 export * from "./visitor/mobility.js";
 export {
   containerOpen,
@@ -122,5 +122,6 @@ export {
   visitorItemById,
   visitorItemsOf,
 } from "./visitor/things.js";
+export * from "./visitor/ways.js";
 export * from "./visitor/witnesses.js";
 export * from "./world.js";

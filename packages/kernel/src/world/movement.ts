@@ -8,9 +8,11 @@ import {
   parsePortalPayload,
   pendingPortalSteps,
   portalIsOpen,
+  taskBodies,
   type WorldEntity,
   type WorldEvent,
   type WorldState,
+  withContents,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
 import { invalid, RefusalSignal, type RegistrationResult } from "../execute/refusal.js";
@@ -326,6 +328,16 @@ export function registerMovementChecks(
               released.set(id, set);
             }
           }
+          if (event.type === "social.promise-kept")
+            for (const id of withContents(initial.entities, taskBodies(event.payload)))
+              released.set(
+                id,
+                new Set([
+                  ...(released.get(id) ?? []),
+                  ...["spaceId", "pose", "locationId", "movement", "settledDwells"],
+                  "selectedAction",
+                ]),
+              );
           const objectId = objectOf(event);
           const fields = MOVING_ENTITY_FIELDS[event.type];
           if (objectId === undefined || fields === undefined) continue;
