@@ -373,6 +373,7 @@ it("answers a feed wait whose wakes all come back empty by its arrival deadline"
   const origin = "https://deadline.example";
   // The test's controlled clock: each storage statement costs `step` of it while `slow` is set, and
   // the machine's own speed costs nothing.
+  const realTimeout = setTimeout;
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
   let offset = 0;
   let slow = false;
@@ -423,24 +424,21 @@ it("answers a feed wait whose wakes all come back empty by its arrival deadline"
     // Every wake is a refused turn, which leaves the feed empty.
     const waitMs = 1000;
     before = clock();
-    let settled = false;
-    const quiet = send(`/perceptions?after=0&waitMs=${waitMs}`).finally(() => {
-      settled = true;
+    let answered: object | undefined;
+    const quiet = send(`/perceptions?after=0&waitMs=${waitMs}`).then(({ body }) => {
+      answered = body;
     });
     let wakes = 0;
-    let longest = 0;
-    for (; wakes < 100 && !settled; wakes++) {
-      const began = clock();
+    // To its deadline plus one retry's processing, ending on a wake; then the clock stands still.
+    for (; clock() - before < waitMs + processing; wakes++) {
       await vi.advanceTimersByTimeAsync(30);
-      if (!settled) await send("/act", { kind: "move", exit: "nowhere" });
-      longest = Math.max(longest, clock() - began);
+      await send("/act", { kind: "move", exit: "nowhere" });
     }
-    const ended = clock();
-    await vi.advanceTimersByTimeAsync(waitMs); // so that a wait still open ends, and fails below
-    expect((await quiet).body).toEqual({ perceptions: [] });
     expect(wakes).toBeGreaterThan(1);
-    // No later than its deadline plus one retry's processing, and the step it ends in.
-    expect(ended - before).toBeLessThanOrEqual(waitMs + processing + longest);
+    // However long the machine takes over it, the answer needs no more of the clock. Real timers
+    // give it that long; a wait that restarted its deadline is still open after it.
+    await Promise.race([quiet, new Promise((resolve) => realTimeout(resolve, 4_000))]);
+    expect(answered).toEqual({ perceptions: [] });
   } finally {
     vi.useRealTimers();
     installRuntimeClock(undefined);
