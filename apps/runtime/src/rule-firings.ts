@@ -258,8 +258,9 @@ export async function recordCommittedRuleFirings(
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     return { continue: moved === "recorded" && through < to };
   }
-  // A lethal referee strike, feeding someone or taking them to another room precedes kernel events
-  // in the same command.
+  // A visitor's own events come first: a lethal referee strike, feeding someone or taking them to
+  // another room precedes kernel events in the same command. One act may record several: what is let
+  // go, the act itself, and whose hands things are in.
   const visited = command.filter(
     (event) => event.payload !== undefined && changesWorld(event.type),
   );

@@ -5,7 +5,12 @@ import {
   type PrincipalId,
   type SpaceId,
 } from "@clockgrove/contracts";
-import { createWorldState, type LifecyclePolicy, type WorldState } from "@clockgrove/domain";
+import {
+  type AmountLoss,
+  createWorldState,
+  type LifecyclePolicy,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   decideVisitorReferee,
   decideVisitorRefereeFound,
@@ -13,6 +18,7 @@ import {
   type MobilityState,
   perceiveVisitorUse,
   type RefereeTransition,
+  refereeDeath,
   replayVisitorReferee,
   replayVisitorRefereeStrike,
   requestSuccessorIntent,
@@ -257,7 +263,9 @@ type Prepared = Extract<ReturnType<typeof prepareVisitorReferee>, { ok: true }>;
 
 export interface RecordedRefereeEffect {
   readonly lifecycleFollows?: true;
-  readonly transition: Omit<RefereeTransition, "personaId"> | null;
+  readonly transition:
+    | (Pick<RefereeTransition, "toolId"> & Omit<PublicTransition, "toolId">)
+    | null;
   readonly revision: string;
   readonly simulationTime: string;
 }
@@ -458,6 +466,10 @@ export function settleVisitorReferee(
   )
     return notOffered();
   const { personaId: _persona, ...transition } = result.transition;
+  const { condition, lost } = transition;
+  const told: { mark?: 1 | 2 | 3; lost?: AmountLoss } = lost
+    ? { lost }
+    : { mark: condition!.mark! };
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });
   return {
     state: next,
@@ -467,10 +479,12 @@ export function settleVisitorReferee(
       changed: true,
       reason: transition.killed
         ? "The blow ended the inhabitant’s life."
-        : transition.condition.broken
-          ? "The tool broke the target."
-          : "The tool left a mark on the target.",
-      mark: transition.condition.mark,
+        : lost
+          ? `The blow took ${lost.quantity} of them.`
+          : condition?.broken
+            ? "The tool broke the target."
+            : "The tool left a mark on the target.",
+      ...told,
       disclosure,
     },
     effect: {
@@ -481,7 +495,10 @@ export function settleVisitorReferee(
   } as const;
 }
 
-type PublicTransition = Pick<RefereeTransition, "spaceId" | "targetId" | "condition" | "killed"> & {
+type PublicTransition = Pick<
+  RefereeTransition,
+  "spaceId" | "targetId" | "condition" | "lost" | "killed"
+> & {
   readonly toolId?: never;
 };
 
@@ -491,6 +508,8 @@ export interface VisitorRefereePayload {
   };
   readonly outcome: ReturnType<typeof settleVisitorReferee>["outcome"] & {
     readonly confirmed?: true;
+    readonly mark?: 1 | 2 | 3;
+    readonly lost?: AmountLoss;
   };
 }
 
@@ -507,7 +526,8 @@ export function publicVisitorRefereePayload({
       transition: transition && {
         spaceId: transition.spaceId,
         targetId: transition.targetId,
-        condition: transition.condition,
+        ...(transition.condition && { condition: transition.condition }),
+        ...(transition.lost && { lost: transition.lost }),
         ...(transition.killed && { killed: transition.killed }),
       },
     },
@@ -551,15 +571,19 @@ export class RefereePrepared extends Error {
   }
 }
 
-/** The kernel's own events of a death the referee settled, and of the successor it names. */
+/**
+ * The kernel's own events of a death the referee settled, and of the successor it names: `before`
+ * the death there is still what is lost in it, and `state` is after it.
+ */
 function refereeDeathEvents(
   act: VisitorAct,
+  before: WorldState,
   state: WorldState,
   objectId: ObjectId,
 ): readonly WorldSemanticEvent[] {
   const intent = requestSuccessorIntent(state, act.behavior.policy, objectId);
   return causedEvents(act, state, [
-    { type: "lifecycle.died", payload: { objectId, cause: "health", health: 0 } },
+    { type: "lifecycle.died", payload: refereeDeath(before, objectId) },
     ...("successorId" in intent
       ? [
           {
@@ -691,7 +715,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     }
     const payload = publicVisitorRefereePayload(settled);
     const lifecycle = transition?.killed
-      ? refereeDeathEvents(act, settled.state, transition.targetId)
+      ? refereeDeathEvents(act, context.current.state, settled.state, transition.targetId)
       : [];
     const next = lifecycle.length
       ? createWorldState({
@@ -724,9 +748,10 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
                 settlement: { ...settlement, action: { kind: "referee", after: next } },
               }),
           lifecycle,
-          ...("publicTargetId" in settled && {
-            receipt: { refereeTargetId: settled.publicTargetId },
-          }),
+          receipt: {
+            ...("publicTargetId" in settled && { refereeTargetId: settled.publicTargetId }),
+            ...(transition?.lost && { lost: transition.lost }),
+          },
           changed: next,
           remaining,
         },

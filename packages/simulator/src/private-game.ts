@@ -5,7 +5,12 @@ import {
   type SpaceId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
-import { createWorldState, validateWorldState, type WorldState } from "@clockgrove/domain";
+import {
+  createWorldState,
+  validateWorldState,
+  type WorldState,
+  withoutThing,
+} from "@clockgrove/domain";
 import {
   addVisitorItem,
   audibleStandingSounds,
@@ -69,7 +74,6 @@ import {
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
   wayHelpDenial,
-  withoutThing,
 } from "@clockgrove/kernel";
 import {
   characterEntityMovable,

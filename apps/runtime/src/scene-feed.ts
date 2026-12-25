@@ -8,7 +8,7 @@ import {
   type SceneSpaceDescription,
 } from "@clockgrove/contracts";
 import type { HydratedWorldOwner } from "@clockgrove/persistence";
-import type { SceneCueHint } from "./scene-cues.js";
+import type { LiveCues, SceneCueHint } from "./scene-cues.js";
 import type { SceneSocket } from "./scene-delivery.js";
 import type { SceneFeedStart } from "./scene-perceptions.js";
 import type { PresenceRoom } from "./scene-presence.js";
@@ -56,12 +56,16 @@ export class SceneFeed {
   private readonly outstanding: string[] = [];
   private more = false;
 
-  constructor(private cursor?: string) {}
+  /** `liveFrom` is the first of the owner's live cues this connection was there for. */
+  constructor(
+    private cursor?: string,
+    private readonly liveFrom = 0,
+  ) {}
 
-  request(cues: readonly SceneCueHint[], stored?: HydratedWorldOwner): SceneFeedRequest {
+  request(cues: LiveCues, stored?: HydratedWorldOwner): SceneFeedRequest {
     return {
       describe: false,
-      cues,
+      cues: cues.since(this.liveFrom),
       ...(stored === undefined ? {} : { stored }),
       // The reader checks the cursor against its own authorized scope, independent of projection interest.
       ...(this.cursor === undefined ? {} : { cursor: this.cursor }),

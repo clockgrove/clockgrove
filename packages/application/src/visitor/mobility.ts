@@ -98,15 +98,20 @@ export function frameOf({ spaceDefinitions = [] }: InstalledVisitorPolicy, space
   return decodeOpaqueId(rooms.length === 1 ? rooms[0]!.frame.frameId : spaceId, "SpatialFrameId");
 }
 
-/** The map an act on things is judged on: the pack's, with its plain facts and its spaces. */
-export function installedMap({
+/** The map a visitor's hands move and are weighed by: the pack's, with its plain facts and rooms. */
+export function handsMap({
   policy,
   facts,
-  spaceDefinitions,
+  spaceDefinitions = [],
 }: InstalledVisitorPolicy): Parameters<typeof decideVisitorMobility>[0] {
-  if (!spaceDefinitions)
-    throw new TypeError("visitor mobility requires installed space definitions");
   return { ...policy, ...(facts && { facts }), spaceDefinitions };
+}
+
+/** The same map for an act that moves things, which a world without defined rooms has none of. */
+export function installedMap(installed: InstalledVisitorPolicy): ReturnType<typeof handsMap> {
+  if (!installed.spaceDefinitions)
+    throw new TypeError("visitor mobility requires installed space definitions");
+  return handsMap(installed);
 }
 
 /** Moves what the visitor holds: one thing at hand, or all of it into another space. */
@@ -198,21 +203,36 @@ export function putDownPossessions(
     state.entities.filter((entity) => entity.spaceId === spaceId).map(({ objectId }) => objectId),
   );
   const held = visitorInventory(possessions, personaId).filter((objectId) => here.has(objectId));
-  if (held.length === 0) return;
+  return handMoves(
+    state,
+    personaId,
+    spaceId,
+    held.map((objectId) => ({ kind: "drop", objectId })),
+  );
+}
+
+/** Things that change hands where the visitor stands, as one ordinary mobility event for each. */
+export function handMoves(
+  state: WorldState,
+  personaId: WorldPersonaId,
+  spaceId: SpaceId,
+  actions: readonly Extract<MobilityAction, { kind: "pickup" | "drop" | "give" }>[],
+) {
+  if (actions.length === 0) return;
   const witnesses = mobilityWitnesses(state, spaceId);
-  const payloads = held.map((objectId, index): Movement["payload"] => {
-    const moving = new Set([objectId]);
+  const payloads = actions.map((action, index): Movement["payload"] => {
+    const moving = new Set([action.objectId]);
     for (const id of moving)
       for (const entity of state.entities)
         if (entity.containment?.containerId === id) moving.add(entity.objectId);
     return {
-      action: { kind: "drop", objectId },
+      action,
       witnesses,
       spaceId,
       personaId,
       revision: (state.revision + BigInt(index + 1)).toString(),
       simulationTime: state.simulationTime.toString(),
-      kind: "drop",
+      kind: action.kind,
       objectIds: [...moving],
       versions: [],
     };
@@ -220,11 +240,11 @@ export function putDownPossessions(
   return {
     payloads,
     evidence: {
-      kind: "drop",
+      kind: actions[0]!.kind,
       objectIds: payloads.flatMap(({ objectIds }) => objectIds),
       versions: [],
     },
-    next: createWorldState({ ...state, revision: state.revision + BigInt(held.length) }),
+    next: createWorldState({ ...state, revision: state.revision + BigInt(actions.length) }),
   };
 }
 

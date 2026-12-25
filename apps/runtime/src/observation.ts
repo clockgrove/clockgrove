@@ -54,6 +54,8 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
+  countInWords,
+  isBuiltInKind,
   isWorldDecisionEvent,
   livingPhysics,
   validateWorldPromise,
@@ -237,7 +239,10 @@ export class PostgreSqlLivingSceneReader {
       simulationTime: state.simulationTime.toString(),
       weather: { rainIntensity: state.weather.rainIntensity },
       resources: state.entities.flatMap((entity) =>
-        visible.has(entity.objectId) && entity.resource !== undefined
+        // Food and water alone: how many there are of anything else is for a look to say, in words.
+        visible.has(entity.objectId) &&
+        entity.resource !== undefined &&
+        isBuiltInKind(entity.resource.kind)
           ? [
               {
                 objectId: entity.objectId,
@@ -440,6 +445,11 @@ export function feedSentence(
   const who = named("objectId");
   const kind = str("kind");
   const Kind = kind === undefined ? undefined : kind.charAt(0).toUpperCase() + kind.slice(1);
+  // How many of a declared kind there were is told as an onlooker would say it.
+  const many = (quantity: unknown): string =>
+    kind === undefined || isBuiltInKind(kind) || typeof quantity !== "number"
+      ? String(quantity)
+      : countInWords(quantity);
   const entered = field("direction") === "entered";
   const sentence = ((): string | undefined => {
     switch (type) {
@@ -523,17 +533,28 @@ export function feedSentence(
           str("boundaryName") === undefined ||
           Kind === undefined
           ? undefined
-          : `${named("actorId")} ${str("direction") === "import" ? "imported" : "exported"} ${String(field("quantity"))} ${kind} ${str("direction") === "import" ? "from" : "to"} outside the world at ${str("boundaryName")} ${str("direction") === "import" ? "into" : "from"} ${who}.`;
+          : `${named("actorId")} ${str("direction") === "import" ? "imported" : "exported"} ${many(field("quantity"))} ${kind} ${str("direction") === "import" ? "from" : "to"} outside the world at ${str("boundaryName")} ${str("direction") === "import" ? "into" : "from"} ${who}.`;
       case "resource.purchase-granted":
         return who === undefined || Kind === undefined
           ? undefined
-          : `An outside purchase brought ${String(field("quantity"))} ${kind} into ${who}.`;
+          : `An outside purchase brought ${many(field("quantity"))} ${kind} into ${who}.`;
       case "resource.purchase-refunded":
         return who === undefined || Kind === undefined
           ? undefined
           : field("quantity") === 0
             ? `A purchase refund was recorded; no ${kind} was removed from ${who}.`
-            : `A refund took ${String(field("quantity"))} ${kind} out of ${who}.`;
+            : `A refund took ${many(field("quantity"))} ${kind} out of ${who}.`;
+      case "amount.made": {
+        const made = field("made");
+        const by = named("actorId");
+        const what =
+          typeof made === "object" && made !== null && "kind" in made ? String(made.kind) : "";
+        return by === undefined || what === "" ? undefined : `${by} made some ${what}.`;
+      }
+      case "amount.settled":
+        return who === undefined || Kind === undefined
+          ? undefined
+          : `${Kind} at ${who} was ${str("change") === "make" ? "made" : "used"}.`;
       case "resource.spoiled":
         return who === undefined || Kind === undefined ? undefined : `${Kind} at ${who} spoiled.`;
       case "lifecycle.born":
@@ -1784,7 +1805,10 @@ export class PostgreSqlEntitySelectionReader {
         needs: needs(entity.needs),
         wellbeing: wellbeing(canonicalWellbeing),
         plant: plant(canonicalPlant),
-        resource: entity.resource ?? null,
+        resource:
+          entity.resource !== undefined && isBuiltInKind(entity.resource.kind)
+            ? { kind: entity.resource.kind, quantity: entity.resource.quantity }
+            : null,
         shelter:
           entity.shelter === undefined ? null : { rainProtection: entity.shelter.rainProtection },
         locationId: entity.locationId ?? null,

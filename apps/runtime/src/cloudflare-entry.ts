@@ -64,6 +64,7 @@ import {
   type RunWalk,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { isBuiltInKind } from "@clockgrove/domain";
 import { sha256Hex, visitorsOf } from "@clockgrove/kernel";
 import type { DecisionAdapter, RouteAdapter } from "@clockgrove/model-gateway";
 import {
@@ -215,6 +216,7 @@ import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-cloc
 import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
 import {
+  carriesAsset,
   type MediaDeskPort,
   type MediaDeskService,
   mediaDeskConfig,
@@ -346,7 +348,7 @@ import { admitSpaceSpend } from "./usage-admission.js";
 import { sweepUsageWebhooks } from "./usage-webhooks.js";
 import { PostgreSqlClientViewInspector } from "./view-trace.js";
 import type { refereeModel } from "./visitor-referee.js";
-import { allowedMediaOf, bringingOf, guestMediaOf } from "./visitors.js";
+import { allowedMediaOf, bringingOf, guestMediaOf, visitorPolicyOf } from "./visitors.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
 import {
@@ -1275,9 +1277,14 @@ export async function perceiveScene(
       const { scene, stored, authorization } = await new PostgreSqlLivingSceneReader(
         reader,
       ).observeCanonical(scope, context);
-      // Only a world with plots pays for this read: the actor is told of the ones it tends.
+      // Only a world with plots or with amounts of its own pays for this read: the actor is told of
+      // the plots it tends, and of amounts in their units.
       const policy =
-        focus?.actorId !== undefined && stored.document.state.plots !== undefined
+        focus?.actorId !== undefined &&
+        (stored.document.state.plots !== undefined ||
+          stored.document.state.entities.some(
+            ({ resource }) => resource !== undefined && !isBuiltInKind(resource.kind),
+          ))
           ? await scenePolicy(reader, authorization, scope)
           : undefined;
       const { worldMembershipId, personaId } = context;
@@ -3704,10 +3711,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       guestMedia: async (scope, context) => guestMediaOf(await installedPolicies(scope, context)),
       bringing: async (scope, context) => bringingOf(await installedPolicies(scope, context)),
       bringingCap: bringCap,
-      openedMedia: (scope, context, event) =>
-        withHyperdrivePostgreSqlClient(connection, (client) =>
+      openedMedia: async (scope, context, event) => {
+        const opened = await withHyperdrivePostgreSqlClient(connection, (client) =>
           openedMedia(client, worldAuthorization(context), scope, event, OPEN_WITHIN_S),
-        ),
+        );
+        if (opened?.assetId === undefined) return opened;
+        const { entities = [] } = visitorPolicyOf(await installedPolicies(scope, context)) ?? {};
+        return { ...opened, carried: carriesAsset(entities, opened.assetId) };
+      },
       mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
         const bringing = bringingOf(await installedPolicies(scope, context));
         // An unreadable cap lowers the level to off, as the Settings read reports it.

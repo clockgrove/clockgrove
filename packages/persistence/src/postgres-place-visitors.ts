@@ -236,15 +236,3 @@ export class PlaceVisitors {
 export function writesVisitorEvidence(events: readonly JournalEventDraft[]): boolean {
   return events.some(({ type }) => type === VISITOR_SENSE || type === VISITOR_HEARING);
 }
-
-/** The acts that read the place's possessions, as today's journal hands them over. */
-export function readsPossessions(type: string): boolean {
-  return (
-    type.startsWith("containment.") ||
-    type === "object.retire" ||
-    type === "object.create" ||
-    type === "world.space.move" ||
-    type.startsWith("world.component.") ||
-    type.startsWith("world.entity.")
-  );
-}

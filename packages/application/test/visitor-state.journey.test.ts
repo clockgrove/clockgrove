@@ -3,12 +3,14 @@
 // test-claim: Over a long random run of guest acts the live world, its replay from birth, its replay
 //   from a snapshot and a timeline cut from any point hold the visitors, held things, flames and
 //   finds the per-visitor replay gave, and what a visitor changed reads the same to another visitor,
-//   to a character's act and to a rule
+//   to a character's act and to a rule, and who has died stays while any visitor knows of them
 
-import type { TimelineId } from "@clockgrove/contracts";
+import type { ObjectId, TimelineId } from "@clockgrove/contracts";
 import { createWorldState, type VisitorIdentity, type WorldState } from "@clockgrove/domain";
 import {
   evaluateRules,
+  LiveWorld,
+  recordDiscovery,
   sensesOf,
   serializeNamedRandomState,
   standingIn,
@@ -535,4 +537,14 @@ it("gives another visitor, a character's act and a rule the one value a visitor 
     ok: true,
     result: { intents: [{ payload: { who: "lamp" } }] },
   });
+});
+
+it("keeps the dead a visitor elsewhere still knows of among the world's things", async () => {
+  const place = new Place("known", birth);
+  await place.act("visitor.join", {}, ada);
+  const state = recordDiscovery(place.state, ada, "stone" as ObjectId);
+  // The place of an act of time's own holds no visitor, so it asks the world what they name.
+  const { elsewhere } = LiveWorld.from(state).place({ timed: true });
+  expect(elsewhere?.names("stone")).toBe(true);
+  expect(elsewhere?.names("nobody-knows")).toBe(false);
 });

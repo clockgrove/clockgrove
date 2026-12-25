@@ -12,7 +12,10 @@ import {
   parseVisitorPolicy,
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
-import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+import {
+  type FixtureSource,
+  sha256Hex,
+} from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations } from "../../../scripts/database/lib.mjs";
@@ -38,7 +41,8 @@ type VisitorVariant =
   | "pebble-dark"
   | "bringing"
   | "planted"
-  | "two-players";
+  | "two-players"
+  | "amounts";
 
 /** The dark variant's carrying world: a hammer too heavy to lift, an axe too big for the chest and the way north. */
 const CARRYING_FACTS = [
@@ -49,6 +53,42 @@ const CARRYING_FACTS = [
 
 /** What the `planted` world calls its hammer, and its desk, which only touch finds. */
 export const PLANTED = { held: "Relic 4f2a", found: "Niche 9c1d" };
+
+/** Makes things of the lighthouse amounts, each a stack of units of a kind of its own. */
+export async function comeInAmounts(
+  { manifest, resources }: FixtureSource,
+  stacks: Readonly<Record<string, readonly [kind: string, quantity: number]>>,
+) {
+  const edit = async (list: "archetypes" | "policies", path: string, change: object) => {
+    const bytes = encodeResource({
+      ...(decodeResource(resources[path]!, path) as object),
+      ...change,
+    });
+    resources[path] = bytes;
+    manifest[list].find((entry: { path: string }) => entry.path === path).sha256 =
+      await sha256Hex(bytes);
+  };
+  const type = "clockgrove.resource";
+  for (const [name, [kind, quantity]] of Object.entries(stacks)) {
+    const path = `archetypes/${name}.json`;
+    const { components } = decodeResource(resources[path]!, path) as { components: object };
+    const resource = { type, version: 1, state: { kind, quantity } };
+    await edit("archetypes", path, { components: { ...components, [type]: resource } });
+  }
+  const path = "policies/behavior.json";
+  const { policy } = decodeResource(resources[path]!, path) as { policy: object };
+  const kinds = Object.entries(stacks).map(([archetype, [kind]]) => ({
+    kind,
+    one: kind,
+    many: `${kind}s`,
+    mass: 10,
+    splits: true,
+    archetypeId: `beacon.${archetype}-kind@1`,
+  }));
+  await edit("policies", path, {
+    policy: { ...policy, trading: { schemaVersion: 1 }, amounts: { schemaVersion: 1, kinds } },
+  });
+}
 
 /** Share the installed policy between direct journal and native Worker journeys. */
 export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
@@ -75,6 +115,10 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
     source.resources[path] = bytes;
     source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
       await sha256Hex(bytes);
+  } else if (variant === "amounts") {
+    await comeInAmounts(source, { "axe-01": ["log", 20], hammer: ["coin", 12] });
+    source.manifest.expectedSeedProjectionHash =
+      "fc7b2bb7c4dfe00792be39bb7b1e21ee478078edf229c688ce22452b318ae9c7";
   } else if (variant === "two-players") {
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));

@@ -33,6 +33,14 @@ function named(files: readonly NamedBytes[]) {
   return files.map(({ name, bytes }) => ({ name, bytes: base64(bytes) }));
 }
 
+function byPath<T, R>(files: Readonly<Record<string, T>>, encode: (file: T) => R) {
+  return Object.fromEntries(
+    Object.entries(files)
+      .sort(([left], [right]) => compareText(left, right))
+      .map(([path, content]) => [path, encode(content)]),
+  );
+}
+
 /** The closed artifact document including its `bundleHash`, and that hash. */
 export function packArtifactDocument(
   artifact: WorldPackArtifactRef,
@@ -44,11 +52,9 @@ export function packArtifactDocument(
     artifact: { ...artifact },
     source: {
       manifest: base64(files.manifest),
-      resources: Object.fromEntries(
-        Object.entries(files.resources)
-          .sort(([left], [right]) => compareText(left, right))
-          .map(([path, content]) => [path, base64(content)]),
-      ),
+      resources: byPath(files.resources, base64),
+      // Nothing of `files.media`, not even a hash: a game's page publishes its artifact, before
+      // anyone has played.
     },
     scenarios: named(files.scenarios),
     goldens: named(files.goldens),
@@ -119,10 +125,6 @@ export function readPackArtifact(document: unknown): PackArtifact {
   if (root.version !== 1) return malformed();
   const reference = closedRecord(root.artifact, ARTIFACT_REF_FIELDS);
   const source = closedRecord(root.source, ["manifest", "resources"]);
-  const resourceDocument = fields(source.resources);
-  const resources: Record<string, Uint8Array> = {};
-  for (const path of Object.keys(resourceDocument).sort(compareText))
-    resources[path] = bytes(resourceDocument[path]);
   const { bundleHash, ...withoutHash } = root;
   return {
     artifact: {
@@ -136,7 +138,8 @@ export function readPackArtifact(document: unknown): PackArtifact {
       buildToolVersion: text(reference.buildToolVersion),
     },
     manifest: bytes(source.manifest),
-    resources,
+    resources: byPath(fields(source.resources), bytes),
+    builtAs: text(reference.contentHash),
     scenarios: namedList(root.scenarios),
     goldens: namedList(root.goldens),
     bundleHash: text(bundleHash),

@@ -71,8 +71,11 @@ export function hash(value: unknown, path: string): string {
 }
 
 const RESOURCE_PATH = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/u;
+export function isResourcePath(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 256 && RESOURCE_PATH.test(value);
+}
 export function resourcePath(value: unknown, path: string): string {
-  if (typeof value !== "string" || value.length > 256 || !RESOURCE_PATH.test(value))
+  if (!isResourcePath(value))
     return fail("INVALID_RESOURCE_PATH", path, "expected a relative normalized resource path");
   return value;
 }

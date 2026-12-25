@@ -1,5 +1,6 @@
 import type { ObjectId, SimTimeMs, SpaceId, SpatialFrameId } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
+import { findEntity } from "./entity-list.js";
 import { relocated, withContents } from "./relocation.js";
 import type { WorldEntity, WorldState } from "./world.js";
 
@@ -151,9 +152,9 @@ export const taskThings = ({ promisorId, task }: WorldPromise): readonly ObjectI
 /** Those of a promised task still on the promisor's lead, in the same room. */
 function followers({ promisorId, task }: WorldPromise, entities: readonly WorldEntity[]) {
   if (!task?.led.length) return [];
-  const spaceId = entities.find(({ objectId }) => objectId === promisorId)?.spaceId;
+  const spaceId = findEntity(entities, promisorId)?.spaceId;
   return task.led.filter((each) => {
-    const body = entities.find(({ objectId }) => objectId === each.objectId);
+    const body = findEntity(entities, each.objectId);
     const lead = body?.useCondition?.lead;
     return (
       lead !== undefined &&

@@ -43,12 +43,14 @@ export * from "./reducers/world.js";
 export * from "./rules/index.js";
 export * from "./scheduler/index.js";
 export * from "./scheduler.js";
+export { visitorGoods } from "./scopes.js";
 export * from "./spatial/boundary.js";
 export {
   DWELL_PRIORITY,
   DWELL_SCHEDULE_KIND,
   type DwellPayload,
   dwellScheduleId,
+  spentDwells,
 } from "./spatial/dwell.js";
 export * from "./spatial/index-port.js";
 export { movementIdFor, planMovement } from "./spatial/movement.js";
@@ -62,6 +64,7 @@ export * from "./systems/wellbeing/index.js";
 export * from "./time.js";
 export * from "./together.js";
 export * from "./transition.js";
+export * from "./visitor/amounts.js";
 export {
   isPlaced,
   placeBody,
@@ -137,4 +140,5 @@ export {
 } from "./visitor/things.js";
 export * from "./visitor/ways.js";
 export * from "./visitor/witnesses.js";
+export { heldBy } from "./world/things.js";
 export * from "./world.js";
