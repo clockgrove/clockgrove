@@ -246,16 +246,23 @@ BEGIN
   -- the function every policy below calls says whether it may write each privacy class its acts write.
   -- The rows then go in together, under a ceiling of exactly the classes that passed.
   FOR v_caller IN
-    SELECT jsonb_build_object('by', item->>'by', 'evidence', item->'evidence', 'classes',
+    -- An act's classes are told apart before they are joined to it: a long advance is megabytes, which a
+    -- join of its events to the whole act would copy once an event.
+    WITH act AS MATERIALIZED (
+      SELECT n, item->>'by' AS by, item->'evidence' AS evidence
+        FROM jsonb_array_elements(p_acts) WITH ORDINALITY AS acts(item, n)
+    ), written AS MATERIALIZED (
+      SELECT acts.n, event->>'privacyClass' AS class
+        FROM jsonb_array_elements(p_acts) WITH ORDINALITY AS acts(item, n)
+        CROSS JOIN LATERAL jsonb_array_elements(acts.item->'events') AS event
+      UNION
+      SELECT (dispatch->>'act')::bigint, dispatch->>'privacyClass'
+        FROM jsonb_array_elements(p_writes->'dispatches') AS dispatch
+    )
+    SELECT jsonb_build_object('by', act.by, 'evidence', act.evidence, 'classes',
              coalesce(jsonb_agg(DISTINCT written.class) FILTER (WHERE written.class IS NOT NULL), '[]'))
-      FROM jsonb_array_elements(p_acts) WITH ORDINALITY AS act(item, n)
-      LEFT JOIN LATERAL (
-        SELECT event->>'privacyClass' AS class FROM jsonb_array_elements(act.item->'events') AS event
-        UNION ALL
-        SELECT dispatch->>'privacyClass' FROM jsonb_array_elements(p_writes->'dispatches') AS dispatch
-         WHERE (dispatch->>'act')::bigint = act.n
-      ) AS written ON true
-     GROUP BY item->>'by', item->'evidence'
+      FROM act LEFT JOIN written USING (n)
+     GROUP BY act.by, act.evidence
   LOOP
     PERFORM clockgrove.install_place_caller(p_writes#>ARRAY['callers', v_caller->>'by']);
     -- What a visitor sensed or heard is private evidence, appended under that ceiling alone.
