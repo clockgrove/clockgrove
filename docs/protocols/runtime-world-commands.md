@@ -81,7 +81,7 @@ as physical commands. They need committed world participation and `runtime:world
 
 The policy (`TimelineClockPolicy`) has `schemaVersion`, `version`, `running`, `simulationAnchor`,
 `wallAnchor` (server Unix time), `simulationMillisecondsPerWallMillisecond`, `catchUpCapMs`,
-optional `forkPauseBoundMs`, and `time` and `wait` ([time with play](time-with-play.md)). Anchors and cap are bigint milliseconds. While running, the earned
+optional `forkPauseBoundMs`, `time` and `wait` ([time with play](time-with-play.md)). Anchors and cap are bigint milliseconds. While running, the earned
 target is `simulationAnchor + max(0, now - wallAnchor) * simulationMillisecondsPerWallMillisecond`.
 
 - A ready world starts paused, with the speed of its `GenesisClockPolicy` and a cap of 86,400,000

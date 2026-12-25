@@ -15,8 +15,7 @@ Each call requires space admission. The gateway checks host spend caps and the p
 remaining command budget before reserving funds.
 
 Owners commit a pending receipt claim before dispatch, persist resolutions before settlement
-and reuse them on retry without redispatch. A claim that spends nothing, its answers
-[held before the step](time-with-play.md#models), can be taken over by a retry. When menus change, owners rerun the
+and reuse them on retry without redispatch. When menus change, owners rerun the
 kernel with ordered answers.
 Commit rechecks the sequence. Refusals, outages, uncertainty, invalid answers and choices
 exceeding `maxEvents` use the scored fallback. Discard rejected text.
