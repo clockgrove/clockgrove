@@ -363,6 +363,14 @@ it("completes a generated brief quest through the host without a cognition polic
       { artifact, source: pack.source, genesis: seeded.value.bundle, scenario: document },
       ports,
     );
+    const scripted = (claim: string) => [
+      {
+        claim,
+        words: "I've always known it",
+        how: { way: "told", tellerId: "pack-author" },
+        record: { kind: "script", id: "brief.actor-1", revision: 0 },
+      },
+    ];
     const before = await host.snapshot();
     expect(
       before.state.entities.find(({ objectId }) => objectId === "brief.actor-1"),
@@ -376,7 +384,15 @@ it("completes a generated brief quest through the host without a cognition polic
       ],
       ["What do you remember?", "A mobile keeper who eats, drinks and remembers the cistern."],
     ])
-      expect(await host.talk({ actorId: "brief.actor-1", text: text! })).toEqual({ text: answer });
+      expect(await host.talk({ actorId: "brief.actor-1", text: text! })).toEqual({
+        text: answer,
+        sources: scripted(answer!),
+      });
+    // Its author's line is what it has always known; the data still names the script.
+    expect(await host.talk({ actorId: "brief.actor-1", text: "How do you know?" })).toEqual({
+      text: "I've always known it.",
+      sources: scripted("A mobile keeper who eats, drinks and remembers the cistern."),
+    });
     expect(await host.snapshot()).toEqual(before);
     for (const step of document.steps) await host.step(step);
     const result = await host.finish();
@@ -389,6 +405,7 @@ it("completes a generated brief quest through the host without a cognition polic
         answer: "The keeper needs food, water or shelter from rain.",
         cited: [],
         withheld: [],
+        sources: scripted("The keeper needs food, water or shelter from rain."),
       },
     ]);
     expect(result.replay.matches).toBe(true);
@@ -488,11 +505,11 @@ it("answers scripted disclosure questions from the addressed actor's admitted me
   for (const step of document.steps.slice(0, 2)) await host.step(step);
   const before = await host.snapshot();
   expect(await host.talk(question)).toEqual({ text: "I don't know." });
-  expect(await host.talk({ ...question, actorId: "fixture.keeper" })).toEqual({
-    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.",
+  expect(await host.talk({ ...question, actorId: "fixture.keeper" })).toMatchObject({
+    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood (I saw it). I am withholding something I remember.",
   });
-  expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toEqual({
-    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.",
+  expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toMatchObject({
+    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood (I saw it). I am withholding something I remember.",
   });
   expect(await host.talk({ actorId: "fixture.keeper", text: "fixture:snack?" })).toEqual({
     text: "[warm] Scripted fixture reply: you have said 1 thing to me in this conversation.",
@@ -520,8 +537,8 @@ it("answers scripted Talk from direct memories when Personality actor learning i
   for (const step of document.steps.slice(0, 2)) await host.step(step);
   await host.step({ kind: "restart", key: "disclosure-restart" });
   const before = await host.snapshot();
-  expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toEqual({
-    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood.",
+  expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toMatchObject({
+    text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood (I saw it).",
   });
   expect(await host.snapshot()).toEqual(before);
 });
@@ -559,7 +576,7 @@ it("excludes episodes and beliefs from Talk when actor retrieval is disabled", a
       ports,
     );
     for (const step of document.steps.slice(0, 2)) await host.step(step);
-    expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toEqual({
+    expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toMatchObject({
       text: "I don't know.",
     });
   }

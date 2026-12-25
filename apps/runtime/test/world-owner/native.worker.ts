@@ -113,6 +113,7 @@ import { TrustedRuntimeRequestAuthenticator } from "../../src/trusted-compositio
 import type { RuntimeLocalState, RuntimeScope } from "../../src/types.js";
 import type { AdmissionAnswer } from "../../src/usage-admission.js";
 import { unwrapWorldCommandRpc } from "../../src/world-commands.js";
+import { scriptedJudge } from "../reply-judge.js";
 import {
   type NativeResearchEnvironment,
   nativeResearch,
@@ -507,7 +508,7 @@ const breakerAdapter: RouteAdapter = {
     const prompt = call.messages.at(-1)?.text ?? "";
     if (prompt.slice(prompt.lastIndexOf("Caretaker message:")).includes("fixture:breaker overload"))
       throw new ProviderFailure("unavailable", 529, true);
-    yield { kind: "text", text: '{"reply":"Scripted route recovered.","command":null}' };
+    yield { kind: "text", text: '{"reply":[{"text":"Good morning to you."}],"command":null}' };
     yield {
       kind: "finish",
       finishReason: "stop",
@@ -749,7 +750,10 @@ export class ActorAgentDO extends ProductionActorAgentDO {
                 }),
               }
             : null;
-        yield { kind: "text", text: JSON.stringify({ reply: "Private fallback answer", command }) };
+        yield {
+          kind: "text",
+          text: JSON.stringify({ reply: [{ text: "Good evening to you." }], command }),
+        };
         elapsed += 8;
         yield {
           kind: "finish",
@@ -784,7 +788,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
       adapters: {
         scripted: {
           async *stream() {
-            yield { kind: "text", text: '{"reply":"Unfinished model answer' };
+            yield { kind: "text", text: '{"reply":[{"text":"Unfinished model answer' };
             // Reaching this line proves the gateway consumed partial output before failure.
             await storage.put("test-stream-failure", { chunks: 1, failed: true, finished: false });
             throw new ProviderFailure("unavailable", null, true);
@@ -962,6 +966,16 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     };
   }
 
+  /** With no gateway to ask, each sentence stands on the record it names, as the stand-ins mean it. */
+  protected override replyJudgeDecider(
+    ...args: Parameters<ProductionActorAgentDO["replyJudgeDecider"]>
+  ): ShadowDecider | undefined {
+    const { VERCEL_AI_GATEWAY_API_KEY: key, NATIVE_EMBEDDING_GATEWAY: embeddingsOnly } = this
+      .researchEnvironment as RuntimeEnvironment & { NATIVE_EMBEDDING_GATEWAY?: string };
+    return args[1] !== undefined || (key !== undefined && embeddingsOnly === undefined)
+      ? super.replyJudgeDecider(...args)
+      : scriptedJudge();
+  }
   protected override triageDecider(
     policy: WakeTriagePolicy,
     fiber: TurnFiber,
@@ -1921,7 +1935,10 @@ const rerunRouteAdapter: RouteAdapter = {
   async *stream(call) {
     previewDispatches.push(call.system);
     previewMessages = call.messages;
-    yield { kind: "text", text: JSON.stringify({ reply: "Preview only", command: null }) };
+    yield {
+      kind: "text",
+      text: JSON.stringify({ reply: [{ text: "Good day to you." }], command: null }),
+    };
     yield {
       kind: "finish",
       finishReason: "stop",

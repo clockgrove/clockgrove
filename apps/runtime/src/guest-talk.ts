@@ -1,7 +1,7 @@
 // A shared guest talking with a resident (issue 2192): both lines are journaled speech, and between
 // them runs the resident's ordinary Talk turn, in a session the guest and the resident alone share.
 
-import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import type { ConversationResponse, RuntimeAuthorizationContext } from "@clockgrove/application";
 import { validSpeechText } from "@clockgrove/application";
 import {
   type BrowserScope,
@@ -16,7 +16,11 @@ import {
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
 import { sha256Hex } from "@clockgrove/kernel";
-import { type PostgreSqlClient, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
+import {
+  ALOUD_THREAD,
+  type PostgreSqlClient,
+  PostgreSqlWorldOwnerReader,
+} from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { visitorPolicyOf } from "./visitors.js";
 
@@ -77,7 +81,7 @@ export function guestTalkId(principalId: string, talk: Omit<GuestTalkRequest, "t
 export const guestSaidId = (talkId: string) => `${talkId}:said`;
 
 /** The guest's one session with a resident, so the resident remembers what they said before. */
-export const guestThread = (actorId: string) => `aloud:${actorId}`;
+export const guestThread = (actorId: string) => `${ALOUD_THREAD}${actorId}`;
 
 /**
  * The guest's context for this one turn. Its stored membership holds no `conversation`, so no other
@@ -95,8 +99,7 @@ export function guestTurnContext(context: TrustedExecutionContext): TrustedExecu
   });
 }
 
-/** `text` as the lines a resident says aloud: whole words where they fit, none when it holds none. */
-export function spokenLines(text: string): string[] {
+function linesOf(text: string): { readonly lines: string[]; readonly rest: string } {
   let rest = text.replaceAll("\u0000", "").toWellFormed().trim();
   const lines: string[] = [];
   while (rest !== "" && lines.length < MAX_LINES) {
@@ -110,7 +113,62 @@ export function spokenLines(text: string): string[] {
     lines.push(rest.slice(0, end).trim());
     rest = rest.slice(end).trim();
   }
-  return lines.filter(validSpeechText);
+  return { lines: lines.filter(validSpeechText), rest };
+}
+
+type Cut = NonNullable<ConversationResponse["cut"]>;
+
+/** `text` as the lines a resident says aloud: whole words where they fit, none when it holds none. */
+export const spokenLines = (text: string): string[] => linesOf(text).lines;
+
+/** How much of `text` there is without its spaces, which lines may lose. */
+const solid = (text: string) => text.replace(/[\s\0]+/gu, "").length;
+
+/**
+ * For each line `text` is said in, how many claims were said in full by its end, by place: a cut
+ * after a sentence begins as the whole does, at least up to that sentence's end.
+ */
+function claimsByLine(text: string, sentences: number, first: Cut["first"]): number[] {
+  const said = Array.from({ length: sentences }, (_, index) => {
+    const part = first(index + 1);
+    let end = 0;
+    while (end < part.text.length && part.text[end] === text[end]) end += 1;
+    return { end: solid(text.slice(0, end)), claims: part.sources?.length ?? 0 };
+  });
+  let heard = 0;
+  return spokenLines(text).map((line) => {
+    heard += solid(line);
+    return Math.max(0, ...said.map(({ end, claims }) => (end <= heard ? claims : 0)));
+  });
+}
+
+/**
+ * A reply as it is said aloud: its first sentences that fit whole, with the sources of those alone.
+ * What is kept is what was heard, so no later turn reads a sentence that was left out.
+ */
+export function aloud({ cut, ...reply }: ConversationResponse): ConversationResponse {
+  if (cut === undefined) {
+    // One line, as its author wrote it: past the limit it stops at a word, and claims no more.
+    const { lines, rest } = linesOf(reply.text);
+    // Its claims are the whole line's, heard once all of it is.
+    const claims = lines.map((_, at) => (at + 1 < lines.length ? 0 : (reply.sources?.length ?? 0)));
+    const spoken = { sentences: 1, claims };
+    if (rest === "") return { ...reply, spoken };
+    const text = lines.join(" ");
+    const sources = reply.sources?.map((source) =>
+      source.record.kind === "script" ? { ...source, claim: text } : source,
+    );
+    return { ...reply, text, ...(sources && { sources }), spoken };
+  }
+  const said = (sentences: number, text: string) => ({
+    spoken: { sentences, claims: claimsByLine(text, sentences, cut.first) },
+  });
+  if (linesOf(reply.text).rest === "") return { ...reply, ...said(cut.sentences, reply.text) };
+  let sentences = Math.max(cut.sentences - 1, 0);
+  while (sentences > 0 && linesOf(cut.first(sentences).text).rest !== "") sentences -= 1;
+  const { sources: _, ...whole } = reply;
+  const kept = cut.first(sentences);
+  return { ...whole, ...kept, ...said(sentences, kept.text) };
 }
 
 /**

@@ -208,7 +208,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(await readDecisions()).toEqual(both);
         expect(transport).toEqual([]);
         expect((await talk(live, "fixture:breaker live provider fixture")).reply.text).toBe(
-          "Scripted route recovered.",
+          "Good morning to you.",
         );
         expect(
           await owner.sql(`SELECT concat_ws('|',principal_id,world_id,timeline_id,space_id,decision,reason_code)

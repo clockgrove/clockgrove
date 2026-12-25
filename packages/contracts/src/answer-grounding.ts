@@ -1,12 +1,14 @@
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
 import { decodeOpaqueId, type EventId, type ObjectId } from "./ids.js";
 import { decodePrivacyCategory, type PrivacyCategory } from "./privacy.js";
+import { decodeReplySources, type ReplySource } from "./reply-sources.js";
 import type { InteractionMode } from "./scene-interactions.js";
 import {
   array,
   ContractDecodeError,
   exactKeys,
   literal,
+  optional,
   record,
   string,
   unsignedDecimal,
@@ -34,6 +36,8 @@ export interface AnswerGrounding {
     readonly scope: BrowserScope;
     readonly sessionId: string | null;
   };
+  /** How the character knows each thing its answer says about the world; absent when it says none. */
+  readonly sources?: readonly ReplySource[];
 }
 
 function decodeAnswerCitation(value: unknown, path: string): AnswerCitation {
@@ -60,7 +64,12 @@ function decodeAnswerCitation(value: unknown, path: string): AnswerCitation {
 
 export function decodeAnswerGrounding(value: unknown, path = "answerGrounding"): AnswerGrounding {
   const v = record(value, path);
-  exactKeys(v, ["mode", "groundedRevision", "citations", "uncertainty", "sessionScope"], [], path);
+  exactKeys(
+    v,
+    ["mode", "groundedRevision", "citations", "uncertainty", "sessionScope"],
+    ["sources"],
+    path,
+  );
   const mode = literal(
     v.mode,
     ["inspectable", "reactive", "cognitive", "interpreted", "canonical"],
@@ -76,6 +85,9 @@ export function decodeAnswerGrounding(value: unknown, path = "answerGrounding"):
       "interpreted answers cannot cite private cognition",
     );
   }
+  const sources = optional(v, "sources", decodeReplySources, path);
+  if (sources !== undefined && mode !== "cognitive" && mode !== "interpreted")
+    throw new ContractDecodeError(`${path}.sources`, "only a spoken answer names its sources");
   const session = record(v.sessionScope, `${path}.sessionScope`);
   exactKeys(session, ["scope", "sessionId"], [], `${path}.sessionScope`);
   return Object.freeze({
@@ -94,5 +106,6 @@ export function decodeAnswerGrounding(value: unknown, path = "answerGrounding"):
           ? null
           : string(session.sessionId, `${path}.sessionScope.sessionId`),
     }),
+    ...(sources === undefined ? {} : { sources }),
   });
 }

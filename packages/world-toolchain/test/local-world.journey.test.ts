@@ -178,9 +178,15 @@ const gateway = `
     if (["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) return local(input, init);
     if (url.origin !== "https://ai-gateway.vercel.sh" || init?.method !== "POST")
       throw new Error("Unexpected external request");
+    // The judge of what the model phrased: a greeting says nothing of the world.
+    if (url.pathname.endsWith("/decision-model")) return Promise.resolve(Response.json({
+      answers: { q: { type: "choice", choice: "no_claim" } },
+      usage: { inputTokens: 30, outputTokens: 1 },
+      providerMetadata: { gateway: { cost: "0" } },
+    }));
     const parts = [
       { type: "text-start", id: "t" },
-      { type: "text-delta", id: "t", delta: '{"reply":"Welcome, keeper.","command":null}' },
+      { type: "text-delta", id: "t", delta: '{"reply":[{"text":"Welcome, keeper."}],"command":null}' },
       { type: "text-end", id: "t" },
       { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage: {
         inputTokens: { total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0 },
@@ -458,6 +464,17 @@ it("plays the installed local world through the packed client and shuts down cle
         });
         expect(await read("model_call_search", { ...scope, traceId })).toMatchObject({
           calls: [
+            {
+              runId,
+              sessionId,
+              traceId,
+              actorId,
+              alias: "reply.judge",
+              feature: "reply-judge",
+              decision: "completed",
+              label: "no_claim",
+              attempts: [{ inputTokens: 30, outputTokens: 1 }],
+            },
             {
               runId,
               sessionId,

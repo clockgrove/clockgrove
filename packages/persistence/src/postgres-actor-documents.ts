@@ -5,6 +5,7 @@ import {
   type DocumentCandidate,
   estimateTokens,
   type MemoryCandidate,
+  type MemorySource,
   memoryKey,
   operationRefusal,
   type RetrievalPage,
@@ -16,7 +17,10 @@ import {
 } from "@clockgrove/application";
 import {
   type ActorDisclosure,
+  type BeliefGround,
+  type BeliefRevisedPayload,
   type BrowserScope,
+  beliefHow,
   type ConsolidationManifest,
   ConsolidationRefusal,
   type ContextInspectRequest,
@@ -28,9 +32,13 @@ import {
   type DocumentRefusalCode,
   type DocumentVersionRef,
   type DocumentVersionView,
+  guessGround,
+  type HowKnown,
+  type KnownFrom,
   MAX_CHANGE_SET_OPERATIONS,
   MAX_DOCUMENT_VERSIONS,
   MAX_FIELD_GUIDE_VERSIONS,
+  memorySearchText,
   PACK_GOALS_CHANGE_PREFIX,
   resolveDocumentPath,
   type SummaryEvidence,
@@ -39,7 +47,7 @@ import {
 } from "@clockgrove/contracts";
 import { v5 as uuidV5 } from "uuid";
 import { exactMemoryRows } from "./exact-memory.js";
-import { type RecallRow, recalledEpisodeText } from "./memory-recall.js";
+import { type RecallRow, recalledEpisodeHow, recalledEpisodeText } from "./memory-recall.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { WORLD_COMMAND_TIMEOUTS } from "./postgres-world-command.js";
 import { sha256Hex } from "./r2-bucket.js";
@@ -129,6 +137,15 @@ const GUARD_CODES: Readonly<Record<string, DocumentRefusalCode>> = {
   // Row-level security refused the row: the actor is outside the caller's spaces (issue 1236).
   "42501": "document_not_found",
 };
+
+const tellersOf = (ways: readonly HowKnown[]): string[] =>
+  ways.flatMap((how) =>
+    how.way === "told"
+      ? [how.tellerId]
+      : how.way === "guessed"
+        ? tellersOf(how.from.flatMap(({ how: known }) => known ?? []))
+        : [],
+  );
 
 /**
  * Governed actor documents over migration 0037. A change set is all or nothing: it runs in a
@@ -1136,6 +1153,164 @@ export class PostgreSqlActorDocuments {
         texts.find((text) => estimateTokens(text) === costs.get(key)) ?? texts[0],
       ]),
     );
+  }
+
+  /**
+   * How the session's actor knows each cited memory, by `memoryKey`, under the scope its texts are
+   * read in (`docs/protocols/answer-grounding.md`). One whose records do not say is absent, and what
+   * `disclosure` withholds is no ground it names.
+   */
+  async howKnown(
+    tenantId: string,
+    sessionId: string,
+    cited: readonly MemoryCandidate[],
+    historical = false,
+    disclosure?: ActorDisclosure,
+  ): Promise<ReadonlyMap<string, MemorySource>> {
+    const ofKind = (kind: MemoryCandidate["kind"]) =>
+      cited.filter((memory) => memory.kind === kind);
+    const [beliefs, episodes] = [ofKind("belief"), ofKind("episode")];
+    const known = new Map<string, KnownFrom | undefined>();
+    if (beliefs.length > 0) {
+      const read = (wanted: readonly { readonly beliefId: string; readonly revision: number }[]) =>
+        this.beliefGrounds(tenantId, sessionId, wanted, historical, disclosure);
+      const held = await read(
+        beliefs.map(({ sourceId, revision }) => ({ beliefId: sourceId, revision })),
+      );
+      const named = new Map(
+        [...held.values()].flatMap(({ belief }) =>
+          (belief.guess?.from ?? []).map((one) => [`${one.beliefId}@${one.revision}`, one]),
+        ),
+      );
+      // A guess is no ground for another, so what these came from is read once.
+      const cameFrom = named.size === 0 ? held : await read([...named.values()]);
+      for (const [key, { belief, cause }] of held) {
+        const from = (belief.guess?.from ?? []).flatMap(({ beliefId, revision }) => {
+          const ground = cameFrom.get(`${beliefId}@${revision}`);
+          return ground === undefined ||
+            (disclosure !== undefined &&
+              withholdingRule(disclosure, "belief", memorySearchText("belief", ground.belief)) !==
+                undefined)
+            ? []
+            : [guessGround(ground.belief, beliefHow(ground.belief, ground.cause))];
+        });
+        known.set(`belief:${key}`, beliefHow(belief, cause, from));
+      }
+    }
+    if (episodes.length > 0) {
+      const found = await this.client.query(
+        "SELECT * FROM clockgrove.actor_memory_recall($1,$2,$3::text[],$4)",
+        [tenantId, sessionId, episodes.map(({ sourceId }) => sourceId), historical],
+      );
+      for (const row of found.rows as RecallRow[]) {
+        const how = recalledEpisodeHow(row);
+        known.set(`episode:${row.source_id}@1`, how && { how });
+      }
+    }
+    const tellers = [...known.values()].flatMap((from) =>
+      from === undefined ? [] : tellersOf([from.how, ...(from.parts ?? []).map(({ how }) => how)]),
+    );
+    const names = await this.packNames(tenantId, sessionId, [...new Set(tellers)]);
+    return new Map(
+      cited.flatMap((memory) => {
+        const { kind, sourceId: id, revision } = memory;
+        const from: KnownFrom | undefined =
+          kind === "source"
+            ? { how: { way: "told", tellerId: id } }
+            : known.get(`${kind}:${id}@${revision}`);
+        return from === undefined
+          ? []
+          : [
+              [
+                memoryKey(memory),
+                {
+                  ...from,
+                  ...(names !== undefined && { names }),
+                  record: { kind, id, revision },
+                },
+              ] as const,
+            ];
+      }),
+    );
+  }
+
+  /**
+   * The newest revision its evidence made of each belief revision asked for, by ID and revision, with
+   * the episode that caused it unless `disclosure` withholds that.
+   */
+  private async beliefGrounds(
+    tenantId: string,
+    sessionId: string,
+    wanted: readonly { readonly beliefId: string; readonly revision: number }[],
+    historical: boolean,
+    disclosure: ActorDisclosure | undefined,
+  ): Promise<
+    ReadonlyMap<
+      string,
+      { readonly belief: BeliefRevisedPayload; readonly cause: BeliefGround | undefined }
+    >
+  > {
+    const found = await this.client.query(
+      "SELECT * FROM clockgrove.actor_memory_grounds($1,$2,$3::text[],$4::integer[],$5)",
+      [
+        tenantId,
+        sessionId,
+        wanted.map(({ beliefId }) => beliefId),
+        wanted.map(({ revision }) => revision),
+        historical,
+      ],
+    );
+    return new Map(
+      (found.rows as Row[]).map((row) => {
+        // The database accepts only decoded cognition, and drops a missing perception as null.
+        const [cause] = (
+          row.grounds as { episode: BeliefGround["episode"]; perception: unknown }[]
+        ).filter(
+          ({ episode }) =>
+            disclosure === undefined ||
+            withholdingRule(disclosure, "episode", memorySearchText("episode", episode)) ===
+              undefined,
+        );
+        return [
+          `${row.source_id}@${row.revision}`,
+          {
+            belief: row.belief as BeliefRevisedPayload,
+            cause: cause && {
+              episode: cause.episode,
+              ...(cause.perception === null
+                ? {}
+                : { perception: cause.perception as NonNullable<BeliefGround["perception"]> }),
+            },
+          },
+        ];
+      }),
+    );
+  }
+
+  /** What the world's pack calls those of `ids` it declares. */
+  private async packNames(
+    tenantId: string,
+    sessionId: string,
+    ids: readonly string[],
+  ): Promise<Readonly<Record<string, string>> | undefined> {
+    if (ids.length === 0) return undefined;
+    const found = await this.client.query(
+      `SELECT entity ->> 'id' AS id, entity ->> 'name' AS name
+         FROM clockgrove.conversation_sessions AS session
+         JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
+         JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
+         CROSS JOIN LATERAL (SELECT convert_from(resource.content, 'UTF8')::jsonb AS policy) AS decoded
+         CROSS JOIN LATERAL jsonb_array_elements(decoded.policy -> 'entities') AS entity
+        WHERE session.tenant_id = $1 AND session.session_id = $2 AND resource.resource_kind = 'policies'
+          AND decoded.policy ->> 'type' = 'clockgrove.visitor-policy' AND entity ->> 'id' = ANY($3::text[])
+          AND entity ->> 'name' IS NOT NULL
+        ORDER BY 1`,
+      [tenantId, sessionId, ids],
+    );
+    const rows = found.rows as Row[];
+    return rows.length === 0
+      ? undefined
+      : Object.fromEntries(rows.map(({ id, name }) => [String(id), String(name)]));
   }
 
   /** Each cited memory's text; an episode quoting overlong brought words also has a cut one after it. */

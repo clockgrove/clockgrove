@@ -4,7 +4,7 @@
 //  desk is asked to erase the file as its sender's, the words are erased, a `visitor.withdrawn`
 //  event the deleting caller caused takes the thing out, and nobody else can. Characters no longer
 //  recall it or decide by it, the prompts that quoted it are erased, also a running turn's, one no
-//  turn claimed and one that quoted a reply, their replies stay, no table holds its words outside
+//  turn claimed and one that quoted a reply or its sources, their replies stay, no table holds its words outside
 //  those replies, every line those turns noted goes and no other line does, one said twice included,
 //  a turn committing what an earlier attempt left finishes, a look back or a branch doesn't show it,
 //  one brought while the desk is asked or only on a branch is deleted too, an owner demoted meanwhile
@@ -254,12 +254,12 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       expect(await pilot.prompt()).toContain(TAPE);
       expect(keeper.reply).toContain(SIGN);
       // The chat goes on: the next turn's prompt quotes the reply.
-      const goOn = async () => {
+      const goOn = async (text = "How is the weather?") => {
         asked += 1;
         const talk = await post("/v1/runtime/talk", {
           sessionId: keeper.sessionId,
           messageId: `ask-${asked}`,
-          text: "How is the weather?",
+          text,
         });
         expect(talk.status, JSON.stringify(talk.body)).toBe(200);
         return (
@@ -270,11 +270,23 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       };
       const chatted = await goOn();
       expect(await promptOf(chatted)).toContain(SIGN);
+      // Asked how it knows, it says the words again from the reply's sources, whatever its context
+      // had room for: this one's is left with no message.
+      const sourced = await goOn("How do you know?");
+      expect((await keeper.said()).split(SIGN).length).toBeGreaterThan(2);
+      await sql(`SET session_replication_role=replica;
+        UPDATE clockgrove.context_manifests SET entries=(SELECT jsonb_agg(entry)
+          FROM jsonb_array_elements(entries) AS entry WHERE entry->>'source'<>'message') WHERE run_id='${sourced}'`);
       // A prompt stored for a turn that another claim overtook, so no run names it.
       const unclaimed = `${keeper.sessionId}:prompt:run-${randomUUID()}`;
       await sql(`INSERT INTO clockgrove.artifact_references SELECT (jsonb_populate_record(kept,
           jsonb_build_object('artifact_id','${unclaimed}'))).* FROM clockgrove.artifact_references AS kept
         JOIN clockgrove.agent_runs AS run ON run.prompt_artifact_id=kept.artifact_id WHERE run.run_id='${keeper.runId}'`);
+      // What a judge made of a reply's sentences, those left out too, is kept under the turn's run.
+      const verdicts = `${keeper.sessionId}:verdicts:${keeper.runId}:${randomUUID()}`;
+      await sql(`INSERT INTO clockgrove.artifact_references SELECT (jsonb_populate_record(kept,
+          jsonb_build_object('artifact_id','${verdicts}'))).* FROM clockgrove.artifact_references AS kept
+        WHERE kept.artifact_id='${unclaimed}'`);
       const learned = async () => {
         const authorization = {
           tenantId,
@@ -523,6 +535,11 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
           `SELECT inline_content IS NULL AND erased_at IS NOT NULL FROM clockgrove.artifact_references WHERE artifact_id='${unclaimed}'`,
         ),
       ).toMatch(/^t/u);
+      expect(
+        await sql(
+          `SELECT inline_content IS NULL AND erased_at IS NOT NULL FROM clockgrove.artifact_references WHERE artifact_id='${verdicts}'`,
+        ),
+      ).toMatch(/^t/u);
       // A prompt prepared before the deletion can't be claimed after it.
       expect(
         await sql(`SELECT set_config('app.tenant_id','${tenantId}',false), set_config('app.principal_id','principal-runtime',false),
@@ -576,6 +593,14 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
               WHERE run_id IN ('${keeper.runId}','${pilot.runId}') AND kind='model_attempt')`),
       ).toMatch(/^t\W+t\s*$/u);
       expect(await keeper.said()).toContain(SIGN);
+      expect(
+        await sql(
+          `SELECT 'marked '||count(*) FROM clockgrove.media_forgotten_runs WHERE run_id='${sourced}'`,
+        ),
+      ).toContain("marked 1");
+      const said = (await keeper.said()).split(SIGN).length;
+      expect(await promptOf(await goOn("How do you know?"))).not.toContain(SIGN);
+      expect((await keeper.said()).split(SIGN).length).toBe(said);
       expect(await promptOf(await goOn())).not.toContain(SIGN);
       const later = await ask("beacon.master");
       expect(later.reply).not.toContain("photograph a visitor brought");

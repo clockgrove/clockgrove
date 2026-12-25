@@ -166,7 +166,7 @@ it("previews five private decisions and an alternate Talk alias without changing
     expect((await rerun(talk)).body).toMatchObject({
       status: "ok",
       original: {
-        answer: { reply: "Private fallback answer" },
+        answer: { reply: [{ text: "Good evening to you." }] },
         model: "fallback-served",
         tokens: { inputTokens: 41, outputTokens: 13 },
         costMicrousd: 13,
@@ -175,7 +175,7 @@ it("previews five private decisions and an alternate Talk alias without changing
       reruns: [
         {
           alias: "keeper.conversation",
-          answer: { reply: "Preview only" },
+          answer: { reply: [{ text: "Good day to you." }] },
           model: "talk-preview",
           tokens: { inputTokens: 12, outputTokens: 3 },
           costMicrousd: 108, // Reference route prices 12 input at 4 and 3 output at 20.

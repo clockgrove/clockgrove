@@ -104,11 +104,11 @@ An actor that keeps no relationships welcomes everyone.
 
 ## Answers and choices
 
-- An `ask` or in-page `talk` that says who speaks (`from`) is met by `response`, and the character
-  says what it believes they did, less what its disclosure policy withholds.
+- An `ask` or in-page `talk` naming who speaks (`from`) is met by `response`, and the character
+  says what it believes they did, with [its source](../../../docs/protocols/answer-grounding.md#how-a-speaker-knows), less what its disclosure policy withholds.
 - Hosted talk gives the model recalled beliefs, and says who is speaking when one is about them.
 - `learnedCognition` treats a thing its actor believes taken or broken whole as `contradicted`, so a
-  hungry character looks elsewhere, until it sees the thing brought back or meets it again. Being told
+  hungry character looks elsewhere, until it sees the thing returned or meets it. Being told
   its use does not undo it.
 
 [word-budget]: # (91)

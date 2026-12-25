@@ -79,9 +79,9 @@ Each claim bumps `lease_epoch` and `attempt`. Every checkpoint and the commit ar
 and the phase the holder last saw. When the fence fails, a cancel or newer claim has overtaken the
 holder, and it stops. A fenced-out commit rolls back, messages included.
 
-Every claim before `finalizing` opens a new run and closes the previous holder's open run as
-`abandoned`, outcome `owner_lost`. If the answer was checkpointed, the new run reuses that artifact
-without calling the model (resume). Otherwise the model runs again (retry). A claim at `finalizing`
+Every claim before `finalizing` opens a new run and closes the previous holder's as
+`abandoned`, outcome `owner_lost`. If the answer was checkpointed, the new run reuses it and any
+decided command's step, calling no model (resume). Otherwise the model reruns (retry). A claim at `finalizing`
 only finalizes and opens no run.
 
 These paths resume a turn:

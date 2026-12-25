@@ -677,7 +677,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             kind: "reply",
             chunks: [
               JSON.stringify({
-                reply: "I noted it.",
+                reply: [{ text: "I noted it." }],
                 command: {
                   capability: "document.write",
                   input: JSON.stringify({ path: "working-context.md", content: NOTE }),
