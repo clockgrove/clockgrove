@@ -34,7 +34,7 @@ Any other field in `mcpApp` is refused.
 
 Write the page with the official SDK, `@modelcontextprotocol/ext-apps`, and bundle it into the one file. Its `App` hears the tool call the page is shown for (`ontoolinput`, `ontoolresult`) and calls the world's tools with `callServerTool`. Those calls travel over the chat app's own connection, so the world treats them as the player's: the same checks, refusals and budgets. The page knows only what that tool call told it, the player's `gameId` and `token` included. It must keep them in memory and send them nowhere else.
 
-- **Put no secret in the page.** Anyone who can reach the world's `/mcp` can read it. The deploy refuses a page that holds a value shaped like a secret.
+- **Put no secret in the page.** Anyone who can reach the world's `/mcp` can read it. The same goes for its `title` and `description`. The deploy refuses a value shaped like a secret and an address that opens something by itself: one with a password, a signature (a presigned link), a token or a long random key in it. It can't know every such address, so look yourself too.
 - **Expect to be given less than you ask for.** The owner may allow no address and no camera, and a chat app may refuse them too.
 - **Expect not to be shown.** Many chat apps show no apps. Every tool answers in words by itself, so an app only adds to it.
 
@@ -78,7 +78,8 @@ The plan and the deploy refuse an app, by its package's name, when:
 - its `mcpApp` block is missing or wrong;
 - it names a tool the world has not. A world has guest tools only when it serves [private games](../private-games/deploy-files.md);
 - another app is already linked from the same tool;
-- the page is missing, too large or holds a secret-shaped value.
+- the page is missing or too large;
+- the page or anything `resources/list` shows holds a secret-shaped value or an address that opens something by itself.
 
 The [local world](../../runbooks/development.md#local-world) reads no environment file, so it serves no apps.
 
@@ -95,4 +96,4 @@ A world that names no app refuses the resource methods and lists its tools witho
 
 The deploy publishes each page to the assets bucket at `mcp-apps/<sha256>.html` and names it in the Worker's `MCP_APPS`, so a rollback serves the earlier version's page. `MCP_APPS` holds at most 5,000 bytes, enough for about ten apps.
 
-[word-budget]: # (797)
+[word-budget]: # (852)

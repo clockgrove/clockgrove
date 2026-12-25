@@ -2,7 +2,8 @@
 // test-seconds: 8
 // test-claim: A world whose settings name an MCP App package lists, serves and links the app on its
 //   guest /mcp with only the access its owner allows; the app plays as the player and no more; a
-//   world that names none answers as before; and an app the world cannot serve is refused by name
+//   world that names none answers as before; and an app the world cannot serve, or one that would
+//   publish a credential or an address that opens something, is refused by name
 
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -37,16 +38,24 @@ let script: string;
 let html: string;
 const running: { dispose(): Promise<void> }[] = [];
 
-/** Packs the fixture into the world as the docs say, its declaration changed by `mcpApp`. */
-async function pack(mcpApp: object = {}) {
-  const source = await mkdtemp(path.join(owner, "app-"));
+/**
+ * Packs the fixture into the world as the docs say, its declaration changed by `mcpApp`. With a
+ * `page` of its own, `tar` writes the same layout, since `npm pack` takes most of a second.
+ */
+async function pack(mcpApp: object = {}, page?: string) {
+  const source = path.join(await mkdtemp(path.join(owner, "app-")), "package");
   const manifest = JSON.parse(await readFile(path.join(fixture, "package.json"), "utf8"));
   Object.assign(manifest.mcpApp, mcpApp);
-  await mkdir(path.join(source, "dist"));
+  await mkdir(path.join(source, "dist"), { recursive: true });
   await writeFile(path.join(source, "package.json"), JSON.stringify(manifest));
-  await writeFile(path.join(source, "dist/app.html"), html);
+  await writeFile(path.join(source, "dist/app.html"), page ?? html);
   const kept = path.join(world, "deploy/mcp-apps");
   await mkdir(kept, { recursive: true });
+  if (page !== undefined) {
+    const file = path.join(kept, "example-where-am-i-1.2.0.tgz");
+    execFileSync("tar", ["-czf", file, "-C", path.dirname(source), "package"]);
+    return;
+  }
   execFileSync("npm", ["pack", "--pack-destination", kept], { cwd: source, stdio: "ignore" });
 }
 
@@ -240,4 +249,38 @@ it("refuses at deploy, by name, an app the world cannot serve", async () => {
   await expect(deploy.readMcpApps(absent, world, wrangler)).rejects.toThrow(
     "the world holds no file deploy/mcp-apps/example-where-am-i-9.9.9.tgz",
   );
+}, 60_000);
+
+it("refuses at deploy an app that would publish a credential or an address that opens something", async () => {
+  const read = () => deploy.readMcpApps(settings(named), world, wrangler);
+  // Built here, so this file holds nothing secret-shaped itself.
+  const key = "aB3".repeat(8);
+  const hex = "0f".repeat(32);
+  const store = "https://media.example.com/kept/photo.jpg";
+  const opens = "dist/app.html holds an address that opens something by itself";
+  for (const address of [
+    `${store}?X-Amz-Expires=900&amp;X-Amz-Signature=${hex}`,
+    `${store}?sv=2026-01-01\\u0026sig=${key}%3D`,
+    `${store}?Expires=1798000000&Signature=${key}`,
+    `https:\\/\\/desk.example.com\\/upload#${key}`,
+    `https://hooks.example.com/services/${key}`,
+    `https://player:${key}@media.example.com/`,
+  ]) {
+    await pack({}, `${html}<script>open("${address}")</script>`);
+    await expect(read(), address).rejects.toThrow(opens);
+  }
+  await pack({}, `${html}<script>const uploadToken="${key}"</script>`);
+  await expect(read()).rejects.toThrow("dist/app.html holds a secret-shaped value");
+
+  // The words the resource list shows are as public as the page.
+  await pack({ description: `Send Bearer ${key}` }, html);
+  await expect(read()).rejects.toThrow("mcpApp.description holds a secret-shaped value");
+  await pack({ title: `${store}?token=${key}` }, html);
+  await expect(read()).rejects.toThrow("mcpApp.title holds an address that opens something");
+
+  // Plain addresses, and ones the page fills in while it runs, are no credential.
+  const plain = `fetch(\`https://api.example.com/items?token=\${token}&page=2\`)`;
+  const font = `@font-face{src:url(https://fonts.example.com/s/${key}.woff2);color:red}`;
+  await pack({}, `${html}<style>${font}</style><script>${plain}</script>`);
+  await expect(read()).resolves.toHaveLength(1);
 }, 60_000);

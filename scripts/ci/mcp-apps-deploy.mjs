@@ -21,6 +21,57 @@ const MAX_SETTING_BYTES = 5_000;
 export const mcpAppFile = (name, version) =>
   `deploy/mcp-apps/${name.replace(/^@/u, "").replace("/", "-")}-${version}.tgz`;
 
+// A signature a store or CDN reads from an address, wherever it stands: a page may keep the query apart.
+const SIGNATURE = /\bX-(?:Amz|Goog)-(?:Signature|Credential|Security-Token)=[\w%]/iu;
+// An address up to its closing quote, bracket or space.
+const ADDRESS = /\b(?:https?|wss?):\/\/(?:(?!\)[;,}\s])[^\s"'`<>\\])+/giu;
+const CREDENTIAL_NAME =
+  "(?:sig|signature|token|ticket|key|apikey|secret|password|pwd|auth|jwt|credential|policy)";
+const CREDENTIAL_PARAMETER = new RegExp(
+  `[?&#;][\\w-]{0,40}${CREDENTIAL_NAME}=[\\w%.~+/=-]{8,}`,
+  "iu",
+);
+const CREDENTIAL_FIELD = new RegExp(
+  `${CREDENTIAL_NAME}["']?\\s*[:=]\\s*["'\`](?=[\\w-]*\\d)(?=[\\w-]*[a-z])[\\w-]{20,}["'\`]`,
+  "iu",
+);
+// A long run of mixed case and digits is a key someone was given, not a name someone chose.
+const OPAQUE = /(?<![\w-])(?=[\w-]*[a-z])(?=[\w-]*[A-Z])(?=[\w-]*\d)[\w-]{20,}/u;
+const OPAQUE_HEX = /(?<![\w-])[0-9a-f]{32,}(?![\w-])/iu;
+// Public assets carry such names too: a font, a style sheet or a script by its hash.
+const ASSET_PATH = /\.(?:woff2?|ttf|otf|css|m?js)$/iu;
+
+/** Whether an address opens something by itself: a password, a signature or a key is part of it. */
+function opensSomething(address) {
+  const [, host, where, rest] = /^\w+:\/\/([^/?#]*)([^?#]*)(.*)$/su.exec(address);
+  return (
+    /:[^@]+@/u.test(host) ||
+    CREDENTIAL_PARAMETER.test(rest) ||
+    OPAQUE.test(rest) ||
+    OPAQUE_HEX.test(rest) ||
+    (!ASSET_PATH.test(where) && OPAQUE.test(where))
+  );
+}
+
+/**
+ * What in `text` must not be public, in words that never quote it; undefined when nothing is found.
+ * It reads the text as written and as a page would, its HTML and JavaScript escapes undone.
+ */
+function mustNotBePublic(text) {
+  const read = text
+    .replace(/\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|&#x([0-9a-f]{1,4});/giu, (_, ...hex) =>
+      String.fromCharCode(Number.parseInt(hex.slice(0, 3).find(Boolean), 16)),
+    )
+    .replace(/&#(\d{1,5});/gu, (_, code) => String.fromCharCode(Number(code)))
+    .replaceAll("&amp;", "&")
+    .replaceAll("\\/", "/");
+  if (hasSecretShape(text) || hasSecretShape(read) || CREDENTIAL_FIELD.test(read))
+    return "a secret-shaped value";
+  if (SIGNATURE.test(read) || (read.match(ADDRESS) ?? []).some(opensSomething))
+    return "an address that opens something by itself";
+  return undefined;
+}
+
 const refuse = (app, reason) => {
   throw new assert.AssertionError({ message: `mcp app ${app.package}: ${reason}` });
 };
@@ -115,16 +166,29 @@ export async function readMcpApps(config, directory, wrangler) {
       linked.set(tool, app.package);
     }
     const html = readMember(app, file, declared.html);
-    if (hasSecretShape(html.toString("utf8")))
-      refuse(app, `${declared.html} holds a secret-shaped value`);
     const { ui, withheld } = access(declared, app.allow);
+    const uri = `ui://${app.package.replace(/^@/u, "")}/${app.version}/app.html`;
+    // Anyone who reaches `/mcp` reads all of these. `tools` are the world's own names by now.
+    const readable = {
+      [declared.html]: html.toString("utf8"),
+      "mcpApp.title": declared.title,
+      "mcpApp.description": declared.description ?? "",
+      "mcpApp.csp": Object.values(ui.csp ?? {})
+        .flat()
+        .join(" "),
+      "its ui:// address": uri,
+    };
+    for (const [where, text] of Object.entries(readable)) {
+      const found = mustNotBePublic(text);
+      if (found) refuse(app, `${where} holds ${found}`);
+    }
     return {
       html,
       withheld,
       version: app.version,
       entry: {
         package: app.package,
-        uri: `ui://${app.package.replace(/^@/u, "")}/${app.version}/app.html`,
+        uri,
         title: declared.title,
         ...(declared.description && { description: declared.description }),
         tools: declared.tools,
