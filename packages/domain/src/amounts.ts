@@ -8,6 +8,7 @@ import {
   resourceKindSchema,
 } from "./components/catalog/index.js";
 import { settleArrivals } from "./ecology/ecology.js";
+import { findEntity, withEntities } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
 import type { ContainmentEventData } from "./events/containment-events.js";
 import { sha256Hex } from "./sha256.js";
@@ -330,13 +331,10 @@ export function madeAmountId(state: WorldState, kind: string, nth = 0): ObjectId
 /** `state` without those of `ids` that an act made and that nothing is left of. */
 export function withoutSpent(state: WorldState, ids: readonly string[]): WorldState {
   let next = state;
-  for (const id of ids)
-    if (
-      next.entities.some(
-        ({ objectId, made, resource }) => objectId === id && made && resource?.quantity === 0,
-      )
-    )
-      next = withoutThing(next, id as ObjectId);
+  for (const id of ids) {
+    const thing = findEntity(next.entities, id);
+    if (thing?.made && thing.resource?.quantity === 0) next = withoutThing(next, thing.objectId);
+  }
   return next;
 }
 
@@ -350,12 +348,13 @@ function changed(
   { objectId, kind }: Omit<Units, "quantity">,
   delta: number,
 ): readonly WorldEntity[] {
-  const index = entities.findIndex((entity) => entity.objectId === objectId);
-  const entity = entities[index];
+  const entity = findEntity(entities, objectId);
   if (entity?.resource?.kind !== kind) bad("kind", "incompatible amount");
   const quantity = entity.resource.quantity + delta;
   if (!Number.isSafeInteger(quantity) || quantity < 0) bad("quantity", "impossible amount");
-  return entities.with(index, { ...entity, resource: { ...entity.resource, quantity } });
+  return withEntities(entities, [
+    [objectId, { ...entity, resource: { ...entity.resource, quantity } }],
+  ]);
 }
 
 /** A new amount where `beside` is, in the same container if it is in one. */
@@ -369,7 +368,7 @@ function placed(
     physics,
   }: { readonly archetypeId: string; readonly name?: string; readonly physics?: PhysicsState },
 ): readonly WorldEntity[] {
-  if (entities.some((entity) => entity.objectId === objectId)) bad("objectId", "not a new amount");
+  if (findEntity(entities, objectId) !== undefined) bad("objectId", "not a new amount");
   const containerId = beside.containment?.containerId;
   const made: WorldEntity = {
     objectId,
@@ -382,7 +381,7 @@ function placed(
     ...(name !== undefined && { individual: { name } }),
     ...(physics !== undefined && { physics }),
   };
-  return [...entities, made];
+  return withEntities(entities, [[objectId, made]]);
 }
 
 /**
@@ -416,7 +415,7 @@ function changedThings(
 ): { readonly entities: readonly WorldEntity[]; readonly spent: readonly string[] } {
   const { entities } = state;
   const thing = (objectId: string) =>
-    entities.find((entity) => entity.objectId === objectId) ?? bad("objectId", "missing amount");
+    findEntity(entities, objectId) ?? bad("objectId", "missing amount");
   switch (type) {
     case "amount.divided": {
       const { fromObjectId, kind, quantity } = payload;

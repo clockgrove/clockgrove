@@ -16,15 +16,18 @@ import { createWorldState, type WorldState } from "@clockgrove/domain";
 import {
   countedAmounts,
   emptyVisitorSenses,
+  initializeNamedRandomStreams,
   lookAsVisitor,
   makeableFrom,
   type Possession,
+  serializeNamedRandomState,
   type VisitorMap,
   withAmounts,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
   executeWorldCommand,
+  LivePartition,
   prepareVisitorReferee,
   publicVisitorRefereePayload,
   replayCommons,
@@ -157,6 +160,30 @@ const start = createWorldState({
   ],
 } as never);
 
+const behavior = {
+  schemaVersion: 1,
+  packId: "pack",
+  packVersion: "1.0.0",
+  contentHash: "a".repeat(64),
+  archetypes: ["heap@1", "stockpile@1"],
+  policy: {
+    schemaVersion: 1,
+    version: "1",
+    decisionIntervalMs: 1000n,
+    hungerPerInterval: 0,
+    wetnessPerInterval: 0,
+    dryingPerInterval: 0,
+    hungerWeight: 0,
+    shelterWeight: 0,
+    amounts,
+    trading: { schemaVersion: 1 },
+  },
+};
+
+const RANDOM = serializeNamedRandomState(
+  initializeNamedRandomStreams({ version: 1, seed: "yard" }, []),
+);
+
 type Heap = ReturnType<typeof heap> & { readonly made?: true };
 interface Yard {
   readonly more?: readonly Heap[];
@@ -214,7 +241,7 @@ function theYard({ more = [], held: besides = {}, map = policy, facts = [] }: Ya
         },
       } as never,
       {
-        visitors: { policy: map, contentHash: "pack", spaceDefinitions, facts },
+        visitors: { policy: map, contentHash: behavior.contentHash, spaceDefinitions, facts },
         referee: {
           alias: "judge",
           words: {
@@ -227,27 +254,31 @@ function theYard({ more = [], held: besides = {}, map = policy, facts = [] }: Ya
           },
         },
         behavior: {
-          behaviorFor: async () =>
-            ({
-              contentHash: "pack",
-              policy: { version: "1", amounts, trading: { schemaVersion: 1 } },
-            }) as never,
+          behaviorFor: async () => behavior as never,
         },
         journal: {
           async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
-            append = step({
-              document: { state, randomState: "untouched", schedules: [] },
+            const document = { state, randomState: RANDOM, schedules: [] };
+            const locked = {
+              document,
               schedules: [],
               coveredHeadSequence: 0n,
               revision: state.revision,
-              packContentHash: "pack",
+              packContentHash: behavior.contentHash,
               visitorAnchor: yard,
               visitorSenses: emptyVisitorSenses,
               holdings: {
                 possessions: possessions(),
                 presentPersonas: [personaId === "ada" ? "bob" : "ada"],
               },
-            } as never);
+            };
+            append = step(locked as never);
+            // On a live world, where a trade reads only its place, the act comes to the same.
+            const live = new LivePartition(document as never);
+            const { state: kept, rowChanges: _rows, ...told } = step({ ...locked, live } as never);
+            const { state: decoded, rowChanges: _changes, ...plain } = append;
+            expect(told).toEqual(plain);
+            expect(kept?.stateHash).toBe(decoded?.stateHash);
             return { value: append.stableResult, events: [], projectionDelta: null };
           },
         },

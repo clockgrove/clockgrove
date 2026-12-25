@@ -92,7 +92,8 @@ function sameScope(left: ScheduledItem, right: ScheduledItem): boolean {
   );
 }
 
-function compareSchedules(left: ScheduledItem, right: ScheduledItem): number {
+/** The order schedules are dispatched in. */
+export function compareSchedules(left: ScheduledItem, right: ScheduledItem): number {
   if (left.dueAt !== right.dueAt) return left.dueAt < right.dueAt ? -1 : 1;
   if (left.priority !== right.priority) return left.priority < right.priority ? -1 : 1;
   if (left.tieBreakKey === right.tieBreakKey) return 0;

@@ -13,6 +13,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { executing, thingsInWorld } from "./executing.js";
 import { active, children, gestatingCount } from "./things.js";
 
 /** Why an act on amounts may not be: where in a command it is wrong, and what a visitor is told. */
@@ -72,9 +73,10 @@ export const MADE_AMOUNTS_MAX = 1024;
  * Pending births keep their room, as `world.entity-limit@1` keeps it for the world's own commands.
  */
 function roomBeside(state: WorldState, entity: WorldEntity, more = 0): boolean {
-  const made = state.entities.filter((entry) => entry.made).length;
+  const made =
+    state.entities.filter((entry) => entry.made).length + (executing.place?.elsewhere.made ?? 0);
   if (made + more >= MADE_AMOUNTS_MAX) return false;
-  if (state.entities.length + gestatingCount(state) + more >= WORLD_MAX_THINGS) return false;
+  if (thingsInWorld(state) + gestatingCount(state) + more >= WORLD_MAX_THINGS) return false;
   const holder = state.entities.find((entry) => entry.objectId === entity.containment?.containerId);
   return (
     holder?.containment === undefined ||
@@ -114,7 +116,7 @@ export function divideAmount(
   };
 }
 
-/** One leaves its group, with a name nobody else in the world as it is read has. */
+/** One leaves its group, with a name nobody else in the world has. */
 export function singleOut(
   policy: WorldBehaviorPolicy,
   state: WorldState,
@@ -128,7 +130,8 @@ export function singleOut(
   const kind = amountKind(policy, divided.change.payload.kind)!;
   const taken = new Set(state.entities.map(({ individual }) => individual?.name));
   // Decision: once every name is taken the last is given again; ids, not names, tell them apart.
-  const name = kind.names?.find((each) => !taken.has(each)) ?? kind.names?.at(-1) ?? kind.one;
+  const free = (each: string) => !taken.has(each) && !executing.place?.elsewhere.individual(each);
+  const name = kind.names?.find(free) ?? kind.names?.at(-1) ?? kind.one;
   const { type, payload } = divided.change;
   return { ok: true, change: { type, payload: { ...payload, name } } };
 }

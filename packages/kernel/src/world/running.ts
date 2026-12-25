@@ -116,8 +116,8 @@ import {
   waterAt,
   wellbeingAt,
 } from "./continuous.js";
-import { handlerTypes, REPEATABLE_MOVING_TYPES } from "./events.js";
-import { executing } from "./executing.js";
+import { handlerTypes, REPEATABLE_MOVING_TYPES, spentBy } from "./events.js";
+import { executing, needRoom, thingsInWorld } from "./executing.js";
 import type {
   ContainmentKernelInput,
   WorldContext,
@@ -202,6 +202,7 @@ export function runWorld(
     if (shelter?.shelter === undefined) return undefined;
     const departing = data.movement !== undefined && leavesStart(data.movement);
     if (data.movement !== undefined && !departing) return undefined;
+    needRoom(shelter.spaceId);
     const after = departing
       ? {
           ...before,
@@ -373,11 +374,20 @@ export function runWorld(
         if (armedDue === undefined || change.dueAt < armedDue) armedDue = change.dueAt;
       }
     }
-    if (REPEATABLE_MOVING_TYPES.has(event.type))
+    if (REPEATABLE_MOVING_TYPES.has(event.type)) {
+      const spent = objectsOf(before, spentBy(event) ?? "");
+      // What a used-up amount held takes its place, so all of it must be on the place.
+      if (
+        spent?.made &&
+        objectsOf(after, spent.objectId) === undefined &&
+        executing.place?.elsewhere.names(spent.objectId)
+      )
+        needRoom(spent.spaceId);
       for (const { id } of spentDwells(schedules, before, after)) {
         schedules = cancelSchedule(schedules, id);
         scheduleMutations.push(Object.freeze({ kind: "cancel", scheduleId: id }));
       }
+    }
   }
   /** The earliest dwell armed since the last engine drain; a drain past it must restart there. */
   let armedDue: SimTimeMs | undefined;
@@ -1377,8 +1387,8 @@ export function runWorld(
             new Set(group.deaths),
             lifecycleRandom,
             {
-              entities: current().entities.length,
-              removable: () => removableLifecycleDead(current()).length,
+              entities: thingsInWorld(current()),
+              removable: () => removableLifecycleDead(current(), executing.place?.elsewhere).length,
             },
           );
     const dying = new Set<string>(plan?.dying ?? []);
@@ -1807,6 +1817,9 @@ export function runWorld(
           if (kind === undefined) throw new RangeError("dying actor has no lifecycle kind");
           if (action.cause === "health" && entry.health > kind.deathHealth)
             throw new RangeError("health death disagrees with the integrator");
+          // What the dead held is put down, so all of it must be on the place.
+          if (executing.place?.elsewhere.names(action.objectId))
+            needRoom(currentActorOf(action.objectId as ObjectId).spaceId);
           const lost = lostWith(objectsOf(current(), action.objectId)!);
           emit(
             event("lifecycle.died", at, {
@@ -2216,6 +2229,7 @@ export function runWorld(
         (entity) => entity.objectId === item.payload.objectId,
       );
       if (dueActor === undefined) throw new RangeError("scheduled actor disappeared");
+      needRoom(dueActor.spaceId, true);
       const view = waterViewAt(viewAt(dueActor.objectId, item.dueAt), item.dueAt);
       const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
       let scoringState = view;

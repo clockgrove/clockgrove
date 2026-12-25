@@ -33,8 +33,9 @@ import {
   type StagedRows,
 } from "./live-world/world-rows.js";
 import { EventRegistry, ReducerRegistry } from "./reducers/registry.js";
-import { registerWorldReducers } from "./reducers/world.js";
+import { registerWorldReducers, withReductions } from "./reducers/world.js";
 import { createScheduleQueue, type ScheduledItem } from "./scheduler.js";
+import { commonSeeds } from "./scopes.js";
 import { utilityRegistryIdentity } from "./systems/utility/index.js";
 import type { DecisionDraft } from "./transition.js";
 import { registerScheduledDecision, worldCommand } from "./world/advancing.js";
@@ -46,10 +47,17 @@ import {
 } from "./world/checks.js";
 import { registerConfrontations } from "./world/confrontations.js";
 import { registerContainmentChecks, registerContainmentCommands } from "./world/containment.js";
-import { decodeWorldInput, validatedPacks } from "./world/decoding.js";
+import {
+  continuationIdentity,
+  decodeWorldInput,
+  validatedPacks,
+  worldFingerprint,
+} from "./world/decoding.js";
 import { handlerTypes, WORLD_COMMAND_AUTHORITY_EVENTS } from "./world/events.js";
 import {
   executing,
+  type NeededRoom,
+  NOTHING_READ,
   type ValidatedProcessVerdict,
   withActivePolicy,
   withProcessVerdicts,
@@ -80,8 +88,8 @@ import {
 } from "./world/movement.js";
 import { bindNestedWorld, type WorldKernelCreation } from "./world/nested.js";
 import { registerPolicyProposals } from "./world/policy-proposals.js";
+import { withoutCaptured } from "./world/results.js";
 import { validateDecisionQueue } from "./world/schedules.js";
-import { looksForDueWork, NOTHING_READ, onlyTimePassed, worldScope } from "./world/scope.js";
 import { registerSocialCommands } from "./world/social.js";
 import { registerWorldChecks } from "./world/state-checks.js";
 import { registerTeaching, registerTelling } from "./world/telling.js";
@@ -133,7 +141,7 @@ export { createWorldSchedules, dispatchWorldDecision } from "./world/schedules.j
 export { transferAvailablePath, transferBatchPath } from "./world/transfers.js";
 
 function buildWorldKernel(): WorldKernelCreation {
-  const commands: WorldCommandRegistry = new CommandRegistry();
+  const commands: WorldCommandRegistry = new CommandRegistry({ scoped: true });
   const events = new EventRegistry();
   const reducers = new ReducerRegistry<WorldState, WorldEvent>();
   const preconditions = new WorldCheckRegistry<WorldPrecondition>();
@@ -143,7 +151,7 @@ function buildWorldKernel(): WorldKernelCreation {
     const registered = commands.register(worldCommand(type, version, type === "world.advance"));
     if (!registered.ok) return Object.freeze({ ok: false, error: registered.error });
   }
-  const scheduled: WorldCommandRegistry = new CommandRegistry();
+  const scheduled: WorldCommandRegistry = new CommandRegistry({ scoped: true });
   for (const register of [
     () => registerConfrontations(commands, preconditions, invariants),
     () => registerAuthoringCommands(commands),
@@ -171,7 +179,7 @@ function buildWorldKernel(): WorldKernelCreation {
     preconditions,
     invariants,
     decodeInput: decodeWorldInput,
-    scope: worldScope,
+    scope: commonSeeds,
     revisionOf: (state) => state.revision,
     deriveDelta: (initial, final) => ({
       schemaVersion: 1,
@@ -465,7 +473,7 @@ function checkRegistered(
   const previousPlace = executing.place;
   const previousActless = executing.actless;
   executing.surfaceStates = undefined;
-  executing.place = false;
+  executing.place = undefined;
   executing.actless = free;
   try {
     return withProcessVerdicts(undefined, () =>
@@ -567,6 +575,33 @@ export function executeWorldKernel(
   // Whether that place could not take the act's changes, which only the whole state can.
   let placeRefused = false;
   let placeBefore: WorldState | undefined;
+  // The space the act came to that its place did not hold, and what it is run again with.
+  let needed: NeededRoom | undefined;
+  let more: PlaceSeeds = {};
+  // How many times a room was added to the place.
+  let widened = 0;
+  const moreFor = (
+    outcome: Readonly<{ ok: true }> | Readonly<{ ok: false; error: Refusal }>,
+  ): PlaceSeeds | "whole" | undefined => {
+    const spaces = more.spaces ?? [];
+    if (needed !== undefined && placeBefore !== undefined) {
+      // Only a decision reads the world's food, water and shelters, wherever they are.
+      const wants: PlaceSeeds = needed.deciding ? { ...more, sought: true } : more;
+      if (needed.held) return wants;
+      widened += 1;
+      if (widened > 3) return "whole";
+      const rooms = placeBefore.entities
+        .filter(
+          ({ needs, movement }) =>
+            needs !== undefined && (widened > 1 || movement?.status === "active"),
+        )
+        .map((actor) => actor.spaceId);
+      return { ...wants, spaces: [...new Set([...spaces, needed.spaceId, ...rooms])] };
+    }
+    if (placeRefused) return more.timed === true ? "whole" : { ...more, timed: true };
+    // A thing's position in the whole state's list is only known there.
+    return !outcome.ok && outcome.error.path.startsWith("state.entities[") ? "whole" : undefined;
+  };
   // Options are untrusted here too: a malformed value goes on to the executor, which refuses it.
   const given =
     typeof options === "object" && options !== null
@@ -597,6 +632,9 @@ export function executeWorldKernel(
               readWhole = true;
               return live.state;
             },
+            get fingerprint() {
+              return live.fingerprint;
+            },
             holds: (state: WorldState): boolean =>
               typeof live.holds === "function" ? live.holds(state) : state === live.state,
             stage: (next: WorldState): StagedRows => hold(live.stage(next)),
@@ -604,14 +642,23 @@ export function executeWorldKernel(
               ? {}
               : {
                   place: (seeds: PlaceSeeds): LivePlace<WorldState> | undefined => {
-                    const place = placeOf(seeds);
+                    const place = placeOf({
+                      ...seeds,
+                      ...more,
+                      spaces: [...(seeds.spaces ?? []), ...(more.spaces ?? [])],
+                    });
                     if (place === undefined) return undefined;
                     onPlace = place.whole !== true;
-                    executing.place = onPlace;
                     placeBefore = onPlace ? place.state : undefined;
                     return Object.freeze({
                       state: place.state,
-                      ...(place.whole === true ? { whole: true } : {}),
+                      ...(place.whole === true
+                        ? { whole: true }
+                        : {
+                            elsewhere: place.elsewhere!,
+                            rooms: place.rooms!,
+                            sought: place.sought === true,
+                          }),
                       release: () => place.release(),
                       stage: (next: WorldState): StagedPlace<WorldState> => {
                         let staged: StagedPlace<WorldState>;
@@ -665,34 +712,45 @@ export function executeWorldKernel(
     const execute = (on: ExecuteOptions<WorldState>) => {
       const previousSurfaceStates = executing.surfaceStates;
       executing.surfaceStates = policy?.surfaces === undefined ? undefined : new Map();
+      // A process's command runs inside the act that found it due, on the same place.
       const previousPlace = executing.place;
-      executing.place = false;
+      if (live !== undefined) executing.place = undefined;
       try {
         return withProcessVerdicts(verdicts, () =>
-          withActivePolicy(policy, () => kernel.execute(input, on)),
+          withActivePolicy(policy, () => withReductions(() => kernel.execute(input, on))),
         );
       } finally {
+        needed = live === undefined ? undefined : executing.place?.needed;
         executing.surfaceStates = previousSurfaceStates;
         executing.place = previousPlace;
       }
     };
     let outcome = execute(holding);
-    // A look that found something due runs again on the whole state, and so does an act whose rows
-    // its place cannot take, such as one that empties a batch a policy keeps in order.
-    if (
-      onPlace &&
-      (looksForDueWork(input) ? !(outcome.ok && onlyTimePassed(outcome.result)) : placeRefused)
-    ) {
-      tried = held === undefined ? (outcome.ok ? undefined : outcome.access) : held.rollback();
+    // An act that turned out to touch more than its place held runs again on what it touches: the
+    // room it came to, then with the room of everyone it may come to. Only one refused for a row no
+    // place can say runs on the whole state.
+    while (onPlace) {
+      const wants = moreFor(outcome);
+      if (wants === undefined) break;
+      const access =
+        held === undefined ? (outcome.ok ? undefined : outcome.access) : held.rollback();
+      if (access !== undefined) tried = readBefore(tried, access);
       held = undefined;
       onPlace = false;
-      placeBefore = undefined;
-      const { place: _place, ...whole } = holding.live!;
-      outcome = execute(Object.freeze({ ...holding, live: Object.freeze(whole) }));
+      placeRefused = false;
+      if (wants === "whole") {
+        placeBefore = undefined;
+        const { place: _place, ...whole } = holding.live!;
+        outcome = execute(Object.freeze({ ...holding, live: Object.freeze(whole) }));
+      } else {
+        more = wants;
+        outcome = execute(holding);
+      }
     }
     if (!outcome.ok) {
       outcome = reported(outcome);
-      if (onPlace && checked) {
+      // A state that is not the live world's own has no whole to be compared with.
+      if (onPlace && checked && holding.live?.holds?.(input.partition.state)) {
         const whole = onWhole();
         if (whole.ok || canonicalSerialize(whole.error) !== canonicalSerialize(outcome.error))
           return Object.freeze({
@@ -705,6 +763,7 @@ export function executeWorldKernel(
     const result = outcome.result;
     const extra = result.extra;
     if (extra === undefined) throw new RefusalSignal(refusal("handler-failed", "handler"));
+    const from = input.partition.state;
     // Fields are read one by one, never spread, so an act on a place leaves its whole state to be
     // put together when someone reads it.
     const fields = {
@@ -727,20 +786,21 @@ export function executeWorldKernel(
         : {
             continuation: Object.freeze({
               schemaVersion: 1 as const,
-              tenantId: result.state.tenantId,
-              worldId: result.state.worldId,
-              timelineId: result.state.timelineId,
-              partitionId: result.state.partitionId,
+              tenantId: from.tenantId,
+              worldId: from.worldId,
+              timelineId: from.timelineId,
+              partitionId: from.partitionId,
               inputIdentity: extra.inputIdentity,
-              stateIdentity: canonicalSerialize({
-                state: result.state,
-                schedules: extra.schedules,
-              }),
+              stateIdentity: continuationIdentity(
+                live?.fingerprint ?? worldFingerprint(result.state),
+                extra.schedules,
+              ),
               commandId: (input.input as { command: WorldCommand }).command.commandId,
               targetTime: (input.input as { command: WorldCommand }).command.payload.targetTime,
               packHash: input.pack.pack.contentHash,
               policyVersion: input.pack.pack.policy.version,
-              expectedRevision: result.state.revision,
+              // Each event moves the revision on by one.
+              expectedRevision: from.revision + BigInt(result.events.length),
               stage: extra.stage,
             }),
           }),
@@ -758,7 +818,11 @@ export function executeWorldKernel(
     if (onPlace && checked) {
       const whole = onWhole();
       const { access: _access, ...kept } = built.result;
-      if (!whole.ok || canonicalSerialize(kept) !== canonicalSerialize(whole.result))
+      if (
+        !whole.ok ||
+        canonicalSerialize(withoutCaptured(kept)) !==
+          canonicalSerialize(withoutCaptured(whole.result))
+      )
         throw new RefusalSignal(refusal("invalid-input", "options.live.place"));
     }
     held?.commit();

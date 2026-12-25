@@ -18,6 +18,7 @@ import { canonicalSerialize } from "../canonical.js";
 import { invalid, RefusalSignal, type RegistrationResult } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { PORTAL_OWNER } from "../reducers/world.js";
+import { movingScope } from "../scopes.js";
 import { guardDomain, parseMovementPayloadAtBoundary } from "../spatial/boundary.js";
 import {
   type MovementRuntime,
@@ -455,6 +456,7 @@ export function registerMovementCommands(commands: WorldCommandRegistry): Regist
       version: 1,
       owner: "clockgrove.movement",
       expectedRevision: "required",
+      scope: movingScope,
       validatePayload: (payload) => {
         try {
           canonicalSerialize(payload);
@@ -474,6 +476,7 @@ export function registerMovementCommands(commands: WorldCommandRegistry): Regist
       version: 1,
       owner: PORTAL_OWNER,
       expectedRevision: "required",
+      scope: movingScope,
       validatePayload: (payload) => {
         try {
           canonicalSerialize(payload);

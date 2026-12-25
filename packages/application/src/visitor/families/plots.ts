@@ -9,6 +9,7 @@ import {
   decideVisitorPlot,
   resolveVisitorSource,
   type VisitorPlotAction,
+  visitorGoods,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
@@ -230,6 +231,8 @@ export const plotsFamily: VisitorFamily<"plots"> = {
       ];
     });
   },
+  reads: ({ payload }, { behavior, world, personaId }) =>
+    visitorGoods(behavior, world, personaId, payload.action as VisitorPlotAction),
   // Plot actions need no commons policy or role: any joined visitor may farm an open plot.
   run(act, { commons }) {
     const decision = decideVisitorPlot(

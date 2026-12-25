@@ -116,3 +116,11 @@ export function physicalEmitter(context: WorldContext) {
     } as WorldEvent);
   };
 }
+
+/** A result without the state each decision was captured from, which is the act's place on a place. */
+export const withoutCaptured = (result: WorldKernelResult): unknown => ({
+  ...result,
+  ...(result.utilityInputs === undefined
+    ? {}
+    : { utilityInputs: result.utilityInputs.map(({ state: _state, ...captured }) => captured) }),
+});

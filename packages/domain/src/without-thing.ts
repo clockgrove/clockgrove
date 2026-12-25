@@ -1,4 +1,5 @@
 import type { ObjectId } from "@clockgrove/contracts";
+import { entitiesInside, findEntity, withEntities } from "./entity-list.js";
 import type { WorldState } from "./world.js";
 
 /**
@@ -6,18 +7,14 @@ import type { WorldState } from "./world.js";
  * the same container, and assets bound to it and its authored relationships go with it.
  */
 export function withoutThing(state: WorldState, objectId: ObjectId): WorldState {
-  const holder = state.entities.find((entity) => entity.objectId === objectId)?.containment
-    ?.containerId;
-  const entities = state.entities
-    .filter((entity) => entity.objectId !== objectId)
-    .map((entity) => {
-      if (entity.containment?.containerId !== objectId) return entity;
-      const { containerId: _gone, ...rest } = entity.containment;
-      return {
-        ...entity,
-        containment: { ...rest, ...(holder !== undefined && { containerId: holder }) },
-      };
-    });
+  const holder = findEntity(state.entities, objectId)?.containment?.containerId;
+  const held = [...entitiesInside(state.entities, objectId)].map((id) => {
+    const entity = findEntity(state.entities, id)!;
+    const { containerId: _gone, ...rest } = entity.containment!;
+    const containment = { ...rest, ...(holder !== undefined && { containerId: holder }) };
+    return [id, { ...entity, containment }] as const;
+  });
+  const entities = withEntities(state.entities, [...held, [objectId, undefined]]);
   return {
     ...state,
     entities,

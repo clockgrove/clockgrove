@@ -1,5 +1,6 @@
 import {
   amountKind,
+  isBuiltInKind,
   isVisitorTradeOffer,
   parseVisitorTradeFact,
   visitorTradeHolder,
@@ -9,6 +10,7 @@ import {
   decideVisitorTrade,
   heldAmounts,
   type VisitorTradeAction,
+  visitorGoods,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
@@ -158,6 +160,16 @@ export const tradesFamily: VisitorFamily<"trades"> = {
         ];
       }),
     ];
+  },
+  reads({ payload }, { behavior, world, personaId }) {
+    const action = payload.action as VisitorTradeAction;
+    const open =
+      action.kind === "trade-accept"
+        ? world.trades?.find(({ tradeId }) => tradeId === action.tradeId)
+        : undefined;
+    // Goods from someone's hands may be divided, which makes a thing: the world's things are counted.
+    if (open && !(isBuiltInKind(open.give.kind) && isBuiltInKind(open.want.kind))) return undefined;
+    return visitorGoods(behavior, world, personaId, action);
   },
   // Trade actions need no commons policy or role: any joined visitor may trade a plot's goods.
   run(act, { commons }) {

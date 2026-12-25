@@ -94,6 +94,12 @@ export function children(state: WorldState, id: string): readonly WorldEntity[] 
   return state.entities.filter((entity) => entity.containment?.containerId === id);
 }
 
+/** The state's own fields, to check one new thing against: nothing in them names another thing. */
+export function withoutThings(state: WorldState): Omit<WorldState, "entities"> {
+  const { entities: _entities, assetBindings: _bindings, ...own } = state;
+  return own;
+}
+
 export function canRetire(state: WorldState, entity: WorldEntity) {
   return entity.needs === undefined && children(state, entity.objectId).length === 0;
 }

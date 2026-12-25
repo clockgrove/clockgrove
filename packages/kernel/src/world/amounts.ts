@@ -6,6 +6,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
+import { makeScope, type Scope, settleScope, thingsScope } from "../scopes.js";
 import type { WorldActs } from "./acts.js";
 import {
   divideAmount,
@@ -70,8 +71,9 @@ function ruled(policy: WorldBehaviorPolicy, state: WorldState, type: string, pay
   }
 }
 
-const act = (emits: string) =>
+const act = (scope: Scope, emits: string) =>
   ({
+    scope,
     emits: [emits],
     bringsDecisionsForward: true,
     run: ({ input, state, type, payload, emit }) => {
@@ -83,11 +85,11 @@ const act = (emits: string) =>
 
 export const amountActs: WorldActs = {
   acts: {
-    "amount.divide": act("amount.divided"),
-    "amount.single": act("amount.divided"),
-    "amount.join": act("amount.joined"),
-    "amount.make": act("amount.made"),
-    "amount.settle": act("amount.settled"),
+    "amount.divide": act(thingsScope("objectId"), "amount.divided"),
+    "amount.single": act(thingsScope("objectId"), "amount.divided"),
+    "amount.join": act(thingsScope("fromObjectId", "toObjectId"), "amount.joined"),
+    "amount.make": act(makeScope, "amount.made"),
+    "amount.settle": act(settleScope, "amount.settled"),
   },
   checks: [
     {

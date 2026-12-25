@@ -3,7 +3,6 @@ import {
   type ContainmentCommand,
   createWorldState,
   nextProcessTime,
-  reduceWorldEvent,
   type WorldBehaviorPolicy,
   type WorldEvent,
   type WorldProcess,
@@ -13,6 +12,7 @@ import {
 import { canonicalSerialize } from "../canonical.js";
 import { createDeterministicIdSource } from "../deterministic-id.js";
 import { type Refusal, refusal } from "../execute/refusal.js";
+import { reduceOnce } from "../reducers/world.js";
 import { settleAmount } from "./amount-rules.js";
 import type { WorldPrecondition } from "./checks.js";
 import { withoutVersion } from "./events.js";
@@ -69,7 +69,7 @@ function processRefusal(
   }
   if (event === undefined) return refusal("handler-failed", "command");
   try {
-    const after = reduceWorldEvent(before, event);
+    const after = reduceOnce(before, event);
     return checkWorldInvariants(before, after, [event], type, policy);
   } catch {
     return refusal("reducer-failed", "events[0]");
@@ -120,10 +120,10 @@ export function processJournalDisagreement(
   let before: WorldState | undefined =
     executing.processVerdicts === undefined ? initial : undefined;
   const replayed = (count: number) =>
-    events.slice(0, count).reduce((prior, each) => reduceWorldEvent(prior, each), initial);
+    events.slice(0, count).reduce((prior, each) => reduceOnce(prior, each), initial);
   for (const [index, event] of events.entries()) {
     if (event.type !== "process.command-attempted") {
-      if (before !== undefined) before = reduceWorldEvent(before, event);
+      if (before !== undefined) before = reduceOnce(before, event);
       continue;
     }
     const process = policy.processes?.find((entry) => entry.id === event.payload.processId);
@@ -174,7 +174,7 @@ export function processJournalDisagreement(
       )
         return `events[${index + 1}]`;
     }
-    if (before !== undefined) before = reduceWorldEvent(before, event);
+    if (before !== undefined) before = reduceOnce(before, event);
   }
   if (canonicalSerialize(cursors ?? null) !== canonicalSerialize(state.processes ?? null))
     return "state.processes";

@@ -1,12 +1,20 @@
 // test-tier: 0
-// test-seconds: 1
+// test-seconds: 5
 // test-claim: A character looks for, takes and puts a thing because of a belief it was told, true or
-//   false, never without one, and the record leads from the act back to the telling
+//   false, never without one, and the record leads from the act back to the telling; on a live world
+//   each step and each replayed event gives the same without the whole world being read
 
-import type { BeliefRevisedPayload, EpisodeRecordedPayload } from "@clockgrove/contracts";
+import type {
+  BeliefRevisedPayload,
+  EpisodeRecordedPayload,
+  ObjectId,
+  SimTimeMs,
+} from "@clockgrove/contracts";
 import {
   applyBeliefAct,
+  createWorldState,
   type DecisionTrace,
+  reduceWorldEvent,
   replayWorldEvents,
   type WorldEntity,
   type WorldEvent,
@@ -17,8 +25,10 @@ import {
   DEFAULT_BELIEF_POLICY,
   executeWorldKernel,
   foldWorldCognition,
+  LiveWorld,
   type OutOfReach,
   type WorldKernelInput,
+  type WorldKernelOutcome,
   type WorldPerceptionPolicy,
   type WorldSemanticEvent,
   worldLearnedCognition,
@@ -32,11 +42,15 @@ import {
   lifeWorldFromSample,
   SURE_SPEC,
 } from "./lifecycle.scenario.js";
+import { listWalks } from "./list-walks.js";
 import { movementInput } from "./spatial.scenario.js";
 
 const seeker = "seeker";
 const teller = "teller";
 const thing = "lantern";
+/** Something in a room no one is in. */
+const FAR = "z-far";
+const CHEST = "chest";
 const SCHEMA = { schemaVersion: 1 } as const;
 
 const perception: WorldPerceptionPolicy = {
@@ -56,6 +70,9 @@ const perception: WorldPerceptionPolicy = {
 };
 
 type Want = Readonly<{ want: "look" | "take" | "put"; placeId?: string }>;
+
+/** Food in the attic, which a decision's trace lists wherever it is. */
+const FAR_FOOD = "z-food";
 
 /** Something to keep a thing in that can itself be carried off, and what it is really inside. */
 type Bag = Readonly<{ at: readonly [string, string]; in?: string }>;
@@ -100,9 +117,47 @@ async function village(want: Want, lanternIn = "porch", bag?: Bag): Promise<Envi
           spaceId: "zone",
           containment: { kind: "object", capacity: 1, containerId: lanternIn },
         },
+        {
+          objectId: FAR,
+          archetypeId: "reference.bowl@1",
+          pose: { frameId: "zone-ground", frameVersion: 1, coordinates: ["0", "0"] },
+          spaceId: "attic",
+        },
+        {
+          objectId: CHEST,
+          archetypeId: "reference.bowl@1",
+          pose: { frameId: "zone-ground", frameVersion: 1, coordinates: ["0", "0"] },
+          spaceId: "attic",
+          containment: { kind: "object", capacity: 1 },
+        },
       ],
     }),
   );
+}
+
+/** The same call on a live world runs on a part of it, as do its events replayed one by one. */
+function agreesLive(input: WorldKernelInput, outcome: WorldKernelOutcome): void {
+  if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+  // In test mode the kernel itself refuses a place that differs from the whole world.
+  for (const mode of ["test", "production"] as const) {
+    const live = LiveWorld.from(input.partition.state);
+    const partition = { ...input.partition, state: live.current };
+    const again = executeWorldKernel({ ...input, partition }, { mode, live });
+    if (!again.ok) throw new Error(JSON.stringify(again.error));
+    expect(again.result.events).toEqual(outcome.result.events);
+    if (mode === "production") {
+      const read = new Set(again.result.access!.reads.map(([, key]) => key));
+      expect(read.has(FAR)).toBe(false);
+      if (outcome.result.decisionDrafts.length === 0) expect(read.has(FAR_FOOD)).toBe(false);
+    }
+    expect(live.state).toEqual(outcome.result.state);
+  }
+  const replayed = LiveWorld.from(input.partition.state);
+  for (const event of outcome.result.events) {
+    const { reads } = replayed.replay(event as WorldEvent);
+    expect(reads.some(([, key]) => key === FAR)).toBe(false);
+  }
+  expect(replayed.state).toEqual(outcome.result.state);
 }
 
 /** One world and everything its characters have come to remember and believe. */
@@ -111,6 +166,8 @@ class Life {
   revisions: BeliefHistoryRevision[] = [];
   episodes: { owner: string; payload: EpisodeRecordedPayload }[] = [];
   decisions: DecisionTrace[] = [];
+  /** The kinds of the events of each step nobody decided in. */
+  undecided: string[] = [];
   readonly start;
   constructor(
     public world: EnvironmentWorld,
@@ -128,14 +185,13 @@ class Life {
       [],
       DEFAULT_BELIEF_POLICY,
     );
-    const outcome = executeWorldKernel(
-      {
-        ...input,
-        learnedCognition,
-        ...(this.outOfReach === undefined ? {} : { outOfReach: this.outOfReach }),
-      },
-      { mode: "test" },
-    );
+    const asked = {
+      ...input,
+      learnedCognition,
+      ...(this.outOfReach === undefined ? {} : { outOfReach: this.outOfReach }),
+    };
+    const outcome = executeWorldKernel(asked, { mode: "test" });
+    agreesLive(asked, outcome);
     if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
     const { result } = outcome;
     expect(result.complete).toBe(true);
@@ -162,6 +218,8 @@ class Life {
         });
     this.decisions.push(...routineTracesOf({ calls: [{ input, outcome }] }));
     this.events.push(...result.events);
+    if (result.decisionDrafts.length === 0)
+      this.undecided.push(...result.events.map(({ type }) => type));
     this.world = { ...this.world, state: result.state, schedules: result.schedules };
     return result;
   }
@@ -194,9 +252,10 @@ class Life {
   }
 
   /** Steps of one second, each reading what was learned before it, as a hosted world advances. */
-  live(seconds: number) {
-    for (let i = 0; i < seconds; i += 1) {
-      const target = this.world.state.simulationTime + 1000n;
+  live(seconds: number, stepMs = 1000n) {
+    const until = this.world.state.simulationTime + BigInt(seconds) * 1000n;
+    while (this.world.state.simulationTime < until) {
+      const target = this.world.state.simulationTime + stepMs;
       this.#run(advanceInput(this.world, `advance-${target}`, target));
     }
     return this;
@@ -339,6 +398,31 @@ describe("acting on a belief", () => {
     }
   });
 
+  it("weighs a place in another room, and arrives between two decisions, on a live world too", async () => {
+    const told = new Life(await village({ want: "take" })).tell(CHEST).live(2);
+    expect(told.decisions.flatMap(({ candidates }) => candidates)).toContainEqual(
+      expect.objectContaining({
+        action: expect.objectContaining({ targetObjectId: CHEST }),
+        excludedReason: "outside-current-space-or-frame",
+      }),
+    );
+    const between = new Life(await village({ want: "take" }, "bag", { at: ["2050", "0"] }));
+    // Food far away is no part of an arrival nobody decides at (`agreesLive`).
+    const { state } = between.world;
+    const food = {
+      ...state.entities.find(({ objectId }) => objectId === FAR)!,
+      objectId: FAR_FOOD as ObjectId,
+      resource: { kind: "food" as const, quantity: 1 },
+    };
+    between.world = {
+      ...between.world,
+      state: createWorldState({ ...state, entities: [...state.entities, food] }),
+    };
+    between.tell("bag").live(3, 250n);
+    expect(between.acts().map(({ payload }) => payload.outcome)).toEqual(["taken"]);
+    expect(between.undecided).toContain("belief.acted");
+  });
+
   it("goes to a bag only while it sees it standing there, never to where it was carried", async () => {
     const seen = new Life(await village({ want: "take" }, "bag", { at: ["2000", "0"] }));
     seen.tell("bag").live(12);
@@ -428,12 +512,51 @@ describe("acting on a belief", () => {
       spaceId: holder.spaceId,
       containment: { kind: "object", capacity: 1, containerId: holder.objectId },
     });
-    const { world, events } = lifeChain(await lifeWorldFromSample(sample), "death", 13000n);
+    sample.initialState.entities.push({
+      objectId: FAR,
+      archetypeId: holder.archetypeId,
+      pose: holder.pose,
+      spaceId: "attic",
+    });
+    const { world, events, calls } = lifeChain(await lifeWorldFromSample(sample), "death", 13000n);
+    for (const { input, outcome } of calls) agreesLive(input, outcome);
+    // A step of the death alone, with nobody's decision due to bring their room.
+    const { simulationTime: at } = events.find((event) => event.type === "lifecycle.died")!;
+    const eve = lifeChain(await lifeWorldFromSample(sample), "eve", at - 1n);
+    const schedules = eve.world.schedules.map((item) => ({
+      ...item,
+      dueAt: (at + 1000n) as SimTimeMs,
+    }));
+    const last = lifeChain({ ...eve.world, schedules }, "the-death", at);
+    expect(last.events.some((event) => event.type === "lifecycle.died")).toBe(true);
+    for (const { input, outcome } of last.calls) agreesLive(input, outcome);
     expect(events.some((event) => event.type === "lifecycle.died")).toBe(true);
     const [dead, lantern] = [holder.objectId, "z-lantern"].map((id) =>
       world.state.entities.find((entity) => entity.objectId === id),
     );
     expect(lantern!.containment).toEqual({ kind: "object", capacity: 1 });
     expect(lantern!.pose).toEqual(dead!.pose);
+
+    // Each event of the life reduces without a walk over the world's things, once they are indexed.
+    const { state: born } = calls[0]!.input.partition;
+    const loose = born.entities.find(({ objectId }) => objectId === FAR)!;
+    const more = Array.from({ length: 500 }, (_, index) => ({
+      ...loose,
+      objectId: `zz-${index}` as ObjectId,
+    }));
+    let state = createWorldState({ ...born, entities: [...born.entities, ...more] });
+    const walked = events.map((event) => {
+      const walks = listWalks(500, () => {
+        state = reduceWorldEvent(state, event as WorldEvent);
+      });
+      return [event.type, walks] as const;
+    });
+    expect(walked[0]![1]).not.toEqual([]);
+    // The first birth in a full world files who names the dead; nothing else looks at everything.
+    const later = walked.slice(1).filter(([type]) => type !== "lifecycle.born");
+    expect(later.map(([type]) => type)).toContain("lifecycle.died");
+    expect(later.filter(([, walks]) => walks.length > 0)).toEqual([]);
+    const births = walked.filter(([type]) => type === "lifecycle.born");
+    expect(births.flatMap(([, walks]) => walks).length).toBeLessThanOrEqual(1);
   });
 });

@@ -1,3 +1,12 @@
+import {
+  componentInstances,
+  derivedComponentHost,
+  type MovementRecord,
+  pendingPortalSteps,
+  type WorldEntity,
+} from "@clockgrove/domain";
+import { isSought } from "../systems/utility/sought.js";
+
 /** What a place index finds things by, and the table and field it reads. */
 const PLACE_INDEXES = Object.freeze({
   /** Things by the space they are in. */
@@ -17,6 +26,14 @@ const PLACE_INDEXES = Object.freeze({
    * on depends on every portal in the partition, so each place holds them.
    */
   portal: { table: "thing", field: (item) => (item.portal === undefined ? undefined : "portal") },
+  /** Things by each portal their active movement has still to cross. */
+  crossing: {
+    table: "thing",
+    field: ({ movement }) =>
+      movement === undefined
+        ? undefined
+        : pendingPortalSteps(movement as MovementRecord).map(({ portalId }) => portalId),
+  },
   /** Shelters that declare a cover, by the space they stand in: a walk there passes under them. */
   cover: {
     table: "thing",
@@ -34,6 +51,38 @@ const PLACE_INDEXES = Object.freeze({
    * and the living name them as parents, so each place holds them. Their number has a cap of its own.
    */
   dead: { table: "lineage", field: () => "dead" },
+  /**
+   * The things a change to the world's regions is checked against, under the one value `"region"`:
+   * a walk's crossings, a dwell's entry and a portal's ends all name regions.
+   */
+  region: {
+    table: "thing",
+    field: (item) =>
+      item.movement === undefined && item.settledDwells === undefined && item.portal === undefined
+        ? undefined
+        : "region",
+  },
+  /** Things an act made, under the one value `"made"`: a world bounds how many it holds. */
+  made: { table: "thing", field: (item) => (item.made === true ? "made" : undefined) },
+  /** Those who left a group, by name: the next to leave is given a name nobody has. */
+  individual: { table: "thing", field: (item) => record(item.individual)?.name },
+  /** The food, water and shelters of the world, under the one value `"sought"`. */
+  sought: {
+    table: "thing",
+    field: (item) => (isSought(item as Partial<WorldEntity>) ? "sought" : undefined),
+  },
+  /** Things by each component id an author gave them; any other is derived from the thing's id. */
+  component: {
+    table: "thing",
+    field: (item) => Object.values(record(item.authoredComponentIds) ?? {}),
+  },
+  /**
+   * Things, bindings and carried records by every name in them but a thing's own id: the dead leave
+   * the world's things only when nothing names them.
+   */
+  mention: { table: "thing", field: ({ objectId: _own, ...item }) => namesIn(item) },
+  binding: { table: "asset-binding", field: (item) => namesIn(item) },
+  carried: { table: "surface-carried", field: (item) => namesIn(item) },
   /** Asset bindings by the thing they bind. */
   subject: { table: "asset-binding", field: (item) => item.subjectId },
   /** Carried surface records by the thing carrying them. */
@@ -60,10 +109,24 @@ export function sortsAsItsKey(item: Readonly<Record<string, unknown>>): boolean 
   return plainInJson(item.objectId) && plainInJson(item.channel);
 }
 
+function namesIn(value: unknown, into: string[] = []): string[] {
+  if (typeof value === "string") into.push(value);
+  else if (value !== null && typeof value === "object")
+    for (const item of Object.values(value)) namesIn(item, into);
+  return into;
+}
+
+export { derivedComponentHost };
+
+/** The component ids a thing row holds. */
+export const componentIdsOf = (item: unknown): readonly string[] =>
+  item === undefined ? [] : componentInstances(item as WorldEntity).map(({ id }) => id);
+
 export type PlaceIndexName = keyof typeof PLACE_INDEXES;
 
 interface PlaceIndex {
   readonly table: string;
+  /** The value a row is found by, or each of several. */
   readonly field: (item: Readonly<Record<string, unknown>>) => unknown;
 }
 
@@ -90,6 +153,8 @@ export class PlaceIndexes {
   readonly #entries = new Map<PlaceIndexName, Map<string, Set<string>>>(
     NAMES.map((name) => [name, new Map()]),
   );
+  /** The keys of everything sought in ascending order, kept so as each one joins or leaves. */
+  readonly #sought: string[] = [];
   #lookups = 0;
   #updates = 0;
 
@@ -98,20 +163,23 @@ export class PlaceIndexes {
     for (const name of NAMES) {
       const index = PLACE_INDEXES[name];
       if (index.table !== table) continue;
-      const old = indexedValue(index, before);
-      const now = indexedValue(index, after);
-      if (old === now) continue;
+      const old = indexedValues(index, before);
+      const now = indexedValues(index, after);
       const entries = this.#entries.get(name)!;
-      if (old !== undefined) {
+      for (const value of old) {
+        if (now.has(value)) continue;
         this.#updates += 1;
-        const keys = entries.get(old);
+        const keys = entries.get(value);
+        if (name === "sought") this.#sought.splice(placeIn(this.#sought, key), 1);
         keys?.delete(key);
-        if (keys?.size === 0) entries.delete(old);
+        if (keys?.size === 0) entries.delete(value);
       }
-      if (now !== undefined) {
+      for (const value of now) {
+        if (old.has(value)) continue;
         this.#updates += 1;
-        let keys = entries.get(now);
-        if (keys === undefined) entries.set(now, (keys = new Set()));
+        let keys = entries.get(value);
+        if (name === "sought") this.#sought.splice(placeIn(this.#sought, key), 0, key);
+        if (keys === undefined) entries.set(value, (keys = new Set()));
         keys.add(key);
       }
     }
@@ -123,10 +191,34 @@ export class PlaceIndexes {
     return [...(this.#entries.get(name)!.get(value) ?? [])];
   }
 
+  /** The keys of everything sought, in ascending order. */
+  sought(): readonly string[] {
+    this.#lookups += 1;
+    return this.#sought;
+  }
+
+  /** Whether `key` is among the keys of everything sought. */
+  isSought(key: string): boolean {
+    return this.#entries.get("sought")!.get("sought")?.has(key) === true;
+  }
+
   /** Whether any row's indexed field is `value`. */
   has(name: PlaceIndexName, value: string): boolean {
     this.#lookups += 1;
     return this.#entries.get(name)!.has(value);
+  }
+
+  /** How many rows' indexed field is `value`. */
+  count(name: PlaceIndexName, value: string): number {
+    this.#lookups += 1;
+    return this.#entries.get(name)!.get(value)?.size ?? 0;
+  }
+
+  /** Whether a row whose indexed field is `value` passes `test`; stops at the first that does. */
+  some(name: PlaceIndexName, value: string, test: (key: string) => boolean): boolean {
+    this.#lookups += 1;
+    for (const key of this.#entries.get(name)!.get(value) ?? []) if (test(key)) return true;
+    return false;
   }
 
   steps(): IndexSteps {
@@ -134,9 +226,25 @@ export class PlaceIndexes {
   }
 }
 
-function indexedValue(index: PlaceIndex, item: unknown): string | undefined {
+/** Where `key` stands in ascending `keys`, or where it would. */
+function placeIn(keys: readonly string[], key: string): number {
+  let low = 0;
+  for (let high = keys.length; low < high; ) {
+    const middle = (low + high) >> 1;
+    if (keys[middle]! < key) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+const NO_VALUES: ReadonlySet<string> = new Set();
+
+function indexedValues(index: PlaceIndex, item: unknown): ReadonlySet<string> {
   const fields = record(item);
-  if (fields === undefined) return undefined;
+  if (fields === undefined) return NO_VALUES;
   const value = index.field(fields);
-  return typeof value === "string" && value.length > 0 ? value : undefined;
+  const values = (Array.isArray(value) ? value : [value]).filter(
+    (one): one is string => typeof one === "string" && one.length > 0,
+  );
+  return values.length === 0 ? NO_VALUES : new Set(values);
 }

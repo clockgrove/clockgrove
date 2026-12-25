@@ -1,4 +1,10 @@
-import type { ContainmentPayload, MovementCommandType, WorldEntity } from "@clockgrove/domain";
+import type { ObjectId } from "@clockgrove/contracts";
+import type {
+  ContainmentPayload,
+  MovementCommandType,
+  WorldEntity,
+  WorldEvent,
+} from "@clockgrove/domain";
 
 /**
  * The events of the world time a movement or portal command passes (see `runWorld`): the events
@@ -138,6 +144,18 @@ export const REPEATABLE_MOVING_TYPES: ReadonlySet<string> = new Set([
   "resource.transferred",
   "amount.settled",
 ]);
+/** The holder one of those events takes units from, when it takes any. */
+export function spentBy(event: WorldEvent): ObjectId | undefined {
+  switch (event.type) {
+    case "resource.transferred":
+      return event.payload.fromObjectId;
+    case "resource.consumed":
+    case "amount.settled":
+      return event.payload.objectId;
+    default:
+      return undefined;
+  }
+}
 /** The movement events that begin, change or end one mover's movement (not its crossings). */
 export const MOVEMENT_LIFECYCLE_TYPES: ReadonlySet<string> = new Set([
   "movement.started",
