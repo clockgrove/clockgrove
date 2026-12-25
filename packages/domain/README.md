@@ -10,7 +10,6 @@ search, persistence, rendering or process execution.
 - [Ecology](docs/ecology.md): policy and state.
 - [Plots](docs/plots.md): owned plots and grants.
 - [Trades](docs/trades.md): actors trading goods.
-- [Work](docs/work.md): residents' work.
 - [Wellbeing](docs/wellbeing.md): policy and state.
 - [Utility](docs/utility.md): policy and scripted cognition.
 - [Lifecycle](docs/lifecycle.md): policy and state.
@@ -22,4 +21,4 @@ search, persistence, rendering or process execution.
 - [Surfaces](docs/surfaces.md): surface zones, channels, bands, marks and carried matter.
 - [Commons](docs/commons.md): visitor commons state, facts and `applyCommonsFact`.
 
-[word-budget]: # (124)
+[word-budget]: # (120)
