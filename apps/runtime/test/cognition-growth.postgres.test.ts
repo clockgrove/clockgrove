@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 6
+// test-seconds: 7
 // test-claim: Reading relationships for a chunk and writing the chunk's cognitive events read no more
 //   stored rows after a long history than after a short one
 
