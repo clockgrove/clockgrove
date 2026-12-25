@@ -23,8 +23,8 @@ import {
   type PlotWaterPayload,
   plotAllows,
   plotDisagreement,
-  plotHeldBy,
   plotHolder,
+  plotsHeldBy,
   reduceWorldEvent,
   tendedClaims,
   type VisitorPlotFact,
@@ -218,7 +218,7 @@ function plotRefusal(
       : undefined;
   if (type === "plot.claim") {
     if (holder !== undefined) return { path: "payload.plotId", check: "plot.held@1" };
-    if (plotHeldBy(policy, state, p.actorId) !== undefined)
+    if (plotsHeldBy(policy, state, p.actorId).length > 0)
       return { path: "payload.actorId", check: "plot.holding@1" };
     return away;
   }

@@ -19,6 +19,7 @@ by their key in plain UTF-16 order, and persona lists are sorted and distinct.
 | `settings` | `{settingId, optionId}` by `settingId`; only settings changed by a vote |
 | `proposals` | open `{proposalId ("proposal-<n>"), settingId, optionId, proposerId, yes, no}` by `proposalId` |
 | `made`, `proposed` | nonnegative safe integers: objects made and proposals raised so far |
+| `cleared` | lots a room has cleared from, sorted; absent until the first |
 
 `validateCommonsState(value, path)` checks this shape (exact keys, nonempty ids, sorted distinct
 lists) and throws `DomainValidationError` at `path...`; `validateWorldState` calls it at
@@ -32,7 +33,7 @@ lists) and throws `DomainValidationError` at `path...`; `validateWorldState` cal
 | --- | --- |
 | `claim {spaceId}` | adds the owner entry `{spaceId, [personaId]}` |
 | `keep {spaceId}` | changes nothing here; it tends the owner's claim |
-| `release {spaceId, standing}` | removes the owner; with the last one the claim ends, and `clears` removes a built room and moves its objects to `fromSpaceId`, while `stays` opens it to everyone |
+| `release {spaceId, standing}` | removes the owner; with the last one the claim ends, and `clears` removes a built room, moves its objects to `fromSpaceId` and lists the lot in `cleared`, while `stays` opens it to everyone |
 | `build {spaceId, fromSpaceId, exit, returnExit, name, description}` | adds the room (`entry: "open"`, nobody admitted) and its owner entry |
 | `describe {spaceId, name, description}` | replaces the room's name and description |
 | `share {spaceId, sharedWith}` | adds `sharedWith` to the space's owners |

@@ -105,6 +105,8 @@ export interface CommonsState {
   readonly proposals: readonly CommonsProposal[];
   readonly made: number;
   readonly proposed: number;
+  /** Lots a room has cleared from, where someone may stand who never came in by the next room. */
+  readonly cleared?: readonly string[];
 }
 
 export type CommonsFact = CommonsAct &
@@ -265,6 +267,7 @@ const commonsSchema = z
     ),
     made: count,
     proposed: count,
+    cleared: idList(1).optional(),
   })
   .refine(
     // The aggregate is exactly what the made objects consumed, so it cannot hide spent material.
@@ -397,6 +400,7 @@ export function endCommonsClaim(
     ...commons,
     owners,
     rooms: commons.rooms.filter((entry) => entry !== built),
+    cleared: sortedUnion(commons.cleared ?? [], spaceId),
     objects: commons.objects.map((entry) =>
       entry.spaceId === spaceId ? { ...entry, spaceId: built.fromSpaceId } : entry,
     ),

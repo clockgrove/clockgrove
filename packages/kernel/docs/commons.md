@@ -12,7 +12,8 @@ read the clock or random streams.
 
 - Builders (a role in `builderRoles`) may `claim`, `keep`, `release`, `build`, `describe`, `share` and
   `access`.
-  Otherwise the action is refused with `not-builder`.
+  Otherwise the action is refused with `not-builder`. An owner without the role, given a share, may still
+  `release` it.
 - Residents (a role in `residentRoles`) may `make`, `name`, `propose` and `vote`.
   Otherwise the action is refused with `not-resident`.
 - `claim` takes the actor's current space when it is unowned and either `claimable` or a built room. A
@@ -94,7 +95,9 @@ built from is closed to them, so the return exits always lead back.
 - A setting's space is closed with the setting's `closedReason` unless `simulationTime` modulo
   `dayLengthMs` falls in `[opensAtMs, closesAtMs)` for the current option.
 - Unbuilt lots stay as declared. A persona whose room cleared around them stands on bare ground with
-  one exit, `out`, to the entry space. Without a `commons` policy, the input map is returned unchanged.
+  one exit, `out`, to the entry space. When a new room is built on that lot, whoever stands in it may never
+  have come through the space it was built from: if that space refuses them entry or is closed, the return
+  exit leads them to the entry space instead. Without a `commons` policy, the input map is returned unchanged.
 
 ## On a live world
 

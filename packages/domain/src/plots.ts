@@ -470,13 +470,13 @@ export function plotHolder(
   const cursor = state.plots?.find((entry) => entry.plotId === plotId);
   return plot === undefined || cursor === undefined ? undefined : holderOf(plot, cursor);
 }
-/** The plot an actor holds, the first in policy order. */
-export function plotHeldBy(
+/** Every plot an actor holds, in policy order: a pack may declare one owner for several. */
+export function plotsHeldBy(
   policy: WorldBehaviorPolicy,
   state: WorldState,
   actorId: string,
-): PlotDeclaration | undefined {
-  return policy.plots?.entries.find((plot) => {
+): readonly PlotDeclaration[] {
+  return (policy.plots?.entries ?? []).filter((plot) => {
     const holder = plotHolder(policy, state, plot.id);
     return holder !== undefined && "actorId" in holder && holder.actorId === actorId;
   });

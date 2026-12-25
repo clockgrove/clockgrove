@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 1
 // test-claim: An owner gives up a room, which clears only when nothing is built off it, stays for the
-//  next owner otherwise, and strands nobody; a claim's clock restarts only by an act its rule names
+//  next owner otherwise, and neither strands a guest nor lets one into a private room; a claim's clock restarts only by an act its rule names
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   applyWorldCommonsFact,
@@ -123,6 +123,45 @@ it("clears a given-up room only once nothing hangs off it, and strands neither g
   });
   // The lot no one owns is built on; the free one is next to be built.
   expect(w.act("ada", "turf", room("arch", "Shed"))).toMatchObject({ spaceId: "lot-2" });
+});
+
+it("lets a guest a cleared room left behind out of the next one, but not into the private room it is off", () => {
+  const w = world(map({ standing: "clears" }));
+  w.act("ada", "turf", { kind: "claim" });
+  w.act("ada", "turf", room("gate", "Kiln"));
+  w.act("ada", "lot-1", room("stair", "Loft"));
+  // Bo is in the loft when it clears; Ada then shuts the kiln and builds off it on the same lot.
+  w.act("ada", "court", { kind: "release", spaceId: "lot-2" });
+  const only = (...admit: string[]): CommonsAction => ({
+    kind: "access",
+    spaceId: "lot-1",
+    entry: "invited",
+    admit,
+  });
+  w.act("ada", "lot-1", only());
+  expect(w.act("ada", "lot-1", room("hatch", "Cellar"))).toMatchObject({ spaceId: "lot-2" });
+  expect(w.go("turf", "gate")).toMatchObject({ code: "entry-denied" });
+  expect(w.go("lot-2", "back")).toMatchObject({ ok: true, spaceId: "court" });
+  // Invited into the kiln, Bo goes back through it as anyone does.
+  w.act("ada", "lot-1", only("bo"));
+  expect(w.go("lot-2", "back")).toMatchObject({ ok: true, spaceId: "lot-1" });
+});
+
+it("lets an owner who is no builder give up a share, and refuses one who holds none", () => {
+  const policy = map();
+  const w = world(policy);
+  w.act("ada", "turf", { kind: "claim" });
+  w.act("ada", "turf", { kind: "share", spaceId: "turf", personaId: "cy" });
+  w.act("ada", "court", { kind: "release", spaceId: "turf" });
+  const gives = (personaId: string) =>
+    decideCommons(
+      policy,
+      w.at().commons,
+      { personaId, roles: [], spaceId: "court" },
+      { kind: "release", spaceId: "turf" },
+    );
+  expect(gives("bo")).toMatchObject({ code: "not-builder" });
+  expect(gives("cy")).toMatchObject({ ok: true, commons: { owners: [] } });
 });
 
 it("restarts a claim's clock only by an act the pack counts, and without a rule nothing lapses", () => {

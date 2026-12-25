@@ -351,7 +351,11 @@ export function decideCommons(
   const rules = policy.commons;
   if (!rules) return refuse("no-commons", "This world has no commons.");
   if (BUILDER_ACTIONS.has(action.kind)) {
-    if (!actor.roles.some((role) => rules.builderRoles.includes(role)))
+    // Whoever holds a share, builder or not, may give it up.
+    const leaves =
+      action.kind === "release" &&
+      ownersOf(commons ?? empty, action.spaceId).includes(actor.personaId);
+    if (!leaves && !actor.roles.some((role) => rules.builderRoles.includes(role)))
       return refuse("not-builder", "Only builders may change places here.");
   } else if (!actor.roles.some((role) => rules.residentRoles.includes(role)))
     return refuse("not-resident", "Only residents may do that here.");

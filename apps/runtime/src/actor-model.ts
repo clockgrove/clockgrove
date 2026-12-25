@@ -34,8 +34,8 @@ import {
   isBuiltInKind,
   PLOT_USES,
   plotAllows,
-  plotHeldBy,
   plotHolder,
+  plotsHeldBy,
   sha256Hex,
   TRADE_PAYLOAD_SCHEMAS,
   type WorldBehaviorPolicy,
@@ -351,8 +351,8 @@ export async function describeReferredScene(
 /**
  * What an actor that holds or helps on a plot, or could claim one, perceives of its tending, with the ids its commands
  * name: each such plot whose crop it perceives, what it perceives itself carrying, and the wells and
- * barrels it perceives. `perceived` bounds every line but the notice that its own claim is about to
- * lapse, so none tells what the scene leaves out.
+ * barrels it perceives. `perceived` bounds every line but the notice that a claim of its own is about
+ * to lapse, so none tells what the scene leaves out.
  */
 function tendingLines(
   state: WorldState,
@@ -366,21 +366,24 @@ function tendingLines(
     const uses = PLOT_USES.filter((use) => plotAllows(policy, state, plot.id, actorId, use));
     return uses.length === 0 ? [] : [{ plot, uses }];
   });
-  const own = plotHeldBy(policy, state, actorId);
+  const own = plotsHeldBy(policy, state, actorId);
   // A grower whose own claim ended learns which plots it perceives are free to claim.
   const grower = policy.plots.entries.some((plot) => plot.ownerActorId === actorId);
   const free = policy.plots.entries.flatMap((plot) =>
     grower &&
-    own === undefined &&
+    own.length === 0 &&
     seen.has(plot.plantId) &&
     plotHolder(policy, state, plot.id) === undefined
       ? [`\nPlot ${plot.id} has no holder; you may claim it.`]
       : [],
   );
   if (tended.length === 0) return free;
-  // A holder knows its own claim is about to lapse wherever it is.
-  const claim = own && claimOn(state, "plot", own.id);
-  const notice = claim && lapseNotice(claim, `your plot ${own.id}`, state.simulationTime);
+  // A holder knows each of its own claims that is about to lapse, wherever it is.
+  const notices = own.flatMap(({ id }) => {
+    const claim = claimOn(state, "plot", id);
+    const notice = claim && lapseNotice(claim, `your plot ${id}`, state.simulationTime);
+    return notice === undefined ? [] : [`\n${notice}`];
+  });
   const plots = tended.flatMap(({ plot, uses }) => {
     if (!seen.has(plot.plantId)) return [];
     const cursor = state.plots?.find((entry) => entry.plotId === plot.id);
@@ -393,7 +396,7 @@ function tendingLines(
           : food > 0
             ? `${food} food ready to harvest`
             : "still growing";
-    const whose = plot.id === own?.id ? "yours" : `where you may ${uses.join(" and ")}`;
+    const whose = own.includes(plot) ? "yours" : `where you may ${uses.join(" and ")}`;
     return [`\nPlot ${plot.id} (${whose}): ${crop}; ${cursor?.seeds ?? 0} seed in its store.`];
   });
   const carriedByActor = (entity: WorldState["entities"][number]) => {
@@ -414,7 +417,7 @@ function tendingLines(
   );
   const sources = (policy.plots.water?.sources ?? []).filter((id) => seen.has(id));
   return [
-    ...(notice === undefined ? [] : [`\n${notice}`]),
+    ...notices,
     ...plots,
     ...free,
     ...carried,

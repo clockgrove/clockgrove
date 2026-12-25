@@ -197,6 +197,37 @@ it("warns a grower that its own claim is about to lapse, and once it has, what i
     "The claim on your plot wick.plot-bettany lapses at Day 36 00:01 unless it is tended.",
   ]);
   expect(await told(36n)).toContain("Plot wick.plot-bettany has no holder; you may claim it.");
+
+  // A pack may give one grower several plots: the second is warned of though the first was tended.
+  const second = policy.plots!.entries.find(
+    ({ id, ownerActorId }) => ownerActorId !== undefined && id !== "wick.plot-bettany",
+  )!;
+  const entries = policy.plots!.entries.map((plot) =>
+    plot === second ? { ...plot, ownerActorId: "wick.bettany" } : plot,
+  );
+  const state = await stateAt(30n * 86_400_000n);
+  const { tenantId, worldId, timelineId } = state;
+  const scope = { tenantId, worldId, timelineId, spaceId: "wick.village" };
+  const claims = state.claims!.map((claim) =>
+    claim.id === "wick.plot-bettany"
+      ? {
+          ...claim,
+          warnAt: claim.warnAt + 86_400_000n * 9n,
+          deadline: claim.deadline + 86_400_000n * 9n,
+        }
+      : claim,
+  ) as WorldState["claims"];
+  const { digest } = describeScene(
+    livingSceneOf(scope as Parameters<typeof livingSceneOf>[0], state),
+    { ...state, claims } as WorldState,
+    {
+      actorId: "wick.bettany",
+      policy: { ...policy, plots: { ...policy.plots!, entries } },
+    },
+  );
+  expect(digest.split("\n").filter((line) => line.startsWith("The claim on"))).toEqual([
+    `The claim on your plot ${second.id} lapses at Day 36 00:01 unless it is tended.`,
+  ]);
 });
 
 it("shows a grower's plot, and takes its grower's name, only as the visitor's own senses do", async () => {

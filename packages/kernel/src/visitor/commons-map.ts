@@ -30,6 +30,9 @@ export function currentOption(commons: CommonsState, setting: Setting): string {
  * when that is a built room, the space it was built from is closed to them, so a change of access
  * or hours never strands anyone: the return exits always lead back toward the declared map. A room
  * that cleared under them is bare ground they may stand on, with one way out, to the entry space.
+ * A room built on a lot once cleared may hold someone who never came in through the space it was
+ * built from, so there that space stays closed to whoever it refuses, and the return exit leads
+ * them to the entry space instead.
  */
 export function commonsVisitorMap<P extends VisitorMap>(
   policy: P,
@@ -45,7 +48,8 @@ export function commonsVisitorMap<P extends VisitorMap>(
   if (anchor !== undefined) {
     way.add(anchor);
     const from = state.rooms.find((entry) => entry.spaceId === anchor)?.fromSpaceId;
-    if (from !== undefined) way.add(from);
+    if (state.cleared?.includes(anchor)) way.add(policy.entrySpaceId);
+    else if (from !== undefined) way.add(from);
   }
   const closed = new Map<string, string>();
   for (const setting of rules.settings) {
@@ -55,37 +59,52 @@ export function commonsVisitorMap<P extends VisitorMap>(
     if (option && !(at >= option.opensAtMs && at < option.closesAtMs))
       closed.set(setting.spaceId, setting.closedReason);
   }
+  const spaces = policy.spaces.map((space) => {
+    const room = state.rooms.find((entry) => entry.spaceId === space.id);
+    const added = state.rooms
+      .filter((entry) => entry.fromSpaceId === space.id)
+      .map((entry) => ({ name: entry.exit, to: entry.spaceId }));
+    let next = added.length > 0 ? { ...space, exits: [...space.exits, ...added] } : space;
+    if (room) {
+      const { denyEntry: _denied, article: _article, proper: _proper, ...open } = next;
+      const welcome =
+        room.entry === "open" ||
+        ownersOf(state, room.spaceId).includes(personaId) ||
+        room.admitted.includes(personaId);
+      next = {
+        ...open,
+        name: room.name,
+        description: room.description,
+        exits: [...open.exits, { name: room.returnExit, to: room.fromSpaceId }],
+        ...(!welcome &&
+          !way.has(room.spaceId) && {
+            denyEntry: `${room.name} is open only to those its owners invite.`,
+          }),
+      };
+    }
+    if (!room && space.id === anchor && rules.lots.includes(space.id)) {
+      const { denyEntry: _denied, ...bare } = next;
+      next = { ...bare, exits: [{ name: "out", to: policy.entrySpaceId }] };
+    }
+    const reason = closed.get(space.id);
+    return reason === undefined || way.has(space.id) ? next : { ...next, denyEntry: reason };
+  });
+  const back = state.rooms.find(
+    (entry) => entry.spaceId === anchor && state.cleared?.includes(entry.spaceId),
+  );
+  if (!back || spaces.find(({ id }) => id === back.fromSpaceId)?.denyEntry === undefined)
+    return { ...policy, spaces } as P;
   return {
     ...policy,
-    spaces: policy.spaces.map((space) => {
-      const room = state.rooms.find((entry) => entry.spaceId === space.id);
-      const added = state.rooms
-        .filter((entry) => entry.fromSpaceId === space.id)
-        .map((entry) => ({ name: entry.exit, to: entry.spaceId }));
-      let next = added.length > 0 ? { ...space, exits: [...space.exits, ...added] } : space;
-      if (room) {
-        const { denyEntry: _denied, article: _article, proper: _proper, ...open } = next;
-        const welcome =
-          room.entry === "open" ||
-          ownersOf(state, room.spaceId).includes(personaId) ||
-          room.admitted.includes(personaId);
-        next = {
-          ...open,
-          name: room.name,
-          description: room.description,
-          exits: [...open.exits, { name: room.returnExit, to: room.fromSpaceId }],
-          ...(!welcome &&
-            !way.has(room.spaceId) && {
-              denyEntry: `${room.name} is open only to those its owners invite.`,
-            }),
-        };
-      }
-      if (!room && space.id === anchor && rules.lots.includes(space.id)) {
-        const { denyEntry: _denied, ...bare } = next;
-        next = { ...bare, exits: [{ name: "out", to: policy.entrySpaceId }] };
-      }
-      const reason = closed.get(space.id);
-      return reason === undefined || way.has(space.id) ? next : { ...next, denyEntry: reason };
-    }),
+    spaces: spaces.map((space) =>
+      space.id === anchor
+        ? {
+            ...space,
+            exits: space.exits.map((exit) =>
+              exit.name === back.returnExit ? { ...exit, to: policy.entrySpaceId } : exit,
+            ),
+          }
+        : space,
+    ),
   } as P;
 }
