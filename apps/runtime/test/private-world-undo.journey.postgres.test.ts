@@ -134,7 +134,9 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         expect(await act(friend, "undo-agree", { undoId: "another" })).toMatchObject({
           code: "no-such-undo",
         });
-        expect(await act(friend, "undo-decline", { undoId })).toMatchObject({ code: "undo-declined" });
+        expect(await act(friend, "undo-decline", { undoId })).toMatchObject({
+          code: "undo-declined",
+        });
         expect((await look(friend)).undo).toBeUndefined();
         const again = await undo(ours);
         expect(again).toMatchObject({ code: "agreement-needed" });
