@@ -369,6 +369,7 @@ export const acceptScope: Scope = (payload, input) => {
  * offer accepted. Any other act on an offer moves no goods, and whoever is let help on a plot is only
  * a name. A party, and the source a can is filled at, is read with what it carries.
  */
+// package-export
 export function visitorGoods(
   policy: WorldBehaviorPolicy,
   world: Pick<WorldState, "plots" | "trades">,
@@ -413,6 +414,7 @@ export function visitorGoods(
  * What stopping a walk reads beside the walker's room, for a visitor's act that stops one: what time
  * changes, and what every command's checks ask about.
  */
+// package-export
 export const visitorStops = (
   policy: WorldBehaviorPolicy,
   schedules: WorldKernelInput["schedules"],

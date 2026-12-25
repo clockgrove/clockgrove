@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { CommandEnvelope } from "@clockgrove/contracts";
 
 import {

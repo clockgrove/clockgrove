@@ -1,5 +1,8 @@
 import { defineConfig } from "vitest/config";
+import { writeSourceLists } from "./source-lists.mjs";
 import { testTimingPlugins } from "./test-timings-config.mjs";
+
+writeSourceLists();
 
 // `pnpm record:scene-messages` (issue 595) is a recording, not a test. Vitest runs it only because
 // the native runtime harness it reuses is TypeScript and asserts with Vitest's `expect`. The

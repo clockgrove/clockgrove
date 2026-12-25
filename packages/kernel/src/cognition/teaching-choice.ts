@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { PersonalityState, WorldState } from "@clockgrove/domain";
 import type { ExecuteOptions } from "../execute/executor.js";
 import { refusal } from "../execute/refusal.js";

@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import { z } from "zod";
 import { isBuiltInKind } from "./amounts.js";

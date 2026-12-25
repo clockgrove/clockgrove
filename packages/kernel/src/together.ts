@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import {

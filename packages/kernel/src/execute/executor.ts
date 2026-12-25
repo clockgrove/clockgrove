@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { CommandEnvelope } from "@clockgrove/contracts";
 import type { NamedRandomState } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";

@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId } from "@clockgrove/contracts";
 
 /** A portal's open or closed state changed; `portalId` is the object carrying the Portal component. */

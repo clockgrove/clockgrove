@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
 import { findEntity, withEntities } from "./entity-list.js";

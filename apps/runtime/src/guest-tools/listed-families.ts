@@ -1,7 +1,7 @@
-import * as list from "./families.js";
+import * as list from "./families.list.js";
 import type { GuestCommand, GuestFamilies, GuestFamily, Ordered } from "./family.js";
 
-// A family that declares its id and is missing from the list does not compile here.
+// Every file in families/, as scripts/source-lists.mjs lists them.
 const listed: {
   readonly [K in keyof GuestFamilies as `${K}GuestFamily`]: GuestFamily<K>;
 } = list;

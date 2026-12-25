@@ -1,3 +1,5 @@
+// package-export: *
+
 import { canonicalSerialize } from "./canonical.js";
 
 /** The engine owns both the menu and the effects behind its keys. */

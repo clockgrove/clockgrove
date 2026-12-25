@@ -25,6 +25,7 @@ const data = new Set([
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
+  ".pnpmfile.mjs",
   ".npmrc",
   "tsconfig.base.json",
   "scripts/ci/wave0-exit-checklist.json",

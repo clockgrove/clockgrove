@@ -1,5 +1,8 @@
 import { defineConfig } from "vitest/config";
+import { writeSourceLists } from "./source-lists.mjs";
 import { testTimingPlugins } from "./test-timings-config.mjs";
+
+writeSourceLists();
 
 export default defineConfig({
   plugins: testTimingPlugins(),

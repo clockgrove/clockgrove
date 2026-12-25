@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ContainmentCommandType } from "./containment-commands.js";
 
 type Refusal = (payload: unknown) => string | undefined;

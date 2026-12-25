@@ -1,3 +1,5 @@
+// package-export: *
+
 /** Exact integer k-th root (floor) of a non-negative bigint, by binary search. */
 function integerRoot(value: bigint, degree: bigint): bigint {
   let low = 0n;

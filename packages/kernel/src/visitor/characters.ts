@@ -24,6 +24,7 @@ export const namesThing = (ids: readonly string[], thing: WorldEntity) =>
   ids.includes(thing.objectId) || ids.includes(bodyKind(thing));
 
 /** What a character holds, in stable identity order. */
+// package-export
 export function heldByCharacter(possessions: MobilityState["possessions"], id: ObjectId) {
   return possessions
     .flatMap(({ objectId, holder }) =>
@@ -125,6 +126,7 @@ function mayTake(
  * it leads with what they hold. Undefined when one of them stays in the room or cannot take any way
  * there, or something with them may not leave, as when a visitor leads or asks them.
  */
+// package-export
 export function goingAlong(
   policy: InstalledMap,
   { state, possessions }: MobilityState,

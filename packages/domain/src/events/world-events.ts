@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { WorldFeedCategory } from "@clockgrove/contracts";
 import type { WorldEvent } from "../world.js";
 

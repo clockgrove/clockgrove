@@ -9,6 +9,9 @@ __pycache__/
 /packages/*/*.tsbuildinfo
 /dist/
 /packages/*/dist/
+# Made from the source files by scripts/source-lists.mjs.
+/packages/*/src/**/*.list.ts*
+/apps/*/src/**/*.list.ts*
 /worlds/**/goldens/*.actual.json
 /.scenario-outputs/
 .env

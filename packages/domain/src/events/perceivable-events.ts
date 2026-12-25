@@ -1,3 +1,5 @@
+// package-export: *
+
 /** Semantic event types (version 1) the audience resolver knows how to place in space. */
 export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
   "belief.acted",

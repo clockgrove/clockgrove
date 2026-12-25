@@ -42,6 +42,7 @@ export type Here = VisitorObserver & {
  * The pack's items within the visitor's reach that some medium names as its player, in pack order:
  * found among the things in reach, so the pack's players elsewhere are never tried.
  */
+// package-export
 export function visitorPlayersInReach(
   policy: VisitorMap,
   current: MobilityState,
@@ -60,6 +61,7 @@ export function visitorPlayersInReach(
  * Who holds each possessed thing, by the thing's id. The owner of the possessions keeps it and
  * changes only the entries an act changed, so a look reads only the things in view.
  */
+// package-export
 export type HolderLookup = ReadonlyMap<string, MobilityState["possessions"][number]["holder"]>;
 
 const holderMaps = new WeakMap<
@@ -85,6 +87,7 @@ function holdersOf(possessions: MobilityState["possessions"]): HolderLookup {
 }
 
 /** A thing in view: `loose` when in no container, `held` when this visitor carries it. */
+// package-export
 export interface InView {
   readonly entity: WorldEntity;
   readonly loose: boolean;
@@ -164,6 +167,7 @@ function inView(
  * someone else, loose or inside open installed containers at any depth. Darkness and discovery
  * are left to the caller. Undefined for an unknown or `denyEntry` room.
  */
+// package-export
 export function visitorInView(
   policy: VisitorMap,
   current: MobilityState,
@@ -181,11 +185,13 @@ export function visitorInView(
 type Media = NonNullable<Item["media"]>;
 
 /** Whether making a medium out takes light: what it says, else photographs and films do. */
+// package-export
 export function mediumNeedsSight(media: Media) {
   return media.needsLight ?? media.kind !== "recording";
 }
 
 /** One room, or every room the visitor may enter. A room is wrapped, so no room id means the world. */
+// package-export
 export type VisibleMediaScope = { readonly room: SpaceId } | "world";
 
 /**
@@ -193,6 +199,7 @@ export type VisibleMediaScope = { readonly room: SpaceId } | "world";
  * media are listed with `noticed: false`; sight media in a room dark for this visitor are not, nor
  * is a grouped medium in a lit room, which shows only as its group.
  */
+// package-export
 export function visibleVisitorMedia(
   policy: VisitorMap,
   current: MobilityState,
@@ -250,6 +257,7 @@ export const unknown = {
 } as const;
 
 /** Also enforce sensory restrictions on commands that already carry canonical IDs. */
+// package-export
 export function visitorTargetDenial(
   policy: VisitorMap,
   state: WorldState,
@@ -266,6 +274,7 @@ export function visitorTargetDenial(
 }
 
 /** Resolve public operands before applying the ordinary ownership and mobility checks. */
+// package-export
 export function resolveVisitorTarget(
   policy: VisitorMap,
   current: MobilityState,
@@ -302,6 +311,7 @@ export function resolveVisitorTarget(
  * thing. One shown to every visitor is also known by its own id from elsewhere, so a use of it is
  * refused as too far rather than as unknown.
  */
+// package-export
 export function resolveVisitorSource(
   policy: VisitorMap,
   current: MobilityState,
@@ -318,6 +328,7 @@ export function resolveVisitorSource(
  * apart, by its public handle, or the operand itself when the pack's policy lists nothing by it (another
  * visitor, or a grower left out of the policy). Undefined for a grower they have not found or know only as one of a group.
  */
+// package-export
 export function resolveVisitorParty(
   policy: VisitorMap,
   current: MobilityState,
@@ -333,6 +344,7 @@ export function resolveVisitorParty(
 /** An act a condition is asked about; `tear` is one no pack can list among a rule's `actions`. */
 type ConditionedAct = NonNullable<Condition["actions"]>[number] | "tear";
 
+// package-export
 export function visitorConditionDenial(
   policy: VisitorMap,
   state: WorldState,
@@ -365,6 +377,7 @@ export function conditionDenial(
   return undefined;
 }
 
+// package-export
 export function visitorDiscoveryCandidates(
   policy: VisitorMap,
   current: MobilityState,

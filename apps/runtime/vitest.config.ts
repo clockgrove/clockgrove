@@ -1,6 +1,9 @@
 import { defineConfig } from "vitest/config";
+import { writeSourceLists } from "../../scripts/source-lists.mjs";
 import { outsideTier } from "../../scripts/test-tiers.mjs";
 import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
+
+writeSourceLists();
 
 const offline = defineConfig({
   root: import.meta.dirname,

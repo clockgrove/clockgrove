@@ -12,6 +12,7 @@ export interface Description {
 }
 
 /** Public fields of a validated pack visitor policy. */
+// package-export
 export interface VisitorMap {
   readonly stateConditions?: readonly {
     readonly entityId: string;
@@ -95,7 +96,9 @@ export interface VisitorMap {
   readonly heaps?: VisitorMap["entities"];
 }
 
+// package-export
 export type ObjectUse = "strike" | "pry" | "open" | "consume";
 
 /** What a visitor may ask a character to do. */
+// package-export
 export type AskedActKind = "go" | "take" | "drop" | "give" | "use";

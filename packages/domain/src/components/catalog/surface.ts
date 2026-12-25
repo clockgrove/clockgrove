@@ -1,5 +1,6 @@
 import type { PhysicsState } from "./index.js";
 
+// package-export
 export interface SurfaceNumbers {
   readonly frictionMilli: number;
   readonly restitutionMilli: number;
@@ -10,6 +11,7 @@ export interface SurfaceNumbers {
  * The numbers are a recorded decision of #1759: typical engine values. `generic` (0.5 friction,
  * 0.2 restitution) is the default clients already used.
  */
+// package-export
 export const MATERIAL_CLASSES = Object.freeze({
   generic: Object.freeze({ frictionMilli: 500, restitutionMilli: 200 }),
   ice: Object.freeze({ frictionMilli: 30, restitutionMilli: 100 }),
@@ -23,8 +25,10 @@ export const MATERIAL_CLASSES = Object.freeze({
   plastic: Object.freeze({ frictionMilli: 400, restitutionMilli: 400 }),
 } as const satisfies Record<string, SurfaceNumbers>);
 
+// package-export
 export type MaterialClass = keyof typeof MATERIAL_CLASSES;
 
+// package-export
 export const MATERIAL_CLASS_NAMES = Object.freeze([
   "generic",
   "ice",
@@ -39,8 +43,10 @@ export const MATERIAL_CLASS_NAMES = Object.freeze([
 ] as const satisfies readonly MaterialClass[]);
 
 /** A surface that declares nothing and names no class gets this one. */
+// package-export
 export const DEFAULT_MATERIAL_CLASS = "generic" satisfies MaterialClass;
 
+// package-export
 export function isMaterialClass(value: string): value is MaterialClass {
   return Object.hasOwn(MATERIAL_CLASSES, value);
 }
@@ -49,6 +55,7 @@ export function isMaterialClass(value: string): value is MaterialClass {
  * Declared numbers win, then a declared class, then a `material` that is exactly a class name,
  * then the default class.
  */
+// package-export
 export function physicsSurface(
   state: PhysicsState,
 ): SurfaceNumbers & { readonly materialClass?: MaterialClass } {
@@ -62,6 +69,7 @@ export function physicsSurface(
 }
 
 /** The scene wire shape of a physics component: resolved surface as plain numbers, no `surface`. */
+// package-export
 export function livingPhysics(state: PhysicsState): {
   readonly movable: boolean;
   readonly mass: number;

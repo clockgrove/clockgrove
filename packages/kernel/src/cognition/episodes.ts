@@ -1,3 +1,5 @@
+// package-export: *
+
 import {
   COGNITIVE_PRIVACY_CLASS,
   type CognitiveEventDraft,

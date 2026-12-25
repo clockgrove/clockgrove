@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { SpaceId, SpatialFrameId } from "@clockgrove/contracts";
 import { BELIEF_ACT_KINDS } from "./belief-acts.js";
 import { entitiesInside, entitiesNaming, findEntity, withEntities } from "./entity-list.js";

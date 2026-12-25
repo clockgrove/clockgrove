@@ -13,6 +13,7 @@ function exposed(entity: WorldEntity) {
 }
 
 /** The spaces lit by what burns. Given a lookup, reads only the things that burn. */
+// package-export
 export function burningSpaces(state: WorldState | ThingLookup, senses: VisitorSenses) {
   if (typeof state === "function")
     return senses.burning.flatMap((id) => {
@@ -70,6 +71,7 @@ export function lighting(policy: VisitorMap, state: WorldState, senses: VisitorS
   };
 }
 
+// package-export
 export function visitorDark(
   policy: VisitorMap,
   spaceId: string,

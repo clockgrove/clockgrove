@@ -1,3 +1,5 @@
+// package-export: *
+
 import { ContractDecodeError, decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import { z } from "zod";
 import { type AmountsPolicy, individualSchema } from "./amounts.js";

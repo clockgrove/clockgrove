@@ -1,3 +1,5 @@
+// package-export: *
+
 import {
   encodeCanonicalNode as canonicalNode,
   encodeCanonicalNodeJson,
