@@ -1338,7 +1338,7 @@ export class RuntimeWorker {
       if (unsafe !== undefined) return unsafe;
       const talkId = guestTalkId(context.principalId, talk);
       const who = { ...context, personaId, worldMembershipId };
-      const first = sound ?? { type: "visitor.say", fields: { text: talk.text } };
+      const first = sound ?? { type: "visitor.say", fields: { text: talk.text, actorId } };
       // A talk whose first line is recorded is answered as it was, though the resident died since.
       const begun = async () => {
         const said = await this.prepareVisitorCommand(

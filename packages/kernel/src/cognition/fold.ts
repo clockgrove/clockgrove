@@ -210,6 +210,7 @@ function perceive(
     const done = agreed.has(source.eventId)
       ? []
       : deedsOfEvent(state, source.kernelEvent, perception.deeds ?? DEFAULT_DEED_POLICY);
+    const before = state;
     state = replayWorldEvents(state, [source.kernelEvent]);
     if (source.kernelEvent.type === "lifecycle.died")
       ownerDeaths.set(source.kernelEvent.payload.objectId, {
@@ -218,7 +219,7 @@ function perceive(
         sourceRevision: Number(state.revision),
         commandId: source.commandId,
       });
-    const perceived = perceiveWorldEvent(state, source, perception, declared, done);
+    const perceived = perceiveWorldEvent(state, source, perception, declared, done, before);
     for (const entry of perceived.perceptions) {
       perceptions.push(withSeekingFood(state, entry, seeking));
     }

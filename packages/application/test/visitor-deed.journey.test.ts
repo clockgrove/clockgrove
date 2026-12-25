@@ -74,6 +74,7 @@ const senses = (dark: boolean) =>
         type: "clockgrove.perception-policy",
         schemaVersion: 1,
         actors: ["keeper", "porter", "smith"],
+        knownSounds: { porter: ["jar"] },
         modality: "sight",
         modalities: {},
         policy: {
@@ -262,6 +263,10 @@ async function acts(
     const named = heard.map(({ draft: { payload } }) => payload.perceived as { targetId?: string });
     expect(named.filter((what) => what?.targetId === "jar")).toEqual([]);
   }
+  // One next door who knows the jar by its sound is told no more by the sound of a deed.
+  for (const { draft } of live)
+    if (draft.actorId === "porter")
+      expect(draft.payload.perceived ?? {}).not.toHaveProperty("recognizedId");
   const history: BeliefHistoryRevision[] = [];
   const revised = reviseWorldBeliefs(live, {
     policy: DEFAULT_BELIEF_POLICY,

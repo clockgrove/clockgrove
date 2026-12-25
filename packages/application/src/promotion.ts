@@ -479,6 +479,10 @@ function inspectDefinitionOperation(
     if (trigger.kind === "geofence") physical("space", trigger.regionId);
     if ((trigger.kind === "geofence" || trigger.kind === "threshold") && trigger.objectId !== null)
       physical("entity", trigger.objectId);
+    if (trigger.kind === "perception") {
+      physical("entity", trigger.characterId);
+      if (trigger.aboutId !== null) physical("entity", trigger.aboutId);
+    }
   }
   return checks;
 }

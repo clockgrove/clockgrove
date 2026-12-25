@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 12
-// test-claim: every command in the kernel's registry says what it reads, and in a village with weather, plants, plots and trades each one runs on that place, as the whole world runs it, in the same counted steps with 128 things as with 12,800; so does a step of time with nothing due, one with work due costs by its events, and one event reduced checks only what it changed; a word that is also some distant thing's id brings in no room, what is elsewhere still decides what the whole world would, and whoever promised to go goes with what they carry, read only by a command that passes their time and never with who else shelters where they do; what acts made is counted, and what a used-up heap held is put down, wherever it is
+// test-claim: every command in the kernel's registry says what it reads, and in a village with weather, plants, plots and trades each one runs on that place, as the whole world runs it, in the same counted steps with 128 things as with 12,800; so does a step of time with nothing due, one with work due costs by its events, and one event reduced checks only what it changed; a word that is also some distant thing's id brings in no room, what is elsewhere still decides what the whole world would, and whoever promised to go goes with what they carry, read only by a command that passes their time and never with who else shelters where they do; what acts made is counted, and what a used-up heap held is put down, wherever it is; a resident a player talks with leaves its work until the talk ends
 
 import { join } from "node:path";
 import type { CommandId } from "@clockgrove/contracts";
@@ -188,6 +188,12 @@ function run(
     },
     schedules: world.schedules,
     randomState: world.randomState,
+    // A character's own rule may send it out to the far lanes.
+    ...(type.startsWith("character.") && { byCharacter: true }),
+    rooms: [
+      { id: home, frameId: pose.frameId, exits: ["far-0"] },
+      { id: "far-0", frameId: pose.frameId, exits: [] },
+    ],
     branchAuthoringAuthorized: true,
     branchAuthoringDefinitions: { assets: ["portrait"] },
     ids: createDeterministicIdSource({ commandId, eventIndex: 0, randomStream: "scenario" }),
@@ -247,6 +253,9 @@ const PAYLOADS: Readonly<Record<string, object>> = {
     paymentObjectId: can,
     quantity: 1,
   },
+  "character.call": { text: "Is anyone there?" },
+  "character.go": { toSpaceId: "far-0", reason: "Someone is calling." },
+  "character.turn": { towardId: "loaf" },
   "containment.put": { objectId: "ball", containerId: "bag" },
   "containment.remove": { objectId: "coin", containerId: "purse" },
   "containment.transfer": {
@@ -418,7 +427,13 @@ it("checks of one event only what it changed", () => {
       });
       return [event.type, checkedStateRecords() - before, walks] as const;
     };
-    const acts = ["containment.put", "plot.water", "trade.offer", "world.weather.set"];
+    const acts = [
+      "containment.put",
+      "plot.water",
+      "trade.offer",
+      "character.go",
+      "world.weather.set",
+    ];
     const events = acts.flatMap((type) => {
       const version = type === "world.weather.set" ? 2 : 1;
       const { outcome } = run(world, `one-${type}`, type, version, PAYLOADS[type]!);
@@ -433,7 +448,20 @@ it("checks of one event only what it changed", () => {
       (payload) =>
         ({ ...events.at(-1)!, type: "component.authored", payload }) as unknown as WorldEvent,
     );
-    return [...events, ...edits].map(reduced);
+    // Two talks opened and ended, the last of which leaves nobody talking.
+    const talks = ["exchange.opened", "exchange.ended"].flatMap((type) =>
+      ["ada", "ben"].map((personaId) => {
+        const talk = { actorId: "wick.bettany", personaId };
+        const payload =
+          type === "exchange.opened"
+            ? { ...talk, until: born.simulationTime + HOUR }
+            : { ...talk, by: "player" };
+        return { ...events.at(-1)!, type, payload } as unknown as WorldEvent;
+      }),
+    );
+    const checked = [...events, ...edits, ...talks].map(reduced);
+    expect(state.exchanges).toBeUndefined();
+    return checked;
   });
   expect(counted[1]).toEqual(counted[0]);
   // The changed records, and the neighbours their order is checked against.
@@ -536,6 +564,25 @@ const visited = () => ({
         }
       : entry,
   ),
+});
+
+it("holds a resident from its work while a player talks with it, and no other", () => {
+  const until = 6n * HOUR + HOUR / 3n;
+  const talking = { exchanges: [{ actorId: "wick.bettany", personaId: "ada", until }] };
+  const morning = { targetTime: 6n * HOUR + (3n * HOUR) / 4n, maxInputs: 1_024, maxEvents: 4_096 };
+  const watered = (state: object) => {
+    const { events } = kept({ state }, "world.advance", morning);
+    const at = (actorId: string) =>
+      events.find(
+        ({ type, attribution }) =>
+          type === "plot.watered" && attribution.effectiveActorId === actorId,
+      )!.simulationTime;
+    return { bettany: at("wick.bettany"), tamsin: at("wick.tamsin") };
+  };
+  const [free, held] = [watered({}), watered(talking)];
+  expect(free.bettany).toBeLessThan(until);
+  expect(held.bettany).toBeGreaterThanOrEqual(until);
+  expect(held.tamsin).toBe(free.tamsin);
 });
 
 it("lives a resident's working morning on the rooms of those who decide, as the whole world does", () => {

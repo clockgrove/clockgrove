@@ -60,6 +60,8 @@ export interface RuleFiringView {
     readonly kind: string;
     readonly key: string;
     readonly firedAt: string;
+    /** For a character's rule, `key` is its perception's ID; this names it and the event perceived. */
+    readonly perceived?: { readonly characterId: string; readonly eventId: string };
   };
   readonly evidence: {
     readonly firingKey: string;

@@ -14,6 +14,7 @@ import {
 import { invalid, isRefusalSignal, type Refusal } from "../execute/refusal.js";
 import { guardDomain } from "../spatial/boundary.js";
 import { compareIds } from "../spatial/index-port.js";
+import { perceives } from "./perceived.js";
 
 export const RULE_INTENT_SCHEMA_VERSION = 1 as const;
 /** Upper bound on firings traced by one evaluateRules call; the call stops at a group boundary. */
@@ -544,6 +545,7 @@ function firingsFor(rule: RuleDefinition, p: Parsed): Firing[] {
   switch (trigger.kind) {
     case "event":
     case "schedule":
+    case "perception":
       return out;
     case "threshold": {
       const b = entityMap(before);
@@ -794,6 +796,16 @@ function run(input: unknown, captureEvidence: boolean): EvaluateRulesResult {
                 : `${e.type}@${e.schemaVersion}/${at}/${index}`,
             variables: new Map<string, RuleValue>([["at", at]]),
             payload: e.payload,
+          }));
+      case "perception":
+        if (hold && at === to) return [];
+        return (eventsByTime.get(at) ?? [])
+          .filter((event) => perceives(trigger, event))
+          .map((event) => ({
+            at,
+            triggerKey: event["eventId"] as string,
+            variables: new Map<string, RuleValue>([["at", at]]),
+            payload: null,
           }));
       case "schedule": {
         const { everyMs, offsetMs } = trigger;

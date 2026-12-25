@@ -4,6 +4,7 @@ import {
   type EcologyPolicy,
   type WorldBehaviorPolicy,
   type WorldEntity,
+  type WorldEvent,
   type WorldNeeds,
   type WorldState,
 } from "@clockgrove/domain";
@@ -308,4 +309,40 @@ export function integrateNeedsWith(
     wetnessRemainder:
       wetnessRaw < 0n || wetnessRaw >= 10000n ? 0n : wetnessUnits - wetnessDelta * denominator,
   });
+}
+
+/** What an actor's needs came to by an act's time, as the world's own events tell it. */
+export type SettledEvent = {
+  readonly [Type in "needs.changed" | "wellbeing.integrated"]: {
+    readonly type: Type;
+    readonly payload: Extract<WorldEvent, { type: Type }>["payload"];
+  };
+}["needs.changed" | "wellbeing.integrated"];
+
+/**
+ * What has been done until now to those of `ids` who have needs, by the cover each is under. An act
+ * that takes them from it settles this, so time spent there is not counted under what comes next.
+ */
+export function neededUntilNow(
+  state: WorldState,
+  behavior: WorldBehaviorPolicy,
+  ids: ReadonlySet<string>,
+): SettledEvent[] {
+  if (!state.entities.some(({ objectId, needs }) => needs && ids.has(objectId))) return [];
+  const integratedAt = state.simulationTime;
+  const now = worldContinuousAt(state, behavior, integratedAt, ids);
+  return [
+    ...now.needs.map(
+      ({ objectId, needs }): SettledEvent => ({
+        type: "needs.changed",
+        payload: { objectId, ...needs },
+      }),
+    ),
+    ...now.wellbeing.map(
+      (well): SettledEvent => ({
+        type: "wellbeing.integrated",
+        payload: { ...well, integratedAt },
+      }),
+    ),
+  ];
 }

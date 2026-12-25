@@ -175,6 +175,15 @@ export const taskBodies = (
   ...followers(promise, entities).flatMap(({ objectId, carried }) => [objectId, ...carried]),
 ];
 
+/** The promise to go somewhere that `id` made, or that will take it along, if one is pending. */
+export const pendingTaskOf = (
+  { promises = [], entities }: Pick<WorldState, "promises" | "entities">,
+  id: string,
+): WorldPromise | undefined =>
+  promises.find(
+    (promise) => promise.task && taskBodies(promise, entities).some((body) => body === id),
+  );
+
 /**
  * The entities once a promised task is done, or undefined when it no longer can be: they cannot go,
  * or something put in them since, which nobody judged fit to leave, would go too.

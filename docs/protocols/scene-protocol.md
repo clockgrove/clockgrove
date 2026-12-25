@@ -191,6 +191,8 @@ once. Unsupported capabilities are absent. `reason` is
 `conversation_not_permitted` ("Your privacy ceiling does not allow conversation."). Safety-blocked free text also yields `conversation_not_permitted`.
 Cognitive and interpreted entities offer Talk until death. Actors and canonical entities offer Why.
 
+Why’s optional `perceivedCause` names the event a character's own rule answered, and its command, one of `links.parents`.
+
 Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition) and `visitorReferee` require matching
 `public_scene` journal `eventId` in `grounding.citations`. Irreversible acts carry `confirmed:true`.
 `visitorReferee` includes `eventId`, engine `reason`, boolean `changed` and
@@ -706,4 +708,4 @@ SDK [away summaries](living-yard-observation.md#away-summaries) expose `readAway
 
 [Ecology](ecology-observation.md); [Settings](settings.md) (`presents`/`forms`).
 
-[word-budget]: # (4722)
+[word-budget]: # (4742)
