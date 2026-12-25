@@ -23,9 +23,10 @@ a scene. `world.ts`, `world-command.ts`, `visitor-command.ts` and
 ## Adding a family
 
 1. Write its file in both packages. Each adds the id to `VisitorFamilies` and exports `<id>Family`.
-   `sensing.ts` is a short pair to copy. `offers` lists its open acts for a
+   `sensing.ts` is a short pair. `offers` lists its open acts for a
    player's [own words](../../../docs/protocols/visitor-anchors.md), with `asks` for operands.
-2. Add its line to both lists. The compiler refuses a family that is not listed.
+   The kernel's gives [`lengths`](../../../docs/protocols/time-with-play.md).
+2. Add its line to both lists. The compiler refuses an unlisted family.
 3. Run `pnpm format`, which sorts them.
 
 Families that share a command or event type, as commons, plots and trades do, are asked by `order`,

@@ -19,6 +19,7 @@ import {
   type ForkResult,
   type ForkScheduleOrigin,
   forkCommandId,
+  forkedClockPolicy,
   forkManifestHash,
   forkPauseBoundMs,
   forkRequestBytes,
@@ -674,7 +675,7 @@ export class PostgreSqlTimelineForks {
       compatibility: { ...snapshotCompatibility(cut.pack.contentHash) },
       clockPolicies: barrier.partitions.map(({ scope, policy }) => ({
         partitionId: scope.partitionId,
-        policy,
+        policy: forkedClockPolicy(policy),
       })),
       baseSnapshots,
     };

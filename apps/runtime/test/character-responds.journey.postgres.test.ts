@@ -300,15 +300,18 @@ it("fires a rule on what a visitor lights, and tells no rule what one finds", as
   await runNativeWorldOwnerJourney("fixture+bell", async (owner) => {
     const { act, enter } = journey(owner);
     await enter();
-    // What is sensed stays out of the command's own answer; the rules hear of it without another act.
-    const sense = async (key: string, action: object) => {
-      const { events } = (await act(key, VISITOR_SENSE, { action }, RINGER)) as { events: unknown };
-      expect(events).toEqual([]);
+    // What is sensed stays out of the command's own answer, which has only the gesture others see; the
+    // rules hear of it without another act.
+    const sense = async (key: string, action: object, seen: readonly object[] = []) => {
+      const { events } = (await act(key, VISITOR_SENSE, { action }, RINGER)) as {
+        events: { type: string; payload: unknown }[];
+      };
+      expect(events.map(({ type, payload }) => ({ type, payload }))).toEqual(seen);
     };
     const fired = () =>
       owner.sql(`SELECT coalesce(string_agg(disposition||' '||trigger_command_id,',' ORDER BY recorded_at),'')
         FROM clockgrove.rule_firings WHERE rule_id='beacon.flame-rain'`);
-    await sense("feel", { kind: "touch" });
+    await sense("feel", { kind: "touch" }, [{ type: "VisitorSpeech", payload: { kind: "emote" } }]);
     expect(await fired()).toBe("");
     await sense("light", { kind: "light", target: hammer });
     expect(await fired()).toBe("committed light");
@@ -350,7 +353,7 @@ it("fires a rule on what a visitor lights, and tells no rule what one finds", as
         ),
       );
       expect(given.rows).toEqual([
-        { entry: { partitionSequence: found, eventId: "feel:event:0", type: VISITOR_SENSE } },
+        { entry: { partitionSequence: found, eventId: "feel:event:1", type: VISITOR_SENSE } },
       ]);
     });
     await expectHistoryReplayInert(owner);

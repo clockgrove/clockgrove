@@ -1,7 +1,11 @@
 // test-tier: 0
 // test-seconds: 20
-// test-claim: A private world takes its town's running clock, and one nobody visited catches up to the very events and state of one that lived through the same time; only a private world's clock may rest.
-import { decodeClockCommand, executeWorldCommand } from "@clockgrove/application";
+// test-claim: A private world takes its town's running clock, and one nobody visited catches up to the very events and state of one that lived through the same time; only a private world's clock may rest, and one that moves with play wakes itself for any time still to be lived through.
+import {
+  decodeClockCommand,
+  encodeCanonicalNode,
+  executeWorldCommand,
+} from "@clockgrove/application";
 import { type PostgreSqlClient, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
@@ -124,5 +128,36 @@ it("lets only a private world nobody has been in for an hour rest", async () => 
     expect(await owner.unattended(played)).toBe(true);
     await truth(`DELETE FROM clockgrove_birth.kept_worlds WHERE world_id = '${born.worldId}'`);
     expect(await owner.unattended(played)).toBeNull();
+  });
+}, 60_000);
+
+it("wakes a world whose time moves with play for all an act left to live through", async () => {
+  const world = await testWorld();
+  const truth = truthOf(cluster.fixture);
+  await withClient(cluster.fixture.environment, async (client: PostgreSqlClient) => {
+    const born = await start(client, packBirth(world), "played", "person-3");
+    const played = scopeOf(await partitionOf(cluster.fixture, world, born));
+    const owner = new PostgreSqlCommandOwner(client);
+    // What the birth itself left due is done first.
+    await owner.advanceBy(played, { spanMs: 1n });
+    const { policy, simulationTime, nextDueAt } = (await owner.reader.clockOwner(played))!;
+    /** The plan of an owner that finds the clock `ahead` of the world, as after a restart. */
+    const planned = async (ahead: bigint) => {
+      const clock = {
+        ...policy,
+        running: true,
+        time: "play",
+        simulationAnchor: simulationTime + ahead,
+      };
+      const stored = JSON.stringify(encodeCanonicalNode(clock));
+      await truth(
+        `UPDATE clockgrove.partition_states SET clock_policy = '${stored}' WHERE world_id = '${born.worldId}'`,
+      );
+      return owner.clockAlarmPlan(played);
+    };
+    // The stretch ends before anything is due, so no deadline would wake it.
+    expect(nextDueAt === null || nextDueAt > simulationTime + 1n).toBe(true);
+    expect(await planned(1n)).toMatchObject({ played: true, nextAlarmAt: expect.any(Number) });
+    expect(await planned(0n)).toMatchObject({ played: true, nextAlarmAt: null });
   });
 }, 60_000);

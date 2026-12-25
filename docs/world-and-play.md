@@ -64,8 +64,9 @@ give them a meaning of their own: `pnpm check` refuses a document under `docs/` 
 ## What is not built yet
 
 This page says what the words mean, for new work to be built to. The contracts below say what runs
-today. [Games](../packages/domain/docs/games.md) have players, endings and scores. A clock that moves
-with play, the skip and a game's own turn rule are not built yet in the living world.
+today. [Games](../packages/domain/docs/games.md) have players, endings and scores. A clock that
+[moves with play](protocols/time-with-play.md) is built for private worlds. Skipping ahead when several
+players share one, and a game's own turn rule, are not built yet in the living world.
 
 The private-game engine in `packages/simulator` is being retired. Add nothing to it.
 
@@ -148,6 +149,7 @@ doesn't link here.
 - [docs/protocols/sensitive-text.md](protocols/sensitive-text.md): the screen on players' words, private games included
 - [docs/protocols/settings.md](protocols/settings.md): which media a guest may be shown
 - [docs/protocols/shared-contracts.md](protocols/shared-contracts.md): the order of scheduled work
+- [docs/protocols/time-with-play.md](protocols/time-with-play.md): the clock that moves with play, act lengths and waits
 - [docs/protocols/timelines.md](protocols/timelines.md): the clock of a fork
 - [docs/protocols/usage.md](protocols/usage.md): what a paused world refuses
 - [docs/protocols/visitor-anchors.md](protocols/visitor-anchors.md): how visitors and guests enter and move

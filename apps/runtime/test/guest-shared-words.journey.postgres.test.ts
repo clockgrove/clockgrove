@@ -55,6 +55,8 @@ interface Case {
   readonly became?: object;
   /** Every event the act records, and what of each payload tells it from another act's. */
   readonly records: readonly { readonly type: string; readonly payload: object }[];
+  /** What time the act passes, and no more: the world's own events stand among what it records. */
+  readonly passesTime?: number;
   /** The words go on a thing, so no record of the attempt or its act may hold them. */
   readonly apart?: true;
 }
@@ -205,6 +207,16 @@ const town = {
     words: "I could knock up a lamp from that clay.",
     picks: act("make", { recipeId: "lamp" }),
     records: [{ type: "visitor.commons", payload: { fact: { action: "make", recipeId: "lamp" } } }],
+  },
+} satisfies Partial<Record<VisitorFamilyId, Case>>;
+/** A world whose time moves with play: only there may someone wait. */
+const paced = {
+  waiting: {
+    words: "I'll just sit here for twenty minutes.",
+    picks: act("wait", {}, blanks(digits(0, 20, 4))),
+    became: { kind: "wait", minutes: 20 },
+    records: [{ type: "ClockPolicyChanged", payload: {} }],
+    passesTime: 20 * 60_000,
   },
 } satisfies Partial<Record<VisitorFamilyId, Case>>;
 /** A claimed bed's can holds ten. */
@@ -412,6 +424,7 @@ const script = Object.fromEntries(
     ...lighthouse,
     ...errand,
     ...town,
+    ...paced,
     ...farm,
     ...building,
     ...inviting(""),
@@ -443,13 +456,24 @@ const refereeScript: RefereeScript = {
 /** Says each case's words in turn: each becomes its own family's one act, and nothing else. */
 async function sayEach(world: World, token: string, cases: Readonly<Record<string, Case>>) {
   const { events, read } = journalOf(world);
-  for (const [family, { words, picks, became, records, apart }] of Object.entries(cases)) {
+  const now = async () =>
+    Number(
+      (await read("SELECT simulation_time FROM clockgrove.partition_states"))[0]!.simulation_time,
+    );
+  for (const [family, one] of Object.entries(cases)) {
+    const { words, picks, became, records, passesTime, apart } = one;
     const before = (await events()).length;
+    const from = passesTime === undefined ? 0 : await now();
     const { structured } = await world.call("shared_attempt", { token, text: words });
     expect(structured, `${family}: ${JSON.stringify(structured)}`).toMatchObject({
       outcome: { status: "committed", ruling: { changed: true, disclosure } },
     });
-    const recorded = (await events()).slice(before);
+    const since = (await events()).slice(before);
+    // Choosing the act took nothing: only the act itself did.
+    if (passesTime !== undefined) expect((await now()) - from, family).toBe(passesTime);
+    const recorded = passesTime
+      ? since.filter(({ command }) => String(command).endsWith(":act"))
+      : since;
     expect(recorded, family).toMatchObject(records);
     if (picks.kind !== "act") continue;
     expect(structured).toMatchObject({ outcome: { ruling: { act: became ?? picks.act } } });
@@ -469,13 +493,17 @@ it("turns a guest's own words into one act of every family, or none", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
   expect(
-    [...Object.keys({ ...lighthouse, ...errand, ...town, ...farm, ...shared }), ...WORDLESS].sort(),
+    [
+      ...Object.keys({ ...lighthouse, ...errand, ...town, ...paced, ...farm, ...shared }),
+      ...WORDLESS,
+    ].sort(),
   ).toEqual(visitorFamilies.map(({ id }) => id).sort());
   for (const family of visitorFamilies.filter(({ id }) => WORDLESS.includes(id)))
     expect(family.offers({} as never), family.id).toEqual([]);
   const start = await guestWorlds(onTestFinished);
   const market = start("market", true, tallowmere, { refereeScript });
   const green = start("green", true, wickerfold, { refereeScript });
+  const slow = start("slow", true, undefined, { refereeScript, time: "play" });
   const world = await start("hall", true, undefined, {
     refereeScript,
     stacks: { "axe-01": ["log", 20] },
@@ -684,6 +712,9 @@ it("turns a guest's own words into one act of every family, or none", {
   await guild.call("shared_leave", { token: friend.token });
   await sayEach(guild, maker, { revoke, leave });
   await journalOf(guild).replays();
+
+  const unhurried = await slow;
+  await sayEach(unhurried, (await unhurried.call("shared_join")).value.token, paced);
 
   const lane = await green;
   const farmer = (await lane.call("shared_join")).value;

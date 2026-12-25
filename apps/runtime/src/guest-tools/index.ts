@@ -33,6 +33,7 @@ import "./shared-say.js";
 import "./shared-whisper.js";
 import "./shared-talk.js";
 import "./shared-wait.js";
+import "./shared-sleep.js";
 import "./shared-retry.js";
 import "./shared-open.js";
 import "./shared-commons.js";

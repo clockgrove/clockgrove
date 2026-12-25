@@ -1,1 +1,1 @@
-{"decisionIntervalMs":{"$bigint":"432000000"},"epoch":{"$bigint":"100000"},"simulationMillisecondsPerWallMillisecond":1,"type":"clockgrove.clock-policy","wallEpoch":"2026-04-01T00:00:00.000Z"}
+{"decisionIntervalMs":{"$bigint":"432000000"},"epoch":{"$bigint":"100000"},"simulationMillisecondsPerWallMillisecond":1,"time":"either","type":"clockgrove.clock-policy","wallEpoch":"2026-04-01T00:00:00.000Z"}

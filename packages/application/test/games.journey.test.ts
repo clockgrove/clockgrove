@@ -17,6 +17,8 @@ import {
   executeWorldCommand,
   LivePartition,
   type LockedPartitionState,
+  playedClockPolicy,
+  type TimelineClockPolicy,
   type WorldCommandAppend,
   type WorldCommandStep,
   withoutGames,
@@ -66,17 +68,22 @@ const genesis = {
 };
 
 /** A world with `declared`, whose commands are stepped live or on the decoded partition. */
-function world(declared: object, isLive: boolean, state = start) {
+function world(declared: object, isLive: boolean, state = start, clock?: TimelineClockPolicy) {
   const document = {
     state,
     schedules: base.schedules,
     randomState: serializeNamedRandomState(base.randomState),
   };
   let live = new LivePartition(document);
-  let clockPolicy = createTimelineClockPolicy(genesis, start.simulationTime, 0n);
+  let clockPolicy = clock ?? createTimelineClockPolicy(genesis, start.simulationTime, 0n);
   let continuation: LockedPartitionState["continuation"];
   let append!: WorldCommandAppend;
-  const policy = { spaces: [{ id: spaceId, exits: [] }], entities: [], games: [declared] };
+  const policy = {
+    spaces: [{ id: spaceId, exits: [] }],
+    entities: [],
+    games: [declared],
+    actLengths: { leave: 60_000 },
+  };
   const ports = {
     behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => policy },
     mayStop: async () => true,
@@ -93,6 +100,7 @@ function world(declared: object, isLive: boolean, state = start) {
           revision: document.state.revision,
           packContentHash: behavior.contentHash,
           visitorAnchor: spaceId,
+          holdings: { possessions: [] },
           visitorListeners: [{ ...ada, spaceId }],
           clockPolicy,
           ...(continuation && { continuation }),
@@ -306,6 +314,34 @@ it("lets a stopped world do its due work, and nobody else advance it", async () 
   expect(await stopped.due(hours(1n).targetTime)).toBe("committed");
 });
 
+it("ends a wait where a game's time limit stops the world", async () => {
+  const { targetTime } = hours(10n);
+  const resting = createTimelineClockPolicy({ ...genesis, time: "play" }, start.simulationTime, 0n);
+  const limit = { is: "elapsed", ms: 3_600_000 };
+  const ending = { ...over, id: "late", how: "In time.", when: limit, who: "any", world: "stops" };
+  const { act, due, games, clock } = world(
+    game({ type: "VisitorSpeech" }, { endings: [ending] }),
+    true,
+    start,
+    playedClockPolicy(resting, targetTime, "nap"),
+  );
+  // Talk starts it and takes no time.
+  await act("visitor.say", { text: "Go." });
+  expect(clock().simulationAnchor).toBe(targetTime);
+  // The owner lives through a wait one deadline at a time.
+  for (let step = 1n; clock().running && step < 10n; step += 1n) await due(hours(step).targetTime);
+  const { over: stoppedBy, ended } = games()!;
+  expect([stoppedBy, ended[0]!.at]).toEqual(["game-1", clock().simulationAnchor]);
+  expect(clock().simulationAnchor - start.simulationTime).toBeGreaterThanOrEqual(3_600_000n);
+  expect(clock().simulationAnchor).toBeLessThan(targetTime);
+  // The sleeper is not roused by it: their wait is over, as time is.
+  expect(clock().wait).toEqual({ commandId: "nap" });
+  // They may still leave. A pack's length for that moves a stopped clock no further.
+  const stopped = clock();
+  expect((await act("visitor.leave", {})).outcome).toBe("committed");
+  expect(clock()).toEqual(stopped);
+});
+
 it("leaves the games an act touched out of its receipt", () => {
   const event = (type: string, fact?: object) => ({ type, payload: { fact }, payloadHash: "" });
   const invited = event("visitor.commons", {
@@ -323,6 +359,8 @@ it("leaves the games an act touched out of its receipt", () => {
       payloadHash: expect.stringMatching(/^sha256:/u),
     },
   ]);
-  expect(withoutGames(events, "visitor.move")).toEqual([]);
+  // The time an act took is its visitor's to know, where time moves with play.
+  const took = { ...event("ClockPolicyChanged"), payload: { reason: "visitor.move" } };
+  expect(withoutGames([took, ...events], "visitor.move")).toEqual([took]);
   expect(withoutGames(events, undefined)).toEqual([events[2]]);
 });

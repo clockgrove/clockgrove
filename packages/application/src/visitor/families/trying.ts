@@ -5,6 +5,7 @@ import {
   VISITOR_COMMONS,
   VISITOR_MOBILITY,
   VISITOR_SENSE,
+  VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
 } from "../events.js";
@@ -36,7 +37,9 @@ function doneBy({ type, payload, record }: JudgedAct): TestedAct | undefined {
   if (type === VISITOR_TRANSITION && did?.kind === "move")
     return { kind: "moved", spaceId: did.transition.spaceId };
   if (type === VISITOR_USE) return { kind: "use", use: facts!.use!, targetId: facts!.targetId! };
-  if (type === VISITOR_SENSE) return { kind: "sensed", sense: record.settlement!.action.kind };
+  // To listen or touch is recorded as the gesture others see; no other act tried is speech.
+  if (type === VISITOR_SENSE || type === VISITOR_SPEECH)
+    return { kind: "sensed", sense: record.settlement!.action.kind };
   const moved = record.movement?.payload.action;
   if (moved?.kind === "pickup" || moved?.kind === "drop")
     return { kind: moved.kind, objectId: moved.objectId };

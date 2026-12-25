@@ -27,6 +27,7 @@ import type { AdmittedVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { WorldContinuationPendingError } from "./errors.js";
 import { commandPerceptions } from "./perceive.js";
+import { takingTime } from "./play-time.js";
 import { appendControl, controlEventId } from "./record.js";
 import type { LockedPartitionState, WorldCommandAppend, WorldCommandPorts } from "./types.js";
 
@@ -187,10 +188,17 @@ export function runVisit(
     };
   };
   const act = actAt(decided.spaceId);
-  if (!carried) return family.run(act, decided);
-  return family.run(
-    { ...act, carried: carriedBy(carried.family, carried.decide(anchor, act), actAt) },
-    decided,
+  const sent = carried
+    ? { ...act, carried: carriedBy(carried.family, carried.decide(anchor, act), actAt) }
+    : act;
+  return takingTime(
+    request,
+    locked,
+    installed.policy,
+    state.simulationTime,
+    // An act that carries another takes as long as that one.
+    carried?.command ?? request.command,
+    family.run(sent, decided),
   );
 }
 

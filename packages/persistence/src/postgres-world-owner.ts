@@ -6,6 +6,7 @@ import type {
   TimelineClockPolicy,
 } from "@clockgrove/application";
 import {
+  CLOCK_POLICY_CHANGED,
   decodeTimelineClockPolicy,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
@@ -214,6 +215,37 @@ export class PostgreSqlWorldOwnerReader {
         nextDueAt: typeof nextDueAt === "string" ? BigInt(nextDueAt) : null,
       };
     });
+  }
+
+  /**
+   * The clock a player's wait left once it had ended: the last of its own change and the next one,
+   * which is still the wait's when something roused them. `undefined` for a command that is no wait.
+   */
+  async waitedClock(
+    authorization: RuntimeAuthorizationContext,
+    { tenantId, worldId, timelineId }: RuntimeAuthorizationScope,
+    commandId: string,
+  ): Promise<TimelineClockPolicy | undefined> {
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        `SELECT change.payload -> 'clockPolicy' AS clock
+           FROM clockgrove.events AS asked
+           JOIN LATERAL (
+             SELECT event.payload, event.partition_sequence FROM clockgrove.events AS event
+              WHERE event.tenant_id = asked.tenant_id AND event.timeline_id = asked.timeline_id
+                AND event.partition_id = asked.partition_id AND event.event_type = asked.event_type
+                AND event.partition_sequence >= asked.partition_sequence
+              ORDER BY event.partition_sequence LIMIT 2
+           ) AS change ON true
+          WHERE asked.tenant_id = $1 AND asked.world_id = $2 AND asked.timeline_id = $3
+            AND asked.command_id = $4 AND asked.event_type = $5
+          ORDER BY change.partition_sequence DESC`,
+        [tenantId, worldId, timelineId, commandId, CLOCK_POLICY_CHANGED],
+      ),
+    );
+    return rows
+      .map((row) => decodeTimelineClockPolicy(decodeCanonicalNode(record(row, "clock").clock)))
+      .find(({ wait }) => wait?.commandId === commandId);
   }
 
   /** The space's placement under `authorization`, without its state document or schedule queue. */

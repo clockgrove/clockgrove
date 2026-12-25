@@ -189,6 +189,7 @@ async function live(
     schedules = idleSchedules(state) as object,
     /** The character whose own rule gives the command, in place of Ada. */
     by = "ada",
+    clock = undefined as object | undefined,
   } = {},
 ) {
   const request = fixtureRequest(
@@ -235,6 +236,7 @@ async function live(
           const document = { state, randomState: RANDOM, schedules };
           const locked = {
             document,
+            clockPolicy: clock,
             schedules: [],
             coveredHeadSequence: 0n,
             revision: state.revision,
@@ -749,6 +751,19 @@ it("finishes a talk before it goes as asked or promised, or tells its player why
   });
   expect(quiet.refusal).toBeUndefined();
   expect([quiet.of("keeper")?.spaceId, quiet.ended]).toEqual(["yard", []]);
+});
+
+it("keeps a talk open five minutes of the player's time, or the world's where it moves with play", async () => {
+  const pace = { running: true, simulationMillisecondsPerWallMillisecond: 60 };
+  const until = async (clock: object) => {
+    const said = await live("visitor.say", { text: "Hello.", actorId: "keeper" }, world, HELD, {
+      clock,
+    });
+    expect(said.types).not.toContain("ClockPolicyChanged");
+    return said.state.exchanges?.map((one) => one.until - world.simulationTime);
+  };
+  expect(await until({ ...pace, time: "own" })).toEqual([18_000_000n]);
+  expect(await until({ ...pace, time: "play" })).toEqual([300_000n]);
 });
 
 it("tells whoever talks with a led animal that it is led away", async () => {

@@ -13,6 +13,7 @@ import type {
 import {
   AuthorizationRefusedError,
   BIRTH_VERSION,
+  encodeCanonicalNode,
   PackVersionConflictError,
   ProvisioningCaseConflictError,
   WORLD_GENESIS_CREATED,
@@ -360,7 +361,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
         birth.stateSchemaVersion,
         header.statePartitionId,
         JSON.stringify(header.scalars),
-        JSON.stringify(birth.clockPolicy),
+        JSON.stringify(encodeCanonicalNode(input.clock)),
         birth.simulationEpoch,
         header.seedProjectionHash,
         input.birthKey,

@@ -52,6 +52,10 @@ export interface WorldPackPorts {
   sha256(bytes: Uint8Array): Promise<string>;
   /** Commands rules, capabilities and seed commands may name; an absent catalog is empty. */
   readonly commandCatalog?: readonly { type: string; version: number }[];
+  /** Kinds of visitor act a visitor policy may give a length; without it any kind is let through. */
+  readonly visitorActs?: readonly string[];
+  /** World events a visitor policy may mark as rousing; without it any event is let through. */
+  readonly eventCatalog?: readonly string[];
   /** Size bounds the world's owner raises above DEFAULT_WORLD_PACK_LIMITS; never lowered. */
   readonly limits?: Partial<WorldPackLimits>;
   /** Classifies free-text physics materials at build; without it they get the default class. */
@@ -239,7 +243,15 @@ export interface RandomStreamEntry {
   readonly draws: number;
 }
 
+/**
+ * How time runs in a world born from the pack: on its own, moved only by what a player does, or
+ * whichever of the two the person who starts a private world picks.
+ */
+export type ClockTime = "own" | "play" | "either";
+
 export interface ClockPolicy {
+  /** Absent means "own". */
+  readonly time?: ClockTime;
   readonly epoch: bigint;
   readonly wallEpoch: string;
   readonly simulationMillisecondsPerWallMillisecond: number;

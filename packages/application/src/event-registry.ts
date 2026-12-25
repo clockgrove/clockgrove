@@ -6,6 +6,7 @@ import {
 } from "@clockgrove/contracts";
 import { compareUtf16 } from "@clockgrove/domain";
 import { worldRegistryIdentity } from "@clockgrove/kernel";
+import { CLOCK_POLICY_CHANGED } from "./timeline-clock.js";
 import { VISITOR_HEARING, VISITOR_SENSE } from "./visitor/events.js";
 import { VISITOR_EVENT_TYPES } from "./visitor/registered.js";
 
@@ -13,7 +14,6 @@ export const WORLD_GENESIS_CREATED = "WorldGenesisCreated";
 export const WORLD_SEED_COMMAND_APPLIED = "WorldSeedCommandApplied";
 export const WORLD_PROJECTION_VERIFIED = "WorldProjectionVerified";
 export const WORLD_READY = "WorldReady";
-export const CLOCK_POLICY_CHANGED = "ClockPolicyChanged";
 export const RULE_CONTROL_CHANGED = "RuleControlChanged";
 export const RUNTIME_NO_OP_ACCEPTED = "RuntimeNoOpAccepted";
 export const DECISION_SHADOW_RECORDED = "DecisionShadowRecorded";

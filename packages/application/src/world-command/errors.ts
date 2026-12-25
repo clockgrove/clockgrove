@@ -1,7 +1,11 @@
 import type { UtilityDecisionResolution } from "@clockgrove/kernel";
 
 export class UtilityPrepared extends Error {
-  constructor(readonly resolve: () => Promise<readonly UtilityDecisionResolution[]>) {
+  constructor(
+    readonly resolve: () => Promise<readonly UtilityDecisionResolution[]>,
+    /** The answers were held before the step: nothing is spent, so a later try may take it over. */
+    readonly held: boolean,
+  ) {
     super("Utility choices prepared");
   }
 }
@@ -14,6 +18,17 @@ export class WorldTimeWorkPendingError extends Error {
   constructor(readonly runAt: bigint) {
     super(`work is pending before ${runAt}`);
     this.name = "WorldTimeWorkPendingError";
+  }
+}
+
+/**
+ * While a player waits, this step went past `at`, where something roused them, or got only as far as
+ * `at`. Nothing is written: the world steps to `at` instead.
+ */
+export class WorldRousedEarlierError extends Error {
+  constructor(readonly at: bigint) {
+    super(`a step of a wait stops at ${at}`);
+    this.name = "WorldRousedEarlierError";
   }
 }
 

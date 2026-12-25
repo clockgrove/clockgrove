@@ -129,4 +129,13 @@ declare module "../family.js" {
   }
 }
 
-export const owningFamily: VisitorFamily<"owning"> = { id: "owning" };
+export const owningFamily: VisitorFamily<"owning"> = {
+  id: "owning",
+  lengths: {
+    "own-claim": 60_000,
+    "own-keep": 0,
+    "own-release": 0,
+    "own-allow": 60_000,
+    "own-disallow": 60_000,
+  },
+};

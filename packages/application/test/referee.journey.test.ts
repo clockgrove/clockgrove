@@ -142,7 +142,7 @@ it("checks a words-only selection against both the offered pairs and current per
     settleVisitorReferee(context, prepared, invalid, eventId),
     settleVisitorReferee(dark, prepared, answer, eventId),
   ]) {
-    expect(refusal.state).toBe(state);
+    expect(refusal).toMatchObject({ state, takesNoTime: true });
     expect(refusal.outcome).toMatchObject({
       changed: false,
       code: "not-offered",
@@ -296,7 +296,16 @@ it("refuses inaccessible operands, mismatched receipts and stale or unsupported 
     reply,
     eventId,
   );
-  expect(stale.state).toBe(state);
+  expect(stale).toMatchObject({ state, takesNoTime: true });
+  // An answer that was none is no try, whether or not what it proposed has a code of its own.
+  const failed = (rejectedProposal: object) =>
+    settleVisitorReferee(
+      context,
+      { ...prepared, request: { ...prepared.request, conditions: [] } } as never,
+      { ...reply, status: "failed", code: "invalid_output", rejectedProposal } as never,
+      eventId,
+    );
+  expect(failed({ kind: "mark", grade: 1, material: "gold" })).toMatchObject({ takesNoTime: true });
   expect(stale.outcome.reason).toBe("The scene changed before the action could take effect.");
   const denied = settleVisitorReferee(
     context,
@@ -305,6 +314,8 @@ it("refuses inaccessible operands, mismatched receipts and stale or unsupported 
     eventId,
   );
   expect(denied.outcome.reason).toBe("That action has no supported effect here.");
+  // The referee ruled on it: a try that failed, which takes its length.
+  expect(denied).not.toHaveProperty("takesNoTime");
   expect(denied.effect).toEqual({ transition: null, revision: "7", simulationTime: "100" });
   expect(replayRecordedReferee(state, denied.effect)).toBe(state);
   const earlier = createWorldState({

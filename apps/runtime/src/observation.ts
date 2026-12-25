@@ -1,6 +1,7 @@
 import {
   type ArtifactStore,
   AuthorizationRefusedError,
+  clockRunsOnItsOwn,
   decodeCanonicalNode,
   installedWorldBehaviorPack,
   JOURNAL_EVENT_REGISTRY,
@@ -680,7 +681,7 @@ export class PostgreSqlWorldStatusReader {
       revision: stored.revision.toString(),
       clock: {
         simulationTime: time.toString(),
-        runState: clock.running ? "running" : "paused",
+        runState: clockRunsOnItsOwn(clock) ? "running" : "paused",
         speed: clock.simulationMillisecondsPerWallMillisecond,
         dayLengthMs: dayLength === undefined ? null : dayLength.toString(),
         day: dayLength === undefined ? null : (time / dayLength + 1n).toString(),

@@ -246,6 +246,7 @@ import {
   generatedId,
   isBranchPhysicalCommand,
   mayWriteBranch,
+  movedTheClock,
   type PrepareBuiltOptions,
   type PreparedBuiltCommand,
   type PreparedCommandFields,
@@ -1050,7 +1051,13 @@ export class RuntimeWorker {
       if (!prepared.tenantMember) throw new AuthorizationRefusedError("tenant membership required");
       const physicalBranch =
         options.physicalCommand === true && input.scope.timelineId.startsWith("branch:");
-      const privateRetry = prepared.stored !== undefined && privateVisitorReceipt(prepared.stored);
+      const visitorMovedTime =
+        prepared.stored !== undefined &&
+        isVisitorCommand(input.command.type) &&
+        movedTheClock(prepared.stored);
+      const privateRetry =
+        prepared.stored !== undefined &&
+        (visitorMovedTime || privateVisitorReceipt(prepared.stored));
       if (prepared.stored !== undefined && !privateRetry && options.authorizeFirst !== true)
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
       if (!prepared.ready) return refusal(note, "world_not_ready", 409);
@@ -1130,7 +1137,9 @@ export class RuntimeWorker {
       if (decoded.refused !== undefined) return refusal(note, decoded.refused, 409);
       if (prepared.stored !== undefined) {
         authorizeVisitorReceipt(prepared.stored, context);
-        return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId, context);
+        // The world may still be living through the time the act took: its owner answers once it has.
+        const stored = visitorMovedTime ? await bindings.submit(input, context) : prepared.stored;
+        return answer(stored, "replayed", decoded.prepared?.storedPersonaId, context);
       }
       // Operators can control the clock and rule execution in any world mode.
       if (

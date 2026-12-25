@@ -543,6 +543,8 @@ sound's internal ID, room and identities. The application journey in
 The `visitor.sense` command takes `{ schemaVersion: 1, action }`. The action is
 `{ kind: "listen" }`, `{ kind: "touch" }`, `{ kind: "light", target }` or
 `{ kind: "extinguish", target }`, where `target` is a public name or handle.
+Listening and touching also record a `VisitorSpeech` of kind `emote` in the engine's
+own words, so whoever is there sees the visitor do it. It never says what they found.
 The optional `found` list pairs each new handle with its name. Optional
 `soundChanges` lists only changes heard by the acting visitor.
 

@@ -19,7 +19,10 @@ import { WORLD_COMMAND_ID_STREAM } from "../world-command/types.js";
 import type { VisitorAct } from "./act.js";
 import { causedEvents, followed } from "./causing.js";
 
-/** How long an exchange stays open after its last word, in a player's own time. */
+/**
+ * How long an exchange stays open after its last word: in a player's own time, or in the world's where
+ * that moves only with what they do.
+ */
 export const EXCHANGE_LAPSE_MS = 5 * 60 * 1000;
 
 /** What an act's record adds for the events it caused. */
@@ -103,7 +106,8 @@ export function keepExchanges(
   );
   if (listener !== undefined) actors.add(listener);
   if (actors.size === 0) return undefined;
-  const pace = locked.clockPolicy?.simulationMillisecondsPerWallMillisecond ?? 1;
+  const clock = locked.clockPolicy;
+  const pace = clock?.time === "play" ? 1 : (clock?.simulationMillisecondsPerWallMillisecond ?? 1);
   const until = (state.simulationTime + BigInt(EXCHANGE_LAPSE_MS * pace)) as SimTimeMs;
   const { lifecycle, changed, remaining } =
     listener === undefined

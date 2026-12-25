@@ -551,4 +551,13 @@ export function gamesView(
   };
 }
 
-export const gamesFamily: VisitorFamily<"games"> = { id: "games" };
+export const gamesFamily: VisitorFamily<"games"> = {
+  id: "games",
+  lengths: {
+    "game-start": 0,
+    "game-invite": 0,
+    "game-join": 0,
+    "game-give-up": 0,
+    "game-agree": 0,
+  },
+};

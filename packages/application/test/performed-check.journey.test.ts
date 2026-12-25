@@ -24,12 +24,14 @@ import {
   executeWorldCommand,
   LivePartition,
   replayVisitorEvent,
+  type TimelineClockPolicy,
   type WorldCommandAppend,
   type WorldCommandStep,
 } from "../src/index.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const { randomState } = await scenarioInput(scenarios.weather);
+const MINUTE = 60_000n;
 const tried = (result: string) => ({ is: "tried", test: "swing", result });
 const ending = {
   ...{ id: "top", name: "Top", how: "Climb.", says: "Someone stands at the top.", result: "win" },
@@ -53,7 +55,12 @@ const game = (more: object = {}) => ({
 });
 
 /** The lighthouse with `declared`, played on its owner's live world. */
-async function lighthouse(declared: object, mayStop = false, ownership?: OwnershipPolicy) {
+async function lighthouse(
+  declared: object,
+  mayStop = false,
+  ownership?: OwnershipPolicy,
+  clockPolicy?: TimelineClockPolicy,
+) {
   const source = await lighthouseSource((policy) => ({ ...policy, games: [declared].flat() }));
   const ports = { sha256: sha256Hex };
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
@@ -118,6 +125,7 @@ async function lighthouse(declared: object, mayStop = false, ownership?: Ownersh
               visitorAnchor: bodies.find(({ personaId }) => personaId === name)?.spaceId ?? null,
               visitorListeners: bodies,
               holdings: { possessions: [], presentPersonas: [] },
+              ...(clockPolicy && { clockPolicy }),
             } as never);
             live.settle(append.outcome === "committed");
             return { value: append.stableResult, events: [], projectionDelta: null };
@@ -264,4 +272,27 @@ it("settles a claim the same whether or not another game's ending stops the worl
     ]);
     expect([open, over]).toEqual([[], mayStop ? "game-1" : undefined]);
   }
+});
+
+it("takes as long as the act it covers where time moves with play, also when the try fails", async () => {
+  const listening = { id: "ear", act: { kind: "sensed", sense: "listen" }, does: "Listen." };
+  const { score: _score, ...plain } = game({ tests: [swingTest, { ...swingTest, ...listening }] });
+  const { send, commons, live } = await lighthouse(plain, false, undefined, {
+    ...{ schemaVersion: 1, version: 1n, running: true, simulationAnchor: 0n, wallAnchor: 0n },
+    ...{ simulationMillisecondsPerWallMillisecond: 1, catchUpCapMs: 60_000n, time: "play" },
+  });
+  const took = ({ clockPolicy }: WorldCommandAppend) =>
+    clockPolicy && clockPolicy.simulationAnchor - live.head.simulationTime;
+  await send("visitor.join");
+  await commons({ kind: "game-start", game: "climb" });
+  const swung = await send(...commandOf(RECORDED_TRIES[1]));
+  const missed = await send(...commandOf(RECORDED_TRIES[0]));
+  const act = { type: "visitor.sense", action: { action: { kind: "listen" } } };
+  const heard = await send("visitor.try", { gameId: "game-1", result: "good", ...act });
+  const code = await send("visitor.try", { gameId: "game-9", result: "good", ...act });
+  expect(missed.events.map(({ type }) => type)).toContain("ClockPolicyChanged");
+  expect([swung, missed].map(took)).toEqual([MINUTE, MINUTE]);
+  // To listen is a gesture that takes no time, and a claim adds none.
+  expect([skill(heard), took(heard)]).toMatchObject([{ test: "ear", happens: true }, undefined]);
+  expect([refusal(code), took(code)]).toEqual(["unknown-game", undefined]);
 });

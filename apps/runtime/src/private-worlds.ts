@@ -5,14 +5,17 @@
 import {
   type EnteredWorld,
   type PackBirth,
+  ProvisioningCaseConflictError,
   type RuntimeAuthorizationResult,
   type RuntimeLogOutcome,
   startWorld,
   storedPackBirth,
   WORLD_ENTRIES,
+  WORLD_TIMES,
   type WorldEntry,
   WorldStartRefusedError,
   type WorldStartRule,
+  type WorldTime,
 } from "@clockgrove/application";
 import { ContractDecodeError, decodeObservationRequest } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -44,6 +47,8 @@ export interface PrivateWorldsPort {
     context: TrustedExecutionContext,
     key: string,
     entry: WorldEntry,
+    /** How its time runs, where the pack leaves that to the starter; absent, as the pack says. */
+    time?: WorldTime,
   ): Promise<EnteredWorld>;
   enter(context: TrustedExecutionContext, way: Way): Promise<EnteredWorld | undefined>;
   /**
@@ -107,18 +112,20 @@ export function privateWorldsPort(
   const letIn = (context: TrustedExecutionContext, way: Way) =>
     store((kept) => kept.enter(worldAuthorization(context), way));
   return {
-    start: async (town, context, key, entry) => {
+    start: async (town, context, key, entry, time) => {
       const entered = await withClient(async (client) => {
         const authorization = worldAuthorization(context);
         const { principalId } = context;
         const kept = new PostgreSqlKeptWorldStore(client);
+        const pack = await townPack(client, town);
         const born = await startWorld(
           {
             authorization,
             caseId: `world-start:${sha256Hex(canonicalBytes([town.worldId, principalId, key]))}`,
             keeper: { personId: principalId, guest: isGuestPrincipal(principalId) },
-            pack: await townPack(client, town),
+            pack,
             from: { townWorldId: town.worldId, entry },
+            ...(time !== undefined && { time }),
           },
           kept,
         );
@@ -163,7 +170,7 @@ function newInvitation(): string {
 }
 
 const FIELDS: Record<PrivateWorldAction, readonly string[]> = {
-  start: ["key", "entry"],
+  start: ["key", "entry", "time"],
   enter: ["invitation", "privateWorldId"],
   invite: ["kind"],
   rule: ["worldsPerPerson", "guestIdleDays", "personIdleDays"],
@@ -223,13 +230,16 @@ export async function privateWorldAnswer(
   if (action === "start") {
     const key = words(fields.key, "key");
     const entry = choice(fields.entry ?? "invited", WORLD_ENTRIES, "entry");
+    const time = fields.time === undefined ? undefined : choice(fields.time, WORLD_TIMES, "time");
     try {
-      const entered = await port.start(scope, context, key, entry);
+      const entered = await port.start(scope, context, key, entry, time);
       if (entered.entry === "one") return answer(200, inside(entered));
       const invitation = newInvitation();
       await port.invite(context, entered.worldId, "play", invitation);
       return answer(200, { ...inside(entered), invitation });
     } catch (error) {
+      if (error instanceof ProvisioningCaseConflictError)
+        return refuse(409, "key-used", "That key already started a world, and not one like this.");
       if (!(error instanceof WorldStartRefusedError)) throw error;
       return refuse(409, error.code.toLowerCase().replaceAll("_", "-"), error.message);
     }

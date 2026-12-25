@@ -199,4 +199,7 @@ declare module "../family.js" {
   }
 }
 
-export const bringingFamily: VisitorFamily<"bringing"> = { id: "bringing" };
+export const bringingFamily: VisitorFamily<"bringing"> = {
+  id: "bringing",
+  lengths: { bring: 10_000, withdraw: 0 },
+};

@@ -242,6 +242,8 @@ export interface StartWorldRequest {
   readonly pack: PackBirth;
   /** The town it is started from, whose owners enter with its keeper, and who else may. */
   readonly from?: { readonly townWorldId: string; readonly entry: WorldEntry };
+  /** How its time runs, where the pack leaves that to the starter; absent, as the pack says. */
+  readonly time?: WorldTime;
 }
 
 /** Who may enter a world: anyone who names it, those invited, or its keeper alone. */
@@ -262,8 +264,10 @@ export interface EnteredWorld {
 export type OverseenWorld = Omit<EnteredWorld, "as"> & { readonly as: "oversee" };
 
 /** Everything one birth stores. */
-export interface WorldStart extends Omit<StartWorldRequest, "pack"> {
+export interface WorldStart extends Omit<StartWorldRequest, "pack" | "time"> {
   readonly pack: PackBirth;
+  /** The pack's clock policy, with the starter's choice of `time` where the pack leaves it to them. */
+  readonly clock: GenesisClockPolicy;
   readonly requestHash: string;
   readonly birthKey: string;
   readonly installationId: string;
@@ -275,16 +279,26 @@ export interface WorldStart extends Omit<StartWorldRequest, "pack"> {
   readonly live: LiveHandoff;
 }
 
-export type WorldStartRefusal = "WORLD_LIMIT_REACHED" | "WORLD_START_RULE_UNSET";
+/** How a new world's time runs: on its own, as the town's does, or only with what its player does. */
+export const WORLD_TIMES = ["own", "play"] as const;
+export type WorldTime = (typeof WORLD_TIMES)[number];
 
-/** The operator's rule does not allow this person another world. The message is for the person. */
+export type WorldStartRefusal =
+  | "WORLD_LIMIT_REACHED"
+  | "WORLD_START_RULE_UNSET"
+  | "TIME_NOT_OFFERED";
+
+const START_REFUSALS: Readonly<Record<WorldStartRefusal, string>> = {
+  WORLD_LIMIT_REACHED: "You already keep as many worlds as this town allows one person.",
+  WORLD_START_RULE_UNSET:
+    "This town's operator has not said how many worlds one person may keep, so none can start.",
+  TIME_NOT_OFFERED: "Time doesn't run that way in worlds started here. Leave out time.",
+};
+
+/** This person can't start this world. The message is for them. */
 export class WorldStartRefusedError extends Error {
   constructor(readonly code: WorldStartRefusal) {
-    super(
-      code === "WORLD_LIMIT_REACHED"
-        ? "You already keep as many worlds as this town allows one person."
-        : "This town's operator has not said how many worlds one person may keep, so none can start.",
-    );
+    super(START_REFUSALS[code]);
     this.name = "WorldStartRefusedError";
   }
 }
@@ -334,6 +348,14 @@ export interface KeptWorldStore {
   ): Promise<boolean>;
 }
 
+/** The clock a world is born with. A time the pack doesn't offer is refused; unsaid is `own`. */
+function clockBornWith(clock: GenesisClockPolicy, time: WorldTime | undefined): GenesisClockPolicy {
+  const offered = clock.time ?? "own";
+  if (offered === "either") return { ...clock, time: time ?? "own" };
+  if (time !== undefined && time !== offered) throw new WorldStartRefusedError("TIME_NOT_OFFERED");
+  return clock;
+}
+
 /**
  * Starts one person's own world from a pack: the same first state and events as `provisionWorld`
  * gives that pack, under IDs of its own that derive from the tenant and the case.
@@ -342,8 +364,10 @@ export function startWorld(
   request: StartWorldRequest,
   store: Pick<KeptWorldStore, "start">,
 ): Promise<ProvisionedWorld> {
-  const { authorization, caseId, keeper, pack } = request;
+  const { time, ...asked } = request;
+  const { authorization, caseId, keeper, pack } = asked;
   const { tenantId } = authorization;
+  const clock = clockBornWith(pack.genesis.clock, time);
   const birthKey = sha256Hex(canonicalBytes({ kind: "clockgrove.world-birth", tenantId, caseId }));
   const own = JSON.parse(renameBirth(pack.shared, tenantId, birthKey)(pack.text)) as Pick<
     GenesisBirth,
@@ -366,6 +390,7 @@ export function startWorld(
   const birth: GenesisBirth = {
     ...pack.genesis,
     ...seeded,
+    clock,
     world: own.world,
     genesisCommandId: own.genesisCommandId,
     seedCommands: own.seedCommands,
@@ -375,7 +400,8 @@ export function startWorld(
   const installationId = `installation:${caseId}`;
   const cognition = encodePartitionCognition(birth.state);
   return store.start({
-    ...request,
+    ...asked,
+    clock,
     requestHash: sha256Hex(
       canonicalBytes({
         kind: "clockgrove.world-start-request",
@@ -383,7 +409,8 @@ export function startWorld(
         tenantId,
         keeper,
         artifact: pack.genesis.artifact,
-        ...(request.from && { from: request.from }),
+        ...(asked.from && { from: asked.from }),
+        ...(clock.time !== undefined && { time: clock.time }),
       }),
     ),
     birthKey,

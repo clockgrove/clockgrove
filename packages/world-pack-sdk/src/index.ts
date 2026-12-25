@@ -111,6 +111,7 @@ export type {
   CapabilityDefinition,
   CapabilityKind,
   ClockPolicy,
+  ClockTime,
   CrisisReferralPolicy,
   CueBinding,
   DefinitionRef,

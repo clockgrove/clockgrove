@@ -585,7 +585,9 @@ BEGIN
        OR stored_receipt.utility_dispatch->>'principalId' IS DISTINCT FROM clockgrove.runtime_principal_id() THEN
       RAISE EXCEPTION 'utility dispatch scope mismatch' USING ERRCODE = '42501';
     END IF;
-    IF stored_receipt.utility_answer IS NULL THEN
+    -- A claim whose answers were held before the step spends nothing, so a later try takes it over.
+    IF stored_receipt.utility_answer IS NULL
+       AND stored_receipt.utility_dispatch->'held' IS DISTINCT FROM 'true'::jsonb THEN
       RAISE EXCEPTION 'utility dispatch pending' USING ERRCODE = '55P03';
     END IF;
   END IF;

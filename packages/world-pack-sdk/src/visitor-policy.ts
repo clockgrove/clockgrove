@@ -221,6 +221,14 @@ interface StateCondition {
   readonly reason: string;
 }
 
+/** A world event that rouses someone who waits, and what they are told of it. */
+export interface RousingEvent {
+  readonly event: string;
+  readonly text: string;
+  /** Fields of the event's payload, each with the value it must have; absent, any such event. */
+  readonly when?: Readonly<Record<string, string | number | boolean>>;
+}
+
 export interface VisitorPolicy {
   readonly type: typeof VISITOR_POLICY_TYPE;
   readonly schemaVersion: 1;
@@ -230,6 +238,13 @@ export interface VisitorPolicy {
   readonly sharedGuests?: boolean;
   /** How many visitors may have a place in the world at once; absent, any number. */
   readonly maximumPlayers?: number;
+  /**
+   * How long kinds of act take where time moves with play, in milliseconds of world time, instead of
+   * the engine's own lengths; 0 takes no time. Talk, orders, sounds, showing and looking closely never take any.
+   */
+  readonly actLengths?: Readonly<Record<string, number>>;
+  /** What ends a wait early where time moves with play. */
+  readonly rousing?: readonly RousingEvent[];
   /** What a body carries depends on its hands, its strength and the thing; absent leaves it out. */
   readonly carrying?: true;
   readonly spaces: readonly (Description & {
@@ -357,6 +372,52 @@ function maximumPlayers(value: unknown, path: string): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 1024)
     return fail("INVALID_POLICY", path, "expected an integer from 1 to 1024");
   return value;
+}
+
+/** Decision (issue 2166): no act takes longer than the longest wait, a day. */
+const LONGEST_ACT_MS = 86_400_000;
+/** Decision (issue 2166): each step of a wait reads the whole list, so a pack marks at most 64. */
+const ROUSING_LIMIT = 64;
+
+function actLengths(value: unknown, path: string): Readonly<Record<string, number>> {
+  if (!isRecord(value)) return fail("INVALID_POLICY", path, "expected an object of act lengths");
+  return Object.fromEntries(
+    Object.entries(value).map(([kind, length]) => {
+      if (
+        typeof length !== "number" ||
+        !Number.isInteger(length) ||
+        length < 0 ||
+        length > LONGEST_ACT_MS
+      )
+        fail(
+          "INVALID_POLICY",
+          `${path}.${kind}`,
+          `expected an integer from 0 to ${LONGEST_ACT_MS}`,
+        );
+      return [kind, length as number];
+    }),
+  );
+}
+
+function rousing(value: unknown, path: string): readonly RousingEvent[] {
+  const marks = list(value, path);
+  if (marks.length > ROUSING_LIMIT)
+    fail("INVALID_POLICY", path, `expected at most ${ROUSING_LIMIT} rousing events`);
+  return marks.map((raw, i) => {
+    const at = `${path}[${i}]`;
+    const mark = exact(raw, ["event", "text"], ["when"], at, "INVALID_POLICY");
+    const event = text(mark.event, `${at}.event`, "INVALID_POLICY");
+    const told = spokenLine(mark.text, `${at}.text`);
+    if (!Object.hasOwn(mark, "when")) return { event, text: told };
+    if (!isRecord(mark.when))
+      return fail("INVALID_POLICY", `${at}.when`, "expected an object of payload fields");
+    const when = Object.entries(mark.when).map(([field, held]) => {
+      if (typeof held !== "string" && typeof held !== "number" && typeof held !== "boolean")
+        fail("INVALID_POLICY", `${at}.when.${field}`, "expected a text, a number or a boolean");
+      return [field, held as string | number | boolean] as const;
+    });
+    return { event, text: told, when: Object.fromEntries(when) };
+  });
 }
 
 function flag(value: unknown, path: string) {
@@ -571,6 +632,8 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
       "opening",
       "sharedGuests",
       "maximumPlayers",
+      "actLengths",
+      "rousing",
       "carrying",
       "mobility",
       "commons",
@@ -777,6 +840,12 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     ...(sharedGuests !== undefined && { sharedGuests }),
     ...(Object.hasOwn(policy, "maximumPlayers") && {
       maximumPlayers: maximumPlayers(policy.maximumPlayers, `${path}.maximumPlayers`),
+    }),
+    ...(Object.hasOwn(policy, "actLengths") && {
+      actLengths: actLengths(policy.actLengths, `${path}.actLengths`),
+    }),
+    ...(Object.hasOwn(policy, "rousing") && {
+      rousing: rousing(policy.rousing, `${path}.rousing`),
     }),
     ...(Object.hasOwn(policy, "carrying") && { carrying: carrying(policy.carrying, path) }),
     spaces,

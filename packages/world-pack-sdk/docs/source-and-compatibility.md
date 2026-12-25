@@ -66,7 +66,7 @@ At most one of each: a second is `DUPLICATE_POLICY` (clock aside); an unknown ty
 | Type | Contract |
 | --- | --- |
 | `clockgrove.materiality-policy` | optional, exact `{ type, weights }`; see below |
-| clock policy | exactly one: `MISSING_CLOCK_POLICY`, `DUPLICATE_CLOCK_POLICY`, `INVALID_CLOCK_POLICY` |
+| clock policy | exactly one, optional [`time`](../../../docs/protocols/time-with-play.md): `MISSING_CLOCK_POLICY`, `DUPLICATE_CLOCK_POLICY`, `INVALID_CLOCK_POLICY` |
 | `clockgrove.world-behavior-policy` | [collections](collections.md); `policy.ownership` says [whose things are whose](../../domain/docs/ownership.md) |
 | `clockgrove.actor-command-policy` | [collections](collections.md) |
 | `clockgrove.visitor-policy` | optional [visitor spaces, exits and descriptions](visitors.md) |
@@ -77,7 +77,7 @@ At most one of each: a second is `DUPLICATE_POLICY` (clock aside); an unknown ty
 | `clockgrove.belief-policy` | see below; absent means the engine default, learning on ([kernel beliefs](../../kernel/docs/beliefs.md)) |
 | `clockgrove.deed-policy` | optional: what [deeds](../../kernel/docs/deeds.md#the-policy-resource) do to regard |
 | `clockgrove.structural-relationships` | Optional v1 catalog of `kinds`; initial `relationships` have unique IDs, a declared kind and placed actors `fromId`, `toId`. |
-| `clockgrove.relationship-policy` | see below; absent means the engine default, relationships on ([kernel relationships](../../kernel/docs/relationships.md)) |
+| `clockgrove.relationship-policy` | see below; absent means relationships on ([kernel relationships](../../kernel/docs/relationships.md)) |
 
 **Perception policy** (schema version 1)
 

@@ -327,6 +327,19 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     });
   }
 
+  async recordedUtilityDecisions(request: JournalExecuteRequest, commandId: string) {
+    const { authorization } = request;
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        `SELECT result#>'{projectionDelta,utilityDecisions}' AS decisions
+           FROM clockgrove.command_receipts
+          WHERE tenant_id=$1 AND command_id=$2 AND status='committed'`,
+        [authorization.tenantId, commandId],
+      ),
+    );
+    return (rows[0] as { decisions: unknown } | undefined)?.decisions ?? undefined;
+  }
+
   async recordRefereeAnswer(
     request: JournalExecuteRequest,
     answer: NonNullable<LockedPartitionState["refereeDecision"]>["answer"],
@@ -791,7 +804,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         if (append instanceof UtilityPrepared) {
           const claim = await this.client.query(
             `UPDATE clockgrove.command_receipts SET utility_dispatch=$3::jsonb
-              WHERE tenant_id=$1 AND command_id=$2 AND status='pending' AND utility_dispatch IS NULL
+              WHERE tenant_id=$1 AND command_id=$2 AND status='pending' AND utility_answer IS NULL
+                AND (utility_dispatch IS NULL OR utility_dispatch=$3::jsonb AND $4)
               RETURNING command_id`,
             [
               request.authorization.tenantId,
@@ -800,7 +814,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 route: request.route,
                 principalId: request.authorization.principalId,
                 authorityDecisionId: request.authorityDecision.authorityDecisionId,
+                ...(append.held && { held: true }),
               }),
+              append.held,
             ],
           );
           if (!claim.rows.length) throw new Error("Utility dispatch already claimed");

@@ -11,6 +11,11 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
   const { world, call } = await start("town", true, undefined, { policy: { maximumPlayers: 2 } });
   const post = poster(world.origin);
 
+  // The pack says nothing of time, so it runs on its own in every world started here.
+  expect(await call("start_world", { key: "first", time: "play" })).toMatchObject({
+    error: true,
+    value: { status: 409, error: "time-not-offered" },
+  });
   const mine = await call("start_world", { key: "first" });
   expect(mine).toMatchObject({ error: false, value: { entry: "invited" } });
   const { token, invitation, world: named } = mine.value;

@@ -139,14 +139,14 @@ A character stays while a [player](../../../docs/world-and-play.md#player) talks
 
 - It opens when the character hears words (`visitor.say` with `actorId`, or
   [guest talk](../../../docs/protocols/guest-talk.md)) or a [sound](../../../docs/protocols/visitor-anchors.md#sounds)
-  meant for it, or answers the player. The character stops walking.
-- While open, the character's routine decisions wait.
-- Each word keeps it open five minutes of the player's time.
-- It ends when the player leaves the room or the world or [asks](#asking) the character to go, the
-  character dies or it lapses.
-- It is broken off when the character goes by its own rule, a promise or an errand, or is led away. The
+  meant for it, or answers the player. It stops walking.
+- Meanwhile its routine decisions wait.
+- Each word keeps it open five minutes of the player's time, or [the world's where play moves it](../../../docs/protocols/time-with-play.md).
+- It ends when the player leaves the room or world or [asks](#asking) the character to go, or it
+  dies or the talk lapses.
+- It breaks off when the character goes by its own rule, a promise or an errand, or is led away. The
   player is told why.
 
-Whispers, emotes and a member's private Talk open none.
+Whispers, emotes and members' private Talk open none.
 
 [word-budget]: # (1270)

@@ -129,4 +129,8 @@ declare module "../family.js" {
   }
 }
 
-export const movingFamily: VisitorFamily<"moving"> = { id: "moving", possessions: { crossSpace } };
+export const movingFamily: VisitorFamily<"moving"> = {
+  id: "moving",
+  lengths: { join: 0, leave: 0, move: 60_000 },
+  possessions: { crossSpace },
+};
