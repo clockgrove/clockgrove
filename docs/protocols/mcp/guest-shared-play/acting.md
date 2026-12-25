@@ -1,0 +1,15 @@
+# Acting
+
+`shared_look {placeId?}` lists place, exits, things, people, actions by id.
+
+`shared_go {exit,key?}`.
+
+`shared_attempt {text,key?}` (verbatim; becomes [one act](../../visitor-anchors.md)).
+
+`shared_wait {placeId?}`.
+
+`shared_open {eventIds,day?}` returns perceived `events` as
+`{eventId,category,text|speech,why:{reasonCode,modality,causes}}` without consuming perceptions.
+Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.
+
+[word-budget]: # (38)
