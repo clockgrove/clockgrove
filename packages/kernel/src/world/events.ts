@@ -1,4 +1,10 @@
-import type { ContainmentPayload, MovementCommandType, WorldEntity } from "@clockgrove/domain";
+import type { ObjectId } from "@clockgrove/contracts";
+import type {
+  ContainmentPayload,
+  MovementCommandType,
+  WorldEntity,
+  WorldEvent,
+} from "@clockgrove/domain";
 
 /**
  * The events of the world time a movement or portal command passes (see `runWorld`): the events
@@ -18,6 +24,7 @@ export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
   "surface.carried-drained",
   "process.command-attempted",
   "resource.transferred",
+  "amount.settled",
   "growth.integrated",
   "growth.stage-changed",
   "needs.changed",
@@ -117,10 +124,11 @@ export const MOVING_ENTITY_FIELDS: Readonly<Record<string, readonly (keyof World
     "resource.weather-integrated": ["resource"],
     "growth.stage-changed": ["resource"],
     "resource.consumed": ["resource"],
+    "amount.settled": ["resource"],
     "routine.selected": ["selectedAction"],
     "belief.acted": ["containment", "pose", "locationId"],
     "location.changed": ["locationId"],
-    "lifecycle.died": ["lifecycle"],
+    "lifecycle.died": ["lifecycle", "resource"],
     "movement.started": ["movement"],
     "movement.region-entered": ["movement"],
     "movement.region-exited": ["movement"],
@@ -130,13 +138,26 @@ export const MOVING_ENTITY_FIELDS: Readonly<Record<string, readonly (keyof World
     "movement.completed": ["movement", "pose"],
   });
 /**
- * Two actors may consume together, and two declared processes may transfer identical payloads.
+ * Two actors may consume together, and two declared processes may transfer or settle identical payloads.
  * Process transfer identity and adjacency are checked by `process.journaled-commands@1`.
  */
 export const REPEATABLE_MOVING_TYPES: ReadonlySet<string> = new Set([
   "resource.consumed",
   "resource.transferred",
+  "amount.settled",
 ]);
+/** The holder one of those events takes units from, when it takes any. */
+export function spentBy(event: WorldEvent): ObjectId | undefined {
+  switch (event.type) {
+    case "resource.transferred":
+      return event.payload.fromObjectId;
+    case "resource.consumed":
+    case "amount.settled":
+      return event.payload.objectId;
+    default:
+      return undefined;
+  }
+}
 /** The movement events that begin, change or end one mover's movement (not its crossings). */
 export const MOVEMENT_LIFECYCLE_TYPES: ReadonlySet<string> = new Set([
   "movement.started",

@@ -22,11 +22,22 @@ export interface PerceivedRuleEvent extends RuleTransitionEvent {
 /** Whoever acted and whatever was acted on in a world event. */
 export function kernelEventAbout(event: WorldEvent): readonly string[] {
   const roles = (["actor", "target"] as const).flatMap((role) => worldEventRole(event, role) ?? []);
-  // Its target is the place, so the thing that was taken or put there is named beside it.
-  return event.type === "belief.acted" &&
-    (event.payload.outcome === "taken" || event.payload.outcome === "put")
-    ? [...roles, event.payload.objectId]
-    : roles;
+  switch (event.type) {
+    // Its target is the place, so the thing that was taken or put there is named beside it.
+    case "belief.acted":
+      return event.payload.outcome === "taken" || event.payload.outcome === "put"
+        ? [...roles, event.payload.objectId]
+        : roles;
+    // Units go between amounts, so each one they came from or went to is named.
+    case "amount.divided":
+      return [...roles, event.payload.objectId];
+    case "amount.joined":
+      return [...roles, event.payload.fromObjectId];
+    case "amount.made":
+      return [...roles, ...event.payload.used.map(({ objectId }) => objectId)];
+    default:
+      return roles;
+  }
 }
 
 /**

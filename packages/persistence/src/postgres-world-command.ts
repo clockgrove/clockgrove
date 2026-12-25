@@ -48,6 +48,7 @@ import {
   NO_METRICS,
   PartitionStateIntegrityError,
   RefereePrepared,
+  readsPossessions,
   recordMetric,
   stateRowChanges,
   UtilityPrepared,
@@ -84,7 +85,6 @@ import {
   lockedPhysicalSounds,
   lockedVisitorAnchor,
   possessionsAt,
-  readsPossessions,
   withVisitorEvidence,
 } from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
@@ -659,7 +659,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               >;
             }
           }
-          if (readsPossessions(request.command.type) || learning?.possessions) {
+          if (readsPossessions(request.command) || learning?.possessions) {
             visitor = {
               holdings: {
                 possessions: await possessionsAt(

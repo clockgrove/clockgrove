@@ -52,6 +52,7 @@ import {
   narrowTrustedExecutionContext,
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
+import { isBuiltInKind } from "@clockgrove/domain";
 import {
   type InspectorAccess,
   type PostgreSqlBranchTimelines,
@@ -772,6 +773,8 @@ function publicResourceCauses(view: CausalCommandView): readonly PublicResourceC
       quantity = payload.quantity;
       objectId = payload.objectId;
     } else return [];
+    // The public Why explains food and water; a declared kind's numbers are for who could know them.
+    if (typeof kind === "string" && !isBuiltInKind(kind)) return [];
     if (quantity === 0 || quantity === undefined) return [];
     if (
       !Number.isSafeInteger(quantity) ||

@@ -18,6 +18,7 @@ import {
   isBeliefAct,
   isRegionCrossing,
   lifecycleForKind,
+  lostWith,
   type MovementRecord,
   movementCompletionTime,
   type NamedRandomState,
@@ -74,6 +75,7 @@ import {
   dwellHolds,
   isDwellItem,
   remainedPayload,
+  spentDwells,
 } from "../spatial/dwell.js";
 import { crossingEvent, movementIdFor } from "../spatial/movement.js";
 import { createQuadtreeSpatialIndex } from "../spatial/quadtree.js";
@@ -116,7 +118,7 @@ import {
   waterAt,
   wellbeingAt,
 } from "./continuous.js";
-import { handlerTypes } from "./events.js";
+import { handlerTypes, REPEATABLE_MOVING_TYPES, spentBy } from "./events.js";
 import { executing, needRoom, thingsInWorld } from "./executing.js";
 import type {
   ContainmentKernelInput,
@@ -362,7 +364,9 @@ export function runWorld(
       const before = current();
       executing.surfaceStates.set(before.revision, before);
     }
+    const before = current();
     context.emit(event);
+    const after = current();
     for (const change of affected) {
       emit({ ...event, type: "location.changed", payload: change } as WorldEvent);
     }
@@ -373,6 +377,20 @@ export function runWorld(
       else {
         schedules = upsertSchedule(schedules, change.item);
         if (armedDue === undefined || change.dueAt < armedDue) armedDue = change.dueAt;
+      }
+    }
+    if (REPEATABLE_MOVING_TYPES.has(event.type)) {
+      const spent = objectsOf(before, spentBy(event) ?? "");
+      // What a used-up amount held takes its place, so all of it must be on the place.
+      if (
+        spent?.made &&
+        objectsOf(after, spent.objectId) === undefined &&
+        executing.place?.elsewhere.names(spent.objectId)
+      )
+        needRoom(spent.spaceId);
+      for (const { id } of spentDwells(schedules, before, after)) {
+        schedules = cancelSchedule(schedules, id);
+        scheduleMutations.push(Object.freeze({ kind: "cancel", scheduleId: id }));
       }
     }
   }
@@ -496,6 +514,7 @@ export function runWorld(
         at,
         payload: canonicalSerialize(process.command.payload),
         refusal: nested.ok ? undefined : nested.error,
+        done: nested.ok ? nested.result.events[0] : undefined,
       });
       emit({
         ...event("process.command-attempted", at, {
@@ -1828,11 +1847,13 @@ export function runWorld(
           // What the dead held is put down, so all of it must be on the place.
           if (executing.place?.elsewhere.names(action.objectId))
             needRoom(currentActorOf(action.objectId as ObjectId).spaceId);
+          const lost = lostWith(objectsOf(current(), action.objectId)!);
           emit(
             event("lifecycle.died", at, {
               objectId: action.objectId,
               cause: action.cause,
               health: entry.health,
+              ...(lost && { lost }),
             }),
           );
           const carried = (current().surfaces?.carried ?? []).filter(

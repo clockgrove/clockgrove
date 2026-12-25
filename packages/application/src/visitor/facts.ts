@@ -1,8 +1,11 @@
 import { createWorldState, DomainValidationError, type WorldState } from "@clockgrove/domain";
+import { spentDwells, type VisitorAmountDecision } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../partition-state.js";
+import type { ControlRecord } from "../world-command/record.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { refused, type VisitorAct } from "./act.js";
 import { VISITOR_COMMONS } from "./events.js";
+import { handMoves, type Movement } from "./mobility.js";
 
 /**
  * Records a decided `visitor.commons` act: the state it leaves, one revision on, and `fact`, what the
@@ -25,6 +28,45 @@ export function recordFact(
       fact: decision.fact,
     },
     { changed: next },
+  );
+}
+
+/**
+ * Records a decided change of amounts: what is used up is let go first, then the change itself, then
+ * whose hands things are in. `give` instead moves one of them as an ordinary gift.
+ */
+export function recordAmounts(
+  act: VisitorAct,
+  decision: VisitorAmountDecision,
+  record: Pick<ControlRecord, "receipt"> = {},
+  give?: (state: WorldState) => Movement | WorldCommandAppend,
+): WorldCommandAppend {
+  if (!decision.ok) return recordFact(act, decision);
+  const { personaId, spaceId, state } = act;
+  const drops = decision.spent.map((objectId) => ({ kind: "drop", objectId }) as const);
+  const putDown = handMoves(state, personaId, spaceId, drops);
+  const revision = state.revision + BigInt(drops.length + 1);
+  const next = createWorldState({ ...decision.state, revision });
+  const movement = give?.(next);
+  if (movement !== undefined && "outcome" in movement) return movement;
+  const hands = give ? undefined : handMoves(next, personaId, spaceId, decision.hands);
+  const { schedules } = act.locked.document;
+  const spent = new Set(spentDwells(schedules, state, next).map(({ id }) => id));
+  return act.append(
+    VISITOR_COMMONS,
+    {
+      revision: revision.toString(),
+      simulationTime: next.simulationTime.toString(),
+      fact: decision.fact,
+    },
+    {
+      ...record,
+      ...(putDown && { putDown }),
+      ...(movement && { movement }),
+      ...(hands && { hands }),
+      changed: movement?.next ?? hands?.next ?? next,
+      ...(spent.size > 0 && { remaining: schedules.filter(({ id }) => !spent.has(id)) }),
+    },
   );
 }
 

@@ -345,7 +345,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
   // Closed entry unions: each alias's exact text, whitespace-normalized.
   const aliases = {
     PublicVisitorReferee:
-      '{ readonly eventId: EventId; readonly reason: string; readonly disclosure: { readonly voiceMode: "interpreted"; readonly text: "AI decision" } } & ( | { readonly changed: false; readonly code?: (typeof refereeRefusalCodes)[number] } | { readonly changed: true; readonly reason: typeof discoveryReason; readonly mark?: never; readonly confirmed?: never } | { readonly changed: true; readonly mark: 1 | 2 | 3; readonly confirmed?: true } )',
+      '{ readonly eventId: EventId; readonly reason: string; readonly disclosure: { readonly voiceMode: "interpreted"; readonly text: "AI decision" } } & ( | { readonly changed: false; readonly code?: (typeof refereeRefusalCodes)[number] } | { readonly changed: true; readonly reason: typeof discoveryReason; readonly mark?: never; readonly confirmed?: never } | { readonly changed: true; readonly mark: 1 | 2 | 3; readonly confirmed?: true } | { readonly changed: true; readonly mark?: never; readonly lost: { readonly kind: string; readonly quantity: number }; readonly confirmed?: true } )',
     RecordedWhy:
       'RecordedWhyBase & ( | { readonly privacyClass: "public_scene"; readonly counterfactual?: never } | { readonly privacyClass: "private_cognition"; readonly counterfactual: RecordedCounterfactualWhy } )',
     PolicyWhyOutcome: "(typeof POLICY_WHY_OUTCOMES)[number]",

@@ -36,7 +36,7 @@ A resource listed in `manifest.rules`: a domain `RuleDefinition`, checked by
 `RuleValidationError` becomes `INVALID_RULE` at `manifest.rules[i]#<error.path>`, for example
 `manifest.rules[0]#rule.intents[0].commandType`. `ValidatedWorldPack.rules` holds the frozen
 definitions sorted by id then version; `ruleEntries` holds their resource entries.
-A `perception` trigger whose character is no actor of the perception policy is `INVALID_RULE` at
+A `perception` trigger naming no actor of the perception policy is `INVALID_RULE` at
 `#rule.trigger.characterId` ([characters](../../kernel/docs/characters.md)).
 
 `lintWorldPack(validated)` returns advisory `{ code, path, message }` findings that never refuse a
@@ -163,9 +163,10 @@ Genesis requires food holders for yielding plants.
 ### Declared world processes
 
 `processes` lists up to 64 ordered off-screen processes: `{id, principalId, firstAtMs,
-periodMs, command: {type: "resource.transfer", payload}}`.
+periodMs, command: {type: "resource.transfer" | "amount.settle", payload}}`.
 
 - Standard `resource.transfer` payloads (`schemaVersion: 1`) debit existing holders, never creating inventory.
+- [`amount.settle`](../../domain/docs/amounts.md#rules-over-world-time) makes or uses up an amount by a rule; `policy.amounts` declares [kinds and recipes](../../domain/docs/amounts.md#declaring-kinds).
 - `firstAtMs` and `periodMs` are positive bigint milliseconds, at most 2^53.
 - Ids are unique, 1–512 characters without outer whitespace. `principalId` is a validated principal.
 - Unknown fields, unsupported commands and malformed payloads are `INVALID_POLICY` at their path.
@@ -254,4 +255,4 @@ thirst for water and `min(10000,wetness+rainIntensity)` for shelter. Zero need r
 See [routine declarations](../../domain/docs/utility.md#routine-repertoire), including
 `utility.familySafety`: stages, reunion distance, refuge and rain threshold.
 
-[word-budget]: # (1705)
+[word-budget]: # (1720)

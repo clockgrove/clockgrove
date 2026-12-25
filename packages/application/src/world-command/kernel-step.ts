@@ -36,6 +36,7 @@ import {
   versionOf,
   WholeWorldRefused,
   type WorldKernelInput,
+  withAmounts,
 } from "@clockgrove/kernel";
 import { TRUSTED_ID_PREFIX } from "../authority-decision.js";
 import { decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
@@ -106,6 +107,7 @@ function alongWith(
   read: (seeds: PlaceSeeds) => WorldState,
   possessions: Parameters<typeof goingAlong>[1]["possessions"],
   policy: Parameters<typeof goingAlong>[0],
+  amounts: WorldBehaviorPack["policy"]["amounts"],
 ) {
   const { effectiveActorId } = attribution;
   const { toSpaceId } = payload as { readonly toSpaceId?: SpaceId };
@@ -119,7 +121,9 @@ function alongWith(
       : [],
   );
   const state = read({ things: [character.objectId], named: held });
-  return goingAlong(policy, { state, possessions }, character, toSpaceId);
+  // What it holds may be an amount, which weighs by its units, or one an act made.
+  const map = { ...policy, ...withAmounts(policy, amounts, state) };
+  return goingAlong(map, { state, possessions }, character, toSpaceId);
 }
 
 export function runKernel(
@@ -333,11 +337,18 @@ export function runKernel(
   const readPlace = (seeds: PlaceSeeds) => live?.glance(seeds) ?? basis.state();
   const going =
     command.type === "character.go" && placementPolicy
-      ? alongWith(command, thingsOf(basis), readPlace, locked.holdings?.possessions ?? [], {
-          ...placementPolicy,
-          ...(firing?.facts && { facts: firing.facts }),
-          spaceDefinitions: firing?.spaces ?? [],
-        })
+      ? alongWith(
+          command,
+          thingsOf(basis),
+          readPlace,
+          locked.holdings?.possessions ?? [],
+          {
+            ...placementPolicy,
+            ...(firing?.facts && { facts: firing.facts }),
+            spaceDefinitions: firing?.spaces ?? [],
+          },
+          behavior.policy.amounts,
+        )
       : [];
   if (going === undefined)
     return {
@@ -438,6 +449,7 @@ export function runKernel(
       thingsOf(basis),
       locked.holdings,
       gone,
+      request.command.type === "world.advance",
     );
   if (
     possessionChange ||

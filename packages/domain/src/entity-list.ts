@@ -218,9 +218,19 @@ export function entitiesNaming(entities: Entities, id: string): Iterable<string>
   return referencesOf(entities).naming.get(id) ?? [];
 }
 
-/** The ids of the things directly inside `id`. */
+/**
+ * The ids of the things directly inside `id`. A list `withEntities` made and nobody indexed is
+ * answered from the one it was made of and what changed.
+ */
 export function entitiesInside(entities: Entities, id: string): Iterable<string> {
-  return referencesOf(entities).inside.get(id) ?? [];
+  const made = indexes.has(entities) ? undefined : recorded.get(entities);
+  if (made === undefined) return referencesOf(entities).inside.get(id) ?? [];
+  const inside = [...(referencesOf(made.from).inside.get(id) ?? [])].filter(
+    (each) => !made.changes.has(each),
+  );
+  for (const [each, { after }] of made.changes)
+    if (after?.containment?.containerId === id) inside.push(each);
+  return inside;
 }
 
 /** The ids of the things whose active movement leads through the portal `id`, crossed yet or not. */

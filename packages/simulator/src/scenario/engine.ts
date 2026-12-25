@@ -72,6 +72,7 @@ import {
   type WorldKernelResult,
   type WorldPerceptionPolicy,
   type WorldScheduledPayload,
+  withAmounts,
   worldLearnedCognition,
   worldPerceptions,
   worldRegistryIdentity,
@@ -1307,7 +1308,12 @@ export function createPlanExecution(
     const along =
       character === undefined || toSpaceId === undefined
         ? []
-        : goingAlong(map, { state, possessions: [] }, character, toSpaceId);
+        : goingAlong(
+            { ...map, ...withAmounts(map, ctx.behaviorPack?.policy.amounts, state) },
+            { state, possessions: [] },
+            character,
+            toSpaceId,
+          );
     if (along === undefined) return { rooms: [] };
     return {
       rooms: characterRooms(map, map.spaceDefinitions),

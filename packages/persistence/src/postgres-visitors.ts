@@ -103,19 +103,6 @@ async function authorize(
   };
 }
 
-/** The world's acts that read who holds what. Someone who goes takes along what they hold. */
-export function readsPossessions(type: string): boolean {
-  return (
-    type.startsWith("containment.") ||
-    type === "character.go" ||
-    type === "object.retire" ||
-    type === "object.create" ||
-    type === "world.space.move" ||
-    type.startsWith("world.component.") ||
-    type.startsWith("world.entity.")
-  );
-}
-
 export async function possessionsAt(
   client: PostgreSqlClient,
   scope: Route,
@@ -745,7 +732,11 @@ export function namedPersona(
   payload: unknown,
 ): { readonly personaId: string; readonly gift: boolean } | undefined {
   type Targeted = { recipient?: { kind: string; personaId: string } };
-  const input = payload as (Targeted & { action?: Targeted }) | null;
+  type Given = Targeted & { kind?: unknown; to?: unknown };
+  const input = payload as (Targeted & { action?: Given }) | null;
+  // Part of an amount is given to whoever is named, a visitor or a character.
+  if (input?.action?.kind === "amount-give" && typeof input.action.to === "string")
+    return { personaId: input.action.to, gift: true };
   const recipient = input?.action?.recipient ?? input?.recipient;
   return recipient?.kind === "persona"
     ? { personaId: recipient.personaId, gift: input?.action?.recipient !== undefined }

@@ -16,6 +16,7 @@ import {
   compileWorldChangeset,
   componentInstances,
   decodeAuthoredSpace,
+  isBuiltInKind,
   type NormalizedOperation,
   type PreviewSeedStock,
   type RuleDefinition,
@@ -146,7 +147,7 @@ function inspectResourceSeed(
     );
   const target = createdTarget ?? active(fork, targetId);
   const kind = target?.resource?.kind;
-  const donorId = kind && stock?.[kind];
+  const donorId = kind && isBuiltInKind(kind) ? stock?.[kind] : undefined;
   const donor = donorId ? active(live, donorId) : undefined;
   const available = donorId ? (quantities.get(donorId) ?? donor?.resource?.quantity ?? 0) : 0;
   const checks: ReferenceCheck[] = [];

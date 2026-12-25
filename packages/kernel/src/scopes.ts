@@ -36,6 +36,21 @@ export const consumeScope: Scope = (payload, input) => ({
   referenced: sender(input),
 });
 
+/** Something made: who makes it, what it is made from, and what is to hold it. */
+export const makeScope: Scope = (payload) => ({
+  things: strings([
+    payload.actorId,
+    payload.intoObjectId,
+    ...(Array.isArray(payload.fromObjectIds) ? (payload.fromObjectIds as unknown[]) : []),
+  ]),
+});
+
+/** A declared rule's turn: what it makes or uses up, and the amount it is counted for. */
+export const settleScope: Scope = (payload, input) => ({
+  ...thingsScope("objectId")(payload, input),
+  referenced: strings([payload.perObjectId]),
+});
+
 /**
  * What someone does where they stand: their room, and whether the people and things named are there.
  * What they say, promise or give as a reason is no name of a thing.
@@ -389,10 +404,11 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
   ])
     if (typeof placeId === "string") referenced.push(placeId);
   // While time passes, declared processes fall due and a family may need its refuge.
-  for (const process of policy.processes ?? []) {
-    const { fromObjectId, toObjectId } = process.command.payload;
-    referenced.push(fromObjectId, toObjectId);
-  }
+  for (const { command } of policy.processes ?? [])
+    if (command.type === "amount.settle") {
+      const { objectId, perObjectId } = command.payload;
+      referenced.push(objectId, ...strings([perObjectId]));
+    } else referenced.push(command.payload.fromObjectId, command.payload.toObjectId);
   const refuge = policy.utility?.familySafety?.refugeObjectId;
   if (refuge !== undefined) referenced.push(refuge);
   return { ...seeds, referenced };
