@@ -149,7 +149,7 @@ async function answersAndReplays(town: NativeWorldOwner, scope: NativeWorldOwner
   );
   // Asked again, the companion answers from the telling, and names who told it.
   expect((await talk(COMPANION, QUESTION)).reply.text).toContain(
-    `I remember: episode social.told ${KEEPER} ${COMPANION} in fixture.neighborhood; belief ${CAN} relieves-hunger`,
+    `I remember: episode social.told ${KEEPER} ${COMPANION} in fixture.neighborhood (${KEEPER} told me); belief ${CAN} relieves-hunger`,
   );
 
   // Replay: the world's state from its birth, and the listener's whole mind, with no model call.

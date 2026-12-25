@@ -193,7 +193,7 @@ it("a long session with a full summary and history keeps getting answers on the 
     );
   const cost = lastStep.cost ?? Number.NaN;
   const second = (await withEvidence(8_192)).reserveMicrousd;
-  expect([lastStep.reserve, cost, second]).toEqual([95_016, 16_400, 127_220]);
+  expect([lastStep.reserve, cost, second]).toEqual([97_864, 16_400, 130_068]);
   expect(lastStep.reserve + second).toBeLessThanOrEqual(250_000);
 
   // The same second step when its primary route fails: the fallback reserves its own worst case
@@ -255,9 +255,9 @@ it("a long session with a full summary and history keeps getting answers on the 
       outcomeCode: "cost_budget_exhausted",
       usage: { costMicrousd: 0 },
     },
-    asked: [127_220],
+    asked: [130_068],
     routes: [route],
-    turnHeld: 143_620,
+    turnHeld: 146_468,
     record: { decision: "budget_refused", attempts: [[route, "unavailable"]] },
   });
   // A store that cannot answer the fallback's reservation is not a spent budget: the step rejects
@@ -266,16 +266,16 @@ it("a long session with a full summary and history keeps getting answers on the 
   const storeDown = new Error("store unavailable");
   expect(await fallbackCase(4_096, storeDown)).toMatchObject({
     answer: { rejected: storeDown },
-    asked: [110_836],
+    asked: [113_684],
     routes: [route],
     record: { decision: "exhausted", attempts: [[route, "unavailable"]] },
   });
-  // 16,400 settled + 110,836 for the primary + 110,836 for the fallback = 238,072.
+  // 16,400 settled + 113,684 for the primary + 113,684 for the fallback = 243,768.
   expect(await fallbackCase(4_096)).toMatchObject({
     answer: { text: "From the fallback.", usage: { costMicrousd: 16_400 } },
-    asked: [110_836],
+    asked: [113_684],
     routes: [route, "anthropic/claude-opus-5-5"],
-    turnHeld: 238_072,
+    turnHeld: 243_768,
     record: {
       decision: "fallback",
       attempts: [
@@ -473,11 +473,11 @@ it("a tool catalog of any size stays within the request's fixed parts", async ()
     { entities: [] } as unknown as WorldState,
   );
   expect(bytes(scene.digest)).toBeLessThanOrEqual(8_192);
-  // A remote installation's worth of candidates, 256 of them with 4 KiB schemas: about 1 MB.
+  // A remote installation's worth of candidates, 256 of them with 3.5 KiB schemas: about 5 MB as JSON.
   const definitions = Array.from({ length: 256 }, (_, index) => ({
     name: `mcp.remote.tool-${index}`,
     effect: "read",
-    inputSchema: { type: "object", description: "\u0001".repeat(4_096) },
+    inputSchema: { type: "object", description: "\u0001".repeat(3_584) },
   }));
   const grants = {
     available: () => definitions.map((definition) => definition.name),

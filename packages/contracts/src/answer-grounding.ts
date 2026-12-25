@@ -86,8 +86,8 @@ export function decodeAnswerGrounding(value: unknown, path = "answerGrounding"):
     );
   }
   const sources = optional(v, "sources", decodeReplySources, path);
-  if (sources !== undefined && mode !== "cognitive")
-    throw new ContractDecodeError(`${path}.sources`, "only a cognitive answer names its sources");
+  if (sources !== undefined && mode !== "cognitive" && mode !== "interpreted")
+    throw new ContractDecodeError(`${path}.sources`, "only a spoken answer names its sources");
   const session = record(v.sessionScope, `${path}.sessionScope`);
   exactKeys(session, ["scope", "sessionId"], [], `${path}.sessionScope`);
   return Object.freeze({

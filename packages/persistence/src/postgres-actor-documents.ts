@@ -32,6 +32,7 @@ import {
   type DocumentRefusalCode,
   type DocumentVersionRef,
   type DocumentVersionView,
+  type HowKnown,
   type KnownFrom,
   MAX_CHANGE_SET_OPERATIONS,
   MAX_DOCUMENT_VERSIONS,
@@ -135,6 +136,15 @@ const GUARD_CODES: Readonly<Record<string, DocumentRefusalCode>> = {
   // Row-level security refused the row: the actor is outside the caller's spaces (issue 1236).
   "42501": "document_not_found",
 };
+
+const tellersOf = (ways: readonly HowKnown[]): string[] =>
+  ways.flatMap((how) =>
+    how.way === "told"
+      ? [how.tellerId]
+      : how.way === "guessed"
+        ? tellersOf(how.from.flatMap(({ how: known }) => known ?? []))
+        : [],
+  );
 
 /**
  * Governed actor documents over migration 0037. A change set is all or nothing: it runs in a
@@ -1203,6 +1213,10 @@ export class PostgreSqlActorDocuments {
         known.set(`episode:${row.source_id}@1`, how && { how });
       }
     }
+    const tellers = [...known.values()].flatMap((from) =>
+      from === undefined ? [] : tellersOf([from.how, ...(from.parts ?? []).map(({ how }) => how)]),
+    );
+    const names = await this.packNames(tenantId, sessionId, [...new Set(tellers)]);
     return new Map(
       cited.flatMap((memory) => {
         const { kind, sourceId: id, revision } = memory;
@@ -1212,9 +1226,44 @@ export class PostgreSqlActorDocuments {
             : known.get(`${kind}:${id}@${revision}`);
         return from === undefined
           ? []
-          : [[memoryKey(memory), { ...from, record: { kind, id, revision } }] as const];
+          : [
+              [
+                memoryKey(memory),
+                {
+                  ...from,
+                  ...(names !== undefined && { names }),
+                  record: { kind, id, revision },
+                },
+              ] as const,
+            ];
       }),
     );
+  }
+
+  /** What the world's pack calls those of `ids` it declares. */
+  private async packNames(
+    tenantId: string,
+    sessionId: string,
+    ids: readonly string[],
+  ): Promise<Readonly<Record<string, string>> | undefined> {
+    if (ids.length === 0) return undefined;
+    const found = await this.client.query(
+      `SELECT entity ->> 'id' AS id, entity ->> 'name' AS name
+         FROM clockgrove.conversation_sessions AS session
+         JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
+         JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
+         CROSS JOIN LATERAL (SELECT convert_from(resource.content, 'UTF8')::jsonb AS policy) AS decoded
+         CROSS JOIN LATERAL jsonb_array_elements(decoded.policy -> 'entities') AS entity
+        WHERE session.tenant_id = $1 AND session.session_id = $2 AND resource.resource_kind = 'policies'
+          AND decoded.policy ->> 'type' = 'clockgrove.visitor-policy' AND entity ->> 'id' = ANY($3::text[])
+          AND entity ->> 'name' IS NOT NULL
+        ORDER BY 1`,
+      [tenantId, sessionId, ids],
+    );
+    const rows = found.rows as Row[];
+    return rows.length === 0
+      ? undefined
+      : Object.fromEntries(rows.map(({ id, name }) => [String(id), String(name)]));
   }
 
   /** Each cited memory's text; an episode quoting overlong brought words also has a cut one after it. */

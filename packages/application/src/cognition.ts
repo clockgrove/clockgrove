@@ -246,6 +246,8 @@ export interface PromptPart {
 
 /** How an actor knows one of its memories, and the record that says so (`answer-grounding.md`). */
 export interface MemorySource extends KnownFrom {
+  /** What the pack calls each teller of it, by ID. */
+  readonly names?: Readonly<Record<string, string>>;
   readonly record: KnownRecord;
 }
 
@@ -933,9 +935,8 @@ export interface PromptDisclosure {
   readonly memories: readonly PromptMemory[];
 }
 
-/** Reads the trusted header and the admitted memories of a stored prompt. Tool evidence, if any,
- * is framed after its first JSON line. */
-export function promptDisclosure(prompt: string): PromptDisclosure | undefined {
+/** Reads a stored prompt's first JSON line. Tool evidence, if any, is framed after it. */
+function storedPrompt(prompt: string) {
   const [header] = prompt.split("\n", 1);
   if (header === undefined || !header.startsWith("{")) return undefined;
   let value: {
@@ -953,25 +954,37 @@ export function promptDisclosure(prompt: string): PromptDisclosure | undefined {
   } catch {
     return undefined;
   }
-  if (
-    value.promptVersion !== CONTEXT_PROMPT_VERSION ||
-    typeof value.withheld !== "number" ||
-    !Number.isSafeInteger(value.withheld) ||
-    value.withheld < 0 ||
-    !Array.isArray(value.untrusted)
-  )
-    return undefined;
-  const texts = value.untrusted.flatMap((part) =>
-    (part?.source === "belief" || part?.source === "episode") && typeof part.text === "string"
-      ? [part.text]
-      : [],
-  );
-  const memories = value.untrusted.flatMap(({ key, known, text }): PromptMemory[] =>
+  const { promptVersion, withheld, untrusted } = value;
+  return promptVersion === CONTEXT_PROMPT_VERSION && Array.isArray(untrusted)
+    ? { withheld, untrusted }
+    : undefined;
+}
+
+/** The memories of a stored prompt whose source is recorded, whichever voice it is for. */
+export function promptMemories(prompt: string): readonly PromptMemory[] {
+  return (storedPrompt(prompt)?.untrusted ?? []).flatMap(({ key, known, text }) =>
     key !== undefined && known !== undefined && typeof text === "string"
       ? [{ key, text, ...known }]
       : [],
   );
-  return { withheld: value.withheld, texts, memories };
+}
+
+/** The withheld count and admitted memories of a stored prompt whose pack declares disclosure. */
+export function promptDisclosure(prompt: string): PromptDisclosure | undefined {
+  const stored = storedPrompt(prompt);
+  if (
+    stored === undefined ||
+    typeof stored.withheld !== "number" ||
+    !Number.isSafeInteger(stored.withheld) ||
+    stored.withheld < 0
+  )
+    return undefined;
+  const texts = stored.untrusted.flatMap((part) =>
+    (part?.source === "belief" || part?.source === "episode") && typeof part.text === "string"
+      ? [part.text]
+      : [],
+  );
+  return { withheld: stored.withheld, texts, memories: promptMemories(prompt) };
 }
 
 /** A document change a model proposes: a path it returned and the content to write there. */

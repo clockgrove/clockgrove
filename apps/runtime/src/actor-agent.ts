@@ -20,7 +20,13 @@ import {
   type TurnInput,
   type TurnToolCall,
 } from "@clockgrove/application";
-import type { ConversationReferral, TalkReceipt, TalkStreamFrame } from "@clockgrove/contracts";
+import {
+  asksHowKnown,
+  type ConversationReferral,
+  howKnownAnswer,
+  type TalkReceipt,
+  type TalkStreamFrame,
+} from "@clockgrove/contracts";
 import type { ActorWorldCommand, PreparedModelStep, PreparedResponder } from "./actor-model.js";
 import {
   CONVERSATION_REFUSAL_STATUS,
@@ -565,7 +571,7 @@ export class TurnFibers {
             );
             break;
           case "model_running": {
-            const { session, caretakerMessages, input, prompt } = await this.store((store) =>
+            const { session, caretakerMessages, input, prompt, said } = await this.store((store) =>
               store.turnInput(participant, current),
             );
             if (current.previewFixtureRunKey !== undefined) {
@@ -623,6 +629,7 @@ export class TurnFibers {
               caretakerMessages,
               input,
               prompt,
+              said,
             });
             if (deterministic !== undefined) {
               next = await this.store((store) => {
@@ -637,6 +644,20 @@ export class TurnFibers {
               });
               break;
             }
+            // How it knows what it last said is on record, so no model is asked (issue 1987).
+            if (
+              said.length > 0 &&
+              !current.messageId.startsWith("activation:") &&
+              asksHowKnown(input)
+            ) {
+              const answer = await this.checkedReply(referral, {
+                text: howKnownAnswer(said),
+                sources: said,
+                usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 },
+              });
+              next = await this.store((store) => store.answerTurn(participant, current, answer));
+              break;
+            }
             const authored =
               current.previewFixtureRunKey === undefined
                 ? await this.host.authoredResponse?.(participant, current, {
@@ -644,6 +665,7 @@ export class TurnFibers {
                     caretakerMessages,
                     input,
                     prompt,
+                    said,
                   })
                 : undefined;
             if (authored !== undefined) {
@@ -656,6 +678,7 @@ export class TurnFibers {
               caretakerMessages,
               input,
               prompt,
+              said,
             });
             await this.store(
               (store) => store.beginModelTurn?.(participant, current) ?? Promise.resolve(),
@@ -674,7 +697,7 @@ export class TurnFibers {
               const policy = this.host.research.policy;
               // A step that cannot be built falls back to `respond`, which fails the same way.
               prepared = await this.host
-                .prepare?.(session, caretakerMessages, input, prompt, turn, steering)
+                .prepare?.(session, caretakerMessages, input, prompt, turn, steering, said)
                 .catch(() => undefined);
               const reserveMicrousd = prepared?.reserveMicrousd ?? policy.modelStepReserveMicrousd;
               const reserved = await this.store((store) =>
@@ -732,6 +755,7 @@ export class TurnFibers {
                     prompt,
                     turn,
                     steering,
+                    said,
                   );
                 }
                 let previewRefusal: string | undefined;
@@ -758,6 +782,7 @@ export class TurnFibers {
                           prompt,
                           turn,
                           steering,
+                          said,
                         )
                       : await prepared.send(async (reserveMicrousd) => {
                           // A fallback route reserves its own worst case against what is left of
@@ -831,7 +856,8 @@ export class TurnFibers {
               reply.outcomeCode === undefined
                 ? undefined
                 : await this.host.plainLine?.(participant, current);
-            const answer = plain === undefined ? reply : { ...reply, text: plain };
+            const { sources: _unsaid, ...unsourced } = reply;
+            const answer = plain === undefined ? reply : { ...unsourced, text: plain };
             next = await this.store((store) => store.answerTurn(participant, current, answer));
             break;
           }

@@ -1458,6 +1458,12 @@ export class RuntimeWorker {
             ? [DECLINED_LINE]
             : spokenLines(receipt.reply.text);
       const lines = words.length ? words : [await plainLine(scope, context, actorId)];
+      // The sources of what was said aloud, and of nothing that was left out of it.
+      const oneLine = (text: string) => text.replace(/\s+/gu, " ").trim();
+      const aloud = oneLine(words.join(" "));
+      const sources = (receipt?.reply.grounding?.sources ?? [])
+        .filter(({ claim }) => aloud.includes(oneLine(claim).replace(/[.!…]+$/u, "")))
+        .map(({ claim, words, how, parts }) => ({ claim, words, how, ...(parts && { parts }) }));
       for (const [index, text] of lines.entries()) {
         // A retry whose words are heard later answers them under its own command.
         const suffix = said === undefined ? "plain" : `answer-${index}`;
@@ -1469,7 +1475,7 @@ export class RuntimeWorker {
         return answered({ reply: null, reason: "They did not answer." });
       }
       return answered({
-        reply: { actorId, text: lines.join(" ") },
+        reply: { actorId, text: lines.join(" "), ...(sources.length > 0 && { sources }) },
         ...(act && { act }),
         ...(said === undefined && { reason: UNHEARD_REASON }),
         ...(session && { disclosure: session.disclosure }),

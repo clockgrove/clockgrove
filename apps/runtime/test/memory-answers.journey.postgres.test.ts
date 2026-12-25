@@ -515,7 +515,7 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
         }
       });
       const answer =
-        "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood. I am withholding something I remember.";
+        "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood (I saw it). I am withholding something I remember.";
       expect(await ask(keeper, "meal-1")).toBe(answer);
       const manifest = await inspect(keeper);
       expect(manifest.entries.some((entry) => entry.rule === "vector_unavailable")).toBe(true);
@@ -556,6 +556,10 @@ it.skipIf(!isNativeWorldOwnerChild()).each([false, true, "recorded"] as const)(
       ).toBe(false);
       expect(JSON.parse(prompt?.text ?? "{}").withheld).toBe(1);
       expect(await ask(keeper, "meal-2")).toBe(answer);
+      // With no model, it says how it knows what it just said, and says the same when asked again.
+      const how = `${EPISODE}: I saw it.`;
+      expect(await ask(keeper, "meal-how", "How do you know?")).toBe(how);
+      expect(await ask(keeper, "meal-how", "How do you know?")).toBe(how);
 
       const unrelated = await open(KEEPER);
       await ask(unrelated, "sky", "Telescopes?");

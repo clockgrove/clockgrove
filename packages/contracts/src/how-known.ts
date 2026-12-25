@@ -59,7 +59,11 @@ export function perceivedHow({
   const told = caughtWords || (TOLD_EVENTS.has(sourceEventType) && toOwner);
   if (told && who !== undefined && who !== ownerId) return { way: "told", tellerId: who };
   // What was seen in full shows whoever did it, if anyone did.
-  const unknownWho = who === undefined && (way !== "saw" || detailLevel === "reduced");
+  // Found media speaks for itself.
+  const unknownWho =
+    who === undefined &&
+    sourceEventType !== "visitor.media" &&
+    (way !== "saw" || detailLevel === "reduced");
   return { way, ...(unknownWho && { unknownWho }) };
 }
 
