@@ -27,6 +27,7 @@ import {
   type LifecycleSeasonalHook,
   type LifecycleState,
 } from "./lifecycle/lifecycle.js";
+import type { OwnershipPolicy } from "./ownership.js";
 import type { PlotState, PlotsPolicy } from "./plots.js";
 import { validateWorldPromises } from "./promises.js";
 import {
@@ -111,6 +112,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "plots",
       "trading",
       "amounts",
+      "ownership",
       "confrontations",
       "resourceAccess",
       "previewSeedStock",
@@ -142,6 +144,9 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
     ...(rawPolicy.plots === undefined ? {} : { plots: rawPolicy.plots as PlotsPolicy }),
     ...(rawPolicy.trading === undefined ? {} : { trading: rawPolicy.trading as TradingPolicy }),
     ...(rawPolicy.amounts === undefined ? {} : { amounts: rawPolicy.amounts as AmountsPolicy }),
+    ...(rawPolicy.ownership === undefined
+      ? {}
+      : { ownership: rawPolicy.ownership as OwnershipPolicy }),
     schemaVersion: 1,
     version: text(rawPolicy.version, "policy.version"),
     ...(rawPolicy.processes === undefined

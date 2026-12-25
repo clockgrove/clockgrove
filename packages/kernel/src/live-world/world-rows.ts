@@ -770,6 +770,9 @@ function isSubsequence(keys: readonly string[], items: readonly (readonly [strin
 const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "object.settled",
   "object.retired",
+  "object.restored",
+  "ownership.passed",
+  "ownership.allowed",
   "location.changed",
   "needs.changed",
   "needs.relieved",
@@ -1178,6 +1181,7 @@ export class LiveWorld implements LiveRows<WorldState> {
     using: (personaId) => this.#indexes.keys("persona", personaId).sort().map(this.#body),
     standing: (spaceId) => this.#indexes.keys("room", spaceId).sort().map(this.#body),
     all: () => this.#indexes.keys("visitor", "visitor").sort().map(this.#body),
+    shared: () => this.#indexes.values("player") > 1,
     held: () => this.#possessions(this.#indexes.keys("held", "held")),
     heldBy: (holders) =>
       this.#possessions([...new Set(holders)].flatMap((id) => this.#indexes.keys("hands", id))),
@@ -1520,6 +1524,9 @@ export class LiveWorld implements LiveRows<WorldState> {
           this.#rows.count("asset-binding") -
           itemsAt(state, WORLD_ROW_COLLECTIONS.find(({ table }) => table === "asset-binding")!)
             .length,
+        get shared(): boolean {
+          return indexes.values("player") > 1;
+        },
         get made(): number {
           let here = 0;
           for (const { made } of things.values()) if (made === true) here += 1;

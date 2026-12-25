@@ -10,6 +10,7 @@ import {
 import { takesLast, useTakes } from "./amounts.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { ObjectUse, VisitorMap } from "./map.js";
+import { consentDenial } from "./owning.js";
 import type { MobilityState } from "./possessions.js";
 import { visitorConditionDenial, visitorTargetDenial } from "./reach.js";
 import { visitorConditionsOf, visitorItemById } from "./things.js";
@@ -130,6 +131,7 @@ export function visitorUseLimit(
     readonly personaId: WorldPersonaId;
     readonly spaceId: SpaceId | null;
     readonly senses?: VisitorSenses;
+    readonly asked?: { readonly by: WorldPersonaId };
   },
   action: { readonly toolId: ObjectId; readonly targetId: ObjectId; readonly use: string },
   eventId?: EventId,
@@ -179,6 +181,8 @@ export function visitorUseLimit(
     return refuse("target-unsupported", "The target does not support that use.");
   if (!targetPolicy.visitorUses?.includes(use))
     return refuse("policy-denied", "Visitors may not use the target that way.");
+  const theirs = consentDenial(policy, state, { ...visitor, spaceId }, [targetId]);
+  if (theirs) return theirs;
   if (!tool.physics || !target.physics)
     return refuse("missing-physics", "Both objects need physical properties.");
   if ([tool, target].some(({ useCondition }) => useCondition?.broken || useCondition?.consumed))

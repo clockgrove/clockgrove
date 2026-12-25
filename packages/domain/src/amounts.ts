@@ -434,7 +434,16 @@ function changedThings(
       const physics = from.physics ?? payload.physics;
       const partOf = from.partOf ?? from.objectId;
       const part = { ...payload, partOf, ...(physics && { physics }) };
-      return { entities: placed(left, from, payload, part), spent: [fromObjectId] };
+      const { ownership } = from;
+      const parted = placed(left, from, payload, part);
+      return {
+        entities: ownership
+          ? withEntities(parted, [
+              [payload.objectId, { ...findEntity(parted, payload.objectId)!, ownership }],
+            ])
+          : parted,
+        spent: [fromObjectId],
+      };
     }
     case "resource.transferred":
     case "amount.joined": {

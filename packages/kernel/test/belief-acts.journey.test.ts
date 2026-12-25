@@ -395,7 +395,7 @@ describe("acting on a belief", () => {
           beliefRef: "learned:belief:told@1",
         },
       };
-      const payload = beliefActAt({ ...state, entities }, actor, "plan", undefined);
+      const payload = beliefActAt({ ...state, entities }, actor, "plan", undefined, {});
       const after = applyBeliefAct(entities, payload).find(({ objectId }) => objectId === thing)!;
       return [payload.outcome, after.containment!.containerId, after.resource?.quantity];
     };
@@ -503,7 +503,7 @@ describe("acting on a belief", () => {
           beliefRef: "learned:belief:told@1",
         },
       };
-      return beliefActAt({ ...state, entities }, actor, "plan", undefined).outcome;
+      return beliefActAt({ ...state, entities }, actor, "plan", undefined, {}).outcome;
     };
     expect([await outcome("take-thing"), await outcome("put-thing")]).toEqual(["taken", "put"]);
     for (const carriedTo of [teller, "shed"]) {

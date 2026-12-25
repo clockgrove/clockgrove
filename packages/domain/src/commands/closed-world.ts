@@ -21,6 +21,8 @@ const CREATES_RESOURCE: Readonly<Record<ContainmentCommandType, Refusal | null>>
   },
   "object.move_within_space": null,
   "object.retire": null,
+  "object.restore": null,
+  "object.allow": null,
   "containment.put": null,
   "containment.remove": null,
   "containment.transfer": null,

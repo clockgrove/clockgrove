@@ -3,6 +3,7 @@ import type { Holder, WorldEntity, WorldState } from "@clockgrove/domain";
 import { isBroughtArchetype } from "../brought.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { CarryingMap } from "./loads.js";
+import { consentDenial } from "./owning.js";
 
 /** Only inventory roots have a holder. Descendants retain their physical parent. */
 export interface Possession {
@@ -272,6 +273,8 @@ export function givingDenial(
   if (denial !== null) return denial;
   if (things.some((entity) => entity.needs || entity.conversationMode))
     return "That object is unavailable here.";
+  const kept = consentDenial(policy, state, giver, ids, { kind: "persona", personaId: recipient });
+  if (kept) return kept.reason;
   return things.some(({ archetypeId }) => ceilingOf(policy, archetypeId) === "anchored")
     ? "That object is fixed in place."
     : undefined;

@@ -122,7 +122,7 @@ export const MOVING_ENTITY_FIELDS: Readonly<Record<string, readonly (keyof World
     "needs.changed": ["needs"],
     "needs.relieved": ["needs"],
     "resource.spoiled": ["resource"],
-    "claim.lapsed": ["resource"],
+    "claim.lapsed": ["resource", "ownership"],
     "resource.appeared": ["resource"],
     "resource.weather-integrated": ["resource"],
     "growth.stage-changed": ["resource"],

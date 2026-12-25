@@ -1408,6 +1408,7 @@ export type PublicRoutineExclusion =
   | "not-perceived"
   | "believed-unavailable"
   | "unavailable"
+  | "anothers"
   | "unreachable";
 export interface PublicRoutineFeature {
   readonly name: PublicRoutineFeatureName;
@@ -1877,6 +1878,7 @@ export function decodePublicRoutineExclusion(
     value !== "not-perceived" &&
     value !== "believed-unavailable" &&
     value !== "unavailable" &&
+    value !== "anothers" &&
     value !== "unreachable"
   )
     throw new ContractDecodeError(path, "unknown public routine exclusion");

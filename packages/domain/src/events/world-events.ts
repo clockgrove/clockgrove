@@ -118,6 +118,9 @@ const WORLD_EVENT_VOCABULARY: Readonly<
   "object.created": declare(1, BY_ATTRIBUTION, ["payload", "object", "objectId"], null),
   "object.retired": declare(1, BY_ATTRIBUTION, ["payload", "objectId"], null),
   /** The contained object and its container (the destination of a transfer), as before #365. */
+  "object.restored": declare(1, BY_ATTRIBUTION, ["payload", "objectId"], null),
+  "ownership.passed": declare(1, BY_ATTRIBUTION, ["payload", "objectId"], null),
+  "ownership.allowed": declare(1, BY_ATTRIBUTION, ["payload", "objectId"], null),
   "containment.put": declare(1, ["payload", "objectId"], ["payload", "containerId"], null),
   "containment.removed": declare(1, ["payload", "objectId"], ["payload", "containerId"], null),
   "containment.transferred": declare(
@@ -237,6 +240,9 @@ const WORLD_EVENT_FEED: Readonly<Record<WorldEvent["type"], WorldFeedCategory | 
   "object.created": "object",
   "object.settled": null,
   "object.retired": null,
+  "object.restored": null,
+  "ownership.passed": null,
+  "ownership.allowed": null,
   "containment.put": null,
   "containment.removed": null,
   "containment.transferred": null,

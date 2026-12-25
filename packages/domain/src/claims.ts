@@ -31,9 +31,9 @@ export interface ClaimTerm {
   readonly warnMs: number;
   readonly standing: ClaimStanding;
 }
-/** One claim under a lapse rule. `id` is a plot id or a commons space id. */
+/** One claim under a lapse rule. `id` is a plot id, a commons space id or the id of a thing. */
 export interface WorldClaim {
-  readonly place: "plot" | "space";
+  readonly place: "plot" | "space" | "thing";
   readonly id: string;
   readonly tendedAt: SimTimeMs;
   /** The persona or actor whose act last tended it, and that act; `claim` when none has since. */
@@ -145,7 +145,7 @@ const stateSchema = z
   .array(
     z
       .strictObject({
-        place: z.enum(["plot", "space"]),
+        place: z.enum(["plot", "space", "thing"]),
         id: name,
         tendedAt: time,
         tendedBy: name,
@@ -190,5 +190,6 @@ export type ClaimLapsedPayload = Readonly<
         lost?: Readonly<{ quantity: number }>;
       }
     | { place: "space"; spaceId: string }
+    | { place: "thing"; objectId: string }
   )
 >;

@@ -1,5 +1,10 @@
 import type { BringingPolicy } from "@clockgrove/contracts";
-import type { AmountsPolicy, CommonsPolicy, GameDeclaration } from "@clockgrove/domain";
+import type {
+  AmountsPolicy,
+  CommonsPolicy,
+  GameDeclaration,
+  OwnershipPolicy,
+} from "@clockgrove/domain";
 import type { StandingSound } from "../standing-sounds.js";
 import type { VisitorMobility } from "./possessions.js";
 
@@ -24,6 +29,11 @@ export interface VisitorMap {
   readonly standingSounds?: readonly StandingSound[];
   readonly mobility?: VisitorMobility;
   readonly commons?: CommonsPolicy;
+  /**
+   * Whose things are whose, in a world more than one player has been in: harm to what is another's
+   * needs their yes ([ownership](../../../domain/docs/ownership.md)). Absent, no one's is asked.
+   */
+  readonly consent?: { readonly ownership?: OwnershipPolicy };
   /** The games the pack declares ([games](../../../domain/docs/games.md)). */
   readonly games?: readonly GameDeclaration[];
   /** The world opts into carrying ([carrying](../../docs/carrying.md)). */
