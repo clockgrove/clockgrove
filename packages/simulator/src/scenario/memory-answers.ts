@@ -3,17 +3,27 @@ import {
   ACTOR_MEMORY_CANDIDATE_LIMIT,
   type ActorDisclosure,
   type BeliefRevisedPayload,
+  beliefWords,
   type DisclosureMemoryKind,
   type EpisodeRecordedPayload,
+  MEMORY_WITHHOLDING_NOTICE,
   memorySearchText,
   type RelationshipRevisedPayload,
   scriptedMemoryAnswer,
   withholdingRule,
 } from "@clockgrove/contracts";
+import type { Regard, RegardResponse } from "@clockgrove/kernel";
 import { newStemmer } from "snowball-stemmers";
 import type { ScenarioAnswer, ScenarioMemoryCitation } from "./bundle.js";
 import type { AskStep } from "./document.js";
 import { compareText } from "./support.js";
+
+/** What a character says first to someone it holds a deed against. */
+const MET_WITH: Readonly<Record<Exclude<RegardResponse, "welcome">, (from: string) => string>> = {
+  question: (from) => `First tell me about this, ${from}.`,
+  refuse: (from) => `I will not help you, ${from}.`,
+  avoid: (from) => `Stay away from me, ${from}.`,
+};
 
 interface Candidate extends ScenarioMemoryCitation {
   readonly text: string;
@@ -207,6 +217,7 @@ export class MemoryQuestion {
     beliefs: Iterable<BeliefRevisedPayload>,
     disclosure?: ActorDisclosure,
     context?: { readonly communicationStyle?: string | undefined },
+    regard?: Regard,
   ): ScenarioAnswer {
     const candidates = [...this.#episodes];
     for (const belief of beliefs) {
@@ -250,14 +261,45 @@ export class MemoryQuestion {
         cited.push({ kind, id, revision });
       } else withheld.push({ kind, id, revision, policyRule });
     }
-    return {
+    const answer = scriptedMemoryAnswer(texts, withheld.length);
+    const base = {
       mode: "cognitive",
       step: this.step.key,
       actor: this.step.actor,
       question: this.step.question,
-      answer: scriptedMemoryAnswer(texts, withheld.length),
-      cited,
-      withheld,
+    } as const;
+    const { from } = this.step;
+    if (regard === undefined || from === undefined || regard.response === "welcome")
+      return { ...base, answer, cited, withheld };
+    // It says what it holds against them, less what its disclosure keeps back. Only one who still
+    // means to talk goes on to answer.
+    const reasons: ScenarioMemoryCitation[] = [];
+    const kept: (ScenarioMemoryCitation & { readonly policyRule: string })[] = [];
+    const said: string[] = [];
+    for (const wrong of regard.wrongs) {
+      const cite = { kind: "belief", id: wrong.beliefId, revision: wrong.revision } as const;
+      const policyRule =
+        disclosure && withholdingRule(disclosure, "belief", memorySearchText("belief", wrong));
+      if (policyRule === undefined) {
+        reasons.push(cite);
+        said.push(beliefWords(wrong));
+      } else kept.push({ ...cite, policyRule });
+    }
+    const met = [
+      MET_WITH[regard.response](from),
+      said.length > 0 ? `I believe: ${said.join("; ")}.` : MEMORY_WITHHOLDING_NOTICE,
+    ];
+    if (regard.response !== "question")
+      return { ...base, answer: met.join(" "), cited: reasons, withheld: kept };
+    const further = <T extends ScenarioMemoryCitation>(first: readonly T[], rest: readonly T[]) => [
+      ...first,
+      ...rest.filter(({ id }) => !first.some((one) => one.id === id)),
+    ];
+    return {
+      ...base,
+      answer: [...met, answer].join(" "),
+      cited: further(reasons, cited),
+      withheld: further(kept, withheld),
     };
   }
 }

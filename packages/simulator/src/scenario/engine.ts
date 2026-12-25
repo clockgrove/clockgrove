@@ -2,6 +2,7 @@ import {
   type AttributionEnvelope,
   type BeliefRevisedPayload,
   type ConsolidationPolicy,
+  DEFAULT_DEED_POLICY,
   type DisclosurePolicy,
   decodeAttributionEnvelope,
   decodeBeliefRevised,
@@ -49,11 +50,13 @@ import {
   perceptionStateAtEvent,
   RESOURCE_CONSERVATION_INVARIANT,
   RESOURCE_CONSERVATION_VERSION,
+  type Regard,
   type RelationshipHistoryRevision,
   type RelationshipPolicy,
   RULE_MAX_FIRINGS,
   type RuleCommandIntent,
   type RuleTraceEntry,
+  regardFor,
   resolveAudience,
   restoreNamedRandomState,
   ruleCommandPayload,
@@ -357,7 +360,7 @@ export interface PlanSnapshot {
 /** A single-writer execution session; supplied steps have already been decoded. */
 export interface PlanExecution {
   /** Answer from the retained actor-relative cognition without adding a scenario step. */
-  scriptedQuestion(actor: string, text: string): Promise<string>;
+  scriptedQuestion(actor: string, text: string, from?: string): Promise<string>;
   snapshot(): Promise<PlanSnapshot>;
   step(step: ScenarioStep): Promise<void>;
   finish(): Promise<ScenarioRun>;
@@ -1055,6 +1058,23 @@ export function createPlanExecution(
         clientInterestHash: value.clientInterest.hash,
       }),
     );
+  }
+
+  /** What `holderId` makes of who speaks to it, now; undefined when nobody is named. */
+  function regardOf(holderId: string, personId: string | undefined): Regard | undefined {
+    if (cognitive === null || personId === undefined) return undefined;
+    return regardFor({
+      holderId,
+      personId,
+      at: Number(state.simulationTime),
+      beliefs: latestBeliefs.values(),
+      relationships: [...relationshipHistory.values()].flatMap((history) => {
+        const latest = history.at(-1);
+        return latest === undefined ? [] : [latest.payload];
+      }),
+      deeds: cognitive.perception.deeds ?? DEFAULT_DEED_POLICY,
+      policy: cognitive.relationship,
+    });
   }
 
   /**
@@ -1772,7 +1792,14 @@ export function createPlanExecution(
       const question = pending?.get(step.key);
       if (question === undefined) throw new TypeError("the scenario question was not prepared");
       const disclosure = ctx.disclosure?.actors.find(({ actorId }) => actorId === step.actor);
-      answers.push(question.answer(latestBeliefs.values(), disclosure));
+      answers.push(
+        question.answer(
+          latestBeliefs.values(),
+          disclosure,
+          undefined,
+          regardOf(step.actor, step.from),
+        ),
+      );
       pending?.delete(step.key);
       return;
     }
@@ -2175,7 +2202,7 @@ export function createPlanExecution(
     busy = true;
   };
   return {
-    async scriptedQuestion(actor, text) {
+    async scriptedQuestion(actor, text, from) {
       enter();
       try {
         const disclosure = ctx.disclosure?.actors.find(({ actorId }) => actorId === actor);
@@ -2185,7 +2212,13 @@ export function createPlanExecution(
         )
           return "I don't know.";
         const question = new MemoryQuestion(
-          { kind: "ask", key: "talk", actor, question: text },
+          {
+            kind: "ask",
+            key: "talk",
+            actor,
+            question: text,
+            ...(from === undefined ? {} : { from }),
+          },
           "runtime",
           [...relationshipHistory.values()].flatMap((history) => {
             const latest = history.at(-1);
@@ -2197,10 +2230,15 @@ export function createPlanExecution(
             (episode) => episode.provenance.ownerActorId === actor,
           ),
         );
-        return question.answer(latestBeliefs.values(), disclosure, {
-          communicationStyle: state.entities.find((entity) => entity.objectId === actor)
-            ?.personality?.communicationStyle,
-        }).answer;
+        return question.answer(
+          latestBeliefs.values(),
+          disclosure,
+          {
+            communicationStyle: state.entities.find((entity) => entity.objectId === actor)
+              ?.personality?.communicationStyle,
+          },
+          regardOf(actor, from),
+        ).answer;
       } finally {
         busy = false;
       }

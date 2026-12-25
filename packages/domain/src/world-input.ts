@@ -1232,6 +1232,7 @@ function entity(input: unknown, path: string): WorldEntity {
     "resource",
     "individual",
     "made",
+    "partOf",
     "lifecycle",
   ]);
   const conversation =
@@ -1273,6 +1274,9 @@ function entity(input: unknown, path: string): WorldEntity {
     ...(raw.resource === undefined ? {} : { resource: resourceSchema.parse(raw.resource) }),
     ...(raw.individual === undefined ? {} : { individual: individualSchema.parse(raw.individual) }),
     ...(raw.made === undefined ? {} : { made: z.literal(true).parse(raw.made) }),
+    ...(raw.partOf === undefined
+      ? {}
+      : { partOf: decodeOpaqueId(raw.partOf, "ObjectId", `${path}.partOf`) }),
     ...(raw.personality === undefined
       ? {}
       : { personality: personalitySchema.parse(raw.personality) }),

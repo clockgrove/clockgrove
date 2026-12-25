@@ -39,9 +39,9 @@ kind. These are new, each by whole units:
 | `amount.make {actorId, recipeId, times, fromObjectIds, intoObjectId?}` | `amount.made` | uses up what the recipe says and makes the rest |
 | `amount.settle {...}` | `amount.settled` | a declared rule's turn |
 
-- A new thing's id is `amount.<kind>.<digest>`, from the revision that made it. It is `made: true`
-  and leaves the world when nothing is left of it. A thing the pack placed stays, empty.
-  A world holds at most 1,024 made things, within its bound on all things.
+- A new thing's id is `amount.<kind>.<digest>`, from the revision that made it. It is `made: true`,
+  `partOf` what it was divided from, and leaves the world when nothing is left of it. A thing the pack placed stays, empty.
+  A world holds at most 1,024 made things.
 - An individual is an amount of one with `individual: {name}`. Its history is the journal of its id;
   `amount.joined` keeps its name. Nothing joins an individual.
 - A group that acts (it has `needs`) keeps at least one unit. Its death takes them all:

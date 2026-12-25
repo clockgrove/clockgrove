@@ -1,6 +1,8 @@
 import type {
   AttributionEnvelope,
   BeliefRelation,
+  DeedClaim,
+  DeedKind,
   ObjectId,
   PartitionId,
   PolicyVersionSet,
@@ -331,6 +333,8 @@ export interface WorldEntity {
   readonly resource?: ResourceState;
   /** An act, not the pack, made this amount: it leaves the world once nothing is left of it. */
   readonly made?: true;
+  /** The amount it was first divided from, by any number of divisions: whose that is, this is. */
+  readonly partOf?: ObjectId;
   /** One who left its group: an amount of one, with a name. */
   readonly individual?: IndividualState;
   readonly lifecycle?: LifecycleComponentState;
@@ -494,7 +498,9 @@ export type WorldEvent = WorldEventScope &
               payload: Readonly<{
                 recipientId: string;
                 subjectId: string;
-                relation: BeliefRelation;
+                relation: BeliefRelation | DeedKind;
+                /** What the speaker says of the deed `subjectId`, for a kind of deed. */
+                deed?: DeedClaim;
                 /** Exactly with `is-at`: where the subject is said to be. */
                 placeId?: string;
               }>;
@@ -1034,6 +1040,11 @@ function validateEntityShape(state: WorldState, entity: WorldEntity): SpatialFra
   if (entity.resource !== undefined) validateOwnedPart(entity.resource, resourceSchema.parse);
   if (entity.made !== undefined && (entity.made !== true || entity.resource === undefined))
     throw new DomainValidationError("entity.made", "only an amount is made by an act");
+  if (entity.partOf !== undefined) {
+    requireName(entity.partOf, "entity.partOf");
+    if (entity.made !== true)
+      throw new DomainValidationError("entity.partOf", "only an act divides an amount");
+  }
   if (entity.individual !== undefined) {
     validateOwnedPart(entity.individual, individualSchema.parse);
     if ((entity.resource?.quantity ?? 2) > 1)

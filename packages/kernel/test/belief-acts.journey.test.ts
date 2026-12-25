@@ -4,11 +4,12 @@
 //   false, never without one, and the record leads from the act back to the telling; on a live world
 //   each step and each replayed event gives the same without the whole world being read
 
-import type {
-  BeliefRevisedPayload,
-  EpisodeRecordedPayload,
-  ObjectId,
-  SimTimeMs,
+import {
+  type BeliefRevisedPayload,
+  DEFAULT_DEED_POLICY,
+  type EpisodeRecordedPayload,
+  type ObjectId,
+  type SimTimeMs,
 } from "@clockgrove/contracts";
 import {
   applyBeliefAct,
@@ -26,6 +27,7 @@ import {
   executeWorldKernel,
   foldWorldCognition,
   LiveWorld,
+  learnedCognition,
   type OutOfReach,
   type WorldKernelInput,
   type WorldKernelOutcome,
@@ -477,6 +479,23 @@ describe("acting on a belief", () => {
     expect(life.episodes.map(({ payload }) => payload.participants)).toContainEqual([]);
     expect(life.revisions).toEqual([]);
     expect(life.acts()).toEqual([]);
+  });
+
+  it("does a deed when it takes what is another's, and the owner who sees it knows who has it", async () => {
+    const modalities = ["sight", "social"].map((modality) => ({ modality, range: 5000 }));
+    const life = new Life(await village({ want: "take" }, "shed"), undefined, {
+      ...perception,
+      modalities: { "belief.acted": "sight" },
+      policy: { ...perception.policy, modalities },
+      deeds: { ...DEFAULT_DEED_POLICY, owners: { [thing]: teller } },
+    });
+    const held = life.tell("shed").live(12).held();
+    const owners = held.filter(({ provenance }) => provenance.ownerActorId === teller);
+    expect(owners.map(({ proposition }) => proposition.relation)).toEqual(["took", "is-at"]);
+    expect(owners[0]!.deed).toMatchObject({ thingId: thing, doer: { personId: seeker } });
+    expect(held.filter(({ deed }) => deed)).toHaveLength(1);
+    const { whereabouts } = learnedCognition(teller, held, [], DEFAULT_BELIEF_POLICY);
+    expect(whereabouts).toMatchObject([{ thingId: thing, placeId: seeker }]);
   });
 
   it("does not say in the public trace how sure it was", async () => {

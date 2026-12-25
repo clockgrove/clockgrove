@@ -88,6 +88,7 @@ export interface RecordedVisitorEvent {
   readonly payload?: unknown;
   readonly payloadHash?: string;
   readonly simulationTime?: bigint | string;
+  readonly attribution?: { readonly personaId?: string };
 }
 
 /** Who perceives a recorded act, on the state after it; `undefined` when nobody could. */

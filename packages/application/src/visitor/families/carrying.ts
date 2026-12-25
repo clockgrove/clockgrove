@@ -1,6 +1,7 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import type { MobilityAction } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
+import { recoverDeeds } from "../deeds.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
@@ -46,6 +47,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
   order: 1,
   commands: [VISITOR_MOBILITY],
   events: [VISITOR_MOBILITY],
+  perceived: true,
   decode: ({ payload, installed }) =>
     installed.spaceDefinitions && holdsOnly(payload, "action")
       ? joined({ action: decodeCarrying(payload.action) })
@@ -95,6 +97,8 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     } as CarryingAction);
   },
   replay: { [VISITOR_MOBILITY]: replayMobility },
+  // For every family that records a move.
+  recover: recoverDeeds,
   holder(payload) {
     if (!("action" in payload) || !("personaId" in payload)) return undefined;
     const action = decodeCarrying(payload.action);

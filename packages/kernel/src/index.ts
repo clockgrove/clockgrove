@@ -4,6 +4,7 @@ export * from "./cognition/beliefs.js";
 export * from "./cognition/compiled-policy.js";
 export * from "./cognition/consolidation.js";
 export * from "./cognition/decision-distillation.js";
+export * from "./cognition/deeds.js";
 export * from "./cognition/episodes.js";
 export * from "./cognition/fold.js";
 export * from "./cognition/maintenance.js";
@@ -23,6 +24,7 @@ export {
   worldPerceptions,
 } from "./cognition/perceptions.js";
 export * from "./cognition/policy-counterfactual.js";
+export * from "./cognition/regard.js";
 export * from "./cognition/relationships.js";
 export * from "./cognition/teaching-choice.js";
 export * from "./deterministic-id.js";
@@ -65,7 +67,7 @@ export * from "./time.js";
 export * from "./together.js";
 export * from "./transition.js";
 export * from "./visitor/amounts.js";
-export { isCharacter } from "./visitor/characters.js";
+export { heldByCharacter, isCharacter } from "./visitor/characters.js";
 export { commonsVisitorMap } from "./visitor/commons-map.js";
 export * from "./visitor/effects.js";
 export * from "./visitor/families.js";
