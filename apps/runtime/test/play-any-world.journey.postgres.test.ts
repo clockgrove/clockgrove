@@ -121,6 +121,8 @@ it("plays one pack as a town and as a private world with the same tools", {
   const watcher = await answered(call, "play_join", { invitation });
   expect(watcher.as).toBe("watch");
   expect((await answered(call, "play_recap", { token: watcher.token })).games).toEqual([]);
+  const waited = { token: watcher.token, action: { kind: "wait" } };
+  expect((await answered(call, "play_act", waited)).may.act).toMatchObject([{ kind: "wait" }]);
   expect(await call("play_act", { token: watcher.token, words: "Hi.", retry: "x" })).toMatchObject({
     error: true,
     value: { error: "invalid_tool_input" },

@@ -60,7 +60,7 @@ The receipt of the act that brought it about does not say so: only those who may
 
 ## Reading and acting
 
-`POST /v1/runtime/visitors/games`, or the guests' `shared_games`, answers one visitor with
+`POST /v1/runtime/visitors/games`, or the guests' `play_games`, answers one visitor with
 `{playing, ended, invitations, mayStart, over}`. Each game in `playing` has its players (`you` marks the one
 asking), `turn`, `score` and `endsWhen`: each declared ending with its condition `when` and `who` it must hold
 for, giving up with the number of players it needs (`fewerThan`), and agreeing. `turn` is null: no game has turn rules yet.
@@ -69,4 +69,8 @@ Players act with `visitor.commons`: `game-start {game}`, `game-invite {gameId, p
 `game-give-up` and `game-agree` with `{gameId}`. Refusals: `unknown-game`, `not-allowed`, `already-playing`,
 `game-running`, `not-invited`, `game-full`, `not-playing`, `absent`.
 
-[word-budget]: # (766)
+`POST /v1/runtime/visitors/hint`, or `play_hint`, takes `{level?, gameId?}` and answers
+`{hint: {gameId, game, level, text}}` from the pack's `hints`: the first for a point the player has not
+earned, or for no point. It reads and changes nothing. Refusals: `not-playing`, `no-hint`.
+
+[word-budget]: # (810)

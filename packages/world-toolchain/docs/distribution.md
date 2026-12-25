@@ -133,8 +133,8 @@ A storyteller, the AI between a player and a world, plays over the local world's
 such as a storyteller reached by text message, can
 [resume a guest's game after a restart](../../../docs/protocols/private-games/programs.md).
 The local world trusts the ready line's `owner.credential`, so send it as the `Clockgrove-Program`
-header: `start_game` starts the game and the program keeps only `gameId`. After a restart,
-`resume_game` returns the same guest with a fresh token to use in memory. No guest token is stored.
+header: `play_start` and `play_join` then take `guest`, its own name for the player, and after a restart
+the same name is the same guest, with a fresh token to use in memory. No guest token is stored.
 A program without a trusted credential keeps using the guest token.
 
 ### Agent playtests
@@ -234,7 +234,7 @@ selects this mode and `--runs` is rejected. The goals file is a non-empty JSON a
 key, every place a space of the pack's visitor policy; player k gets goal
 (k-1) mod length. Each player is a fresh Claude Code session limited to the guest tools:
 `start_game`, `look` and `act`, each player in its own private game, or with `--shared` the
-ten `shared_*` tools of the world's [shared space](../../../docs/protocols/mcp/guest-shared-play.md)
+ten `shared_*` tools of the world's [shared space](../../../docs/protocols/mcp/older-tools.md)
 (the pack must set `sharedGuests: true`; `examples/world-packs/shared-lighthouse` in this
 repository does, and the World playtest workflow's defaults play it shared, passing the key and
 its `referee-spend-cap` input). Player 1 is also

@@ -22,6 +22,7 @@ import {
 } from "./listed-families.js";
 import type { ShownFile } from "./opened-file.js";
 import { placeActions } from "./place-actions.js";
+import { definePlayedAct, keepRun, type Run } from "./played-acts.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
 import {
   appOnly,
@@ -728,32 +729,6 @@ function request(tool: string, args: Fields) {
 
 const retryable = new Set<string>();
 
-type Run = (shared: SharedPlay, args: Fields, context: GuestToolContext) => Promise<Fields>;
-
-/** An act a player may send as data: the fields it takes beside its `kind`, and what does it. */
-export interface PlayedAct {
-  readonly description?: string;
-  readonly properties: Record<string, JsonSchemaType>;
-  readonly optional: readonly string[];
-  readonly run: Run;
-}
-
-const acts = new Map<string, PlayedAct>();
-/** Every act `play_act` takes, by its `kind`. */
-export const playedActs: ReadonlyMap<string, PlayedAct> = acts;
-export function definePlayedAct(kind: string, act: PlayedAct) {
-  if (acts.has(kind)) throw new Error(`Two acts are called ${kind}`);
-  acts.set(kind, act);
-}
-
-const runs = new Map<string, Run>();
-/** What the tool `name` does, for another that does the same: it answers as that tool would. */
-export function sharedRun(name: string): Run {
-  const run = runs.get(name);
-  if (run === undefined) throw new Error(`No tool is called ${name}`);
-  return run;
-}
-
 /** The command types the defined `shared_*` tools build, and so the only ones `shared_retry` resubmits. */
 export const retryableCommands: ReadonlySet<string> = retryable;
 
@@ -807,7 +782,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   const properties = { ...spec.properties, ...extra };
   const optional = [...(spec.optional ?? []), ...Object.keys(extra)];
   for (const type of commands) retryable.add(type);
-  runs.set(name, run as Run);
+  keepRun(name, run as Run);
   if (spec.act ?? (keyed && name.startsWith("shared_")))
     definePlayedAct(name.slice("shared_".length), {
       description: spec.description.replace(after, ""),

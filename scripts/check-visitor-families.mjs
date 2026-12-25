@@ -130,6 +130,7 @@ const entryPoints = {
     "lookFields",
     "lookParts",
     "mapParts",
+    "openActs",
     "ownerReads",
     "seenMap",
   ],
@@ -255,7 +256,7 @@ const lookBuilders = {
 
 /** What reads the world as one visitor, and who beside `lookBuilders` may ask it. */
 const visitorReads = ["glancedLook", "projectLook", "sightedRead", "visitorRead", "visitorSight"];
-const visitorReaders = ["constructor", "visitorMap"];
+const visitorReaders = ["constructor", "visitorMap", "visitorWorld"];
 
 /** The packages a family's file may name, by the index each name opens. */
 const packages = {

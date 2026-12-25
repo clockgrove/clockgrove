@@ -17,7 +17,7 @@ defineGuestTool({
       "news",
       {
         description:
-          "Whether this world may tell the player when there is news while they are away. Pass gameId and token for a private game, or the token alone for the world a shared_* token plays in. Off until they turn it on. With nothing more it returns {on, kinds, timeZone, quietHours, limit, handle, used, offered}; offered lists the kinds of news it has. Pass only the fields to change, and only as the player asked: never turn it on for them. The agreement is theirs alone and holds in every app they play from.",
+          "Whether this world may tell the player when there is news while they are away. Pass gameId and token for a private game, or the token alone for the world a play_* token plays in. Off until they turn it on. With nothing more it returns {on, kinds, timeZone, quietHours, limit, handle, used, offered}; offered lists the kinds of news it has. Pass only the fields to change, and only as the player asked: never turn it on for them. The agreement is theirs alone and holds in every app they play from.",
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
         inputSchema: fromJsonSchema({
           type: "object",

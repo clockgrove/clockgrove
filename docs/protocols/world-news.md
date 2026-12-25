@@ -9,7 +9,7 @@ Code: `apps/runtime/src/world-news.ts`, `world-news-kinds.ts`, `db/schema/29_mem
 
 ## Setting it
 
-- A guest uses the `news` tool with their `shared_join` token and no `gameId`. It serves the world
+- A guest uses the `news` tool with their `play_join` token and no `gameId`. It serves the world
   that token plays in.
 - `POST /v1/runtime/visitors/news` takes `{scope, change?}` from anyone who may observe the world.
   `scope` has `version: 1`. Without `change` it only reads. A change that cannot be made answers 400
@@ -34,7 +34,7 @@ Turns and skips are not in the shared runtime yet, so no world offers those two 
 
 The agreement is a row beside the world, one per member, never in the journal. No other player and
 no owner can read it: its database functions answer only for the caller. It is deleted in the
-transaction that ends the membership, and with the world. `shared_leave` keeps the membership, so it
+transaction that ends the membership, and with the world. `play_leave` keeps the membership, so it
 keeps the agreement too.
 
 ## Deciding a signal

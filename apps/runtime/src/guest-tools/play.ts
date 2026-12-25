@@ -7,18 +7,13 @@ import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { accepted } from "./accepted.js";
 import { citations, paperDay } from "./paper.js";
+import { playedActs, sharedRun } from "./played-acts.js";
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, key, kind, list, message, OPENS, object, text, ticket } from "./schema.js";
 import { PLAY_FILE, SEND_PLAY } from "./send-file.js";
 import { COMMONS } from "./shared-commons.js";
 import { join } from "./shared-join.js";
-import {
-  defineSharedTool,
-  playedActs,
-  type SharedPlay,
-  SharedRefusal,
-  sharedRun,
-} from "./shared-play.js";
+import { defineSharedTool, type SharedPlay, SharedRefusal } from "./shared-play.js";
 import { sharedRetry } from "./shared-retry.js";
 
 const HINT_ROUTE = "/v1/runtime/visitors/hint";
@@ -40,8 +35,9 @@ async function openActs(
   try {
     const { actions, over } = look ?? (await shared.lookAt(token, scope));
     if (over !== undefined) return [];
-    // Looking around is a tool of its own.
-    return [...list(actions).filter((act) => act.kind !== "look"), ...list(acts)];
+    // Looking around is a tool of its own, and waiting needs no place named.
+    const here = list(actions).filter(({ kind, placeId }) => kind !== "look" && !placeId);
+    return [...here, ...list(acts)];
   } catch (error) {
     if (shared.refusalOf(error)?.status === 409) return [];
     throw error;
