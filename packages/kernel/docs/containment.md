@@ -3,6 +3,8 @@
 `executeWorldKernel` accepts `ContainmentKernelInput` beside world input. The shared
 `CommandEnvelope` validation (attribution, target, policy, pack, random state, id seed) applies.
 
+[word-budget]: # (24)
+
 ## Commands
 
 All payloads are `schemaVersion: 1` with closed fields and `expectedRevision: required`. Owner is
@@ -33,6 +35,8 @@ Revision and version refusals:
   types at `command.type`.
 - Malformed payloads: `invalid-input` at `payload` or `payload.<field>[.<nested>]`.
 
+[word-budget]: # (263)
+
 ## Objects and containers
 
 - Object and archetype ids are non-empty strings of at most 512 UTF-16 units, without outer
@@ -53,11 +57,15 @@ Revision and version refusals:
 - Dead or retired participants cannot take part in any command. Terminal objects cannot contain
   active children.
 
+[word-budget]: # (194)
+
 ## Visitor possession
 
 `decideVisitorMobility` checks [inherited policy](../../world-pack-sdk/docs/visitors.md) for both installed space ancestries, carried descendants and target containers.
 Only inventory roots have holders. The caller commits possessions, physical state and anchor together.
 Crossings clear ended routes and refuse active ones or invalid references.
+
+[word-budget]: # (42)
 
 ## Shelters and location
 
@@ -76,6 +84,8 @@ Crossings clear ended routes and refuse active ones or invalid references.
   `object.retired`.
 - Containment operations never change `locationId`.
 
+[word-budget]: # (151)
+
 ## Resources
 
 - Quantity is a positive safe integer. Zero, negative, fractional, `-0`, bigint and oversized
@@ -93,6 +103,8 @@ collection, boundary imports, purchase grants) minus removals (consume, retire, 
 evaporation, boundary exports, purchase refunds). Transfers balance each holder separately. Each
 command type may emit only its authorised event types, so none mints or destroys through another's.
 
+[word-budget]: # (140)
+
 ## Preconditions
 
 All are `precondition-failed`, version 1.
@@ -106,6 +118,8 @@ All are `precondition-failed`, version 1.
 | `resource.closed-world@1` | `payload.quantity` for every offer; `payload.object.resource.quantity` for positive creation |
 | `resource.consumer@1` | `payload.consumerId` when a command attributed to a world object (`attribution.effectiveActorId`) names another object as eater; an authority outside the world may name any object |
 | `resource.available-and-bounded@1` | `payload.kind` (holder-kind mismatch); `payload.quantity` (shortage or overflow); `payload.toObjectId` (self-transfer) |
+
+[word-budget]: # (155)
 
 ## Invariants
 
@@ -128,6 +142,8 @@ Portals (`portal.open`, `portal.close`, `portal.use`) are specified in
 [spatial movement](spatial-movement.md#portals-graph-3). They never change containment, resources,
 physical space or `locationId`.
 
+[word-budget]: # (199)
+
 ## Finite boundary trips
 
 `boundary.exchange` payload (version 1): `{schemaVersion: 1, boundaryId, actorId, objectId, kind,
@@ -149,6 +165,8 @@ boundary and the eligible actor, with finite supply and absorption quotas (see
 - Replay reproduces quantities, remaining quotas and purses.
 - A boundary declaration grants no application permission and adds no external service.
 
+[word-budget]: # (169)
+
 ## Purchase grants
 
 `purchase.grant` and `purchase.refund` share the version-1 payload `{schemaVersion: 1, purchaseId,
@@ -164,4 +182,4 @@ principalId, objectId, kind, quantity}` (see
   holder holds of that kind (0 if the holder is gone or holds another kind). It is never refused for
   lack of material.
 
-[word-budget]: # (1440)
+[word-budget]: # (103)

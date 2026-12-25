@@ -2,6 +2,8 @@
 
 Clockgrove is an engine: a library and toolchain that a world's developer embeds and runs in their own cloud account. It is not a service run for them. Its own test worlds are `worlds/fixture` and `worlds/playground`.
 
+[word-budget]: # (40)
+
 ## Authority order
 
 When two documents disagree, the higher one wins:
@@ -13,6 +15,8 @@ When two documents disagree, the higher one wins:
 5. Agent skills in `.agents/skills/`: guidance, never authority.
 
 The code is current behaviour. A document that disagrees with it is a bug: fix the document or file the defect. Record a real conflict between two documents as a new ADR; never pick the convenient one.
+
+[word-budget]: # (88)
 
 ## Document map
 
@@ -32,6 +36,8 @@ The code is current behaviour. A document that disagrees with it is a bug: fix t
 | [`docs/waves/`](waves/) | Wave plans. Waves 6–9 are the active plans; Wave 9 is the open-source GA release. GitHub issues hold live status |
 | [`BRAND.md`](../BRAND.md), [`STYLE.md`](../STYLE.md) | Brand and visual style for Clockgrove's own art |
 | [`SECURITY.md`](../SECURITY.md) | Reporting a vulnerability |
+
+[word-budget]: # (270)
 
 ## Fixed decisions
 
@@ -53,6 +59,8 @@ Changing one needs an ADR.
 - The engine is world-agnostic. Platform code names no world but `worlds/fixture` and `worlds/playground`; `scripts/world-boundaries.json` lists the refused names and `pnpm check` enforces them.
 - The loose-quadtree index and any renderer sit behind the spatial and scene contracts. Their identifiers never enter domain contracts.
 - Development tools such as `clockgrove/pendulum` are external. Clockgrove builds, tests and runs without them.
+
+[word-budget]: # (270)
 
 ## Terms
 
@@ -77,6 +85,8 @@ World, player, time, act, game and invitation are defined in [one page](world-an
 | Field guide | Versioned, attributed knowledge for an authorized audience; never world truth |
 | Counterfactual Why | A scoped hypothetical decision comparison; never a rewrite of history |
 
+[word-budget]: # (242)
+
 ## Changing a decision
 
 A decision change is complete when the same pull request updates:
@@ -86,4 +96,4 @@ A decision change is complete when the same pull request updates:
 3. the affected wave plans;
 4. this index.
 
-[word-budget]: # (970)
+[word-budget]: # (60)

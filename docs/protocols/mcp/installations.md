@@ -22,6 +22,8 @@ compares the new snapshot with the pins:
 Revocation is terminal. Each change writes an attributed Journal event in its transaction, storing
 `operationJson` text so schema numbers survive the Journal's integer-only encoding.
 
+[word-budget]: # (150)
+
 ## Authorized discovery composition
 
 `McpInstallationService` (`packages/application/src/mcp-installation-service.ts`) checks
@@ -37,6 +39,8 @@ command ID. If that disable is uncertain, it returns
 never reactivated: reconnect means a new installation. Network policy refusals stay readable codes;
 other failures are fixed codes.
 
+[word-budget]: # (117)
+
 ## Owned credential-backed discovery
 
 `McpCredentialInstallation` owns one attempt and provider. It verifies installation authority
@@ -50,6 +54,8 @@ endpoints never receive it. Raw and decoded credential echoes are refused.
 - Cleanup accepts disabled or revoked installations.
 - Known network-policy refusals (private target, unsafe redirect, DNS change) retain their codes.
   Other failures return generic credential-unavailable errors without remote text.
+
+[word-budget]: # (107)
 
 ## Local runtime composition
 
@@ -72,4 +78,4 @@ installations. Provider closure disables credential installations. Pools never r
 tenant/world/timeline registry across spaces without endpoints, owners or secrets. Actor owners
 reload admission before claim, model context and proposal so revocation survives missed notifications.
 
-[word-budget]: # (535)
+[word-budget]: # (161)

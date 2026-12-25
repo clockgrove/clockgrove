@@ -5,6 +5,8 @@ one merge side by side. A subject is one field: `knowHow` is `src/game/subjects/
 file holds its type, its limits, its parsing and its refusals. What the fields mean to an author is
 in the [visitor policy](visitors.md#single-player-game).
 
+[word-budget]: # (60)
+
 ## Where things are
 
 | File | What it holds |
@@ -15,6 +17,8 @@ in the [visitor policy](visitors.md#single-player-game).
 | `src/game/acts.ts` | The acts and events a rule can name |
 | `src/game/parsing.ts` | Parsing that several subjects share |
 | `src/game.ts` | Puts the subjects together, and names none of them |
+
+[word-budget]: # (88)
 
 ## Adding a subject
 
@@ -27,10 +31,14 @@ in the [visitor policy](visitors.md#single-player-game).
 A subject reads another with `game.read("points")`, and a rule about another subject goes in
 `settle`. Fields belong to ordinary games unless `kinds` says otherwise.
 
+[word-budget]: # (88)
+
 ## Which fault is reported
 
 An author with several faults hears the first one found. `order` says when a subject is read; a new
 subject leaves it out and is read after those that have one, by name.
+
+[word-budget]: # (38)
 
 ## What the check refuses
 
@@ -38,4 +46,4 @@ subject leaves it out and is read after those that have one, by name.
 directory, a file that declares any field but its own, and a rule in `game.ts`: a subject's name, a
 limit, a message, a `throw`, or an import that a rule would need.
 
-[word-budget]: # (330)
+[word-budget]: # (56)

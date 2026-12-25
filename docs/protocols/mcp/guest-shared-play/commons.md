@@ -2,8 +2,16 @@
 
 `shared_commons {kind,...}` [builds/makes/votes/farms/trades/plays games](../../../../packages/kernel/docs/commons.md#on-a-live-world)/[amounts](../../../../packages/domain/docs/amounts.md#visitors).
 
-`shared_plot {plotId?,since?}` reads [your, open, growers' plots/offers](../../../../packages/kernel/docs/commons.md#visitor-plots).
+[word-budget]: # (6)
 
-`shared_games` reads your [games](../../../../packages/domain/docs/games.md#reading-and-acting): players, score, what ends them.
+## `shared_plot {plotId?,since?}`
 
-[word-budget]: # (23)
+[Your, open, growers' plots/offers](../../../../packages/kernel/docs/commons.md#visitor-plots).
+
+[word-budget]: # (7)
+
+## `shared_games`
+
+Your [games](../../../../packages/domain/docs/games.md#reading-and-acting): players, score, what ends them.
+
+[word-budget]: # (10)

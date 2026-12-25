@@ -5,6 +5,8 @@
 Conformance runs this lighthouse hall alongside the [reference fixture](reference/README.md).
 Its `beacon.` identities expose engine assumptions about reference names, places and actors.
 
+[word-budget]: # (28)
+
 ## Contents
 
 - space `beacon.hall` (one rectangular region), guest-only copies `beacon.upper`, `.tower`, `.store`;
@@ -27,6 +29,8 @@ Its `beacon.` identities expose engine assumptions about reference names, places
 - `beacon.visitors`, private game [routes](resources/policies/visitors.json).
 
 The [visitor variant](../../packages/simulator/test/fixtures/visitor-world.ts) adds props, moving the pilot and lamp.
+
+[word-budget]: # (170)
 
 ## Scenarios
 
@@ -54,10 +58,12 @@ records the same firings.
 packed. Only the qualification workflow runs them
 (`pnpm run qualify:wave1:long-runs`).
 
+[word-budget]: # (194)
+
 ## Deploy inputs
 
 Pass `--world worlds/fixture` to deploy the `development` or `staging` environment from
 `deploy/` ([infrastructure runbook](../../docs/runbooks/infrastructure.md)). This world is pinned
 to the current checkout.
 
-[word-budget]: # (420)
+[word-budget]: # (28)

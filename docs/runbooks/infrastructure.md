@@ -2,6 +2,8 @@
 
 [Tool pins](development.md#tools)
 
+[word-budget]: # (6)
+
 ## Validation
 
 `pnpm run infra:validate` needs no credentials and creates nothing. It type-checks the Zod environment schema (`infra/environment-schema.ts`), runs the infrastructure tests, installs the pinned providers temporarily, runs `tofu fmt -check` and `tofu validate` without a backend, and dry-runs every Wrangler configuration, `--world`'s (default fixture).
@@ -10,6 +12,8 @@
 - Every Wrangler configuration enables `nodejs_compat` for the `pg` driver.
 - `pnpm check` checks every manifest and scans HEAD, the index and the working tree for secret-shaped values, with no exemptions.
 - Infra CLIs and the deploy print only through `maskedOutput` (`scripts/check-secrets.mjs`), masking those and the shell's secrets.
+
+[word-budget]: # (116)
 
 ## What owns what
 
@@ -26,6 +30,8 @@ A hosted Worker refuses plain HTTP (403 `https_required`); its `REQUEST_LIMIT` R
 
 The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stays unbound. Keep queue names, DLQ targets and `_QUEUE_NAME` values identical. Grants, pgvector and schema belong to the [database runbook](database.md#schema-ownership-and-roles).
 
+[word-budget]: # (210)
+
 ## Environments
 
 | Environment | Operation |
@@ -35,6 +41,8 @@ The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stay
 | `staging` | `clockgrove-clockgrove-test-world--staging--*` resources; the validation deployment of release candidates. |
 
 Clockgrove has no deployment of its own. A world (a pack, a `CLOCKGROVE_COMMIT` pin and `deploy/` inputs) deploys into its developer's accounts: `pnpm world:deploy --world <dir> --environment <name>` deploys the pin's qualified candidate, provisions the world's pack and reports where it is served; `--plan` needs no account. Commands on a world's environment take `--world <dir>`; the fixture world's are in `worlds/fixture/deploy/`.
+
+[word-budget]: # (113)
 
 ## Deploying a world
 
@@ -52,9 +60,13 @@ The caller's workflow token cannot read Clockgrove runs. The world's `CLOCKGROVE
 
 Manually dispatch **Guarded release** (`release.yml`) for the fixture with `environment`, `candidate` (fixture pin), `quality_run_id` and optional `artifact_id`. Clockgrove has no `production` deployment.
 
+[word-budget]: # (171)
+
 ### Private games
 
 To serve [private games](../protocols/private-games/deploy-files.md), a [world](../world-and-play.md#world)'s Wrangler files bind `PRIVATE_GAME_DO` (`PrivateGameDO`) and append its SQLite migration.
+
+[word-budget]: # (19)
 
 ### Database upgrades
 
@@ -62,11 +74,15 @@ To serve [private games](../protocols/private-games/deploy-files.md), a [world](
 
 After grants, `clockgrove_migrator` installs missing schemas, skips matches or atomically applies upgrades the database lacks, recording them in `clockgrove_release` and updating stamps. Unknown, missing or newer stamps block isolation checks, provisioning and publication.
 
+[word-budget]: # (61)
+
 ### Disposable data
 
 Hosted pre-apply checks compare provisioning-case pack id, version and hash. Content changes require version bumps or disposable recreation. Offline `--plan` skips checks.
 
 Only `staging` or `"disposableData": true` in `deploy/environments/<name>.json` recreates mismatches, including known releases. Matching schemas retain cases and run data-only upgrades. Recreation drops all `clockgrove` and `clockgrove_…` schemas (worlds, games, accounts, journals), preserves roles, `vector` and database, applies `db/schema`, reprovisions and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. Never enable for persistent player data.
+
+[word-budget]: # (82)
 
 ## Secrets
 
@@ -98,6 +114,8 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 - Never reuse hosted secrets elsewhere. Rotate through the owning consumer, dual-key and reviewed.
 - The optional environment secret `TRUSTED_ISSUER_KEYS` holds shared issuer keys ([runtime runbook](runtime.md#trusted-token-issuers)).
 
+[word-budget]: # (322)
+
 ### Choosing the model gateway
 
 A world's environment manifest may set `"modelGateway": "vercel"` or `"openrouter"`; naming none publishes nothing new. Its key is a deploy secret, never JSON or a Worker variable: declare `VERCEL_AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY` (consumer `runtime/model-gateway`) in `<name>.secrets.json` and supply it in the deploy environment (CI: repository secrets `AI_GATEWAY_API_KEY` and `OPENROUTER_API_KEY`). The deploy publishes it as a Worker secret, the name as `MODEL_GATEWAY`. Runtime: [runtime runbook](runtime.md#choosing-the-model-gateway).
@@ -108,6 +126,8 @@ A `mediaDesk` block turns on the [media desk](../../apps/media-desk/docs/media-d
 
 An `mcpApps` list names the [MCP App packages](../protocols/mcp/apps.md) the world includes.
 
+[word-budget]: # (155)
+
 ## Planning and cloud tests
 
 `pnpm infra:plan <environment> [--world <dir>]` reports only addresses, actions, resource count and change-set digest. This read-only plan rejects undeclared resources and deletions except of a world's old `cloudflare_ruleset` in routing.
@@ -116,6 +136,8 @@ An `mcpApps` list names the [MCP App packages](../protocols/mcp/apps.md) the wor
 - `development` and `staging` need `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, routing metadata and the [state settings](#opentofu-state).
 
 `pnpm test:cloud [environment] [--world <dir>]` (default `staging`) plans twice: same digest, no change. A hosted origin must refuse unauthenticated HTTPS requests with 401 and survive missed and duplicate deliveries. `--world` adds its cloud check (queues, recovery, database, limits), on `ci` per environment.
+
+[word-budget]: # (102)
 
 ## Setting up a hosted environment
 
@@ -151,6 +173,8 @@ Follow these steps in order.
 7. **GitHub environment.** Create the environment with a required reviewer ([Staging sign-off](#staging-sign-off)). Add the secrets `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, `RUNTIME_SIGNING_SECRET` (at least 32 characters, no surrounding white space), `INFRA_STATE_ACCESS_KEY_ID`, `INFRA_STATE_SECRET_ACCESS_KEY`, `ARTIFACT_KEYRING`, for staging `TRUSTED_ISSUER_KEYS`, and [telemetry](runtime.md#moderation-telemetry)'s `TELEMETRY_OTLP_ENDPOINT`, `TELEMETRY_OTLP_HEADERS`. Org `AI_GATEWAY_API_KEY` feeds staging's demo. Add the variable `INFRA_STATE_BUCKET`. The variables `REPOSITORY_DEPLOYMENT_ENABLED`, `OWNER_SETUP_READY` and `ACTIVATION_PREREQUISITES_READY` are no longer read; delete them if set.
 8. **First deploy.** [Cut a release candidate](release.md#release-candidates), [dispatch the deploy](#deploying-a-world) and approve it. Deployment finishes with `pnpm infra:plan` and `pnpm test:cloud` against the published world.
 
+[word-budget]: # (526)
+
 ### When a deploy fails
 
 The deploy prints the cause, never secrets:
@@ -169,6 +193,8 @@ The deploy prints the cause, never secrets:
 | `world provisioning failed; <reason>` | What `<reason>` names | Fix it; dispatch again |
 | No successful dispatched Quality run | No candidate cut or finished | [Cut one](release.md#release-candidates) |
 
+[word-budget]: # (278)
+
 ### Putting a world in a zone you already use
 
 A world owns only its hostname (`domains.runtime`, unused elsewhere): a proxied CNAME to `domains.dnsTarget` and the route `<host>/*`. It changes no zone setting, ruleset or WAF rule; those stay the owner's.
@@ -178,6 +204,8 @@ A world owns only its hostname (`domains.runtime`, unused elsewhere): a proxied 
 - **Several worlds.** `cave.example.com` and `fixture.example.com` share nothing; redeploying or retiring one leaves the other serving.
 
 A world's old zone rulesets stay until its redeploy publishes the Worker; routing then deletes them. An earlier failure keeps them.
+
+[word-budget]: # (116)
 
 ### Moving a deployment to the Clockgrove names
 
@@ -198,6 +226,8 @@ Review a dry run's list, then dispatch without `dry_run`. Stopped midway, dispat
 6. **Deploy** as in [Setting up a hosted environment](#setting-up-a-hosted-environment), step 8; set hand-set secrets again.
 7. **Verify.** `pnpm infra:plan staging --world worlds/fixture` shows no change; `pnpm test:cloud staging --world worlds/fixture` passes.
 
+[word-budget]: # (293)
+
 ## Protected deployment and recovery
 
 - The deploy's admission job reads the target with the [get-an-environment API](https://docs.github.com/en/rest/deployments/environments#get-an-environment); every environment needs exactly one required-reviewers rule; a missing or undeclared environment fails. That reviewer is the gate; no repository variable enables deploys.
@@ -205,13 +235,19 @@ Review a dry run's list, then dispatch without `dry_run`. Stopped midway, dispat
 - A deploy starts only when dispatched; a cut candidate deploys nothing by itself.
 - Deploys serialize per environment and are never cancelled.
 
+[word-budget]: # (83)
+
 ### Staging sign-off
 
 The environment's required reviewer approves the waiting job; the deploy first verifies the candidate's Quality evidence. It binds only the hosted run: a credential holder deploys with `pnpm world:deploy`, OpenTofu or Wrangler regardless ([Deploying a world](#deploying-a-world)).
 
+[word-budget]: # (39)
+
 ### Runner
 
 The deploy runs on a fresh GitHub `ubuntu-26.04` VM: 45-minute timeout, no cache.
+
+[word-budget]: # (15)
 
 ### OpenTofu state
 
@@ -234,6 +270,8 @@ Hosted environments keep state in R2 (S3-compatible backend) at `<world>/<enviro
 | `backups <environment>` | Lists backups, oldest first. |
 | `restore <environment> <key> [--replace]` | Copies a backup to the state object under the lock. Refuses while locked, or over existing state without `--replace`, which first saves it as a `-replaced` backup. |
 
+[word-budget]: # (208)
+
 #### A removed database role
 
 A deploy refuses a plan that deletes an owned resource. The plan holds no `clockgrove_auth_verifier` role (key `authentication`), but an environment deployed with one keeps its password in state. Before the next deploy, from a copy of `infra/opentofu` with the generated backend, run once:
@@ -252,6 +290,8 @@ DROP ROLE IF EXISTS clockgrove_mcp_auth_writer;
 
 Then run `pnpm exec wrangler secret delete AUTH_DATABASE_URL --config <world>/deploy/wrangler/<environment>.json`, and the same for `BETTER_AUTH_SECRET`.
 
+[word-budget]: # (112)
+
 #### Lost state
 
 The Neon project, Turnstile widget and Access service token lack unique names. When state does not record one, the deploy and `infra:plan` look it up by name and refuse if it exists.
@@ -264,6 +304,8 @@ pnpm infra:state restore staging <key> --replace --world worlds/fixture
 ```
 
 Resources a later failed apply created are not in the backup; `tofu import` each into the bucket's state before deploying. Never delete a resource to get past the refusal.
+
+[word-budget]: # (84)
 
 #### Held lock
 
@@ -279,6 +321,8 @@ After `stopped: no result within <n> s` at an OpenTofu call:
 
 `not started: ... budget`: earlier calls were slow; find why, dispatch again.
 
+[word-budget]: # (150)
+
 #### Database and publication timeouts
 
 Verify remote completion before redispatch.
@@ -288,6 +332,8 @@ Verify remote completion before redispatch.
 - **`Wrangler Worker publication`** Check whether Wrangler uploaded or activated the version with release secret bindings. Routing remains pending.
 
 Migration/apply/publication failures, including timeouts, yield `unknown`. Failed migrations preserve schemas. Read the first error.
+
+[word-budget]: # (83)
 
 ### Database roles
 
@@ -307,6 +353,8 @@ After fixture staging migration, the migrator applies [research grants](../../sc
 **Rotating a generated password.** With the lock held and a backup taken, run `tofu state rm 'random_password.database["<key>"]'`, then deploy. Reader connections fail until secret publication. The runtime key cannot rotate this way, because Hyperdrive carries its password.
 
 **Restricted roles** have no `neon_role`. Deployment rejects state containing one. `pnpm infra:state restore` rejects such backups when a corresponding generated password exists elsewhere.
+
+[word-budget]: # (245)
 
 ### Deploy phases
 
@@ -334,4 +382,4 @@ Nonzero exit marks both a state-changing phase (`mayChangeState` in `scripts/ci/
 
 Support, backup, model, Turnstile, Access and observability secrets are declared but not yet consumed.
 
-[word-budget]: # (3889)
+[word-budget]: # (300)

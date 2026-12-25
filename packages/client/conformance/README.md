@@ -2,6 +2,8 @@
 
 This suite checks a Clockgrove client in any language or engine. A client built from the [scene protocol specification](../../../docs/protocols/scene-protocol.md) passes it without reading the TypeScript SDK. It drives scenarios through a small adapter around the client, using fixture-world frames recorded from the runtime, and checks what the client sends and reports.
 
+[word-budget]: # (55)
+
 ## What it proves
 
 Each scenario in [`scenarios.json`](scenarios.json) states one rule in its `claim`:
@@ -19,6 +21,8 @@ Each scenario in [`scenarios.json`](scenarios.json) states one rule in its `clai
 - Say and Influence send the exact routes and bodies. A receipt is returned as decoded, a Say audience with its typed values. A refusal passes the server's error code through, and a 401 also reports the lost credential. Without an answer, with an answer the client cannot decode, or without a credential, the result is `runtime_unavailable`, `invalid_answer` or `not_signed_in`.
 
 Per PR, `packages/client/test/conformance.journey.contract.test.ts` runs every scenario against the TypeScript SDK in-process, and three through the CLI and a child process.
+
+[word-budget]: # (350)
 
 ## Scenario format
 
@@ -50,6 +54,8 @@ Each step is an object with one key. Every expected value is literal.
 | `{"expectResult": {...}}` | The next command result: `{"receipt": ...}` or `{"refused": "<code>"}`, plus `"unauthorized": true` when the client reported a lost credential. |
 | `{"expectCues": [...]}` | The dedupe keys of every cue the client showed since the previous `expectCues`, in order. |
 
+[word-budget]: # (363)
+
 ## Statuses
 
 `expectState.status` is compared exactly. The [scene protocol's Client status section](../../../docs/protocols/scene-protocol.md#client-status) specifies the vocabulary; in short:
@@ -62,6 +68,8 @@ Each step is an object with one key. Every expected value is literal.
 | `unavailable` | Final: reconnects ran out, the socket failed or the stream broke. |
 | `authorization_lost` | Final: `disconnect/unauthorized`. |
 | A compatibility code, such as `unsupported_protocol_version` | Final: a newer server's version, or a code with no older-server direction. |
+
+[word-budget]: # (167)
 
 ## Adapter protocol
 
@@ -98,6 +106,8 @@ Events, from the adapter:
 
 After each action, the adapter writes `done` once the client has settled (nothing more happens without another action), or `error` if it cannot perform the action. A `command` settles once its request was made. A `respond` settles once the command has its result. An action not settled within 10 s fails its scenario.
 
+[word-budget]: # (139)
+
 ## Run it against another language's client
 
 1. Write an adapter program around your client. Give the client a socket it can drive itself. On `open`, `deliver`, `close` and `error`, call the client's socket handlers. After `refuse`, make the client's socket creation fail. Report each frame the client sends as `send`, each socket it opens as `socket`, and each cue it shows as `cue`.
@@ -107,6 +117,8 @@ After each action, the adapter writes `done` once the client has settled (nothin
 5. From the repository root, run `node packages/client/conformance/cli.mjs -- <your adapter command…>`, for example `-- python3 my_adapter.py`. `--only name,name` runs some scenarios. The CLI prints `pass`, or `FAIL` with the first mismatch, per scenario. It exits 1 if any failed and 2 on bad arguments or an unknown `--only` name.
 
 Node 24 or later runs the CLI with no build step.
+
+[word-budget]: # (195)
 
 ## The TypeScript SDK
 
@@ -118,4 +130,4 @@ node packages/client/conformance/cli.mjs -- node packages/client/conformance/sdk
 
 `pnpm --filter @clockgrove/client test test/conformance.journey.contract.test.ts` runs the whole suite.
 
-[word-budget]: # (1470)
+[word-budget]: # (201)

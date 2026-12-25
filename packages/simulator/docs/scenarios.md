@@ -12,6 +12,8 @@ Neither recording mode includes runtime measurements or host paths.
 
 See [incremental execution](incremental-execution.md).
 
+[word-budget]: # (84)
+
 ## Scenario document
 
 Required: `kind: "clockgrove.scenario"`, `schemaVersion: 1`, `name`, `pack: { id, version }`
@@ -34,6 +36,8 @@ Bounds (`SCENARIO_LIMITS`):
 Live advances above 4096 chunks refuse at `scenario.steps[<n>].stepMs`; steps above 4096 continuation
 calls refuse at their path (`...maxInputs` for advances).
 
+[word-budget]: # (144)
+
 ## Routine diversity
 
 `routineDiversity: { actorIds, from, to }` declares a report over `[from, to)`.
@@ -44,6 +48,8 @@ Times: nonnegative bigints, `to > from`. Each run reports per-actor `total`,
 All drafts count, including event-free choices. Maxima measure timing separation.
 Reporting draws nothing and retains only actor/action aggregates. Full and summarised reports
 match; undeclared runs omit them. Path assertions can pin values.
+
+[word-budget]: # (88)
 
 ## Steps
 
@@ -73,6 +79,8 @@ Command ids derive from the pack identity and the stream `scenario:<scenario nam
 (`<step key>:<chunk>` for advances, `<step key>:<chunk>:<part>` for later parts of a stopped advance).
 Variants sharing a step key get the same id.
 
+[word-budget]: # (257)
+
 ### Capability steps
 
 `via: { actor, capability }` submits the command through an actor's capability binding. `actor` is a pack
@@ -89,6 +97,8 @@ only when the actor holds that binding and the capability declares the command's
   `runScenario` refusal.
 
 Capability `retry` repeats its verdict.
+
+[word-budget]: # (137)
 
 ## Kernel driver
 
@@ -109,9 +119,13 @@ in plan order, including summarised recording, allowing external-ledger comparis
 canonical bundles. `ports.onLearningRecord(run, list, record)` likewise observes frozen
 `decisions`, `episodes`, `beliefs` and `consolidations`, including digested streams.
 
+[word-budget]: # (148)
+
 ## Variants
 
 `variants` lists `{ name, steps }` plans sharing genesis. Names are unique, excluding `main`.
+
+[word-budget]: # (16)
 
 ## Equivalences
 
@@ -126,6 +140,8 @@ The `events` and `eventCounts` views omit bookkeeping marked by
 declared quantities, including weather collection or evaporation. Journal, replay and invariant
 checks retain every event.
 
+[word-budget]: # (87)
+
 ## Perception
 
 `perception: { policy, modality?, modalities? }` supplies a kernel audience policy. For every perceivable
@@ -136,6 +152,8 @@ Event `actorId`/`targetId` follow `worldEventRole`; roles absent from post-event
 `resource.consumed` targets its food holder; optional `consumerId` is its actor. Perceptions use
 post-command state. Fast-forward ranges use actors' positions at advance end, pinned by
 `differential-perception`.
+
+[word-budget]: # (75)
 
 ## Cognition
 
@@ -202,6 +220,8 @@ Reference scenarios that pin cognition:
   the reduced-detail dependent forms none; the dependent eating at the keeper's dish weakens the keeper's
   trust; edges without evidence decay per simulated week.
 
+[word-budget]: # (643)
+
 ## Assertions
 
 - `path`: `{ kind, id, run, path, operator, value }` compares a value in a recorded run.
@@ -209,6 +229,8 @@ Reference scenarios that pin cognition:
 - `equivalence`: `{ kind, id, equivalence, expect }` checks a declared equivalence.
 
 `operator`: `eq ne lt lte gt gte`. Assertions record `passed: true|false`; failure never refuses.
+
+[word-budget]: # (61)
 
 ## Rules
 
@@ -288,6 +310,8 @@ it, with `learning: "off"`. They prove only that a long horizon stays identical 
 across small-step and aggregate advance; rule execution is proven by the rule-firing journeys and
 reference scenarios.
 
+[word-budget]: # (804)
+
 ## Bundle
 
 Closed top-level fields:
@@ -311,6 +335,8 @@ references and [decision points](../../world-pack-sdk/docs/decision-points.md));
 `disposition: "recorded-not-executed"`); `perception`; `eventCounts`;
 `startStateHash`; `finalState`; `finalStateHash`; `replay` (whether replaying the semantic events from
 the initial state reproduces `finalStateHash`); and, for a pack with cognitive actors, `cognition`.
+
+[word-budget]: # (167)
 
 ## Summarised recording
 
@@ -375,6 +401,8 @@ What the long-run invariants read in a summarised run:
 | No inactive or dead actor acts | `subjects` gives the death (`lifecycle.died` `first`); `summary.causes` shows no event by that actor `last` after it |
 | No private perception in public client-view input | `perception` count and digest only; contents need a full recording |
 
+[word-budget]: # (704)
+
 ## Trusted authored-branch host
 
 `ScenarioPorts.authoredBranch: { principalId, worldMembershipId }` simulates an authored branch.
@@ -392,4 +420,4 @@ lifespan, resources and routines. Every advance variant splits at identical arri
 fast-forward durations include all kernel work, including authoring. Results include the workload and
 actual creation attribution; immigrants receive no invented scripted cognition or provider calls.
 
-[word-budget]: # (3570)
+[word-budget]: # (155)

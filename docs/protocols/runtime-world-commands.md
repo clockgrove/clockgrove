@@ -4,6 +4,8 @@
 WorldDO coordinator and the addressed space's partition SpaceDO. PostgreSQL owns commit authority.
 Native memory and SQLite hold only recoverable projection state.
 
+[word-budget]: # (35)
+
 ## Request
 
 Send a Bearer session credential and a strict JSON envelope:
@@ -19,6 +21,8 @@ Target the outer world scope. Unknown fields and `trusted:` command IDs are refu
 Caller attribution and context confer no authority. Only authorized proposals speak
 as the conversation's actor: `social.tell`, `social.teach`, `social.demonstrate`, `social.lead`, `social.invite`, `social.follow`, `social.wait`, `social.refuse`, `social.promise`, `social.promise-keep`, and `social.promise-break`. Raw envelopes and [visitor-bound trades](../../packages/domain/docs/trades.md#visitor-offers) are refused.
 [Tell command and evidence](../../packages/kernel/docs/tell.md)
+
+[word-budget]: # (101)
 
 ## Route names and epochs
 
@@ -41,6 +45,8 @@ vectors pin the derivation. Full policy: [runtime runbook](../runbooks/runtime.m
   command or catch-up. The bump must wake every ready partition or record the maintainer's
   acceptance of that stall.
 
+[word-budget]: # (179)
+
 ## Rule controls
 
 `DisableRule` and `EnableRule` accept `{ schemaVersion: 1, ruleId? }` in the same command envelope.
@@ -56,6 +62,8 @@ See [execution controls](rules.md#execution-controls) for the effect on firings.
 For a pack [ecology envelope control](../../packages/world-pack-sdk/docs/ecology-envelopes.md#control-declarations-and-window-evaluation),
 pass its declared `controls[measure]` rule ID. The switch neither changes the envelope nor repairs
 an out-of-envelope measurement, which stays reportable.
+
+[word-budget]: # (132)
 
 ## Timeline clock controls
 
@@ -109,6 +117,8 @@ Autonomous advance needs no live client session. It acts as the world's system p
 persona. Its commands keep the `clockgrove:due-work` effective actor. A successful resume reconciles
 the SpaceDO alarm.
 
+[word-budget]: # (432)
+
 ### Client commands run at earned time
 
 On a running [clock](../world-and-play.md#time), the owner first runs overdue due work (due at or before earned time), one
@@ -135,6 +145,8 @@ plant growth integrated to earned time, never written.
 refused `unknown-command-version`. `world.advance`'s optional `lazy: true` skips
 integrating actors and plants.
 
+[word-budget]: # (236)
+
 ## Authority and readiness
 
 | Command | Grant |
@@ -160,6 +172,8 @@ Why cites `object.settled`, recording the authenticated persona or, absent one, 
 Tenant nonmembers receive no world data or readiness. Until ready, members receive
 `409 {"error":"world_not_ready"}`.
 
+[word-budget]: # (151)
+
 ### Who is asking, remembered
 
 An act (`/v1/runtime/commands`, `/gift`, `/influence`, `/purchases`) remembers who is asking in
@@ -176,6 +190,8 @@ serve only the same stamp; otherwise the act resolves afresh and maps a remember
 so a ban, revocation or changed right refuses the next act. Every grant, ban and scope check still
 runs. Refusals are never remembered; a check that cannot be made refuses, as before.
 
+[word-budget]: # (161)
+
 ### What an act asks first
 
 Before its place, an act asks PostgreSQL once (`clockgrove.prepare_world_act`), then is settled in
@@ -186,6 +202,8 @@ detail, and the [judge's](personal-details.md) world and admission, released if 
 What the judge records waits until the act is answered. Only a place not found, or a branch's before its
 first write, is looked up again. A call that fails refuses the act; only a database not yet upgraded to
 have the function is asked question by question.
+
+[word-budget]: # (129)
 
 ## Result and retry identity
 
@@ -229,6 +247,8 @@ runs admitted work through one FIFO mailbox
 canonical order at commit. Each persistence invocation owns one PostgreSQL connection and releases it
 on success, failure and cancellation.
 
+[word-budget]: # (438)
+
 ## Autonomous alarm bounds
 
 Each SpaceDO owns at most one alarm; WorldDO only routes.
@@ -263,6 +283,8 @@ bounds and fences. The per-partition link is updated in place. Scheduled reconci
 accepted runs even after native retries are exhausted
 ([durable catch-up](../runbooks/runtime.md#durable-sleeping-world-catch-up)).
 
+[word-budget]: # (284)
+
 ## Continuation and recovery
 
 Committed `value.complete: false` can require further chunks. Only trusted owners resume with
@@ -270,6 +292,8 @@ application-minted chunk IDs. Clients cannot supply IDs or continuation state.
 
 After restart or local-storage loss, the journal restores partition state, schedules and random
 state. Hash mismatches halt recovery with a server integrity failure.
+
+[word-budget]: # (49)
 
 ## Local qualification
 
@@ -294,4 +318,4 @@ Hosted alarm delivery, queue delivery and cross-space transfer are not covered.
 
 [Promises](../../packages/kernel/docs/tell.md#deadline-promises).
 
-[word-budget]: # (2500)
+[word-budget]: # (173)

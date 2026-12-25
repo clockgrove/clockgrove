@@ -3,6 +3,8 @@
 Deterministic simulation: seed genesis from built world-pack artifacts, run declarative kernel
 scenarios and check committed packs, headlessly through the `clockgrove` CLI.
 
+[word-budget]: # (23)
+
 ## API
 
 | Export | What it does |
@@ -14,9 +16,13 @@ scenarios and check committed packs, headlessly through the `clockgrove` CLI.
 | `runScenario({ artifact, source, scenario }, { sha256 })` | Returns a canonical scenario bundle. See `docs/scenarios.md`. |
 | `createInMemoryWorldHost(input, { sha256 })` | Builds a sequential local host from artifact, source and genesis. See `docs/in-page-host.md`. |
 
+[word-budget]: # (174)
+
 ## Subsystem contracts
 
 Each subsystem's contract is a file in [docs](docs/), named by subject.
+
+[word-budget]: # (14)
 
 ## Package boundary
 
@@ -28,4 +34,4 @@ Each subsystem's contract is a file in [docs](docs/), named by subject.
   `wrangler`, `yaml` and Ajv. A committed negative fixture proves `@clockgrove/testkit`, `@clockgrove/application`,
   `@clockgrove/persistence` and `apps/` are rejected.
 
-[word-budget]: # (282)
+[word-budget]: # (71)

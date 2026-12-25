@@ -4,6 +4,8 @@ This SDK handles scene sockets, snapshot and patch convergence, recovery, HTTP c
 
 Requires Node.js 24 or newer.
 
+[word-budget]: # (57)
+
 ## Connect
 
 The SDK stores no token. Supply a `CredentialProvider` (`src/credentials.ts`) such as `() => game.token()`. It supplies fresh tokens on scene connections, reconnections, HTTP requests (including Talk resends) and ticket renewal within 5 s of expiry (`TICKET_RENEW_MARGIN_MS`). Measuring `expiresInMs` from exchange send avoids device clock skew.
@@ -42,11 +44,15 @@ await client.connect();
 client.disconnect();
 ```
 
+[word-budget]: # (381)
+
 ## In-page loopback
 
 Pass `() => loopbackTransport(host, scope)` to `SceneProjectionClient` for one trusted in-memory player. Like `webSocketTransport`, it implements `ProjectionSocket` with snapshots, resume/ack, bounded pending delivery and close cleanup. The structural `LoopbackSceneSource` port requires no simulator import, network, credentials, persistence or runtime HTTP commands. See [construction, commands and limits](../simulator/docs/in-page-host.md#scene-loopback).
 
 To switch worlds, disconnect and create a `SceneProjectionClient` with the hosted world's scope, the same callback and a world-credential `sceneSocket` factory; `connect()` exchanges a ticket and opens `webSocketTransport`. Local state stays local.
+
+[word-budget]: # (81)
 
 ## Receive the feed
 
@@ -61,6 +67,8 @@ To switch worlds, disconnect and create a `SceneProjectionClient` with the hoste
 
 The pure reducer (`initialConvergence(scope)`, `reduceProjection(state, action)` in `src/convergence.ts`) returns recovery requests without sockets, clocks or network access. For manual patching, use `applyScenePatch`, `livingSceneOf` and `sameSceneScope` (`src/scene-patch.ts`).
 
+[word-budget]: # (129)
+
 ## Recover after a dropped connection
 
 - A close, back-pressure, a lost server ledger or a rejoin reconnects on a fresh socket with jittered exponential backoff (`SCENE_RECONNECT`: 1 s first delay, doubling over 5 attempts, each randomly cut by up to half). The new socket resumes from the last applied revision. An applied projection resets the count; the sixth loss in a row is `unavailable`.
@@ -69,15 +77,21 @@ The pure reducer (`initialConvergence(scope)`, `reduceProjection(state, action)`
 - A server older than the client (a deployment swap) is waited out: the scene is discarded and the client reconnects without an attempt cap, the delay capped at `SCENE_OLDER_SERVER_MAX_DELAY_MS` (16 s).
 - A newer or unknown version is final at once, reported as its `SceneCompatibilityCode`.
 
+[word-budget]: # (195)
+
 ## Local scene state
 
 `reduceSceneState(state, event)` (`src/scene-state.ts`) retains one `SceneStateProjection` from `emptyScene` across sign-in, sign-out and scope changes. Replacements increment intent; dropping older-intent or foreign-scope events prevents slow sockets overwriting the current world.
+
+[word-budget]: # (33)
 
 ## Telemetry
 
 `ClientTelemetry` (`src/telemetry.ts`), `{ measure(name, category, value) }`, optionally receives reducer latency, scene recovery and socket errors; otherwise nothing is measured.
 
 HTTP calls (including games and tickets) forward W3C `traceparent` unchanged or generate one. Try `const { value, traceId } = await world.say(access, actorId, "Hello", { traceparent }).withTrace()`. Object results and `ApiRefusal` expose `traceId` directly. Missing, invalid or inaccessible final `traceresponse` leaves the ID `undefined`.
+
+[word-budget]: # (66)
 
 ## Send a command
 
@@ -105,6 +119,8 @@ if ("refused" in receipt) console.log(receipt.refused); // e.g. "world_mode_refu
 
 `tasks <applicationRunId>` reads existing authoring workflow state/deadline/evidence under `runtime:world-author`, without transitions. Quote opaque IDs containing whitespace/escapes with `JSON.stringify(runId)`; refusals allow subsequent commands. SDK exports: `decodeAuthoringWorkflowRequest`, `decodeAuthoringWorkflowView`, `decodeAuthoringWorkflowSnapshot`, `WorldClient.readAuthoringWorkflow`.
 
+[word-budget]: # (322)
+
 ## Submit a settled pose
 
 With `runtime:world-move-object`, submit a movable object’s settled pose against the observed scene revision.
@@ -125,6 +141,8 @@ else console.warn(move.refused, move.reason);
 ```
 
 Scene poses remain authoritative.
+
+[word-budget]: # (99)
 
 ## Run a local world
 
@@ -155,6 +173,8 @@ world.kill("SIGTERM"); // wait for its exit (code 0) before starting the next wo
 - **Scenarios.** `--scenario <name>` starts the world in a state the pack names (`runs`, `grants`, `conversations`, `approvals`, `research` in the fixture world). See [local world scenarios](../../docs/runbooks/runtime.md#local-world-scenarios).
 - **[Clock](../../docs/world-and-play.md#time).** The world starts paused. The owner advances one space at a time with `POST {origin}/v1/runtime/clock/advance` and `{ ...scope, spanMs }`, or the repeat-safe `{ ...scope, throughMs }`; the watching `SceneProjectionClient` receives patches. See [local world clock](../../docs/runbooks/runtime.md#local-world-clock).
 
+[word-budget]: # (306)
+
 ## Play a private game
 
 ```ts
@@ -177,17 +197,25 @@ Answers add `people`, `speech`, `explanations` (`whyDecisions`), AI-disclosed `r
 
 [Client calls](../../docs/protocols/private-games/client-calls.md) cover `recordCall`, `completeCall`, owner-only `calls`. Responses expose `callSequence`.
 
+[word-budget]: # (136)
+
 ## Re-run a recorded model call
 
 `ModelRerunClient.rerun` sends [`POST /v1/runtime/model-calls/rerun`](../../docs/protocols/model-costs.md#preview-a-recorded-model-call) once per variant; `setBudget` sends `/rerun-budget`.
+
+[word-budget]: # (16)
 
 ## Conformance suite
 
 Run [`clockgrove-conformance` from npm](release/README.md#test-a-client-in-any-language) or [from source](conformance/README.md) with `node packages/client/conformance/cli.mjs -- <adapter command>`. PRs test this SDK.
 
+[word-budget]: # (20)
+
 ## Plain-text client
 
 `pnpm text-client --tenant <id> --world <id> --timeline <id> --space <id> [--origin <url>]` (`text/`, launched by `bin/clockgrove-text.mjs`) connects to a world. `--origin` defaults to `pnpm dev:world`'s `http://127.0.0.1:8787`; the ids and a credential come from its ready line. It prints each committed scene (clock, spaces, occupants, events and actor activities) and reads `say`, `influence`, `go`, `home`, `journal`, [`residents <actorId> [beforeSequence]`](../../docs/protocols/resident-history.md), [`ecology`](../../docs/protocols/ecology-observation.md), `tasks`, `help` and `quit` from stdin. `home` prints the caller's world directory and the current scope's complete public world status as labeled JSON text; refusals print and the client keeps reading. `journal [afterEventId]` prints the complete permitted feed and one away-summary page, including its read-through and optional continuation cursor. It never marks the summary read; pass the continuation for the next page. The cursor may be a JSON string: enter `journal ` followed by `JSON.stringify(returnedCursor)` to preserve whitespace, quotes and backslashes exactly. The credential comes from `--credential` or `CLOCKGROVE_CREDENTIAL` and is never printed. It imports only this package's public entry, enforced by dependency-cruiser.
+
+[word-budget]: # (165)
 
 ## Published package
 
@@ -199,6 +227,8 @@ Only `@clockgrove/client` has a public workspace manifest. Its exports target Ty
 - `release/check.mjs` refuses a version already on the registry and any other package.
 
 CI publishes with provenance; see the [release runbook](../../docs/runbooks/release.md).
+
+[word-budget]: # (92)
 
 ## Tests
 
@@ -215,4 +245,4 @@ Node tests: `pnpm --filter @clockgrove/client test`. Text parity: `pnpm test:a11
 
 The local-world journeys in `apps/runtime/test/` exercise this SDK against a running world ([development runbook](../../docs/runbooks/development.md#local-world)).
 
-[word-budget]: # (2230)
+[word-budget]: # (132)

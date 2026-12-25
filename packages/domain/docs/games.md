@@ -8,6 +8,8 @@ hold many at once, and a farm needs none. Which pack fields declare one:
 Code: `src/games.ts` (state and facts), `packages/kernel/src/visitor/families/games.ts` (rules and the
 view), `packages/application/src/world-command/games.ts` (what follows from an act).
 
+[word-budget]: # (66)
+
 ## State and events
 
 `WorldState.games` is absent until a game starts. It holds how often each declared game has started, the
@@ -23,6 +25,8 @@ Everything is a `visitor.commons` event whose `fact` has one of these actions, a
 replays it without the pack: `game-start`, `game-invite`, `game-join`, `game-give-up`, `game-agree`,
 `game-points`, `game-ended`. An ending holds each player's result (`win`, `loss` or `neither`) and score,
 and the words it is told in, so a later pack never rewrites it.
+
+[word-budget]: # (168)
 
 ## When they are decided
 
@@ -45,6 +49,8 @@ moves, so an ending on elapsed time falls at that act, not between two.
 A carried score belongs to one game and one set of players. It is complete after so many games or at so
 many points, and the next game between them starts another.
 
+[word-budget]: # (293)
+
 ## An ending in the world
 
 An ending is heard as words said aloud are, in the game's place or wherever its players stand. A character
@@ -58,6 +64,8 @@ the world's own due work. A town always goes on, whatever its pack says.
 
 The receipt of the act that brought it about does not say so: only those who may perceive an ending do.
 
+[word-budget]: # (142)
+
 ## Reading and acting
 
 `POST /v1/runtime/visitors/games`, or the guests' `shared_games`, answers one visitor with
@@ -69,4 +77,4 @@ Players act with `visitor.commons`: `game-start {game}`, `game-invite {gameId, p
 `game-give-up` and `game-agree` with `{gameId}`. Refusals: `unknown-game`, `not-allowed`, `already-playing`,
 `game-running`, `not-invited`, `game-full`, `not-playing`, `absent`.
 
-[word-budget]: # (766)
+[word-budget]: # (97)
