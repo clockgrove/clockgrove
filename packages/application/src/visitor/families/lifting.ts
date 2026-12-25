@@ -95,7 +95,8 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
                 !mannerOf(map, person.objectId)?.heeds?.includes("lift")
               )
                 return [];
-              if (!decideLiftAsk(map, act.current, lifter, objectId, person).ok) return [];
+              if (!decideLiftAsk(map, act.current, lifter, objectId, person, undefined).ok)
+                return [];
               const action = { kind: "lift", objectId: id, personId } as const;
               const says = `ask ${who} to lift ${name} with you`;
               return [offer(action, says, VISITOR_COMMONS, { action })];
@@ -143,11 +144,12 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     const other = findPerson(act, lifting.personId);
     if (!other) return refused({ code: "not-present", reason: "That person is not here." });
     const map = installedMap(act.installed);
+    const rolesOf = act.locked.visitorRoles ?? {};
     const decided =
       lifting.kind === "lift"
-        ? decideLiftAsk(map, current, lifter, found.first, other)
+        ? decideLiftAsk(map, current, lifter, found.first, other, rolesOf)
         : lifting.kind === "accept"
-          ? decideLiftAccept(map, current, lifter, found.first, other)
+          ? decideLiftAccept(map, current, lifter, found.first, other, rolesOf)
           : decideLiftDecline(state, lifter.person, found.first, other);
     return decided.ok ? recordTold(act, decided.events) : refused(decided);
   },

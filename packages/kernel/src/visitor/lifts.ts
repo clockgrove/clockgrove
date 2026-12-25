@@ -142,12 +142,36 @@ const knowing = (
   },
 });
 
+/**
+ * Whether someone who agreed before can still lift. A visitor's agreement is their persona's, so it
+ * stands while any visitor with that persona who is still here may lift the thing by their own roles.
+ */
+function stillAble(
+  policy: InstalledMap,
+  current: MobilityState,
+  other: Holder,
+  lifter: Lifter,
+  objectId: ObjectId,
+  rolesOf: VisitorRoles | undefined,
+) {
+  const able = (roles: readonly string[]) =>
+    !unable(policy, current, { ...knowing(other, lifter, objectId), roles }, objectId);
+  if (other.kind === "character" || rolesOf === undefined) return able([]);
+  return bodiesIn(current.state, other, lifter.spaceId).some((body) => {
+    const roles = rolesOf[visitorKey(body)];
+    return roles !== undefined && able(roles);
+  });
+}
+
 /** The answer of the last who agrees: with them there are as many as it takes, and up it goes. */
 function agreeing(
   policy: InstalledMap,
   current: MobilityState,
   lift: Pick<Lift, "objectId" | "people" | "bearers">,
   lifter: Lifter,
+  rolesOf: VisitorRoles | undefined,
+  /** Whoever asks in this same act, who was just judged by their own roles. */
+  asker?: Holder,
 ) {
   const { objectId, people } = lift;
   const { person } = lifter;
@@ -157,9 +181,13 @@ function agreeing(
   };
   const bearers = [...lift.bearers, person];
   if (bearers.length < people) return accepted([answered]);
-  // Those who agreed before may have filled their hands, or worn themselves out, since.
+  // Those who agreed before may have filled their hands, worn themselves out, or left it to another
+  // visitor with their persona, since.
   for (const other of lift.bearers)
-    if (unable(policy, current, knowing(other, lifter, objectId), objectId))
+    if (
+      !(asker && sameHolder(other, asker)) &&
+      !stillAble(policy, current, other, lifter, objectId, rolesOf)
+    )
       return refuse(
         "not-ready",
         `${called(policy, other)} cannot lift ${thingName(policy, objectId)} as they are now.`,
@@ -212,6 +240,8 @@ export function decideLiftAsk(
   lifter: Lifter,
   objectId: ObjectId,
   person: Holder,
+  /** Of the visitors who agreed before; undefined only for an offer, which the act judges again. */
+  rolesOf: VisitorRoles | undefined,
 ) {
   const { state } = current;
   const { person: by, spaceId, roles } = lifter;
@@ -259,7 +289,7 @@ export function decideLiftAsk(
   const shown = knowing(person, lifter, objectId);
   const declined = characterDeclines(policy, current, character, shown, objectId);
   if (declined) return declined;
-  const agreed = agreeing(policy, current, { objectId, people, bearers }, shown);
+  const agreed = agreeing(policy, current, { objectId, people, bearers }, shown, rolesOf, by);
   return agreed.ok ? accepted([asked, ...agreed.events]) : agreed;
 }
 
@@ -307,11 +337,13 @@ export function decideLiftAccept(
   lifter: Lifter,
   objectId: ObjectId,
   by: Holder,
+  /** Of the visitors who agreed before. */
+  rolesOf: VisitorRoles,
 ) {
   const lift = askedOf(current.state, lifter.person, objectId, by);
   if (lift === undefined) return refuse("not-asked", "They are not asking you to lift that now.");
   const denied = unable(policy, current, lifter, objectId);
-  return denied ?? agreeing(policy, current, lift, lifter);
+  return denied ?? agreeing(policy, current, lift, lifter, rolesOf);
 }
 
 /** Saying no to a lift one was asked to join. */
@@ -357,7 +389,7 @@ export function decideLetGo(
   ]);
 }
 
-/** The visitors with `person`'s persona in a room: all of them go with what the persona bears. */
+/** The visitors with `person`'s persona in a room, all of whom go with what the persona bears. */
 const bodiesIn = ({ visitors = [] }: WorldState, person: Holder, spaceId: SpaceId) =>
   visitors.filter(
     (body): body is VisitorBody =>

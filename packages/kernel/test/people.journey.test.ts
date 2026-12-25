@@ -28,6 +28,7 @@ import {
   recordDiscovery,
   sensesOf,
   tiredDenial,
+  type VisitorRoles,
   visitorsOf,
   workDone,
 } from "../src/index.js";
@@ -79,6 +80,9 @@ const RULES = {
   ],
   tiredness: { limit: 2, restMs: HOUR },
 };
+
+/** The roles of Ada's and Bo's own memberships: none. */
+const MEMBERS: VisitorRoles = { '["ada","ada","ada"]': [], '["bo","bo","bo"]': [] };
 
 /** Four people, a loom and a beam in one room; Jo alone knows the ferry knot. */
 async function workshop(more: object = {}) {
@@ -170,18 +174,17 @@ async function workshop(more: object = {}) {
         possessions: [],
       };
       const crossing = { spaceId, frameId: GROUND, exit } as never;
-      const members = { '["ada","ada","ada"]': [], '["bo","bo","bo"]': [] };
-      const gone = decideLiftCarried(policy, current, at(by), crossing, roles ?? members);
+      const gone = decideLiftCarried(policy, current, at(by), crossing, roles ?? MEMBERS);
       return gone.ok || gone.code;
     },
     works: (who: Holder) => {
       const tired = tiredDenial(policy, state, who);
       return commit(tired ?? { ok: true, events: workDone(policy, state, who) });
     },
-    ask: (by: Holder, what: ObjectId, to: Holder) =>
-      commit(decideLiftAsk(policy, { state, possessions: [] }, at(by), what, to)),
-    accept: (who: Holder, what: ObjectId, by: Holder) =>
-      commit(decideLiftAccept(policy, { state, possessions: [] }, at(who), what, by)),
+    ask: (by: Holder, what: ObjectId, to: Holder, roles: VisitorRoles = MEMBERS) =>
+      commit(decideLiftAsk(policy, { state, possessions: [] }, at(by), what, to, roles)),
+    accept: (who: Holder, what: ObjectId, by: Holder, roles: VisitorRoles = MEMBERS) =>
+      commit(decideLiftAccept(policy, { state, possessions: [] }, at(who), what, by, roles)),
     /** A character's own act, by the command its rule gives it. */
     character(who: string, type: string, payload: object = {}) {
       const partition = { ...base.partition, state, revision: state.revision };
@@ -323,6 +326,45 @@ it("lifts a hidden thing with whoever found it, and with a character they show i
   const shown = await workshop({ entities });
   shown.finds("ada", loom);
   expect(shown.ask(ada, loom, jo)).toContain("lift.raised");
+});
+
+it("raises nothing by the word of one who left it to a visitor whose role may not lift", async () => {
+  const denies = { policyId: "hands-off", policyVersion: "1", scopeType: "role", scopeId: "guest" };
+  const bindings = [...RULES.mobility.bindings, { ...denies, rules: { pickup: "deny" } }];
+  const mobility = { ...RULES.mobility, bindings };
+  const twin = '["twin","twin","ada"]';
+  const [guest, member] = [
+    { ...MEMBERS, [twin]: ["guest"] },
+    { ...MEMBERS, [twin]: ["member"] },
+  ];
+  /** Ada agrees to a lift and leaves; whoever else has her persona is still in the room. */
+  const left = async (agrees: (world: Awaited<ReturnType<typeof workshop>>) => unknown) => {
+    const world = await workshop({ mobility });
+    world.visits("twin", "ada", { kind: "joined", spaceId: zone });
+    agrees(world);
+    world.visits("ada", "ada", north);
+    return world;
+  };
+  const two = await left(({ ask }) => expect(ask(ada, loom, bo)).toEqual(["lift.asked"]));
+  expect(two.accept(bo, loom, ada, guest)).toBe("not-ready");
+  // Nobody vouches for them.
+  expect(two.accept(bo, loom, ada)).toBe("not-ready");
+  expect(two.lift()).toMatchObject({ up: false });
+  expect(two.accept(bo, loom, ada, member)).toContain("lift.raised");
+
+  // Nor when the last to agree is a character that another asks.
+  const four = await left(({ ask, accept }) => {
+    expect([ask(bo, beam, ada), accept(ada, beam, bo)]).toHaveLength(2);
+    expect(ask(bo, beam, jo)).toEqual(["lift.asked", "lift.answered"]);
+  });
+  expect(four.ask(bo, beam, mae, guest)).toBe("not-ready");
+  expect(four.ask(bo, beam, mae, member)).toContain("lift.raised");
+
+  // While Ada is here her own roles do, whatever her twin's are.
+  const here = await workshop({ mobility });
+  here.visits("twin", "ada", { kind: "joined", spaceId: zone });
+  here.ask(ada, loom, bo);
+  expect(here.accept(bo, loom, ada, guest)).toContain("lift.raised");
 });
 
 it("takes nobody through a way that leads them elsewhere, is shut to them, or that nobody vouches for", async () => {

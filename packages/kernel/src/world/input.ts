@@ -131,7 +131,7 @@ export interface WorldKernelInput
   readonly people?: {
     readonly policy: InstalledMap;
     readonly possessions: MobilityState["possessions"];
-    /** The roles of the visitors a character takes along with what they bear together. */
+    /** The roles of the visitors who lift with a character, or whom it takes along with what they bear. */
     readonly roles?: VisitorRoles;
   };
   /** What the kernel's containment does not say about things; absent means nothing to say. */

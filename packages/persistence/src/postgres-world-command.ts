@@ -56,7 +56,7 @@ import {
   recordMetric,
   stateRowChanges,
   UtilityPrepared,
-  visitorsLed,
+  visitorsJudged,
   visitorsOf,
 } from "@clockgrove/application";
 import {
@@ -673,7 +673,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             );
             await visitors.readRights(this.client, place, asked);
             const { state } = locked.document;
-            const led = visitorsLed(request.command, state.lifts, visitorsOf(state));
+            const led = visitorsJudged(request.command, state.lifts, visitorsOf(state));
             visiting = {
               ...(caller !== undefined
                 ? visitors.visitorFacts({ ...asked, caller }, request.command.payload).locked

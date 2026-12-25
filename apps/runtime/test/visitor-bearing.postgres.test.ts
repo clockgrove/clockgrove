@@ -1,6 +1,7 @@
 // test-tier: 0
 // test-seconds: 10
-// test-claim: Whoever bears a thing with others goes through a way only as their own membership's roles
+// test-claim: A lift goes up only while the roles of whoever still stands for each who agreed allow it;
+//   whoever bears a thing with others goes through a way only as their own membership's roles
 //   allow, as they are when one of them leads, on today's journal and on a place's memory; and a visitor
 //   who shares a bearer's persona elsewhere is not led along, nor told a photo's words shown where they went
 import { randomUUID } from "node:crypto";
@@ -48,9 +49,23 @@ async function play(fixture: DatabaseFixture, journalOn?: (client: PostgreSqlCli
         : answer.events.map((event) => event.type);
     };
     const commons = (by: typeof ada, action: object) => act(by, { action }, "visitor.commons");
-    const roles = (list: string) =>
-      sql(`UPDATE clockgrove.world_memberships SET roles=ARRAY[${list}] WHERE principal_id='bo'`);
+    const roles = (list: string, { principalId } = bo) =>
+      sql(
+        `UPDATE clockgrove.world_memberships SET roles=ARRAY[${list}] WHERE principal_id='${principalId}'`,
+      );
     for (const by of [ada, bo, twin]) await act(by);
+
+    // Bo asks and leaves; whoever else has his persona is still there, and may not lift.
+    await commons(bo, { kind: "lift", objectId: chest, personId: ada.personaId });
+    await roles("'handsOff','member'", twin);
+    expect(await act(bo, "north")).toContain("VisitorTransition");
+    const agreed = { kind: "accept", personId: bo.personaId, help: "lift", objectId: chest };
+    expect(await commons(ada, agreed)).toBe("not-ready");
+    await roles("'member'", twin);
+    expect(await commons(ada, agreed)).toEqual(["lift.answered", "lift.raised"]);
+    expect(await commons(ada, { kind: "let-go" })).toEqual(["lift.set-down"]);
+    await act(bo, "south");
+
     for (const exit of ["north", "up"]) await act(twin, exit);
     await commons(ada, { kind: "lift", objectId: chest, personId: bo.personaId });
     const yes = { kind: "accept", personId: ada.personaId, help: "lift", objectId: chest };

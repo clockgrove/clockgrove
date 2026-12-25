@@ -46,7 +46,7 @@ import {
   executeWorldCommand,
   LivePartition,
   replayVisitorEvent,
-  visitorsLed,
+  visitorsJudged,
   type WorldCommandAppend,
 } from "../src/index.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
@@ -211,9 +211,10 @@ async function living(
             const live = new LivePartition(document as never);
             const command = {
               type,
+              payload,
               attribution: byCharacter ? { effectiveActorId: who } : identity,
             } as never;
-            const led = visitorsLed(command, state.lifts, visitorsOf(state));
+            const led = visitorsJudged(command, state.lifts, visitorsOf(state));
             append = step({
               document,
               live,

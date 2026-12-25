@@ -151,6 +151,7 @@ function runTogether(
             { person, spaceId, roles: [] },
             decodeOpaqueId(payload.objectId, "ObjectId"),
             other,
+            input.people.roles ?? {},
           );
   }
   if (!decided.ok) return refuse("payload");

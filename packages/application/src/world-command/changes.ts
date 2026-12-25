@@ -2,6 +2,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   carriedAlong,
   characterHolder,
+  type Holder,
   isBuiltInKind,
   isCharacter,
   type Lift,
@@ -161,26 +162,42 @@ function exceedsCeiling(
 export const actsAmongPeople = (type: string) =>
   ["character.go", "character.teach", "character.lift", "character.let-go"].includes(type);
 
+/** What an act does to a lift that others are in, when they are judged with whoever acts. */
+function liftingAct({ type, payload }: Pick<JournalExecuteRequest["command"], "type" | "payload">) {
+  if (type === "visitor.move" || type === "character.go") return "carry";
+  if (type === "character.lift") return "ask";
+  if (type !== "visitor.commons") return undefined;
+  const { kind, help } = (payload as { action?: { kind?: unknown; help?: unknown } }).action ?? {};
+  if (kind === "lift") return "ask";
+  return kind === "accept" && help === "lift" ? "accept" : undefined;
+}
+
 /**
- * The visitors who may go along when `command` takes what several bear through a way, whoever of them
- * leads: every body of each persona in the leader's lift. Whether they may go reads their roles.
+ * The visitors other than whoever acts whose roles `command` reads: every body of each persona that
+ * goes along when what several bear is taken through a way, whoever of them leads, and of each that
+ * agreed before to a lift which one more to agree sends up.
  */
-export function visitorsLed(
-  { type, attribution }: JournalExecuteRequest["command"],
+export function visitorsJudged(
+  command: Pick<JournalExecuteRequest["command"], "type" | "payload" | "attribution">,
   lifts: readonly Lift[] = [],
   { using }: Pick<WorldVisitors, "using">,
 ): readonly VisitorBody[] {
-  const { personaId, effectiveActorId } = attribution;
-  const leader =
-    type === "visitor.move" && personaId
-      ? personaHolder(personaId)
-      : type === "character.go" && effectiveActorId
-        ? characterHolder(decodeOpaqueId(effectiveActorId, "ObjectId"))
-        : undefined;
-  if (leader === undefined) return [];
+  const act = liftingAct(command);
+  if (act === undefined || lifts.length === 0) return [];
+  const { personaId, effectiveActorId } = command.attribution;
+  const actor = command.type.startsWith("visitor.")
+    ? personaId && personaHolder(personaId)
+    : effectiveActorId && characterHolder(decodeOpaqueId(effectiveActorId, "ObjectId"));
+  if (!actor) return [];
+  const isActor = (one: Holder) => sameHolder(one, actor);
   return lifts
-    .filter(({ up, bearers }) => up && bearers.some((one) => sameHolder(one, leader)))
+    .filter(({ up, people, bearers, asked }) =>
+      act === "carry"
+        ? up && bearers.some(isActor)
+        : !up && bearers.length + 1 >= people && (act === "ask" ? bearers : asked).some(isActor),
+    )
     .flatMap(({ bearers }) => bearers)
+    .filter((one) => act === "carry" || !isActor(one))
     .flatMap((one) => (one.kind === "persona" ? using(one.personaId) : []))
     .filter(({ spaceId }) => spaceId !== null);
 }

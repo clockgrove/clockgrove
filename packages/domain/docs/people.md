@@ -51,8 +51,8 @@ and four for a ridge beam. Without the fact, it is two.
 
 1. Someone here asks others, one at a time, until as many are asked as it takes.
 2. Each agrees or not: a character at once, by its `heeds` and its body, and a player when they will.
-3. The last to agree raises it. Each bears an equal share, by their own
-   [body](../../kernel/docs/carrying.md#bodies), and each has done one act of work.
+3. The last to agree raises it, if all still may. Each bears an equal share, by their own
+   [body](../../kernel/docs/carrying.md#bodies) and roles, and has done one act of work.
 4. Any bearer may take it through a way, and all go, or nobody does: each by their own
    [commons](commons.md) and roles.
 5. When any of them lets go, leaves or dies, it is set down for all.

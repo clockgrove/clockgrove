@@ -111,7 +111,7 @@ export interface LockedPartitionState {
    */
   readonly gameTables?: ReadonlyMap<string, GameTable | null>;
   readonly visitorAnchor?: SpaceId | null;
-  /** The membership roles of the visitors the act takes along with what they bear (`visitorsLed`). */
+  /** The membership roles of the other visitors the act judges as they lift (`visitorsJudged`). */
   readonly visitorRoles?: VisitorRoles;
   /** The things brought into this partition, which a visitor sees and carries like any other. */
   readonly brought?: readonly BroughtThing[];

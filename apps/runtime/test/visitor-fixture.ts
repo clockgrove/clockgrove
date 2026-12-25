@@ -52,7 +52,7 @@ const CARRYING_FACTS = [
   { subject: "beacon.chest", fact: "size", value: "hand" },
 ];
 
-/** What the `bearing` world says of its chest, which may leave its room but not with the `indoors` role. */
+/** What the `bearing` world says of its chest, which may leave its room but not with the `indoors` role, nor be lifted with `handsOff`. */
 const BEARING_FACTS = [{ subject: "beacon.chest", fact: "people", value: 2 }];
 
 /** What the `planted` world calls its hammer, and its desk, which only touch finds. */
@@ -170,6 +170,10 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
           {
             ...{ policyId: "indoors", policyVersion: "1", scopeType: "role", scopeId: "indoors" },
             rules: { crossSpace: "deny" },
+          },
+          {
+            ...{ policyId: "handsOff", policyVersion: "1", scopeType: "role", scopeId: "handsOff" },
+            rules: { pickup: "deny" },
           },
         ],
       },
