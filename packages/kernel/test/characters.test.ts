@@ -73,13 +73,17 @@ it("carries a call to where its listener has walked, not to where the walk began
     mover("walker", [0n, 0n], talker),
     mover("idler", [0n, 0n], talker),
   ]);
-  const walk = startPayload("walker", toPose(8000n, 0n));
+  const walk = startPayload("walker", toPose(8000n, 0n), {
+    observeUntil: base.partition.state.simulationTime,
+  });
   const started = executeWorldKernel(movementInput(base, "movement.start", walk), { mode: "test" });
   if (!started.ok) throw new Error(JSON.stringify(started.error));
+  // Two seconds on, it is four metres off, though the state keeps the pose it set out from.
   const state = createWorldState({
     ...started.result.state,
     simulationTime: (started.result.state.simulationTime + 2000n) as SimTimeMs,
   });
+  expect(state.entities.map(({ pose }) => pose.coordinates[0])).toEqual([0n, 0n, 0n]);
   const source = {
     eventId: "call",
     commandId: "call",
