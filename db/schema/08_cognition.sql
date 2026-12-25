@@ -561,11 +561,15 @@ CREATE FUNCTION clockgrove.deed_words(kind text, deed jsonb, confidence integer)
       SELECT string_agg(
         '; ' || part.label || ': ' || coalesce('told by ' || (part.known ->> 'tellerId'), part.known ->> 'source')
           || ', confidence ' || (part.known ->> 'confidence'), '' ORDER BY part.place)
-        FROM (VALUES (1, 'who', deed -> 'doer'), (2, 'what', deed -> 'details')) AS part (place, label, known)
+        FROM (VALUES (1, 'who', deed -> 'doer'),
+          (2, 'what', deed #> '{details,thingId}'),
+          (3, 'whose', deed #> '{details,ownerId}'),
+          (4, 'where', deed #> '{details,placeId}'),
+          (5, 'sound', deed #> '{details,heard}')) AS part (place, label, known)
        WHERE part.known IS NOT NULL
          AND (part.known ->> 'source' IS DISTINCT FROM deed ->> 'source'
            OR part.known ->> 'tellerId' IS DISTINCT FROM deed ->> 'tellerId'
-           OR (part.known ->> 'confidence')::integer < confidence)), '')
+           OR (part.known ->> 'confidence')::integer <> confidence)), '')
 $$;
 
 CREATE FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) RETURNS text

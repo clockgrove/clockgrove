@@ -66,6 +66,10 @@ export interface BelievedPart {
   readonly since: number;
 }
 
+/** The facts of a deed, beside who did it, that a character can know each in its own way. */
+export const DEED_FACTS = ["thingId", "ownerId", "placeId", "heard"] as const;
+export type DeedFact = (typeof DEED_FACTS)[number];
+
 /** Who a character believes did it, with a certainty and source of its own. */
 export interface BelievedDoer extends ClaimedDoer, BelievedPart {}
 
@@ -75,11 +79,8 @@ export interface BelievedDoer extends ClaimedDoer, BelievedPart {}
  */
 export interface BelievedDeed extends Omit<DeedClaim, "doer"> {
   readonly doer?: BelievedDoer;
-  /**
-   * How its holder knows the place, the thing and whose it was, by the least sure of them; absent
-   * when it knows them as it knows of the deed.
-   */
-  readonly details?: BelievedPart;
+  /** How its holder knows each fact it holds that it does not know as it knows of the deed. */
+  readonly details?: Readonly<Partial<Record<DeedFact, BelievedPart>>>;
   readonly source: DeedSource;
   /** Who told it; present exactly when `source` is `told`. */
   readonly tellerId?: string;
@@ -148,10 +149,25 @@ function decodeBelievedDoer(value: unknown, path: string): BelievedDoer {
   return freeze({ ...decodeWho(input, path), ...decodePart(input, path) });
 }
 
-function decodeDetails(value: unknown, path: string): BelievedPart {
+function decodeDetails(
+  value: unknown,
+  path: string,
+  known: Pick<DeedClaim, DeedFact>,
+): NonNullable<BelievedDeed["details"]> {
   const input = record(value, path);
-  exactKeys(input, ["confidence", "source", "since"], ["tellerId"], path);
-  return freeze(decodePart(input, path));
+  exactKeys(input, [], DEED_FACTS, path);
+  const details: Partial<Record<DeedFact, BelievedPart>> = {};
+  for (const fact of DEED_FACTS) {
+    if (input[fact] === undefined) continue;
+    const at = `${path}.${fact}`;
+    if (known[fact] === undefined) throw new ContractDecodeError(at, "expected beside its fact");
+    const part = record(input[fact], at);
+    exactKeys(part, ["confidence", "source", "since"], ["tellerId"], at);
+    details[fact] = freeze(decodePart(part, at));
+  }
+  if (Object.keys(details).length === 0)
+    throw new ContractDecodeError(path, "expected at least one fact");
+  return freeze(details);
 }
 
 function decodeWhat(input: Record<string, unknown>, path: string): Omit<DeedClaim, "doer"> {
@@ -196,9 +212,10 @@ export function decodeBelievedDeed(value: unknown, path = "deed"): BelievedDeed 
   const input = record(value, path);
   exactKeys(input, ["at", "source", "since"], [...CLAIM_MEMBERS, "details", "tellerId"], path);
   const doer = optional(input, "doer", decodeBelievedDoer, path);
-  const details = optional(input, "details", decodeDetails, path);
+  const what = decodeWhat(input, path);
+  const details = optional(input, "details", (value, at) => decodeDetails(value, at, what), path);
   return freeze({
-    ...decodeWhat(input, path),
+    ...what,
     ...(doer === undefined ? {} : { doer }),
     ...(details === undefined ? {} : { details }),
     ...decodeSource(input, path),
@@ -206,10 +223,19 @@ export function decodeBelievedDeed(value: unknown, path = "deed"): BelievedDeed 
   });
 }
 
+/** What `deedWords` calls each fact it says apart from the deed. */
+const FACT_LABELS: Readonly<Record<DeedFact, string>> = {
+  thingId: "what",
+  ownerId: "whose",
+  placeId: "where",
+  heard: "sound",
+};
+
 /**
  * What a belief about a deed says, with every ID a word of its own so that search and disclosure
- * rules find it. `confidence` is the belief's own: who did it, and what it was done to, say how they
- * are known when that is otherwise or less surely than the deed is. `clockgrove.cognitive_search_text` says the same in SQL.
+ * rules find it. `confidence` is the belief's own: who did it, and each fact of it, says its own
+ * source, teller and confidence when any of the three is not the deed's. `clockgrove.deed_words`
+ * says the same in SQL.
  */
 export function deedWords(
   kind: DeedKind,
@@ -229,7 +255,7 @@ export function deedWords(
     known.tellerId === undefined ? known.source : `told by ${nameOf(known.tellerId)}`;
   const apart = (label: string, known: BelievedPart | undefined) =>
     known === undefined ||
-    (known.source === source && known.tellerId === tellerId && known.confidence >= confidence)
+    (known.source === source && known.tellerId === tellerId && known.confidence === confidence)
       ? ""
       : `; ${label}: ${from(known)}, confidence ${known.confidence}`;
   const said = [
@@ -246,5 +272,6 @@ export function deedWords(
     ...(heard?.way === undefined ? [] : ["toward", nameOf(heard.way)]),
     from(deed),
   ].join(" ");
-  return said + apart("who", doer) + apart("what", details);
+  const facts = DEED_FACTS.map((fact) => apart(FACT_LABELS[fact], details?.[fact]));
+  return said + apart("who", doer) + facts.join("");
 }

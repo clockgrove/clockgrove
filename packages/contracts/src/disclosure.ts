@@ -221,7 +221,7 @@ export function memorySearchText(
 
 /**
  * What a belief says, without how sure its holder is of the whole: for a deed, who did what, who
- * told it, and how sure it is of any part it knows less well.
+ * told it, and how it knows any part it does not know as it knows of the deed.
  */
 export function beliefWords(
   {

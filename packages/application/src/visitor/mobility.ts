@@ -217,7 +217,7 @@ export function refusedMovement(
 export function moveThing(act: VisitorAct, held: Held, action: LocalAction): WorldCommandAppend {
   const moved = movePossessions(act, held, action);
   if (!moved.ok) return refusedMovement(moved);
-  const deed = deedOfMove(act, action);
+  const deed = deedOfMove(act, held, action);
   const movement = deed ? { ...moved, payload: { ...moved.payload, deed } } : moved;
   const append = act.append(VISITOR_TRANSITION, null, {
     movement,

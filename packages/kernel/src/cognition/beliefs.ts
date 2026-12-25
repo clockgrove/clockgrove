@@ -583,7 +583,7 @@ export function learnedCognition(
 
 /** How sure a deed's holder is that it was done to that thing. */
 const sureOfThing = ({ confidence, deed }: BeliefRevisedPayload): number =>
-  Math.min(confidence, deed?.details?.confidence ?? confidence);
+  Math.min(confidence, deed?.details?.thingId?.confidence ?? confidence);
 
 /** Whether `next` was done after `other`: by the clock, then by the order the world did them in. */
 function doneAfter(next: BeliefRevisedPayload, other: BeliefRevisedPayload): boolean {

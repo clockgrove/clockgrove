@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 0.2
 // test-claim: A resident believes what it saw or heard a visitor do to what is another's: who took it
-//   in the light, only that something broke in the dark; a replay of the journal believes the same
+//   in the light, into a hand or a bag, only that something broke in the dark; a replay of the journal
+//   believes the same, wherever in a trade it stops
 
 import type { PrincipalId, SpaceId, StreamId, WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState, type WorldState } from "@clockgrove/domain";
@@ -149,11 +150,11 @@ const birth = createWorldState({
 type Act = readonly [type: string, payload: object, held: readonly string[]];
 
 /** Ada's acts in the hall, one after another, and what each resident comes to believe of them. */
-async function acts(dark: boolean, steps: readonly Act[]) {
+async function acts(dark: boolean, steps: readonly Act[], start = birth, more: object = {}) {
   const perception = senses(dark);
   const page: object[] = [];
   const live: PerceivedCognition[] = [];
-  let state: WorldState = birth;
+  let state: WorldState = start;
   for (const [index, [type, payload, held]] of steps.entries()) {
     const request = fixtureRequest(
       { ...FIXTURE_SCOPE, ...visitor, spaceId: hall } as never,
@@ -185,7 +186,7 @@ async function acts(dark: boolean, steps: readonly Act[]) {
         },
       } as never,
       {
-        visitors: { policy: visitors(dark), contentHash: "pack", spaceDefinitions },
+        visitors: { policy: { ...visitors(dark), ...more }, contentHash: "pack", spaceDefinitions },
         behavior: {
           behaviorFor: async () => ({ contentHash: "pack", policy: { version: "1" } }) as never,
         },
@@ -230,7 +231,9 @@ async function acts(dark: boolean, steps: readonly Act[]) {
   });
   const beliefs: Record<string, unknown[]> = {};
   for (const actorId of perception.actors) {
-    const rebuilt = await rebuild(actorId, page, state);
+    const rebuilt = await rebuild(perception, actorId, [start, state], () =>
+      physicalSources(page as never),
+    );
     expect(rebuilt).toEqual(
       revised.perceptions.map(({ draft }) => draft).filter((draft) => draft.actorId === actorId),
     );
@@ -239,58 +242,65 @@ async function acts(dark: boolean, steps: readonly Act[]) {
       .map(({ payload }) => [(payload.proposition as { relation: string }).relation, payload.deed]);
   }
   return beliefs;
+}
 
-  async function rebuild(actorId: string, events: object[], end: WorldState) {
-    const unexpected = (): never => {
-      throw new Error("unexpected I/O or model call");
-    };
-    const { drafts } = await rebuildActorCognition(
-      {
-        tenantId: birth.tenantId,
-        principalId: visitor.principalId,
-        privacyCeiling: { version: 1, allowedCategories: ["public_scene", "private_cognition"] },
-      },
-      birth,
-      perception,
-      actorId,
-      1n,
-      {
-        birth: { readBirth: unexpected },
-        decodeResource: unexpected,
-        artifacts: { put: unexpected, get: unexpected },
-        events: new JournalRangeReader(
-          { readPartitionRows: unexpected, readStreamRows: unexpected },
-          JOURNAL_EVENT_REGISTRY,
-        ),
-        snapshots: {
-          record: unexpected,
-          list: unexpected,
-          readCognition: unexpected,
-          readCommitted: async () => ({
-            scope: { ...birth, spaceId: hall },
-            streamId: "scene" as StreamId,
-            coveredPartitionSequence: 1n,
-            coveredStreamSequence: 1n,
-            continuationOpen: false,
-            packContentHash: "pack",
-            stored: encodePartitionState({ state: end, randomState: "[1,[]]", schedules: [] }),
-          }),
-        },
-        perceptionBaseline: async () => ({
-          state: birth,
-          coveredPartitionSequence: 0n,
-          parentTimelineId: "parent",
-          replay: unexpected,
-          historyAtCut: async () => ({ beliefs: [], relationships: [] }),
-          perceptionSequence: 0n,
-          drafts: [],
-          sources: async () => physicalSources(events as never),
+/** What the journal of a fork of `start` alone gives one resident, through its first `through` events. */
+async function rebuild(
+  perception: ReturnType<typeof senses>,
+  actorId: string,
+  [start, end]: readonly [WorldState, WorldState],
+  sources: (from: bigint, to: bigint) => readonly object[],
+  [through, head]: readonly [bigint, bigint] = [1n, 1n],
+) {
+  const unexpected = (): never => {
+    throw new Error("unexpected I/O or model call");
+  };
+  const { drafts } = await rebuildActorCognition(
+    {
+      tenantId: birth.tenantId,
+      principalId: visitor.principalId,
+      privacyCeiling: { version: 1, allowedCategories: ["public_scene", "private_cognition"] },
+    },
+    birth,
+    perception,
+    actorId,
+    through,
+    {
+      birth: { readBirth: unexpected },
+      decodeResource: unexpected,
+      artifacts: { put: unexpected, get: unexpected },
+      events: new JournalRangeReader(
+        { readPartitionRows: unexpected, readStreamRows: unexpected },
+        JOURNAL_EVENT_REGISTRY,
+      ),
+      snapshots: {
+        record: unexpected,
+        list: unexpected,
+        readCognition: unexpected,
+        readCommitted: async () => ({
+          scope: { ...birth, spaceId: hall },
+          streamId: "scene" as StreamId,
+          coveredPartitionSequence: head,
+          coveredStreamSequence: 1n,
+          continuationOpen: false,
+          packContentHash: "pack",
+          stored: encodePartitionState({ state: end, randomState: "[1,[]]", schedules: [] }),
         }),
-      } as never,
-      DEFAULT_BELIEF_POLICY,
-    );
-    return drafts;
-  }
+      },
+      perceptionBaseline: async () => ({
+        state: start,
+        coveredPartitionSequence: 0n,
+        parentTimelineId: "parent",
+        replay: unexpected,
+        historyAtCut: async () => ({ beliefs: [], relationships: [] }),
+        perceptionSequence: 0n,
+        drafts: [],
+        sources: async (from: bigint, to: bigint) => sources(from, to),
+      }),
+    } as never,
+    DEFAULT_BELIEF_POLICY,
+  );
+  return drafts;
 }
 
 const move = (action: object, held: readonly string[]): Act => [
@@ -336,4 +346,105 @@ it("knows a visitor by its deeds in the light, and by their noise in the dark, l
   // In the dark a taking is not noticed at all, and a breaking is a noise in the room.
   const noise = [["broke", { ...heard, placeId: hall }]];
   expect(await acts(true, [strike])).toEqual({ keeper: noise, porter: next, smith: noise });
+});
+
+it("sees another's loose thing put straight into the visitor's bag as taken, once", async () => {
+  const bag = { objectId: "bag", spaceId: hall, archetypeId: "thing@1" };
+  const start = createWorldState({
+    ...birth,
+    entities: [
+      {
+        ...birth.entities.find(({ objectId }) => objectId === "mallet")!,
+        ...bag,
+        containment: { kind: "object", capacity: 2 },
+      },
+      ...birth.entities,
+    ],
+  } as never);
+  const inBag = (kind: string) => move({ kind, ...jar, containerId: "bag" }, ["bag"]);
+  const { mobility, entities } = visitors(false);
+  const allowed = { ...mobility.bindings[0]!.rules, placeInContainer: allow };
+  const beliefs = await acts(
+    false,
+    [inBag("placeInContainer"), inBag("removeFromContainer")],
+    start,
+    {
+      carrying: true,
+      entities: [...entities, named("bag")],
+      mobility: {
+        ...mobility,
+        archetypes: [{ id: "thing", mobility: "world", container: { open: true } }],
+        bindings: [{ ...mobility.bindings[0]!, rules: { ...allowed, removeFromContainer: allow } }],
+      },
+    },
+  );
+  expect(beliefs).toEqual({ keeper: [["took", what]], porter: [], smith: [["took", what]] });
+});
+
+it("rebuilds a trade as agreed up to a cursor that stands between its two transfers", async () => {
+  const goods = (objectId: string, x: number) =>
+    at(objectId, hall, x, { resource: { kind: "food", quantity: 5 } });
+  const crate = { objectId: "crate", kind: "food", quantity: 2 };
+  const purse = { objectId: "purse", kind: "food", quantity: 1 };
+  const start = createWorldState({
+    ...birth,
+    entities: [
+      goods("crate", 5),
+      ...birth.entities.slice(0, 4),
+      goods("purse", 6),
+      ...birth.entities.slice(4),
+    ],
+    trades: [
+      {
+        ...{ tradeId: "offer", actorId: "keeper", receiveObjectId: "crate", toActorId: "porter" },
+        ...{ give: crate, want: purse },
+      },
+    ],
+  } as never);
+  const events = (
+    [
+      [
+        "resource.transferred",
+        { kind: "food", quantity: 2, fromObjectId: "crate", toObjectId: "purse" },
+      ],
+      [
+        "resource.transferred",
+        { kind: "food", quantity: 1, fromObjectId: "purse", toObjectId: "crate" },
+      ],
+      [
+        "trade.settled",
+        {
+          ...{ tradeId: "offer", actorId: "porter", offererActorId: "keeper" },
+          receiveObjectId: "purse",
+        },
+      ],
+    ] as const
+  ).map(([type, payload], index) => ({
+    eventId: `event-${index}`,
+    commandId: "command",
+    kernelEvent: {
+      ...{ tenantId: "tenant", worldId: "world", timelineId: "live", partitionId: "partition" },
+      ...{ simulationTime: 100n, policyVersions: {}, schemaVersion: 1, type },
+      attribution: {
+        ...{ effectiveActorId: "porter", causalRootActionId: "action" },
+        authorityDecisionId: "authority",
+      },
+      payload,
+    },
+  }));
+  const perception = senses(false);
+  const believed = async (committed: readonly object[]) => {
+    const drafts = await rebuild(
+      {
+        ...perception,
+        deeds: { ...perception.deeds!, owners: { crate: "keeper" } },
+      },
+      "smith",
+      [start, start],
+      (from, to) => committed.slice(Number(from) - 1, Number(to)),
+      [1n, BigInt(committed.length)],
+    );
+    return drafts.filter(({ type }) => type === "BeliefRevised").length;
+  };
+  expect([await believed(events.slice(0, 1)), await believed(events)]).toEqual([1, 0]);
 });

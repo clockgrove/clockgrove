@@ -526,7 +526,8 @@ export async function rebuildActorCognition(
       sources,
       policy,
       { seekingFood: relating !== undefined },
-      await eventsAfter(sources, to, through, read),
+      // As far as the journal goes: recording this page saw the settlement past its end too.
+      await eventsAfter(sources, to, committed.coveredPartitionSequence, read),
     );
     state = perceived.state;
     const { last } = perceived;

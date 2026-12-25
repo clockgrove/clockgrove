@@ -36,9 +36,24 @@ const cases: [DeedKind, BelievedDeed, string][] = [
     {
       ...{ ...seen, source: "heard", thingId: "jar" },
       doer: { ...doer, source: "told", tellerId: "smith", confidence: 3750 },
-      details: { source: "heard", confidence: 1875, since: 2 },
+      details: { thingId: { source: "heard", confidence: 1875, since: 2 } },
     },
     "ada broke jar heard; who: told by smith, confidence 3750; what: heard, confidence 1875",
+  ],
+  [
+    "took",
+    {
+      ...{ ...told, placeId: "hall", thingId: "jar", ownerId: "keeper" },
+      heard: { at: "yard", distance: 1, way: "hall" },
+      doer: { ...told, personId: "ada", confidence: 9500 },
+      details: {
+        thingId: { ...told, confidence: 9500 },
+        ownerId: { ...told, confidence: 9000 },
+        placeId: { ...told, tellerId: "cook", confidence: 9000 },
+        heard: { source: "heard", confidence: 8000, since: 1 },
+      },
+    } as never,
+    "ada took jar of keeper in hall toward hall told by smith; who: told by smith, confidence 9500; what: told by smith, confidence 9500; where: told by cook, confidence 9000; sound: heard, confidence 8000",
   ],
   ["shoved", seen, "someone shoved someone seen"],
   ["gave", { ...seen, thingId: "jar", ownerId: "keeper", doer }, "ada gave jar to keeper seen"],

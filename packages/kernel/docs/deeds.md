@@ -34,12 +34,13 @@ member holds what the holder knows, and leaves out what it does not:
 - `heard`: where the hearer stood, how many exits off it was, and which way it came from;
 - `source` (`seen`, `heard`, `told`, `trace`), `tellerId` exactly when told, and `since`;
 - `doer`: a `personId`, a `height` or both, with a confidence, source, teller and time of its own;
-- `details`: the same four for the place, thing and owner, by the least sure of them, when they are
-  known otherwise than the deed is.
+- `details`: the same four for each of `thingId`, `ownerId`, `placeId` and `heard` that is known
+  otherwise than the deed is.
 
 The belief's own `confidence` is how sure the holder is that it happened. So a crash surely heard
-and a name doubtfully told stay apart, and are said apart (`deedWords`). Nothing yet makes a `trace`
-or a `height`: they are held for marks left on things.
+and a name doubtfully told stay apart. `deedWords` says a part's source, teller and confidence when
+any of them is not the deed's. Nothing yet makes a `trace` or a `height`: they are held for marks
+left on things.
 
 | Perceived | Believed |
 | --- | --- |
@@ -52,18 +53,18 @@ A sound never tells who, and neither the perception nor the episode of a deed se
 or touch names anyone but the observer. No sense but sight and hearing gives a belief. In an unlit
 room a visitor's act is only heard.
 
-What is learned later joins what is held. Surer evidence replaces the confidence and source. The
-surer account of place, thing and owner stands, and the other fills its gaps; a person replaces a
-height, and a height nobody. Of two people, the surer wins. A deed believed is never undone by a
-doubt. What repairs it is another deed.
+What is learned later joins what is held. Surer evidence replaces the confidence and source. Of each
+fact the surer account stands and keeps its own source, and an owner goes with the thing it was said
+of; a person replaces a height, and a height nobody. Of two people, the surer wins. A deed believed
+is never undone by a doubt. What repairs it is another deed.
 
 ## Telling
 
 [`social.tell`](tell.md) carries a deed: `subjectId` is its ID, `relation` its kind, and `deed` what
 is said of it. `tellOfDeed` builds that from a belief. It may be false. The listener holds both the
 deed and its doer no surer than `floor(min(testimonyConfidence, the teller's own confidence) × trust
-/ 10000)`, under the teller's name, and what the teller knew less surely no surer than that. Word
-worth 0, or not perceived in full, changes nothing. A teller that holds no such belief is as
+/ 10000)`, under the teller's name, and each fact the teller repeats no surer than the teller's own.
+Word worth 0, or not perceived in full, changes nothing. A teller that holds no such belief is as
 convincing as an honest one: the listener cannot tell.
 
 ## Regard

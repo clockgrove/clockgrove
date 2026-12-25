@@ -359,11 +359,65 @@ describe("telling", () => {
     cook.learn(hears("porter", "cook", porter.belief, 400));
     expect(cook.belief).toMatchObject({
       confidence: 3750,
-      deed: { details: { confidence: 1875 } },
+      deed: { details: { thingId: { confidence: 1875 } } },
     });
     cook.learn(word({ placeId: "hall", thingId: "vase" }, 10000, 500));
     expect(cook.belief).toMatchObject({ confidence: 7500, deed: { thingId: "vase" } });
     expect(cook.belief.deed).not.toHaveProperty("details");
+  });
+
+  it("says the doer and the thing more surely known than the deed, by the same teller", () => {
+    const smith = mind("smith");
+    smith.learn(sensed(theft, "sight")!);
+    const porter = mind("porter");
+    porter.learn(hears("smith", "porter", smith.belief, 200));
+    const { doer, ...deed } = porter.belief.deed!;
+    const { confidence, source, tellerId, since } = doer!;
+    const details = { thingId: { confidence, source, tellerId: tellerId!, since } };
+    // Maintenance weakened the deed alone.
+    const weakened = {
+      ...porter.belief,
+      confidence: 3500,
+      deed: { ...deed, doer: doer!, details },
+    };
+    const said = "told by smith, confidence 3750";
+    expect(memorySearchText("belief", weakened)).toBe(
+      `belief ada took jar of keeper in hall told by smith; who: ${said}; what: ${said} (active, confidence 3500)`,
+    );
+  });
+
+  it("keeps how it came to know each fact when a doubtful word fills a gap or repeats one", () => {
+    const porter = mind("porter");
+    porter.learn(sensed({ ...theft, kind: "broke" }, "sound", "full", "hall", "porter")!);
+    const word = (speakerId: string, claim: object, trust: number, at: number) =>
+      hearDeed(
+        { speakerId, deedId, kind: "broke", claim: { at: 100, ...claim } },
+        ...([at, trust, 7500, undefined] as const),
+      );
+    porter.learn(word("smith", { thingId: "jar" }, 5000, 200));
+    const jar = { confidence: 3750, source: "told", tellerId: "smith", since: 200 };
+    // Repeating the jar beside an owner of its own making gives the jar no more weight.
+    const { deed } = tellOfDeed(porter.belief, "cook");
+    const retold = hearDeed(
+      { speakerId: "porter", deedId, kind: "broke", claim: { ...deed!, ownerId: "keeper" } },
+      ...([300, 5000, 7500, porter.belief] as const),
+    );
+    expect(retold).toMatchObject({
+      confidence: 3750,
+      deed: { details: { thingId: { confidence: 1875, tellerId: "porter" } } },
+    });
+    expect(Object.keys(retold.deed.details!)).toEqual(["thingId"]);
+    // Only an owner is told, and less surely: the jar stays the smith's word, the hall its own.
+    expect(porter.learn(word("cook", { ownerId: "keeper" }, 2500, 400))).toBe(true);
+    expect(porter.belief).toMatchObject({ confidence: 9000, deed: { source: "heard" } });
+    expect(porter.belief.deed!.details).toEqual({
+      thingId: jar,
+      ownerId: { confidence: 1875, source: "told", tellerId: "cook", since: 400 },
+    });
+    // Surer word that it was another thing takes the first thing's owner with it.
+    porter.learn(word("baker", { thingId: "vase" }, 10000, 500));
+    expect(porter.belief.deed).toMatchObject({ thingId: "vase", placeId: "hall" });
+    expect(porter.belief.deed).not.toHaveProperty("ownerId");
   });
 
   it("refuses a telling that is no deed, and a lesson about one", () => {

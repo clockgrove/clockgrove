@@ -5,8 +5,10 @@ import {
   type BelievedPart,
   type ClaimedDoer,
   type CognitiveEventDraft,
+  DEED_FACTS,
   DEED_POLICY_TYPE,
   type DeedClaim,
+  type DeedFact,
   type DeedKind,
   type DeedPolicy,
   type DeedSource,
@@ -330,31 +332,46 @@ export function hearDeed(
   const same = doer !== undefined && own?.personId === doer.personId && own?.height === doer.height;
   const doerConfidence = worth(same ? own?.confidence : undefined);
   const told = { source: "told", tellerId: speakerId, since: at } as const;
-  const confidence = worth(speakerBelief?.confidence);
-  // What it repeats of the thing as it holds it is worth no more than how it came to know that.
-  const stated = [
-    [what.placeId, believed?.placeId],
-    [what.thingId, believed?.thingId],
-    [what.ownerId, believed?.ownerId],
-  ].filter(([said]) => said !== undefined);
-  const repeats = stated.length > 0 && stated.every(([said, held]) => said === held);
-  const detailed = repeats ? worth(believed?.details?.confidence) : confidence;
-  const { placeId: _place, thingId: _thing, part: _part, ownerId: _owner, ...bare } = what;
+  const held = speakerBelief?.confidence;
+  const confidence = worth(held);
+  const { placeId: _place, heard: _heard, thingId: _thing, part, ownerId: _owner, ...bare } = what;
+  // A fact it repeats as it holds it is worth no more than how it came to know that one.
+  const facts: Partial<Record<DeedFact, unknown>> = {};
+  const details: Partial<Record<DeedFact, BelievedPart>> = {};
+  for (const fact of DEED_FACTS) {
+    if (claim[fact] === undefined) continue;
+    const repeated = sameFact(claim, believed, fact);
+    const sure = worth((repeated ? believed?.details?.[fact] : undefined)?.confidence ?? held);
+    if (sure === 0) continue;
+    facts[fact] = claim[fact];
+    if (sure !== confidence) details[fact] = { confidence: sure, ...told };
+  }
   return {
     deedId,
     kind,
     confidence,
     deed: {
-      ...(detailed === 0 ? bare : what),
-      ...(detailed === 0 || detailed >= confidence
-        ? {}
-        : { details: { confidence: detailed, ...told } }),
+      ...bare,
+      ...(facts as Pick<DeedClaim, DeedFact>),
+      ...(facts.thingId === undefined || part === undefined ? {} : { part }),
+      ...(Object.keys(details).length === 0 ? {} : { details }),
       ...(doer === undefined || doerConfidence === 0
         ? {}
         : { doer: { ...claimed(doer), confidence: doerConfidence, ...told } }),
       ...told,
     },
   };
+}
+
+/** Whether both accounts say the same of one fact. */
+function sameFact(
+  one: Pick<DeedClaim, DeedFact>,
+  other: Pick<DeedClaim, DeedFact> | undefined,
+  fact: DeedFact,
+): boolean {
+  if (fact !== "heard") return one[fact] === other?.[fact];
+  const [here, there] = [one.heard, other?.heard];
+  return here?.at === there?.at && here?.distance === there?.distance && here?.way === there?.way;
 }
 
 /** A person beats a height, and a height nobody; between two of a kind the surer wins. */
@@ -379,17 +396,17 @@ const partOf = ({ confidence, deed: { source, tellerId, since } }: HeldDeed): Be
   since,
 });
 
-/** How its holder knows the place, thing and owner, or undefined when it knows none of them. */
-const detailsOf = (held: HeldDeed): BelievedPart | undefined =>
-  held.deed.placeId === undefined &&
-  held.deed.thingId === undefined &&
-  held.deed.ownerId === undefined
-    ? undefined
-    : (held.deed.details ?? partOf(held));
+/** How its holder knows one fact of the deed, or undefined when it does not. */
+const factOf = (held: HeldDeed, fact: DeedFact): BelievedPart | undefined =>
+  held.deed[fact] === undefined ? undefined : (held.deed.details?.[fact] ?? partOf(held));
 
 /** Whether a holder of both means the same person by them, or knows only the same height. */
 const sameDoer = (held: BelievedDoer, next: BelievedDoer): boolean =>
   held.personId === next.personId && (held.personId !== undefined || held.height === next.height);
+
+/** Whether two accounts of a deed name different things. */
+const otherThing = (one: BelievedDeed, other: BelievedDeed): boolean =>
+  one.thingId !== undefined && other.thingId !== undefined && one.thingId !== other.thingId;
 
 /** What the holder believes once `next` joins what it held, or undefined when it learns nothing. */
 function mergeDeeds(held: HeldDeed, next: ObservedDeed): HeldDeed | undefined {
@@ -397,26 +414,39 @@ function mergeDeeds(held: HeldDeed, next: ObservedDeed): HeldDeed | undefined {
   const after = next.deed;
   const certain = next.confidence > held.confidence ? next : held;
   const known = better(before.doer, after.doer);
-  // The surer account of the place, thing and owner stands; the other fills in what it leaves out.
-  const fresher = (detailsOf(next)?.confidence ?? -1) > (detailsOf(held)?.confidence ?? -1);
-  const [first, second] = fresher ? [next, held] : [held, next];
-  const thing = first.deed.thingId === undefined ? second.deed : first.deed;
-  const placeId = first.deed.placeId ?? second.deed.placeId;
-  const ownerId = first.deed.ownerId ?? second.deed.ownerId;
-  const filled =
-    placeId !== first.deed.placeId ||
-    thing.thingId !== first.deed.thingId ||
-    ownerId !== first.deed.ownerId;
-  if (certain === held && !known && !fresher && !filled) return undefined;
-  const details = detailsOf(filled ? second : first);
   const whole = partOf(certain);
-  const apart =
-    details !== undefined &&
-    (details.source !== whole.source ||
-      details.tellerId !== whole.tellerId ||
-      details.confidence < whole.confidence);
+  // Each fact stands by the surer account of it, and keeps how that account came to know it.
+  const facts: Partial<Record<DeedFact, unknown>> = {};
+  const details: Partial<Record<DeedFact, BelievedPart>> = {};
+  const taken = new Set<DeedFact>();
+  for (const fact of DEED_FACTS) {
+    const [mine, theirs] = [factOf(held, fact), factOf(next, fact)];
+    if (
+      fact === "ownerId" && otherThing(before, after)
+        ? // Whose it was goes with the thing it was said of.
+          taken.has("thingId")
+        : fact === "heard"
+          ? mine === undefined && theirs !== undefined && before.placeId === undefined
+          : theirs !== undefined && (mine === undefined || theirs.confidence > mine.confidence)
+    )
+      taken.add(fact);
+    const takes = taken.has(fact);
+    const part = takes ? theirs : mine;
+    if (part === undefined) continue;
+    facts[fact] = (takes ? after : before)[fact];
+    if (
+      part.source !== whole.source ||
+      part.tellerId !== whole.tellerId ||
+      part.confidence !== whole.confidence
+    )
+      details[fact] =
+        takes && mine !== undefined && sameFact(before, after, fact)
+          ? { ...part, since: mine.since }
+          : part;
+  }
+  if (certain === held && !known && taken.size === 0) return undefined;
+  const { part } = taken.has("thingId") ? after : before;
   const atRevision = before.atRevision ?? after.atRevision;
-  const heard = before.heard ?? (before.placeId === undefined ? after.heard : undefined);
   const doer =
     known && after.doer !== undefined
       ? {
@@ -432,13 +462,10 @@ function mergeDeeds(held: HeldDeed, next: ObservedDeed): HeldDeed | undefined {
     deed: {
       at: before.at,
       ...(atRevision === undefined ? {} : { atRevision }),
-      ...(placeId === undefined ? {} : { placeId }),
-      ...(heard === undefined ? {} : { heard }),
-      ...(thing.thingId === undefined ? {} : { thingId: thing.thingId }),
-      ...(thing.part === undefined ? {} : { part: thing.part }),
-      ...(ownerId === undefined ? {} : { ownerId }),
+      ...(facts as Pick<DeedClaim, DeedFact>),
+      ...(part === undefined ? {} : { part }),
       ...(doer === undefined ? {} : { doer }),
-      ...(apart ? { details } : {}),
+      ...(Object.keys(details).length === 0 ? {} : { details }),
       source: whole.source,
       ...(whole.tellerId === undefined ? {} : { tellerId: whole.tellerId }),
       since: before.since,
