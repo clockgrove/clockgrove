@@ -87,7 +87,7 @@ function village(size: number, change: Change = {}): WorldState {
     thing("coin", "wick.village", {
       containment: { kind: "object", capacity: 1, containerId: "purse" },
     }),
-  ];
+  ] as Things;
   const near = change.things?.(own) ?? own;
   const far = Array.from({ length: size - near.length }, (_, index) => {
     const made = thing(`zz-${String(index).padStart(5, "0")}`, `far-${index % 40}`);
@@ -287,7 +287,7 @@ it("runs every registered command on a place it says itself, however many things
   const { commands } = worldRegistryIdentity();
   expect(commands.length).toBeGreaterThan(70);
 
-  const [small, large] = SIZES.map(opened) as [World, World];
+  const [small, large] = SIZES.map((size) => opened(size)) as [World, World];
   // After an act on a place, an input names the world by a stand-in that holds no things, as the
   // app's do.
   for (const world of [small, large]) {
