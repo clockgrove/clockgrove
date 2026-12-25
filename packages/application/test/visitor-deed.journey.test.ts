@@ -591,7 +591,7 @@ const told = (known: readonly PerceivedRuleEvent[]) =>
   );
 
 it("perceives each thing a visitor handles as a visitor there would, and tells the acts apart", async () => {
-  const more = ["bag", "cup"].map((id) => at(id, hall, 5, thing("oak", 50))) as never[];
+  const more = ["bag", "can", "cup"].map((id) => at(id, hall, 5, thing("oak", 50))) as never[];
   const entities = [...more, ...birth.entities].sort((a, b) => (a.objectId < b.objectId ? -1 : 1));
   const body = {
     ...visitor,
@@ -609,7 +609,7 @@ it("perceives each thing a visitor handles as a visitor there would, and tells t
     removeFromContainer: allow,
   };
   const map = {
-    entities: [...things, named("bag"), named("cup")],
+    entities: [...things, named("bag"), named("can"), named("cup")],
     mobility: {
       ...mobility,
       archetypes: [{ id: "thing", mobility: "world", container: { open: true } }],
@@ -627,9 +627,13 @@ it("perceives each thing a visitor handles as a visitor there would, and tells t
     move({ kind: "pickup", objectId: "bag" }, []),
     move({ kind: "give", ...cup, ...to("keeper") }, ["cup"]),
     move({ kind: "removeFromContainer", ...jar, ...inBag }, []),
-    ["visitor.ask", { characterId: "smith", action: { kind: "drop", ...cup } }, ["cup@smith"]],
+    [
+      "visitor.ask",
+      { characterId: "smith", action: { kind: "drop", objectId: "can" } },
+      ["can@smith"],
+    ],
     // Whoever leaves the world puts down all they hold, each thing as an act of its own.
-    ["visitor.leave", {}, ["cup", "jar"]],
+    ["visitor.leave", {}, ["can", "jar"]],
   ] as Act[];
   const lit = await lived(false, steps, start, map, {}, [
     { observerId: "smith", effect: "reduce" },
@@ -643,8 +647,8 @@ it("perceives each thing a visitor handles as a visitor there would, and tells t
     ["picked-up bag", "took keeper jar"],
     ["gave keeper cup"],
     ["took keeper jar bag"],
-    ["put-down cup"],
-    ["put-down cup"],
+    ["put-down can"],
+    ["put-down can"],
     ["returned keeper jar"],
   ]);
   // An unclear sight tells what was done, not to what, nor what went along inside.

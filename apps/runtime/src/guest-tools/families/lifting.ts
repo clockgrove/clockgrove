@@ -22,7 +22,7 @@ export const liftingGuestFamily: GuestFamily<"lifting"> = {
   look: {
     fields: {
       lifts: {
-        order: 38,
+        order: 39,
         value: ({ lifts }) =>
           Array.isArray(lifts)
             ? list(lifts).map(({ objectId, name, state, people, bearers }) => ({
@@ -38,14 +38,14 @@ export const liftingGuestFamily: GuestFamily<"lifting"> = {
   },
   commons: {
     actions: {
-      lift: { order: 330, fields: ["objectId", "personId"] },
-      accept: { order: 340, fields: ["personId", "help", "objectId"] },
-      decline: { order: 350, fields: ["personId", "help", "objectId"] },
-      "let-go": { order: 360, fields: [] },
+      lift: { order: 380, fields: ["objectId", "personId"] },
+      accept: { order: 390, fields: ["personId", "help", "objectId"] },
+      decline: { order: 400, fields: ["personId", "help", "objectId"] },
+      "let-go": { order: 410, fields: [] },
     },
     schemas: { help: kind("lift") },
     description: {
-      order: 70,
+      order: 80,
       text: "; ask a person or character here (`personId`) to `lift` a thing with you, one at a time until as many agree as it takes, answer such an ask (`help`: `lift`), or let go of it; while you carry it with others, going through an exit takes all of you",
     },
   },

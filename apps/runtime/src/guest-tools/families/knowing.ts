@@ -17,12 +17,12 @@ export const knowingGuestFamily: GuestFamily<"knowing"> = {
   look: {
     fields: {
       knowHow: {
-        order: 36,
+        order: 37,
         value: ({ knowHow }) =>
           Array.isArray(knowHow) ? list(knowHow).map(({ id, name }) => ({ id, name })) : undefined,
       },
       tiredness: {
-        order: 37,
+        order: 38,
         value(seen) {
           const tiredness = message(seen.tiredness);
           return tiredness && { level: tiredness.level, limit: tiredness.limit };
@@ -32,11 +32,11 @@ export const knowingGuestFamily: GuestFamily<"knowing"> = {
   },
   commons: {
     actions: {
-      teach: { order: 310, fields: ["knowHow", "to"] },
-      read: { order: 320, fields: ["objectId"] },
+      teach: { order: 360, fields: ["knowHow", "to"] },
+      read: { order: 370, fields: ["objectId"] },
     },
     description: {
-      order: 60,
+      order: 70,
       text: "; teach someone here (`to`) a `knowHow` your look lists, or read a thing for what it teaches",
     },
   },

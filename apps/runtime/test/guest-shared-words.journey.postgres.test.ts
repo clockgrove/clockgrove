@@ -563,7 +563,8 @@ it("turns a guest's own words into one act of every family, or none", {
 
   const { moving, ...here } = lighthouse;
   await sayEach(world, token, here);
-  // The keeper goes nowhere with the chair in their arms.
+  // The keeper goes nowhere while they are about to lift something, or with the chair in their arms.
+  await call("shared_commons", { token, kind: "let-go" });
   const keeper = { token, characterId: "beacon.master" };
   await call("shared_ask", { ...keeper, act: "drop", thingId: "beacon.chair" });
   const sent = await call("shared_order", {

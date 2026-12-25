@@ -1190,7 +1190,7 @@ export async function readScenePerceptions(
         continue;
       const objectId = "objectId" in kernelEvent.payload ? kernelEvent.payload.objectId : undefined;
       const targetId = objectId && (map ? shown(objectId)?.id : objectId);
-      emit(event.partitionSequence, event, "together", {
+      await emit(event.partitionSequence, event, "together", {
         protocolVersion: 1,
         type: "perception",
         cursor: position(event.partitionSequence),
