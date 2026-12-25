@@ -30,7 +30,6 @@ import type {
   WorldEvent,
   WorldState,
 } from "@clockgrove/domain";
-import type { InstalledMap, MobilityState } from "../visitor/possessions.js";
 import type { Refusal } from "../execute/refusal.js";
 import type { CommandRegistry, HandlerContext } from "../execute/registry.js";
 import type { RowAccessReport } from "../live-world/rows.js";
@@ -49,6 +48,7 @@ import type {
   ScheduleMutation,
   SemanticEventDraft,
 } from "../transition.js";
+import type { InstalledMap, MobilityState } from "../visitor/possessions.js";
 import type { CharacterRoom } from "./character.js";
 
 export interface WorldCommandPayload {

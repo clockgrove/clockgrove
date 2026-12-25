@@ -238,7 +238,9 @@ export function decideAskedAct(
       {
         personaId: self,
         person,
-        spaceId, ...(senses && { senses: knownTo(senses, personaId, self) }) },
+        spaceId,
+        ...(senses && { senses: knownTo(senses, personaId, self) }),
+      },
       { toolId, targetId, use },
       eventId,
     );

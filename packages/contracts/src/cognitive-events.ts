@@ -278,9 +278,7 @@ function decodePerceived(
   );
   const actorId = optional(input, "actorId", string, path);
   const actorIds =
-    input.actorIds === undefined
-      ? undefined
-      : array(input.actorIds, `${path}.actorIds`, string);
+    input.actorIds === undefined ? undefined : array(input.actorIds, `${path}.actorIds`, string);
   const targetId = optional(input, "targetId", string, path);
   const recognizedId = optional(input, "recognizedId", string, path);
   return freeze({

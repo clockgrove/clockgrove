@@ -161,6 +161,14 @@ import {
 } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
 import {
+  characterHolder,
+  type Lift,
+  type PersonEventData,
+  reducePersonEvent,
+  validateLifts,
+  withoutLiftsOf,
+} from "./people.js";
+import {
   endPlotClaim,
   type PlotEventData,
   type PlotStanding,
@@ -170,9 +178,9 @@ import {
   validatePlots,
 } from "./plots.js";
 import {
-  taskBodies,
   type PromiseEventData,
   samePromise,
+  taskBodies,
   taskDone,
   validateWorldPromise,
   validateWorldPromises,
@@ -230,20 +238,12 @@ import {
 import {
   type Holder,
   holderSchema,
+  knowHowSchema,
+  tiredUntilSchema,
   type VisitorBody,
   validateVisitorBody,
   validateVisitorOrder,
-  knowHowSchema,
-  tiredUntilSchema,
 } from "./visitor-body.js";
-import {
-  characterHolder,
-  type Lift,
-  type PersonEventData,
-  reducePersonEvent,
-  validateLifts,
-  withoutLiftsOf,
-} from "./people.js";
 import {
   validateWellbeingPolicy,
   validateWellbeingState,
@@ -1290,7 +1290,8 @@ const STATE_PARTS: Partial<Record<keyof WorldState, StatePart>> = {
   lifecycle: statePart(validateLifecycleState, byObjectId, LIFECYCLE_MAX_ENTRIES),
   lifts: statePart(
     (changed) => {
-      if (Array.isArray(changed) ? changed.length > 0 : changed !== undefined) validateLifts(changed);
+      if (Array.isArray(changed) ? changed.length > 0 : changed !== undefined)
+        validateLifts(changed);
     },
     (r: Lift) => r.objectId,
     Number.POSITIVE_INFINITY,
@@ -1529,10 +1530,7 @@ function nextWorldState(before: WorldState, candidate: WorldState): WorldState {
     // The last exchange to end, claim and lift take their field with them.
     Object.keys(before).some(
       (key) =>
-        key !== "exchanges" &&
-        key !== "claims" &&
-        key !== "lifts" &&
-        !Object.hasOwn(copied, key),
+        key !== "exchanges" && key !== "claims" && key !== "lifts" && !Object.hasOwn(copied, key),
     )
   )
     return createWorldState(copied);

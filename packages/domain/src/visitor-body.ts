@@ -2,10 +2,10 @@ import type {
   EventId,
   ObjectId,
   PrincipalId,
+  SimTimeMs,
   SpaceId,
   WorldMembershipId,
   WorldPersonaId,
-  SimTimeMs,
 } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";

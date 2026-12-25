@@ -125,6 +125,8 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
   grant?(type: string): string;
   /** Residents perceive its acts, so a command reads the world's perception policy. */
   readonly perceived?: true;
+  /** Nothing it does reads what characters have learned, so a command does not load it. */
+  readonly unlearned?: true;
   /** The refusals of `decode`'s decision that the journal names as denials; all, unless given. */
   readonly recordedDenials?: readonly string[];
   /** Reads a command, or `undefined` when it isn't one of this family's. */

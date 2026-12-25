@@ -1,8 +1,8 @@
 import { decodeOpaqueId, type ObjectId, type SpatialFrameId } from "@clockgrove/contracts";
 import {
   borneBy,
-  carriedAlong,
   type CharacterEventData,
+  carriedAlong,
   characterHolder,
   entityIsActive,
   exchangesBrokenOff,

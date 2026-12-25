@@ -916,7 +916,8 @@ const HEADER_ONLY: ReadonlySet<string> = new Set([
 const asksOnly = (type: string): boolean =>
   type.startsWith("social.") ||
   type.startsWith("lift.") ||
-  type.startsWith("exchange.") || HEADER_ONLY.has(type);
+  type.startsWith("exchange.") ||
+  HEADER_ONLY.has(type);
 
 /** What a replayed event reads: its things with their place, and what it only asks about. */
 function replaySeeds(event: WorldEvent): PlaceSeeds {

@@ -65,8 +65,7 @@ export function parseKnowHow(
     return named;
   };
   const usedOn = ({ use, targetId }: { use?: unknown; targetId?: unknown }, at: string) => ({
-    use:
-      uses.find((one) => one === use) ?? fail(CODE, `${at}.use`, `expected ${uses.join(", ")}`),
+    use: uses.find((one) => one === use) ?? fail(CODE, `${at}.use`, `expected ${uses.join(", ")}`),
     targetId: thing(targetId, `${at}.targetId`),
   });
   const kinds = list(value, path).map((raw, i): KnowHow => {

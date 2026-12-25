@@ -68,6 +68,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
   events: [VISITOR_TRANSITION, VISITOR_MOBILITY],
   // What several carry out together is seen from both rooms.
   perceived: true,
+  unlearned: true,
   recordedDenials: ["entry-denied", "too-dark"],
   decode({ type, payload, installed, personaId }) {
     if (type === VISITOR_JOIN && holdsOnly(payload))

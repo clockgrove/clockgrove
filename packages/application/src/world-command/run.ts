@@ -119,7 +119,9 @@ export async function runWorldCommand(
   // A decision reads its actor's learned cognition only in a world whose declared actors learn: one
   // that declares perception and does not opt out of learning. The playground declares no perception.
   const learners =
-    behavior === undefined || beliefs === undefined || (visit && !visit.family.perceived)
+    behavior === undefined ||
+    beliefs === undefined ||
+    (visit && (!visit.family.perceived || visit.family.unlearned))
       ? []
       : (perception?.actors ?? []).filter((id) => learningOn(beliefs, id));
   const journalRequest: JournalExecuteRequest = {

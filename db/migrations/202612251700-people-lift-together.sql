@@ -193,12 +193,13 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
            ORDER BY visit.partition_sequence DESC LIMIT 1)
          UNION ALL
          -- Whoever bears a thing with others goes with it, though another of them led the way.
-         (SELECT visit.partition_sequence,
+         (SELECT borne.partition_sequence,
                  (SELECT field #>> '{1,1}'
-                    FROM jsonb_array_elements(visit.payload #> '{kernelEvent,1}') AS member
+                    FROM jsonb_array_elements(borne.members) AS member
                     CROSS JOIN LATERAL jsonb_array_elements(
                       CASE WHEN member ->> 0 = 'payload' THEN member #> '{1,1}' END) AS field
                    WHERE field ->> 0 = 'spaceId')
+            FROM (SELECT visit.partition_sequence, m.persona_id, visit.payload #> '{kernelEvent,1}' AS members
             FROM clockgrove.events AS visit
             JOIN clockgrove.world_memberships AS m
               ON (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id)
@@ -207,10 +208,17 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
            WHERE (visit.tenant_id, visit.world_id, visit.partition_id, visit.space_id)
                = (t, w, played.partition_id, played.space_id)
              AND visit.event_type = 'lift.carried' AND visit.privacy_class = 'public_scene'
-             AND position(to_json(m.persona_id)::text IN visit.payload::text) > 0
              AND visit.partition_sequence < played.partition_sequence
              AND (visit.timeline_id = tl
                OR (visit.timeline_id = cut.parent_timeline_id AND visit.partition_sequence <= cut.head_sequence))
-           ORDER BY visit.partition_sequence DESC LIMIT 1)) AS stood
+             ) AS borne
+           WHERE EXISTS (SELECT FROM jsonb_array_elements(borne.members) AS member
+                    CROSS JOIN LATERAL jsonb_array_elements(
+                      CASE WHEN member ->> 0 = 'payload' THEN member #> '{1,1}' END) AS field
+                    CROSS JOIN LATERAL jsonb_array_elements(
+                      CASE WHEN field ->> 0 = 'bearers' THEN field #> '{1,1}' END) AS bearer
+                    CROSS JOIN LATERAL jsonb_array_elements(bearer -> 1) AS named
+                   WHERE named ->> 0 = 'personaId' AND named #>> '{1,1}' = borne.persona_id)
+           ORDER BY borne.partition_sequence DESC LIMIT 1)) AS stood
         ORDER BY stood.partition_sequence DESC LIMIT 1), played.space_id)
 $$;
