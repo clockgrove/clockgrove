@@ -60,7 +60,7 @@ interface Case {
   readonly apart?: true;
 }
 
-const NOTE = "Look behind the lamp";
+const NOTE = "Rosebud behind the lamp";
 /** One act of every family; those of the lighthouse come in the order one guest can do them. */
 const lighthouse = {
   bringing: {
@@ -70,7 +70,7 @@ const lighthouse = {
   },
   marking: {
     words: `I scribble ${NOTE} across my snap.`,
-    picks: act("write", { target: "*" }, blanks({ a0_first: "3 Look", a0_last: "6 lamp" })),
+    picks: act("write", { target: "*" }, blanks({ a0_first: "3", a0_last: "6" })),
     became: { kind: "write", target: expect.any(String) },
     records: [{ type: "visitor.written", payload: { mediaId: PHOTO } }],
     apart: true,
@@ -127,14 +127,7 @@ const lighthouse = {
     ],
   },
 } satisfies Partial<Record<VisitorFamilyId, Case>>;
-const tearing = {
-  tear: {
-    words: "I rip my snap to shreds.",
-    picks: act("tear", { target: "*" }),
-    became: { kind: "tear", target: expect.any(String) },
-    records: [{ type: "visitor.use", payload: { use: "tear" } }],
-  },
-} satisfies Readonly<Record<string, Case>>;
+const TEAR = "I rip my snap to shreds.";
 const town = {
   commons: {
     words: "I could knock up a lamp from that clay.",
@@ -196,14 +189,14 @@ const building = {
       "build",
       {},
       blanks({
-        a0_first: "10 low",
-        a0_last: "11 door",
-        a1_first: "16 green",
-        a1_last: "17 door",
-        a2_first: "3 the",
-        a2_last: "4 Snug",
-        a3_first: "5 a",
-        a3_last: "7 nook",
+        a0_first: "10",
+        a0_last: "11",
+        a1_first: "16",
+        a1_last: "17",
+        a2_first: "3",
+        a2_last: "4",
+        a3_first: "5",
+        a3_last: "7",
       }),
     ),
     became: {
@@ -234,7 +227,7 @@ const building = {
     picks: act(
       "describe",
       { spaceId: LOT },
-      blanks({ a0_first: "4 the", a0_last: "5 Den", a1_first: "6 a", a1_last: "8 cave" }),
+      blanks({ a0_first: "4", a0_last: "5", a1_first: "6", a1_last: "8" }),
     ),
     became: { kind: "describe", spaceId: LOT, name: "the Den", description: "a cold cave" },
     records: [
@@ -249,7 +242,7 @@ const building = {
     picks: act(
       "name",
       { objectId: "made-1" },
-      blanks({ a0_first: "4 Wick", a0_last: "4 Wick", a1_first: "5 small", a1_last: "7 bright" }),
+      blanks({ a0_first: "4", a0_last: "4", a1_first: "5", a1_last: "7" }),
     ),
     became: { kind: "name", objectId: "made-1", name: "Wick", description: "small and bright" },
     records: [
@@ -326,7 +319,6 @@ const UNSAID_BLANKS = ["a0_last", ...[1, 2, 3].flatMap((at) => [`a${at}_first`, 
 const script = Object.fromEntries(
   Object.values({
     ...lighthouse,
-    ...tearing,
     ...town,
     ...farm,
     ...building,
@@ -337,6 +329,7 @@ const script = Object.fromEntries(
 const refereeScript: RefereeScript = {
   ...script,
   [NONE]: { kind: "none" },
+  [TEAR]: act("tear", { target: "*" }),
   [STORE]: act("move", { exit: "east" }),
   // A second consultation would be refused.
   [ONCE]: [act("say"), { refused: "referee-budget" }],
@@ -490,8 +483,14 @@ it("turns a guest's own words into one act of every family, or none", {
     WHERE concat(convert_from(r.command_bytes,'UTF8'),r::text,e::text,d::text) LIKE $1`;
   // The words they said aloud are found where a writing's are not.
   expect(await read(recorded, ["%kettle%"], guest!.principal_id)).not.toEqual([{ holding: 0 }]);
-  expect(await read(recorded, [`%${NOTE}%`], guest!.principal_id)).toEqual([{ holding: 0 }]);
-  await sayEach(world, token, tearing);
+  for (const part of [NOTE, "Rosebud"])
+    expect(await read(recorded, [`%${part}%`], guest!.principal_id)).toEqual([{ holding: 0 }]);
+  // Words that would tear it up are only warned of: it is torn by naming the thing on the player's yes.
+  const warned = (await call("shared_attempt", { token, text: TEAR })).value.outcome;
+  expect(warned).toMatchObject({ status: "refused", code: "confirmation-required" });
+  expect((await call("shared_play", print)).value.media.words).toContain(NOTE);
+  const tear = await call("shared_tear", { ...print, confirm: warned.confirm });
+  expect(tear.value.outcome.status).toBe("committed");
   expect((await call("shared_play", print)).value.outcome.code).toBe("unplayable");
 
   // The same attempt sent again answers from its receipts: the model is not asked a second time.

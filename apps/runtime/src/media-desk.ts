@@ -317,6 +317,8 @@ export type MediaItemState = "kept" | "words" | "erased";
 
 export interface MediaItem extends MediaReceipt {
   readonly state: MediaItemState;
+  /** Being erased, as a torn thing's item is: nobody reads its words or opens its file any more. */
+  readonly closed?: true;
 }
 
 // A receipt lives 7 days from before its item's erase; the marker outlives it, with a day to spare.
@@ -477,12 +479,13 @@ export class PostgreSqlMediaItems implements MediaItems {
       { authorization, begin: "BEGIN READ ONLY" },
       () =>
         this.client.query(
-          "SELECT kind, words, state FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3",
+          `SELECT kind, words, state, clockgrove.media_desk_closed(tenant_id, world_id, item_id) AS closed
+             FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3`,
           [scope.tenantId, scope.worldId, item],
         ),
     );
     const row = rows[0] as
-      | { kind: MediaKind; words: string | null; state: MediaItemState }
+      | { kind: MediaKind; words: string | null; state: MediaItemState; closed: boolean }
       | undefined;
     // Only a `kept` item has a file at the desk.
     return (
@@ -492,6 +495,7 @@ export class PostgreSqlMediaItems implements MediaItems {
         keep: row.state === "kept" ? "file" : "words",
         words: row.words ?? "",
         state: row.state,
+        ...(row.closed && { closed: true as const }),
       }
     );
   }
@@ -1345,8 +1349,9 @@ async function collected(
     row.state === "passed"
       ? await port.items((store) => store.find(authorization, scope, row.item as string))
       : undefined;
-  // An item erased since is no longer in the world: the ticket alone says it passed.
-  if (item === undefined || item.state === "erased") return { status: 200, body: { ticket } };
+  // An item erased since, or being erased, is no longer in the world: the ticket alone says it passed.
+  if (item === undefined || item.state === "erased" || item.closed)
+    return { status: 200, body: { ticket } };
   return {
     status: 200,
     body: { ticket, words: item.words, kept: item.state === "kept" ? "file" : "words" },
@@ -1681,7 +1686,7 @@ export async function ownMedia(
   item: string,
 ): Promise<Openable | undefined> {
   const own = await port.items((store) => store.find(authorization, scope, item));
-  if (own?.state !== "kept") return undefined;
+  if (own?.state !== "kept" || own.closed) return undefined;
   const kind = own.kind === "photo" ? "photograph" : "recording";
   return { kind, words: own.words, late: false, mediaId: item };
 }

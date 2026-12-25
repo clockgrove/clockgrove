@@ -829,7 +829,12 @@ export class PostgreSqlCommandOwner {
   }
 
   /** Who left the photo, recording or film a visitor names, and when (`shared_who_left`). */
-  async visitorLeft(scope: RuntimeScope, context: TrustedExecutionContext, target: string) {
+  async visitorLeft(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    target: string,
+    before?: string,
+  ) {
     const read = await this.visitorRead(scope, context);
     const { authorization, state, resources, visitor } = read;
     return readVisitorLeft(
@@ -845,6 +850,7 @@ export class PostgreSqlCommandOwner {
         person: publicVisitor,
       },
       target,
+      before,
     );
   }
 

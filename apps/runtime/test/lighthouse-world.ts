@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
@@ -132,7 +132,14 @@ export async function lighthouseWorld(
         MEDIA_DESK_ISSUER: "clockgrove-local",
       } as unknown as Parameters<typeof syncMediaDesk>[0]);
     };
-    await run({ ...(await opened(live)), desk, sql, catchUp, logged });
+    /** Whether the host's own files, the kept `/mcp` commands and answers among them, hold `text`. */
+    const stored = async (text: string) => {
+      const files = await readdir(games, { recursive: true, withFileTypes: true });
+      const held = files.filter((file) => file.isFile());
+      const read = held.map((file) => readFile(path.join(file.parentPath, file.name)));
+      return (await Promise.all(read)).some((bytes) => bytes.includes(text));
+    };
+    await run({ ...(await opened(live)), desk, sql, catchUp, stored, logged });
   });
 }
 
@@ -140,6 +147,7 @@ interface LighthouseWorld extends Awaited<ReturnType<typeof opened>> {
   readonly desk: Awaited<ReturnType<typeof standInDesk>>;
   readonly sql: (statement: string) => Promise<string>;
   readonly catchUp: () => Promise<void>;
+  readonly stored: (text: string) => Promise<boolean>;
   readonly logged: readonly string[];
 }
 
@@ -183,7 +191,7 @@ async function opened(live: LocalWorldReady) {
     const sent = { ...body, command: encodeCanonicalNode(command) };
     const again = () => post("/v1/runtime/commands", sent, token);
     const answer = await again();
-    return { status: answer.status, text: await answer.text(), again };
+    return { status: answer.status, text: await answer.text(), id: command.commandId, sent, again };
   };
   const move = async (token: string, kind: string, objectId: string, scope?: Body) =>
     (await send(token, { kind: "mobility", action: { kind, objectId } }, scope)).status;

@@ -131,3 +131,14 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
        WHERE (gone.tenant_id, gone.world_id, gone.item_id) = (t, w, kept.item_id))
 $$;
 REVOKE ALL ON FUNCTION clockgrove.played_media_words(text,text,text) FROM PUBLIC;
+
+-- Whether an item is being erased, as a torn one is (issue 1932): not even its sender reads its words or
+-- opens its file while the desk has yet to confirm. NULL without the tenant's runtime context.
+CREATE FUNCTION clockgrove.media_desk_closed(t text, w text, item text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT EXISTS (SELECT FROM clockgrove.media_desk_gone AS gone
+    WHERE (gone.tenant_id, gone.world_id, gone.item_id) = (t, w, item))
+  WHERE clockgrove.has_runtime_context(t)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.media_desk_closed(text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.media_desk_closed(text, text, text) TO clockgrove_runtime;

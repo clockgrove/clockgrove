@@ -373,8 +373,9 @@ An attempt in words alone is kept as an id: its sentence waits in `media_writing
 settled, and the authority decision then records it. A sentence that becomes
 [writing on a brought thing](media-desk.md#writing-on-it-tearing-it-up-and-answering-it) is never
 recorded: the choice says only where in it the writing stands, and `<attempt>:act` is a
-`visitor.write` whose words are screened, kept and erased as a named one's. An exact retry is known
-by its command ID.
+`visitor.write` whose words are screened, kept and erased as a named one's. The id is made
+from the command ID and the words, so the same ID with other words is `command_id_reused`. The words'
+answers are recorded as word numbers alone.
 
 Words that fit nothing are refused with `no-effect` and up to four acts open now.
 Joining and withdrawing media are not on the list; [leaving](#leaving) is. A list too long for

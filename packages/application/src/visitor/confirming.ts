@@ -18,16 +18,22 @@ export function confirmationOf(payload: VisitorPayload) {
 
 /**
  * An act that can end or break a thing for good is warned of once, and runs only when the visitor
- * confirms that same act: `named` is what they asked, and the hash binds it to this scene.
+ * confirms that same act: `named` is what they asked, and the hash binds it to this scene. With
+ * `anyScene` the warning holds whatever else moves meanwhile: the act turns on the named thing alone.
  */
-export function confirming(act: VisitorAct, named: object, confirmed: boolean) {
+export function confirming(
+  act: VisitorAct,
+  named: object,
+  confirmed: boolean,
+  { anyScene = false }: { readonly anyScene?: boolean } = {},
+) {
   const { command } = act.request;
   const actHash = () =>
     sha256Hex(
       canonicalBytes({
         target: command.target,
         partitionId: act.state.partitionId,
-        revision: act.state.revision,
+        ...(!anyScene && { revision: act.state.revision }),
         spaceId: act.spaceId,
         policy: act.installed.contentHash,
         principalId: act.principalId,
@@ -49,12 +55,18 @@ export function confirming(act: VisitorAct, named: object, confirmed: boolean) {
     warning(
       targetId: string,
       effect: VisitorUseTransition["condition"],
-      { use, breaking, killed }: { use: string; breaking?: boolean; killed?: boolean },
+      {
+        use,
+        breaking,
+        killed,
+        torn,
+      }: { use: string; breaking?: boolean; killed?: boolean; torn?: boolean },
     ): WorldCommandAppend | undefined {
       if (confirmed) return;
       const target = visitorItemById(act.policy, targetId)!;
       if (
         !killed &&
+        !torn &&
         !(breaking && effect.broken) &&
         !target.irreversible &&
         !target.irreversibleUses?.some((declared) => declared === use)
@@ -63,7 +75,9 @@ export function confirming(act: VisitorAct, named: object, confirmed: boolean) {
       const verb = effect.broken ? "break" : effect.consumed ? "consume" : "change";
       const reason = killed
         ? `This will end ${target.name}’s life.`
-        : `This will permanently ${verb} ${target.name}.`;
+        : torn
+          ? `This will tear up ${target.name} for good: its file and words are erased and can’t be brought back.`
+          : `This will permanently ${verb} ${target.name}.`;
       return {
         outcome: "rejected",
         visitorDenial: "policy-denied",

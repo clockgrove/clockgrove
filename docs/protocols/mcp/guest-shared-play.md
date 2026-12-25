@@ -14,8 +14,8 @@ Otherwise `guests-not-shared`.
 - `shared_wait {placeId?}`.
 - `shared_commons {kind,...}` [builds/makes/votes/farms/trades](../../../packages/kernel/docs/commons.md#on-a-live-world).
 - `shared_bring {item,key?}`/`shared_play {target,key?}` [bring/play media](../media-desk.md#bringing-it-into-the-world). A play takes `presents?` and adds [`media`](../media-desk.md#opening-it).
-- `shared_write {target,text,key?}`, `shared_tear {target,key?}`, `shared_reply {target,with,key?}`: [change one you hold](../media-desk.md#writing-on-it-tearing-it-up-and-answering-it).
-- `shared_who_left {target}`: who left it, when, what was done since.
+- `shared_write {target,text,key?}`, `shared_tear {target,confirm?,key?}`, `shared_reply {target,with,key?}`: [change one you hold](../media-desk.md#writing-on-it-tearing-it-up-and-answering-it).
+- `shared_who_left {target,before?}`: who left it, when, what was done since.
 - `shared_media`/`shared_media_page`/`shared_media_bring`: [desk](../media-desk.md#the-upload-page) notice, tickets, link, file. [`shared_media_delete {thingId?,item?}`](../media-desk.md#deleting-it).
 - `shared_plot {plotId?,since?}` reads [your plot](../../../packages/kernel/docs/commons.md#visitor-plots) or open plots.
 - `start_world {entry?,key?}`, `enter_world {invitation?,worldId?}`, `invite_to_world {kind?}`: [private worlds](../private-worlds.md).

@@ -27,7 +27,7 @@ declare module "../family.js" {
   interface VisitorFamilies {
     using:
       | { readonly objectUse: ObjectUse; readonly confirmCommandId?: string }
-      | { readonly tear: { readonly target: string } };
+      | { readonly tear: { readonly target: string }; readonly confirmCommandId?: string };
   }
 }
 
@@ -83,7 +83,8 @@ function recordUse(
   );
 }
 
-function tear(act: VisitorAct, target: string): WorldCommandAppend {
+/** Warned of first, whether named or found in a player's own words: nothing brings the file back. */
+function tear(act: VisitorAct, target: string, confirmCommandId?: string): WorldCommandAppend {
   // Its file is the live world's too, and can't be put back there.
   if (act.locked.physicalBranch)
     return refused({
@@ -91,7 +92,12 @@ function tear(act: VisitorAct, target: string): WorldCommandAppend {
       reason: "Nothing can be torn up in a preview: its file belongs to the live world.",
     });
   const torn = tearThing(act.policy, act.current, act, target);
-  return torn.ok ? recordUse(act, torn.state, torn.transition) : refused(torn);
+  if (!torn.ok) return refused(torn);
+  const { targetId, condition, use } = torn.transition;
+  const confirm = confirming(act, { targetId }, confirmCommandId !== undefined, { anyScene: true });
+  if (!confirm.matches()) return confirm.mismatch();
+  const warned = confirm.warning(targetId, condition, { use, torn: true });
+  return warned ?? recordUse(act, torn.state, { confirmed: true, ...torn.transition });
 }
 
 export const usingFamily: VisitorFamily<"using"> = {
@@ -101,9 +107,9 @@ export const usingFamily: VisitorFamily<"using"> = {
   perceived: true,
   decode({ type, payload }) {
     if (type === VISITOR_TEAR) {
-      const { target } = payload;
-      return holdsOnly(payload, "target") && validSpeechText(target)
-        ? joined({ tear: { target } })
+      const { target, confirmCommandId: _, ...rest } = payload;
+      return holdsOnly({ ...rest, target }, "target") && validSpeechText(target)
+        ? joined({ tear: { target }, ...confirmationOf(payload) })
         : undefined;
     }
     const confirmation = confirmationOf(payload);
@@ -151,7 +157,7 @@ export const usingFamily: VisitorFamily<"using"> = {
   ],
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, decided) {
-    if ("tear" in decided) return tear(act, decided.tear.target);
+    if ("tear" in decided) return tear(act, decided.tear.target, decided.confirmCommandId);
     const { objectUse, confirmCommandId } = decided;
     const { policy, current } = act;
     const held = heldBy(act);

@@ -1,19 +1,23 @@
 // test-tier: 0
-// test-seconds: 20
+// test-seconds: 25
 // test-claim: Whoever holds a brought photo or recording writes on it, tears it up for good or answers it with their
 //  own, over /mcp and HTTP, in the shared world and a private one, and the world tells each finder so.
 // Issue 1932. Real dev:world: PostgreSQL, workerd, HTTP and /mcp; the desk is a loopback stand-in.
+import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 
 const WORDS = "A red door with the number nine.";
 const LAMP = "Look behind the lamp.";
 const OIL = "Bring oil.";
+const CHANGED = "Bring rope.";
+const ALOUD = "Who left this here?";
 const TOLD = `Written on it: “${LAMP}”\nWritten on it: “${OIL}”\n${WORDS}`;
 const CARD = "my card is 4111 1111 1111 1111";
 
 it("lets a holder write on, tear up and answer what was left, for every finder to know", async () => {
-  await lighthouseWorld(WORDS, async ({ live, desk, sql, catchUp, tool, post, send, move }) => {
+  await lighthouseWorld(WORDS, async (world) => {
+    const { live, desk, sql, catchUp, stored, tool, post, send, move } = world;
     const [ada, bo] = [await tool("shared_join", {}), await tool("shared_join", {})];
     const { notice } = await tool("shared_media", { token: ada.token });
     expect(notice.seenBy).toContain("write on it, tear it up or answer it");
@@ -22,7 +26,18 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
       const page = await tool("shared_media_page", { token, kind, agree: notice.version });
       const item = await desk.upload(page.pageUrl, kind, `door.${kind}`);
       await tool("shared_media_bring", { token, ticketId: page.ticketId });
-      return { item, thing: (await tool("shared_bring", { token, item })).outcome.thingId };
+      const { outcome } = await tool("shared_bring", { token, item });
+      return { item, ticketId: page.ticketId, thing: outcome.thingId };
+    };
+    /** Tears it up over HTTP: warned of first, then confirmed. */
+    const tear = async ({ token }: Body, target: string, scope?: Body) => {
+      const warned = await send(token, { kind: "tear", target }, scope);
+      expect([warned.status, warned.text]).toEqual([
+        409,
+        expect.stringContaining("confirmation-required"),
+      ]);
+      const confirmed = { kind: "tear", target, confirmCommandId: warned.id };
+      return (await send(token, confirmed, scope)).status;
     };
     const write = async ({ token }: Body, target: string, text: string, key?: string) =>
       (await tool("shared_write", { token, target, text, ...(key && { key }) })).outcome;
@@ -53,6 +68,19 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     const second = await send(bo.token, { kind: "write", target: photo.thing, text: OIL });
     expect([second.status, (await second.again()).status]).toEqual([200, 200]);
     expect(await sql(writings)).toBe("2");
+    // The same command with other words is another command, not the first one's answer.
+    const command = decodeCanonicalNode(second.sent.command) as Body;
+    command.payload.text = CHANGED;
+    const changed = { ...second.sent, command: encodeCanonicalNode(command) };
+    const reused = await post("/v1/runtime/commands", changed, bo.token);
+    expect([reused.status, await reused.json()]).toMatchObject([
+      409,
+      { error: "command_id_reused" },
+    ]);
+    expect(await sql(writings)).toBe("2");
+    // What a key keeps for its repeat has the words said aloud, and never the words written.
+    await tool("shared_say", { token: bo.token, text: ALOUD, key: "s" });
+    expect([await stored(ALOUD), await stored(LAMP)]).toEqual([true, false]);
 
     // Whoever looks later reads them, in the feed and in what they open; the journal never holds them.
     expect(await move(bo.token, "drop", photo.thing)).toBe(200);
@@ -76,13 +104,34 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
 
     // Torn while the desk is away, it is closed to everyone at once, and erased once the desk is back.
     expect(await move(ada.token, "pickup", photo.thing)).toBe(200);
+    // The first ask only warns, and a warning of one thing confirms no other.
+    const warned = await tool("shared_tear", { token: ada.token, target: photo.thing });
+    expect(warned.outcome).toMatchObject({
+      code: "confirmation-required",
+      reason: expect.stringContaining("erased"),
+      confirm: expect.any(String),
+    });
+    expect((await play(ada, photo.thing)).media.words).toBe(TOLD);
+    const other = await bring(ada, "photo");
+    const { confirm } = warned.outcome;
+    const mistaken = { token: ada.token, target: other.thing, confirm };
+    expect((await tool("shared_tear", mistaken)).outcome.code).toBe("invalid-input");
+    const collect = async () => {
+      const ticket = { version: 1, ...live.scope, ticketId: photo.ticketId };
+      return (await (await post("/v1/runtime/media/collect", ticket, ada.token)).json()) as Body;
+    };
+    expect((await collect()).words).toBe(WORDS);
     desk.state.down = true;
-    expect((await send(ada.token, { kind: "tear", target: photo.thing })).status).toBe(200);
+    expect(await tear(ada, photo.thing)).toBe(200);
     const event = { version: 1, ...live.scope, event: seen.outcome.eventId };
     expect((await post("/v1/runtime/media/open", event, ada.token)).status).toBe(404);
     expect((await play(ada, photo.thing)).outcome.code).toBe("unplayable");
     desk.state.down = false;
     expect(desk.files.has(photo.item)).toBe(true);
+    // Not even its sender gets the words by its ticket, or the file the desk still has by its item.
+    expect(Object.keys(await collect())).toEqual(["ticket"]);
+    const own = { version: 1, ...live.scope, item: photo.item };
+    expect((await post("/v1/runtime/media/file", own, ada.token)).status).toBe(404);
     await catchUp();
     expect(desk.files.has(photo.item)).toBe(false);
     const kept = `SELECT state||coalesce(words,'') FROM clockgrove.media_desk_items WHERE item_id='${photo.item}'`;
@@ -94,9 +143,10 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
       by: { id: ada.personaId, name: "You" },
     });
     // With the desk there, tearing has erased the file before it answers.
-    const other = await bring(ada, "photo");
-    const tear = await tool("shared_tear", { token: ada.token, target: other.thing });
-    expect([tear.outcome.status, desk.files.has(other.item)]).toEqual(["committed", false]);
+    const once = { token: ada.token, target: other.thing };
+    const { outcome } = await tool("shared_tear", once);
+    const torn = await tool("shared_tear", { ...once, confirm: outcome.confirm });
+    expect([torn.outcome.status, desk.files.has(other.item)]).toEqual(["committed", false]);
 
     // Deleting the photo leaves its answer whole, which names it no more.
     await tool("shared_media_delete", { token: ada.token, thingId: photo.thing });
@@ -115,11 +165,11 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     expect((await send(di.token, answer, mine)).status).toBe(200);
     expect((await play(di, door.thing)).media.words).toBe(`Written on it: “${LAMP}”\n${WORDS}`);
     expect(await move(di.token, "pickup", door.thing, mine)).toBe(200);
-    expect((await send(di.token, { kind: "tear", target: door.thing }, mine)).status).toBe(200);
+    expect(await tear(di, door.thing, mine)).toBe(200);
     expect((await play(di, door.thing)).outcome.code).toBe("unplayable");
     expect(desk.files.has(door.item)).toBe(false);
     const linked = ["answered", reel.thing];
     expect(await marks(di, door.thing)).toEqual(["brought", "left", "written", linked, "torn"]);
     expect(await marks(di, reel.thing)).toEqual(["brought", ["answers", door.thing]]);
   });
-}, 60_000);
+}, 120_000);

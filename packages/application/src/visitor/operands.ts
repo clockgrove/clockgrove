@@ -52,12 +52,16 @@ export type VisitorOperands =
   /** Amounts past any the act could take: never cut down to one it could. */
   | { readonly over: readonly string[] };
 
-/** The player's words in order, each with where it stands in what they said. */
+/**
+ * The player's words in order, each with where it stands in what they said. A label is only a word's
+ * place: the receipts of the call keep the labels answered, and the words may have to be erased.
+ */
 function wordsOf(said: string) {
   return [...new Intl.Segmenter("en", { granularity: "word" }).segment(said)]
     .filter(({ isWordLike }) => isWordLike)
     .map(({ segment, index }, at) => ({
-      label: `${at + 1} ${segment}`,
+      label: String(at + 1),
+      segment,
       from: index,
       to: index + segment.length,
     }));
@@ -76,7 +80,7 @@ export function operandQuestions(
 ): Readonly<Record<string, OperandQuestion>> {
   const words = Object.fromEntries([
     [NONE, "They do not say it."],
-    ...wordsOf(said).map(({ label }) => [label, null]),
+    ...wordsOf(said).map(({ label, segment }) => [label, segment]),
   ]);
   const question = (options: OperandQuestion["options"], instructions: string) =>
     ({ type: "choice", options, instructions: `${DATA} ${instructions}` }) as const;
@@ -87,7 +91,7 @@ export function operandQuestions(
           `a${index}_${end}`,
           question(
             words,
-            `Which is the ${end} word of the part of the action that gives ${ask.says}? Words are numbered in order. Leave out words that only introduce it.`,
+            `Which is the ${end} word of the part of the action that gives ${ask.says}? Each option is a word's number, in order, and the word. Leave out words that only introduce it.`,
           ),
         ]);
       if (ask.kind === "amount")

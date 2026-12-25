@@ -24,6 +24,7 @@ import {
   PostgreSqlJournalRangeSource,
   PostgreSqlSnapshotStore,
   PostgreSqlWorldProvisioningStore,
+  thingLeavings,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
@@ -121,9 +122,25 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
     const writing = "a".repeat(64);
     await sql(`INSERT INTO clockgrove.media_writings (tenant_id,world_id,writing_id,principal_id,words)
       VALUES ('${tenantId}','${worldId}','${writing}','${identity.principalId}','Noted')`);
+    const since = "b".repeat(64);
+    await sql(`INSERT INTO clockgrove.media_writings (tenant_id,world_id,writing_id,principal_id,words)
+      VALUES ('${tenantId}','${worldId}','${since}','${identity.principalId}','Noted since')`);
     await act("write", { target: kept.thing, writing }, "visitor.write");
     await act("answer", { target: floor.thing, with: kept.thing }, "visitor.reply");
-    await act("tear", { target: torn.thing }, "visitor.tear");
+    const tear = { target: torn.thing };
+    expect((await submit("warned", tear, null, identity, "visitor.tear")).value).toMatchObject({
+      refusal: { code: "confirmation-required" },
+    });
+    const { commandId: confirmCommandId } = await submit(
+      "warned",
+      tear,
+      null,
+      identity,
+      "visitor.tear",
+    );
+    // The warning holds though the world has moved on since.
+    await act("write-since", { target: torn.thing, writing: since }, "visitor.write");
+    await act("tear", { ...tear, confirmCommandId }, "visitor.tear");
     await act("drop-torn", { kind: "drop", objectId: torn.thing });
 
     // Nothing deleted yet: the replay is the committed state, byte for byte.
@@ -255,5 +272,32 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
     });
     // From a snapshot taken after the deletions, the same.
     expect(text((await replayed()).state)).toBe(text(after.state));
+
+    // A thing answered more often than one telling holds: every link is told, a page at a time.
+    const answers: string[] = [];
+    for (let n = 1; n <= 21; n++) {
+      const { thing } = await bring(`reply-${n}`, "photo");
+      await act(`reply-${n}`, { target: kept.thing, with: thing }, "visitor.reply");
+      answers.push(thing);
+    }
+    const told = (before?: string) =>
+      withClient(fixture.environment, (client) =>
+        thingLeavings(
+          client,
+          authorization,
+          { ...target, ...route, ...identity },
+          kept.thing,
+          after.head + 1_000n,
+          before,
+        ),
+      );
+    const latest = await told();
+    expect(latest.marks.map(({ other }) => other)).toEqual(answers.slice(1));
+    const first = await told(latest.earlier);
+    expect(first.marks.map(({ act: done, other }) => [done, other])).toEqual([
+      ["written", null],
+      ["answered", answers[0]],
+    ]);
+    expect(first.earlier).toBeUndefined();
   });
 });

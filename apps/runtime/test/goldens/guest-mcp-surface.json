@@ -2362,7 +2362,7 @@
         },
         {
           "name": "shared_attempt",
-          "description": "Do what the player says, in their exact words: an AI picks the one act of this world's list that fits, and it happens as if named, or none does and nothing happens. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+          "description": "Do what the player says, in their exact words: an AI picks the one act of this world's list that fits, and it happens as if named, or none does and nothing happens. Tearing something up is only warned of (`confirmation-required`): on the player's yes, call shared_tear with the thing and the `confirm` given. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -2502,7 +2502,7 @@
         },
         {
           "name": "shared_who_left",
-          "description": "Ask who left a photo, recording or film that is in reach here or in your hands, when, and what was done to it since. `target` is the thing's id or name from shared_look. `by` is who last put it down, or brought it (null when the world's author put it there), `at` the world's own day and time, and `causes` the recorded events that say so, then who wrote on it, tore it up or answered it, a link's other side as `thing`. It never says what the thing holds: use shared_play for that.",
+          "description": "Ask who left a photo, recording or film that is in reach here or in your hands, when, and what was done to it since. `target` is the thing's id or name from shared_look. `by` is who last put it down, or brought it (null when the world's author put it there), `at` the world's own day and time, and `causes` the recorded events that say so, then who wrote on it, tore it up or answered it, a link's other side as `thing`. A thing with many of those tells the latest and gives `earlier`: pass it as `before` for the ones before them. It never says what the thing holds: use shared_play for that.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -2511,6 +2511,10 @@
                 "minLength": 1
               },
               "target": {
+                "type": "string",
+                "minLength": 1
+              },
+              "before": {
                 "type": "string",
                 "minLength": 1
               }
@@ -2568,7 +2572,7 @@
         },
         {
           "name": "shared_tear",
-          "description": "Tear up or break a photo or recording in your hands, for good: its file and words are erased, nobody can view or play it again, and the world records that you did it. Ask your player first: it can't be undone. `target` is its id or name from shared_look. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+          "description": "Tear up or break a photo or recording in your hands, for good: its file and words are erased, nobody can view or play it again, and the world records that you did it. It can't be undone, so the first call only warns, with code `confirmation-required`, the loss in `reason` and a `confirm`: tell your player, and only on their yes call again with the same `target` and that `confirm`. `target` is its id or name from shared_look. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -2577,6 +2581,10 @@
                 "minLength": 1
               },
               "target": {
+                "type": "string",
+                "minLength": 1
+              },
+              "confirm": {
                 "type": "string",
                 "minLength": 1
               },
@@ -5922,7 +5930,7 @@
         },
         {
           "name": "shared_attempt",
-          "description": "Do what the player says, in their exact words: an AI picks the one act of this world's list that fits, and it happens as if named, or none does and nothing happens. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+          "description": "Do what the player says, in their exact words: an AI picks the one act of this world's list that fits, and it happens as if named, or none does and nothing happens. Tearing something up is only warned of (`confirmation-required`): on the player's yes, call shared_tear with the thing and the `confirm` given. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -6062,7 +6070,7 @@
         },
         {
           "name": "shared_who_left",
-          "description": "Ask who left a photo, recording or film that is in reach here or in your hands, when, and what was done to it since. `target` is the thing's id or name from shared_look. `by` is who last put it down, or brought it (null when the world's author put it there), `at` the world's own day and time, and `causes` the recorded events that say so, then who wrote on it, tore it up or answered it, a link's other side as `thing`. It never says what the thing holds: use shared_play for that.",
+          "description": "Ask who left a photo, recording or film that is in reach here or in your hands, when, and what was done to it since. `target` is the thing's id or name from shared_look. `by` is who last put it down, or brought it (null when the world's author put it there), `at` the world's own day and time, and `causes` the recorded events that say so, then who wrote on it, tore it up or answered it, a link's other side as `thing`. A thing with many of those tells the latest and gives `earlier`: pass it as `before` for the ones before them. It never says what the thing holds: use shared_play for that.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -6071,6 +6079,10 @@
                 "minLength": 1
               },
               "target": {
+                "type": "string",
+                "minLength": 1
+              },
+              "before": {
                 "type": "string",
                 "minLength": 1
               }
@@ -6128,7 +6140,7 @@
         },
         {
           "name": "shared_tear",
-          "description": "Tear up or break a photo or recording in your hands, for good: its file and words are erased, nobody can view or play it again, and the world records that you did it. Ask your player first: it can't be undone. `target` is its id or name from shared_look. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+          "description": "Tear up or break a photo or recording in your hands, for good: its file and words are erased, nobody can view or play it again, and the world records that you did it. It can't be undone, so the first call only warns, with code `confirmation-required`, the loss in `reason` and a `confirm`: tell your player, and only on their yes call again with the same `target` and that `confirm`. `target` is its id or name from shared_look. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -6137,6 +6149,10 @@
                 "minLength": 1
               },
               "target": {
+                "type": "string",
+                "minLength": 1
+              },
+              "confirm": {
                 "type": "string",
                 "minLength": 1
               },

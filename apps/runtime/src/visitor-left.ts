@@ -35,6 +35,7 @@ export async function readVisitorLeft(
   client: Parameters<typeof thingLeavings>[0],
   read: Read,
   target: string,
+  before?: string,
 ) {
   const { sight, state, personaId } = read;
   const { policy, anchor, possessions, observer } = sight;
@@ -61,12 +62,13 @@ export async function readVisitorLeft(
   const { proper, article } = nameReading(item);
   const thing = proper ? item.name : `${article ?? "the"} ${item.name}`;
   const dayLength = behaviorPolicy(read.resources)?.environment?.dayLengthMs ?? DAY_MS;
-  const { leavings, marks } = await thingLeavings(
+  const { leavings, marks, earlier } = await thingLeavings(
     client,
     read.authorization,
     read.visitor,
     resolved.objectId,
     read.head,
+    before,
   );
   const person = (id: string) =>
     id === personaId ? { ...read.person(id), name: "You" } : read.person(id);
@@ -105,5 +107,6 @@ export async function readVisitorLeft(
     at: last?.at ?? null,
     text: last?.text ?? leftSentence(thing),
     causes: [...causes, ...marked],
+    ...(earlier !== undefined && { earlier }),
   } as const;
 }

@@ -191,6 +191,7 @@ import { handleGuestMcpRequest } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { guestIssuerPort } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
+import { heldWordsId } from "./held-words.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
   isPrivateGamesRoute,
@@ -3699,16 +3700,20 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         withHyperdrivePostgreSqlClient(connection, (client) =>
           openedMedia(client, worldAuthorization(context), scope, event, OPEN_WITHIN_S),
         ),
-      writings: {
-        hold: (scope, context, writing, words) =>
-          withHyperdrivePostgreSqlClient(connection, (client) =>
-            holdMediaWriting(client, worldAuthorization(context), scope, writing, words),
-          ),
-        drop: (scope, context, writing) =>
-          withHyperdrivePostgreSqlClient(connection, (client) =>
-            dropMediaWriting(client, worldAuthorization(context), scope, writing),
-          ),
-      },
+      // Without the secret that names them no words are held apart, so none can be written.
+      ...(env.RUNTIME_SIGNING_SECRET && {
+        writings: {
+          id: heldWordsId(env.RUNTIME_SIGNING_SECRET),
+          hold: (scope, context, writing, words) =>
+            withHyperdrivePostgreSqlClient(connection, (client) =>
+              holdMediaWriting(client, worldAuthorization(context), scope, writing, words),
+            ),
+          drop: (scope, context, writing) =>
+            withHyperdrivePostgreSqlClient(connection, (client) =>
+              dropMediaWriting(client, worldAuthorization(context), scope, writing),
+            ),
+        },
+      }),
       eraseTorn: async (thing) => {
         const ports = mediaGonePorts(env);
         if (ports) await finishDue(ports, thing);
@@ -4172,11 +4177,11 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorPlot(scope, context, query),
           );
         },
-        visitorLeft: async (scope, context, target) => {
+        visitorLeft: async (scope, context, target, before) => {
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorLeft(scope, context, target),
+            owner.visitorLeft(scope, context, target, before),
           );
         },
         // A shared guest plays only the live timeline it was admitted to.

@@ -221,7 +221,6 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { WorldState } from "@clockgrove/domain";
-import { sha256Hex } from "@clockgrove/kernel";
 import {
   ActorMuteRefusedError,
   currentTrace,
@@ -494,6 +493,8 @@ export interface RuntimeOwnerBindings {
   ) => Promise<Openable | undefined>;
   /** Keeps a writing's checked words apart from the journal, for the command that names their id. */
   readonly writings?: {
+    /** The id that stands for a command's words, and only for those (`heldWordsId`). */
+    id(kind: "writing" | "attempt", commandId: string, words: string): Promise<string>;
     /** False when the command already holds other words. */
     hold(
       scope: RuntimeScope,
@@ -586,6 +587,7 @@ export interface RuntimeOwnerBindings {
       scope: RuntimeScope,
       context: TrustedContext,
       target: string,
+      before?: string,
     ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["visitorLeft"]>;
     /** A shared guest's perceptions since its last read (issue 1761). */
     guestPerceptions?(
@@ -1811,7 +1813,11 @@ export class RuntimeWorker {
     const scoped = kind === "visitorEvents" || kind === "visitorPlot" || kind === "visitorLeft";
     try {
       let input!: import("./guest-perceptions.js").VisitorEventQuery &
-        import("./visitor-plot.js").VisitorPlotQuery & { scope: unknown; target?: unknown };
+        import("./visitor-plot.js").VisitorPlotQuery & {
+          scope: unknown;
+          target?: unknown;
+          before?: unknown;
+        };
       const identified = await this.authenticator.identifyWith(request, async () => {
         input = (await request.json()) as typeof input;
         return scoped ? input?.scope : input;
@@ -1862,7 +1868,11 @@ export class RuntimeWorker {
         if (!read) throw new WorldOwnerUnavailableError();
         if (typeof input.target !== "string" || !input.target || input.target.length > 256)
           throw new ContractDecodeError("target", "expected a thing's id or name");
-        const result = await read(scope, context, input.target);
+        const { before } = input;
+        // As the last answer's `earlier` gave it: a place in the journal, within a bigint.
+        if (before !== undefined && (typeof before !== "string" || !/^\d{1,18}$/u.test(before)))
+          throw new ContractDecodeError("before", "expected the `earlier` of the last answer");
+        const result = await read(scope, context, input.target, before);
         note.outcome = result.ok ? "read" : "refused";
         return jsonResponse(result, result.ok ? 200 : 409);
       }
@@ -1940,12 +1950,14 @@ export class RuntimeWorker {
           // The words can be erased, so from here on the command carries only their id. An attempt in
           // words alone may become a writing, so it holds its own the same way.
           let payload: object | undefined;
+          const { commandId } = input.command;
           if (input.command.type === VISITOR_WRITE) {
-            writing = heldWriting(input.command);
+            writing = await this.holdWords("writing", commandId, writingOf(input.command));
             const { target } = input.command.payload as { target?: unknown };
             payload = { schemaVersion: 1, target, writing: writing.id };
           } else if (input.command.type === VISITOR_REFEREE && this.bindings.writings) {
-            attempt = heldAttempt(input.command);
+            const words = attemptOf(input.command);
+            if (words !== undefined) attempt = await this.holdWords("attempt", commandId, words);
             if (attempt) payload = { schemaVersion: 1, held: attempt.id };
           }
           if (payload) {
@@ -2000,7 +2012,7 @@ export class RuntimeWorker {
     // The choice says where in the player's words the writing stands: they themselves are in no record.
     const writing =
       writes && said !== undefined
-        ? holdWords("writing", id, said.slice(writes.from, writes.to))
+        ? await this.holdWords("writing", id, said.slice(writes.from, writes.to))
         : undefined;
     const payload = writing ? { ...offer.payload, writing: writing.id } : offer.payload;
     const { personaId, worldMembershipId } = context;
@@ -2445,6 +2457,17 @@ export class RuntimeWorker {
         input !== undefined && isVisitorCommand(input.command.type),
       );
     }
+  }
+
+  /** Words as a command names them: their id stands for them, so changed words are another command. */
+  private async holdWords(
+    kind: "writing" | "attempt",
+    commandId: string,
+    words: string,
+  ): Promise<HeldWords> {
+    const { writings } = this.bindings;
+    if (writings === undefined) throw new WorldOwnerUnavailableError();
+    return { id: await writings.id(kind, commandId, words), words };
   }
 
   /** Holds a command's words while it is decided; only a writing on a thing keeps them. */
@@ -4848,30 +4871,23 @@ interface HeldWords {
   readonly words: string;
 }
 
-function holdWords(kind: "writing" | "attempt", commandId: string, words: string): HeldWords {
-  // Of the command's id alone, so a repeat names the same words and the id says nothing of them.
-  return { id: sha256Hex(new TextEncoder().encode(`${kind}/${commandId}`)), words };
-}
-
-function heldWriting({ commandId, payload }: WorldCommandInput["command"]): HeldWords {
+function writingOf({ payload }: WorldCommandInput["command"]): string {
   const { text } = payload as { text?: unknown };
   if (!validWriting(text) || Object.keys(payload as object).length !== 3)
     throw new ContractDecodeError(
       "payload",
       `expected a target and 1 to ${WRITING_LENGTH} characters`,
     );
-  return holdWords("writing", commandId, text);
+  return text;
 }
 
 /** The words of an attempt that is nothing else; one that names a thing or confirms is a strike. */
-function heldAttempt({ commandId, payload }: WorldCommandInput["command"]): HeldWords | undefined {
+function attemptOf({ payload }: WorldCommandInput["command"]): string | undefined {
   if (typeof payload !== "object" || payload === null) return undefined;
   const { action, held } = payload as { action?: unknown; held?: unknown };
   // Only this worker names held words.
   if (held !== undefined) throw new ContractDecodeError("payload", "expected an action");
-  return validSpeechText(action) && Object.keys(payload).length === 2
-    ? holdWords("attempt", commandId, action)
-    : undefined;
+  return validSpeechText(action) && Object.keys(payload).length === 2 ? action : undefined;
 }
 
 /** The free text a conversation call sends: Talk's text and a session's title. */
