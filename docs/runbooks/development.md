@@ -164,6 +164,9 @@ Details are in [infrastructure.md](infrastructure.md).
 
 - List every new workspace package in `pnpm-workspace.yaml`. Unlisted packages are not installed or checked.
 - Give every new app its own `.gitignore` for `node_modules/`, `dist/` and `.turbo/`. The root `.gitignore` covers only `packages/*`.
+- `packages/domain` and `packages/kernel` export what their modules mark: `// package-export: *` as a module's first line exports all of it; `// package-export` (or `// package-export as Name`) directly above a declaration exports that name.
+- `scripts/source-lists.mjs` makes those exports and the lists of visitor families, as git-ignored `*.list.ts`. Installs, `pnpm` scripts, tests and builds run it. In an editor, a new file shows after the next `pnpm` command.
+- `scripts/check-feature-lists.mjs` refuses a hand-kept list there, and an event type whose schema file is missing or misspelled.
 
 ## Dependency install scripts
 
@@ -320,4 +323,4 @@ pnpm run qualify:wave0
 - In GitHub Actions it requires every canonical receipt, the run and candidate identities and the full build inventory; both clone builds must equal the CI build.
 - Local receipts cover the local checks. See [Freezing Wave 0](wave0-evidence.md) for the staging evidence and review that settle the exit checklist.
 
-[word-budget]: # (3826)
+[word-budget]: # (3920)

@@ -165,6 +165,15 @@ Runtime grants: `SELECT, INSERT` on `authority_decisions`, `events` and `event_d
 
 Lock order: heads before `partition_states`; fence state only through `clockgrove.lock_partition_states`.
 
+### Event types
+
+An event type the database must know has a schema file of its own, which only adds rows:
+
+- `03_journal_event_<type>.sql`, in `clockgrove.event_type_uses`: replay gives `replayed` types, perception also `perceived` ones, and recall may quote `recalled` ones.
+- `08_cognition_event_<Type>.sql`, in `clockgrove.cognitive_event_types`, which the trigger `cognitive_events_type` holds each cognitive event to.
+
+A new type also needs a [named upgrade](#schema-upgrades) that inserts its rows. No runtime role reads either table.
+
 ### Critical lookup plans
 
 [`tests/database/journal-plans.mjs`](../../tests/database/journal-plans.mjs) checks `append_command` collision, dispatch and `begin_command` partition-head lookups. Run `node tests/database/journal-plans.mjs` (also in `pnpm run test:db`).
@@ -365,4 +374,4 @@ Fixture staging alone enables LOGIN with a dedicated generated password. Elsewhe
 
 Hold an exclusive session lock. Reconnect after loss/restart. Successors fence prior references, including pending OAuth connections. Prohibit transaction pooling, transparent reconnects and per-request adapters. Retain revocation tombstones for the installation’s lifetime.
 
-[word-budget]: # (4793)
+[word-budget]: # (4870)
