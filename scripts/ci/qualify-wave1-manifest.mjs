@@ -59,7 +59,7 @@ export async function receipt(directory, name, command, candidate) {
   return { name, command, status, exitCode, commit, tree, outputDigest, startedAt, completedAt };
 }
 
-/** Every committed scenario reference: file digest, bundle hash and the pack artifact it was built from. */
+/** Every committed scenario reference: file digest, output hash and the pack artifact it was built from. */
 async function goldens(root) {
   const found = [];
   for (const pack of await worldPackDirectories(root)) {
@@ -73,7 +73,7 @@ async function goldens(root) {
       found.push({
         path: `${directory}/${name}`,
         digest: digest(bytes),
-        bundleHash: reference.bundleHash,
+        outputHash: reference.sha256,
         pack: `${reference.pack.id}@${reference.pack.version}`,
         artifactDigest: digest(JSON.stringify(reference.artifact)),
       });

@@ -1,0 +1,35 @@
+{
+  "name": "shared_say",
+  "description": "Say something aloud to everyone here. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1
+      },
+      "ticket": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong."
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "token",
+      "text"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

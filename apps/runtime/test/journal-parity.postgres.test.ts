@@ -22,6 +22,7 @@ import {
   packOutputsDirectory,
   referenceBytes,
   scenarioReference,
+  valueHash,
 } from "../../../packages/simulator/cli/reference.js";
 import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import {
@@ -103,13 +104,14 @@ function flipHex(text: string): string {
 
 // What a journal parity failure of a committed scenario gives a reviewer: the failing Journal run's
 // full output kept in the scenario's outputs directory, and the parts that differ from the reference.
-const output = (events: readonly unknown[]): Uint8Array =>
-  canonicalBytes({
-    bundleHash: "bundle",
+const output = (events: readonly unknown[]): Uint8Array => {
+  const contents = {
     pack: { id: "pack" },
     artifact: { id: "artifact" },
     runs: [{ name: "main", finalStateHash: "final", events, commands: [] }],
-  });
+  };
+  return canonicalBytes({ ...contents, bundleHash: valueHash(contents) });
+};
 
 const made: string[] = [];
 afterEach(async () => {

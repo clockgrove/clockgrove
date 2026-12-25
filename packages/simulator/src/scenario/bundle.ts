@@ -1,5 +1,6 @@
 import type { DisclosureMemoryKind, VoiceMode } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
+import { worldRegistryIdentity } from "@clockgrove/kernel";
 import type { WorldPackArtifactRef } from "@clockgrove/world-pack-sdk";
 import type { GenesisBundle } from "../genesis.js";
 import type { CompareOperator, EquivalenceField, ScenarioDocument } from "./document.js";
@@ -268,6 +269,30 @@ export interface ScenarioBundle {
   readonly assertions: readonly AssertionResult[];
   readonly replayVerified: boolean;
   readonly bundleHash: string;
+}
+
+/** Every command, event and reducer the engine registers: a bundle's `kernel`. */
+export function engineRegistry(): ScenarioBundle["kernel"] {
+  const registry = worldRegistryIdentity();
+  const pairs = (list: readonly (readonly [string, number])[]) =>
+    list.map(([type, version]) => ({ type, version }));
+  return {
+    commands: pairs(registry.commands),
+    events: pairs(registry.events),
+    reducers: pairs(registry.reducers),
+  };
+}
+
+/**
+ * What a scenario's committed reference covers: the whole bundle without `kernel`, the engine's own
+ * list, and without `bundleHash`, which covers that list. The list is committed once, in
+ * `packages/simulator/engine-list.txt`.
+ */
+export function referencedBundle(
+  bundle: ScenarioBundle,
+): Omit<ScenarioBundle, "kernel" | "bundleHash"> {
+  const { kernel: _kernel, bundleHash: _bundleHash, ...referenced } = bundle;
+  return referenced;
 }
 
 /** One scripted cognition entry as the genesis state holds it. */

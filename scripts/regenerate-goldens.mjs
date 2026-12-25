@@ -14,6 +14,8 @@
 // it was. Each pack under the worlds root must have some rule emit an intent in some scenario; that
 // rule-intent check is made over every scenario, from the replays and the proofs of the rest. A proof
 // is recorded with the inputs as they were when the unit was replayed, and only while they still are.
+// First it writes the engine's list of commands, events and reducers, packages/simulator/engine-list.txt,
+// which no reference holds, and names each entry that changed; --engine-list does only that.
 // Options: --all replays whatever is unproven, though nothing differs from main;
 // --jobs=<n> lowers how many simulations run at once; --scenario=<name> replays each scenario or long run of that name and --scenario=<pack>/<name> (the pack as the command's lines print it,
 // <pack>/long-runs/<name> for a long run) just that one, whatever is recorded; --proofs=<dir> names the
@@ -69,7 +71,12 @@ function option(name) {
 }
 const unknown = process.argv
   .slice(2)
-  .filter((arg) => arg !== "--all" && !/^--(?:worlds|jobs|scenario|proofs)=./.test(arg));
+  .filter(
+    (arg) =>
+      arg !== "--all" &&
+      arg !== "--engine-list" &&
+      !/^--(?:worlds|jobs|scenario|proofs)=./.test(arg),
+  );
 // The worlds root is always the checkout's worlds/, whatever the environment holds; only an explicit
 // `--worlds=<dir>` argument (the command's journey tests, on a temporary copy) names another one.
 const worldsArgument = option("worlds").at(-1);
@@ -570,6 +577,18 @@ async function main() {
   if (unknown.length > 0) throw new Failure(`unknown argument ${unknown.join(" ")}`, 1);
   if (requestedJobs !== undefined && !/^[1-9][0-9]*$/.test(requestedJobs))
     throw new Failure(`--jobs takes a positive whole number, not ${requestedJobs}`, 1);
+  // Written from the code, not from a replay, so a failed replay leaves it right.
+  if (worldsArgument === undefined) {
+    const { ENGINE_LIST_FILE, writeEngineList } = await import(
+      "../packages/simulator/cli/engine-list.ts"
+    );
+    const changes = writeEngineList();
+    for (const change of changes) log(`engine list: ${change}`);
+    log(
+      `${relative(process.cwd(), ENGINE_LIST_FILE)} ${changes.length > 0 ? "rewritten" : "is current"}`,
+    );
+  }
+  if (process.argv.includes("--engine-list")) return;
   const planning = performance.now();
   code = await codeDigest(REPO_ROOT);
   log(`simulation code ${code.digest.slice(0, 12)} over ${code.files.length} source files`);

@@ -4,4 +4,4 @@
 
 ## Subsystem contracts
 
-- [Fixture soak qualification](docs/soak.md): scenario and native PostgreSQL measurements, continuity and controlled advance equivalence.
+Each subsystem's contract is a file in [docs](docs/), named by subject.
