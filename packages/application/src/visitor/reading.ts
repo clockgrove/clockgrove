@@ -23,6 +23,10 @@ export function isRecord(value: unknown): value is Readonly<Record<string, unkno
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** The action a recorded `visitor.mobility` payload carries. */
+export const actionOf = (payload: unknown) =>
+  isRecord(payload) ? (payload.action as { readonly kind?: unknown } | undefined) : undefined;
+
 export function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }

@@ -79,7 +79,6 @@ const entryPoints = {
     "replayCommons",
     "visitorAction",
     "visitorCommandGrant",
-    "visitorPossession",
   ],
 };
 

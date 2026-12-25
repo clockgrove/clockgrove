@@ -10,7 +10,6 @@ import type { WorldState } from "@clockgrove/domain";
 import {
   burningSpaces,
   decideVisitorSense,
-  emptyVisitorSenses,
   type MobilityState,
   replayVisitorSense,
   type SoundHearing,
@@ -28,8 +27,9 @@ import type { JournalEventDraft } from "../journal.js";
 import type { StoredEvent } from "../journal-reader.js";
 import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
-import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_TRANSITION } from "./events.js";
-import { decodeVisitorTransition } from "./transitions.js";
+import { VISITOR_HEARING, VISITOR_SENSE } from "./events.js";
+import type { VisitorFactEvent } from "./family.js";
+import { isRecord } from "./reading.js";
 
 type SenseAction = Parameters<typeof decideVisitorSense>[3];
 const physicalActs = [
@@ -201,11 +201,6 @@ function settle(input: Settlement | PhysicalSettlement) {
   } as const;
 }
 
-type RecordRow = Pick<
-  StoredEvent,
-  "schemaVersion" | "eventId" | "commandId" | "type" | "privacyClass" | "payloadHash" | "payload"
-> & { readonly attribution: Attribution };
-
 function malformed(): never {
   throw new PartitionStateIntegrityError("malformed-document");
 }
@@ -220,98 +215,58 @@ function isAct(value: unknown): value is Act {
   );
 }
 
-function decodePrivateFact(row: RecordRow): Sense | Hearing {
-  const { payload } = row;
-  if (
-    row.schemaVersion !== 2 ||
-    row.privacyClass !== "operator_evidence" ||
-    !payload ||
-    typeof payload !== "object" ||
-    !("kind" in payload) ||
-    !("personaId" in payload) ||
-    computePayloadHash(payload) !== row.payloadHash
-  )
+/** The verified payload of a visitor's private event of `type`. */
+function privatePayload(event: VisitorFactEvent, type: string) {
+  const { payload, payloadHash } = event;
+  if (event.type !== type || !isRecord(payload) || computePayloadHash(payload) !== payloadHash)
     return malformed();
-  const actorId = row.attribution.personaId;
+  return payload;
+}
+
+/** What a `visitor.sense` event says was found, lit or put out. */
+export function decodeVisitorSense(event: VisitorFactEvent): Sense {
+  const payload = privatePayload(event, VISITOR_SENSE);
   const personaId = decodeOpaqueId(payload.personaId, "WorldPersonaId");
+  const objectId = decodeOpaqueId(payload.objectId, "ObjectId");
+  const { kind, burning } = payload;
   const count = Object.keys(payload).length;
-  if (row.type === VISITOR_SENSE && personaId === actorId && "objectId" in payload) {
-    const objectId = decodeOpaqueId(payload.objectId, "ObjectId");
-    if (payload.kind === "discovered" && count === 3)
-      return { kind: payload.kind, personaId, objectId };
-    if (
-      payload.kind === "light-changed" &&
-      count === 4 &&
-      "burning" in payload &&
-      typeof payload.burning === "boolean"
-    )
-      return { kind: payload.kind, personaId, objectId, burning: payload.burning };
-  }
-  // A hearing journaled before its exit was recorded has none.
-  const exit = "exit" in payload ? payload.exit : undefined;
-  if (
-    row.type === VISITOR_HEARING &&
-    (exit === undefined ? count === 9 : count === 10 && typeof exit === "string") &&
-    "principalId" in payload &&
-    "worldMembershipId" in payload &&
-    (payload.kind === "sound-stopped" || payload.kind === "sound-returned") &&
-    "spaceId" in payload &&
-    "soundId" in payload &&
-    typeof payload.soundId === "string" &&
-    "commandId" in payload &&
-    payload.commandId === row.commandId &&
-    "text" in payload &&
-    typeof payload.text === "string" &&
-    "act" in payload &&
-    isAct(payload.act)
-  ) {
-    return {
-      kind: payload.kind,
-      personaId,
-      principalId: decodeOpaqueId(payload.principalId, "PrincipalId"),
-      worldMembershipId: decodeOpaqueId(payload.worldMembershipId, "WorldMembershipId"),
-      spaceId: decodeOpaqueId(payload.spaceId, "SpaceId"),
-      soundId: payload.soundId,
-      commandId: decodeOpaqueId(payload.commandId, "CommandId"),
-      text: payload.text,
-      act: payload.act,
-      ...(typeof exit === "string" ? { exit } : {}),
-    };
-  }
+  if (personaId !== event.attribution?.personaId) return malformed();
+  if (kind === "discovered" && count === 3) return { kind, personaId, objectId };
+  if (kind === "light-changed" && count === 4 && typeof burning === "boolean")
+    return { kind, personaId, objectId, burning };
   return malformed();
 }
 
-/** Fold scoped visitor records in partition order. Keep hearing evidence addressable by event ID. */
-export function replayVisitorSenses<Row extends RecordRow>(
-  visitor: Visitor | undefined,
-  rows: readonly Row[],
-  onChange?: (row: Row, senses: VisitorSenses) => void,
-) {
-  let senses = emptyVisitorSenses;
-  const hearings: Evidence[] = [];
-  for (const row of rows) {
-    const before = senses;
-    if (row.type !== VISITOR_HEARING) {
-      decodeOpaqueId(row.attribution.principalId, "PrincipalId");
-      decodeOpaqueId(row.attribution.worldMembershipId, "WorldMembershipId");
-      decodeOpaqueId(row.attribution.personaId, "WorldPersonaId");
-    }
-    if (row.type === VISITOR_TRANSITION) {
-      if (row.schemaVersion !== 2) return malformed();
-      const transition = decodeVisitorTransition(row);
-      if (transition.kind === "moved" && visitor && sameVisitor(row.attribution, visitor)) {
-        senses = replayVisitorSense(senses, crossing(transition, visitor.personaId));
-      }
-    } else {
-      const fact = decodePrivateFact(row);
-      if ("commandId" in fact)
-        hearings.push({ ...fact, eventId: decodeOpaqueId(row.eventId, "EventId") });
-      else if (fact.kind === "light-changed" || (visitor && sameVisitor(row.attribution, visitor)))
-        senses = replayVisitorSense(senses, fact);
-    }
-    if (before !== senses) onChange?.(row, senses);
-  }
-  return { senses, hearings };
+/** What a `visitor.hearing` event says its one listener heard, and by whose act. */
+export function decodeVisitorHearing(
+  event: VisitorFactEvent & { readonly eventId: string; readonly commandId: string },
+): Evidence {
+  const payload = privatePayload(event, VISITOR_HEARING);
+  const { kind, soundId, commandId, text, act, exit } = payload;
+  if (
+    // A hearing journaled before its exit was recorded has none.
+    (exit === undefined ? 9 : 10) !== Object.keys(payload).length ||
+    (exit !== undefined && typeof exit !== "string") ||
+    (kind !== "sound-stopped" && kind !== "sound-returned") ||
+    typeof soundId !== "string" ||
+    commandId !== event.commandId ||
+    typeof text !== "string" ||
+    !isAct(act)
+  )
+    return malformed();
+  return {
+    kind,
+    eventId: decodeOpaqueId(event.eventId, "EventId"),
+    personaId: decodeOpaqueId(payload.personaId, "WorldPersonaId"),
+    principalId: decodeOpaqueId(payload.principalId, "PrincipalId"),
+    worldMembershipId: decodeOpaqueId(payload.worldMembershipId, "WorldMembershipId"),
+    spaceId: decodeOpaqueId(payload.spaceId, "SpaceId"),
+    soundId,
+    commandId: decodeOpaqueId(commandId, "CommandId"),
+    text,
+    act,
+    ...(typeof exit === "string" ? { exit } : {}),
+  };
 }
 
 /** The same listener-only projection serves command answers, the feed and historical Why. */

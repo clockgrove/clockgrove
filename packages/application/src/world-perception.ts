@@ -619,6 +619,8 @@ export function physicalSources(
     readonly privacyClass?: string;
     readonly payload?: unknown;
     readonly simulationTime?: bigint | string;
+    readonly payloadHash?: string;
+    readonly attribution?: NonNullable<RecordedVisitorEvent["attribution"]>;
   }[],
 ): PhysicalSource[] {
   const sources: PhysicalSource[] = [];
@@ -662,11 +664,10 @@ export function perceivePage(
   }
   for (const source of sources) {
     if ("visitor" in source) {
-      const { type, payload } = source.visitor;
-      const changes = changesWorld(type);
+      const changes = changesWorld(source.visitor.type);
       if (!changes && !source.perceive) continue;
       flush();
-      if (changes) state = replayVisitorEvent(state, type, payload);
+      if (changes) state = replayVisitorEvent(state, source.visitor);
       const perceived = source.perceive?.(state, policy, options);
       if (!perceived) continue;
       perceptions.push(...perceived);

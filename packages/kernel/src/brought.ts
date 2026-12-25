@@ -24,6 +24,9 @@ export function broughtObjectId(item: string): ObjectId {
   return decodeOpaqueId(`brought.${digest}`, "ObjectId");
 }
 
+/** Whether an ID is one `broughtObjectId` gives. */
+export const isBroughtObjectId = (objectId: string) => /^brought\.[0-9a-f]{32}$/u.test(objectId);
+
 /**
  * The state without the thing, whatever names it included: what it held takes its place, loose or in
  * the same container, and assets bound to it and its authored relationships go with it.

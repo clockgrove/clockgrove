@@ -1,10 +1,20 @@
-export { validateWorldBehaviorPack, type WorldBehaviorPack } from "@clockgrove/domain";
+export {
+  type VisitorBody,
+  type VisitorIdentity,
+  validateWorldBehaviorPack,
+  visitorKey,
+  type WorldBehaviorPack,
+} from "@clockgrove/domain";
 export {
   canonicalBytes,
   compileSkillPolicy,
   distillDecisionChoices,
   evaluateCompiledPolicy,
+  sensesOf,
+  standingIn,
   usesVisitorSenses,
+  visitorsOf,
+  type WorldVisitors,
 } from "@clockgrove/kernel";
 export * from "./activations.js";
 export * from "./actor-reply-shadow.js";
@@ -77,19 +87,23 @@ export * from "./snapshots.js";
 export * from "./timeline-branches.js";
 export * from "./timeline-clock.js";
 export * from "./timeline-forks.js";
+export { heldHere, type VisitorView, visitorOf, visitorView } from "./visitor/bodies.js";
 export * from "./visitor/events.js";
 export * from "./visitor/families.js";
 export {
   publicVisitorInventory,
-  replayMobility,
   type VisitorHoldings,
 } from "./visitor/mobility.js";
 export { MEDIA_ITEM_ID } from "./visitor/reading.js";
+export {
+  changesWorld,
+  recordVisitorFacts,
+  replayVisitorEvent,
+} from "./visitor/registered.js";
 export * from "./visitor/senses.js";
 export {
   characterPresent,
   decodeVisitorTransition,
-  foldVisitorTransition,
   witnessedVisit,
 } from "./visitor/transitions.js";
 export * from "./visitor-command.js";

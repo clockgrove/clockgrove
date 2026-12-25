@@ -1,14 +1,18 @@
-import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
+import { createWorldState, type WorldBehaviorPack, type WorldState } from "@clockgrove/domain";
 import {
   type LivePlace,
   LiveWorld,
   type LiveWorldSteps,
+  NotOnAPlace,
   openLiveWorld,
   type PlaceSeeds,
   type RowChange,
+  StagingFailed,
+  visitorsOf,
   WORLD_HEADER_TABLE,
   type WorldHold,
   type WorldVersion,
+  type WorldVisitors,
 } from "@clockgrove/kernel";
 import { encodeCanonicalNode } from "./canonical-node.js";
 import {
@@ -64,6 +68,11 @@ export class LivePartition {
       schedules,
       randomState,
     });
+  }
+
+  /** The visitors as they stand, what they hold and what burns. */
+  get visitors(): WorldVisitors {
+    return this.#world?.visitors ?? visitorsOf(this.#document.state);
   }
 
   /** The state's own fields (its revision, time and ids), without its things unless they are at hand. */
@@ -172,6 +181,29 @@ export class LivePartition {
   }
 
   /**
+   * The partition as stored after a visitor's act that moved no clock and took no revision, but wrote
+   * facts of theirs, which `record` folds onto the act's place. The clock is as the act found it.
+   */
+  record(record: (state: WorldState) => WorldState): LivePartitionCommit | undefined {
+    const world = this.#world;
+    if (world === undefined) return undefined;
+    const place = this.#place;
+    this.#place = undefined;
+    const { simulationTime } = this.#found!.current();
+    const recorded = (state: WorldState) => createWorldState({ ...record(state), simulationTime });
+    if (place === undefined) world.adopt(recorded(world.state));
+    else
+      try {
+        place.stage(recorded(place.state)).commit();
+      } catch (error) {
+        // The first visitor of a world changes how it is rowed, which only the whole state can.
+        if (!(error instanceof StagingFailed && error.failure instanceof NotOnAPlace)) throw error;
+        world.adopt(recorded(world.state));
+      }
+    return this.encode(this.#document);
+  }
+
+  /**
    * The partition as stored after an act that changes none of it: a clock the act only passed is put
    * back. Its world need not be live, so a control of the clock or the rules leaves that, and the
    * checks of the whole state, to the first act on the world.
@@ -220,6 +252,10 @@ export class KeptState {
   #world: LiveWorld | undefined;
 
   constructor(private readonly state: WorldState) {}
+
+  get visitors(): WorldVisitors {
+    return visitorsOf(this.state);
+  }
 
   /** As `LivePartition.glance`. Only the first look pays for the state's rows and indexes. */
   glance(seeds: PlaceSeeds): WorldState {

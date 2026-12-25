@@ -29,6 +29,7 @@ import {
   verifyDecodedState,
 } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
+import { VISITOR_FACT_TYPES } from "./visitor/registered.js";
 import type { WorldPartitionScope } from "./world-command.js";
 
 export const PARTITION_SNAPSHOT_VERSION = 1;
@@ -47,7 +48,10 @@ export interface SnapshotCompatibility {
   readonly documentVersion: number;
   readonly canonicalEncoding: string;
   readonly randomContract: string;
-  /** Lowercase hex SHA-256 of the canonical bytes of `worldRegistryIdentity()`. */
+  /**
+   * Lowercase hex SHA-256 of the canonical bytes of `worldRegistryIdentity()` and the visitor events
+   * whose facts a state holds: a snapshot that folded fewer lacks what they said (issue 2170).
+   */
   readonly kernelRegistryHash: string;
   /** The installed pack's content hash (rules, archetypes and policy). */
   readonly packContentHash: string;
@@ -60,7 +64,9 @@ export function snapshotCompatibility(packContentHash: string): SnapshotCompatib
     documentVersion: SNAPSHOT_STATE_DOCUMENT_VERSION,
     canonicalEncoding: CANONICAL_ENCODING_VERSION,
     randomContract: RANDOM_CONTRACT_VERSION,
-    kernelRegistryHash: sha256Hex(canonicalBytes(worldRegistryIdentity())),
+    kernelRegistryHash: sha256Hex(
+      canonicalBytes({ ...worldRegistryIdentity(), visitorFacts: VISITOR_FACT_TYPES }),
+    ),
     packContentHash,
   };
 }

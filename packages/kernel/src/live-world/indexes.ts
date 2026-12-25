@@ -1,5 +1,20 @@
 /** What a place index finds things by, and the table and field it reads. */
 const PLACE_INDEXES = Object.freeze({
+  /** Things in someone's hands, by the persona or character holding them. */
+  hands: {
+    table: "thing",
+    field: (item) => record(item.heldBy)?.personaId ?? record(item.heldBy)?.objectId,
+  },
+  /** Everything in someone's hands, under the one value `"held"`. */
+  held: { table: "thing", field: (item) => (item.heldBy === undefined ? undefined : "held") },
+  /** What burns, under the one value `"burning"`. */
+  burning: { table: "thing", field: (item) => (item.burning === true ? "burning" : undefined) },
+  /** Visitors by the persona they use. */
+  persona: { table: "visitor", field: (item) => item.personaId },
+  /** Visitors by the room they stand in. */
+  room: { table: "visitor", field: (item) => item.spaceId },
+  /** Every visitor, under the one value `"visitor"`. */
+  visitor: { table: "visitor", field: () => "visitor" },
   /** Things by the space they are in. */
   space: { table: "thing", field: (item) => item.spaceId },
   /** Things by the shelter they stand in. */
@@ -118,7 +133,7 @@ export class PlaceIndexes {
   };
 
   /** The keys of the rows whose indexed field is `value`, in no particular order. */
-  keys(name: PlaceIndexName, value: string): readonly string[] {
+  keys(name: PlaceIndexName, value: string): string[] {
     this.#lookups += 1;
     return [...(this.#entries.get(name)!.get(value) ?? [])];
   }

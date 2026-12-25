@@ -58,19 +58,6 @@ export function decideVisitorAction(
   };
 }
 
-/** Fold a recorded fact without reapplying today's pack policy. */
-export function replayVisitorTransition(
-  anchor: SpaceId | null,
-  transition: VisitorTransition,
-):
-  | { readonly ok: true; readonly spaceId: SpaceId }
-  | { readonly ok: false; readonly code: "discontinuous-history" } {
-  const expected = transition.kind === "joined" ? null : transition.fromSpaceId;
-  return anchor === expected
-    ? { ok: true, spaceId: transition.spaceId }
-    : { ok: false, code: "discontinuous-history" };
-}
-
 /** What a visitor carries goes with them into the next room. */
 function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind: "crossSpace" }) {
   const {

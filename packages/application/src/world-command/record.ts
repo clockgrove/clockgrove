@@ -27,6 +27,7 @@ import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { VISITOR_MOBILITY } from "../visitor/events.js";
 import type { Movement } from "../visitor/mobility.js";
+import { recordsFacts, recordVisitorFacts } from "../visitor/registered.js";
 import { settleVisitorSenses } from "../visitor/senses.js";
 import { encodeWorldContinuation } from "../world-continuation.js";
 import {
@@ -135,14 +136,21 @@ export function appendControl(
     for (const draft of sensory.events) events.push({ ...envelope, ...draft });
   }
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
-  const next = movement?.next ?? changed;
-  const live = next ? locked.live?.move(next, remaining) : locked.live?.unchanged();
+  // The events say what became of the visitor and what they changed, live as in a replay.
+  const recorded = (state: WorldState) => events.reduce(recordVisitorFacts, state);
+  const made = movement?.next ?? changed;
+  const next = made && recorded(made);
+  const live = next
+    ? locked.live?.move(next, remaining)
+    : events.some(({ type }) => recordsFacts(type))
+      ? locked.live?.record(recorded)
+      : locked.live?.unchanged();
   const state =
     live?.state ??
     encodePartitionState(
       next
         ? { ...locked.document, state: next, ...(remaining && { schedules: remaining }) }
-        : locked.document,
+        : { ...locked.document, state: recorded(locked.document.state) },
     );
   return {
     outcome: "committed",

@@ -1,6 +1,7 @@
 import { ContractDecodeError } from "@clockgrove/contracts";
 import { audibleStandingSounds, burningSpaces, type decideVisitorSense } from "@clockgrove/kernel";
 import { settling } from "../act.js";
+import { senseFacts } from "../bodies.js";
 import { VISITOR_HEARING, VISITOR_SENSE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
@@ -36,6 +37,11 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
   decode: ({ payload }) =>
     holdsOnly(payload, "action") ? joined({ sense: decodeSense(payload.action) }) : undefined,
   reads: ({ payload }) => ({ named: textsIn(payload) }),
+  facts: {
+    // Rule replay is given the position alone of what a visitor found: no rule may know it.
+    [VISITOR_SENSE]: (state, event) =>
+      event.payload === undefined ? state : senseFacts(state, event),
+  },
   run(act, { sense }) {
     const { policy, spaceId, state, senses } = act;
     return act.append(VISITOR_SENSE, null, {

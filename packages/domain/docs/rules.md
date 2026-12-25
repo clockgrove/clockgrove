@@ -32,7 +32,8 @@ Every trigger supplies `at` (integer), a [simulation time](../../../docs/world-a
 | `threshold` | `{kind, objectId \| null, quantity, direction: "rising" \| "falling", value}`, `value` a bigint from `-2^53` to `2^53` | `subject` (string), `value` (integer) |
 | `geofence` | `{kind, regionId, transition: "entered" \| "left", objectId \| null}` | `subject` (string) |
 
-Threshold `quantity` is one of `needs.hunger`, `needs.wetness`, `resource.quantity`.
+Threshold `quantity` is one of `needs.hunger`, `needs.wetness`, `resource.quantity`,
+`thing.burning` (1 while the thing burns, else 0).
 
 ## Expressions
 

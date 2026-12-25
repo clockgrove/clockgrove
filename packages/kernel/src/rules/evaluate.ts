@@ -500,6 +500,7 @@ function entityMap(state: Record<string, unknown>): Map<string, Record<string, u
 }
 
 function quantityOf(entity: Record<string, unknown>, quantity: string): bigint | undefined {
+  if (quantity === "thing.burning") return entity["burning"] === true ? 1n : 0n;
   const [component, field] = quantity.split(".") as [string, string];
   const holder = entity[component];
   if (!isRecord(holder)) return undefined;

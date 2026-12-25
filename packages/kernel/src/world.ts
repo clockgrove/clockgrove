@@ -232,7 +232,7 @@ export function worldRuleCommandEffects(): readonly ChangesetCommandEffect[] {
         // Weather v2 settles actors, plants and water at the current time, without moving
         // an entity or region. An open/close reducer changes only the named portal.
         moves: false,
-        quantities: weather ? THRESHOLD_QUANTITIES : [],
+        quantities: weather ? THRESHOLD_QUANTITIES.filter((name) => name !== "thing.burning") : [],
       },
     ];
   });

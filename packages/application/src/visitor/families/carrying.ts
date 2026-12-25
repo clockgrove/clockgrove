@@ -1,11 +1,12 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import type { MobilityAction } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
+import { holderFacts } from "../bodies.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { heldByActor, moveThing, replayMobility } from "../mobility.js";
-import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
+import { actorHolding, moveThing, replayMobility } from "../mobility.js";
+import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
 type CarryingAction = Extract<MobilityAction, { kind: "pickup" | "drop" | "give" }>;
 
@@ -66,12 +67,16 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     } as CarryingAction);
   },
   replay: { [VISITOR_MOBILITY]: replayMobility },
-  holder(payload) {
-    if (!("action" in payload) || !("personaId" in payload)) return undefined;
-    const action = decodeCarrying(payload.action);
-    if (action.kind === "drop") return null;
-    return action.kind === "give"
-      ? { objectId: action.objectId, holder: action.recipient }
-      : heldByActor(action.objectId, payload);
+  facts: {
+    [VISITOR_MOBILITY](state, { payload }) {
+      const action = decodeCarrying(actionOf(payload));
+      const holder =
+        action.kind === "drop"
+          ? null
+          : action.kind === "give"
+            ? action.recipient
+            : actorHolding(payload);
+      return holderFacts(state, action.objectId, holder);
+    },
   },
 };

@@ -1,0 +1,84 @@
+import type {
+  EventId,
+  ObjectId,
+  PrincipalId,
+  SpaceId,
+  WorldMembershipId,
+  WorldPersonaId,
+} from "@clockgrove/contracts";
+import { z } from "zod";
+import { DomainValidationError } from "./actor-process.js";
+
+/** Who holds a thing: a visitor, by the persona they use, or a character. */
+export type Holder =
+  | { readonly kind: "persona"; readonly personaId: WorldPersonaId }
+  | { readonly kind: "character"; readonly objectId: ObjectId };
+
+/** The visitor a body is of: one member of the world, using one persona. */
+export interface VisitorIdentity {
+  readonly principalId: PrincipalId;
+  readonly worldMembershipId: WorldMembershipId;
+  readonly personaId: WorldPersonaId;
+}
+
+/** A way a visitor has gone, once however often they went it. */
+export interface VisitorCrossing {
+  readonly fromSpaceId: SpaceId;
+  readonly spaceId: SpaceId;
+  readonly exit: string;
+}
+
+/**
+ * A visitor as the world holds them: where they stand and what they found. What they hold is a fact
+ * of each thing held (`WorldEntity.heldBy`). What they found is theirs alone: no other visitor's read
+ * may show it.
+ */
+export interface VisitorBody extends VisitorIdentity {
+  readonly spaceId: SpaceId;
+  /** The event that last placed them; the journal is asked by it whether they may still visit. */
+  readonly placedBy: EventId;
+  /** Among bodies of one persona, the highest is the one that moved last. */
+  readonly turn: number;
+  /** Hidden things they found, in the order found. */
+  readonly discoveries: readonly ObjectId[];
+  /** Ways they went, in the order first gone. */
+  readonly crossings: readonly VisitorCrossing[];
+}
+
+const id = z.string().min(1);
+
+export const holderSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("persona"), personaId: id }).readonly(),
+  z.strictObject({ kind: z.literal("character"), objectId: id }).readonly(),
+]);
+
+const visitorBodySchema = z.strictObject({
+  principalId: id,
+  worldMembershipId: id,
+  personaId: id,
+  spaceId: id,
+  placedBy: id,
+  turn: z.number().int().positive(),
+  discoveries: z.array(id).refine((ids) => new Set(ids).size === ids.length),
+  crossings: z.array(z.strictObject({ fromSpaceId: id, spaceId: id, exit: id })),
+});
+
+/** The key of a visitor's row, exact for any three ids. */
+export const visitorKey = (visitor: VisitorIdentity): string =>
+  JSON.stringify([visitor.principalId, visitor.worldMembershipId, visitor.personaId]);
+
+export function validateVisitorBody(body: VisitorBody): void {
+  if (!visitorBodySchema.safeParse(body).success)
+    throw new DomainValidationError("state.visitors", "invalid visitor");
+}
+
+/** One body to a visitor, in the order of their keys. */
+export function validateVisitorOrder(visitors: readonly VisitorBody[]): void {
+  let last: string | undefined;
+  for (const body of visitors) {
+    const key = visitorKey(body);
+    if (last !== undefined && last >= key)
+      throw new DomainValidationError("state.visitors", "must be in ascending key order");
+    last = key;
+  }
+}

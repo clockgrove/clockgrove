@@ -62,6 +62,17 @@ export * from "./systems/wellbeing/index.js";
 export * from "./time.js";
 export * from "./together.js";
 export * from "./transition.js";
+export {
+  placeBody,
+  recordDiscovery,
+  recordFlame,
+  recordHolder,
+  sensesOf,
+  standingIn,
+  visitorRoute,
+  visitorsOf,
+  type WorldVisitors,
+} from "./visitor/bodies.js";
 export { commonsVisitorMap } from "./visitor/commons-map.js";
 export * from "./visitor/effects.js";
 export * from "./visitor/families.js";

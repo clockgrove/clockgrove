@@ -164,6 +164,13 @@ import {
   validateUtilityPolicy,
 } from "./utility/utility.js";
 import {
+  type Holder,
+  holderSchema,
+  type VisitorBody,
+  validateVisitorBody,
+  validateVisitorOrder,
+} from "./visitor-body.js";
+import {
   validateWellbeingPolicy,
   validateWellbeingState,
   type WellbeingEntry,
@@ -281,6 +288,10 @@ export interface WorldEntity {
   readonly personality?: PersonalityState;
   readonly physics?: PhysicsState;
   readonly useCondition?: UseCondition;
+  /** Who holds it. Only the outermost of what is carried has a holder; what is inside has none. */
+  readonly heldBy?: Holder;
+  /** It was lit and not put out since. */
+  readonly burning?: true;
   /** This object is a shelter; `coverRadius` (fixed point) extends it from its own coordinates to everything within that distance. */
   readonly shelter?: Readonly<{ rainProtection: number; coverRadius?: bigint }>;
   /** Protection this object carries itself (a coat); it never makes the object a shelter. */
@@ -332,6 +343,8 @@ export interface WorldState {
   readonly trades?: readonly TradeOffer[];
   /** Visitor commons facts applied so far; absent until the first fact. */
   readonly commons?: CommonsState;
+  /** Every visitor who joined, in the order of `visitorKey`; absent until the first one does. */
+  readonly visitors?: readonly VisitorBody[];
   readonly schemaVersion: 1;
   readonly tenantId: TenantId;
   readonly worldId: WorldId;
@@ -790,6 +803,10 @@ export function validateWorldState(state: WorldState): void {
   if (Object.hasOwn(state, "plots")) validateOwnedPart(state.plots, validatePlotState);
   if (Object.hasOwn(state, "trades")) validateOwnedPart(state.trades, validateTradeState);
   if (Object.hasOwn(state, "commons")) validateOwnedPart(state.commons, validateStateCommons);
+  if (Object.hasOwn(state, "visitors")) {
+    for (const body of state.visitors!) validateOwnedPart(body, validateVisitorBody);
+    validateOwnedPart(state.visitors!, validateVisitorOrder);
+  }
   if (Object.hasOwn(state, "processes"))
     validateOwnedPart(state.processes, validateWorldProcessState);
   if (Object.hasOwn(state, "surfaces")) validateOwnedPart(state.surfaces, validateSurfaceState);
@@ -957,6 +974,9 @@ function validateEntityShape(state: WorldState, entity: WorldEntity): SpatialFra
     validateOwnedPart(entity.personality, personalitySchema.parse);
   if (entity.useCondition !== undefined)
     validateOwnedPart(entity.useCondition, useConditionSchema.parse);
+  if (entity.heldBy !== undefined) validateOwnedPart(entity.heldBy, holderSchema.parse);
+  if (entity.burning !== undefined && entity.burning !== true)
+    throw new DomainValidationError("entity.burning", "must be true or absent");
   if (entity.physics !== undefined) validateOwnedPart(entity.physics, physicsSchema.parse);
   if (entity.scriptedConversationLines !== undefined)
     conversationModeSchema.parse({

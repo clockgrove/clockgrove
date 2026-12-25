@@ -59,7 +59,7 @@ export function visitorPlace(
   for (const { entityId } of policy.standingSounds ?? [])
     if (entityId !== undefined) referenced.add(entityId);
   if (perceiver) for (const name of perceptionNames(perceiver)) referenced.add(name);
-  return { spaces, named: [...named], referenced: [...referenced] };
+  return { spaces, named: [...named], referenced: [...referenced], personas: [personaId] };
 }
 
 /** Judges an admitted act on the locked state: its family records it, or it is refused. */

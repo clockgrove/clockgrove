@@ -9,7 +9,13 @@ export const RULE_MAX_NODES = 256;
 export const RULE_MAX_DEPTH = 16;
 export const RULE_MAX_BINDINGS = 32;
 
-export const THRESHOLD_QUANTITIES = ["needs.hunger", "needs.wetness", "resource.quantity"] as const;
+export const THRESHOLD_QUANTITIES = [
+  "needs.hunger",
+  "needs.wetness",
+  "resource.quantity",
+  /** 1 while a thing burns, else 0. */
+  "thing.burning",
+] as const;
 export type ThresholdQuantity = (typeof THRESHOLD_QUANTITIES)[number];
 
 export type RuleType = "integer" | "string" | "boolean";

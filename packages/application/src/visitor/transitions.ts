@@ -1,10 +1,6 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
-import {
-  replayVisitorTransition,
-  type VisitorTransition,
-  visitorWitnesses,
-} from "@clockgrove/kernel";
+import { type VisitorTransition, visitorWitnesses } from "@clockgrove/kernel";
 import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 
@@ -70,10 +66,4 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
       ...("laden" in payload && payload.laden === true && { laden: true as const }),
     };
   throw new PartitionStateIntegrityError("malformed-document");
-}
-
-export function foldVisitorTransition(anchor: SpaceId | null, event: unknown): SpaceId {
-  const next = replayVisitorTransition(anchor, decodeVisitorTransition(event));
-  if (!next.ok) throw new PartitionStateIntegrityError("malformed-document");
-  return next.spaceId;
 }

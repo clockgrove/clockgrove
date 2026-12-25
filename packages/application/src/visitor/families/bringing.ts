@@ -15,7 +15,9 @@ import {
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import type { LockedPartitionState } from "../../world-command/types.js";
 import { refused } from "../act.js";
+import { holderFacts } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
+import { actorHolding } from "../mobility.js";
 import { holdsOnly, joined, MEDIA_ITEM_ID } from "../reading.js";
 
 export {
@@ -195,18 +197,13 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
     });
   },
   replay: { [VISITOR_BROUGHT]: replayBrought, [VISITOR_WITHDRAWN]: replayWithdrawn },
-  holder: (payload) =>
-    // A brought thing's first holder is its bringer; nothing else of its event says who holds it.
-    "mediaId" in payload &&
-    "objectId" in payload &&
-    "personaId" in payload &&
-    !("action" in payload)
-      ? {
-          objectId: decodeOpaqueId(payload.objectId, "ObjectId"),
-          holder: {
-            kind: "persona",
-            personaId: decodeOpaqueId(payload.personaId, "WorldPersonaId"),
-          },
-        }
-      : undefined,
+  facts: {
+    // A brought thing starts in its bringer's hands.
+    [VISITOR_BROUGHT]: (state, { payload }) =>
+      holderFacts(
+        state,
+        decodeOpaqueId((payload as BroughtPayload).objectId, "ObjectId"),
+        actorHolding(payload),
+      ),
+  },
 };

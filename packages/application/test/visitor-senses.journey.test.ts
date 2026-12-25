@@ -24,16 +24,19 @@ import {
   lookAsVisitor,
   type MobilityState,
   resolveVisitorTarget,
+  sensesOf,
   type VisitorMap,
   visitorHandle,
   visitorItemsOf,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
   computePayloadHash,
+  decodeVisitorHearing,
   JOURNAL_EVENT_REGISTRY,
   JOURNAL_EVENT_TYPES,
-  replayVisitorSenses,
+  recordVisitorFacts,
   settleVisitorSenses,
   visitorSoundChanges,
   withBrought,
@@ -130,6 +133,20 @@ const state = createWorldState({
   })),
 } as never);
 
+type Recorded = Parameters<typeof decodeVisitorHearing>[0];
+type Visitor = Parameters<typeof sensesOf>[1] & {};
+
+/** What the world knows of a visitor, and every hearing, once `journal` is folded into it. */
+function replayed(visitor: Visitor, journal: readonly Recorded[]) {
+  const after = journal.reduce(recordVisitorFacts, state);
+  return {
+    senses: sensesOf(visitorsOf(after), visitor),
+    hearings: journal
+      .filter(({ type }) => type === "visitor.hearing")
+      .map((event) => decodeVisitorHearing(event)),
+  };
+}
+
 it("rebuilds personal discoveries, passage memory and each hearing of a carried flame", () => {
   for (const type of ["visitor.sense", "visitor.hearing"]) {
     expect(resolveEventType(JOURNAL_EVENT_REGISTRY, type, 2)).toEqual({ type, schemaVersion: 2 });
@@ -148,7 +165,17 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
   const other = identity(ben, "d");
   const outside = identity(cal, "e");
   let anchor = gate;
-  const journal: Parameters<typeof replayVisitorSenses>[1][number][] = [];
+  const journal: Recorded[] = [actor, second].map((attribution, index) => {
+    const payload = witnessedVisit({ kind: "joined", spaceId: gate }, state);
+    return {
+      commandId: `join-${index}`,
+      eventId: `join-${index}:event:0`,
+      type: "VisitorTransition",
+      attribution,
+      payload,
+      payloadHash: computePayloadHash(payload),
+    };
+  });
   const visitor = () => ({
     ...actor,
     senses,
@@ -167,8 +194,6 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
         attribution,
         eventId: `${id}:event:0` as EventId,
         type: "VisitorTransition",
-        schemaVersion: 2,
-        privacyClass: "public_scene",
         payload,
         payloadHash: computePayloadHash(payload),
       });
@@ -210,7 +235,7 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
     reason: "Try listening or feeling around here.",
   });
   expect(act("burn", { kind: "light", target: "lamp" }).answer).toEqual([]);
-  const unseen = replayVisitorSenses(second, journal).senses;
+  const unseen = replayed(second, journal).senses;
   expect(unseen.burning).toEqual(["lamp"]);
   expect(resolveVisitorTarget(policy, current, { ...visitor(), senses: unseen }, "Bell")).toEqual({
     ok: false,
@@ -255,7 +280,7 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
     eventId: "snuff:event:1",
   };
   expect(act("snuff", { kind: "extinguish", target: "lamp" }).answer).toEqual([resume]);
-  const history = replayVisitorSenses(actor, JSON.parse(JSON.stringify(journal)));
+  const history = replayed(actor, JSON.parse(JSON.stringify(journal)));
   expect(history.senses).toEqual(senses);
   expect(history.senses).toEqual({
     burning: [],
@@ -282,7 +307,7 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
     code: "too-dark",
     reason: "It is too dark to find that way.",
   });
-  expect(back(ada, replayVisitorSenses(second, journal).senses)).toEqual({
+  expect(back(ada, replayed(second, journal).senses)).toEqual({
     ok: false,
     code: "too-dark",
     reason: "It is too dark to find that way.",
@@ -322,13 +347,16 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
   ]);
   const forged = { kind: "discovered", personaId: ben, objectId: "secret-id" };
   expect(() =>
-    replayVisitorSenses(actor, [
-      { ...journal[0]!, payload: forged, payloadHash: computePayloadHash(forged) },
+    replayed(actor, [
+      ...journal.slice(0, 2),
+      { ...journal[2]!, payload: forged, payloadHash: computePayloadHash(forged) },
     ]),
   ).toThrow();
-  expect(() => replayVisitorSenses(actor, [{ ...journal[0]!, payloadHash: "wrong" }])).toThrow();
   expect(() =>
-    replayVisitorSenses(actor, [{ ...journal.at(-1)!, commandId: "other" as CommandId }]),
+    replayed(actor, [...journal.slice(0, 2), { ...journal[2]!, payloadHash: "wrong" }]),
+  ).toThrow();
+  expect(() =>
+    replayed(actor, [{ ...journal.at(-1)!, commandId: "other" as CommandId }]),
   ).toThrow();
 });
 
