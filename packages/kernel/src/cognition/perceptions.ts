@@ -250,6 +250,30 @@ export interface UseSource {
   readonly modality?: "sound" | "sight";
 }
 
+/** What the resolver is asked of `source`: a kernel event, or a visitor's recorded act. */
+export function perceptionInputOf(
+  state: WorldState,
+  source: PerceptionSourceEvent | UseSource,
+  policy: WorldPerceptionPolicy,
+) {
+  if ("kernelEvent" in source) return worldPerceptionInput(state, source, policy);
+  return {
+    shelterVisit: undefined,
+    recipientId: undefined,
+    event: {
+      version: PERCEPTION_EVENT_VERSION,
+      type: source.type ?? "visitor.use",
+      eventId: source.eventId,
+      modality: source.modality ?? "sound",
+      sourceRevision: state.revision,
+      spaceId: source.spaceId,
+      actorId: null,
+      targetId: source.targetId,
+      regionIds: [],
+    },
+  } as const;
+}
+
 /**
  * One event's perceptions, in observer order, and the episodes they form, in the same order,
  * resolved against `state`, the state after the event. Internal to the cognition folds.
@@ -266,24 +290,7 @@ export function perceiveWorldEvent(
 } {
   const perceptions: RecordedPerception[] = [];
   const formed: RecordedPerception[] = [];
-  const input =
-    "kernelEvent" in source
-      ? worldPerceptionInput(state, source, policy)
-      : {
-          shelterVisit: undefined,
-          recipientId: undefined,
-          event: {
-            version: PERCEPTION_EVENT_VERSION,
-            type: source.type ?? "visitor.use",
-            eventId: source.eventId,
-            modality: source.modality ?? "sound",
-            sourceRevision: state.revision,
-            spaceId: source.spaceId,
-            actorId: null,
-            targetId: source.targetId,
-            regionIds: [],
-          },
-        };
+  const input = perceptionInputOf(state, source, policy);
   const { shelterVisit } = input;
   const result = {
     perceptions,

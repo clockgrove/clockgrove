@@ -101,7 +101,7 @@ import {
   type SceneAudienceDecision,
   type SceneAuthorityFacts,
 } from "./scene-audience.js";
-import { visitorSoundTarget } from "./scene-cues.js";
+import { visitorSoundSource } from "./scene-cues.js";
 import { type SceneReadResult, scenePatchOperations } from "./scene-delivery.js";
 import {
   connectionScopeOf,
@@ -414,7 +414,7 @@ export function kernelPayloadOf(event: StoredEvent): object | undefined {
 
 function entityHistoryPayloadOf(event: StoredEvent): object | undefined {
   if (event.type !== VISITOR_USE && event.type !== VISITOR_REFEREE) return kernelPayloadOf(event);
-  const objectId = visitorSoundTarget(event);
+  const objectId = visitorSoundSource(event)?.targetId;
   return objectId === undefined ? undefined : { objectId };
 }
 
