@@ -1644,6 +1644,13 @@ export type PublicVisitorReferee = {
       readonly confirmed?: never;
     }
   | { readonly changed: true; readonly mark: 1 | 2 | 3; readonly confirmed?: true }
+  /** A blow at a group leaves no mark: it takes so many of them. */
+  | {
+      readonly changed: true;
+      readonly mark?: never;
+      readonly lost: { readonly kind: string; readonly quantity: number };
+      readonly confirmed?: true;
+    }
 );
 
 export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee {
@@ -1652,7 +1659,7 @@ export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee
   exactKeys(
     v,
     ["eventId", "changed", "reason", "disclosure"],
-    v.changed === true ? ["mark", "confirmed"] : ["code"],
+    v.changed === true ? ["mark", "lost", "confirmed"] : ["code"],
     path,
   );
   const disclosure = record(v.disclosure, `${path}.disclosure`);
@@ -1674,13 +1681,22 @@ export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee
         : {}),
     };
   if (v.changed !== true) throw new ContractDecodeError(`${path}.changed`, "expected a boolean");
+  if (Object.hasOwn(v, "lost") && !Object.hasOwn(v, "mark")) {
+    const lost = record(v.lost, `${path}.lost`);
+    exactKeys(lost, ["kind", "quantity"], [], `${path}.lost`);
+    const { quantity } = lost;
+    if (typeof quantity !== "number" || !Number.isSafeInteger(quantity) || quantity < 1)
+      throw new ContractDecodeError(`${path}.lost.quantity`, "expected whole units");
+    const kind = string(lost.kind, `${path}.lost.kind`);
+    return { ...outcome, changed: true, lost: { kind, quantity }, ...decodeConfirmation(v, path) };
+  }
   if (!Object.hasOwn(v, "mark") && !Object.hasOwn(v, "confirmed"))
     return {
       ...outcome,
       changed: true,
       reason: literal(v.reason, [discoveryReason], `${path}.reason`),
     };
-  if (v.mark !== 1 && v.mark !== 2 && v.mark !== 3)
+  if (Object.hasOwn(v, "lost") || (v.mark !== 1 && v.mark !== 2 && v.mark !== 3))
     throw new ContractDecodeError(`${path}.mark`, "expected a mark grade from 1 to 3");
   return { ...outcome, changed: true, mark: v.mark, ...decodeConfirmation(v, path) };
 }

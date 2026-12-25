@@ -1,5 +1,4 @@
 import {
-  isMadeAmount,
   LIFECYCLE_MAX_LINEAGE,
   sameCoordinates,
   shelterMatches,
@@ -17,6 +16,13 @@ export function livingActorsOf(state: WorldState): WorldEntity[] {
       entity.needs !== undefined &&
       (state.lifecycle === undefined || entity.lifecycle?.status !== "dead"),
   );
+}
+
+/** Pending births, which keep their room among the things a world may hold. */
+export function gestatingCount(state: WorldState) {
+  let pending = 0;
+  for (const entry of state.lifecycle?.entries ?? []) if (entry.gestation !== null) pending++;
+  return pending;
 }
 
 export function active(entity: WorldEntity): boolean {
@@ -106,9 +112,7 @@ export function removedEntityDisagreement(initial: WorldState, state: WorldState
   const full = lineage.length >= LIFECYCLE_MAX_LINEAGE;
   return initial.entities.some(
     (entity) =>
-      !kept.has(entity.objectId) &&
-      !isMadeAmount(entity.objectId) &&
-      !(full && entity.lifecycle?.status === "dead"),
+      !kept.has(entity.objectId) && !entity.made && !(full && entity.lifecycle?.status === "dead"),
   );
 }
 /** The holder `objectId` when it is `actorId` itself or carried, through containment, by it. */

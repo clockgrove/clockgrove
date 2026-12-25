@@ -1,4 +1,5 @@
 import { ContractDecodeError, decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
+import { z } from "zod";
 import { type AmountsPolicy, individualSchema } from "./amounts.js";
 import type { ThingWant } from "./belief-acts.js";
 import { validateBoundaryExchangeState, validateBoundaryExchanges } from "./boundary-exchange.js";
@@ -1206,6 +1207,7 @@ function entity(input: unknown, path: string): WorldEntity {
     "containment",
     "resource",
     "individual",
+    "made",
     "lifecycle",
   ]);
   const conversation =
@@ -1246,6 +1248,7 @@ function entity(input: unknown, path: string): WorldEntity {
       : { containment: containmentSchema.parse(raw.containment) }),
     ...(raw.resource === undefined ? {} : { resource: resourceSchema.parse(raw.resource) }),
     ...(raw.individual === undefined ? {} : { individual: individualSchema.parse(raw.individual) }),
+    ...(raw.made === undefined ? {} : { made: z.literal(true).parse(raw.made) }),
     ...(raw.personality === undefined
       ? {}
       : { personality: personalitySchema.parse(raw.personality) }),

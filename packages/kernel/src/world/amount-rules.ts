@@ -5,13 +5,14 @@ import {
   amountKind,
   type ContainmentPayload,
   isBuiltInKind,
-  isMadeAmount,
   madeAmountId,
+  substanceOf,
+  WORLD_MAX_THINGS,
   type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
-import { active, children } from "./things.js";
+import { active, children, gestatingCount } from "./things.js";
 
 /** Why an act on amounts may not be: where in a command it is wrong, and what a visitor is told. */
 export interface AmountRefusal {
@@ -61,10 +62,14 @@ function spare(entity: WorldEntity): number {
  */
 export const MADE_AMOUNTS_MAX = 1024;
 
-/** Whether one thing more can be made where `entity` is. */
-function roomBeside(state: WorldState, entity: WorldEntity): boolean {
-  const made = state.entities.filter(({ objectId }) => isMadeAmount(objectId)).length;
-  if (made >= MADE_AMOUNTS_MAX) return false;
+/**
+ * Whether one thing more can be made where `entity` is, when the same act makes `more` besides.
+ * Pending births keep their room, as `world.entity-limit@1` keeps it for the world's own commands.
+ */
+function roomBeside(state: WorldState, entity: WorldEntity, more = 0): boolean {
+  const made = state.entities.filter((entry) => entry.made).length;
+  if (made + more >= MADE_AMOUNTS_MAX) return false;
+  if (state.entities.length + gestatingCount(state) + more >= WORLD_MAX_THINGS) return false;
   const holder = state.entities.find((entry) => entry.objectId === entity.containment?.containerId);
   return (
     holder?.containment === undefined ||
@@ -72,7 +77,7 @@ function roomBeside(state: WorldState, entity: WorldEntity): boolean {
   );
 }
 
-/** Part of an amount becomes a thing of its own, beside the rest. */
+/** Part of an amount becomes a thing of its own, beside the rest: the `nth` its act makes, from 0. */
 export function divideAmount(
   policy: WorldBehaviorPolicy,
   state: WorldState,
@@ -85,8 +90,9 @@ export function divideAmount(
   if (!kind.splits) return refuse("payload.objectId", `The ${kind.many} cannot be split up.`);
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity >= count)
     return refuse("payload.quantity", "Take a whole number, and fewer than there are.");
-  if (!roomBeside(state, entity))
+  if (!roomBeside(state, entity, nth))
     return refuse("payload.objectId", "There is no room there to divide it.");
+  const physics = entity.physics === undefined ? substanceOf(kind) : undefined;
   return {
     ok: true,
     change: {
@@ -97,6 +103,7 @@ export function divideAmount(
         kind: kind.kind,
         quantity,
         archetypeId: kind.archetypeId,
+        ...(physics && { physics }),
       },
     },
   };
@@ -182,7 +189,8 @@ export function makeAmount(
     return refuse("payload.recipeId", "Nobody here knows how to make that.");
   const { kind } = recipe.makes;
   const quantity = recipe.makes.quantity * times;
-  if (!Number.isSafeInteger(times) || times < 1 || !Number.isSafeInteger(quantity))
+  const whole = [quantity, ...recipe.uses.map((need) => need.quantity * times)];
+  if (!Number.isSafeInteger(times) || times < 1 || !whole.every(Number.isSafeInteger))
     return refuse("payload.times", "Make it a whole number of times.");
   const used: { objectId: ObjectId; kind: string; quantity: number }[] = [];
   for (const need of recipe.uses) {
@@ -218,7 +226,9 @@ export function makeAmount(
   if (!roomBeside(state, beside))
     return refuse("payload.fromObjectIds", "There is no room there to make it.");
   const objectId = madeAmountId(state, kind);
-  const made = { objectId, kind, quantity, archetypeId: declared.archetypeId };
+  const physics = substanceOf(declared);
+  const { archetypeId } = declared;
+  const made = { objectId, kind, quantity, archetypeId, ...(physics && { physics }) };
   return {
     ok: true,
     change: { type: "amount.made", payload: { actorId, recipeId, times, used, made } },

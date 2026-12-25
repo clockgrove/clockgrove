@@ -300,6 +300,8 @@ export interface WorldEntity {
   readonly blockingRadius?: FixedPoint;
   readonly containment?: ContainmentState;
   readonly resource?: ResourceState;
+  /** An act, not the pack, made this amount: it leaves the world once nothing is left of it. */
+  readonly made?: true;
   /** One who left its group: an amount of one, with a name. */
   readonly individual?: IndividualState;
   readonly lifecycle?: LifecycleComponentState;
@@ -973,6 +975,8 @@ function validateEntityShape(state: WorldState, entity: WorldEntity): SpatialFra
   if (entity.containment !== undefined)
     validateOwnedPart(entity.containment, containmentSchema.parse);
   if (entity.resource !== undefined) validateOwnedPart(entity.resource, resourceSchema.parse);
+  if (entity.made !== undefined && (entity.made !== true || entity.resource === undefined))
+    throw new DomainValidationError("entity.made", "only an amount is made by an act");
   if (entity.individual !== undefined) {
     validateOwnedPart(entity.individual, individualSchema.parse);
     if ((entity.resource?.quantity ?? 2) > 1)
@@ -2484,10 +2488,19 @@ export function applyLifecycleDeath(
   if (payload.cause !== "lifespan" && payload.cause !== "health")
     throw new DomainValidationError("event.cause", "unsupported cause of death");
   requireBasisPoints(payload.health, "event.health");
+  const { lost } = payload;
+  if (lost && (entity.resource?.kind !== lost.kind || entity.resource.quantity !== lost.quantity))
+    throw new DomainValidationError("event.lost", "a group dies whole");
   return createWorldState({
     ...state,
     entities: releaseHeld(state.entities, entity).map((candidate) =>
-      candidate === entity ? { ...candidate, lifecycle: { status: "dead" as const } } : candidate,
+      candidate === entity
+        ? {
+            ...candidate,
+            ...(lost && { resource: { kind: lost.kind, quantity: 0 } }),
+            lifecycle: { status: "dead" as const },
+          }
+        : candidate,
     ),
     lifecycle: {
       ...lifecycle,

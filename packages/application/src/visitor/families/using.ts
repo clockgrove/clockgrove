@@ -23,7 +23,10 @@ declare module "../family.js" {
   }
 }
 
-export type VisitorUsePayload = Omit<VisitorUseTransition, "personaId"> & {
+export type VisitorUsePayload = Pick<
+  VisitorUseTransition,
+  "spaceId" | "toolId" | "targetId" | "use" | "condition" | "lost"
+> & {
   readonly confirmed?: true;
   readonly revision: string;
   readonly simulationTime: string;

@@ -102,7 +102,9 @@ export function runContainmentCommand(
           simulationTime: state.simulationTime,
           payload: payload,
         })),
-    ...spentDwells(schedules, final).map(({ id }) => ({ kind: "cancel", scheduleId: id }) as const),
+    ...spentDwells(schedules, state, final).map(
+      ({ id }) => ({ kind: "cancel", scheduleId: id }) as const,
+    ),
   ];
   for (const change of mutations)
     if (change.kind === "cancel") schedules = cancelSchedule(schedules, change.scheduleId);

@@ -54,7 +54,9 @@ A [visitor](../../../docs/world-and-play.md#player) persona trades too, never th
 (`visitorTradeHolder`); a visitor without a plot has none. A visitor's offer in `state.trades` has
 `personaId` instead of `actorId`, and names `toActorId` (a grower) or `toPersonaId` (another
 visitor). Between two visitors, either side may instead be a [declared kind](amounts.md) in their
-hands; `receiveObjectId` is then `hands`, and acceptance records an `amounts` fact. Its id is `visitor-offer-<revision>`. `isVisitorTradeOffer` tells the two apart.
+hands; `receiveObjectId` is then `hands`, and acceptance records an `amounts` fact. Acceptance moves only
+the things the offer names, and each side must be allowed to `give` theirs: the offerer's roles are checked
+as they offer, all else again at acceptance. Its id is `visitor-offer-<revision>`. `isVisitorTradeOffer` tells the two apart.
 
 The kernel's `decideVisitorTrade(policy, state, {personaId, spaceId}, action)` returns
 `{ok: true, fact, state}` or `{ok: false, code, reason}`, and `applyVisitorTradeFact(state, fact)`
@@ -92,4 +94,5 @@ replays a `VisitorTradeFact` without policy.
 | `unknown-kind` | the world has no such kind |
 | `too-much` | someone could not carry what they would receive |
 | `short` | a side lacks the quantity, or its goods moved |
+| `policy-denied` | the mobility policy keeps one side from giving its goods |
 | `full` | a receiving holder cannot take the goods |

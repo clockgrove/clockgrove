@@ -17,6 +17,7 @@ import {
   isBeliefAct,
   isRegionCrossing,
   lifecycleForKind,
+  lostWith,
   type MovementRecord,
   movementCompletionTime,
   type NamedRandomState,
@@ -354,7 +355,9 @@ export function runWorld(
       const before = current();
       executing.surfaceStates.set(before.revision, before);
     }
+    const before = current();
     context.emit(event);
+    const after = current();
     for (const change of affected) {
       emit({ ...event, type: "location.changed", payload: change } as WorldEvent);
     }
@@ -368,7 +371,7 @@ export function runWorld(
       }
     }
     if (REPEATABLE_MOVING_TYPES.has(event.type))
-      for (const { id } of spentDwells(schedules, current())) {
+      for (const { id } of spentDwells(schedules, before, after)) {
         schedules = cancelSchedule(schedules, id);
         scheduleMutations.push(Object.freeze({ kind: "cancel", scheduleId: id }));
       }
@@ -1777,11 +1780,13 @@ export function runWorld(
           if (kind === undefined) throw new RangeError("dying actor has no lifecycle kind");
           if (action.cause === "health" && entry.health > kind.deathHealth)
             throw new RangeError("health death disagrees with the integrator");
+          const lost = lostWith(objectsOf(current(), action.objectId)!);
           emit(
             event("lifecycle.died", at, {
               objectId: action.objectId,
               cause: action.cause,
               health: entry.health,
+              ...(lost && { lost }),
             }),
           );
           const carried = (current().surfaces?.carried ?? []).filter(

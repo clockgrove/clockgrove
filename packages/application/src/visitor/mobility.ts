@@ -27,6 +27,7 @@ import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
 import { VISITOR_TRANSITION } from "./events.js";
+import type { InstalledVisitorPolicy } from "./family.js";
 
 export interface VisitorHoldings {
   readonly possessions: readonly Possession[];
@@ -71,6 +72,14 @@ export function publicVisitorInventory(
   return [...inventory];
 }
 
+/** The map a visitor's hands move and are weighed by: the pack's, with its plain facts and rooms. */
+export function handsMap(
+  { facts, spaceDefinitions }: InstalledVisitorPolicy,
+  policy: VisitorMap,
+): Parameters<typeof decideVisitorMobility>[0] {
+  return { ...policy, ...(facts && { facts }), spaceDefinitions: spaceDefinitions ?? [] };
+}
+
 /** Moves what the visitor holds: one thing at hand, or all of it into another space. */
 export function movePossessions(
   { installed, state, senses, personaId, request }: VisitorAct,
@@ -96,11 +105,7 @@ export function movePossessions(
           ...(exit !== undefined && { exit }),
         }
       : action;
-  const policy = {
-    ...installed.policy,
-    ...(installed.facts && { facts: installed.facts }),
-    spaceDefinitions: definitions,
-  };
+  const policy = handsMap(installed, installed.policy);
   // A heavily laden crossing is loud: its transition says so to those who witness it.
   const laden =
     resolved.kind === "crossSpace" &&

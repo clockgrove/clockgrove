@@ -2,6 +2,7 @@ import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type AmountChange,
   type AmountKind,
+  type AmountLoss,
   type AmountsPolicy,
   amountInWords,
   amountKind,
@@ -9,7 +10,6 @@ import {
   countInWords,
   createWorldState,
   DomainValidationError,
-  isMadeAmount,
   type VisitorAmountFact,
   type WorldBehaviorPolicy,
   type WorldEntity,
@@ -17,18 +17,24 @@ import {
 } from "@clockgrove/domain";
 import { divideAmount } from "../world/amount-rules.js";
 import { bodyOf, type CarryingMap, carriedLoad, VISITOR_BODY_KIND } from "./loads.js";
-import type { VisitorMap } from "./map.js";
-import { type MobilityAction, type MobilityState, visitorInventory } from "./possessions.js";
+import type { ObjectUse, VisitorMap } from "./map.js";
+import {
+  ceilingOf,
+  type InstalledMap,
+  type MobilityAction,
+  type MobilityState,
+  visitorInventory,
+} from "./possessions.js";
 
 /** How many of a kind there look to be, for the end of a thing's description. */
 export function describeAmount(
   policy: Pick<VisitorMap, "amounts">,
-  { objectId, resource, individual }: WorldEntity,
+  { made, resource, individual }: WorldEntity,
 ): string | undefined {
   const kind = amountKind(policy, resource?.kind);
   // One alone is a thing like any other; an amount an act made says how many in its own words.
   if (kind === undefined || individual !== undefined) return undefined;
-  return isMadeAmount(objectId) ? "" : ` ${amountInWords(kind, resource!.quantity)}`;
+  return made ? "" : ` ${amountInWords(kind, resource!.quantity)}`;
 }
 
 function heapItem(kind: AmountKind, entity: WorldEntity): VisitorMap["entities"][number] {
@@ -73,9 +79,7 @@ export function withAmounts(
   const known = maps.get(policy);
   if (known) return known;
   const heaps = entities.flatMap((entity) => {
-    const kind = isMadeAmount(entity.objectId)
-      ? amountKind({ amounts }, entity.resource?.kind)
-      : undefined;
+    const kind = entity.made ? amountKind({ amounts }, entity.resource?.kind) : undefined;
     return kind ? [heapItem(kind, entity)] : [];
   });
   const map = { ...policy, amounts, ...(heaps.length > 0 && { heaps }) };
@@ -83,14 +87,20 @@ export function withAmounts(
   return map;
 }
 
-/** What one blow takes from a group; nothing from one alone, which is marked, broken or killed. */
-export function blowTakes(
+/**
+ * What a use takes from a group: one unit is consumed, and a strike or a pry takes what a blow does.
+ * Nothing is taken from one alone, which is marked, broken, consumed or killed, nor by opening.
+ */
+export function useTakes(
   policy: Pick<VisitorMap, "amounts">,
+  use: ObjectUse,
   { resource, individual }: WorldEntity,
-): { readonly kind: string; readonly quantity: number } | undefined {
+): AmountLoss | undefined {
   const kind = amountKind(policy, resource?.kind);
-  if (kind === undefined || individual !== undefined || resource!.quantity < 2) return undefined;
-  const quantity = Math.min(kind.lostPerBlow ?? 1, resource!.quantity - 1);
+  if (use === "open" || kind === undefined || individual !== undefined || resource!.quantity < 2)
+    return undefined;
+  const each = use === "consume" ? 1 : (kind.lostPerBlow ?? 1);
+  const quantity = Math.min(each, resource!.quantity - 1);
   return { kind: kind.kind, quantity };
 }
 
@@ -211,6 +221,32 @@ export function partFor(
   return part.ok
     ? { ok: true, objectId: part.change.payload.objectId, changes: [part.change] }
     : part;
+}
+
+/**
+ * Whether `changes` would let units go further than the archetype they were in lets it: out of what is
+ * fixed in place into what is not, or out of what keeps to its room into what leaves it.
+ */
+export function loosens(
+  policy: Pick<InstalledMap, "mobility">,
+  { entities }: WorldState,
+  changes: readonly AmountChange[],
+): boolean {
+  const ceiling = (id: string) => {
+    const entity = entities.find(({ objectId }) => objectId === id);
+    return entity === undefined ? "anchored" : ceilingOf(policy, entity.archetypeId);
+  };
+  return changes.some(({ type, payload }) => {
+    if (type !== "amount.divided" && type !== "amount.joined") return false;
+    const from = ceiling(payload.fromObjectId);
+    if (type === "amount.joined")
+      return from === "anchored" || (from === "space" && ceiling(payload.toObjectId) === "world");
+    const part = ceilingOf(policy, payload.archetypeId);
+    // A part of what can be carried can be put down again, so it is not fixed either.
+    return (
+      (from === "anchored") !== (part === "anchored") || (from === "space" && part === "world")
+    );
+  });
 }
 
 /** Whether `personaId` could carry what they hold once the hands are as `possessions` says. */

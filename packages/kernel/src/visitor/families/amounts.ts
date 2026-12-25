@@ -12,6 +12,7 @@ import {
   amountDecision,
   canCarry,
   heldAmounts,
+  loosens,
   partFor,
   type VisitorAmountDecision,
 } from "../amounts.js";
@@ -90,9 +91,14 @@ export function decideVisitorAmount(
   const leads = (entity: WorldEntity) =>
     entity.needs !== undefined || entity.conversationMode !== undefined;
   const pickup = (objectId: ObjectId) => ({ kind: "pickup", objectId }) as const;
-  /** Refuses a decision that would leave the visitor with more than they can carry. */
+  const fixed = refuse("anchored", "Those must stay where they are.");
+  /**
+   * Refuses a decision that would take units further than their archetype goes, or leave the visitor
+   * with more than they can carry.
+   */
   const carried = (decision: VisitorAmountDecision): VisitorAmountDecision => {
     if (!decision.ok) return decision;
+    if (loosens(policy, state, decision.fact.changes)) return fixed;
     const taken = decision.hands.filter(({ kind }) => kind === "pickup");
     const after: readonly Possession[] = [
       ...possessions.filter(({ objectId }) => !decision.spent.includes(objectId)),
@@ -141,6 +147,7 @@ export function decideVisitorAmount(
         return refuse("not-held", "You are not carrying that object.");
       const part = partFor(world, state, from.entity, action.quantity);
       if (!part.ok) return refuse("not-possible", part.reason);
+      if (loosens(policy, state, part.changes)) return fixed;
       const persona = visitor.presentPersonas.find((present) => present === action.to);
       const recipient =
         persona === undefined

@@ -8,7 +8,7 @@ import {
 import { VISITOR_COMMONS } from "../events.js";
 import { recordAmounts, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
-import { heldByActor, movePossessions, moveThing, refusedMovement } from "../mobility.js";
+import { handsMap, heldByActor, movePossessions, moveThing, refusedMovement } from "../mobility.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 
 declare module "../family.js" {
@@ -46,11 +46,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     if (!holdings || !anchor) throw new TypeError("visitor inventory unavailable");
     const held = { ok: true, holdings, anchor } as const;
     const { behavior, current, policy, installed, personaId } = act;
-    const map = {
-      ...policy,
-      ...(installed.facts && { facts: installed.facts }),
-      spaceDefinitions: installed.spaceDefinitions ?? [],
-    };
+    const map = handsMap(installed, policy);
     const visitor = {
       ...act,
       roles: act.request.authorityDecision.inputs.roles,

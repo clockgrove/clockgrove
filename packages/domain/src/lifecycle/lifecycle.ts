@@ -1,5 +1,6 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 
+import type { AmountLoss } from "../amounts.js";
 import { EnvironmentValidationError } from "../environment/environment.js";
 import type { WellbeingPolicy, WellbeingState } from "../wellbeing/wellbeing.js";
 import type { WorldEntity } from "../world.js";
@@ -161,7 +162,13 @@ export type LifecycleEventData =
     }>
   | Readonly<{
       type: "lifecycle.died";
-      payload: Readonly<{ objectId: ObjectId; cause: LifecycleCause; health: number }>;
+      /** `lost` is how many died, when the dead is a group of a declared kind. */
+      payload: Readonly<{
+        objectId: ObjectId;
+        cause: LifecycleCause;
+        health: number;
+        lost?: AmountLoss;
+      }>;
     }>
   | Readonly<{
       type: "lifecycle.successor-intended";

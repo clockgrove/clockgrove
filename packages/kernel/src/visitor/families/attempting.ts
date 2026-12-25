@@ -9,6 +9,7 @@ import {
   applyLifecycleDeath,
   type LifecyclePolicy,
   lifecycleForKind,
+  lostWith,
   type WorldState,
 } from "@clockgrove/domain";
 import {
@@ -24,17 +25,22 @@ import type { MobilityState } from "../possessions.js";
 import { visitorConditionDenial, visitorDiscoveryCandidates } from "../reach.js";
 import { nameReading, visitorConditionsOf, visitorHandle, visitorItemById } from "../things.js";
 
-export type RefereeTransition = Omit<VisitorUseTransition, "use"> & { readonly killed?: true };
+type Effect = Pick<VisitorUseTransition, "condition" | "lost">;
 
-type RecordedTransition = Omit<RefereeTransition, "personaId" | "toolId"> &
-  Partial<Pick<RefereeTransition, "toolId">>;
+export type RefereeTransition = Omit<VisitorUseTransition, "use" | keyof Effect> &
+  Effect & { readonly killed?: true };
+
+type RecordedTransition = Pick<
+  RefereeTransition,
+  "spaceId" | "targetId" | "condition" | "lost" | "killed"
+>;
 
 export function replayVisitorRefereeStrike(
   state: WorldState,
   transition: RecordedTransition,
 ): WorldState {
   // The use reducer applies a recorded condition without computing strike damage.
-  const next = replayVisitorUse(state, { ...transition, use: "strike" });
+  const next = replayVisitorUse(state, transition);
   if (!transition.killed) return next;
   const wellbeing = next.wellbeing;
   if (!wellbeing?.entries.some((e) => e.objectId === transition.targetId))
@@ -51,17 +57,20 @@ export function replayVisitorRefereeStrike(
   };
 }
 
+/** The death a referee's killing blow journals: the last of a group that acts dies with it. */
+export function refereeDeath({ entities }: WorldState, objectId: ObjectId) {
+  const lost = lostWith(entities.find((entity) => entity.objectId === objectId)!);
+  return { objectId, cause: "health", health: 0, ...(lost && { lost }) } as const;
+}
+
 export function replayVisitorReferee(
   state: WorldState,
   transition: RecordedTransition,
 ): WorldState {
   const next = replayVisitorRefereeStrike(state, transition);
-  if (!transition.killed) return next;
-  return applyLifecycleDeath(next, {
-    objectId: transition.targetId,
-    cause: "health",
-    health: 0,
-  });
+  return transition.killed
+    ? applyLifecycleDeath(next, refereeDeath(next, transition.targetId))
+    : next;
 }
 
 function proposedGrade(proposal: unknown) {
@@ -120,7 +129,7 @@ function ruleStrike(
   const { toolId, targetId } = limit.transition;
   const target = current.state.entities.find((e) => e.objectId === targetId);
   const previous = target?.useCondition;
-  if (destructive === "destroy" && (!limit.transition.condition.broken || target?.needs))
+  if (destructive === "destroy" && (!limit.transition.condition?.broken || target?.needs))
     return unchanged("The tool cannot break this object.");
   // A blow at a group takes some of it; only one alone is killed.
   if (destructive === "kill" && limit.transition.lost) return unchanged("They are too many.");
@@ -142,25 +151,22 @@ function ruleStrike(
   if (!destructive && !limit.transition.lost && mark <= (previous?.mark ?? 0))
     return unchanged("The existing mark is at least that strong.");
   if (mark > (limit.grade ?? 0)) return unchanged("The tool cannot leave a mark that strong.");
-  if (!destructive && mark === 3 && limit.transition.condition.broken)
+  if (!destructive && mark === 3 && limit.transition.condition?.broken)
     return unchanged("A mark that deep would break the target.");
   const transition: RefereeTransition = {
     personaId: visitor.personaId,
     spaceId: limit.transition.spaceId,
     toolId,
     targetId,
-    ...(limit.transition.lost && { lost: limit.transition.lost }),
     ...(destructive === "kill" && { killed: true }),
-    condition: {
-      ...previous,
-      mark: limit.transition.lost ? (Math.max(mark, previous?.mark ?? 0) as 1 | 2 | 3) : mark,
-      ...(destructive === "destroy" && { broken: true }),
-    },
+    ...(limit.transition.lost
+      ? { lost: limit.transition.lost }
+      : { condition: { ...previous, mark, ...(destructive === "destroy" && { broken: true }) } }),
   };
   const denial = visitorUseDenial(policy, current.state, visitor.senses, previous, {
     ...transition,
     use: "strike",
-  });
+  } as VisitorUseTransition);
   if (denial) return unchanged(denial.reason, denial.code);
   return { changed: true, transition } as const;
 }
@@ -178,10 +184,11 @@ export function decideVisitorReferee(
   if (!limit.ok) return unchangedStrike(current.state, limit.reason);
   const result = ruleStrike(policy, current, visitor, limit, proposal, lifecycle);
   if (!result.changed) return result;
-  const transition = {
+  const { condition } = result.transition;
+  const transition: RefereeTransition = {
     ...result.transition,
-    condition: { ...result.transition.condition, damageEventId: eventId },
-  };
+    ...(condition && { condition: { ...condition, damageEventId: eventId } }),
+  } as RefereeTransition;
   return {
     changed: true,
     transition,

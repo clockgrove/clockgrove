@@ -1,10 +1,16 @@
 // test-tier: 0
-// test-seconds: 0.4
+// test-seconds: 1.5
 // test-claim: Visitors divide, join, give, trade and make what comes in amounts with their own
 //   hands, single one out, strike a group for a loss that is told, and see amounts in words, with
-//   exact numbers only of what they hold
+//   exact numbers only of what they hold, within what the pack lets move and the world has room for
 
-import type { PrincipalId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type {
+  EventId,
+  ObjectId,
+  PrincipalId,
+  SpaceId,
+  WorldPersonaId,
+} from "@clockgrove/contracts";
 import { createWorldState, type WorldState } from "@clockgrove/domain";
 import {
   countedAmounts,
@@ -18,9 +24,13 @@ import {
 import { expect, it } from "vitest";
 import {
   executeWorldCommand,
+  prepareVisitorReferee,
+  publicVisitorRefereePayload,
   replayCommons,
   replayMobility,
+  replayRecordedReferee,
   replayRecordedUse,
+  settleVisitorReferee,
   visitorPossession,
   type WorldCommandAppend,
 } from "../src/index.js";
@@ -29,6 +39,7 @@ import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 const yard = "yard" as SpaceId;
 const allow = "allow" as const;
 const thing = (id: string, more = {}) => ({ id, name: id, description: `A ${id}.`, ...more });
+const USES = ["strike", "pry", "consume"] as const;
 const policy: VisitorMap = {
   carrying: true,
   entrySpaceId: yard,
@@ -36,8 +47,8 @@ const policy: VisitorMap = {
   entities: [
     thing("logs"),
     thing("purse"),
-    thing("flock", { targetUses: ["strike"], visitorUses: ["strike"] }),
-    thing("stick", { toolUses: ["strike"] }),
+    thing("flock", { targetUses: USES, visitorUses: USES }),
+    thing("stick", { toolUses: USES }),
     thing("crowd"),
   ],
   mobility: {
@@ -58,7 +69,10 @@ const policy: VisitorMap = {
         },
       },
     ],
-    archetypes: [{ id: "heap", mobility: "world" }],
+    archetypes: [
+      { id: "heap", mobility: "world" },
+      { id: "stockpile", mobility: "anchored" },
+    ],
     acceptsGifts: [],
   },
 };
@@ -77,7 +91,10 @@ const amounts = {
     kind("log", "logs", 500),
     kind("coin", "coins", 5),
     kind("sheep", "sheep", 60_000, { names: ["Bramble"], lostPerBlow: 2 }),
-    kind("fence", "fences", 1500),
+    kind("fence", "fences", 1500, {
+      uses: ["strike"],
+      physics: { material: "oak", shape: "box", breakable: true },
+    }),
   ],
   recipes: [
     {
@@ -136,13 +153,27 @@ const start = createWorldState({
   ],
 } as never);
 
+type Heap = ReturnType<typeof heap> & { readonly made?: true };
+interface Yard {
+  readonly more?: readonly Heap[];
+  /** What Ada and Bob hold besides the logs, the stick and the purse. */
+  readonly held?: Readonly<Record<string, "ada" | "bob">>;
+  readonly map?: VisitorMap;
+  readonly facts?: readonly object[];
+}
+
 /** A yard with Ada and Bob in it, whose acts are journaled, and replayed as they are. */
-function theYard() {
-  let state: WorldState = start;
+function theYard({ more = [], held: besides = {}, map = policy, facts = [] }: Yard = {}) {
+  let state: WorldState = more.length
+    ? createWorldState({ ...start, entities: [...start.entities, ...more] } as never)
+    : start;
   const holders = new Map<string, Possession["holder"]>([
     ["logs", { kind: "persona", personaId: "ada" as WorldPersonaId }],
     ["stick", { kind: "persona", personaId: "ada" as WorldPersonaId }],
     ["purse", { kind: "persona", personaId: "bob" as WorldPersonaId }],
+    ...Object.entries(besides).map(
+      ([id, by]) => [id, { kind: "persona", personaId: by as WorldPersonaId }] as const,
+    ),
   ]);
   let acts = 0;
   const possessions = () =>
@@ -179,7 +210,7 @@ function theYard() {
         },
       } as never,
       {
-        visitors: { policy, contentHash: "pack", spaceDefinitions, facts: [] },
+        visitors: { policy: map, contentHash: "pack", spaceDefinitions, facts },
         behavior: {
           behaviorFor: async () =>
             ({
@@ -307,13 +338,18 @@ it("moves amounts between visitors' hands by whole units, and shows each what th
   expect(await change("bob", { kind: "trade-accept", tradeId })).toBe("unknown-offer");
 
   // Three logs make a fence, which stands where its maker does, and the logs are used up.
-  await change("ada", { kind: "amount-make", recipeId: "fence", times: 3 });
+  const fences = await change("ada", { kind: "amount-make", recipeId: "fence", times: 3 });
   expect(hands("ada")).toEqual(["10 coins", "0 logs"]);
   expect(Object.values(world.look())).toContainEqual(["fences", "A few fences."]);
   expect(await change("ada", { kind: "amount-make", recipeId: "fence", times: 1 })).toBe(
     "not-possible",
   );
   expect(["log", "coin", "fence"].map((name) => total(world.state(), name))).toEqual([11, 12, 3]);
+  // What was made is of the substance its kind declares, so a blow meets it.
+  const strike = { toolId: "stick", targetId: fences.made, use: "strike" };
+  expect(await world.act("ada", "visitor.use", strike)).toMatchObject({
+    lost: { kind: "fence", quantity: 1 },
+  });
 });
 
 it("lets one leave a group, tells how many a blow took, and lets it join again", async () => {
@@ -328,14 +364,147 @@ it("lets one leave a group, tells how many a blow took, and lets it join again",
   expect(total(world.state(), "sheep")).toBe(320);
   expect(world.look().flock).toEqual(["flock", "A flock. About twenty sheep."]);
 
+  const flock = () => world.state().entities.find(({ objectId }) => objectId === "flock")!;
+  expect(flock().useCondition).toBeUndefined();
+
   await world.change("ada", { kind: "amount-join", objectId: made, withObjectId: "flock" });
   expect(world.look()[made]).toBeUndefined();
-  expect(world.state().entities.find(({ objectId }) => objectId === "flock")?.resource).toEqual({
-    kind: "sheep",
-    quantity: 20,
-  });
+  expect(flock().resource).toEqual({ kind: "sheep", quantity: 20 });
+  // Prying takes as many as a blow and eating takes one; the group is neither broken nor eaten up.
+  const pried = await world.act("ada", "visitor.use", { ...strike, use: "pry" });
+  const eaten = await world.act("ada", "visitor.use", { ...strike, use: "consume" });
+  expect([pried.lost, eaten.lost]).toEqual([
+    { kind: "sheep", quantity: 2 },
+    { kind: "sheep", quantity: 1 },
+  ]);
+  expect([flock().resource?.quantity, flock().useCondition]).toEqual([17, undefined]);
   // A flock is more than anyone can carry off.
   expect(
     await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: "flock" } }),
   ).toBe("too-much");
+});
+
+const offer = {
+  kind: "trade-offer",
+  to: "bob",
+  give: "log",
+  giveQuantity: 20,
+  want: "coin",
+  wantQuantity: 1,
+};
+const keeping = (who: "ada" | "bob") =>
+  ({
+    ...policy,
+    mobility: {
+      ...policy.mobility!,
+      bindings: [
+        ...policy.mobility!.bindings,
+        {
+          policyId: "keeps",
+          policyVersion: "1",
+          scopeType: "persona",
+          scopeId: who,
+          rules: { give: "deny" },
+        },
+      ],
+    },
+  }) as VisitorMap;
+
+it("trades only the goods an offer names, that both may give and carry", async () => {
+  const settle = async (yard: Yard, before?: (world: ReturnType<typeof theYard>) => unknown) => {
+    const world = theYard(yard);
+    const refused = await world.change("ada", offer);
+    const { tradeId } = world.state().trades![0] ?? {};
+    if (tradeId === undefined) return refused;
+    await before?.(world);
+    const { change, hands } = world;
+    const outcome = await change("bob", { kind: "trade-accept", tradeId });
+    return typeof outcome === "string" ? outcome : [hands("ada"), hands("bob")];
+  };
+  expect(await settle({})).toEqual([["1 coin"], ["20 logs", "11 coins"]]);
+  // Ada puts the offered logs down; as many others in her hands are not what she offered.
+  const others = { more: [heap("others", "log", 20)] };
+  const swap = async ({ act }: ReturnType<typeof theYard>) => {
+    await act("ada", "visitor.mobility", { action: { kind: "drop", objectId: "logs" } });
+    await act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: "others" } });
+  };
+  expect(await settle(others, swap)).toBe("short");
+  // Whoever may not give may not trade it away, on either side.
+  expect(await settle({ map: keeping("ada") })).toBe("policy-denied");
+  expect(await settle({ map: keeping("bob") })).toBe("policy-denied");
+  // Bob has five kilos of logs already, and is too weak for ten more.
+  const facts = [{ subject: "visitor", fact: "strength", value: "weak" }];
+  const laden = { more: [heap("timber", "log", 10)], held: { timber: "bob" }, facts } as const;
+  expect(await settle(laden)).toBe("too-much");
+});
+
+it("makes no more things than a world has room for, both sides of a trade counted", async () => {
+  const made = (count: number): Heap[] =>
+    Array.from({ length: count }, (_, at) => ({ ...heap(`part-${at}`, "coin", 1), made: true }));
+  const part = { ...offer, giveQuantity: 6, wantQuantity: 5 };
+  for (const [more, outcome] of [
+    [made(1022), "traded"],
+    [made(1023), "short"],
+  ] as const) {
+    const world = theYard({ more });
+    await world.change("ada", part);
+    const { tradeId } = world.state().trades![0]!;
+    const accepted = await world.change("bob", { kind: "trade-accept", tradeId });
+    expect(typeof accepted === "string" ? accepted : "traded").toBe(outcome);
+  }
+  // The pack's own things fill a world too.
+  const full = Array.from({ length: 12_800 - 5 }, (_, at) => heap(`stone-${at}`, "coin", 1));
+  const divide = { kind: "amount-divide", objectId: "logs", quantity: 8 };
+  expect(await theYard({ more: full }).change("ada", divide)).toBe("not-possible");
+});
+
+it("takes nothing out of what is fixed in place", async () => {
+  const stock = { ...heap("stock", "log", 12), archetypeId: "stockpile@1" };
+  const { change, hands } = theYard({ more: [stock] });
+  for (const act of [
+    { kind: "amount-join", objectId: "stock", withObjectId: "logs" },
+    { kind: "amount-divide", objectId: "stock", quantity: 5 },
+  ])
+    expect(await change("ada", act)).toBe("anchored");
+  await change("ada", { kind: "amount-divide", objectId: "logs", quantity: 8 });
+  await change("ada", { kind: "amount-join", objectId: "logs", withObjectId: "stock" });
+  expect(hands("ada")).toEqual(["8 logs", "0 logs"]);
+});
+
+it("replays from the public journal how many a referee's blow took", () => {
+  const named = withAmounts(policy, amounts, start);
+  const visitor = {
+    personaId: "ada" as WorldPersonaId,
+    principalId: "ada-player" as PrincipalId,
+    spaceId: yard,
+    senses: emptyVisitorSenses,
+  };
+  const context = { visitor, policy: named, current: { state: start, possessions: [] } };
+  const pair = { toolId: "stick" as ObjectId, targetId: "flock" as ObjectId };
+  const call = { alias: "judge", callId: "call", action: "Drive the flock off" };
+  const prepared = prepareVisitorReferee(context, call, pair);
+  if (!prepared.ok) throw new Error(prepared.reason);
+  const { action: _action, tenantId, worldId, principalId, personaId } = prepared.request;
+  const attribution = { tenantId, worldId, principalId, personaId, actorId: null };
+  const record = {
+    alias: "judge",
+    callId: "call",
+    decision: "primary",
+    attempts: [],
+    costMicrousd: null,
+    attribution: { ...attribution, audience: { kind: "space", id: yard } },
+  };
+  const reply = {
+    status: "completed",
+    record,
+    value: { proposal: { kind: "mark", grade: 1 } },
+  } as const;
+  const settled = settleVisitorReferee(context, prepared, reply, "blow" as EventId);
+  const { effect, outcome } = publicVisitorRefereePayload(settled);
+  expect(outcome).toMatchObject({
+    reason: "The blow took 2 of them.",
+    lost: { kind: "sheep", quantity: 2 },
+  });
+  expect(total(settled.state, "sheep")).toBe(320);
+  expect(replayRecordedReferee(start, effect)).toEqual(settled.state);
 });

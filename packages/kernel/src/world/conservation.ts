@@ -7,6 +7,10 @@ import { entityPath } from "./things.js";
 export const RESOURCE_CONSERVATION_INVARIANT = "resource.quantity-conservation";
 export const RESOURCE_CONSERVATION_VERSION = 1;
 
+/** A pack may name a kind `constructor`, so only a record's own kinds are read. */
+const under = (totals: Readonly<Record<string, bigint>>, kind: string): bigint =>
+  Object.hasOwn(totals, kind) ? totals[kind]! : 0n;
+
 /** Exact material totals by kind; safe-integer per-holder quantities never lose aggregate precision. */
 export function worldResourceTotals(state: WorldState): Readonly<Record<string, bigint>> {
   const totals: Record<string, bigint> = Object.fromEntries(
@@ -14,7 +18,7 @@ export function worldResourceTotals(state: WorldState): Readonly<Record<string, 
   );
   for (const { resource } of state.entities)
     if (resource !== undefined)
-      totals[resource.kind] = (totals[resource.kind] ?? 0n) + BigInt(resource.quantity);
+      totals[resource.kind] = under(totals, resource.kind) + BigInt(resource.quantity);
   return Object.freeze(totals);
 }
 
@@ -43,7 +47,7 @@ export function addResourceQuantityChanges(
   events: readonly WorldSemanticEvent[],
 ): void {
   const total = (kind: string, quantity: bigint) => {
-    changes.totals[kind] = (changes.totals[kind] ?? 0n) + quantity;
+    changes.totals[kind] = under(changes.totals, kind) + quantity;
   };
   const change = (objectId: ObjectId, kind: string, quantity: bigint) => {
     const holder = changes.holders.get(objectId) ?? new Map<string, bigint>();
@@ -151,6 +155,13 @@ export function addResourceQuantityChanges(
         change(event.payload.objectId, event.payload.kind, delta);
         break;
       }
+      case "lifecycle.died": {
+        const { objectId, lost } = event.payload;
+        if (lost === undefined) break;
+        total(lost.kind, -BigInt(lost.quantity));
+        change(objectId, lost.kind, -BigInt(lost.quantity));
+        break;
+      }
       case "resource.spoiled":
         total(event.payload.kind, -BigInt(event.payload.quantity));
         change(event.payload.objectId, event.payload.kind, -BigInt(event.payload.quantity));
@@ -182,7 +193,7 @@ export function checkResourceQuantityConservation(
     after = worldResourceTotals(state);
   const kinds = new Set([before, after, changes.totals].flatMap((totals) => Object.keys(totals)));
   for (const kind of kinds)
-    if ((after[kind] ?? 0n) - (before[kind] ?? 0n) !== (changes.totals[kind] ?? 0n))
+    if (under(after, kind) - under(before, kind) !== under(changes.totals, kind))
       return `state.resources.${kind}`;
   const beforeHolders = new Map(initial.entities.map((entity) => [entity.objectId, entity]));
   const afterHolders = new Map(state.entities.map((entity) => [entity.objectId, entity]));

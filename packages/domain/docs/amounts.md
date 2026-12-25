@@ -18,7 +18,8 @@ Optional `WorldBehaviorPolicy.amounts` is `{schemaVersion: 1, kinds, recipes?}`,
 | `description` | what a look says of one an act made |
 | `names` | names for those who leave their group |
 | `lostPerBlow` | units one blow takes; 1 unless given |
-| `uses` | what a visitor may do with a tool to one an act made |
+| `uses` | what a visitor may do with a tool to one an act made; needs `physics` |
+| `physics` | `{material, shape, breakable}` of one made from things with none to share |
 
 A recipe is `{id, name, uses: [{kind, quantity}], makes: {kind, quantity}}`. `validateAmounts` refuses
 an unknown kind or archetype at its field. A world that holds a kind it does not declare is refused
@@ -37,11 +38,13 @@ kind. These are new, each by whole units:
 | `amount.make {actorId, recipeId, times, fromObjectIds, intoObjectId?}` | `amount.made` | uses up what the recipe says and makes the rest |
 | `amount.settle {...}` | `amount.settled` | a declared rule's turn |
 
-- A new thing's id is `amount.<kind>.<digest>`, from the revision that made it. It leaves the world when
-  nothing is left of it. A thing the pack placed stays, empty. A world holds at most 1,024 such things.
+- A new thing's id is `amount.<kind>.<digest>`, from the revision that made it. It is marked `made: true`
+  and leaves the world when nothing is left of it. A thing the pack placed stays, empty, whatever its id.
+  A world holds at most 1,024 made things, within its bound on all things.
 - An individual is an amount of one with `individual: {name}`. Its history is the journal of its id;
   `amount.joined` keeps its name when it goes back. Nothing joins an individual.
-- A group that acts (it has `needs`) keeps at least one unit.
+- A group that acts (it has `needs`) keeps at least one unit. Its death takes them all:
+  `lifecycle.died` says how many as `lost: {kind, quantity}`.
 - `resource.quantity-conservation@1` balances every kind against the journaled events.
 
 ## Rules over world time
@@ -60,12 +63,18 @@ Visitors act through `visitor.commons` with `amount-divide {objectId, quantity}`
 `amount-give {objectId, quantity, to}` and `amount-make {recipeId, times}`. They act on what they hold or
 what lies loose beside them, and make from what they hold. A [trade](trades.md#visitor-offers) between two
 visitors may name a declared kind on either side. The fact is `{action: "amounts", personaId, changes,
-tradeId?}`, and `visitor.mobility` events beside it say whose hands things are in. A blow at a group is
-recorded with `lost: {kind, quantity}`; it lowers the count and marks nothing.
+tradeId?}`, and `visitor.mobility` events beside it say whose hands things are in.
+
+Units go no further than the [archetype](../../world-pack-sdk/docs/visitors.md#object-mobility) they are in
+lets it: none leave an anchored amount for a loose or carried one, nor one that keeps to its room for one
+that need not.
+
+A use on a group is recorded with `lost: {kind, quantity}` in place of a condition: `strike` and `pry` take
+what a blow does, and `consume` one. The group is never marked, broken or consumed.
 
 ## What a look says
 
 `amountInWords` says one, two, a few (3 to 5), several (6 to 9), the nearest ten up to a hundred, and
 from 100 too many to count. Only the holder is told the number, as `counted` in their own look.
 
-[word-budget]: # (657)
+[word-budget]: # (754)

@@ -118,7 +118,7 @@ export const MOVING_ENTITY_FIELDS: Readonly<Record<string, readonly (keyof World
     "routine.selected": ["selectedAction"],
     "belief.acted": ["containment", "pose", "locationId"],
     "location.changed": ["locationId"],
-    "lifecycle.died": ["lifecycle"],
+    "lifecycle.died": ["lifecycle", "resource"],
     "movement.started": ["movement"],
     "movement.region-entered": ["movement"],
     "movement.region-exited": ["movement"],

@@ -11,6 +11,7 @@ import {
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { readVisitorPlot } from "../src/visitor-plot.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
@@ -74,6 +75,22 @@ async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSql
   const tradeId = await sql(
     "SELECT payload#>>'{fact,offer,tradeId}' FROM clockgrove.events WHERE payload#>>'{fact,action}'='trade-offer'",
   );
+  // Neither holds a plot, and each reads the offer's id all the same.
+  const scope = { ...target, partitionId: route.partitionId, spaceId: route.spaceId };
+  const { state } = await withClient(
+    fixture.environment,
+    async (client) =>
+      (await new PostgreSqlWorldOwnerReader(client).hydrate(authorization, scope)).document,
+  );
+  for (const { personaId } of [reader, alice]) {
+    const installed = { policy: { entities: [] } };
+    const read = { state, personaId, installed, resources: { resources: [] } };
+    const named = { ...read, personaName: (id: string) => id };
+    expect(await readVisitorPlot({} as never, named as never, {})).toMatchObject({
+      plot: null,
+      offers: [{ id: tradeId, give: { kind: "log", quantity: 7 } }],
+    });
+  }
   expect(await change(alice, { kind: "trade-accept", tradeId })).toMatchObject({
     ...committed,
     eventCount: 3,
@@ -83,7 +100,6 @@ async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSql
   const through = BigInt(
     await sql("SELECT covered_head_sequence FROM clockgrove.partition_states"),
   );
-  const scope = { ...target, partitionId: route.partitionId, spaceId: route.spaceId };
   return withClient(fixture.environment, async (client) => {
     const owner = await new PostgreSqlWorldOwnerReader(client).hydrate(authorization, scope);
     const amounts = new Map(

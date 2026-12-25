@@ -1,7 +1,6 @@
 import type { ObjectId, ScheduleId, SimTimeMs } from "@clockgrove/contracts";
 import {
   isArrivalExit,
-  isMadeAmount,
   regionsContaining,
   remainsInside,
   type WorldEntity,
@@ -220,14 +219,19 @@ export function validateDwellItem(state: WorldState, item: ScheduledItem<unknown
     throw new RangeError("malformed remain-in-region schedule");
 }
 
-/** The dwell schedules of amounts an act made that nothing is left of: they wait for no one now. */
+/** The dwell schedules of amounts an act made that left the world after `before`: they wait for no one now. */
 export function spentDwells<T>(
   schedules: readonly ScheduledItem<T>[],
+  before: Pick<WorldState, "entities">,
   state: Pick<WorldState, "entities">,
 ): readonly ScheduledItem<T>[] {
+  if (before.entities === state.entities) return [];
   return schedules.filter((item) => {
     if (!isDwellItem(item)) return false;
     const { objectId } = item.payload as unknown as DwellPayload;
-    return isMadeAmount(objectId) && !state.entities.some((entity) => entity.objectId === objectId);
+    return (
+      before.entities.some((entity) => entity.objectId === objectId && entity.made) &&
+      !state.entities.some((entity) => entity.objectId === objectId)
+    );
   });
 }

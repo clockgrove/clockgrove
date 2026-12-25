@@ -164,6 +164,7 @@ const RESOURCE_TYPES = new Set([
   "resource.purchase-refunded",
   "amount.made",
   "amount.settled",
+  "lifecycle.died",
 ]);
 
 const big = (value: unknown): bigint => BigInt(value as number | bigint | string);
@@ -171,7 +172,8 @@ const big = (value: unknown): bigint => BigInt(value as number | bigint | string
 /**
  * The simulator's own ledger of resource quantity, kept apart from the kernel's conservation
  * invariant: per event type, the net signed quantity it added to the world's total of each resource
- * kind. Transfers, and amounts divided and joined, move quantity between holders and net zero, so they are not recorded.
+ * kind. Transfers, and amounts divided and joined, move quantity between holders and net zero, so
+ * they are not recorded.
  */
 export class ResourceLedger {
   private readonly causes = new Map<string, Map<string, bigint>>();
@@ -182,7 +184,12 @@ export class ResourceLedger {
     for (const entity of seed.entities)
       if (entity.resource !== undefined)
         this.initial[entity.resource.kind] =
-          (this.initial[entity.resource.kind] ?? 0n) + big(entity.resource.quantity);
+          this.initially(entity.resource.kind) + big(entity.resource.quantity);
+  }
+
+  /** What the world began with; a pack may name a kind `constructor`, so only own kinds are read. */
+  private initially(kind: string): bigint {
+    return Object.hasOwn(this.initial, kind) ? this.initial[kind]! : 0n;
   }
 
   add(event: { readonly type: string; readonly payload: unknown }): void {
@@ -206,6 +213,13 @@ export class ResourceLedger {
       case "resource.purchase-refunded":
         delta = -big(payload.quantity);
         break;
+      case "lifecycle.died": {
+        const lost = payload.lost as Rec | undefined;
+        if (lost === undefined) return;
+        kind = lost.kind as string;
+        delta = -big(lost.quantity);
+        break;
+      }
       case "resource.weather-integrated":
         kind = "water";
         delta = big(payload.collected) - big(payload.evaporated);
@@ -256,7 +270,7 @@ export class ResourceLedger {
     for (const kind of RESOURCE_KINDS) declared.delete(kind);
     return [...RESOURCE_KINDS, ...[...declared].sort(compareText)].map((kind) => ({
       kind,
-      initial: this.initial[kind] ?? 0n,
+      initial: this.initially(kind),
       causes: [...(this.causes.get(kind) ?? [])]
         .sort(([left], [right]) => compareText(left, right))
         .map(([type, quantity]) => ({ type, quantity })),

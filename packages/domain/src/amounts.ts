@@ -2,6 +2,8 @@ import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
 import {
   materialQuantitySchema,
+  type PhysicsState,
+  physicsSchema,
   RESOURCE_KINDS,
   resourceKindSchema,
 } from "./components/catalog/index.js";
@@ -22,6 +24,15 @@ const positive = materialQuantitySchema.refine((value) => value > 0);
 const distinct = <T>(key: (value: T) => string) => ({
   check: (values: readonly T[]) => new Set(values.map(key)).size === values.length,
 });
+
+/** What one an act made is made of; its mass is the kind's own. */
+const substanceSchema = z
+  .strictObject({
+    material: words(512),
+    shape: z.enum(["box", "sphere", "capsule"]),
+    breakable: z.boolean(),
+  })
+  .readonly();
 
 // Decision: the list and name bounds the policy's other sections use, so an act's look-ups stay small.
 const kindSchema = z
@@ -46,6 +57,16 @@ const kindSchema = z
       .array(z.enum(["strike", "pry", "open", "consume"]))
       .max(4)
       .optional(),
+    /** What a tool meets in one an act made of things that have no substance of their own. */
+    physics: substanceSchema.optional(),
+  })
+  .refine(({ uses, physics }) => !uses?.length || physics !== undefined, {
+    path: ["physics"],
+    message: "what a tool may be used on needs a substance",
+  })
+  .refine(({ physics, mass }) => physics === undefined || mass > 0, {
+    path: ["mass"],
+    message: "a substance weighs something",
   })
   .readonly();
 const recipeSchema = z
@@ -87,6 +108,9 @@ export type AmountsPolicy = z.infer<typeof amountsSchema>;
 export const individualSchema = z.strictObject({ name: words(64) }).readonly();
 export type IndividualState = z.infer<typeof individualSchema>;
 
+/** How many units a blow, a use or a death took. */
+export type AmountLoss = Readonly<{ kind: string; quantity: number }>;
+
 type Units = Readonly<{ objectId: ObjectId; kind: string; quantity: number }>;
 
 export type AmountEventData =
@@ -100,6 +124,8 @@ export type AmountEventData =
         quantity: number;
         archetypeId: string;
         name?: string;
+        /** The substance its kind declares, when the rest has none to share. */
+        physics?: PhysicsState;
       }>;
     }>
   | Readonly<{
@@ -121,7 +147,7 @@ export type AmountEventData =
         times: number;
         used: readonly Units[];
         /** What was made. One with an `archetypeId` is a new thing, beside the first thing used. */
-        made: Units & Readonly<{ archetypeId?: string }>;
+        made: Units & Readonly<{ archetypeId?: string; physics?: PhysicsState }>;
       }>;
     }>
   | Readonly<{
@@ -150,6 +176,7 @@ const changeSchema = z.discriminatedUnion("type", [
       fromObjectId: name,
       archetypeId: name,
       name: words(64).optional(),
+      physics: physicsSchema.optional(),
     }),
   }),
   z.strictObject({
@@ -169,7 +196,11 @@ const changeSchema = z.discriminatedUnion("type", [
       recipeId: name,
       times: positive,
       used: z.array(z.strictObject(units)).min(1),
-      made: z.strictObject({ ...units, archetypeId: name.optional() }),
+      made: z.strictObject({
+        ...units,
+        archetypeId: name.optional(),
+        physics: physicsSchema.optional(),
+      }),
     }),
   }),
   z.strictObject({
@@ -272,11 +303,16 @@ export function amountsDisagreement(
   return index < 0 ? undefined : `state.entities[${index}].resource.kind`;
 }
 
-const MADE = "amount.";
+/** The physics of what an act makes of `kind`, when its kind declares a substance. */
+export function substanceOf({ mass, physics }: AmountKind): PhysicsState | undefined {
+  return physics && { ...physics, mass, movable: true };
+}
 
-/** Whether an act, not the pack, made the thing: such a thing leaves the world once nothing is left of it. */
-export function isMadeAmount(objectId: string): boolean {
-  return objectId.startsWith(MADE);
+/** The units of a declared kind that die with `entity`, a group that acts; nobody's food or water. */
+export function lostWith({ resource }: WorldEntity): AmountLoss | undefined {
+  return resource === undefined || resource.quantity === 0 || isBuiltInKind(resource.kind)
+    ? undefined
+    : { kind: resource.kind, quantity: resource.quantity };
 }
 
 /** The id of the `nth` amount an act on `state` makes. Each change has a revision of its own. */
@@ -284,7 +320,7 @@ export function madeAmountId(state: WorldState, kind: string, nth = 0): ObjectId
   const { tenantId, worldId, timelineId, partitionId, revision } = state;
   const text = JSON.stringify([tenantId, worldId, timelineId, partitionId, `${revision}`, nth]);
   const digest = sha256Hex(new TextEncoder().encode(text)).slice(0, 16);
-  return `${MADE}${kind}.${digest}` as ObjectId;
+  return `amount.${kind}.${digest}` as ObjectId;
 }
 
 /** `state` without those of `ids` that an act made and that nothing is left of. */
@@ -292,8 +328,9 @@ export function withoutSpent(state: WorldState, ids: readonly string[]): WorldSt
   let next = state;
   for (const id of ids)
     if (
-      isMadeAmount(id) &&
-      next.entities.some((entity) => entity.objectId === id && entity.resource?.quantity === 0)
+      next.entities.some(
+        ({ objectId, made, resource }) => objectId === id && made && resource?.quantity === 0,
+      )
     )
       next = withoutThing(next, id as ObjectId);
   return next;
@@ -322,10 +359,13 @@ function placed(
   entities: readonly WorldEntity[],
   beside: WorldEntity,
   { objectId, kind, quantity }: Units,
-  { archetypeId, name }: { readonly archetypeId: string; readonly name?: string },
+  {
+    archetypeId,
+    name,
+    physics,
+  }: { readonly archetypeId: string; readonly name?: string; readonly physics?: PhysicsState },
 ): readonly WorldEntity[] {
-  if (!isMadeAmount(objectId) || entities.some((entity) => entity.objectId === objectId))
-    bad("objectId", "not a new amount");
+  if (entities.some((entity) => entity.objectId === objectId)) bad("objectId", "not a new amount");
   const containerId = beside.containment?.containerId;
   const made: WorldEntity = {
     objectId,
@@ -334,7 +374,9 @@ function placed(
     pose: beside.pose,
     containment: { kind: "object", capacity: 1, ...(containerId !== undefined && { containerId }) },
     resource: { kind, quantity },
+    made: true,
     ...(name !== undefined && { individual: { name } }),
+    ...(physics !== undefined && { physics }),
   };
   return [...entities, made];
 }
@@ -378,13 +420,9 @@ function changedThings(
         bad("quantity", "expected whole units, one for an individual");
       const from = thing(fromObjectId);
       const left = changed(entities, { objectId: fromObjectId, kind }, -quantity);
-      const next = placed(left, from, payload, payload);
       // A part keeps the substance of the whole.
-      const part = next.at(-1)!;
-      return {
-        entities: from.physics ? next.with(-1, { ...part, physics: from.physics }) : next,
-        spent: [fromObjectId],
-      };
+      const part = from.physics ? { ...payload, physics: from.physics } : payload;
+      return { entities: placed(left, from, payload, part), spent: [fromObjectId] };
     }
     case "resource.transferred":
     case "amount.joined": {
@@ -405,12 +443,12 @@ function changedThings(
         bad("quantity", "expected whole units");
       let next = entities;
       for (const each of used) next = changed(next, each, -each.quantity);
-      const { archetypeId } = made;
+      const { archetypeId, physics } = made;
       return {
         entities:
           archetypeId === undefined
             ? changed(next, made, made.quantity)
-            : placed(next, beside, made, { archetypeId }),
+            : placed(next, beside, made, { archetypeId, ...(physics && { physics }) }),
         spent: used.map(({ objectId }) => objectId),
       };
     }

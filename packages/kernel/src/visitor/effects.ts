@@ -1,28 +1,30 @@
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  type AmountLoss,
   type PhysicsState,
   type UseCondition,
   validateWorldState,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
-import { blowTakes } from "./amounts.js";
+import { useTakes } from "./amounts.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { ObjectUse, VisitorMap } from "./map.js";
 import type { MobilityState } from "./possessions.js";
 import { visitorConditionDenial, visitorTargetDenial } from "./reach.js";
 import { visitorConditionsOf, visitorItemById } from "./things.js";
 
-export interface VisitorUseTransition {
+export type VisitorUseTransition = {
   readonly personaId: WorldPersonaId;
   readonly spaceId: SpaceId;
   readonly toolId: ObjectId;
   readonly targetId: ObjectId;
   readonly use: ObjectUse;
-  readonly condition: UseCondition;
-  /** What a blow took from a group, which is not marked or broken as one thing is. */
-  readonly lost?: { readonly kind: string; readonly quantity: number };
-}
+} & (
+  | { readonly condition: UseCondition; readonly lost?: never }
+  /** What a use took from a group, whose own condition stays as it was. */
+  | { readonly condition?: never; readonly lost: AmountLoss }
+);
 
 function hardness(material: string) {
   return material === "steel" ? 2 : material === "glass" ? 0 : 1;
@@ -70,20 +72,19 @@ export function describeUseCondition(condition?: UseCondition): string {
 /** Replay the recorded condition without consulting current policy or recomputing force. */
 export function replayVisitorUse(
   state: WorldState,
-  transition: Omit<VisitorUseTransition, "personaId" | "toolId"> &
-    Partial<Pick<VisitorUseTransition, "toolId">>,
+  transition: Pick<VisitorUseTransition, "spaceId" | "targetId" | "condition" | "lost">,
 ): WorldState {
   const index = state.entities.findIndex(({ objectId }) => objectId === transition.targetId);
   const target = state.entities[index];
   if (!target || target.spaceId !== transition.spaceId)
     throw new Error("Missing visitor use target in recorded space.");
   const entities = [...state.entities];
-  const { lost } = transition;
+  const { condition, lost } = transition;
   if (lost && (target.resource?.kind !== lost.kind || target.resource.quantity <= lost.quantity))
     throw new Error("Missing units a recorded blow took.");
   entities[index] = {
     ...target,
-    useCondition: transition.condition,
+    ...(condition && { useCondition: condition }),
     ...(lost && {
       resource: { kind: lost.kind, quantity: target.resource!.quantity - lost.quantity },
     }),
@@ -156,18 +157,15 @@ export function visitorUseLimit(
   if (use === "open" && target.useCondition?.opened)
     return refuse("already-opened", "The target has already been opened.");
   const settled = settle(use, tool.physics, target.physics, target.useCondition, eventId);
-  const lost = use === "strike" ? blowTakes(policy, target) : undefined;
-  const { broken: _broken, ...marked } = settled.condition;
-  const condition = lost ? marked : settled.condition;
-  const { grade } = settled;
+  const lost = useTakes(policy, use, target);
+  const { condition, grade } = settled;
   const transition: VisitorUseTransition = {
     personaId,
     spaceId,
     toolId,
     targetId,
     use,
-    condition,
-    ...(lost && { lost }),
+    ...(lost ? { lost } : { condition }),
   };
   return { ok: true, transition, grade, previous: target.useCondition } as const;
 }
@@ -179,11 +177,16 @@ export function visitorUseDenial(
   previous: UseCondition | undefined,
   transition: VisitorUseTransition,
 ) {
-  const { targetId, spaceId, use, condition } = transition;
+  const { targetId, spaceId, use, lost } = transition;
+  // What is eaten of a group is consumed, under the pack's rules for it; a blow leaves no mark on it.
+  const consumed = lost && use === "consume" ? ({ consumed: true } as const) : undefined;
+  const condition: UseCondition | undefined = lost
+    ? { ...previous, ...consumed }
+    : transition.condition;
   for (const rule of visitorConditionsOf(policy, targetId)) {
     if (rule.state === "found") continue;
     const field = rule.state === "marked" ? "mark" : rule.state;
-    if (condition[field] === previous?.[field]) continue;
+    if (condition?.[field] === previous?.[field]) continue;
     const denial = visitorConditionDenial(policy, state, spaceId, senses, rule, use);
     if (denial) return denial;
   }

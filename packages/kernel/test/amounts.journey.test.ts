@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 3
 // test-claim: Declared kinds divide, join, are given, stored, made into things and sold by whole
-//   units, one leaves a group and joins it again, and a month of rules settles as it is lived
+//   units, one leaves a group and joins it again, a group dies with its count told, and a month of rules settles as it is lived
 
 import {
   createWorldState,
@@ -30,6 +30,13 @@ import {
   runChain,
   runLive,
 } from "./environment.scenario.js";
+import {
+  eventsOf,
+  lifeChain,
+  lifecycleSample,
+  lifeWorldFromSample,
+  SURE_SPEC,
+} from "./lifecycle.scenario.js";
 import { scenarioInput, stateHash } from "./weather-needs.scenario.js";
 
 const kind = (one: string, many: string, more: Loose = {}) => ({
@@ -49,6 +56,7 @@ const KINDS = [
   kind("anvil", "anvils", { splits: false }),
   kind("soldier", "soldiers"),
   kind("sheaf", "sheaves"),
+  kind("constructor", "constructors"),
 ];
 const DAY = 10_000;
 
@@ -89,6 +97,7 @@ async function amountsWorld(heaps: readonly Heap[], change: (sample: Loose) => v
       spaceId: "zone",
       containment: { kind: "object", capacity: 1 },
       resource: { kind: name, quantity },
+      ...(objectId.startsWith("part-") && { made: true }),
     });
   change(sample);
   const decoded = decodeWorldScenario(sample, await stateHash(sample));
@@ -319,13 +328,61 @@ it("costs the same work and storage whatever the count", async () => {
   expect(many).toEqual({ ...few, left: 19_999_993 });
 
   // Nobody fills the world by dividing on and on.
-  const parts = Array.from({ length: MADE_AMOUNTS_MAX }, (_, at) => [`amount.log.${at}`, "log", 1]);
+  const parts = Array.from({ length: MADE_AMOUNTS_MAX }, (_, at) => [`part-${at}`, "log", 1]);
   const full = await amountsWorld([["woodpile", "log", 9], ...(parts as unknown as Heap[])]);
   const divide = command(full, "amount.divide", { objectId: "woodpile", quantity: 1 });
   expect(executeWorldKernel(divide, { mode: "test" })).toMatchObject({
     ok: false,
     error: { path: "payload.objectId", check: "amount.rule@1" },
   });
+});
+
+it("keeps what the pack named like a made thing, and counts any kind and quantity exactly", async () => {
+  const half = 4_503_599_627_370_496;
+  const world = await amountsWorld(
+    [
+      ["amount.pantry", "food", 1],
+      ["robots", "constructor", 9],
+      ["left", "log", half],
+      ["right", "log", half],
+    ],
+    ({ pack }) => {
+      pack.policy.amounts.recipes[0].uses[0].quantity = 3_002_399_751_580_331;
+    },
+  );
+  const eat = { objectId: "amount.pantry", kind: "food", quantity: 1 };
+  const eaten = applyCommand(world, command(world, "resource.consume", eat)).world.state;
+  expect(quantityOf(eaten, "amount.pantry")).toBe(0);
+  const divide = { objectId: "robots", quantity: 4 };
+  const divided = applyCommand(world, command(world, "amount.divide", divide)).world.state;
+  expect(quantityOf(divided, "robots")).toBe(5);
+  // Three times the logs is one more than the two heaps hold, and than a number can say.
+  const make = { actorId: "maker", recipeId: "fence", times: 3, fromObjectIds: ["left", "right"] };
+  expect(
+    executeWorldKernel(command(world, "amount.make", make, "maker"), { mode: "test" }),
+  ).toMatchObject({ ok: false, error: { path: "payload.times", check: "amount.rule@1" } });
+});
+
+it("tells how many died when a group dies", async () => {
+  const sample = lifecycleSample({
+    ...SURE_SPEC,
+    lifecycle: { ...SURE_SPEC.lifecycle, conceptionChance: 0 },
+  });
+  sample.pack.policy.amounts = {
+    schemaVersion: 1,
+    kinds: [kind("sheep", "sheep", { archetypeId: sample.pack.archetypes[0] })],
+  };
+  sample.initialState.entities[0].resource = { kind: "sheep", quantity: 40 };
+  const start = await lifeWorldFromSample(sample);
+  const { events, world } = lifeChain(start, "flock", 11_000n);
+  expect(eventsOf(events, "lifecycle.died").map(({ payload }) => payload)).toEqual([
+    expect.objectContaining({ cause: "lifespan", lost: { kind: "sheep", quantity: 40 } }),
+  ]);
+  expect(world.state.entities[0]).toMatchObject({
+    lifecycle: { status: "dead" },
+    resource: { kind: "sheep", quantity: 0 },
+  });
+  expect(events.reduce(reduceWorldEvent, start.state)).toEqual(world.state);
 });
 
 it("settles a month of declared rules in one go as it is lived, each change with its cause", async () => {

@@ -28,7 +28,16 @@ const log = {
   splits: true,
   archetypeId: "unit.heap@1",
 };
-const sheep = { ...log, kind: "moor-sheep", one: "sheep", many: "sheep", names: ["Bramble"] };
+const wool = { material: "wool", shape: "box", breakable: false };
+const sheep = {
+  ...log,
+  uses: ["strike"],
+  physics: wool,
+  kind: "moor-sheep",
+  one: "sheep",
+  many: "sheep",
+  names: ["Bramble"],
+};
 const amounts = {
   schemaVersion: 1,
   kinds: [log, sheep],
@@ -140,6 +149,7 @@ it("reads a pack's own kinds, and refuses a declaration at the field that is wro
   const refusals = [
     await validated({ ...amounts, kinds: [weightless] }),
     await validated({ ...amounts, kinds: [{ ...log, kind: "water" }] }),
+    await validated({ ...amounts, kinds: [{ ...log, uses: ["strike"] }] }),
     await validated({ ...amounts, kinds: [{ ...log, archetypeId: "unit.missing@1" }] }),
     await validated({
       ...amounts,
@@ -152,6 +162,7 @@ it("reads a pack's own kinds, and refuses a declaration at the field that is wro
   expect(refusals).toEqual([
     at("amounts.kinds.0.mass"),
     at("amounts.kinds.0.kind"),
+    at("amounts.kinds.0.physics"),
     at("amounts.kinds.0.archetypeId"),
     at("amounts.recipes.0"),
     at("processes[0].command.payload.kind"),

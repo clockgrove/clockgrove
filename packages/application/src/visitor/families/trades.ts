@@ -7,6 +7,7 @@ import {
 import { VISITOR_COMMONS } from "../events.js";
 import { recordAmounts, recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { handsMap } from "../mobility.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 
 declare module "../family.js" {
@@ -49,7 +50,15 @@ export const tradesFamily: VisitorFamily<"trades"> = {
   },
   // Trade actions need no commons policy or role: any joined visitor may trade a plot's goods.
   run(act, { commons }) {
-    const decision = decideVisitorTrade(act.behavior.policy, act.state, act, commons);
+    const { personaId, spaceId, current, state } = act;
+    const visitor = {
+      personaId,
+      spaceId,
+      current,
+      policy: handsMap(act.installed, act.policy),
+      roles: act.request.authorityDecision.inputs.roles,
+    };
+    const decision = decideVisitorTrade(act.behavior.policy, state, visitor, commons);
     return decision.ok && "hands" in decision
       ? recordAmounts(act, decision)
       : recordFact(act, decision);

@@ -292,6 +292,7 @@ A different act cannot use the warning. The confirmed event payload and Why’s
 A successful action advances the partition revision and emits one public
 `visitor.use` event. Its payload records the two object IDs, use, space, resulting
 condition, revision and simulation time. The envelope identifies the persona.
+A use on a [group](../../packages/domain/docs/amounts.md#visitors) records `lost` instead of a condition.
 Why for that event or command includes `visitorUse` with `eventId`, `use`,
 `toolId` and `targetId`. The transient sound cue originates at the target.
 Declared listeners hear according to the world's sound range and acoustics.

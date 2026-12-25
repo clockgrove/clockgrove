@@ -51,7 +51,7 @@ export function recordAmounts(
   if (movement !== undefined && "outcome" in movement) return movement;
   const hands = give ? undefined : handMoves(next, personaId, spaceId, decision.hands);
   const { schedules } = act.locked.document;
-  const spent = new Set(spentDwells(schedules, next).map(({ id }) => id));
+  const spent = new Set(spentDwells(schedules, state, next).map(({ id }) => id));
   return act.append(
     VISITOR_COMMONS,
     {
