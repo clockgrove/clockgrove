@@ -20,6 +20,7 @@ const sources = [
   ".gitignore",
   "tsconfig.base.json",
   "scripts/feature-lists.mjs",
+  "scripts/source-lists.mjs",
 ];
 const [FIRST, SECOND] = ["tallies", "tallyho"];
 
@@ -259,11 +260,12 @@ export async function checkFeatureMerges(root) {
         if (!entry.startsWith(".") && entry !== "@clockgrove")
           await symlink(path.join(own, entry), path.join(modules, entry));
     }
-    await run(process.execPath, [path.join(clone, "scripts/feature-lists.mjs")]).catch((error) => {
-      assert.fail(
-        `nothing lists a feature's own files, so the world has neither: ${error.message.split("\n")[0]}`,
-      );
-    });
+    for (const lists of ["feature-lists.mjs", "source-lists.mjs"])
+      await run(process.execPath, [path.join(clone, "scripts", lists)]).catch((error) => {
+        assert.fail(
+          `nothing lists a feature's own files, so the world has neither: ${error.message.split("\n")[0]}`,
+        );
+      });
     await write({ "packages/kernel/src/merged.ts": typed });
     const compiled = await Promise.all(["kernel", "world-pack-sdk"].map(compile));
     assert.deepEqual(

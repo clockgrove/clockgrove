@@ -16,8 +16,7 @@ import type {
  * state that a command reads before it loads its place.
  */
 // biome-ignore lint/suspicious/noEmptyInterface: every section's own file adds its member.
-// package-export
-export type WorldSections = {};
+export interface WorldSections {}
 
 export type WorldSectionId = keyof WorldSections;
 
