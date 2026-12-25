@@ -1,4 +1,6 @@
+import { commonsClaimsOf } from "@clockgrove/domain";
 import { commonsVisitorMap, visitorDark } from "@clockgrove/kernel";
+import { lapseNotice } from "@clockgrove/simulator";
 import type { LookFamily } from "../family.js";
 
 declare module "../family.js" {
@@ -6,6 +8,13 @@ declare module "../family.js" {
     commons: true;
   }
   interface LookFields {
+    /** The visitor's own spaces whose claims lapse untended, each with its notice once it is due. */
+    readonly claims: readonly {
+      spaceId: string;
+      name: string;
+      lapsesAt: string;
+      notice?: string;
+    }[];
     /** In a world with commons: the objects visitors made in this space, by id. */
     readonly made: readonly { id: string; name: string; description: string }[];
     /** In a world with commons: the open proposals, town-wide, with the ids a vote names. */
@@ -28,6 +37,22 @@ export const commonsLookFamily: LookFamily<"commons"> = {
       commonsVisitorMap(map, commons, personaId, simulationTime, anchor ?? undefined),
   },
   looks: [
+    {
+      order: 5,
+      show({ state, visitor: { personaId }, sight: { policy } }) {
+        const claims = commonsClaimsOf(state, personaId).map((claim) => {
+          const name = policy.spaces.find(({ id }) => id === claim.id)?.name ?? "your place";
+          const notice = lapseNotice(claim, name, state.simulationTime);
+          return {
+            spaceId: claim.id,
+            name,
+            lapsesAt: claim.deadline.toString(),
+            ...(notice && { notice }),
+          };
+        });
+        return claims.length > 0 ? { claims } : {};
+      },
+    },
     {
       order: 50,
       show({ view, state, sight: { policy, observer } }) {

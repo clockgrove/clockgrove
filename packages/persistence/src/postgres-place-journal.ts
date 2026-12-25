@@ -1787,7 +1787,7 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId:
 }
 
 /**
- * The earliest deadline among the document's processes and promises: what PostgreSQL derives as
+ * The earliest deadline among the document's processes, promises and claims: what PostgreSQL derives as
  * `partition_states.next_process_due_at` (`clockgrove.world_process_deadline`), from the same
  * canonical node.
  */
@@ -1803,6 +1803,7 @@ function processDeadline(document: unknown): bigint | null {
   for (const [section, name] of [
     ["processes", "nextAt"],
     ["promises", "deadline"],
+    ["claims", "deadline"],
   ] as const) {
     const list = field(state, section);
     if (!Array.isArray(list) || !Array.isArray(list[1])) continue;

@@ -14,8 +14,8 @@ a crop is spent (spoiled, or picked clean with no yield to come) its owner, or a
 allow, clears the plot and plants it again from that store. A grower beside the well or a rain
 barrel refills the can they carry, up to its 10 water.
 
-Growers act only through the `wick.tend@1` capability (plot grant, water, harvest, clear and plant,
-water draw, trade offer,
+Growers act only through the `wick.tend@1` capability (plot claim, release, grant, water, harvest,
+clear and plant, water draw, trade offer,
 accept, decline and withdraw, and boundary exchange, each bound to the acting grower). It binds no bare
 `resource.transfer`, which names no actor: goods leave a grower's basket or can only by that grower's
 own command or a trade they offered or accepted. They
@@ -40,7 +40,8 @@ The green also has four open plots that no grower owns: the Stile bed and the Ha
 (`wick.can-green-<n>`, 10 water) and empty basket (`wick.basket-green-<n>`) standing beside it,
 carried by nobody. Visitors claim one plot each, water it from its can, harvest into its basket and
 let other visitors help. Each yields 1 seed per food and starts with 1 seed, so a visitor clears a
-spent bed and plants it again, and refills its can (up to 10 water) at the well or a barrel. Twelve
+spent bed and plants it again, and refills its can (up to 10 water) at the well or a barrel. A
+grower who holds no plot may claim a free one. Twelve
 growers will help on one when its holder asks, each with the uses in its `helps`, such as Tamsin,
 who does all four, and Corwin, who only waters. The visitor policy sets `sharedGuests`, so
 guests share the village, and offers two narrator voices. The green's beds are at least 10 metres
@@ -49,7 +50,7 @@ grow on the rain alone, as the growers' dry crops do.
 
 Visitors trade their plot's water and food with each other, or offer it to a grower. Growers
 speak in an `interpreted` voice, and the actor-command policy `wick.actor-commands` lets a grower's
-own Talk propose `trade.accept`, its plot commands (`plot.grant`, `plot.water`, `plot.harvest`,
+own Talk propose `trade.accept`, its plot commands (`plot.claim`, `plot.grant`, `plot.water`, `plot.harvest`,
 `plot.clear` and `plot.plant`) and `water.draw`, one call a turn and nothing else. Watering and
 harvesting through Talk move one unit. Its day of work runs the same commands. So a grower answers an offer and tends its plot only through
 its own capability. A guest asks aloud with `shared_talk`; a world member Talks in private.
@@ -57,6 +58,17 @@ its own capability. A guest asks aloud with `shared_talk`; a world member Talks 
 The perception policy `wick.perception` lets every grower see and hear 40 metres, the whole village.
 Growers remember what they are told, and a grower who hears another say it knows it too. The visitor
 policy's `unavailable` line is what a grower says when it cannot answer a guest.
+
+## Claims that end
+
+A holder may give a plot up from anywhere, and an untended claim lapses after 35 days
+([claims](../../packages/domain/docs/claims.md)); any act on the plot, by its holder or a helper,
+starts the 35 days again. The holder is told from 7 days before. Either way the crop restarts from
+seed, any food on it is lost, and the plot is free. The growers' own plots follow the same rule from
+the first day. A grower's working day tends its plot, so its claim goes on; one left untended for 35
+days is lost all the same. They, or another grower without one, can claim it back through Talk
+(`plot.claim`); a visitor cannot, since it has no can or basket. `plot.release` is bound to the
+capability but not offered in Talk, so no one can talk a grower out of a plot.
 
 ## Scenarios
 
@@ -88,6 +100,7 @@ All numbers are authored choices for this sample, not measurements of real crops
 | `wetnessPerWaterUnit` | 500 | A full can (10 water) brings a dry crop to 5000, growable for about a day and a half |
 | Can | 10 water, capacity 10 | One full watering per can; a draw fills it to 10 |
 | Seed | 1 per food harvested; 1 per grower's plot at the start | Enough to replant after any harvest, and once without one |
+| Claim lapse | 35 days untended, told 7 days before | Longer than the slowest crop, which ripens late in the month on one watering, and a week to come back in |
 | Draw reach | 5 m | Beside: the barrels are 4.2 m from Merrow and Ansel; no grower starts within 5 m of the well |
 | Working day, market | 06:00 to 18:00, 12:00 to 16:00 | Crops grow and ripen in the bright band |
 | One act, a rest | 5 min, 30 min | An idle grower looks up on the hour and half hour, so it answers an offer within half an hour |

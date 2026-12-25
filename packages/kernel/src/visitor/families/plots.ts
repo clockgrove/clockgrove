@@ -1,24 +1,32 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import {
   type ContainmentPayload,
+  claimOn,
+  claimTerm,
   createWorldState,
   cropSpent,
   DomainValidationError,
   distanceFloor,
+  endPlotClaim,
   openPlotHolderInPlace,
   PLOT_MAX_HELPERS,
   PLOT_USES,
+  type PlotClaimPayload,
   type PlotClearPayload,
   type PlotDeclaration,
   type PlotGrantPayload,
   type PlotHarvestPayload,
   type PlotHelper,
+  type PlotReleasePayload,
   type PlotState,
   type PlotUse,
   type PlotWaterPayload,
   plotAllows,
   plotDisagreement,
+  plotHolder,
+  plotsHeldBy,
   reduceWorldEvent,
+  tendedClaims,
   type VisitorPlotFact,
   type WaterDrawPayload,
   type WorldBehaviorPolicy,
@@ -31,6 +39,7 @@ import { canonicalSerialize } from "../../canonical.js";
 import { reduceOnce } from "../../reducers/world.js";
 import { plotScope, thingsScope } from "../../scopes.js";
 import type { ActRun, WorldActs } from "../../world/acts.js";
+import { claimLapse, plotEnd, plotNamed, TENDED_AFTER } from "../../world/claims.js";
 import { worldContinuousAt } from "../../world/continuous.js";
 import { executing } from "../../world/executing.js";
 import type { WorldSemanticEvent } from "../../world/input.js";
@@ -40,9 +49,6 @@ import { heldBy, active as stillThere } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
 import type { VisitorFamily } from "../family.js";
 
-function plotNamed(policy: WorldBehaviorPolicy, plotId: string) {
-  return policy.plots?.entries.find((entry) => entry.id === plotId);
-}
 /** The plant's wetness after watering, capped at the ceiling of the needs/wetness arithmetic. */
 export function wateredWetness(
   policy: WorldBehaviorPolicy,
@@ -143,9 +149,14 @@ function openHolder(
     ? state.entities.find((entry) => entry.objectId === objectId && stillThere(entry))
     : undefined;
 }
+/** Whether a visitor holds the plot, so what a grower does there is help. */
+function heldByVisitor(policy: WorldBehaviorPolicy, state: WorldState, plotId: string): boolean {
+  const holder = plotHolder(policy, state, plotId);
+  return holder !== undefined && "personaId" in holder;
+}
 /**
  * The first plot check a command fails ([plots](../../../../domain/docs/plots.md)): a `plot.*` command,
- * or a transfer out of a plot's plant by an actor that is neither its owner nor granted `harvest`.
+ * or a transfer out of a plot's plant by an actor that is neither its holder nor granted `harvest`.
  */
 function plotRefusal(
   state: WorldState,
@@ -167,7 +178,7 @@ function plotRefusal(
     if (!plotAllows(policy, state, plot.id, effectiveActorId, "harvest"))
       return { path: "uses.harvest", check: "plot.permission@1" };
     // What a helper picks on a visitor's plot is the visitor's.
-    return plot.ownerActorId === undefined && to !== plot.foodObjectId
+    return heldByVisitor(policy, state, plot.id) && to !== plot.foodObjectId
       ? { path: "payload.toObjectId", check: "plot.holder@1" }
       : undefined;
   }
@@ -176,7 +187,9 @@ function plotRefusal(
     type !== "plot.water" &&
     type !== "plot.harvest" &&
     type !== "plot.clear" &&
-    type !== "plot.plant"
+    type !== "plot.plant" &&
+    type !== "plot.claim" &&
+    type !== "plot.release"
   )
     return undefined;
   const p = payload as PlotGrantPayload & PlotWaterPayload & PlotHarvestPayload;
@@ -194,8 +207,23 @@ function plotRefusal(
     return { path: "payload.actorId", check: "plot.actor@1" };
   if (effectiveActorId !== p.actorId)
     return { path: "attribution.effectiveActorId", check: "plot.actor@1" };
+  const holder = plotHolder(policy, state, plot.id);
+  const holds = holder !== undefined && "actorId" in holder && holder.actorId === p.actorId;
+  // A holder may give up a claim from anywhere.
+  if (type === "plot.release")
+    return holds ? undefined : { path: "payload.actorId", check: "plot.release@1" };
+  const away =
+    actor.containment?.containerId !== undefined || actor.spaceId !== plant.spaceId
+      ? { path: "payload.actorId", check: "plot.reach@1" }
+      : undefined;
+  if (type === "plot.claim") {
+    if (holder !== undefined) return { path: "payload.plotId", check: "plot.held@1" };
+    if (plotsHeldBy(policy, state, p.actorId).length > 0)
+      return { path: "payload.actorId", check: "plot.holding@1" };
+    return away;
+  }
   if (type === "plot.grant") {
-    if (plot.ownerActorId !== p.actorId) return { path: "payload.actorId", check: "plot.owner@1" };
+    if (!holds) return { path: "payload.actorId", check: "plot.owner@1" };
     const grantee = state.entities.find((entry) => entry.objectId === p.granteeActorId);
     return grantee?.needs === undefined || p.granteeActorId === p.actorId
       ? { path: "payload.granteeActorId", check: "plot.actor@1" }
@@ -204,8 +232,7 @@ function plotRefusal(
   const use = type.slice("plot.".length) as PlotUse;
   if (!plotAllows(policy, state, plot.id, p.actorId, use))
     return { path: `uses.${use}`, check: "plot.permission@1" };
-  if (actor.containment?.containerId !== undefined || actor.spaceId !== plant.spaceId)
-    return { path: "payload.actorId", check: "plot.reach@1" };
+  if (away !== undefined) return away;
   const cursor = state.plots?.find((entry) => entry.plotId === plot.id);
   if (type === "plot.harvest" && cursor?.fallow === true)
     return { path: "payload.plotId", check: "plot.fallow@1" };
@@ -220,15 +247,15 @@ function plotRefusal(
     return (cursor.seeds ?? 0) < 1 ? { path: "payload.plotId", check: "plot.seed@1" } : undefined;
   }
   const key = type === "plot.water" ? "fromObjectId" : "toObjectId";
-  // A helper on an open plot uses that plot's own can and basket, where they stand.
-  const holder =
-    plot.ownerActorId === undefined
+  // A helper on a visitor's plot uses that plot's own can and basket, where they stand.
+  const store =
+    holder !== undefined && "personaId" in holder
       ? openHolder(state, plot, use === "water" ? "waterObjectId" : "foodObjectId", p[key])
       : heldBy(state, p[key], actor.objectId);
-  if (holder?.resource?.kind !== (use === "water" ? "water" : "food"))
+  if (store?.resource?.kind !== (use === "water" ? "water" : "food"))
     return { path: `payload.${key}`, check: "plot.holder@1" };
   if (type === "plot.water")
-    return holder.resource.quantity < p.quantity
+    return store.resource.quantity < p.quantity
       ? { path: "payload.quantity", check: "plot.quantity@1" }
       : undefined;
   const transfer = { schemaVersion: 1 as const, ...harvestTransfer(policy, p) };
@@ -242,7 +269,16 @@ function plotRefusal(
     ? undefined
     : { path: "payload.quantity", check: "plot.quantity@1" };
 }
-/** `plots.journaled@1`: every plot event and every transfer out of a plot's plant was allowed. */
+/** Whether two states hold the same plots and the same claims. */
+function samePlots(left: WorldState, right: WorldState): boolean {
+  const same = (a: unknown, b: unknown) =>
+    a === b || canonicalSerialize(a ?? null) === canonicalSerialize(b ?? null);
+  return same(left.plots, right.plots) && same(left.claims, right.claims);
+}
+/**
+ * `plots.journaled@1`: every plot event and every transfer out of a plot's plant was allowed, and a
+ * claim was tended or lapsed only as its rule says.
+ */
 function plotJournalDisagreement(
   initial: WorldState,
   final: WorldState,
@@ -257,6 +293,10 @@ function plotJournalDisagreement(
       event.type === "plot.cleared" ||
       event.type === "plot.planted" ||
       event.type === "plot.seeds-gathered" ||
+      event.type === "plot.claimed" ||
+      event.type === "plot.released" ||
+      event.type === "claim.tended" ||
+      event.type === "claim.lapsed" ||
       (event.type === "resource.transferred" &&
         (plantPlot(event.payload.fromObjectId) !== undefined ||
           plantPlot(event.payload.toObjectId) !== undefined)),
@@ -264,7 +304,7 @@ function plotJournalDisagreement(
   if (policy === undefined || !relevant)
     return relevant
       ? "events"
-      : canonicalSerialize(initial.plots ?? null) === canonicalSerialize(final.plots ?? null)
+      : samePlots(initial, final)
         ? policy === undefined
           ? undefined
           : plotDisagreement(policy, final)
@@ -292,6 +332,41 @@ function plotJournalDisagreement(
       const command = event.type === "plot.cleared" ? "plot.clear" : "plot.plant";
       problem = plotRefusal(state, policy, command, ordinary, actor)?.path;
       if (plotNamed(policy, ordinary.plotId)?.plantId !== plantId) problem ??= "payload.plantId";
+    } else if (event.type === "plot.claimed") {
+      const { objectId, ...ordinary } = event.payload;
+      problem = plotRefusal(state, policy, "plot.claim", ordinary, actor)?.path;
+      if (plotNamed(policy, ordinary.plotId)?.plantId !== objectId) problem ??= "payload.objectId";
+    } else if (event.type === "plot.released") {
+      const { actorId, ...ended } = event.payload;
+      const { plotId } = ended;
+      problem = plotRefusal(state, policy, "plot.release", { plotId, actorId }, actor)?.path;
+      const standing = policy.plots?.claims?.standing;
+      if (
+        problem === undefined &&
+        canonicalSerialize(ended) !== canonicalSerialize(plotEnd(state, policy, plotId, standing))
+      )
+        problem = "payload.standing";
+    } else if (event.type === "claim.tended") {
+      const { plotId, actorId, act, ...term } = event.payload;
+      const before = events[index - 1];
+      if (before === undefined || TENDED_AFTER[act]?.includes(before.type) !== true)
+        problem = "type";
+      else if (actorId !== actor || before.attribution.effectiveActorId !== actor)
+        problem = "payload.actorId";
+      else if ("plotId" in before.payload && before.payload.plotId !== plotId)
+        problem = "payload.plotId";
+      else if (
+        canonicalSerialize(term) !==
+        canonicalSerialize(claimTerm(policy.plots?.claims, act) ?? null)
+      )
+        problem = "payload.afterMs";
+    } else if (event.type === "claim.lapsed") {
+      const { payload } = event;
+      const id = payload.place === "plot" ? payload.plotId : payload.spaceId;
+      const claim = claimOn(state, payload.place, id);
+      if (claim?.deadline !== event.simulationTime) problem = "simulationTime";
+      else if (canonicalSerialize(payload) !== canonicalSerialize(claimLapse(state, policy, claim)))
+        problem = "payload";
     } else if (event.type === "plot.seeds-gathered") {
       // Seed follows, in the same command, the harvest transfer it was gathered from.
       const harvest = events[index - 1];
@@ -314,7 +389,7 @@ function plotJournalDisagreement(
         problem = "attribution.effectiveActorId";
       else if (
         plot !== undefined &&
-        plot.ownerActorId === undefined &&
+        heldByVisitor(policy, state, plot.id) &&
         event.payload.toObjectId !== plot.foodObjectId
       )
         problem = "payload.toObjectId";
@@ -322,14 +397,13 @@ function plotJournalDisagreement(
     if (problem !== undefined) return `events[${index}].${problem}`;
     state = reduceOnce(state, event);
   }
-  return canonicalSerialize(state.plots ?? null) === canonicalSerialize(final.plots ?? null)
-    ? undefined
-    : "state.plots";
+  return samePlots(state, final) ? undefined : "state.plots";
 }
 
 /** What a visitor asks of an open plot ([plots](../../../../domain/docs/plots.md#open-plots-and-visitors)). */
 export type VisitorPlotAction =
   | { readonly kind: "plot-claim"; readonly plotId: string }
+  | { readonly kind: "plot-release"; readonly plotId: string }
   | {
       readonly kind: "plot-allow";
       readonly plotId: string;
@@ -421,18 +495,37 @@ function decide(
   if (plot === undefined || cursor === undefined || !active(crop))
     return refuse("unknown-plot", "There is no such plot.");
   if (plot.ownerActorId !== undefined)
-    return refuse("not-open", `${plot.name} belongs to a grower.`);
+    return refuse(
+      "not-open",
+      cursor.vacated === true
+        ? `${plot.name} is a grower's plot, and only a grower may claim it.`
+        : `${plot.name} belongs to a grower.`,
+    );
   const { personaId } = visitor;
+  const holder = plotHolder(policy, state, plot.id);
   const here = visitor.spaceId === crop.spaceId;
   const notHere = refuse("not-here", `You must be where ${plot.name} grows.`);
   switch (action.kind) {
     case "plot-claim":
-      if (cursor.holderPersonaId !== undefined)
-        return refuse("held", `${plot.name} already has a holder.`);
+      if (holder !== undefined) return refuse("held", `${plot.name} already has a holder.`);
       if (state.plots!.some((entry) => entry.holderPersonaId === personaId))
         return refuse("has-plot", "You already hold a plot.");
       if (!here) return notHere;
       return { action: "plot-claim", personaId, plotId: plot.id };
+    case "plot-release": {
+      // A holder may give up a claim from anywhere.
+      if (cursor.holderPersonaId !== personaId)
+        return refuse("not-holder", `You do not hold ${plot.name}.`);
+      const { standing } = plotEnd(state, policy, plot.id, policy.plots?.claims?.standing);
+      return {
+        action: "plot-release",
+        personaId,
+        plotId: plot.id,
+        plantId: plot.plantId,
+        standing,
+        growth: standing === "restarts" ? settledGrowth(policy, state, plot.plantId) : null,
+      };
+    }
     case "plot-allow": {
       if (cursor.holderPersonaId !== personaId)
         return refuse("not-holder", `You do not hold ${plot.name}.`);
@@ -487,7 +580,7 @@ function decide(
     case "plot-plant":
     case "plot-fill": {
       const use = USES[action.kind];
-      if (cursor.holderPersonaId === undefined)
+      if (holder === undefined)
         return refuse("not-allowed", `${plot.name} has no holder; claim it first.`);
       if (!allowed(cursor, personaId, use))
         return refuse(
@@ -718,8 +811,10 @@ export function decideVisitorPlot(
   visitor: PlotVisitor,
   action: VisitorPlotAction,
 ): VisitorPlotDecision {
-  const decided = decide(policy, state, visitor, action);
-  if ("ok" in decided) return decided;
+  const settled = decide(policy, state, visitor, action);
+  if ("ok" in settled) return settled;
+  const term = claimTerm(policy.plots?.claims, settled.action.slice("plot-".length));
+  const decided = term === undefined ? settled : { ...settled, term };
   return { ok: true, fact: decided, state: applyVisitorPlotFact(state, decided) };
 }
 
@@ -757,6 +852,20 @@ function reduce(
  * the fact is not a journal event. Throws `DomainValidationError` at `fact...` when it cannot apply.
  */
 export function applyVisitorPlotFact(state: WorldState, fact: VisitorPlotFact): WorldState {
+  const next = applyAct(state, fact);
+  if (fact.term === undefined) return next;
+  if (fact.action === "plot-release") fail("term", "giving up a plot does not tend it");
+  const tended = {
+    place: "plot",
+    id: fact.plotId,
+    tendedAt: state.simulationTime,
+    tendedBy: fact.personaId,
+    act: fact.action.slice("plot-".length),
+  } as const;
+  return createWorldState({ ...next, claims: tendedClaims(state.claims, tended, fact.term) });
+}
+
+function applyAct(state: WorldState, fact: VisitorPlotFact): WorldState {
   const cursor = state.plots?.find((entry) => entry.plotId === fact.plotId);
   if (cursor === undefined) fail("plotId", "unknown plot");
   const withPlot = (next: PlotState) =>
@@ -766,10 +875,32 @@ export function applyVisitorPlotFact(state: WorldState, fact: VisitorPlotFact): 
     });
   switch (fact.action) {
     case "plot-claim":
-      if (cursor.holderPersonaId !== undefined) fail("plotId", "the plot already has a holder");
+      if (cursor.holderPersonaId !== undefined || cursor.holderActorId !== undefined)
+        fail("plotId", "the plot already has a holder");
       if (state.plots!.some((entry) => entry.holderPersonaId === fact.personaId))
         fail("personaId", "already holds a plot");
       return withPlot({ ...cursor, holderPersonaId: fact.personaId });
+    case "plot-release": {
+      if (cursor.holderPersonaId !== fact.personaId) fail("personaId", "not the holder");
+      if (fact.growth !== null && fact.growth.objectId !== fact.plantId)
+        fail("growth", "growth of another plant");
+      try {
+        const settled =
+          fact.growth === null
+            ? state
+            : reduce(state, fact.personaId, fact.growth.integratedAt, {
+                type: "growth.integrated",
+                payload: fact.growth,
+              } as Pick<WorldEvent, "type" | "payload">);
+        return createWorldState({
+          ...endPlotClaim(settled, fact.plotId, fact.plantId, fact.standing),
+          revision: state.revision,
+          simulationTime: state.simulationTime,
+        });
+      } catch (error) {
+        return fail("standing", error instanceof Error ? error.message : "cannot end the claim");
+      }
+    }
     case "plot-allow": {
       if (cursor.holderPersonaId !== fact.personaId) fail("personaId", "not the holder");
       if ("helperActorId" in fact) {
@@ -908,7 +1039,7 @@ const plotActs: WorldActs = {
   acts: {
     "plot.grant": {
       scope: plotScope,
-      emits: ["plot.granted"],
+      emits: ["plot.granted", "claim.tended"],
       run: ({ payload, emit }) => {
         const p = payload as PlotGrantPayload;
         const { schemaVersion: _version, ...granted } = p;
@@ -917,7 +1048,7 @@ const plotActs: WorldActs = {
     },
     "plot.water": {
       scope: plotScope,
-      emits: ["growth.integrated", "plot.watered"],
+      emits: ["growth.integrated", "plot.watered", "claim.tended"],
       bringsDecisionsForward: true,
       run: ({ state, input, payload, emit }) => {
         const p = payload as PlotWaterPayload;
@@ -942,7 +1073,7 @@ const plotActs: WorldActs = {
     },
     "plot.harvest": {
       scope: plotScope,
-      emits: ["resource.transferred", "plot.seeds-gathered"],
+      emits: ["resource.transferred", "plot.seeds-gathered", "claim.tended"],
       bringsDecisionsForward: true,
       run: ({ input, payload, emit }) => {
         const p = payload as PlotHarvestPayload;
@@ -965,13 +1096,43 @@ const plotActs: WorldActs = {
     },
     "plot.clear": {
       scope: plotScope,
-      emits: ["growth.integrated", "plot.cleared"],
+      emits: ["growth.integrated", "plot.cleared", "claim.tended"],
       run: restartPlot,
     },
     "plot.plant": {
       scope: plotScope,
-      emits: ["growth.integrated", "plot.planted"],
+      emits: ["growth.integrated", "plot.planted", "claim.tended"],
       run: restartPlot,
+    },
+    "plot.claim": {
+      scope: plotScope,
+      emits: ["plot.claimed", "claim.tended"],
+      run: ({ input, payload, emit }) => {
+        const p = payload as PlotClaimPayload;
+        const { plantId } = plotNamed(input.pack.pack.policy, p.plotId)!;
+        emit({
+          type: "plot.claimed",
+          payload: {
+            plotId: p.plotId,
+            actorId: p.actorId as ObjectId,
+            objectId: plantId as ObjectId,
+          },
+        });
+      },
+    },
+    "plot.release": {
+      scope: plotScope,
+      emits: ["growth.integrated", "plot.released"],
+      bringsDecisionsForward: true,
+      run: ({ state, input, payload, emit }) => {
+        const p = payload as PlotReleasePayload;
+        const policy = input.pack.pack.policy;
+        const ended = plotEnd(state, policy, p.plotId, policy.plots?.claims?.standing);
+        const growth =
+          ended.standing === "restarts" ? plotGrowthAt(state, policy, ended.objectId) : undefined;
+        if (growth !== undefined) emit({ type: "growth.integrated", payload: growth });
+        emit({ type: "plot.released", payload: { ...ended, actorId: p.actorId as ObjectId } });
+      },
     },
     "water.draw": {
       scope: thingsScope("actorId", "sourceObjectId", "vesselObjectId"),
@@ -1012,6 +1173,9 @@ const plotActs: WorldActs = {
           "plot.occupied",
           "plot.seed",
           "plot.crop",
+          "plot.held",
+          "plot.holding",
+          "plot.release",
         ].map((name) =>
           registerPre(name, ({ state, payload, input, command }) => {
             const refused = plotRefusal(
@@ -1072,6 +1236,7 @@ export const plotsFamily: VisitorFamily<"plots"> = {
   id: "plots",
   lengths: {
     "plot-claim": 60_000,
+    "plot-release": 60_000,
     "plot-allow": 60_000,
     "plot-water": 180_000,
     "plot-harvest": 300_000,

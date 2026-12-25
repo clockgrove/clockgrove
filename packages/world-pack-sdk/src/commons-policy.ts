@@ -1,4 +1,4 @@
-import type { CommonsPolicy } from "@clockgrove/domain";
+import { COMMONS_TENDING, type CommonsPolicy, type CommonsTending } from "@clockgrove/domain";
 import { fail } from "./errors.js";
 import { deepFreeze } from "./validation/collections.js";
 import { exact, nonNegativeInteger, text } from "./validation/shape.js";
@@ -67,7 +67,7 @@ export function parseCommonsPolicy(
       "settings",
       "quorum",
     ],
-    [],
+    ["claims"],
     path,
     "INVALID_POLICY",
   );
@@ -187,5 +187,28 @@ export function parseCommonsPolicy(
     recipes,
     settings,
     quorum,
+    ...(record.claims === undefined
+      ? {}
+      : { claims: parseClaims(record.claims, `${path}.claims`) }),
   });
+}
+
+function parseClaims(value: unknown, path: string): NonNullable<CommonsPolicy["claims"]> {
+  const rule = exact(value, ["standing"], ["lapse"], path, "INVALID_POLICY");
+  const { standing } = rule;
+  if (standing !== "stays" && standing !== "clears")
+    fail("INVALID_POLICY", `${path}.standing`, "expected stays or clears");
+  if (rule.lapse === undefined) return { standing };
+  const at = `${path}.lapse`;
+  const lapse = exact(rule.lapse, ["afterMs", "warnMs", "tending"], [], at, "INVALID_POLICY");
+  const afterMs = positive(lapse.afterMs, `${at}.afterMs`);
+  const warnMs = positive(lapse.warnMs, `${at}.warnMs`);
+  if (warnMs >= afterMs)
+    fail("INVALID_POLICY", `${at}.warnMs`, "expected a warning after the claim is tended");
+  const tending = names(lapse.tending, `${at}.tending`, true);
+  tending.forEach((act, i) => {
+    if (!(COMMONS_TENDING as readonly string[]).includes(act))
+      fail("INVALID_POLICY", `${at}.tending[${i}]`, `expected ${COMMONS_TENDING.join(", ")}`);
+  });
+  return { standing, lapse: { afterMs, warnMs, tending: tending as CommonsTending[] } };
 }

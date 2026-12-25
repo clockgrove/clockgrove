@@ -17,7 +17,15 @@ import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { offer, type VisitorOffer } from "../offers.js";
-import { decodeAction, fieldsOf, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
+import {
+  decodeAction,
+  fieldsOf,
+  holdsOnly,
+  isRecord,
+  isStringArray,
+  joined,
+  termed,
+} from "../reading.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -27,6 +35,7 @@ declare module "../family.js" {
 
 const PLOT_ACTION_FIELDS: Readonly<Record<VisitorPlotAction["kind"], readonly string[]>> = {
   "plot-claim": ["plotId"],
+  "plot-release": ["plotId"],
   "plot-allow": ["plotId", "personaId", "uses"],
   "plot-water": ["plotId", "quantity"],
   "plot-harvest": ["plotId", "quantity"],
@@ -48,8 +57,10 @@ export function isVisitorPlotAction(action: {
   return Object.hasOwn(PLOT_ACTION_FIELDS, action.kind);
 }
 
+const PLOT_STANDINGS: readonly unknown[] = ["stays", "restarts"];
 const PLOT_FACT_FIELDS: Readonly<Record<VisitorPlotFact["action"], readonly string[]>> = {
   "plot-claim": ["plotId"],
+  "plot-release": ["plotId", "plantId", "standing", "growth"],
   "plot-allow": ["plotId", "helperPersonaId", "uses"],
   "plot-water": ["plotId", "plantId", "fromObjectId", "quantity", "wetness", "growth"],
   "plot-harvest": ["plotId", "plantId", "toObjectId", "quantity"],
@@ -63,7 +74,7 @@ const GROWTH_BIGINTS = ["growingMs", "wetnessRemainder", "integratedAt"] as cons
 
 /**
  * A visitor fact as its `visitor.commons` payload records it: journal payloads hold no bigint, so a
- * watering's, clearing's or planting's `growth` carries its bigint fields as decimal strings. `replayCommons`
+ * watering's, clearing's, planting's or release's `growth` carries its bigint fields as decimal strings. `replayCommons`
  * restores them.
  */
 export function recordedVisitorFact(
@@ -94,7 +105,8 @@ function plotFact(record: unknown): VisitorPlotFact | undefined {
   if (
     fields &&
     typeof record.personaId === "string" &&
-    Object.keys(record).length === fields.length + (seeds ? 3 : 2) &&
+    Object.keys(record).length === fields.length + (seeds ? 3 : 2) + ("term" in record ? 1 : 0) &&
+    termed(record) &&
     (!seeds || Number.isSafeInteger(record.seeds)) &&
     fields.every((field) =>
       field === "growth"
@@ -104,7 +116,9 @@ function plotFact(record: unknown): VisitorPlotFact | undefined {
             Object.getPrototypeOf(record.growth) === Object.prototype)
         : field === "wetness"
           ? Number.isSafeInteger(record.wetness)
-          : plotField(field, record[field]),
+          : field === "standing"
+            ? PLOT_STANDINGS.includes(record.standing)
+            : plotField(field, record[field]),
     )
   ) {
     if (!fields.includes("growth") || record.growth === null)
@@ -119,7 +133,8 @@ function plotFact(record: unknown): VisitorPlotFact | undefined {
 function helperFact(record: unknown): VisitorPlotFact | undefined {
   return isRecord(record) &&
     record.action === "plot-allow" &&
-    Object.keys(record).length === 5 &&
+    Object.keys(record).length === ("term" in record ? 6 : 5) &&
+    termed(record) &&
     typeof record.personaId === "string" &&
     plotField("plotId", record.plotId) &&
     plotField("helperActorId", record.helperActorId) &&
@@ -188,8 +203,10 @@ export const plotsFamily: VisitorFamily<"plots"> = {
               ),
             ];
       };
-      const simple = (kind: "plot-claim" | "plot-clear" | "plot-plant", says: string) =>
-        open({ kind, plotId }, `${says} ${name}`, { kind, plotId });
+      const simple = (
+        kind: "plot-claim" | "plot-release" | "plot-clear" | "plot-plant",
+        says: string,
+      ) => open({ kind, plotId }, `${says} ${name}`, { kind, plotId });
       const cursor = state.plots?.find((entry) => entry.plotId === plotId);
       const helpers = [
         ...(cursor?.helpers ?? []).map((helper) => helper.personaId),
@@ -206,6 +223,7 @@ export const plotsFamily: VisitorFamily<"plots"> = {
       );
       return [
         ...simple("plot-claim", "claim"),
+        ...simple("plot-release", "give up"),
         ...some(
           "plot-water",
           quantityOf(plot.waterObjectId),

@@ -231,7 +231,10 @@ function tradeJournalDisagreement(
   events: readonly WorldSemanticEvent[],
 ): string | undefined {
   const policy = executing.policy;
-  const relevant = events.some((event) => event.type.startsWith("trade."));
+  // A lapse drops the offers over the plot it ends.
+  const relevant = events.some(
+    (event) => event.type.startsWith("trade.") || event.type === "claim.lapsed",
+  );
   if (policy === undefined || !relevant)
     return relevant
       ? "events"
