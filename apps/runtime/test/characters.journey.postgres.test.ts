@@ -1,9 +1,9 @@
-// test-tier: 1
-// test-seconds: 20
-// test-claim: In a town and in a private world alike, a player gives a character a thing it wants, feeds and leads a dog, and asks a character to go, which it does at once or later as the world's clock runs; no model is called, and replaying the journal gives the same world.
-// test-reason: Possession rows, the promise's deadline, the live world and replay cross the HTTP routes, the place's owner and PostgreSQL.
+// test-tier: 0
+// test-seconds: 17
+// test-claim: In a town and in a private world alike, a player gives a character a thing it wants, feeds a dog and leads it through a door but not up a ladder, and asks a character to go, which it does at once or later as the world's clock runs; no model is called, and replaying the journal gives the same world.
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { decodeVisitorReceipt } from "../../../packages/client/src/index.js";
 import { PERSON, privateWorld, startPrivateWorld } from "./private-world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import { type NativeWorldOwner, runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
@@ -35,7 +35,7 @@ async function visit(town: NativeWorldOwner, world: Awaited<ReturnType<typeof pr
   const seen = async () => (await look()).entities.map(({ id }) => id);
   const held = async () => [...(await look()).inventory].sort();
 
-  // Time passes, so the dog is hungry and the keeper looks for its own food.
+  // Time passes, so the dog is hungry and the keeper is about its own needs.
   await advance(450_000n);
   await act("visitor.join", {});
   for (const objectId of [AXE, ROPE, HAM]) await move({ kind: "pickup", objectId });
@@ -50,13 +50,25 @@ async function visit(town: NativeWorldOwner, world: Awaited<ReturnType<typeof pr
   await use(HAM, "feed");
   expect(await use(HAM, "feed", 409)).toMatchObject({ refusal: { code: "unusable" } });
   await use(ROPE, "lead");
+  expect(await act("visitor.move", { exit: "up" }, 409)).toMatchObject({
+    refusal: {
+      code: "will-not-climb",
+      reason: expect.stringContaining("The dog has no hands to climb up with."),
+    },
+  });
   await act("visitor.move", { exit: "south" });
   expect(await seen()).toContain(DOG);
   await use(ROPE, "unlead");
 
   // The keeper goes when it has done what it is about, by the world's own clock.
-  const asked = await ask({ kind: "go", exit: "north" });
-  expect(asked.answer).toMatchObject({ characterId: KEEPER, outcome: "later" });
+  const go = { characterId: KEEPER, action: { kind: "go", exit: "north" } };
+  const { body } = await command("visitor.ask", go, PERSON);
+  expect(decodeVisitorReceipt(body).answer).toEqual({
+    characterId: KEEPER,
+    outcome: "later",
+    reason: "The keeper is looking for water, and will go after that.",
+    at: "750000",
+  });
   expect(await seen()).toContain(KEEPER);
   await advance(1_300_000n);
   expect(await seen()).not.toContain(KEEPER);

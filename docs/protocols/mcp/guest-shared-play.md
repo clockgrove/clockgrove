@@ -7,6 +7,7 @@ Otherwise `guests-not-shared`.
   Pass `token` thereafter. Suggestions include `placeId`.
 - `shared_look {placeId?}` lists place, exits, things, people, actions by id.
 - `shared_go {exit,key?}`.
+- `shared_carry {act,thingId,toId?,key?}`, `shared_use {toolId,targetId,use,key?}`, `shared_ask {characterId,act,...,key?}`: [handling things and characters](../../../packages/kernel/docs/characters.md).
 - `shared_attempt {text,key?}` (referee; verbatim).
 - `shared_say`/`shared_emote {text,key?}` (aloud/attributed).
 - `shared_whisper {personId,text,key?}` (confirms listener name).
@@ -37,4 +38,4 @@ never identity-linked. Visitor commands and grants only, `public_scene` ceiling,
 512-character speech, 64 KiB arguments, [MCP budgets](world-tools.md#input-and-principal-limits),
 per-subject request budget, 1,024 guests/world (`world-full`).
 
-[word-budget]: # (227)
+[word-budget]: # (238)

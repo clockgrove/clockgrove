@@ -29,6 +29,14 @@ export async function charactersSource() {
       ...entity,
       ...says[entity.id],
     })),
+    // The lantern room is up a ladder.
+    spaces: (policy.spaces as { exits: { name: string }[] }[]).map((space) => ({
+      ...space,
+      exits: space.exits.map((exit) =>
+        exit.name === "up" ? { ...exit, way: { climb: true } } : exit,
+      ),
+    })),
+    carrying: true,
     mobility: {
       ...(policy.mobility as { archetypes: object[] }),
       archetypes: [

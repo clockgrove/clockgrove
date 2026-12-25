@@ -25,6 +25,7 @@ Import from `@clockgrove/kernel` (`src/index.ts`):
 - [Executor, reducers and invariants](docs/executor.md): registries, revision policy, refusal codes.
 - [Containment and resource conservation](docs/containment.md): objects, containers, resource totals.
 - [Carrying](docs/carrying.md) and [together](docs/together.md): bodies, loads, ways and help.
+- [Characters](docs/characters.md): giving to them, tending, leading and asking.
 - [Spatial frames and movement](docs/spatial-movement.md): regions, routing, portals, movement.
 - [Perception and audiences](docs/perception.md): audience resolution for events.
 - [Visitor senses](docs/visitor-senses.md): darkness, discovery and standing sounds.
@@ -46,4 +47,4 @@ Import from `@clockgrove/kernel` (`src/index.ts`):
 
 New subsystem contracts go in `docs/`, linked here.
 
-[word-budget]: # (324)
+[word-budget]: # (333)

@@ -121,6 +121,10 @@ An unresolved promise emits `social.promise-expired` exactly at its deadline dur
 including bounded catch-up and worlds without environment systems. Every outcome carries the original
 promise fact, is terminal, and removes its pending projection; the journal retains its evidence.
 
+A promise a character makes when [asked to go somewhere](characters.md#asking) has a `task`. The world
+itself keeps it, moving the promisor exactly at the deadline, or expires it; `social.promise-keep` is
+refused for it.
+
 Actor proposals use pack-declared world.command capability types. The proposal deadline is a canonical
 decimal string converted to bigint by the actor command builder. Raw runtime envelopes reserve these
 commands so callers cannot impersonate an actor. Runtime outcomes cite the creation journal event.

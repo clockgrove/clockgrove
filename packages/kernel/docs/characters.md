@@ -1,0 +1,60 @@
+# Characters
+
+A visitor can hand a [character or an animal](../../../docs/world-and-play.md#player) a thing, tend them with one, lead them, or ask them to act.
+The same rules run in a town and in a private world, with no model. Everything they turn on is a
+[plain fact](../../world-pack-sdk/docs/facts.md) of a thing or a kind of body, or the character's
+[`manner`](../../world-pack-sdk/docs/visitors.md#manner) in the visitor policy, so nothing is
+written for one creature.
+
+## Giving
+
+`give` in a `visitor.mobility` command reaches the characters `acceptsGifts` lists. One whose
+`manner` has `wants` takes only those things, and says of another that it does not want it
+(`gift-refused`). What it takes is its own: it holds it, and takes it along when it leaves.
+
+## Tending
+
+`visitor.use` with one of these uses, a held `toolId` and a character's `targetId`:
+
+| `use` | Needs | Does |
+| --- | --- | --- |
+| `show` | nothing more | Those near perceive it. |
+| `feed` | the thing's `food` among the body's `eats`, and hunger | Uses the thing up. Hunger falls by its `feeds`, or 2,000 of 10,000. |
+| `lead` | a thing that `serves` as `lead`, a body that is `led: comes` | Puts them on it. |
+| `unlead` | that lead, held or not | Lets them go. |
+| `bind` | a thing that `serves` as `bandage`, a wound | Uses the thing up and binds the wound. A deeper one opens it. |
+
+A body with no needs can be fed, and only the food changes. Binding heals nothing by itself.
+
+## Leading
+
+Whoever holds the lead brings the animal through an exit, with all it holds. A body whose kind has no
+`hands` cannot take a way with `climb`: the visitor's move is refused (`will-not-climb`) and they may
+let go of the lead, stay, or go another way. A kind the mobility policy lists as `anchored` or
+`space` never leaves its room; one it does not list may.
+
+## Asking
+
+`visitor.ask` holds a `characterId` and one `action`:
+
+- `{kind:"go", exit}`
+- `{kind:"take", objectId}` or `{kind:"drop", objectId}`
+- `{kind:"give", objectId, recipient}`
+- `{kind:"use", toolId, targetId, use}`, with `strike`, `pry`, `open` or `consume`
+
+The character does only the kinds of act its `manner.heeds` lists, never parts with what `keeps`
+lists, and never does what the world marks irreversible. The act is then judged as if the asker did
+it with the character's body and hands, under the asker's own permissions, so asking is no way round
+a rule. The receipt's `answer` is one of:
+
+- `done`: it is recorded as a `visitor.mobility` or `visitor.use` event whose `asked` names the
+  character.
+- `later`, with `reason` and the simulation time `at`: it was walking, resting, or looking for food
+  or water, and was asked to go. It goes when its walk ends, else five world minutes later.
+
+A no is a refusal with code `declined` and the character's reason. It changes nothing, and the
+visitor's authority decision stays an `allow`.
+
+"Later" is a [promise](tell.md#deadline-promises) with a `task`: `social.promised` at once and, at the deadline,
+`social.promise-kept`, which moves the character and what it carries. If it can no longer go, the
+promise expires. Until then it takes on nothing else.
