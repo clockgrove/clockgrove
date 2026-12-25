@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 11.6
+// test-claim: One confirmed live event wakes the real subscriber and reaches the fake channel while
+//   the funded branch inbox remains unchanged on retry.
+
 import { decodeForkRequest } from "@clockgrove/application";
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import {

@@ -34,5 +34,6 @@ import "./shared-media-page.js";
 import "./shared-media-bring.js";
 import "./shared-media-delete.js";
 import "./pass.js";
+import "./private-world.js";
 
 export { type GuestTool, type GuestToolContext, guestTools } from "./registry.js";

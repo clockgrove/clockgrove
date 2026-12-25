@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: A fixture actor finds and eats distant food by smell and replays the recorded
+//   decisions offline
+
 import { withResourcePerception } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { executeWorldKernel, type UtilityAnswer } from "../src/index.js";

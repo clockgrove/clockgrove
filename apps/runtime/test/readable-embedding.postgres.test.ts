@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 3
+// test-claim: A journaled food offer reaches the memory embedder with the scene sentence and
+//   installed labels
+
 import { encodeCanonicalNode } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { ScriptedEmbeddingAdapter } from "@clockgrove/model-gateway";

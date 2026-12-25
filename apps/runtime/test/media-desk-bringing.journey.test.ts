@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 0.5
+// test-claim: The world's bringing rules decide what a member may send to the media desk and what
+//   stays: the file under full, only the words under words, and no ticket and nothing kept for a
+//   kind they don't allow
+
 // Issue 1926: the world's bringing rules, as the deployment's cap lowers them, decide what a member
 // may send to the media desk and what stays: the ticket says `file` under `full` and `words` under
 // `words`, where the desk keeps no file and the world keeps the words; rules lowered after the

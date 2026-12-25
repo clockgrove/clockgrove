@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 11
+// test-claim: Each turn's context is assembled authorization-first and reproducibly, without grants
+//   or capabilities in the prompt
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {

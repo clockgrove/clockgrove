@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.6
+// test-claim: An actor's private cognitive events append in order, refuse a bad batch whole and
+//   stay hidden without the class
+
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   computePayloadHash,

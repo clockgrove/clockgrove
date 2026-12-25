@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: Each post-commit rule pass starts from the state the owner's last pass reached, so a
+//   day's passes read that day's events, not the history, and replays when another writer moved the
+//   cursor past that state.
+
 import {
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,

@@ -9,7 +9,7 @@ export const root: string;
 export const TIER_LIST: string;
 export const TIERS: number[];
 export const TEST_FILE: RegExp;
-export function tierListDirectory(file: string): string | undefined;
+export function tierListDirectory(file: string, checkout?: string): string | undefined;
 export const TIER_HEADER: RegExp;
 export function readTierHeader(
   file: string,

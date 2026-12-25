@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Named random streams match fixed upstream goldens and each name derives independently
+//   of the selected set
+
 import { describe, expect, it } from "vitest";
 import {
   advanceNamedRandomStream,

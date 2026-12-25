@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 12
+// test-claim: Retains moderation records in four tiers: judgements end with the conversation, case
+//   evidence sealed under its own key is shredded at dismissal, a year after the sanction is lifted
+//   or two years after opening, the contentless record is retired two years after the principal's
+//   life in the world, and a legal hold stops both
+
 import {
   MODERATION_CATEGORY_CODES,
   ModerationRetentionRefusedError,

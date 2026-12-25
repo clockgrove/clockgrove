@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: The fixture owner alone can qualify the composed R2 spill, verified read and
+//   corruption refusal without leaving an artifact row.
+
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, it, onTestFinished, vi } from "vitest";

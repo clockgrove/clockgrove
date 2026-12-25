@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: Pinned pack migrations compile to typed preview intent and show a semantic conflict
+//   against the current live head without modifying the published source.
+
 import { sha256Hex } from "@clockgrove/kernel";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import {

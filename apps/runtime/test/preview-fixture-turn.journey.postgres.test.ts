@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 13
+// test-claim: A declared private greeting charges each preview's real model allowance once and an
+//   exhausted arm stops both physical steps.
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {

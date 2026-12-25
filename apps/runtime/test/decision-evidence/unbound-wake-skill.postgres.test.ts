@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 15
+// test-claim: A single eligible unbound skill can receive a typed native vote and a disagreeing
+//   vote removes the actor from consolidation admission.
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import { openConsolidation } from "@clockgrove/application";
 import {
   type DeclaredWakeRoutine,

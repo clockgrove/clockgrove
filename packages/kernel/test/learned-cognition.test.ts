@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: An actor decides on a learned belief as on the equivalent scripted one and keeps the
+//   64 best entries
+
 import type { LearnedCognition, LearnedEntry } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import { executeWorldKernel } from "../src/world.js";

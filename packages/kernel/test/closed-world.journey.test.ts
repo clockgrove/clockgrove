@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: Refuses unbacked runtime inventory and legacy source packs
+
 import { reduceWorldEvent } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { checkWorldInvariants, executeWorldKernel } from "../src/world.js";

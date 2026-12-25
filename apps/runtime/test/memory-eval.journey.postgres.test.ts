@@ -1,3 +1,8 @@
+// test-tier: 2
+// test-seconds: 30
+// test-claim: Frozen memory retrieval precision, recall and zero leakage
+// test-reason: The owner requires the full fixed corpus only in nightly Qualification.
+
 import { readFileSync, writeFileSync } from "node:fs";
 
 import {

@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: A guest tool gives a player a link to the media desk's one-time upload page that
+//   works once, only for them, and runs out; once the desk passes the file the player brings it
+//   into the world from their app, which can tell it is ready, and a refusal comes back with the
+//   desk's reason, while another player gets nothing.
+
 // Issue 1933: a player whose app can't send a file asks a guest tool for a link to the desk's
 // one-time upload page. The link works once, only for that player, and runs out. Once the desk
 // passes the file, the player brings it into the world from their app, which can tell it is ready;

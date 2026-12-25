@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.2
+// test-claim: Kinds without a lifecycle skip aging and death, and single-kind policies and bad
+//   co-parents are refused
+
 // Lifecycle per kind and the mate rule (#355), short enough for `pnpm test`.
 import { validateLifecyclePolicy } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";

@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: The same funded pond changeset exhausts a nearby donor, changing the keeper's
+//   recorded choice in the authorized paired comparison.
+
 import type { ForkResult } from "@clockgrove/application";
 import { decodeCanonicalNode } from "@clockgrove/application";
 import type { ComparedCausalEvents, PreviewPairHandles } from "@clockgrove/contracts";

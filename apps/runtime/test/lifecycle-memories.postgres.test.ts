@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: Death policy preserves provenance, excludes unauthorized cited-episode reads and
+//   reassembly, controls private memory access and stops actor retrieval and consolidation
+
 import {
   assembleContext,
   CONTEXT_TOKEN_BUDGET,

@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 4
+// test-claim: Configures only the authenticated recipient's scoped actor consent over HTTP
+
 import { decodeConversationSession } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { truthOf } from "./world-fixture.js";

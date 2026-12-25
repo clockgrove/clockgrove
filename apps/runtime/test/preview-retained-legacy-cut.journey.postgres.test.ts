@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 18
+// test-claim: Independent sibling forks can have equal physical manifests and distinct visibility
+//   cuts. The original comparison succeeds and a retained experiment is refused.
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import { expect, it } from "vitest";
 import { authoringFixture, enablePreviewInspection } from "./world-owner/authoring.js";
 import { originalRainComparison } from "./world-owner/experimental-rain.js";

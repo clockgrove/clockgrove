@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: Ten fixture actions through the recorded referee gateway have exact local effects and
+//   receipt costs.
+
 import { decodeCanonicalNode, type VisitorRefereePayload } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { recordedResponse, scenarios } from "./referee-scenarios.js";

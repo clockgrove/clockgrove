@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 2.4
+// test-claim: Clock admission is isolated per scope, fenced against stale owners and recovered on
+//   fresh PostgreSQL
+
 import {
   type ClockCommand,
   executeWorldCommand,

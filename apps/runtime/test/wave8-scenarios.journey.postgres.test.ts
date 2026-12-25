@@ -1,3 +1,9 @@
+// test-tier: 1
+// test-seconds: 50
+// test-claim: The local fixture Worker replays the Wave 8 scenarios against their golden hashes
+//   without staging credit.
+// test-reason: Real PostgreSQL and Worker startup plus the long-horizon and differential replays.
+
 import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";

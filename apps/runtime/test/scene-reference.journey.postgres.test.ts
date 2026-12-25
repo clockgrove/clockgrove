@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 11
+// test-claim: A crowded native Talk turn keeps the entity its message refers to in the stored
+//   prompt's scene digest by one recorded scene.reference decision, and its replay makes none.
+
 import { encodeProvisioningSource } from "@clockgrove/application";
 import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
 import { expect, it } from "vitest";

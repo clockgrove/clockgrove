@@ -1,3 +1,13 @@
+// test-tier: 0
+// test-seconds: 12
+// test-claim: Before a player's first photo the world shows who will see it, which services check
+//   it and how to delete it, and gives no ticket until they say yes, which they can take back;
+//   refuses a ticket for a kind its rules don't allow, a muted player, or a full player's or
+//   world's limit, each by name; binds a ticket to one player, kind and world, answers it once and
+//   lets it run out; shows only that player, over HTTP and /mcp, that it is being checked, passed,
+//   refused with the desk's reason or couldn't be checked, while play goes on; and never lets the
+//   file into a world route, /mcp, its database or its log.
+
 // Issue 1929: before a player's first photo the world shows them who will see it, which services
 // check it and how to delete it, and gives no ticket until they say yes, which they can take back.
 // A ticket is given only for a kind the world's rules allow, to a player no moderator muted, with

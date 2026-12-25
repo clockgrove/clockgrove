@@ -2,7 +2,7 @@ import type { CommandId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 
 import type { ThingLookup } from "./live-world/world-rows.js";
-import type { VisitorMap } from "./visitors.js";
+import type { VisitorMap } from "./visitor/map.js";
 
 export interface StandingSound {
   readonly id: string;

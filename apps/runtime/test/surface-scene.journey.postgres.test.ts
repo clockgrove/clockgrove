@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 1.2
+// test-claim: Projects a scratched zone's settled channels, bands and marks from state, the same
+//   live and replayed
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { executeWorldCommand } from "@clockgrove/application";
 import {
   decodeFlashback,

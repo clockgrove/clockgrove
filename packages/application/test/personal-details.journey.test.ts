@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0
+// test-claim: Judges real personal details in the moderation judge's one call, applies the
+//   confirm-or-refuse rule and reports misses and wrong refusals over the made-up example set
+
 import { expect, it } from "vitest";
 import {
   judgePersonalDetails,

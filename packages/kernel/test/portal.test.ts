@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.3
+// test-claim: Movement routes through an open portal, crosses on leaving the near anchor and
+//   reroutes once it closes
+
 import { decodeAttributionEnvelope } from "@clockgrove/contracts";
 import {
   CompositionError,

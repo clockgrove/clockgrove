@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 7.8
+// test-claim: A scripted Talk fallback retains both routes and unknown costs through audited, paged
+//   operator reads by trace, run, command and time window.
+
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";

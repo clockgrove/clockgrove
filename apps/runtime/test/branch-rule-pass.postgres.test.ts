@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 7
+// test-claim: A native branch runs physical rule commands with fork-pinned controls and cooldowns
+//   without changing live
+
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";

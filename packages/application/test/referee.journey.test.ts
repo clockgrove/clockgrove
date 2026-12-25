@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.1
+// test-claim: Binds referee receipts to local actions, separates private evidence and replays
+//   recorded marks
+
 import type {
   CommandId,
   EventId,

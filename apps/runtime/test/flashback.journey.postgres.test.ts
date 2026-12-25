@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 28.9
+// test-claim: Replays a past moment read-only from a snapshot, with cited context and causes,
+//   chains to its causes and refuses what the observer may not see
+// test-reason: Nightly: a stack claim over tier 1 room; tier 1 (10 min serial) cannot hold it
+//   beside the real-stack journeys.
+
 import {
   createPartitionSnapshot,
   decodeCanonicalNode,

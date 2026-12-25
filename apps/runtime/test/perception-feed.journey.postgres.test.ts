@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 4
+// test-claim: Visitors see a local drop, hear it through an exit, inspect their room and recover
+//   missed perceptions over authenticated scene sockets.
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import {
   CONNECTION_TICKET_ROUTE,

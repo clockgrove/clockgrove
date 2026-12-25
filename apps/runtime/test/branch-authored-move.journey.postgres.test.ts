@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 13.7
+// test-claim: An authored geofence fires once on an occupied den move, and an authored portal
+//   opens, transports an object, and supports endpoint edits and removal on the branch
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import { expect, it } from "vitest";
 import { applyBranchChangeset } from "../src/branch-changesets.js";
 import { withClient } from "./world-fixture.js";

@@ -1,3 +1,14 @@
+// test-tier: 2
+// test-seconds: 58
+// test-claim: Captured rain causes firsthand learning, teaching, changed shelter choice against
+//   unchanged physical control, revised actor skill and native accessibility maintenance. The
+//   scripted trace resolves research, policy, guide and preview evidence and verifies replay.
+//   Includes the matched visible-shelter destination and movement assertions, plus owner-restart
+//   recovery with two SDK clients and model-disabled continuation.
+// test-reason: Nightly fault qualification reuses both prepared learning worlds and the research
+//   restart; replaces the two redundant 30-second elder-shelter journeys. The shared learning
+//   journey measured 57.815 seconds.
+
 import { expect, it } from "vitest";
 import { timeLimit } from "../../../scripts/test-tiers.mjs";
 import { recordScripted, traceLearning } from "../../../tests/e2e/north-star/manifest.js";

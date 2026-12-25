@@ -1,3 +1,10 @@
+// test-tier: 1
+// test-seconds: 9.3
+// test-claim: Delivers a canonical proactive reply once with snapshotted intent, consent and
+//   quiet-hour governance
+// test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
+//   to main.
+
 import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

@@ -1,3 +1,9 @@
+// test-tier: 0
+// test-seconds: 4.5
+// test-claim: One text-client session reads every Wave 8 screen through real dev:world and decodes
+//   its facts through the public client SDK; Tasks refuses players and foreign scopes and never
+//   shows the private request.
+
 import { expect, it, onTestFinished, vi } from "vitest";
 import {
   decodeAuthoringWorkflowView,

@@ -1,3 +1,10 @@
+// test-tier: 0
+// test-seconds: 2.6
+// test-claim: A consolidation job freezes its manifest, commits byte-identical replayable proposals
+//   once across crashes, fails a downed model route without writing cognition and opens only when
+//   due, in budget and on; adopts bounded cited summary versions only through the world system
+//   document writer
+
 import { readFileSync, writeFileSync } from "node:fs";
 
 import {

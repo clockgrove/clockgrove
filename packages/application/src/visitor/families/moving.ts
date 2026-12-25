@@ -1,0 +1,156 @@
+import { decodeOpaqueId, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
+import {
+  commonsVisitorMap,
+  decideVisitorAction,
+  type VisitorSenses,
+  visitorInventory,
+} from "@clockgrove/kernel";
+import { heldBy, refused, settling, type VisitorAct } from "../act.js";
+import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
+import type { InstalledVisitorPolicy, VisitorFamily } from "../family.js";
+import {
+  type Movement,
+  movePossessions,
+  putDownPossessions,
+  refusedMovement,
+  replayMobility,
+} from "../mobility.js";
+import { holdsOnly } from "../reading.js";
+import { witnessedVisit } from "../transitions.js";
+
+const VISITOR_JOIN = "visitor.join";
+const VISITOR_LEAVE = "visitor.leave";
+const VISITOR_MOVE = "visitor.move";
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    moving: Record<never, never>;
+  }
+}
+
+/**
+ * The map a visitor joins or moves on. A resumed visitor is judged against the same commons overlay as
+ * their moves, so a built room they entered (a lot the pack still declares closed) remains a place to
+ * resume in.
+ */
+function mapFor(
+  { policy }: InstalledVisitorPolicy,
+  personaId: WorldPersonaId,
+  anchor: SpaceId | null,
+  context?: { readonly state: WorldState; readonly senses: VisitorSenses },
+) {
+  if (!context) return policy;
+  const { commons, simulationTime } = context.state;
+  return commonsVisitorMap(policy, commons, personaId, simulationTime, anchor ?? undefined);
+}
+
+/** Whether the world has no place for one more. People who share a persona are each a player. */
+function worldFull({ policy, locked, principalId, worldMembershipId, personaId }: VisitorAct) {
+  if (policy.maximumPlayers === undefined) return false;
+  if (!locked.visitorListeners) throw new TypeError("placed visitors unavailable");
+  const others = locked.visitorListeners.filter(
+    (visitor) =>
+      visitor.principalId !== principalId ||
+      visitor.worldMembershipId !== worldMembershipId ||
+      visitor.personaId !== personaId,
+  );
+  return others.length >= policy.maximumPlayers;
+}
+
+export const movingFamily: VisitorFamily<"moving"> = {
+  id: "moving",
+  commands: [VISITOR_JOIN, VISITOR_LEAVE, VISITOR_MOVE],
+  events: [VISITOR_TRANSITION, VISITOR_MOBILITY],
+  recordedDenials: ["entry-denied", "too-dark"],
+  decode({ type, payload, installed, personaId }) {
+    if (type === VISITOR_JOIN && holdsOnly(payload))
+      return (anchor, context) =>
+        decideVisitorAction(mapFor(installed, personaId, anchor, context), anchor, {
+          kind: "join",
+        });
+    if (type === VISITOR_LEAVE && holdsOnly(payload))
+      return (anchor) => decideVisitorAction(installed.policy, anchor, { kind: "leave" });
+    const { exit } = payload;
+    if (type !== VISITOR_MOVE || !holdsOnly(payload, "exit") || typeof exit !== "string")
+      return undefined;
+    return (anchor, context) =>
+      decideVisitorAction(
+        mapFor(installed, personaId, anchor, context),
+        anchor,
+        { kind: "move", exit },
+        context && { ...context, personaId },
+      );
+  },
+  reads({ type, payload }, { policy, anchor, personaId, world }) {
+    if (type !== VISITOR_MOVE || anchor === undefined) return {};
+    // The rooms visitors build have exits too.
+    const { spaces } = commonsVisitorMap(
+      policy,
+      world.commons,
+      personaId,
+      world.simulationTime,
+      anchor,
+    );
+    return {
+      spaces: spaces
+        .filter(({ id }) => id === anchor)
+        .flatMap(({ exits }) => exits.filter(({ name }) => name === payload.exit))
+        .map(({ to }) => decodeOpaqueId(to, "SpaceId")),
+    };
+  },
+  run(act, { transition }) {
+    const { locked, state, personaId, principalId, worldMembershipId, spaceId } = act;
+    // The journal records a full world as a policy denial; the caller gets its own code.
+    if (transition?.kind === "joined" && worldFull(act))
+      return {
+        ...refused({
+          code: "world-full",
+          reason: "This world has no room for another player.",
+        }),
+        visitorDenial: "policy-denied",
+      };
+    if (transition?.kind === "left") {
+      if (!locked.holdings) throw new TypeError("visitor inventory unavailable");
+      const { possessions } = locked.holdings;
+      const putDown = putDownPossessions(state, possessions, personaId, spaceId);
+      return act.append(VISITOR_TRANSITION, witnessedVisit(transition, state), {
+        visitorSpaceId: undefined,
+        ...(putDown && { putDown, changed: putDown.next }),
+      });
+    }
+    const moved = transition?.kind === "moved" ? transition : undefined;
+    let movement: Movement | undefined;
+    if (moved && visitorInventory(locked.holdings?.possessions ?? [], personaId).length > 0) {
+      const held = heldBy(act);
+      if (!held.ok) return held.refusal;
+      const crossed = movePossessions(act, held, spaceId, moved.exit);
+      if (!crossed.ok) return refusedMovement(crossed);
+      movement = crossed;
+    }
+    const settlement = settling(act);
+    return act.append(
+      VISITOR_TRANSITION,
+      transition &&
+        witnessedVisit(movement?.laden && moved ? { ...moved, laden: true } : transition, state),
+      {
+        ...(movement && { movement }),
+        ...(moved && {
+          settlement: {
+            ...settlement,
+            // The visitor hears from where they arrive.
+            listeners: settlement.listeners.map((listener) =>
+              listener.personaId === personaId &&
+              listener.principalId === principalId &&
+              listener.worldMembershipId === worldMembershipId
+                ? { ...listener, spaceId }
+                : listener,
+            ),
+            action: { kind: "move", transition: moved, after: movement?.next ?? state },
+          },
+        }),
+      },
+    );
+  },
+  replay: { [VISITOR_MOBILITY]: replayMobility },
+};

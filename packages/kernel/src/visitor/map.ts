@@ -1,0 +1,84 @@
+import type { BringingPolicy } from "@clockgrove/contracts";
+import type { CommonsPolicy } from "@clockgrove/domain";
+import type { StandingSound } from "../standing-sounds.js";
+import type { VisitorMobility } from "./possessions.js";
+
+export interface Description {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly proper?: true;
+  readonly article?: string;
+}
+
+/** Public fields of a validated pack visitor policy. */
+export interface VisitorMap {
+  readonly stateConditions?: readonly {
+    readonly entityId: string;
+    readonly state: "found" | "marked" | "broken" | "opened" | "consumed";
+    readonly actions?: readonly (ObjectUse | "listen" | "touch" | "referee")[];
+    readonly dark?: boolean;
+    readonly soundId?: string;
+    readonly reason: string;
+  }[];
+  readonly standingSounds?: readonly StandingSound[];
+  readonly mobility?: VisitorMobility;
+  readonly commons?: CommonsPolicy;
+  /** The world opts into carrying ([carrying](../../docs/carrying.md)). */
+  readonly carrying?: true;
+  readonly entrySpaceId: string;
+  /** How many visitors may have a place at once; absent, any number. */
+  readonly maximumPlayers?: number;
+  readonly spaces: readonly (Description & {
+    readonly exits: readonly {
+      readonly name: string;
+      readonly lit?: boolean;
+      readonly reverse?: string;
+      readonly to: string;
+      readonly way?: {
+        readonly width?: "tight" | "ordinary" | "wide";
+        readonly bears?: number;
+        readonly climb?: true;
+        /** Out of one person's reach: it takes a leg up (together.md). */
+        readonly high?: true;
+        /** It will not hold still for one person: someone must steady it (together.md). */
+        readonly steady?: true;
+      };
+    }[];
+    readonly dark?: boolean;
+    readonly lights?: readonly string[];
+    readonly denyEntry?: string;
+  })[];
+  /** What visitors may bring into the world, from the pack's visitor policy. */
+  readonly bringing?: BringingPolicy;
+  readonly entities: readonly (Description & {
+    readonly light?: boolean;
+    readonly discoverBy?: "listen" | "touch";
+    readonly group?: string;
+    readonly toolUses?: readonly ObjectUse[];
+    readonly targetUses?: readonly ObjectUse[];
+    readonly visitorUses?: readonly ObjectUse[];
+    readonly irreversible?: boolean;
+    readonly irreversibleUses?: readonly ObjectUse[];
+    readonly media?: {
+      readonly kind: "recording" | "photograph" | "film";
+      readonly transcript?: string;
+      readonly description?: string;
+      readonly assetId?: string;
+      readonly playerId?: string;
+      /** Absent, a photograph or film needs light and a recording doesn't. */
+      readonly needsLight?: boolean;
+      /** Any working thing the world names as some medium's player will do. */
+      readonly needsPlayer?: true;
+      /** A brought thing's desk item: its words are kept beside the journal, never in this map. */
+      readonly mediaId?: string;
+    };
+  })[];
+  /**
+   * What visitors brought into a hosted world (`broughtItem`), as if it followed `entities`. It is
+   * a list of its own so that a new one never copies the pack's; the index of a map's items covers both.
+   */
+  readonly brought?: VisitorMap["entities"];
+}
+
+export type ObjectUse = "strike" | "pry" | "open" | "consume";

@@ -1,3 +1,7 @@
+// test-tier: 0
+// test-seconds: 4.2
+// test-claim: MCP operator authority stays canonical and changesets stay unavailable
+
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
@@ -52,6 +56,9 @@ fixtureIt(
           ["runtime_action", false],
           ["changeset_prepare", true],
           ["changeset_apply", true],
+          ["world_start", false],
+          ["world_enter", false],
+          ["world_invite", false],
           ["command_submit", false],
         ]);
         expect(

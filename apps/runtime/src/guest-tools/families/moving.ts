@@ -1,0 +1,57 @@
+import type { GuestCommand, GuestFamily } from "../family.js";
+import { type Fields, list } from "../schema.js";
+
+declare module "../family.js" {
+  interface GuestFamilies {
+    moving: true;
+  }
+  interface GuestLook {
+    readonly exits: readonly {
+      readonly id: unknown;
+      readonly name?: unknown;
+      readonly to?: unknown;
+    }[];
+  }
+}
+
+/** Only the exits a move would be accepted through now: a visible way may still be closed. */
+const enterable = (seen: Fields) => [
+  ...new Set<unknown>(Array.isArray(seen.enterable) ? seen.enterable : []),
+];
+
+/** Named as the reply names it: the place it shows, else an exit's destination. */
+const arrive: GuestCommand["seen"] = (_sent, { placeId }, { place, exits }) => {
+  const name =
+    placeId === place.id
+      ? place.name
+      : exits.find(({ to }) => to !== undefined && to === placeId)?.name;
+  return name ? `You arrive in ${name}.` : "You arrive.";
+};
+
+export const movingGuestFamily: GuestFamily<"moving"> = {
+  id: "moving",
+  look: {
+    fields: {
+      exits: {
+        order: 20,
+        value(seen) {
+          const exits = list(seen.exits);
+          const visible = new Set(exits.map(({ name }) => name));
+          return [
+            ...exits.map(({ name, destination, to }) => ({ id: name, name: destination, to })),
+            ...enterable(seen)
+              .filter((id) => !visible.has(id))
+              .map((id) => ({ id })),
+          ];
+        },
+      },
+    },
+    actions: [
+      { order: 10, actions: (seen) => enterable(seen).map((exit) => ({ kind: "go", exit })) },
+    ],
+  },
+  commands: {
+    "visitor.join": { seen: arrive },
+    "visitor.move": { partitionRevision: true, seen: arrive },
+  },
+};

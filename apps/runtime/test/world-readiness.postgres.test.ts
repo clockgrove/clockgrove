@@ -1,3 +1,10 @@
+// test-tier: 2
+// test-seconds: 27.4
+// test-claim: Runtime entry and world authority reads refuse every non-ready world and admit it
+//   once provisioned
+// test-reason: Nightly (question 4): its time is starting durable workflows to completion on the
+//   stack; tier 1 has no room within its 10 min.
+
 import { provisionWorld } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";

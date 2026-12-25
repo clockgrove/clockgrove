@@ -1014,8 +1014,10 @@ export function openPrivateGames(options: {
   const issuers = [...options.issuers.filter(({ issuer }) => issuer !== guest.issuer), guest];
   const keys = { ...options.keys, [guest.issuer]: store.key };
   // A local guest can resume over a long campaign without a refresh service.
-  const mintGuest = (subject: string = crypto.randomUUID()) =>
-    new SignJWT({})
+  // `world` names the private world the token plays in; what its guest may do there is the world's
+  // own record, so the claim grants nothing.
+  const mintGuest = (subject: string = crypto.randomUUID(), world?: GuestWorld) =>
+    new SignJWT(world ? { world } : {})
       .setProtectedHeader({ alg: "HS256" })
       .setIssuer(guest.issuer)
       .setAudience(guest.audience)
@@ -1056,6 +1058,22 @@ export function openPrivateGames(options: {
     const { tenantId, worldId, timelineId } = options.scope;
     return { tenantId, worldId, timelineId, spaceId: options.spaces[0] };
   };
+
+  type GuestWorld = Record<"worldId" | "timelineId" | "spaceId", string>;
+  const guestWorld = (value: unknown): GuestWorld | undefined => {
+    if (typeof value !== "object" || value === null) return undefined;
+    const { worldId, timelineId, spaceId } = value as Record<string, unknown>;
+    const ids = [worldId, timelineId, spaceId];
+    return ids.every((id) => typeof id === "string" && id !== "" && id.length <= 256)
+      ? ({ worldId, timelineId, spaceId } as GuestWorld)
+      : undefined;
+  };
+
+  /** The world a guest's verified token plays in: the private one it names, or the town. */
+  const tokenScope = ({ claims }: Pick<IssuedToken, "claims">) => ({
+    ...guestScope(),
+    ...guestWorld(claims.world),
+  });
 
   const notShared = () =>
     json(
@@ -1170,31 +1188,41 @@ export function openPrivateGames(options: {
     return answered ?? refusedPass();
   }
 
-  /** `/v1/private-games/guest`: a guest identity for the world's shared space, when it lets guests in. */
+  /**
+   * `/v1/private-games/guest`: a guest identity for the world's shared space, when it lets guests in.
+   * A `POST` with a guest's own token and a private `world` answers a token of theirs for that world.
+   */
   async function sharedGuest(request: Request, verifier: TrustedIssuers): Promise<Response> {
     if (request.method !== "POST" && request.method !== "GET")
       return json({ error: "method-not-allowed" }, 405);
     if (options.definition.policy.sharedGuests !== true) return notShared();
     const auth = request.headers.get("authorization");
-    if (request.method === "POST") {
-      if (auth !== null) return json({ error: "guest-route-takes-no-credential" }, 400);
+    const minting = request.method === "POST";
+    if (minting && auth === null)
       return json(
         { token: await mintGuest(), scope: guestScope(), narrator: narrator ?? null },
         201,
       );
-    }
     const bearer = /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
     const verified = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
     if (!verified || verified.callerKind === "service" || verified.issuer !== guest.issuer)
       return json({ error: "invalid-token" }, 401);
     const { issuer, subject, audience, issuedAt, expiresAt } = verified;
+    if (minting) {
+      const fields = await fieldsOf(request);
+      if (fields instanceof Response) return fields;
+      const world = guestWorld(fields.world);
+      if (world === undefined) return json({ error: "invalid-body" }, 400);
+      return json({ token: await mintGuest(subject, world) }, 201);
+    }
     return json({
       issuer,
       subject,
       audience,
       issuedAt,
       expiresAt,
-      scope: guestScope(),
+      scope: tokenScope(verified),
+      town: guestScope(),
       narrator: narrator ?? null,
     });
   }
@@ -1547,7 +1575,12 @@ export function openPrivateGames(options: {
       const verified = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
       if (!verified || verified.callerKind === "service" || verified.issuer !== guest.issuer)
         return json({ error: "invalid-token" }, 401);
-      const owner = await viewerId(verified);
+      // A key belongs to the guest in the world their token plays in: the same key in another world is
+      // another act, and neither its answer nor its kept bytes cross over.
+      const { tenantId, worldId, timelineId } = tokenScope(verified);
+      const owner = fingerprint(
+        JSON.stringify([await viewerId(verified), tenantId, worldId, timelineId]),
+      );
       let value: Record<string, unknown> = {};
       try {
         const parsed: unknown = JSON.parse((await body(request, MAX_ANSWER)) ?? "");

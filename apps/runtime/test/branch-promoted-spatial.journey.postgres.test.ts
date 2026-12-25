@@ -1,3 +1,9 @@
+// test-tier: 2
+// test-seconds: 17
+// test-claim: Confirmed portal, space and movement operations commit fresh live commands and
+//   recover exact retries
+// test-reason: Owner decision, 2026-12-23: proven every night, not before each merge.
+
 import { expect, it } from "vitest";
 import { testPhysicalPromotion } from "./physical-promotion-cases.js";
 import {

@@ -1,4 +1,4 @@
-import { validSpeechText } from "@clockgrove/application";
+import { guestTalk } from "./listed-families.js";
 import { text, ticket } from "./schema.js";
 import { after, defineSharedTool, SharedRefusal } from "./shared-play.js";
 
@@ -16,15 +16,16 @@ defineSharedTool({
         ok: false,
         status: 422,
         error: "unknown-id",
-        reason: "That is not a resident the current look lists. Look again and use one of its ids.",
+        reason: guestTalk.unlisted,
       });
-    if (!validSpeechText(args.text))
+    const refused = guestTalk.refuse({ text: args.text });
+    if (refused !== undefined)
       throw new SharedRefusal({
         ok: false,
         status: 422,
-        error: "invalid-speech",
-        reason: "Speech is 1 to 512 well-formed characters, not only spaces.",
+        error: refused.code,
+        reason: refused.reason,
       });
-    return talk(token, scope, resident, args.text, args.talkId, args.ticket);
+    return talk(token, scope, resident, args.text!, args.talkId, args.ticket);
   },
 });

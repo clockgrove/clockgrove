@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 0.2
+// test-claim: The kernel executor never throws on malformed input and runs its goldens and fuzz on
+//   current payloads
+
 import { worldEventRole } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import { executeWorldKernel, REFUSAL_CODES } from "../src/index.js";

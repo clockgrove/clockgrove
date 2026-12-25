@@ -1,3 +1,8 @@
+// test-tier: 0
+// test-seconds: 6
+// test-claim: The native journal links to scoped rule decisions, receipts and bounded child firings
+//   without disclosing foreign IDs
+
 import { RULE_FIRING_CHILD_PAGE, type RuleFiringView } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import type { JournalPage } from "../src/journal-inspector.js";
