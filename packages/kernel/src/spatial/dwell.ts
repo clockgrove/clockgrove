@@ -132,9 +132,10 @@ export function dwellChanges<T>(
       return cancel(pending(payload.regionId!));
     case "lifecycle.died":
     case "object.settled":
+    case "character.arrived":
     case "object.retired": {
       const pose =
-        event.type === "object.settled"
+        event.type === "object.settled" || event.type === "character.arrived"
           ? state.entities.find((entity) => entity.objectId === objectId)?.pose
           : undefined;
       const inside = new Set(

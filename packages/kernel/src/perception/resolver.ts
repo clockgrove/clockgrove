@@ -1,5 +1,6 @@
 import { AUDIENCE_INCLUSION_REASONS, type AudienceInclusionReason } from "@clockgrove/contracts";
 import {
+  PERCEIVABLE_EVENT_TYPES,
   placeOf,
   positionAt,
   regionAncestors,
@@ -38,31 +39,7 @@ export const PERCEPTION_MODALITIES = Object.freeze([
 ] as const);
 export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 
-/** Semantic event types (version 1) the resolver knows how to place in space. */
-export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
-  "containment.put",
-  "containment.removed",
-  "containment.transferred",
-  "movement.completed",
-  "lifecycle.died",
-  "movement.interrupted",
-  "movement.region-entered",
-  "movement.region-exited",
-  "movement.replanned",
-  "movement.started",
-  "object.created",
-  "object.retired",
-  "resource.consumed",
-  "resource.offered",
-  "resource.transferred",
-  "confrontation.resolved",
-  "social.told",
-  "social.taught",
-  "social.demonstrated",
-  "social.lead-offered",
-  "visitor.use",
-  "visitor.media",
-] as const);
+export { PERCEIVABLE_EVENT_TYPES } from "@clockgrove/domain";
 export const PERCEPTION_EVENT_VERSION = 1;
 
 /** Statements, object uses and deaths during a walk use each active movement's event-time position. */

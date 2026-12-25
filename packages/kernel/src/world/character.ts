@@ -1,0 +1,183 @@
+import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
+import {
+  type CharacterEventData,
+  entityIsActive,
+  isCharacter,
+  isCharacterText,
+  openExchanges,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
+import { invalid, RefusalSignal, type RegistrationResult, refusal } from "../execute/refusal.js";
+import type { HandlerOutput } from "../execute/registry.js";
+import { WORLD_OWNER } from "../reducers/world.js";
+import { cancelSchedule } from "../scheduler.js";
+import { dwellChanges } from "../spatial/dwell.js";
+import type { WorldCheckRegistry, WorldPrecondition } from "./checks.js";
+import type { WorldCommandRegistry, WorldContext, WorldHandlerExtra } from "./input.js";
+import { executeWorldKernel } from "./nested.js";
+import { immediateCommandResult, physicalEmitter } from "./results.js";
+
+/** An installed room a character can walk into: the frame it is laid out on and its open ways out. */
+export interface CharacterRoom {
+  readonly id: string;
+  readonly frameId: string;
+  readonly exits: readonly string[];
+}
+
+/** Each act and its payload fields: what a rule may have a character do ([characters](../../docs/characters.md)). */
+const CHARACTER_ACTS = {
+  "character.turn": ["towardId"],
+  "character.call": ["text"],
+  "character.go": ["toSpaceId", "reason"],
+} as const;
+export type CharacterCommandType = keyof typeof CHARACTER_ACTS;
+export const CHARACTER_COMMAND_TYPES = Object.freeze(
+  Object.keys(CHARACTER_ACTS) as CharacterCommandType[],
+);
+
+/** The events each act may journal. */
+export const CHARACTER_COMMAND_EVENTS: Readonly<Record<CharacterCommandType, readonly string[]>> =
+  Object.freeze({
+    "character.turn": ["character.turned"],
+    "character.call": ["character.called"],
+    "character.go": [
+      "movement.interrupted",
+      "exchange.ended",
+      "character.left",
+      "character.arrived",
+    ],
+  });
+
+export function isCharacterCommand(type: string): type is CharacterCommandType {
+  return Object.hasOwn(CHARACTER_ACTS, type);
+}
+
+function validatePayload(type: CharacterCommandType, payload: unknown): void {
+  const keys: readonly string[] = CHARACTER_ACTS[type];
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
+  const fields = payload as Record<string, unknown>;
+  if (fields.schemaVersion !== 1) invalid("payload.schemaVersion");
+  if (Object.keys(fields).some((key) => key !== "schemaVersion" && !keys.includes(key)))
+    invalid("payload");
+  for (const key of keys) if (!isCharacterText(fields[key])) invalid(`payload.${key}`);
+}
+
+const refuse = (path: string): never => {
+  throw new RefusalSignal(refusal("precondition-failed", path));
+};
+
+const find = (state: WorldState, id: string): WorldEntity | undefined =>
+  state.entities.find((entity) => entity.objectId === id);
+
+/** The acting character, alive and free to act: nothing carries it. */
+function acting({ state, input }: WorldContext): WorldEntity {
+  const actor = find(state, input.attribution.effectiveActorId ?? "");
+  if (!isCharacter(actor) || actor.containment?.containerId !== undefined)
+    return refuse("input.attribution");
+  return actor;
+}
+
+function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { state, command, input } = context;
+  const actor = acting(context);
+  const { objectId } = actor;
+  const emit = physicalEmitter(context) as (event: CharacterEventData) => void;
+  const payload = context.payload as Record<string, string>;
+  if ((command.type as string) === "character.turn") {
+    const toward = find(state, payload.towardId!);
+    if (!toward || toward === actor || !entityIsActive(toward) || toward.spaceId !== actor.spaceId)
+      return refuse("payload.towardId");
+    emit({ type: "character.turned", payload: { objectId, towardId: toward.objectId } });
+    return immediateCommandResult(context);
+  }
+  if ((command.type as string) === "character.call") {
+    emit({ type: "character.called", payload: { objectId, text: payload.text! } });
+    return immediateCommandResult(context);
+  }
+  const { toSpaceId, reason } = payload as { toSpaceId: string; reason: string };
+  const rooms = input.rooms ?? [];
+  const room = rooms.find(({ id }) => id === toSpaceId);
+  const frame = state.spatialFrames.find(({ frameId }) => frameId === room?.frameId);
+  if (
+    room === undefined ||
+    frame === undefined ||
+    rooms.find(({ id }) => id === actor.spaceId)?.exits.includes(toSpaceId) !== true
+  )
+    return refuse("payload.toSpaceId");
+  let { schedules } = input;
+  const scheduleMutations = [];
+  if (actor.movement?.status === "active") {
+    const stopped = executeWorldKernel({
+      ...input,
+      input: {
+        kind: "command",
+        command: {
+          ...command,
+          type: "movement.interrupt",
+          payload: { schemaVersion: 1, objectId, at: state.simulationTime },
+        },
+      },
+    });
+    if (!stopped.ok) throw new RefusalSignal(stopped.error);
+    for (const event of stopped.result.events) context.emit(event);
+    schedules = stopped.result.schedules;
+    scheduleMutations.push(...stopped.result.scheduleMutations);
+  }
+  for (const { actorId, personaId } of openExchanges(state))
+    if (actorId === objectId)
+      emit({ type: "exchange.ended", payload: { actorId, personaId, by: "character", reason } });
+  const spaceId = decodeOpaqueId(toSpaceId, "SpaceId");
+  emit({ type: "character.left", payload: { objectId, toSpaceId: spaceId, reason } });
+  const arrived: CharacterEventData = {
+    type: "character.arrived",
+    payload: {
+      objectId,
+      fromSpaceId: actor.spaceId,
+      spaceId,
+      pose: { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin },
+    },
+  };
+  emit(arrived);
+  // Time spent in the regions of the room it left counts no further.
+  const { simulationTime } = state;
+  for (const change of dwellChanges(schedules, context.workingState(), {
+    ...arrived,
+    simulationTime,
+  })) {
+    scheduleMutations.push(change);
+    schedules = cancelSchedule(schedules, change.scheduleId);
+  }
+  return immediateCommandResult(context, { schedules, scheduleMutations });
+}
+
+/** The acts of characters, and the reach of a character at a door. */
+export function registerCharacterCommands(
+  commands: WorldCommandRegistry,
+  preconditions: WorldCheckRegistry<WorldPrecondition>,
+): RegistrationResult {
+  for (const type of CHARACTER_COMMAND_TYPES) {
+    const registered = commands.register({
+      type,
+      version: 1,
+      owner: WORLD_OWNER,
+      expectedRevision: "required",
+      validatePayload: (payload) => validatePayload(type, payload),
+      handler: runCharacterAct,
+    });
+    if (!registered.ok) return registered;
+  }
+  return preconditions.register({
+    name: "character.at-door",
+    version: 1,
+    commands: ["portal.open", "portal.close"],
+    check: ({ state, input, payload }) => {
+      const actor = find(state, input.attribution.effectiveActorId ?? "");
+      if (actor === undefined) return undefined;
+      const door = find(state, (payload as { portalId: ObjectId }).portalId);
+      return isCharacter(actor) && door !== undefined && door.spaceId !== actor.spaceId
+        ? "payload.portalId"
+        : undefined;
+    },
+  });
+}

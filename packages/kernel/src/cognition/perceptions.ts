@@ -215,7 +215,10 @@ export function worldPerceptionInput(
   if (spaceId === null || (actorId === null && targetId === null)) return result;
   const payload = event.payload as { readonly regionId?: unknown };
   const regionIds = typeof payload.regionId === "string" ? [payload.regionId] : [];
-  const modality = policy.modalities[event.type] ?? policy.modality;
+  // A call is heard, whatever sense the world's other events reach by, unless the policy says.
+  const modality =
+    policy.modalities[event.type] ??
+    (event.type === "character.called" ? "sound" : policy.modality);
   const recipientId =
     event.type === "confrontation.resolved"
       ? event.payload.residentId

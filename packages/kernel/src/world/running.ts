@@ -20,6 +20,7 @@ import {
   movementCompletionTime,
   type NamedRandomState,
   nextProcessTime,
+  openExchanges,
   planSurfaceCrossing,
   planSurfaceNotices,
   planSurfaceRainSettlement,
@@ -837,6 +838,14 @@ export function runWorld(
       }),
     };
   }
+  /** Until when `objectId` is held at `at` by an exchange with a player; undefined when by none. */
+  function exchangeUntil(objectId: string, at: SimTimeMs): SimTimeMs | undefined {
+    let until: SimTimeMs | undefined;
+    for (const exchange of openExchanges(current(), at))
+      if (exchange.actorId === objectId && (until === undefined || exchange.until > until))
+        until = exchange.until;
+    return until;
+  }
   /** Actors that arrived in the current group and consumed nothing. */
   const unserved = new Set<string>();
   /**
@@ -860,6 +869,7 @@ export function runWorld(
       // A decision that has just been dispatched at `at` is never brought back to `at`: it decided
       // from this very state, so deciding again would only repeat it.
       if (queued === undefined || queued.dueAt <= at || justDecided.has(objectId)) continue;
+      if (exchangeUntil(objectId, at) !== undefined) continue;
       reschedule(queued, at);
       if (objectId !== mover) again = true;
     }
@@ -2148,6 +2158,19 @@ export function runWorld(
         (entity) => entity.objectId === item.payload.objectId,
       );
       if (dueActor === undefined) throw new RangeError("scheduled actor disappeared");
+      // Whoever is talking with a player stays until that ends: the decision waits, and is looked at
+      // again when the exchange may have lapsed, or at the actor's next usual time.
+      const talkingUntil = exchangeUntil(dueActor.objectId, item.dueAt);
+      if (talkingUntil !== undefined) {
+        const usual = item.dueAt + policy.decisionIntervalMs;
+        reschedule(item, (talkingUntil < usual ? talkingUntil : usual) as SimTimeMs);
+        dispatched += 1;
+        if (spec.scheduled !== undefined) {
+          finished = true;
+          break;
+        }
+        continue;
+      }
       const view = waterViewAt(viewAt(dueActor.objectId, item.dueAt), item.dueAt);
       const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
       let scoringState = view;

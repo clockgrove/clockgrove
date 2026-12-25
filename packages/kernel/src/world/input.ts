@@ -46,6 +46,7 @@ import type {
   ScheduleMutation,
   SemanticEventDraft,
 } from "../transition.js";
+import type { CharacterRoom } from "./character.js";
 
 export interface WorldCommandPayload {
   readonly schemaVersion: 1 | 2;
@@ -116,6 +117,8 @@ export interface WorldKernelInput
   readonly policyProposalAuthorized?: boolean;
   /** An original full perception read by the owner for this recipient and invitation. */
   readonly witnessedLead?: WitnessedLead;
+  /** The installed rooms and their open exits, given to a `character.go`. */
+  readonly rooms?: readonly CharacterRoom[];
 }
 export type WorldSemanticEvent = WorldEvent & SemanticEventDraft;
 export type WorldScheduleMutation = ScheduleMutation<WorldScheduledPayload> &

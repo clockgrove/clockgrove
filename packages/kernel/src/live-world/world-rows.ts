@@ -700,6 +700,12 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "confrontation.started",
   "confrontation.opened",
   "confrontation.resolved",
+  "character.turned",
+  "character.called",
+  "character.left",
+  "character.arrived",
+  "exchange.opened",
+  "exchange.ended",
   "social.promised",
   "social.promise-kept",
   "social.promise-broken",
@@ -750,6 +756,7 @@ const REPLAYED_REFERENCES = [
   "granteeActorId",
   "promisorId",
   "recipientId",
+  "towardId",
 ] as const;
 
 /** Whether an event changes the header alone, so every thing it names is only asked about. */

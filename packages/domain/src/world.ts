@@ -44,6 +44,12 @@ import {
 } from "./changesets/relationship.js";
 import type { AuthoredRuleChange } from "./changesets/rule.js";
 import type { InstalledSuccessorPolicy } from "./changesets/successor.js";
+import {
+  type CharacterEventData,
+  type Exchange,
+  reduceCharacterEvent,
+  validateExchanges,
+} from "./characters.js";
 import { type CommonsState, validateCommonsState } from "./commons.js";
 import {
   type ContainmentState,
@@ -317,6 +323,8 @@ export interface WorldNeeds {
 export interface WorldState {
   readonly promises?: readonly WorldPromise[];
   readonly confrontations?: readonly ConfrontationProgress[];
+  /** Characters and players talking with each other; absent while nobody is. */
+  readonly exchanges?: readonly Exchange[];
   /** Resident-owned result text; excluded from physical hashes and public projection. */
   readonly confrontationMemories?: readonly ConfrontationMemory[];
   readonly structuralRelationships?: readonly StructuralRelationship[];
@@ -475,6 +483,7 @@ export type WorldEvent = WorldEventScope &
             }>
           | PromiseEventData
           | ConfrontationEventData
+          | CharacterEventData
           | Readonly<{ type: "social.waited"; payload: Readonly<Record<string, never>> }>
           | Readonly<{
               type: "social.refused";
@@ -782,6 +791,7 @@ export function validateWorldState(state: WorldState): void {
     }
     validatePromisesAt(state.promises!, state.simulationTime);
   }
+  if (Object.hasOwn(state, "exchanges")) validateOwnedPart(state.exchanges, validateExchanges);
   if (Object.hasOwn(state, "confrontations")) validateConfrontationState(state.confrontations);
   if (Object.hasOwn(state, "confrontationMemories"))
     validateConfrontationMemories(state.confrontationMemories);
@@ -1144,6 +1154,15 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
     case "confrontation.opened":
     case "confrontation.resolved":
       return createWorldState({ ...advanced, ...reduceConfrontation(state, event) });
+    case "character.turned":
+    case "character.called":
+    case "character.left":
+    case "character.arrived":
+    case "exchange.opened":
+    case "exchange.ended": {
+      const { exchanges: _exchanges, ...rest } = advanced;
+      return createWorldState({ ...rest, ...reduceCharacterEvent(state, event) });
+    }
     case "asset.unbound": {
       const existing = state.assetBindings ?? [];
       const bindings = existing.filter((item) => item.bindingId !== event.payload.bindingId);
