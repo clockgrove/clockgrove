@@ -2,6 +2,7 @@ import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import {
   type CharacterEventData,
   entityIsActive,
+  hasCharacter,
   isCharacter,
   isCharacterText,
   openExchanges,
@@ -93,8 +94,8 @@ const find = (state: WorldState, id: string): WorldEntity | undefined =>
   state.entities.find((entity) => entity.objectId === id);
 
 /** The acting character, alive and free to act: nothing carries it. */
-function acting({ state, input }: WorldContext): WorldEntity {
-  const actor = find(state, input.attribution.effectiveActorId ?? "");
+export function actingCharacter(state: WorldState, actorId: string | undefined): WorldEntity {
+  const actor = find(state, actorId ?? "");
   if (!isCharacter(actor) || actor.containment?.containerId !== undefined)
     return refuse("input.attribution");
   return actor;
@@ -102,7 +103,7 @@ function acting({ state, input }: WorldContext): WorldEntity {
 
 function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
   const { state, command, input } = context;
-  const actor = acting(context);
+  const actor = actingCharacter(state, input.attribution.effectiveActorId);
   const { objectId } = actor;
   const emit = physicalEmitter(context) as (event: CharacterEventData) => void;
   const payload = context.payload as Record<string, string>;
@@ -207,11 +208,10 @@ export function registerCharacterCommands(
     commands: ["portal.open", "portal.close"],
     check: ({ state, input, payload }) => {
       const actor = find(state, input.attribution.effectiveActorId ?? "");
-      if (actor === undefined) return undefined;
+      if (actor === undefined || !hasCharacter(actor)) return undefined;
+      if (!isCharacter(actor)) return "input.attribution";
       const door = find(state, (payload as { portalId: ObjectId }).portalId);
-      return isCharacter(actor) && door !== undefined && door.spaceId !== actor.spaceId
-        ? "payload.portalId"
-        : undefined;
+      return door !== undefined && door.spaceId !== actor.spaceId ? "payload.portalId" : undefined;
     },
   });
 }

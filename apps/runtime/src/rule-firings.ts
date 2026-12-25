@@ -169,7 +169,7 @@ function perceivedEvents(
       return typeof id === "string" ? [id] : [];
     });
   };
-  return perceivedRuleEvents(drafts, policy, about).map((event) => {
+  return perceivedRuleEvents(drafts, about).map((event) => {
     const source = sources.get(event.sourceEventId)!;
     // A visitor acts at its own earned time, which the world's clock may trail.
     const at = BigInt(source.simulationTime ?? event.simulationTime);
@@ -336,12 +336,22 @@ export async function recordCommittedRuleFirings(
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     return { continue: moved === "recorded" && through < to };
   }
+  const kernelEvents = command
+    .filter((event) => event.payload !== undefined && KERNEL_EVENT_TYPES.has(event.type))
+    .map((source) => ({
+      source,
+      event: plainValue(
+        decodeCanonicalNode((source.payload as { kernelEvent: never }).kernelEvent),
+      ) as WorldEvent & { readonly eventId: string },
+    }));
   // What a visitor's act changed, in order. The world events it caused, such as a death or an exchange,
   // follow in the same command.
   const visitorChanges = command.filter((event) => changesWorld(event.type));
   const visiting = !command.some((event) => KERNEL_EVENT_TYPES.has(event.type));
   const afterVisitor = (state: WorldState) =>
     visitorChanges.reduce((at, { type, payload }) => replayVisitorEvent(at, type, payload), state);
+  const afterCommand = (state: WorldState): WorldState =>
+    replayWorldEvents(afterVisitor(state), kernelEvents.map(({ event }) => event) as never);
   // Rules read the acts of visitors only as what a character perceived of them.
   const passOver = async (
     kept: Pick<RulePassState, "packHash" | "state" | "perception"> | undefined = reached(
@@ -350,7 +360,7 @@ export async function recordCommittedRuleFirings(
     ),
   ) => {
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
-    if (moved === "recorded" && kept) reach({ ...kept, state: afterVisitor(kept.state) });
+    if (moved === "recorded" && kept) reach({ ...kept, state: afterCommand(kept.state) });
     return { continue: moved === "recorded" && through < to };
   };
   if (visiting && visitorChanges.length > 0 && (held !== undefined || !answers)) return passOver();
@@ -386,14 +396,6 @@ export async function recordCommittedRuleFirings(
     ...Array.from(effective.values()).flatMap((rule) => (rule ? [rule] : [])),
   ];
   const packHash = installed?.contentHash ?? branch?.packHash;
-  const kernelEvents = command
-    .filter((event) => event.payload !== undefined && KERNEL_EVENT_TYPES.has(event.type))
-    .map((source) => ({
-      source,
-      event: plainValue(
-        decodeCanonicalNode((source.payload as { kernelEvent: never }).kernelEvent),
-      ) as WorldEvent & { readonly eventId: string },
-    }));
   const policies =
     rules.some(answersPerception) && reached(covered, packHash)?.perception === undefined
       ? await installedOf("policies")
@@ -421,10 +423,7 @@ export async function recordCommittedRuleFirings(
           decodeResource,
         }));
   const before = afterVisitor(atCursor.state);
-  const after: WorldState = replayWorldEvents(
-    before,
-    kernelEvents.map(({ event }) => event) as never,
-  );
+  const after = afterCommand(atCursor.state);
   const perceived =
     perception === undefined
       ? []

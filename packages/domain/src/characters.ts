@@ -95,13 +95,22 @@ export function validateExchanges(value: unknown): void {
   }
 }
 
-/** Whoever can act of its own accord: a living thing that has needs or can be talked with. */
+/** Whether an entity is a character, alive or dead: it has needs or can be talked with. */
+export function hasCharacter(entity: WorldEntity): boolean {
+  return entity.needs !== undefined || entity.conversationMode !== undefined;
+}
+
+/** Whoever can act of its own accord: a living character. */
 export function isCharacter(entity: WorldEntity | undefined): entity is WorldEntity {
-  return (
-    entity !== undefined &&
-    entityIsActive(entity) &&
-    (entity.needs !== undefined || entity.conversationMode !== undefined)
-  );
+  return entity !== undefined && entityIsActive(entity) && hasCharacter(entity);
+}
+
+/** The state without the exchanges of a character that can no longer talk. */
+export function withoutExchangesOf(state: WorldState, actorId: ObjectId): WorldState {
+  if (!state.exchanges?.some((exchange) => exchange.actorId === actorId)) return state;
+  const { exchanges, ...rest } = state;
+  const others = exchanges.filter((exchange) => exchange.actorId !== actorId);
+  return { ...rest, ...(others.length > 0 && { exchanges: others }) };
 }
 
 /** What a character event changes of a state, beside its revision and time. */

@@ -46,7 +46,7 @@ function journey(owner: NativeWorldOwner) {
   };
   const advance = async (key: string, minutes: number) => {
     const time = BigInt(await owner.sql("SELECT simulation_time FROM clockgrove.partition_states"));
-    const target = time + BigInt(minutes) * 60_000n;
+    const target = time + BigInt(Math.round(minutes * 60_000));
     const result = await owner.submit(advanceCommand(owner.world, key, target, null));
     expect(result.status, JSON.stringify(result.body)).toBe(200);
     await settle();
@@ -135,6 +135,10 @@ it("answers a bell only from where it was heard, breaking off a talk and telling
       },
       { actor: pilot, payload: { objectId: pilot, text: "What broke?" } },
     ]);
+    // However long the world's own phrase, what a player is told holds the words and fits a caption.
+    const called = (await perceives()).perceived.find((text) => text.includes("Mind the glass!"))!;
+    expect(called).toMatch(/… “Mind the glass!”$/u);
+    expect(called).toHaveLength(4096);
 
     // One visitor talks with the pilot while the other climbs to the bell and rings it.
     await act("north", "visitor.move", { exit: "north" });
@@ -182,13 +186,27 @@ it("answers a bell only from where it was heard, breaking off a talk and telling
       ),
     ).toBe("0");
 
+    // Of the ring next door the pilot knew the bell, and nothing of the hammer that struck it.
+    expect(
+      await owner.sql(`SELECT payload->'perceived'->>'recognizedId' FROM clockgrove.cognitive_events
+        WHERE event_type='PerceptionRecorded' AND actor_id='${pilot}' AND payload->>'sourceEventId'='ring:event:0'`),
+    ).toBe(bell);
+    expect(
+      await owner.sql(
+        "SELECT count(*) FROM clockgrove.rule_firings WHERE rule_id='beacon.pilot-hammer'",
+      ),
+    ).toBe("0");
+
     // Why leads from the pilot's arrival to the ring, for whoever asks and for the player it left.
     const why = await owner.request("/v1/runtime/why", {
       version: 1,
       ...owner.scope,
       eventId: arrived.id,
     });
-    expect(why.body).toMatchObject({ links: { parents: ["ring"] } });
+    expect(why.body).toMatchObject({
+      links: { parents: ["ring"] },
+      perceivedCause: { eventId: "ring:event:0", commandId: "ring" },
+    });
     const told = `Pilot breaks off your talk: “${BELL_REASON}”`;
     expect((await perceives()).perceived).toEqual([
       "You hear an indistinct noise.",
@@ -228,13 +246,19 @@ it("keeps a character off its routine until the player it talks with is done", a
     expect(await events("exchange.ended")).toMatchObject([
       { payload: { actorId: keeper, by: "player" } },
     ]);
-    await advance("alone", 2);
+    // Alone, it follows its routine again at its next decision, and sets off.
+    const wait =
+      await owner.sql(`SELECT due_at-(SELECT simulation_time FROM clockgrove.partition_states)
+      FROM clockgrove.partition_schedules WHERE status='pending' AND item::text LIKE '%${keeper}%'`);
+    await advance("alone", Number(wait) / 60_000);
     const walked = await walks();
     expect(walked).toBeGreaterThan(0);
 
+    // Spoken to on its way it stops where it is, though the pilot has a routine of its own.
     // A talk nobody ends lapses, five minutes after its last word.
     await act("back", "visitor.move", { exit: "south" });
     await act("again", "visitor.say", { text: "One more thing.", actorId: keeper });
+    expect(await events("movement.interrupted")).toMatchObject([{ payload: { objectId: keeper } }]);
     await advance("lapsing", 4);
     expect(await walks()).toBe(walked);
     await advance("lapsed", 30);

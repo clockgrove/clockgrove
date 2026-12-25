@@ -20,6 +20,7 @@ import { canonicalSerialize } from "../canonical.js";
 import { invalid, RefusalSignal } from "../execute/refusal.js";
 import { createScheduleQueue, type ScheduleQueue } from "../scheduler.js";
 import type { ScheduledKernelInput } from "../transition.js";
+import { actingCharacter } from "./character.js";
 import type { WorldCommand, WorldKernelInput, WorldScheduledPayload } from "./input.js";
 import { dispatchWorldDecision, validateDecisionQueue } from "./schedules.js";
 import { livingActorsOf } from "./things.js";
@@ -220,6 +221,7 @@ export function decodeWorldInput(input: WorldKernelInput, live: LiveState | unde
   } catch {
     return invalid("attribution");
   }
+  if (input.byCharacter) actingCharacter(state, attribution.effectiveActorId);
   if (
     input.partition.schemaVersion !== 1 ||
     input.partition.partitionId !== state.partitionId ||

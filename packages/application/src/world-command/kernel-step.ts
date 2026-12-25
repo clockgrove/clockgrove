@@ -238,6 +238,7 @@ export function runKernel(
       // Fixed for the command, like scripted cognition; the kernel binds neither into a continuation.
       ...(learned === undefined ? {} : { learnedCognition: learned }),
       ...(locked.witnessedLead === undefined ? {} : { witnessedLead: locked.witnessedLead }),
+      ...(firing?.perceivedEventId && { byCharacter: true }),
       ...(firing?.rooms && { rooms: firing.rooms }),
       ...outOfReach(
         behavior.policy.utility?.wants,

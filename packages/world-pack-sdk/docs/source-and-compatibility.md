@@ -78,6 +78,8 @@ At most one of each: a second is `DUPLICATE_POLICY` (clock aside); an unknown ty
 - `modalities` maps event types to overrides (possibly empty).
 - `policy` requires audience resolver `version` 3, `modalities`, `occlusions`, `attention`,
   `access`, `subscribers` and `viewers`.
+- Optional `knownSounds` maps one of `actors` to the pack actors whose sound it knows from the next
+  room, e.g. `{"beacon.pilot": ["beacon.bell"]}` ([characters](../../kernel/docs/characters.md)).
 - Optional `resourceModalities` lists unique senses (nonempty), e.g. `["smell", "sight"]`.
   Any listed sense granting full detail at decision time adds food or water candidates beyond
   utility `perceptionRange` without creating memories. Ranges come from `policy.modalities`.
@@ -192,4 +194,4 @@ hash. Validation fills classified entries' `surface` into definitions and overri
 record as `materialClasses`; provisioning keeps it so installed definitions get the same surface.
 Malformed entries refuse with `MALFORMED_SOURCE` (repeats `DUPLICATE_IDENTITY`).
 
-[word-budget]: # (1450)
+[word-budget]: # (1480)

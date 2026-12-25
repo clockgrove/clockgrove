@@ -398,7 +398,7 @@ function checkPerceptionPolicy(value: unknown, actorIds: ReadonlySet<string>, lo
   const record = exact(
     value,
     ["type", "schemaVersion", "actors", "modality", "modalities", "policy"],
-    ["resourceModalities"],
+    ["knownSounds", "resourceModalities"],
     loc,
     "INVALID_POLICY",
   );
@@ -417,6 +417,20 @@ function checkPerceptionPolicy(value: unknown, actorIds: ReadonlySet<string>, lo
     if (seen.has(actor)) bad(at, "duplicate actor id");
     seen.add(actor);
   });
+  if (Object.hasOwn(record, "knownSounds")) {
+    const known = record.knownSounds;
+    if (!isRecord(known)) return bad("knownSounds", "expected an object of actor id to actor ids");
+    for (const [actor, sounds] of Object.entries(known)) {
+      const at = `knownSounds[${JSON.stringify(actor)}]`;
+      if (!seen.has(actor)) bad(at, "expected one of the policy's actors");
+      if (
+        !Array.isArray(sounds) ||
+        !sounds.every((id) => typeof id === "string" && actorIds.has(id)) ||
+        new Set(sounds).size !== sounds.length
+      )
+        bad(at, "expected a list of unique actors declared by the pack");
+    }
+  }
   if (Object.hasOwn(record, "resourceModalities")) {
     const list = record.resourceModalities;
     if (

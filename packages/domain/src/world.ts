@@ -57,6 +57,7 @@ import {
   type Exchange,
   reduceCharacterEvent,
   validateExchanges,
+  withoutExchangesOf,
 } from "./characters.js";
 import { type CommonsState, validateCommonsState } from "./commons.js";
 import {
@@ -1738,7 +1739,7 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
             },
       );
       return createWorldState({
-        ...advanced,
+        ...withoutExchangesOf(advanced, entity.objectId),
         entities: retired,
         ...withEcology(
           settleArrivals(state.ecology, state.entities, retired, event.simulationTime),
@@ -2471,7 +2472,7 @@ export function applyLifecycleDeath(
     throw new DomainValidationError("event.cause", "unsupported cause of death");
   requireBasisPoints(payload.health, "event.health");
   return createWorldState({
-    ...state,
+    ...withoutExchangesOf(state, payload.objectId),
     entities: releaseHeld(state.entities, entity).map((candidate) =>
       candidate === entity ? { ...candidate, lifecycle: { status: "dead" as const } } : candidate,
     ),

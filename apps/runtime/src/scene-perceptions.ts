@@ -1005,10 +1005,13 @@ export async function readScenePerceptions(
       });
       continue;
     }
-    if (kernelEvent?.type === "character.called")
-      description += ` ${quotation(kernelEvent.payload.text)}`;
-    if (kernelEvent && effects.length) {
-      const suffix = ` ${effects.join(" ")}`;
+    const added = [
+      ...(kernelEvent?.type === "character.called" ? [quotation(kernelEvent.payload.text)] : []),
+      ...(kernelEvent ? effects : []),
+    ];
+    if (added.length) {
+      // The caption gives way to the words said and to what came of the event.
+      const suffix = ` ${added.join(" ")}`;
       const available = 4096 - suffix.length;
       if (description.length > available)
         description = `${description

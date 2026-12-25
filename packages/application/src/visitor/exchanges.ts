@@ -1,6 +1,8 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import {
   createWorldState,
+  isCharacter,
+  movementCompletionTime,
   openExchanges,
   replayWorldEvents,
   type WorldEvent,
@@ -8,7 +10,6 @@ import {
 } from "@clockgrove/domain";
 import {
   createDeterministicIdSource,
-  createScheduleQueue,
   executeWorldKernel,
   restoreNamedRandomState,
   type WorldKernelInput,
@@ -66,7 +67,8 @@ function standStill(act: VisitorAct, state: WorldState, actorId: ObjectId): Caus
   const actor = state.entities.find(({ objectId }) => objectId === actorId);
   if (actor?.movement?.status !== "active") return none;
   const { behavior } = act;
-  const own = schedules.filter(({ payload }) => payload.objectId === actorId);
+  // A walk that ends this very moment is left to end: its arrival is due.
+  if (movementCompletionTime(actor.movement.segment) <= state.simulationTime) return none;
   const stopped = executeWorldKernel({
     partition: {
       schemaVersion: 1,
@@ -102,43 +104,45 @@ function standStill(act: VisitorAct, state: WorldState, actorId: ObjectId): Caus
       eventIndex: Number(state.revision),
       randomStream: WORLD_COMMAND_ID_STREAM,
     }),
-    schedules: own,
+    schedules,
   } as unknown as WorldKernelInput);
-  // A walk that ends this very moment is left to end: its arrival is due.
-  if (!stopped.ok) return none;
-  const kept = schedules.filter((item) => !own.includes(item));
+  if (!stopped.ok)
+    throw new Error(`a walk could not be stopped: ${stopped.error.code} at ${stopped.error.path}`);
   return {
     lifecycle: stopped.result.events,
     changed: stopped.result.state,
-    remaining: createScheduleQueue([...kept, ...stopped.result.schedules]),
+    remaining: stopped.result.schedules,
   };
 }
 
 /**
  * The exchanges a visitor's words keep open: with the character they are said to, which stops where
  * it stands, and with whoever in the room the visitor was already talking with. Each lasts
- * `EXCHANGE_LAPSE_MS` more. `undefined` when the words are part of no exchange.
+ * `EXCHANGE_LAPSE_MS` more; none is kept with a character dead or elsewhere. `undefined` when the words are part of no exchange.
  */
 export function keepExchanges(
   act: VisitorAct,
   addressed: ObjectId | undefined,
 ): Caused | undefined {
   const { state, spaceId, personaId, locked } = act;
-  const here = (id: string) =>
-    state.entities.some((entity) => entity.objectId === id && entity.spaceId === spaceId);
+  const here = (id: ObjectId) => {
+    const entity = state.entities.find(({ objectId }) => objectId === id);
+    return isCharacter(entity) && entity.spaceId === spaceId;
+  };
+  const listener = addressed !== undefined && here(addressed) ? addressed : undefined;
   const actors = new Set(
     openExchanges(state)
       .filter((exchange) => exchange.personaId === personaId && here(exchange.actorId))
       .map(({ actorId }) => actorId),
   );
-  if (addressed !== undefined) actors.add(addressed);
+  if (listener !== undefined) actors.add(listener);
   if (actors.size === 0) return undefined;
   const pace = locked.clockPolicy?.simulationMillisecondsPerWallMillisecond ?? 1;
   const until = (state.simulationTime + BigInt(EXCHANGE_LAPSE_MS * pace)) as SimTimeMs;
   const { lifecycle, changed, remaining } =
-    addressed === undefined
+    listener === undefined
       ? { lifecycle: [], changed: state, remaining: locked.document.schedules }
-      : standStill(act, state, addressed);
+      : standStill(act, state, listener);
   const opened = causedEvents(
     act,
     changed,

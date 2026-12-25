@@ -1,6 +1,5 @@
 import type { CognitiveEventDraft, PerceptionRecordedPayload } from "@clockgrove/contracts";
 import { type RulePerceptionTrigger, type WorldEvent, worldEventRole } from "@clockgrove/domain";
-import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import type { RuleTransitionEvent } from "./evaluate.js";
 
 /** The type of the transition event that stands for one character's perception of one event. */
@@ -10,7 +9,7 @@ export const PERCEIVED_EVENT_TYPE = "perception.recorded";
 export interface PerceivedRuleEvent extends RuleTransitionEvent {
   readonly type: typeof PERCEIVED_EVENT_TYPE;
   readonly eventId: string;
-  /** The event perceived, and whoever and whatever it was about. */
+  /** The event perceived, and whoever and whatever the character knows it was about. */
   readonly sourceEventId: string;
   readonly payload: Readonly<{
     characterId: string;
@@ -32,35 +31,31 @@ export function kernelEventAbout(event: WorldEvent): readonly string[] {
 
 /**
  * What a character's rules may answer among `perceptions`: only what it took in, so nothing it missed
- * for want of attention. A sound from the next room is recorded without its source, and a rule may
- * still name that source, as an author knows the sound of the bell; one a privacy rule keeps from
- * the character stays unnamed. `about` gives the things each perceived event is about.
+ * for want of attention. What it took in whole is about everything `about` gives of the event; of a
+ * reduced perception it knows only the source it recognized, as the record keeps it.
  */
 export function perceivedRuleEvents(
   perceptions: readonly CognitiveEventDraft[],
-  policy: WorldPerceptionPolicy,
   about: (sourceEventId: string) => readonly string[],
 ): PerceivedRuleEvent[] {
-  const access = (policy.policy.access ?? []) as readonly { observerId: string }[];
   return perceptions.flatMap((draft) => {
     if (draft.type !== "PerceptionRecorded") return [];
-    const perceived = draft.payload as unknown as PerceptionRecordedPayload;
-    if (perceived.detailLevel === "none") return [];
-    const withheld =
-      perceived.detailLevel === "reduced" &&
-      access.some(({ observerId }) => observerId === draft.actorId);
+    const perception = draft.payload as unknown as PerceptionRecordedPayload;
+    if (perception.detailLevel === "none") return [];
+    const recognized = perception.perceived?.recognizedId;
+    const reduced = recognized === undefined ? [] : [recognized];
     return [
       {
         type: PERCEIVED_EVENT_TYPE,
         schemaVersion: 1,
         simulationTime: draft.simulationTime,
-        eventId: perceived.perceptionId,
-        sourceEventId: perceived.sourceEventId,
+        eventId: perception.perceptionId,
+        sourceEventId: perception.sourceEventId,
         payload: {
           characterId: draft.actorId,
-          sense: perceived.modality,
-          eventType: perceived.sourceEventType,
-          about: withheld ? [] : about(perceived.sourceEventId),
+          sense: perception.modality,
+          eventType: perception.sourceEventType,
+          about: perception.detailLevel === "full" ? about(perception.sourceEventId) : reduced,
         },
       },
     ];

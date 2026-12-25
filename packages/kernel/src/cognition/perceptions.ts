@@ -41,6 +41,8 @@ export interface WorldPerceptionPolicy {
   readonly policyVersion: string;
   readonly soundExits?: Readonly<Record<string, readonly string[]>>;
   readonly actors: readonly string[];
+  /** By actor, the things and characters whose sound it knows from the next room. */
+  readonly knownSounds?: Readonly<Record<string, readonly string[]>>;
   readonly modality: string;
   readonly modalities: Readonly<Record<string, string>>;
   /** The kernel audience resolver's policy (version 3). */
@@ -66,6 +68,7 @@ export function perceptionPolicyOf(
     | {
         schemaVersion?: unknown;
         actors?: unknown;
+        knownSounds?: Readonly<Record<string, readonly string[]>>;
         modality?: unknown;
         modalities?: unknown;
         policy?: unknown;
@@ -110,6 +113,7 @@ export function perceptionPolicyOf(
         }),
     policyVersion: `${only.id}@${only.version}`,
     actors: value.actors as string[],
+    ...(value.knownSounds && { knownSounds: value.knownSounds }),
     modality: value.modality,
     modalities: modalities as Record<string, string>,
     policy: policy as Record<string, unknown>,
@@ -312,6 +316,14 @@ export function perceiveWorldEvent(
         (reason.outcome === "included" || reason.code === "inattentive"),
     )
     .sort((left, right) => compareText(left.observerId, right.observerId));
+  // What sounded: the thing struck or dropped, or else whoever made the sound.
+  const sounded = targetId ?? actorId;
+  const knows = ({ observerId, reduction }: AudienceReason) =>
+    sounded !== null &&
+    reduction === null &&
+    policy.knownSounds !== undefined &&
+    Object.hasOwn(policy.knownSounds, observerId) &&
+    policy.knownSounds[observerId]!.includes(sounded);
   for (const reason of reasons) {
     const draft = perceptionDraft({
       source: {
@@ -327,7 +339,13 @@ export function perceiveWorldEvent(
       policyVersion: policy.policyVersion,
       perceived:
         reason.heardIn !== undefined
-          ? { spaceId: reason.heardIn, regionIds: [], actorId: null, targetId: null }
+          ? {
+              spaceId: reason.heardIn,
+              regionIds: [],
+              actorId: null,
+              targetId: null,
+              ...(knows(reason) && { recognizedId: sounded! }),
+            }
           : { spaceId, regionIds, actorId, targetId },
     });
     perceptions.push({ commandId: source.commandId, draft });
@@ -456,6 +474,7 @@ function perceptionDraft(input: {
     readonly regionIds: readonly string[];
     readonly actorId: string | null;
     readonly targetId: string | null;
+    readonly recognizedId?: string;
   };
 }): CognitiveEventDraft {
   const { source, reason, perceived } = input;
@@ -474,6 +493,9 @@ function perceptionDraft(input: {
             : {}),
           ...(reason.detailLevel === "full" && perceived.targetId !== null
             ? { targetId: perceived.targetId }
+            : {}),
+          ...(reason.detailLevel === "reduced" && perceived.recognizedId !== undefined
+            ? { recognizedId: perceived.recognizedId }
             : {}),
         };
   const payload: PerceptionRecordedPayload = {

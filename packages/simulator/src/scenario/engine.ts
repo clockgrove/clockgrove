@@ -707,6 +707,8 @@ export function createPlanExecution(
   };
 
   const authoredCommands = new Set<WorldCommand>();
+  /** Commands a character's own rule gave. */
+  const characterCommands = new Set<WorldCommand>();
 
   // The type and payload are author-supplied data; the kernel validates them when it executes the command.
   const makeCommand = (
@@ -764,9 +766,7 @@ export function createPlanExecution(
     ).map(({ draft }) => draft);
     return [
       ...events,
-      ...perceivedRuleEvents(perceived, cognitive.perception, (eventId) =>
-        kernelEventAbout(byId.get(eventId)!),
-      ),
+      ...perceivedRuleEvents(perceived, (eventId) => kernelEventAbout(byId.get(eventId)!)),
     ];
   }
 
@@ -1355,6 +1355,7 @@ export function createPlanExecution(
       ...(continuation === undefined ? {} : { continuation }),
       ...(reads === undefined ? {} : { learnedCognition: reads }),
       ...(witnessed ? { witnessedLead: witnessed } : {}),
+      ...(characterCommands.has(command) ? { byCharacter: true } : {}),
       ...(ctx.rooms !== undefined && String(command.type) === "character.go"
         ? { rooms: ctx.rooms }
         : {}),
@@ -1707,6 +1708,7 @@ export function createPlanExecution(
               effectiveActorId: firing.perceived.characterId,
             });
       const command = makeCommand(idFor(`rule:${firingId}`), intent.commandType, payload, by);
+      if (firing.perceived !== undefined) characterCommands.add(command);
       const outer = { depth, runningFiring };
       depth = firing.depth;
       runningFiring = firingId;

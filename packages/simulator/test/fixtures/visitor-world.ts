@@ -271,8 +271,20 @@ export async function buildBellWorldSource(): Promise<FixtureSource> {
   const visitors = read("policies/visitors.json");
   visitors.entities.push({ id: "beacon.bell", name: "Bell", description: "A bronze bell on an iron bracket.", targetUses: ["strike"], visitorUses: ["strike"] });
   visitors.mobility.archetypes.push({ id: "beacon.bell-kind", mobility: "anchored" });
+  // As long as a phrase may be, so the words called must take their room from it.
+  visitors.eventPhrasing = [...(visitors.eventPhrasing ?? []), { type: "character.called", text: "Someone calls. ".repeat(300).slice(0, 4096).trim() }];
   manifest.policies.find((item: Json) => item.path === "policies/visitors.json").sha256 = (
     await write("policies/visitors.json", visitors)
+  ).sha256;
+  // The pilot knows the bell, and the keeper's voice, from the next room; the hammer it does not.
+  const senses = { ...read("policies/perception.json"), knownSounds: { "beacon.pilot": ["beacon.bell", "beacon.master"] } };
+  manifest.policies.find((item: Json) => item.path === "policies/perception.json").sha256 = (
+    await write("policies/perception.json", senses)
+  ).sha256;
+  // Both have needs, so the world has two routines.
+  const pilot = { ...read("archetypes/pilot.json"), traits: read("archetypes/keeper.json").traits };
+  manifest.archetypes.find((item: Json) => item.path === "archetypes/pilot.json").sha256 = (
+    await write("archetypes/pilot.json", pilot)
   ).sha256;
   // The perception variant makes the keeper a thing with a place of its own, which could then never walk.
   const { "clockgrove.containment": _, ...components } = read("archetypes/keeper.json").components;
@@ -288,12 +300,13 @@ export async function buildBellWorldSource(): Promise<FixtureSource> {
   });
   for (const rule of [
     answer("beacon.pilot", "sound", "visitor.use", "beacon.bell", "character.go", { toSpaceId: "beacon.tower", reason: BELL_REASON }),
+    { ...answer("beacon.pilot", "sound", "visitor.use", "beacon.hammer", "character.call", { text: "Who has my hammer?" }), id: "beacon.pilot-hammer" },
     answer("beacon.master", "sound", "visitor.use", "beacon.bell", "character.go", { toSpaceId: "beacon.gallery", reason: BELL_REASON }),
     answer("beacon.master", "sound", "VisitorSpeech", null, "character.turn", { towardId: "beacon.desk" }),
     answer("beacon.master", "sound", "visitor.use", "beacon.glass", "character.call", { text: "Mind the glass!" }),
     answer("beacon.pilot", "sound", "character.called", "beacon.master", "character.call", { text: "What broke?" }),
   ])
     manifest.rules.push({ id: rule.id, ...(await write(`rules/${rule.id}.json`, rule)) });
-  manifest.expectedSeedProjectionHash = "3d85514e489aba7fc599a94aee1beaaf98128ba2c9d61710ff5550db1591d992";
+  manifest.expectedSeedProjectionHash = "bc7d798fcac4bb8aab6471afe6351fca9c914c5543102ce77d7a2795d26ec755";
   return source;
 }

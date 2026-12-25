@@ -77,7 +77,7 @@ A firing's command is a trusted world command, `trusted:rule:<digest>`, where `<
 firing ID's SHA-256. Every byte derives from the firing:
 
 - A perception rule's command acts as its character, and its events' `causationId` is the event
-  perceived, so why follows the act back to it.
+  perceived, so why follows the act back to it (`perceivedCause`).
 - The type and payload are the intent's (`ruleCommandPayload`).
 - The attribution is `clockgrove:rule`, with the trigger command as immediate cause.
 - No expected revision: it runs at the partition's state when submitted.

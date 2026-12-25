@@ -77,9 +77,11 @@ export function worldScope(input: WorldKernelInput): PlaceSeeds | undefined {
   if (!timed && things.length === 0) return undefined;
   // The decision queue is checked whole, so each thing a scheduled item names is read too.
   const referenced: string[] = [];
-  // Whether whoever has something used up is a thing of the world is asked too.
+  // Whether whoever has something used up is a thing of the world is asked too, and whether a
+  // character acting by its own rule still can.
   const sender: unknown = input.attribution.effectiveActorId;
-  if (command.type === "resource.consume" && typeof sender === "string") referenced.push(sender);
+  if ((command.type === "resource.consume" || input.byCharacter) && typeof sender === "string")
+    referenced.push(sender);
   for (const item of Array.isArray(input.schedules)
     ? (input.schedules as readonly unknown[])
     : []) {

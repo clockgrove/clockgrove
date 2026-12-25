@@ -42,7 +42,7 @@ export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 export { PERCEIVABLE_EVENT_TYPES } from "@clockgrove/domain";
 export const PERCEPTION_EVENT_VERSION = 1;
 
-/** Statements, object uses and deaths during a walk use each active movement's event-time position. */
+/** Statements, characters' acts, object uses and deaths during a walk use each active movement's event-time position. */
 export function perceptionStateAtEvent(state: WorldState, type: string): unknown {
   if (
     type !== "visitor.use" &&
@@ -53,7 +53,8 @@ export function perceptionStateAtEvent(state: WorldState, type: string): unknown
     type !== "social.taught" &&
     type !== "social.demonstrated" &&
     type !== "visitor.speech" &&
-    type !== "social.lead-offered"
+    type !== "social.lead-offered" &&
+    !type.startsWith("character.")
   )
     return state;
   return {

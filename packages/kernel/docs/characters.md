@@ -32,8 +32,9 @@ rules read. The perceptions are the ones the record keeps, so a character never 
 not perceive from where it was, or missed for want of attention.
 
 - `aboutId` names whoever acted or whatever was acted on; `null` is anything.
-- A sound from the next room is recorded without its source. A rule may still name the source, as an
-  author knows the sound of the bell.
+- A sound from the next room is recorded without its source. A rule may name the source only when the
+  perception policy's `knownSounds` says the character knows it, as she knows her own bell. The
+  record then keeps it as `recognizedId`: the thing struck, or whoever called. Never the tool.
 - What a privacy rule keeps from the character never matches a named thing.
 - A character may perceive its own act. `maxDepth` ends a chain.
 
@@ -47,7 +48,7 @@ not perceive from where it was, or missed for want of attention.
 | `portal.open`, `portal.close` | `portalId` | the door is not in the character's room |
 
 A rule may name any other catalogued command. Each runs as the character. A character that is gone,
-dead or carried is refused every `character` command. `character.go` crosses one room. It uses the ways of the
+dead or carried is refused them all. `character.go` crosses one room. It uses the ways of the
 visitor policy, without closed rooms and ways that take two people. It ends the walk the character is on and records
 `character.left`, then `character.arrived`. What it carries goes too; whoever was heading there stops. Others perceive all four `character` events.
 Clients cannot submit `character` commands.
@@ -60,9 +61,9 @@ A character stays while a [player](../../../docs/world-and-play.md#player) talks
   [guest talk](../../../docs/protocols/guest-talk.md)), or answers the player. The character stops walking.
 - While it is open, the character's routine decisions wait.
 - Each word between them keeps it open for five more minutes of the player's time.
-- It ends when the player leaves the room or the world, when it lapses, or when a rule of the character's
+- It ends when the player leaves the room or the world, when the character dies, when it lapses, or when a rule of the character's
   sends it away with `character.go`. The player is then told the rule's `reason`.
 
 Whispers, emotes and a member's private Talk open none.
 
-[word-budget]: # (480)
+[word-budget]: # (510)
