@@ -18,12 +18,12 @@ export class WorldTimeWorkPendingError extends Error {
 }
 
 /**
- * Something roused the player who waits at `at`, before this step ends. Nothing is written: the world
- * steps to `at` instead, and the wait ends there.
+ * While a player waits, this step went past `at`, where something roused them, or got only as far as
+ * `at`. Nothing is written: the world steps to `at` instead.
  */
 export class WorldRousedEarlierError extends Error {
   constructor(readonly at: bigint) {
-    super(`a wait ends at ${at}`);
+    super(`a step of a wait stops at ${at}`);
     this.name = "WorldRousedEarlierError";
   }
 }

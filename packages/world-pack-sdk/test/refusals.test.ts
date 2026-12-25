@@ -370,6 +370,11 @@ const cases: Case[] = [
   ],
   [
     "INVALID_POLICY",
+    "manifest.policies[2].actLengths.say",
+    (c) => addVisitorPolicy(c, { actLengths: { say: 5000 } }),
+  ],
+  [
+    "INVALID_POLICY",
     "manifest.policies[2].rousing[1].event",
     (c) =>
       addVisitorPolicy(c, {

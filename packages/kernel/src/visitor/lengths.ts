@@ -8,12 +8,30 @@ for (const { id, lengths } of visitorFamilies())
     defaults.set(kind, length);
   }
 
-/** Every kind of visitor act that has a length, which a pack may change. */
+/** Every kind of visitor act that has a length. */
 export const VISITOR_ACT_KINDS: readonly string[] = Object.freeze([...defaults.keys()].sort());
+
+/** Talk, showing and looking closely, which take no time in any world. */
+const TIMELESS: ReadonlySet<string> = new Set([
+  "answer",
+  "ask",
+  "emote",
+  "listen",
+  "say",
+  "show",
+  "touch",
+  "whisper",
+]);
+
+/** The kinds whose length a pack may change. */
+export const TIMED_ACT_KINDS: readonly string[] = Object.freeze(
+  VISITOR_ACT_KINDS.filter((kind) => !TIMELESS.has(kind)),
+);
 
 /** How long an act of this kind takes in the world, in milliseconds of its time. */
 export function visitorActLength(policy: Pick<VisitorMap, "actLengths">, kind: string): number {
-  const length = policy.actLengths?.[kind] ?? defaults.get(kind);
+  const own = TIMELESS.has(kind) ? undefined : policy.actLengths?.[kind];
+  const length = own ?? defaults.get(kind);
   if (length === undefined) throw new TypeError(`no length for the visitor act ${kind}`);
   return length;
 }

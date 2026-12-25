@@ -704,8 +704,8 @@ function assertFixturesAreRejected(files) {
   const playing = `${application}/visitor/families/playing.ts`;
   for (const [code, problem] of [
     [
-      'import { witnessedSpeech } from "@clockgrove/kernel";',
-      `witnessedSpeech from ${kernel}/visitor/families/speech.ts`,
+      'import { decideVisitorWait } from "@clockgrove/kernel";',
+      `decideVisitorWait from ${kernel}/visitor/families/waiting.ts`,
     ],
     ['import * as all from "@clockgrove/kernel";', `* from ${kernel}/index.ts`],
   ])

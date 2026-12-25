@@ -5,6 +5,7 @@
 import {
   type EnteredWorld,
   type PackBirth,
+  ProvisioningCaseConflictError,
   type RuntimeAuthorizationResult,
   type RuntimeLogOutcome,
   startWorld,
@@ -117,9 +118,6 @@ export function privateWorldsPort(
         const { principalId } = context;
         const kept = new PostgreSqlKeptWorldStore(client);
         const pack = await townPack(client, town);
-        const offered = pack.genesis.clock.time ?? "own";
-        if (time !== undefined && offered !== "either" && offered !== time)
-          throw new WorldStartRefusedError("TIME_NOT_OFFERED");
         const born = await startWorld(
           {
             authorization,
@@ -127,6 +125,7 @@ export function privateWorldsPort(
             keeper: { personId: principalId, guest: isGuestPrincipal(principalId) },
             pack,
             from: { townWorldId: town.worldId, entry },
+            ...(time !== undefined && { time }),
           },
           kept,
         );
@@ -136,7 +135,6 @@ export function privateWorldsPort(
         await new PostgreSqlCommandOwner(client).followClock(
           { ...town, ...scopeOf(entered) } as RuntimeScope,
           town,
-          offered === "either" ? time : undefined,
         );
         return entered;
       });
@@ -240,6 +238,8 @@ export async function privateWorldAnswer(
       await port.invite(context, entered.worldId, "play", invitation);
       return answer(200, { ...inside(entered), invitation });
     } catch (error) {
+      if (error instanceof ProvisioningCaseConflictError)
+        return refuse(409, "key-used", "That key already started a world, and not one like this.");
       if (!(error instanceof WorldStartRefusedError)) throw error;
       return refuse(409, error.code.toLowerCase().replaceAll("_", "-"), error.message);
     }

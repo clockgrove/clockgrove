@@ -56,8 +56,8 @@ interface Case {
   readonly became?: object;
   /** Every event the act records, and what of each payload tells it from another act's. */
   readonly records: readonly { readonly type: string; readonly payload: object }[];
-  /** The act passes time, so the world's own events stand among what the act records. */
-  readonly passesTime?: true;
+  /** What time the act passes, and no more: the world's own events stand among what it records. */
+  readonly passesTime?: number;
 }
 
 /** One act of every family; those of the lighthouse come in the order one guest can do them. */
@@ -148,7 +148,7 @@ const paced = {
     picks: act("wait", {}, blanks(digits(0, 20, 4))),
     became: { kind: "wait", minutes: 20 },
     records: [{ type: "ClockPolicyChanged", payload: {} }],
-    passesTime: true,
+    passesTime: 20 * 60_000,
   },
 } satisfies Partial<Record<VisitorFamilyId, Case>>;
 /** A claimed bed's can holds ten. */
@@ -403,13 +403,20 @@ function journalOf({ world, fixture }: World) {
 /** Says each case's words in turn: each becomes its own family's one act, and nothing else. */
 async function sayEach(world: World, token: string, cases: Readonly<Record<string, Case>>) {
   const { events, read } = journalOf(world);
+  const now = async () =>
+    Number(
+      (await read("SELECT simulation_time FROM clockgrove.partition_states"))[0]!.simulation_time,
+    );
   for (const [family, { words, picks, became, records, passesTime }] of Object.entries(cases)) {
     const before = (await events()).length;
+    const from = passesTime === undefined ? 0 : await now();
     const { structured } = await world.call("shared_attempt", { token, text: words });
     expect(structured, `${family}: ${JSON.stringify(structured)}`).toMatchObject({
       outcome: { status: "committed", ruling: { changed: true, disclosure } },
     });
     const since = (await events()).slice(before);
+    // Choosing the act took nothing: only the act itself did.
+    if (passesTime !== undefined) expect((await now()) - from, family).toBe(passesTime);
     const recorded = passesTime
       ? since.filter(({ command }) => String(command).endsWith(":act"))
       : since;

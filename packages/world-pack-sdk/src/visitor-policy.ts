@@ -198,7 +198,7 @@ export interface VisitorPolicy {
   readonly maximumPlayers?: number;
   /**
    * How long kinds of act take where time moves with play, in milliseconds of world time, instead of
-   * the engine's own lengths; 0 takes no time.
+   * the engine's own lengths; 0 takes no time. Talk, showing and looking closely never take any.
    */
   readonly actLengths?: Readonly<Record<string, number>>;
   /** What ends a wait early where time moves with play. */

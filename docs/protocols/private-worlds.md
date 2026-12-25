@@ -24,12 +24,13 @@ the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite`
 - `entry` says who may enter: `anyone` who is in the town, those `invited` (the default), or `one`
   person, who gets no invitation.
 - `time` is `own` or `play`, where the pack [leaves it open](time-with-play.md#which-worlds-have-it).
-- The same person and `key` get the same world again, with a new invitation.
+- The same person and `key` get the same world again, with a new invitation. With another `time` they
+  are refused.
 - An invitation is to `play` or to `watch`. A new one replaces the last of its kind, and only its
   digest is stored. Whoever has its words may enter until it is replaced.
 - `rule` is the town owner's. Until it is set, nobody may start a world.
 
-Refusals: 409 `world-start-rule-unset`, `world-limit-reached`, `time-not-offered` or `one-person`; 403 `not-invited`, which
+Refusals: 409 `world-start-rule-unset`, `world-limit-reached`, `time-not-offered`, `key-used` or `one-person`; 403 `not-invited`, which
 doesn't say why, or `not-yours`.
 
 ## Over `/mcp`

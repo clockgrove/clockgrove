@@ -60,10 +60,15 @@ it("moves time by each act's length and by nothing else", {
     return Number((await clockOf(world.worldId, fixture)).now) - Number(before.now);
   };
   expect(await north(play, {})).toBe(MINUTE);
+  // The choice is the world's from birth: its key gives the same world, or none with another clock.
   expect(await north(either, { time: "own" })).toBe(0);
 
   const mine = (await call("start_world", { key: "mine", time: "play" })).value;
   const { token } = mine;
+  expect(await call("start_world", { token, key: "mine", time: "own" })).toMatchObject({
+    error: true,
+    value: { status: 409, error: "key-used" },
+  });
   const post = poster(world.origin);
   const scope = await guestScope(world.origin, token);
   const { worldId } = scope;
@@ -81,6 +86,12 @@ it("moves time by each act's length and by nothing else", {
     const after = await clockOf(worldId!);
     expect([Number(after.now), Number(after.clock.simulationAnchor)], act).toEqual([now, now]);
   };
+  /** Does what no guest tool names, as a client does. */
+  const send = async (attempt: Parameters<typeof visitorRequest>[2]) => {
+    const seen = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
+    const { body } = visitorRequest(scope as never, (await seen.json()) as never, attempt);
+    return decodeCanonicalNode(await (await post("/v1/runtime/commands", body, token)).json());
+  };
   const done = { status: "committed" };
   const refused = { status: "refused" };
 
@@ -89,11 +100,7 @@ it("moves time by each act's length and by nothing else", {
   await takes(2 * MINUTE, "shared_go", { exit: "north" }, done);
   await takes(2 * MINUTE, "shared_go", { exit: "south" }, done);
   // So does a try that fails: the referee rules on the hammer and the desk, and nothing changes.
-  const seenBy = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
-  const attempt = { kind: "referee", action: gold, ...pair } as const;
-  const { body } = visitorRequest(scope as never, (await seenBy.json()) as never, attempt);
-  const failed = await post("/v1/runtime/commands", body, token);
-  expect(decodeCanonicalNode(await failed.json())).toMatchObject({
+  expect(await send({ kind: "referee", action: gold, ...pair })).toMatchObject({
     value: { status: "committed" },
     events: [
       { payload: { outcome: { changed: false }, effect: { transition: null } } },
@@ -113,11 +120,20 @@ it("moves time by each act's length and by nothing else", {
   await takes(0, "shared_say", { text: "Good evening." }, done);
   await takes(0, "shared_whisper", { personId: people[0].id, text: "Quietly now." }, done);
   await takes(0, "shared_emote", { text: "holds up a shell." }, done);
+  // A close look is seen too, though what it finds is the visitor's own.
+  for (const kind of ["listen", "touch"] as const) {
+    expect(await send({ kind: "sense", action: { kind } } as never)).toMatchObject({
+      value: { status: "committed" },
+    });
+    await took(0, kind);
+  }
   const { speech } = (await call("shared_wait", { token: friend })).value;
   expect(speech.map(({ text }: { text: string }) => text)).toEqual([
     "Good evening.",
     "Quietly now.",
     "holds up a shell.",
+    "stops to listen.",
+    "feels around with their hands.",
   ]);
   // One player can't sleep the time of another away.
   await takes(0, "shared_sleep", { minutes: 5 }, { ...refused, code: "not-alone" });
@@ -144,6 +160,8 @@ it("moves time by each act's length and by nothing else", {
   await takes(0, "shared_sleep", { minutes: 600, key: "dusk" }, roused);
   await takes(0, "shared_sleep", { until: "teatime" }, { ...refused, code: "unknown-time" });
   await takes(DAY / 2, "shared_sleep", {}, { ...done, roused: nightfall.text });
+  // So it does once the clock has moved on since.
+  await takes(0, "shared_sleep", { minutes: 600, key: "dusk" }, roused);
 
   // A look taken while the world lives through a wait shows it once it has.
   const sleeping = takes(5 * MINUTE, "shared_sleep", { minutes: 5 }, done);

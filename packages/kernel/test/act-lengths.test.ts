@@ -1,10 +1,11 @@
 // test-tier: 0
 // test-seconds: 0
-// test-claim: Every kind of visitor act has a length a pack may change, and a wait ends at the time its words name or at the first marked event.
+// test-claim: Every kind of visitor act has a length, which a pack may change unless it is talk or a close look, and a wait ends at the time its words name or at the first marked event.
 import { describe, expect, it } from "vitest";
 import {
   decideVisitorWait,
   firstRousing,
+  TIMED_ACT_KINDS,
   VISITOR_ACT_KINDS,
   visitorActLength,
 } from "../src/index.js";
@@ -27,8 +28,12 @@ describe("an act's length", () => {
       "answer ask emote join leave listen say show touch whisper withdraw".split(" ").sort(),
     );
     expect(visitorActLength({}, "plot-water")).toBe(180_000);
-    expect(visitorActLength({ actLengths: { "plot-water": 0, say: 5 } }, "plot-water")).toBe(0);
-    expect(visitorActLength({ actLengths: { say: 5 } }, "say")).toBe(5);
+    expect(visitorActLength({ actLengths: { "plot-water": 0 } }, "plot-water")).toBe(0);
+    expect(visitorActLength({ actLengths: { join: 5 } }, "join")).toBe(5);
+    const always = VISITOR_ACT_KINDS.filter((kind) => !TIMED_ACT_KINDS.includes(kind));
+    expect(always).toEqual("answer ask emote listen say show touch whisper".split(" "));
+    for (const kind of always)
+      expect(visitorActLength({ actLengths: { [kind]: 5 } }, kind)).toBe(0);
     expect(() => visitorActLength({}, "juggle")).toThrow("no length for the visitor act juggle");
   });
 });

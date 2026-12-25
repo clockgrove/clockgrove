@@ -84,7 +84,7 @@ export function takingTime(
     clockPolicy?.time !== "play" ||
     append.outcome !== "committed" ||
     append.clockPolicy !== undefined ||
-    append.undecided
+    append.takesNoTime
   )
     return append;
   const length = visitorActLength(
@@ -103,31 +103,38 @@ export function takingTime(
 }
 
 /**
- * While a player waits, the first event the pack marks as rousing ends the wait when it happens. A step
- * that ran past that moment is not written: `WorldRousedEarlierError` says where to step to instead.
- * A step in chunks has a fixed end, so there the wait ends where the chunk does.
+ * While a player waits, the first event the pack marks as rousing ends the wait when it happens: what
+ * a step's `events` hold of one. An advance that ran past that moment is not written, and
+ * `WorldRousedEarlierError` says where to step to instead. Nor is one that stopped in chunks before
+ * its fixed end: stepped to where it got, its later chunks pass no time that could hold such an event.
  */
-export function rousing(
-  request: JournalExecuteRequest,
+export function rousedIn(
   { clockPolicy }: LockedPartitionState,
   policy: VisitorMap | undefined,
   events: readonly WorldSemanticEvent[],
-  end: { readonly time: SimTimeMs; readonly chunked: boolean },
+  /** From when to when it passed; `through` is the end of an advance that may still end sooner. */
+  { from, to, through }: { from: bigint; to: bigint; through: bigint | undefined },
+) {
+  const wait = clockPolicy?.wait;
+  if (!wait || wait.roused || !policy?.rousing) return undefined;
+  const found = firstRousing(policy.rousing, events);
+  const at = found?.event.simulationTime ?? to;
+  if (through !== undefined && at < through && (found || at > from))
+    throw new WorldRousedEarlierError(at);
+  return found && at < clockPolicy.simulationAnchor ? found : undefined;
+}
+
+/** The step that ends a wait, with the clock stopped where it ended and what roused the player. */
+export function wakened(
+  request: JournalExecuteRequest,
+  { clockPolicy }: LockedPartitionState,
+  { index, text }: NonNullable<ReturnType<typeof rousedIn>>,
+  end: SimTimeMs,
   append: WorldCommandAppend,
 ): WorldCommandAppend {
   const wait = clockPolicy?.wait;
-  if (clockPolicy === undefined || !wait || wait.roused || !policy?.rousing) return append;
-  const found = firstRousing(policy.rousing, events);
-  if (!found || found.event.simulationTime >= clockPolicy.simulationAnchor) return append;
-  const { simulationTime } = found.event;
-  if (simulationTime < end.time && !end.chunked) throw new WorldRousedEarlierError(simulationTime);
-  const { eventId } = append.events[found.index]!;
-  const roused = { eventId, at: end.time, text: found.text };
-  return withClock(
-    request,
-    append,
-    end.time,
-    clockPolicy,
-    rousedClockPolicy(clockPolicy, wait, roused),
-  );
+  if (!wait) throw new TypeError("nobody waits");
+  const { eventId } = append.events[index]!;
+  const roused = { eventId, at: end, text };
+  return withClock(request, append, end, clockPolicy, rousedClockPolicy(clockPolicy, wait, roused));
 }

@@ -149,7 +149,7 @@ These matter in a world whose time moves with play
 
 ```json
 {
-  "actLengths": { "plot-water": 120000, "say": 5000 },
+  "actLengths": { "plot-water": 120000, "move": 30000 },
   "rousing": [
     {
       "event": "weather.changed",
@@ -163,7 +163,8 @@ These matter in a world whose time moves with play
 `actLengths` changes how long a kind of act takes, in milliseconds of the world's time, from 0 to a
 day. A kind it leaves out keeps the engine's length. `rousing` lists up to 64 marks: the event that
 ends a player's wait early, and what they are told. `when` narrows a mark to events whose payload
-holds those values. An act or an event the engine doesn't have is refused.
+holds those values. An act or an event the engine doesn't have is refused, and so is a length for talk,
+showing, listening or touching, which never take time.
 
 ## Darkness and discovery
 

@@ -362,11 +362,12 @@ export function settleVisitorReferee(
     ...receiptsOf(reply),
   };
   const disclosure = { voiceMode: "interpreted", text: "AI decision" } as const;
-  const unchanged = (reason: string, code?: string, undecided?: true) =>
+  // A ruling with a code says the action can't be done here, or was no answer: that is no try.
+  const unchanged = (reason: string, code?: string, takesNoTime = code !== undefined) =>
     ({
       state,
       evidence,
-      ...(undecided && { undecided }),
+      ...(takesNoTime && { takesNoTime: true as const }),
       outcome: { changed: false, reason, disclosure, ...(code && { code }) },
       effect: {
         transition: null,
@@ -376,17 +377,16 @@ export function settleVisitorReferee(
     }) as const;
   if (state.revision !== prepared.revision || visitor.spaceId !== request.spaceId)
     return unchanged("The scene changed before the action could take effect.", undefined, true);
-  const notOffered = () =>
-    unchanged("That change was not offered to the referee.", "not-offered", true);
+  const notOffered = () => unchanged("That change was not offered to the referee.", "not-offered");
   if (reply.status === "failed") {
     const proposal = reply.rejectedProposal;
     if (pair && reply.code === "invalid_output" && request.conditions && proposal) {
       const ruling =
         decideVisitorRefereeFound(policy, current, visitor, proposal) ??
         decideVisitorReferee(policy, current, visitor, pair, eventId, proposal, lifecycle);
-      return ruling.changed ? notOffered() : unchanged(ruling.reason, ruling.code);
+      return ruling.changed ? notOffered() : unchanged(ruling.reason, ruling.code, true);
     }
-    return unchanged("The referee could not decide this action.", reply.code, true);
+    return unchanged("The referee could not decide this action.", reply.code);
   }
 
   let { proposal } = reply.value;
@@ -679,6 +679,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
           receipt: { chosen },
         }),
         referee: { ...evidence, chosen: chosen.act },
+        takesNoTime: true,
       };
     }
     const settled = settleVisitorReferee(context, prepared, answer.reply, act.eventId);
@@ -734,7 +735,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
         },
       ),
       referee: settled.evidence,
-      ...("undecided" in settled && settled.undecided && { undecided: true as const }),
+      ...("takesNoTime" in settled && { takesNoTime: true as const }),
     };
     if (!transition || append.outcome === "rejected") return append;
     if (lifecycle.length && act.perception) return act.perceiveEvents(next, append);

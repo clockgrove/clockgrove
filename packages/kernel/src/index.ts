@@ -79,7 +79,7 @@ export {
   type VisitorSenses,
   type VisitorTransition,
 } from "./visitor/knowledge.js";
-export { VISITOR_ACT_KINDS, visitorActLength } from "./visitor/lengths.js";
+export { TIMED_ACT_KINDS, VISITOR_ACT_KINDS, visitorActLength } from "./visitor/lengths.js";
 export { burningSpaces, visitorDark } from "./visitor/light.js";
 export * from "./visitor/loads.js";
 export type { AskedActKind, ObjectUse, RousingEvent, VisitorMap } from "./visitor/map.js";
@@ -109,6 +109,7 @@ export {
 } from "./visitor/reach.js";
 export { remembersVisitorExit, visitorSpace } from "./visitor/rooms.js";
 export * from "./visitor/scene.js";
+export * from "./visitor/speaking.js";
 export { countListingSteps, type ListingSteps } from "./visitor/steps.js";
 export { validSpeechText } from "./visitor/text.js";
 export {

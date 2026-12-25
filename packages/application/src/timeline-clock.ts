@@ -56,8 +56,6 @@ export function forkPauseBoundMs(policies: readonly TimelineClockPolicy[]): numb
 }
 
 export type ClockCommand =
-  /** Time moves with play from now on. Only the start of a private world sends it. */
-  | Readonly<{ type: "MoveTimeWithPlay"; schemaVersion: 1 }>
   | Readonly<{ type: "PauseWorld" | "ResumeWorld"; schemaVersion: 1 }>
   | Readonly<{
       type: "SetClockPolicy";
@@ -68,7 +66,6 @@ export type ClockCommand =
       forkPauseBoundMs?: number;
     }>;
 
-/** A clock control a client may send. */
 export function isClockCommand(type: string): boolean {
   return type === "PauseWorld" || type === "ResumeWorld" || type === "SetClockPolicy";
 }
@@ -368,11 +365,8 @@ export function transitionTimelineClockPolicy(
   return {
     ...policy,
     version: policy.version + 1n,
-    ...(command.type === "MoveTimeWithPlay" ? { time: "play" as const } : {}),
     running:
-      command.type === "ResumeWorld" ||
-      command.type === "MoveTimeWithPlay" ||
-      (command.type === "SetClockPolicy" && policy.running),
+      command.type === "ResumeWorld" || (command.type === "SetClockPolicy" && policy.running),
     simulationAnchor: simulationTime > earned ? simulationTime : earned,
     wallAnchor: wallTime > policy.wallAnchor ? wallTime : policy.wallAnchor,
     ...(command.type === "SetClockPolicy"

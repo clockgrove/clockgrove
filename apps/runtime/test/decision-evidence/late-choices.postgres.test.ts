@@ -1,7 +1,12 @@
 // test-tier: 0
 // test-seconds: 10
-// test-claim: Where time moves with play a step commits while a character's model is still answering, the next step records the late answer as its input, and that step replays exactly with no model.
-import { LateChoices, replayUtilityCommand, worldStateHash } from "@clockgrove/application";
+// test-claim: Where time moves with play a step commits while a character's model is still answering, the next step records the late answer as its input even after a restart, that step replays exactly with no model, and nobody outside can take a step.
+import {
+  type HeldChoice,
+  LateChoices,
+  replayUtilityCommand,
+  worldStateHash,
+} from "@clockgrove/application";
 import {
   decodeBrowserScope,
   decodeCanonicalNode,
@@ -59,7 +64,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
         [`vercel-ai-gateway/${model}`]: Array(8).fill(answer),
       });
       const asking: Promise<void>[] = [];
-      const choices = new LateChoices((work) => void asking.push(work));
+      const kept = new Map<string, HeldChoice | null>();
+      const choices = () =>
+        new LateChoices((work) => void asking.push(work), {
+          get: async (actorId) => kept.get(actorId),
+          put: async (actorId, held) => void kept.set(actorId, held),
+        });
       const policy = declaredFromPack(world.behavior.policy);
       const utility = {
         ...world.behavior.policy.utility!,
@@ -89,35 +99,50 @@ it.skipIf(!isNativeWorldOwnerChild())(
       }
       await owner.withSqlClient(async (client) => {
         const place = decodeBrowserScope(scope);
-        await new PostgreSqlCommandOwner(client).followClock(place, place, "play");
-        const commands = new DeclaredOwner(
-          client,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          utilityDriver(
-            { WORLD_MODEL_CONFIG: JSON.stringify(RUBRIC_PILOT_MODEL) },
-            (operation) => owner.withSqlClient(operation),
-            scripted,
-            choices,
-          ),
+        const births = "clockgrove_birth.world_birth_states";
+        const clock = decodeCanonicalNode(
+          JSON.parse(await sql(`SELECT clock_policy FROM ${births}`)),
         );
+        const played = JSON.stringify(encodeCanonicalNode({ ...(clock as object), time: "play" }));
+        await sql(
+          `SET session_replication_role = replica; UPDATE ${births} SET clock_policy = '${played}'`,
+        );
+        /** The world's owner, as it starts: what it holds in memory is gone, and what it kept is not. */
+        const started = () =>
+          new DeclaredOwner(
+            client,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            utilityDriver(
+              { WORLD_MODEL_CONFIG: JSON.stringify(RUBRIC_PILOT_MODEL) },
+              (operation) => owner.withSqlClient(operation),
+              scripted,
+              choices(),
+            ),
+          );
+        const outside = decodeWorldCommandInput({
+          schemaVersion: 1,
+          ...scope,
+          routingEpoch: "1",
+          authorityEpoch: "1",
+          command: encodeCanonicalNode(advanceCommand(world, "outside", 160_000n, null)),
+        });
+        expect(await started().submit(outside, context)).toMatchObject({
+          value: { refusal: { check: "clock.moves-with-play" } },
+        });
         /** One step, and what it recorded of the choices it took, proved by a replay with no model. */
-        const step = async (key: string, time: bigint) => {
+        const step = async (time: bigint) => {
           initial = undefined;
-          const input = decodeWorldCommandInput({
-            schemaVersion: 1,
-            ...scope,
-            routingEpoch: "1",
-            authorityEpoch: "1",
-            command: encodeCanonicalNode(advanceCommand(world, key, time, null)),
-          });
-          const { outcome, value } = await commands.submit(input, context);
+          const commands = started();
+          const clockOwner = (await commands.reader.clockOwner(place))!;
+          const taken = await commands["dueWorkStep"](clockOwner, place, undefined, time, true);
+          const [{ commandId, outcome, value }] = taken.commands as [(typeof taken.commands)[0]];
           expect(outcome).toBe("committed");
           const recorded: unknown = JSON.parse(
             await sql(
-              `SELECT result#>'{projectionDelta,utilityDecisions}' FROM clockgrove.command_receipts WHERE command_id='${key}'`,
+              `SELECT result#>'{projectionDelta,utilityDecisions}' FROM clockgrove.command_receipts WHERE command_id='${commandId}'`,
             ),
           );
           const calls = scripted.calls.length;
@@ -128,7 +153,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ({ record }) => record,
           );
         };
-        const first = await step("asks", 160_000n);
+        const first = await step(160_000n);
         expect(first.length).toBeGreaterThan(0);
         for (const { choice, fallback, modelChoice } of first)
           expect([choice, modelChoice]).toEqual([fallback, null]);
@@ -138,8 +163,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await Promise.all(asking);
         expect(scripted.calls.length).toBeGreaterThan(0);
 
-        const [late] = await step("takes", 320_000n);
+        const [late] = await step(320_000n);
         expect(late).toMatchObject({ status: "picked", modelChoice: "stay:", choice: "stay:" });
+        await Promise.all(asking);
       });
     });
   },

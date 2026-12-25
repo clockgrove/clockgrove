@@ -1041,7 +1041,11 @@ export async function validateWorldPackSource(
       visitorPolicy = visitor;
       for (const kind of Object.keys(visitor.actLengths ?? {}))
         if (ports.visitorActs?.includes(kind) === false)
-          fail("INVALID_POLICY", `${policy.loc}.actLengths.${kind}`, "no such kind of act");
+          fail(
+            "INVALID_POLICY",
+            `${policy.loc}.actLengths.${kind}`,
+            "no such kind of act, or one that never takes time",
+          );
       visitor.rousing?.forEach(({ event }, i) => {
         if (ports.eventCatalog?.includes(event) === false)
           fail("INVALID_POLICY", `${policy.loc}.rousing[${i}].event`, "no such world event");

@@ -7,6 +7,7 @@ import {
   perceptionIdOf,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
+import { isTrustedId } from "../authority-decision.js";
 import { CanonicalNodeError, decodeCanonicalNode } from "../canonical-node.js";
 import { RULE_CONTROL_CHANGED } from "../event-registry.js";
 import type { JournalExecuteRequest } from "../journal.js";
@@ -34,6 +35,7 @@ import type {
   LearnedReadFailure,
   LockedPartitionState,
   StoredLearnedCognition,
+  UtilityPick,
   WorldCommandAppend,
   WorldCommandPorts,
   WorldCommandRequest,
@@ -135,11 +137,12 @@ export async function runWorldCommand(
           ...(lead ? { lead } : {}),
         }
       : undefined;
+  let pick: UtilityPick | undefined;
   const pickFor = ({ clockPolicy }: LockedPartitionState) => {
     const run = clockPolicy?.time === "play" ? ports.lateUtilityRun : ports.utilityRun;
-    return run && ports.journal.recordUtilityAnswer && behavior?.policy.utility
-      ? run(behavior.policy.utility)
-      : undefined;
+    if (run && ports.journal.recordUtilityAnswer && behavior?.policy.utility)
+      pick ??= run(behavior.policy.utility);
+    return pick;
   };
   const execute = () =>
     ports.journal.executeWorldCommand(
@@ -173,6 +176,13 @@ export async function runWorldCommand(
         if (ruleControl !== undefined) {
           return appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl);
         }
+        // The world's own due work lives through what an act took; no client may send a trusted ID.
+        if (
+          command.type === "world.advance" &&
+          locked.clockPolicy?.time === "play" &&
+          !isTrustedId(command.commandId)
+        )
+          return MOVES_WITH_PLAY;
         if (goneThing !== undefined) return withdrawGone(journalRequest, locked, goneThing);
         if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");
         const folded: FoldedLearned =
@@ -256,6 +266,7 @@ export async function runWorldCommand(
     await ports.journal.recordRefereeAnswer(journalRequest, answer);
     return execute();
   });
+  await pick?.recorded?.();
   return {
     commandId: command.commandId,
     outcome: result.outcome === "rejected" ? "rejected" : "committed",
@@ -302,6 +313,22 @@ export function restoreWorldCommandValue(value: unknown): WorldCommandValue {
   }
 }
 
+/** Only what a player does moves such a world's time: a clock control or an advance is refused. */
+const MOVES_WITH_PLAY: WorldCommandAppend = {
+  outcome: "rejected",
+  events: [],
+  projectionDelta: null,
+  stableResult: {
+    status: "refused",
+    refusal: {
+      code: "precondition-failed",
+      path: "type",
+      check: "clock.moves-with-play",
+      reason: "Time here moves only with what the player does.",
+    },
+  },
+};
+
 function runClock(
   request: JournalExecuteRequest,
   control: ClockCommand,
@@ -310,22 +337,7 @@ function runClock(
 ): WorldCommandAppend {
   if (locked.clockPolicy === undefined)
     throw new PartitionStateIntegrityError("malformed-document");
-  // Only what a player does moves such a world's time.
-  if (locked.clockPolicy.time === "play")
-    return {
-      outcome: "rejected",
-      events: [],
-      projectionDelta: null,
-      stableResult: {
-        status: "refused",
-        refusal: {
-          code: "precondition-failed",
-          path: "type",
-          check: "clock.moves-with-play",
-          reason: "Time here moves only with what the player does.",
-        },
-      },
-    };
+  if (locked.clockPolicy.time === "play") return MOVES_WITH_PLAY;
   const clockPolicy = transitionTimelineClockPolicy(
     locked.clockPolicy,
     control,

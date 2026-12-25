@@ -570,24 +570,25 @@ export interface AlarmPlan {
 /** When the native alarm fires next, from the clock facts and the wall time. */
 function alarmPlanOf(owner: AlarmFacts, wallTime: bigint): AlarmPlan {
   const { policy, horizon, nextDueAt } = owner;
-  const clock = {
-    policyVersion: policy.version,
-    ...(policy.time === "play" && { played: true as const }),
-  };
+  // Where time moves with play, only what the last act left to live through is ever due: all of it,
+  // also the stretch after its last deadline (`livePlayed`).
+  if (policy.time === "play")
+    return {
+      policyVersion: policy.version,
+      nextAlarmAt: clockAdvanceComplete(owner, policy.simulationAnchor) ? null : now(),
+      played: true,
+    };
   if (!policy.running || (!owner.continuation && nextDueAt === null))
-    return { ...clock, nextAlarmAt: null };
+    return { policyVersion: policy.version, nextAlarmAt: null };
   // A running preview with pending work rechecks the recorded stop once per minute.
   // Keeping this wake allows a later world-wide resume to restart every such partition.
   if (owner.previewStopped)
     return {
-      ...clock,
+      policyVersion: policy.version,
       nextAlarmAt: now() + 60_000,
       previewStopped: true as const,
     };
   const earned = clockEarnedSimulationTime(policy, wallTime);
-  // Where time moves with play, only what the last act left to live through is ever due.
-  if (policy.time === "play" && !owner.continuation && (nextDueAt ?? earned) > earned)
-    return { ...clock, nextAlarmAt: null };
   const immediate =
     owner.continuation ||
     (nextDueAt !== null && nextDueAt <= horizon) ||
@@ -599,7 +600,7 @@ function alarmPlanOf(owner: AlarmFacts, wallTime: bigint): AlarmPlan {
   // Date's maximum timestamp is also within the integer-safe range used by native alarms.
   const deadline = BigInt(now()) + delay;
   return {
-    ...clock,
+    policyVersion: policy.version,
     nextAlarmAt: Number(deadline < 8_640_000_000_000_000n ? deadline : 8_640_000_000_000_000n),
   };
 }
@@ -2518,6 +2519,23 @@ export class PostgreSqlCommandOwner {
     );
   }
 
+  /** When a player's wait ended and what roused them, from the clock changes on the record. */
+  async waited(scope: RuntimeScope, commandId: CommandId) {
+    const clock = await this.reader.waitedClock(
+      await this.clockAuthorization(scope),
+      scope,
+      commandId,
+    );
+    return (
+      clock && {
+        simulationTime: clock.simulationAnchor.toString(),
+        ...(clock.wait?.roused && {
+          roused: { eventId: clock.wait.roused.eventId, text: clock.wait.roused.text },
+        }),
+      }
+    );
+  }
+
   /** A native incarnation claims one fenced generation before it can run autonomous work. */
   async claimClockOwner(
     scope: RuntimeScope,
@@ -2535,26 +2553,23 @@ export class PostgreSqlCommandOwner {
   /**
    * Sets a new private world's clock to its town's speed and starts it if the town's runs, as the
    * world's own system principal. A clock anyone has set since is left alone, so a repeated start
-   * changes nothing. With `time` "play" its time moves with play from its first moment instead, and
-   * whether the town's clock runs doesn't matter.
+   * changes nothing, and so is one whose time moves with play.
    */
-  async followClock(scope: RuntimeScope, town: RuntimeScope, time?: "own" | "play"): Promise<void> {
+  async followClock(scope: RuntimeScope, town: RuntimeScope): Promise<void> {
     const theirs = await this.reader.clockOwner(town);
-    if (theirs === undefined || (time !== "play" && !clockRunsOnItsOwn(theirs.policy))) return;
+    if (theirs === undefined || !clockRunsOnItsOwn(theirs.policy)) return;
     const { simulationMillisecondsPerWallMillisecond, catchUpCapMs } = theirs.policy;
-    const commands: readonly ClockCommand[] =
-      time === "play"
-        ? [{ type: "MoveTimeWithPlay", schemaVersion: 1 }]
-        : [
-            {
-              type: "SetClockPolicy",
-              schemaVersion: 1,
-              simulationMillisecondsPerWallMillisecond,
-              catchUpCapMs,
-            },
-            { type: "ResumeWorld", schemaVersion: 1 },
-          ];
-    for (const [step, clockCommand] of commands.entries()) {
+    for (const [step, clockCommand] of (
+      [
+        {
+          type: "SetClockPolicy",
+          schemaVersion: 1,
+          simulationMillisecondsPerWallMillisecond,
+          catchUpCapMs,
+        },
+        { type: "ResumeWorld", schemaVersion: 1 },
+      ] satisfies ClockCommand[]
+    ).entries()) {
       const own = await this.reader.clockOwner(scope);
       if (own === undefined) throw new AuthorizationRefusedError("ready clock scope required");
       if (own.policy.running || own.policy.version !== BigInt(step)) continue;
@@ -3256,7 +3271,10 @@ type Activation = Readonly<{
 }>;
 
 /** Whether the space reached the local target and drained all work due through it. */
-export function clockAdvanceComplete(owner: ClockOwnerState, through: bigint): boolean {
+export function clockAdvanceComplete(
+  owner: Pick<ClockOwnerState, "simulationTime" | "continuation" | "nextDueAt">,
+  through: bigint,
+): boolean {
   return (
     owner.simulationTime >= through &&
     !owner.continuation &&

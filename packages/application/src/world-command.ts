@@ -50,7 +50,7 @@ export {
   WorldRousedEarlierError,
   WorldTimeWorkPendingError,
 } from "./world-command/errors.js";
-export { LateChoices } from "./world-command/late-choices.js";
+export { type HeldChoice, LateChoices } from "./world-command/late-choices.js";
 export { eventSubject } from "./world-command/record.js";
 export { restoreWorldCommandValue } from "./world-command/run.js";
 export { type RuleFiringCommand, ruleCommandId } from "./world-command/trusted.js";
@@ -615,7 +615,7 @@ export async function advanceDueWork(
     try {
       const result = await runWorldCommand(trustedRequest(request, command), ports).catch(
         (error: unknown) => {
-          // Something ends the player's wait on the way: the world steps to that moment instead.
+          // A player waits, and may be roused on the way: the world steps to that moment instead.
           if (!(error instanceof WorldRousedEarlierError)) throw error;
           const lazy = pending.nextDueAt === null || pending.nextDueAt > error.at;
           const sooner = dueWorkAdvanceCommand(request, pending.revision, error.at, budget, lazy);

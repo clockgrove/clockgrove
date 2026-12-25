@@ -1,10 +1,16 @@
 import { ContractDecodeError } from "@clockgrove/contracts";
-import { audibleStandingSounds, burningSpaces, type decideVisitorSense } from "@clockgrove/kernel";
+import {
+  audibleStandingSounds,
+  burningSpaces,
+  type decideVisitorSense,
+  witnessedSpeech,
+} from "@clockgrove/kernel";
 import { settling } from "../act.js";
-import { VISITOR_HEARING, VISITOR_SENSE } from "../events.js";
+import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_SPEECH } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
+import { perceivedSpeech } from "../speaking.js";
 
 type SenseAction = Parameters<typeof decideVisitorSense>[3];
 
@@ -30,10 +36,14 @@ function decodeSense(value: unknown): SenseAction {
   throw new ContractDecodeError("command.payload.action", "expected a visitor sense action");
 }
 
+/** What a close look is to whoever sees it: a gesture, which never says what the visitor found. */
+const SEEN = { listen: "stops to listen.", touch: "feels around with their hands." } as const;
+
 export const sensingFamily: VisitorFamily<"sensing"> = {
   id: "sensing",
   commands: [VISITOR_SENSE],
-  events: [VISITOR_SENSE, VISITOR_HEARING],
+  events: [VISITOR_SENSE, VISITOR_HEARING, VISITOR_SPEECH],
+  perceived: true,
   decode: ({ payload }) =>
     holdsOnly(payload, "action") ? joined({ sense: decodeSense(payload.action) }) : undefined,
   offers: ({ things, act }) => [
@@ -58,9 +68,18 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
   ],
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, { sense }) {
-    const { policy, spaceId, state, senses } = act;
-    return act.append(VISITOR_SENSE, null, {
-      settlement: { ...settling(act), action: sense },
+    const { policy, spaceId, state, senses, personaId } = act;
+    const settlement = { ...settling(act), action: sense };
+    if ("target" in sense) return act.append(VISITOR_SENSE, null, { settlement });
+    const seen = witnessedSpeech(
+      { kind: "emote", text: SEEN[sense.kind] },
+      spaceId,
+      state,
+      personaId,
+      act.perception?.policy,
+    );
+    const append = act.append(VISITOR_SPEECH, seen, {
+      settlement,
       ...(sense.kind === "listen" &&
         policy.standingSounds?.length && {
           receipt: {
@@ -73,5 +92,6 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
           },
         }),
     });
+    return append.outcome === "committed" ? perceivedSpeech(act, seen, append) : append;
   },
 };

@@ -171,8 +171,11 @@ export interface StoredLearnedCognition {
 /** What the one kernel call decided: append its events and new state, or commit a rejected receipt. */
 export interface WorldCommandAppend {
   readonly clockPolicy?: TimelineClockPolicy;
-  /** The referee gave no ruling, so the attempt was not a try and takes no time. */
-  readonly undecided?: true;
+  /**
+   * The committed act takes no time, whatever its kind does: an attempt no referee ruled on or that
+   * can't be done, or one whose words became an act of their own, which takes its own time.
+   */
+  readonly takesNoTime?: true;
   readonly outcome: "committed" | "rejected";
   readonly visitorDenial?: string;
   readonly referee?: RefereeEvidence;
@@ -296,9 +299,11 @@ export interface WorldPerceptionSource {
   }): Promise<RelationshipPolicy | undefined>;
 }
 
-export type UtilityPick = (
-  subject: UtilityDecisionResolution,
-) => Promise<string | null | undefined>;
+export interface UtilityPick {
+  (subject: UtilityDecisionResolution): Promise<string | null | undefined>;
+  /** The step that took these choices is on the record, with them as its input. */
+  recorded?(): Promise<void>;
+}
 
 export interface WorldCommandPorts {
   readonly utilityRun?: (

@@ -1,9 +1,11 @@
 // test-tier: 0
 // test-seconds: 0
 // test-claim: The timeline clock installs paused, keeps earned backlog through pauses and clamps
-//   backwards server time; where time moves with play only an act or a wait moves it
+//   backwards server time; where time moves with play only an act or a wait moves it,
+//   a wait ends at its first rousing event, and a late choice is kept until a step has recorded it
 
 import { SPATIAL_MAX_TIME } from "@clockgrove/domain";
+import type { WorldSemanticEvent } from "@clockgrove/kernel";
 import { describe, expect, it } from "vitest";
 import {
   clockEarnedSimulationTime,
@@ -14,11 +16,14 @@ import {
   decodeGenesisClockPolicy,
   decodeTimelineClockPolicy,
   forkedClockPolicy,
+  type HeldChoice,
+  LateChoices,
   playedClockPolicy,
   rousedClockPolicy,
   transitionTimelineClockPolicy,
 } from "../src/index.js";
-import { visitorActKind } from "../src/world-command/play-time.js";
+import { rousedIn, visitorActKind } from "../src/world-command/play-time.js";
+import type { UtilityPick } from "../src/world-command/types.js";
 
 const genesis = {
   epoch: 100n,
@@ -146,7 +151,6 @@ describe("committed timeline clock policy", () => {
       version: 2n,
       running: false,
     });
-    expect(() => decodeClockCommand("MoveTimeWithPlay", { schemaVersion: 1 })).toThrow();
   });
 
   it("takes an act by the kind its length is given for", () => {
@@ -176,5 +180,73 @@ describe("committed timeline clock policy", () => {
     const end = 1_000_000n + SPATIAL_MAX_TIME / 1_000_000n + 1n;
     expect(clockEarnedSimulationTime(fastest, end)).toBe(SPATIAL_MAX_TIME);
     expect(clockTarget(fastest, 100n, end)).toBe(SPATIAL_MAX_TIME);
+  });
+});
+
+describe("a wait's steps", () => {
+  const wait = { commandId: "sleep" };
+  const clockPolicy = { ...initial, time: "play", simulationAnchor: 1_000n, wait };
+  const roused = (at: bigint[], to: bigint, through?: bigint, clock: object = clockPolicy) =>
+    rousedIn(
+      { clockPolicy: clock } as never,
+      { rousing: [{ event: "weather.changed", text: "Rain." }] } as never,
+      at.map((simulationTime) => ({
+        type: "weather.changed",
+        payload: {},
+        simulationTime,
+      })) as unknown as WorldSemanticEvent[],
+      { from: 100n, to, through },
+    );
+
+  it("never pass what rouses the player, nor stop in chunks before their end", () => {
+    // The advance is taken again, only as far as the event or as its first chunk got.
+    expect(() => roused([400n, 300n], 900n, 900n)).toThrow(expect.objectContaining({ at: 300n }));
+    expect(() => roused([], 500n, 900n)).toThrow(expect.objectContaining({ at: 500n }));
+    expect(roused([300n], 300n, 300n)).toMatchObject({ index: 0, text: "Rain." });
+    // More decisions than a chunk holds, all due at once, can't be cut shorter.
+    expect(roused([], 100n, 900n)).toBeUndefined();
+    // At the wait's own end there is nothing left to cut short.
+    expect(roused([1_000n], 1_000n, 1_000n)).toBeUndefined();
+    expect(roused([300n], 900n, 900n, { ...clockPolicy, wait: undefined })).toBeUndefined();
+  });
+});
+
+describe("late choices", () => {
+  it("are asked for one at a time, and kept until a step has recorded them", async () => {
+    const kept = new Map<string, HeldChoice | null>();
+    const asked: Promise<void>[] = [];
+    const calls: string[] = [];
+    let left = 1;
+    const ask: UtilityPick = async ({ record }) => {
+      const affordable = left > 0;
+      await Promise.resolve();
+      if (!affordable) return null;
+      left -= 1;
+      calls.push(record.actorId);
+      return "stay";
+    };
+    // Each step has a new owner, as after a restart.
+    const step = (commandId: string) => {
+      const pick = new LateChoices((work) => void asked.push(work), {
+        get: async (actorId) => kept.get(actorId),
+        put: async (actorId, held) => void kept.set(actorId, held),
+      }).pick(ask);
+      const of = (actorId: string) =>
+        pick({ commandId, record: { actorId, options: [{ key: "stay" }] } } as never);
+      return { pick, of };
+    };
+    const first = step("first");
+    expect(await Promise.all([first.of("ada"), first.of("bob")])).toEqual([null, null]);
+    await Promise.all(asked);
+    // The first call spent the step's budget before the second asked what was left.
+    expect(calls).toEqual(["ada"]);
+
+    // A step that never commits leaves the answer for the one that does.
+    expect(await step("lost").of("ada")).toBe("stay");
+    const next = step("next");
+    expect(await next.of("ada")).toBe("stay");
+    await Promise.all(asked);
+    await next.pick.recorded?.();
+    expect(await step("last").of("ada")).toBeNull();
   });
 });

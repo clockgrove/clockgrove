@@ -15,7 +15,7 @@ export interface VisitorFamily<Id extends VisitorFamilyId> {
   readonly id: Id;
   /**
    * How long each kind of its acts takes, in milliseconds of world time, where time moves with play.
-   * Decisions: a pack may change any of them (`actLengths`). Zero for talk and for looking closely.
+   * Decisions: a pack may change them (`actLengths`), except talk, showing and looking closely, always 0.
    */
   readonly lengths: ActLengths;
   /** The commands of the world itself that belong to the family, which residents use too. */

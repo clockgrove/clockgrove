@@ -32,6 +32,7 @@ import {
   type EventlessContinuationCommit,
   emitModerationJudgement,
   ForkRefusedError,
+  type HeldChoice,
   INGESTION_STEP_RETRIES,
   type IngestionWorkflowEnvelope,
   type InternalGrantView,
@@ -66,10 +67,10 @@ import {
   runtimeLogRecord,
   type ShadowDecider,
   type StoredCommandProposal,
-  type TimelineClockPolicy,
   type TurnCommandRecord,
   type TurnFiber,
   VISITOR_TRANSITION,
+  VISITOR_WAIT,
   type WakeTriagePolicy,
   type WorldCommandResult,
   WorldGenesisDefectError,
@@ -661,26 +662,6 @@ function stepSummary(text: string): string {
  * guest tools wait for a world that catches up.
  */
 const PLAYED_TIME_WAIT_MS = 20_000;
-
-/** A wait's answer with when it ended and what roused the player, once the world has got there. */
-function withWait(
-  result: WorldCommandResult,
-  clock: TimelineClockPolicy | undefined,
-): WorldCommandResult {
-  const { value } = result;
-  if (value.status !== "committed" || clock?.wait?.commandId !== result.commandId) return result;
-  const { roused } = clock.wait;
-  return {
-    ...result,
-    value: {
-      ...value,
-      waited: {
-        simulationTime: clock.simulationAnchor.toString(),
-        ...(roused && { roused: { eventId: roused.eventId, text: roused.text } }),
-      },
-    },
-  };
-}
 
 function requestEntry(
   kind: "command" | "resume" | "inspect",
@@ -1678,10 +1659,15 @@ export class SpaceDO extends OwnerAdapter {
       await this.retainAlarm(scope, generation);
       await lateness(scope);
       let resting: AlarmPlan | undefined;
+      let lives = false;
       const [catchUp, batch] = await this.withOwner(async (owner): Promise<AlarmOutcome> => {
         const wallTime = this.now();
         let plan = await owner.clockAlarmPlan(scope, wallTime, generation, place?.journal);
         if (plan.nextAlarmAt === null || plan.previewStopped) return [undefined, undefined];
+        if (plan.played) {
+          lives = true;
+          return [undefined, undefined];
+        }
         if (await this.rests(owner, scope)) {
           resting = { ...plan, nextAlarmAt: null };
           return [undefined, undefined];
@@ -1736,6 +1722,8 @@ export class SpaceDO extends OwnerAdapter {
         }
         return [undefined, { label: stopped, ms }];
       }, true);
+      // A restart lost what an act left to live through. It goes on by itself; this alarm comes back.
+      if (lives) return this.livePlayed(scope);
       if (batch !== undefined)
         recordMetric(this.metrics, {
           ...point,
@@ -1994,7 +1982,10 @@ export class SpaceDO extends OwnerAdapter {
     );
   }
   /** Where time moves with play, what models answered after the step that asked went on. */
-  private readonly lateChoices = new LateChoices((work) => this.state.waitUntil(work));
+  private readonly lateChoices = new LateChoices((work) => this.state.waitUntil(work), {
+    get: (actorId) => this.state.storage.get<HeldChoice | null>(`late-choice:${actorId}`),
+    put: (actorId, held) => this.state.storage.put(`late-choice:${actorId}`, held),
+  });
   /** Uses the configured provider in production. Native tests supply a scripted decision adapter. */
   protected utilityAdapter(): DecisionAdapter | undefined {
     return undefined;
@@ -2471,8 +2462,8 @@ export class SpaceDO extends OwnerAdapter {
     )
       setTimeout(() => this.state.abort("clock owner superseded by a newer generation"), 0);
   }
-  /** The world living through the time a player's act took, until it has; then where its clock is. */
-  private played: Promise<TimelineClockPolicy> | undefined;
+  /** The world living through the time a player's act took, until it has. */
+  private played: Promise<void> | undefined;
 
   /**
    * Lives through the time a player's act took, after whatever an earlier act left. It runs on by
@@ -2488,13 +2479,8 @@ export class SpaceDO extends OwnerAdapter {
     this.played = living;
     this.state.waitUntil(
       living
-        .then(
-          () => undefined,
-          (error: unknown) =>
-            console.error(
-              "played time not lived through",
-              error instanceof Error ? error.name : "",
-            ),
+        .catch((error: unknown) =>
+          console.error("played time not lived through", error instanceof Error ? error.name : ""),
         )
         .finally(() => {
           if (this.played === living) this.played = undefined;
@@ -2502,7 +2488,7 @@ export class SpaceDO extends OwnerAdapter {
     );
   }
 
-  private async playedThrough(scope: RuntimeScope): Promise<TimelineClockPolicy> {
+  private async playedThrough(scope: RuntimeScope): Promise<void> {
     let recovered: bigint | undefined;
     for (;;) {
       await this.settledRules();
@@ -2528,7 +2514,7 @@ export class SpaceDO extends OwnerAdapter {
           return step;
         },
       );
-      if (lived) return owner.policy;
+      if (lived) return;
       const head = owner.unsettledRuleHead;
       // A lost notification or a failed pass gets one more pass; then time goes on, as a town's does.
       if (head !== undefined && head !== recovered) {
@@ -2547,12 +2533,12 @@ export class SpaceDO extends OwnerAdapter {
    * request: `WorldCatchingUpError` then asks the caller to come back, and the same command again
    * finds its receipt.
    */
-  private async lived(): Promise<TimelineClockPolicy | undefined> {
+  private async lived(): Promise<void> {
     const { played } = this;
-    if (played === undefined) return undefined;
+    if (played === undefined) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await Promise.race([
+      await Promise.race([
         played,
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new WorldCatchingUpError()), PLAYED_TIME_WAIT_MS);
@@ -2637,7 +2623,14 @@ export class SpaceDO extends OwnerAdapter {
             },
             true,
           );
-          return played ? withWait(answered, await this.lived()) : answered;
+          if (played) await this.lived();
+          const { value } = answered;
+          if (input.command.type !== VISITOR_WAIT || value.status !== "committed") return answered;
+          // Read from the record, so the same wait asked again answers the same after any later act.
+          const waited = await this.withOwner((owner) =>
+            owner.waited(input.scope, answered.commandId),
+          );
+          return waited ? { ...answered, value: { ...value, waited } } : answered;
         }
         const result = await this.admit(entry, input.scope, async () => {
           const generation = await this.claimAlarmGeneration(input.scope);
