@@ -56,6 +56,8 @@ export function perceptionReplayPorts(
     store: new PostgreSqlPerceptionStore(client),
     guideReadings: (caller, scope, through, commandId) =>
       new PostgreSqlPerceptionStore(client).guideReadings(caller, scope, through, commandId, true),
+    beliefMaintenance: (caller, scope) =>
+      new PostgreSqlPerceptionStore(client).beliefMaintenance(caller, scope),
     perceptionBaseline: (caller, scope, actorId) =>
       new PostgreSqlBranchTimelines(client, { artifacts, decodeResource }).cognitionBaseline(
         caller,

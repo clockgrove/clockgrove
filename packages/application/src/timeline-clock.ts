@@ -361,7 +361,10 @@ export function transitionTimelineClockPolicy(
   simulationTime: bigint,
   wallTime: bigint,
 ): TimelineClockPolicy {
-  const earned = clockEarnedSimulationTime(policy, wallTime);
+  // Where time moves with play, whatever stops the clock stops it here: what is left of an act's or a
+  // wait's time is not lived through.
+  const earned =
+    policy.time === "play" ? simulationTime : clockEarnedSimulationTime(policy, wallTime);
   return {
     ...policy,
     version: policy.version + 1n,

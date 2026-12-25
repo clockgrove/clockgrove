@@ -33,6 +33,11 @@ BEGIN
     RAISE EXCEPTION 'runtime deleted a schedule row' USING ERRCODE = 'XX999';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
+  BEGIN
+    PERFORM clockgrove.retire_expired_schedules('tenant-b', 'timeline-a', 'partition-a', 1);
+    RAISE EXCEPTION 'runtime retired another tenant''s schedule rows' USING ERRCODE = 'XX999';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
   -- A backdated completion is stamped with the server clock, so it does not retire itself.
   UPDATE clockgrove.partition_schedules
      SET status = 'done', completed_by_command_id = 'command-a', updated_at = '2000-01-01'

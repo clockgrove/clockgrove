@@ -5,7 +5,7 @@ import { observeBudgets } from "./engine-telemetry.js";
 
 /** One operation owns one connection, including all authorization and transaction SQL. */
 export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
-  private readonly client: Client;
+  private opened: Client | undefined;
   private transactionOpen = false;
   private readonly settlements = new Map<string, Parameters<typeof observeBudgets>[0]>();
   private closed = false;
@@ -20,7 +20,18 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
    * `bounds`, when given, limits connecting and each query to `timeoutMs` on the client's own
    * settings, so a database that stops answering fails the call instead of holding it.
    */
-  constructor(connectionString: string, bounds?: { readonly timeoutMs: number }) {
+  constructor(
+    private readonly connectionString: string,
+    private readonly bounds?: { readonly timeoutMs: number },
+  ) {}
+
+  /** The driver's client, made with the first query: an act on a place's memory sends none. */
+  private get client(): Client {
+    return (this.opened ??= this.open());
+  }
+
+  private open(): Client {
+    const { bounds, connectionString } = this;
     const limits = bounds
       ? {
           connectionTimeoutMillis: bounds.timeoutMs,
@@ -28,13 +39,14 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
           statement_timeout: bounds.timeoutMs,
         }
       : {};
+    let client: Client;
     const url = new URL(connectionString);
     const socketPath = url.searchParams.get("host");
     // Only the local helper's NUL-prefixed full abstract address needs a stream.
     // Ordinary Hyperdrive URLs retain pg's default transport.
     if (socketPath?.startsWith("\0")) {
       url.searchParams.delete("host");
-      this.client = new Client({
+      client = new Client({
         ...limits,
         connectionString: url.toString(),
         stream: () => {
@@ -45,9 +57,9 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
         },
       });
     } else {
-      this.client = new Client({ ...limits, connectionString });
+      client = new Client({ ...limits, connectionString });
     }
-    this.client.on("notice", ({ code, detail }) => {
+    client.on("notice", ({ code, detail }) => {
       if (code !== "CGUB1" || !detail) return;
       try {
         const snapshot: Parameters<typeof observeBudgets>[0] = JSON.parse(detail);
@@ -60,11 +72,12 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     // Keep ownership through end, including errors between awaited queries. Ending a clean session
     // is not part of its operation: the Workers socket's close can fail the pending read or the
     // close itself with an error pg forwards (it ignores only Node's ECONNRESET and EPIPE).
-    this.client.on("error", (error: unknown) => {
+    client.on("error", (error: unknown) => {
       if (this.releasing) return;
       this.connectionFailed = true;
       this.fatalCode ??= sqlState(error);
     });
+    return client;
   }
 
   async query(
@@ -183,7 +196,7 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
       if (this.transactionOpen) await this.client.query("ROLLBACK").catch(() => undefined);
     } finally {
       try {
-        await this.client.end();
+        await this.opened?.end();
       } catch {
         if (!this.releasing) this.connectionFailed = true;
       }

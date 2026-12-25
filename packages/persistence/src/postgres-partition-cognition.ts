@@ -132,7 +132,7 @@ export async function insertDecisionCognitionReads(
       command.principalId,
       command.authorityDecisionId,
       // JSON.stringify escapes newlines in string data, so each complete canonical node is one line.
-      captures.map(({ document }) => JSON.stringify(document)).join("\n"),
+      captures.map(({ document }) => document).join("\n"),
       captures.map(({ hash }) => hash),
     ],
   );

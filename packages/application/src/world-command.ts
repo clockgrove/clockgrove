@@ -44,6 +44,8 @@ import { continuationCommandId, type WorldContinuationRecord } from "./world-con
 export { installedWorldBehaviorPack } from "./world-command/behavior.js";
 export { readsPossessions } from "./world-command/changes.js";
 export {
+  GamesUnreadError,
+  GameTableForgottenError,
   TrustedCommandIdRefusedError,
   UtilityPrepared,
   WorldBehaviorMismatchError,
@@ -51,6 +53,7 @@ export {
   WorldRousedEarlierError,
   WorldTimeWorkPendingError,
 } from "./world-command/errors.js";
+export { withoutGames } from "./world-command/games.js";
 export { type HeldChoice, LateChoices } from "./world-command/late-choices.js";
 export { visitorActKind } from "./world-command/play-time.js";
 export { eventSubject } from "./world-command/record.js";

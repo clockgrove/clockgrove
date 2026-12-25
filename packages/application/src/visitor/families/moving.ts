@@ -21,8 +21,8 @@ import { offer } from "../offers.js";
 import { holdsOnly } from "../reading.js";
 import { witnessedVisit } from "../transitions.js";
 
-const VISITOR_JOIN = "visitor.join";
-const VISITOR_LEAVE = "visitor.leave";
+export const VISITOR_JOIN = "visitor.join";
+export const VISITOR_LEAVE = "visitor.leave";
 const VISITOR_MOVE = "visitor.move";
 
 declare module "../family.js" {

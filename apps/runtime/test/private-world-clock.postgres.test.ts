@@ -143,7 +143,12 @@ it("wakes a world whose time moves with play for all an act left to live through
     const { policy, simulationTime, nextDueAt } = (await owner.reader.clockOwner(played))!;
     /** The plan of an owner that finds the clock `ahead` of the world, as after a restart. */
     const planned = async (ahead: bigint) => {
-      const clock = { ...policy, time: "play", simulationAnchor: simulationTime + ahead };
+      const clock = {
+        ...policy,
+        running: true,
+        time: "play",
+        simulationAnchor: simulationTime + ahead,
+      };
       const stored = JSON.stringify(encodeCanonicalNode(clock));
       await truth(
         `UPDATE clockgrove.partition_states SET clock_policy = '${stored}' WHERE world_id = '${born.worldId}'`,

@@ -57,11 +57,16 @@ export function visitorReceipt(event: StoredEvent): StoredEvent {
   return family?.receipt?.(event) ?? event;
 }
 
-/** How a recorded visitor event is perceived after the fact; `null` leaves the event out whole. */
+/**
+ * How a recorded visitor event is perceived after the fact, as the first of the families that record its
+ * type to know this one says; `null` leaves the event out whole.
+ */
 export function recoverVisitorEvent(
   event: RecordedVisitorEvent,
 ): PerceiveRecorded | null | undefined {
-  return familiesRecording(event.type)
-    .find(({ recover }) => recover)
-    ?.recover?.(event);
+  for (const family of familiesRecording(event.type)) {
+    const perceive = family.recover?.(event);
+    if (perceive !== undefined) return perceive;
+  }
+  return undefined;
 }

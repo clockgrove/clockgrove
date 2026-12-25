@@ -357,7 +357,7 @@ ALTER TABLE clockgrove.inspector_accesses ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE clockgrove.runtime_operator_actions ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY tenant_isolation ON clockgrove.authority_decisions USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
+CREATE POLICY tenant_isolation ON clockgrove.authority_decisions USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
 
 CREATE POLICY tenant_isolation ON clockgrove.inspector_accesses USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
 

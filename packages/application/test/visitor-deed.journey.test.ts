@@ -247,8 +247,14 @@ async function acts(
     );
     live.push(...(append.perceptions?.perceptions ?? []));
     const types = new Map<unknown, string>(append.events.map((each) => [each.eventId, each.type]));
-    for (const { draft } of append.perceptions?.perceptions ?? [])
+    for (const { draft } of append.perceptions?.perceptions ?? []) {
       expect(draft.payload.sourceEventType).toBe(types.get(draft.payload.sourceEventId));
+      // An act on amounts is remembered for its deed, never as the ending of a game.
+      if (draft.type === "EpisodeRecorded" && type === "visitor.commons")
+        expect(draft.payload).toMatchObject({
+          salience: { policyVersion: "clockgrove-deed-salience@1" },
+        });
+    }
     const told = append.events.map((event) => commonsReceipt(event as never));
     expect(told.filter(({ payload }) => "deeds" in (payload as object))).toEqual([]);
     for (const it of told) expect(it.payloadHash).toBe(computePayloadHash(it.payload));

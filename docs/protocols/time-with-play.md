@@ -35,7 +35,7 @@ changes them, except for talk, sounds, showing, listening and touching, which ne
 | What | Takes |
 | --- | --- |
 | Looking around, `why`, a recap, a notebook, a hint | Nothing, and leaves nothing on the record |
-| Saying, asking, whispering, answering, making a sound, showing, listening, touching, joining, leaving, keeping or giving up a claim | Nothing. Whoever could perceive it does; what a close look finds stays the visitor's own |
+| Saying, asking, whispering, answering, making a sound, showing, listening, touching, joining, leaving, keeping or giving up a claim, starting or leaving a game | Nothing. Whoever could perceive it does; what a close look finds stays the visitor's own |
 | Any other accepted act | Its length: by default 10 s for handling a thing or an amount, 1 min for most, 3 min for watering, 1 h for building |
 | A try that was ruled on and changed nothing | Its length |
 | Words that became another act | That act's length only |
@@ -60,7 +60,9 @@ world's alarm, or before the next act.
 
 A wait ends early at the first event the pack marks as `rousing`. The answer has the time it ended,
 `simulationTime`, and in `roused` what the pack says of the event. The clock stops where the event
-happened, and nothing due later is done. The answer is read from the record, so the same command sent
+happened, and nothing due later is done. A [game's](../../packages/domain/docs/games.md) ending rouses
+nobody by itself: one that stops the world ends the wait there, and time for good. A time limit is
+noticed at the first deadline lived past it, as in a town. The answer is read from the record, so the same command sent
 again gets the same one, whatever the clock has done since.
 
 Refusals: `time-runs-on` (this world's time runs on its own), `not-alone` (another player is in the

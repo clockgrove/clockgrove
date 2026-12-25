@@ -254,9 +254,7 @@ BEGIN
       'simulationTime', stored_state.simulation_time::text,
       'documentVersion', stored_state.document_version,
       'document', stored_state.document,
-      -- A place owner's batch steps from its own memory, so its acts leave the rows unread.
-      'rows', CASE WHEN p_request @> '{"withoutRows": true}'::jsonb THEN NULL
-        ELSE clockgrove.read_partition_rows(v_tenant, v_timeline, v_primary_partition) END,
+      'rows', clockgrove.read_partition_rows(v_tenant, v_timeline, v_primary_partition),
       'documentHash', stored_state.document_hash,
       'stateHash', stored_state.state_hash,
       'packContentHash', content_hash

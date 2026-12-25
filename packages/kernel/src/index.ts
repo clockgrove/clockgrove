@@ -7,6 +7,7 @@ export * from "./cognition/decision-distillation.js";
 export * from "./cognition/deeds.js";
 export * from "./cognition/episodes.js";
 export * from "./cognition/fold.js";
+export { guessRulesOf } from "./cognition/guesses.js";
 export * from "./cognition/maintenance.js";
 export {
   cognitionHash,
@@ -114,7 +115,6 @@ export {
 } from "./visitor/reach.js";
 export { remembersVisitorExit, visitorSpace } from "./visitor/rooms.js";
 export * from "./visitor/scene.js";
-export * from "./visitor/speaking.js";
 export { countListingSteps, type ListingSteps } from "./visitor/steps.js";
 export { validSpeechText } from "./visitor/text.js";
 export {

@@ -591,7 +591,9 @@ function alarmPlanOf(owner: AlarmFacts, wallTime: bigint): AlarmPlan {
   if (policy.time === "play")
     return {
       policyVersion: policy.version,
-      nextAlarmAt: clockAdvanceComplete(owner, policy.simulationAnchor) ? null : now(),
+      // A game's ending may have stopped it for good.
+      nextAlarmAt:
+        !policy.running || clockAdvanceComplete(owner, policy.simulationAnchor) ? null : now(),
       played: true,
     };
   if (!policy.running || (!owner.continuation && nextDueAt === null))
@@ -2313,7 +2315,7 @@ export class PostgreSqlCommandOwner {
     let owner = await read();
     for (let steps = 0; steps < OVERDUE_DEADLINE_LIMIT; steps++) {
       const { policy, simulationTime, unsettledRuleHead } = owner;
-      if (policy.time !== "play") return { owner, lived: true };
+      if (policy.time !== "play" || !policy.running) return { owner, lived: true };
       const until = policy.simulationAnchor;
       if (unsettledRuleHead !== undefined && unsettledRuleHead !== rules.given)
         return { owner, lived: false };
@@ -3066,6 +3068,12 @@ export class PostgreSqlCommandOwner {
         policyFor: async () => (await read()).perception,
         beliefPolicyFor: async () => (await read()).beliefs,
         relationshipPolicyFor: async () => (await read()).relationships,
+      },
+      // A game's ending may stop a private world, never a town.
+      mayStop: async () => {
+        const kept = () =>
+          new PostgreSqlKeptWorldStore(this.client).unattended(authorization, scope.worldId);
+        return (await (place?.remember(`kept:${scope.worldId}`, kept) ?? kept())) !== null;
       },
     };
   }

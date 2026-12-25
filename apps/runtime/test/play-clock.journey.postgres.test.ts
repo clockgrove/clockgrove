@@ -9,6 +9,24 @@ import { gold, guestScope, guestWorlds, pair, poster, scratch } from "./guest-sh
 import { truthOf } from "./world-fixture.js";
 
 const MINUTE = 60_000;
+const over = { name: "Over", says: "Time is up.", result: "neither", others: "neither" };
+/** A whole world that is one game, stopped once it has gone on for five minutes. */
+const limited = {
+  id: "limit",
+  name: "Five minutes",
+  about: "It stops.",
+  players: { min: 1, max: 1 },
+  start: { on: "world" },
+  endings: [
+    {
+      ...over,
+      id: "late",
+      how: "Five minutes pass.",
+      when: { is: "elapsed", ms: 5 * MINUTE },
+      world: "stops",
+    },
+  ],
+};
 /** The pack's day: night begins halfway through it. */
 const DAY = 40 * MINUTE;
 const nightfall = {
@@ -26,7 +44,7 @@ it("moves time by each act's length and by nothing else", {
       dayLengthMs: BigInt(DAY),
       policy: { actLengths: { move: 2 * MINUTE }, rousing: [nightfall] },
     }),
-    start("play", true, undefined, { time: "play" }),
+    start("play", true, undefined, { time: "play", policy: { games: [limited] } }),
   ]);
 
   // A pack that says "play" gives no other clock; one that says "either" leaves it to the starter.
@@ -60,6 +78,19 @@ it("moves time by each act's length and by nothing else", {
     return Number((await clockOf(world.worldId, fixture)).now) - Number(before.now);
   };
   expect(await north(play, {})).toBe(MINUTE);
+  // A game's time limit is met by the time its player's acts take, and stops the world there.
+  const timed = (await play.call("start_world", { key: "timed", entry: "one" })).value;
+  const stopped = async (minutes: number) => {
+    const nap = { token: timed.token, minutes, key: `nap-${minutes}` };
+    const { outcome } = (await play.call("shared_sleep", nap)).value;
+    const { now, clock } = await clockOf(timed.world.worldId, play.fixture);
+    expect([outcome.simulationTime ?? now, String(clock.simulationAnchor)]).toEqual([now, now]);
+    return [outcome.code ?? outcome.status, clock.running];
+  };
+  expect(await stopped(4)).toEqual(["committed", true]);
+  expect(await stopped(1)).toEqual(["committed", false]);
+  expect(await stopped(2)).toEqual(["world-over", false]);
+  expect((await play.call("shared_games", { token: timed.token })).value.over).toBe("game-1");
   // The choice is the world's from birth: its key gives the same world, or none with another clock.
   expect(await north(either, { time: "own" })).toBe(0);
 
@@ -171,6 +202,22 @@ it("moves time by each act's length and by nothing else", {
   const seen = await clockOf(worldId!);
   expect(BigInt(seen.now)).toBe(seen.clock!.simulationAnchor);
   await sleeping;
+
+  // Two who act at once take turns: the second acts where the first one's time has taken the world.
+  const other = (await call("enter_world", { invitation: mine.invitation })).value.token;
+  const from = now;
+  const goes = async (who: string): Promise<object> => {
+    const { outcome } = (await call("shared_go", { token: who, exit: "north" })).value;
+    return outcome.code === "world_command_conflict" ? goes(who) : outcome;
+  };
+  expect(await Promise.all([token, other].map(goes))).toMatchObject([done, done]);
+  await took(4 * MINUTE, "two at once");
+  const turns = await truthOf(fixture as never)(
+    `SELECT string_agg((simulation_time - ${from})::text, ',' ORDER BY partition_sequence)
+     FROM clockgrove.events WHERE world_id = '${worldId}' AND event_type = 'VisitorTransition'
+       AND payload ->> 'kind' = 'moved' AND simulation_time >= ${from}`,
+  );
+  expect(turns).toBe(`0,${2 * MINUTE}`);
 
   // Nothing else moves this clock: not the town's control, and not the time that passes outside.
   const moved = await post(

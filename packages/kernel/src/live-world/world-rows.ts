@@ -425,6 +425,8 @@ export interface LiveRows<TState> {
   readonly stage: (next: TState) => StagedRows;
   /** The place an act on `seeds` runs on, or `undefined` (or a `whole` place) for the whole state. */
   readonly place?: (seeds: PlaceSeeds) => LivePlace<TState> | undefined;
+  /** The live state as it stands, to read whole after it has moved on; without it, `state` is read. */
+  readonly version?: () => { readonly state: () => TState };
   /** The report of an act that read the whole state and was refused before it wrote anything. */
   readonly wholeRead?: () => RowAccessReport;
 }
@@ -1120,6 +1122,14 @@ export class LiveWorld implements LiveRows<WorldState> {
         throw new RowStoreError("a world's clock never moves back");
       return { simulationTime };
     });
+  }
+
+  /**
+   * Changes fields of the state that belong to no thing, which their owner has validated, after an act
+   * and beside it. Writes the header row alone.
+   */
+  amend(fields: Pick<WorldState, "games" | "revision" | "simulationTime">): void {
+    this.#onHeader(() => fields);
   }
 
   /** Changes the header row's own fields, reading and writing that row alone. */

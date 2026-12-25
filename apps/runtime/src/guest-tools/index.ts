@@ -36,6 +36,7 @@ import "./shared-retry.js";
 import "./shared-open.js";
 import "./shared-commons.js";
 import "./shared-plot.js";
+import "./shared-games.js";
 import "./shared-media.js";
 import "./shared-media-send.js";
 import "./shared-media-bring.js";

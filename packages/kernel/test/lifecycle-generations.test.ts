@@ -187,6 +187,8 @@ it("takes the same steps to pass time after a birth moved the dead out, whatever
       ...world.state,
       entities: [...world.state.entities, ...far],
     } as unknown as LifeWorld["state"]);
+    // Rows are hashed when the fingerprint is read.
+    void live.fingerprint;
     const before = live.steps();
     const template = { ...world.template, randomState: world.random };
     const passing = commandInput(
@@ -200,6 +202,7 @@ it("takes the same steps to pass time after a birth moved the dead out, whatever
     const { events, access } = passed.result;
     expect(events.map((event) => event.type)).toEqual(["time.advanced"]);
     expect(access!.reads.filter(([table]) => table === "lineage")).toHaveLength(DEAD.length);
+    void live.fingerprint;
     const after = live.steps();
     return [after.reads - before.reads, after.hashed - before.hashed, after.materialized];
   });

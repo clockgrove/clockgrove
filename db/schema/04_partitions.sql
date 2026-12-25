@@ -136,6 +136,32 @@ CREATE FUNCTION clockgrove.resolve_ready_clock_principal(p_tenant text, p_world 
      )
 $$;
 
+-- What `retire_done_schedules` retires for one command, for each command of a batch that completed an
+-- occurrence: up to 100 of the partition's done rows older than 90 days. The runtime holds no DELETE; it
+-- can retire only what `guard_partition_schedule` lets go.
+CREATE FUNCTION clockgrove.retire_expired_schedules(p_tenant text, p_timeline text, p_partition text, p_commands integer) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+BEGIN
+  IF NOT clockgrove.has_runtime_context(p_tenant) THEN
+    RAISE EXCEPTION 'schedule retirement needs its tenant''s context' USING ERRCODE = '42501';
+  END IF;
+  DELETE FROM clockgrove.partition_schedules
+   WHERE ctid = ANY (ARRAY(
+     SELECT candidate.ctid FROM clockgrove.partition_schedules AS candidate
+      WHERE candidate.tenant_id = p_tenant
+        AND candidate.timeline_id = p_timeline
+        AND candidate.partition_id = p_partition
+        AND candidate.status = 'done'
+        AND candidate.updated_at < statement_timestamp() - interval '90 days'
+      ORDER BY candidate.updated_at
+      LIMIT 100::bigint * greatest(p_commands, 0)
+      FOR UPDATE SKIP LOCKED
+   ));
+END;
+$$;
+
 CREATE FUNCTION clockgrove.retire_done_schedules() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -143,6 +169,8 @@ CREATE FUNCTION clockgrove.retire_done_schedules() RETURNS trigger
 DECLARE
   part record;
 BEGIN
+  -- `commit_place_batch` retires for each of its commands itself: its statements write many commands' rows.
+  IF current_setting('clockgrove.batch_retires_schedules', true) = 'on' THEN RETURN NULL; END IF;
   FOR part IN
     SELECT DISTINCT tenant_id, timeline_id, partition_id FROM completed WHERE status = 'done'
   LOOP
@@ -474,11 +502,11 @@ ALTER TABLE clockgrove.snapshots ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON clockgrove.clock_admissions USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
 
-CREATE POLICY tenant_isolation ON clockgrove.partition_schedules USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
+CREATE POLICY tenant_isolation ON clockgrove.partition_schedules USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
 
-CREATE POLICY tenant_isolation ON clockgrove.partition_states USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
+CREATE POLICY tenant_isolation ON clockgrove.partition_states USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
 
-CREATE POLICY tenant_isolation ON clockgrove.partition_state_rows USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
+CREATE POLICY tenant_isolation ON clockgrove.partition_state_rows USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
 
 CREATE POLICY tenant_privacy_isolation ON clockgrove.snapshots USING (clockgrove.runtime_can_access(tenant_id, privacy_class)) WITH CHECK (clockgrove.runtime_can_access(tenant_id, privacy_class));
 
@@ -499,6 +527,9 @@ REVOKE ALL ON FUNCTION clockgrove.resolve_ready_clock_principal(p_tenant text, p
 GRANT ALL ON FUNCTION clockgrove.resolve_ready_clock_principal(p_tenant text, p_world text, p_timeline text, p_space text) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.retire_done_schedules() FROM PUBLIC;
+
+REVOKE ALL ON FUNCTION clockgrove.retire_expired_schedules(p_tenant text, p_timeline text, p_partition text, p_commands integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.retire_expired_schedules(p_tenant text, p_timeline text, p_partition text, p_commands integer) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.snapshot_due_partitions(p_compatibility jsonb, p_interval bigint, p_limit integer) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.snapshot_due_partitions(p_compatibility jsonb, p_interval bigint, p_limit integer) TO clockgrove_runtime;
