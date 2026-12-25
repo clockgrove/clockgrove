@@ -5,6 +5,7 @@ import { EnvironmentValidationError } from "../environment/environment.js";
 import { LIFECYCLE_MAX_KINDS, LIFECYCLE_MAX_STAGES } from "../lifecycle/lifecycle.js";
 import { FIXED_POINT_LIMIT } from "../spatial/parse.js";
 import type { WellbeingPolicy } from "../wellbeing/wellbeing.js";
+import type { WorkPolicy } from "../work.js";
 import type { WorldEntity } from "../world.js";
 
 export const UTILITY_POLICY_VERSION = 1;
@@ -165,6 +166,8 @@ export interface UtilityPolicy {
   }>;
   /** What characters want done with things, 1 to 64, sorted by unique actor and thing. */
   readonly wants?: readonly ThingWant[];
+  /** The residents' working day ([work](../../docs/work.md)); `validateWorkPolicy` checks it. */
+  readonly work?: WorkPolicy;
 }
 
 export type ScriptedKind = "belief" | "memory";
@@ -331,6 +334,7 @@ export function validateUtilityPolicy(
     value !== null && typeof value === "object" && Object.hasOwn(value, "repertoire");
   const hasFamilySafety =
     value !== null && typeof value === "object" && Object.hasOwn(value, "familySafety");
+  const hasWork = value !== null && typeof value === "object" && Object.hasOwn(value, "work");
   const hasPoints =
     value !== null && typeof value === "object" && Object.hasOwn(value, "decisionPoints");
   const hasWants = value !== null && typeof value === "object" && Object.hasOwn(value, "wants");
@@ -354,6 +358,7 @@ export function validateUtilityPolicy(
       ...(hasRepertoire ? ["repertoire"] : []),
       ...(hasFamilySafety ? ["familySafety"] : []),
       ...(hasWants ? ["wants"] : []),
+      ...(hasWork ? ["work"] : []),
     ],
     path,
   );

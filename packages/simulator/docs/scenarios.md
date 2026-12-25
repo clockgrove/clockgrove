@@ -147,7 +147,8 @@ post-command state. Fast-forward ranges use actors' positions at advance end, pi
 without memory preparation or citations, before interpreted coordinate answers. Without scripts,
 interpreted objects describe coordinates, frame and space at step time; cognitive actors use up to
 20 current beliefs and accessible direct episodes. Ranking counts shared lowercase alphanumeric
-words of at least three characters, then memory kind and ID. After disclosure rules, `answers`
+words of at least three characters, then memory kind and ID. An optional `from` says who asks, and [regard](../../kernel/docs/deeds.md#regard) for them opens the
+answer or refuses it. After disclosure rules, `answers`
 records mode, answer, cited revisions and withheld rule IDs. Runtime search uses PostgreSQL rank.
 
 1. Kernel `foldWorldCognition` folds each call’s events from its starting state.
@@ -390,4 +391,4 @@ lifespan, resources and routines. Every advance variant splits at identical arri
 fast-forward durations include all kernel work, including authoring. Results include the workload and
 actual creation attribution; immigrants receive no invented scripted cognition or provider calls.
 
-[word-budget]: # (3540)
+[word-budget]: # (3560)

@@ -1,5 +1,6 @@
 import {
   type BeliefRevisedPayload,
+  beliefWords,
   CONSOLIDATION_CLAIM_LABELS,
   CONSOLIDATION_LABELS,
   type CognitiveEventDraft,
@@ -508,9 +509,8 @@ const INSTRUCTIONS =
   "Decide whether this remembered episode is evidence about this belief of the same actor. Answer with exactly one option label.";
 
 function question(belief: BeliefRevisedPayload, episode: EpisodeRecordedPayload): string {
-  const { subject, relation, object } = belief.proposition;
   return [
-    `Belief: ${subject} ${relation} ${object}; confidence ${belief.confidence}/10000; status ${belief.status}; revision ${belief.revision} at simulation time ${belief.simulationTime}.`,
+    `Belief: ${beliefWords(belief)}; confidence ${belief.confidence}/10000; status ${belief.status}; revision ${belief.revision} at simulation time ${belief.simulationTime}.`,
     `Episode: ${episode.sourceEventType} at simulation time ${episode.simulationTime}; participants ${episode.participants.join(", ")}; label ${episode.label}.`,
   ].join("\n");
 }

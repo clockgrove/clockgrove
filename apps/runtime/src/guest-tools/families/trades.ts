@@ -21,7 +21,7 @@ export const tradesGuestFamily: GuestFamily<"trades"> = {
     schemas: { give: text, giveQuantity: quantity, want: text, wantQuantity: quantity },
     description: {
       order: 30,
-      text: "; or trade your plot's water and food: offer a grower or a neighbour holding a plot (`to`) some `give` for some `want`, and accept, decline or withdraw an offer (`tradeId`, listed by `shared_plot`); with a visitor here, `give` or `want` may instead be a kind of thing in your hands or theirs, such as `log`",
+      text: "; or trade your plot's water and food: offer a grower or a neighbour holding a plot (`to`) some `give` for some `want`, and accept or decline an offer made to you, or withdraw your own (`tradeId`, listed by `shared_plot`); with a visitor here, `give` or `want` may instead be a kind of thing in your hands or theirs, such as `log`",
     },
   },
 };

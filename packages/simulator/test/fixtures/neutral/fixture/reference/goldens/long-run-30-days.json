@@ -38,7 +38,7 @@
       "finalStateHash": "d2e48e7f1128d260b6ea6c81521284020a72e5fca32339751f2fcd1afd050f92",
       "name": "main",
       "parts": {
-        "cognition": "6c5cbd5991edfdbf2d673c55338118bf3f908d32e0b68a01cb04874081f90bf4",
+        "cognition": "8054e031d466ba75df4b31253e978b77fdb898d82fdba06e52eb3ea14198f484",
         "commands": "27887e78fe9409db0bb0caf3821add4dabcadeb8408bba711db486efa564072d",
         "decisions": "e9687d8ee2ac3d9578e90a11b6522aa0cb48bee47b9d4d1ddf9920663f3d6c13",
         "eventCounts": "fb37727c8bfced6e415ff49ae522d4842d568079b3de3e691790bf42298056b5",
@@ -67,7 +67,7 @@
       "finalStateHash": "e86b3570f8ae099586d7845c3c160cf1b4d119513bb2a42d7b9b937189b32fe4",
       "name": "aggregate",
       "parts": {
-        "cognition": "0004d5557cb2640890fe93cf5ea72ea9cd26c462c1b20113ec77c06eb82522fb",
+        "cognition": "2adfa76bbb39a28d446d9cd52ab578e9168b7ed6db7bc32709a646750af59281",
         "commands": "59379602e47e6a15d2b35a870adf13291ddeb1ad88f13d5b358de936176d8486",
         "decisions": "cc2f473276e652827182f3f0f27a489b185a147b7de0a9f8c334bcc1c432713a",
         "eventCounts": "9ec0ef46d5317cd34924b8c3725730ae83f790fc782ef227d15ec398a07cac3d",
@@ -88,7 +88,7 @@
       }
     }
   ],
-  "sha256": "2c3e02471097771b2be097b53704f823446cb01bb29296af4a9f2c47f6a46d6b",
+  "sha256": "90bd3a7386cfb685e355a5a59b302f3db9dc96f4b8b92e3920c4aa1357e06042",
   "size": 171990,
   "version": 2
 }

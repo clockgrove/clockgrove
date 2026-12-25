@@ -81,6 +81,8 @@ Frozen `{code, path, check?}`, never thrown.
 
 The `perception` section of [evidence reports](evidence.md#evidence-report-files) uses stream `perception` (seed `perception-audience-v1`).
 
+Perceived deeds form [beliefs](deeds.md#the-belief).
+
 Local [confrontation outcomes](../../simulator/docs/in-page-host.md#local-confrontations) form resident-only episodes.
 
 ## Anchored observers and sound through exits

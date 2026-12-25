@@ -1,6 +1,8 @@
 import type {
   AttributionEnvelope,
   BeliefRelation,
+  DeedClaim,
+  DeedKind,
   ObjectId,
   PartitionId,
   PolicyVersionSet,
@@ -208,6 +210,7 @@ import {
   type WellbeingPolicy,
   type WellbeingState,
 } from "./wellbeing/wellbeing.js";
+import { isWorkAction, validateWorkPolicy, type WorkActionKind } from "./work.js";
 import {
   type ProcessCommandEventData,
   validateWorldProcesses,
@@ -282,7 +285,8 @@ export interface RoutineAction {
     | "investigate"
     | "leave-den"
     | "return-den"
-    | BeliefActKind;
+    | BeliefActKind
+    | WorkActionKind;
   readonly targetObjectId?: ObjectId;
   /** Exactly with a belief act: the thing it is done to. The target is the place. */
   readonly thingId?: ObjectId;
@@ -329,6 +333,8 @@ export interface WorldEntity {
   readonly resource?: ResourceState;
   /** An act, not the pack, made this amount: it leaves the world once nothing is left of it. */
   readonly made?: true;
+  /** The amount it was first divided from, by any number of divisions: whose that is, this is. */
+  readonly partOf?: ObjectId;
   /** One who left its group: an amount of one, with a name. */
   readonly individual?: IndividualState;
   readonly lifecycle?: LifecycleComponentState;
@@ -492,7 +498,9 @@ export type WorldEvent = WorldEventScope &
               payload: Readonly<{
                 recipientId: string;
                 subjectId: string;
-                relation: BeliefRelation;
+                relation: BeliefRelation | DeedKind;
+                /** What the speaker says of the deed `subjectId`, for a kind of deed. */
+                deed?: DeedClaim;
                 /** Exactly with `is-at`: where the subject is said to be. */
                 placeId?: string;
               }>;
@@ -743,6 +751,8 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
         "decision interval plus timing jitter exceeds simulation-time range",
       );
   }
+  if (policy.utility !== undefined && Object.hasOwn(policy.utility, "work"))
+    validateWorkPolicy(policy.utility.work, policy);
   if (Object.hasOwn(policy, "lifecycle"))
     validateLifecyclePolicy(policy.lifecycle, policy.wellbeing);
   const familySafety = policy.utility?.familySafety;
@@ -1030,6 +1040,11 @@ function validateEntityShape(state: WorldState, entity: WorldEntity): SpatialFra
   if (entity.resource !== undefined) validateOwnedPart(entity.resource, resourceSchema.parse);
   if (entity.made !== undefined && (entity.made !== true || entity.resource === undefined))
     throw new DomainValidationError("entity.made", "only an amount is made by an act");
+  if (entity.partOf !== undefined) {
+    requireName(entity.partOf, "entity.partOf");
+    if (entity.made !== true)
+      throw new DomainValidationError("entity.partOf", "only an act divides an amount");
+  }
   if (entity.individual !== undefined) {
     validateOwnedPart(entity.individual, individualSchema.parse);
     if ((entity.resource?.quantity ?? 2) > 1)
@@ -1771,11 +1786,11 @@ export function reducePlaceEvent(
     case "trade.offered": {
       const payload = event.payload;
       requireEntity(state, payload.actorId as ObjectId);
-      requireEntity(state, payload.toActorId as ObjectId);
+      if ("toActorId" in payload) requireEntity(state, payload.toActorId as ObjectId);
       if (
         state.trades === undefined ||
         state.trades.some((entry) => entry.tradeId === payload.tradeId) ||
-        payload.actorId === payload.toActorId ||
+        ("toActorId" in payload && payload.actorId === payload.toActorId) ||
         event.attribution.effectiveActorId !== payload.actorId
       )
         throw new DomainValidationError("event.tradeId", "invalid trade offer");
@@ -1784,10 +1799,11 @@ export function reducePlaceEvent(
       return nextWorldState(state, { ...advanced, trades });
     }
     case "trade.settled":
+    case "trade.declined":
     case "trade.withdrawn": {
       const payload = event.payload;
       const open = state.trades?.find((entry) => entry.tradeId === payload.tradeId);
-      const settled = event.type === "trade.settled" ? event.payload : undefined;
+      const settled = event.type === "trade.withdrawn" ? undefined : event.payload;
       const party =
         settled === undefined
           ? open !== undefined && "actorId" in open && open.actorId === payload.actorId
@@ -3080,7 +3096,21 @@ function validateAction(state: WorldState, entity: WorldEntity, action: RoutineA
         "action.targetObjectId",
         "routine destination must be a non-actor object in the same frame",
       );
-  } else if (["stay", "rest", "groom", "play"].includes(action.kind)) {
+  } else if (isWorkAction(action.kind) && action.kind !== "trade") {
+    if (action.targetObjectId === undefined)
+      throw new DomainValidationError("action.targetObjectId", "work names what it is done to");
+    const target = requireEntity(state, action.targetObjectId);
+    const kind = action.kind === "draw-water" ? "water" : "food";
+    if (
+      target.needs !== undefined ||
+      target.spaceId !== entity.spaceId ||
+      target.resource?.kind !== kind
+    )
+      throw new DomainValidationError(
+        "action.targetObjectId",
+        `${action.kind} must reference a ${kind} holder in the same space`,
+      );
+  } else if (["stay", "rest", "groom", "play", "trade"].includes(action.kind)) {
     if (action.targetObjectId !== undefined)
       throw new DomainValidationError(
         "action.targetObjectId",

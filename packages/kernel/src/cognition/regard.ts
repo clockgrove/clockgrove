@@ -1,0 +1,128 @@
+import {
+  type BeliefRevisedPayload,
+  type DeedPolicy,
+  type DeedRegard,
+  isDeedKind,
+  RELATIONSHIP_TYPES,
+  type RelationshipRevisedPayload,
+  type RelationshipType,
+} from "@clockgrove/contracts";
+import { type RelationshipPolicy, relationshipsOn } from "./relationships.js";
+
+/** How a character meets someone: with an open mind, a question, a refusal, or not at all. */
+export type RegardResponse = "welcome" | "question" | "refuse" | "avoid";
+
+/** What one character makes of one person at one time, worked out from what it believes. */
+export interface Regard extends Readonly<Record<RelationshipType, number>> {
+  /** How far what they did has lowered its trust in them. */
+  readonly distrust: number;
+  readonly response: RegardResponse;
+  /** The deeds it still holds against them, the weightiest first. */
+  readonly wrongs: readonly BeliefRevisedPayload[];
+  /** The deeds it still holds in their favour, the weightiest first. */
+  readonly kindnesses: readonly BeliefRevisedPayload[];
+}
+
+export interface RegardInput {
+  readonly holderId: string;
+  readonly personId: string;
+  /** The simulation time it is asked at. */
+  readonly at: number;
+  /** The latest revision of each belief; other holders' are passed over. */
+  readonly beliefs: Iterable<BeliefRevisedPayload>;
+  /** The latest revision of each relationship; other pairs' are passed over. */
+  readonly relationships: Iterable<RelationshipRevisedPayload>;
+  readonly deeds: DeedPolicy;
+  readonly policy: RelationshipPolicy;
+}
+
+interface Weighed {
+  readonly belief: BeliefRevisedPayload;
+  readonly weight: number;
+}
+
+const ranked = (weighed: Weighed[]): BeliefRevisedPayload[] =>
+  weighed
+    .sort(
+      (left, right) =>
+        right.weight - left.weight || (left.belief.beliefId < right.belief.beliefId ? -1 : 1),
+    )
+    .map(({ belief }) => belief);
+
+/** An edge's magnitude at `at`, with each decay due since its last revision. */
+export function relationshipMagnitude(
+  edge: RelationshipRevisedPayload,
+  at: number,
+  policy: RelationshipPolicy,
+): number {
+  if (edge.cause === "owner-death") return edge.magnitude;
+  const steps = Math.floor((at - edge.simulationTime) / policy.decayIntervalMs);
+  return Math.max(0, edge.magnitude - Math.max(0, steps) * policy.types[edge.type].decay);
+}
+
+/** What is left of a deed's weight, by how sure its holder is and how long it has known. */
+function weightOf(weight: number, sure: number, held: number, fades: DeedRegard["fadesOverMs"]) {
+  const left = fades === null ? 1n : BigInt(Math.max(0, fades - Math.max(0, held)));
+  return Number(
+    (BigInt(weight) * BigInt(sure) * left) / (10_000n * (fades === null ? 1n : BigInt(fades))),
+  );
+}
+
+/**
+ * What `holderId` makes of `personId` at a time: its relationship then, moved by each deed it
+ * believes that person did. Nothing here is stored. A deed weighs what the world's policy gives its
+ * kind, by how sure the holder is both that it happened and who did it, and fades by world time
+ * from when the holder came to believe it of them. So a correction, or the time, changes regard with
+ * no record to put right. A holder whose policy keeps no relationships regards everyone alike.
+ */
+export function regardFor(input: RegardInput): Regard {
+  const { holderId, personId, at, deeds, policy } = input;
+  const regard = { trust: policy.strangerTrust, affection: 0, familiarity: 0, fear: 0 };
+  const wrongs: Weighed[] = [];
+  const kindnesses: Weighed[] = [];
+  let distrust = 0;
+  if (!relationshipsOn(policy, holderId))
+    return { ...regard, distrust: 0, response: "welcome", wrongs: [], kindnesses: [] };
+  for (const edge of input.relationships)
+    if (edge.fromActorId === holderId && edge.toActorId === personId)
+      regard[edge.type] = relationshipMagnitude(edge, at, policy);
+  for (const belief of input.beliefs) {
+    const { proposition, deed, confidence } = belief;
+    const doer = deed?.doer;
+    if (
+      doer?.personId !== personId ||
+      proposition.object !== holderId ||
+      !isDeedKind(proposition.relation) ||
+      belief.status === "contradicted" ||
+      belief.evidenceStatus === "contradicted"
+    )
+      continue;
+    const rule = deeds.regard[proposition.relation];
+    const sure = Math.min(confidence, doer.confidence);
+    let weight = 0;
+    for (const type of RELATIONSHIP_TYPES) {
+      const moved = weightOf(rule[type], sure, at - doer.since, rule.fadesOverMs);
+      regard[type] += moved;
+      if (type === "trust") distrust -= moved;
+      weight += Math.abs(moved);
+    }
+    if (weight > 0)
+      (rule.trust < 0 || rule.fear > 0 ? wrongs : kindnesses).push({ belief, weight });
+  }
+  for (const type of RELATIONSHIP_TYPES)
+    regard[type] = Math.min(policy.types[type].cap, Math.max(0, regard[type]));
+  distrust = Math.min(10000, Math.max(0, distrust));
+  const { questionAtDistrust, refuseAtDistrust, avoidAtFear } = deeds.responses;
+  // Only what it believes they did turns it against someone: a stranger is met with an open mind.
+  const response: RegardResponse =
+    wrongs.length === 0
+      ? "welcome"
+      : regard.fear >= avoidAtFear
+        ? "avoid"
+        : distrust >= refuseAtDistrust
+          ? "refuse"
+          : distrust >= questionAtDistrust
+            ? "question"
+            : "welcome";
+  return { ...regard, distrust, response, wrongs: ranked(wrongs), kindnesses: ranked(kindnesses) };
+}

@@ -1,8 +1,9 @@
-import { ROUTINE_REPERTOIRE_KINDS } from "@clockgrove/domain";
+import { ROUTINE_REPERTOIRE_KINDS, WORK_ACTION_KINDS } from "@clockgrove/domain";
 import type { RoutineDiversityDeclaration } from "./document.js";
 
 const KINDS: readonly string[] = [
   ...ROUTINE_REPERTOIRE_KINDS,
+  ...WORK_ACTION_KINDS,
   "stay",
   "seek-food",
   "seek-water",

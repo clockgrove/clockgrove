@@ -25,7 +25,7 @@ export const plotsGuestFamily: GuestFamily<"plots"> = {
     },
     description: {
       order: 20,
-      text: ", or farm an open plot (`shared_plot` lists their ids while you hold none): claim it, water it from its can, harvest into its basket (which also yields seed), clear it once its crop is spent, plant it again from its seed, fill its can from a well or barrel (`sourceObjectId`, listed by `shared_plot`), and allow a neighbour (`personaId`) to clear, harvest, plant or water it",
+      text: ", or farm an open plot (`shared_plot` lists their ids while you hold none): claim it, water it from its can, harvest into its basket (which also yields seed), clear it once its crop is spent, plant it again from its seed, fill its can from a well or barrel (`sourceObjectId`, listed by `shared_plot`), and allow a neighbour or a willing grower (`personaId`, either's id) to clear, harvest, plant or water it",
     },
   },
 };

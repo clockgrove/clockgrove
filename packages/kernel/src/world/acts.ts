@@ -1,6 +1,7 @@
 import type {
   ContainmentCommandType,
   ContainmentPayload,
+  WorldBehaviorPolicy,
   WorldEntity,
   WorldState,
 } from "@clockgrove/domain";
@@ -51,6 +52,14 @@ export interface ActCheckRegistries {
 
 /** One part of the containment commands: what one subject, or one visitor family, gives them. */
 export interface WorldActs {
+  /** The path its own rules refuse an actor's command at; undefined when they allow it. */
+  readonly refuses?: (
+    state: WorldState,
+    policy: WorldBehaviorPolicy,
+    type: string,
+    payload: unknown,
+    actorId: string,
+  ) => string | undefined;
   readonly acts: Readonly<Partial<Record<ContainmentCommandType, WorldAct>>>;
   readonly checks: readonly {
     /** Its place among the checks of every part, where no two share a number. */
