@@ -246,9 +246,10 @@ it("a lift too heavy for one is offered to another; on their yes they carry it a
 
 it("names who left a photograph two bore or one held: whoever went away or let go", async () => {
   const media = { kind: "photograph", description: "Two moons." } as const;
-  const borne = async (help: "lift" | "hold") => {
+  const borne = async (help: "lift" | "hold", more: { cal?: true } = {}) => {
     const thing = help === "lift" ? chest : hammer;
     const game = await lighthouse({}, [], {
+      ...more,
       edit: (policy) => ({
         ...policy,
         entities: policy.entities.map((item) => (item.id === thing ? { ...item, media } : item)),
@@ -276,6 +277,16 @@ it("names who left a photograph two bore or one held: whoever went away or let g
   expect(held.left(held.ada)).toMatchObject({ by: { id: BO, name: "Bo" }, turn: 3 });
   const { journal } = held.ada.session.snapshot();
   expect(held.world.replay(journal)).toEqual(held.ada.session.snapshot());
+  // Bo gives it back to Ada, who goes with it before anyone acts again: she left it, not Bo. Too
+  // far apart to give back, it is Bo who set it down, though Ada goes at once.
+  for (const apart of [false, true]) {
+    const back = await borne("hold", { cal: true });
+    if (apart) expect(back.ada.act({ kind: "move", exit: "north" }).refusal).toBeUndefined();
+    expect(back.bo.act({ kind: "let-go" }).refusal).toBeUndefined();
+    back.ada.session.leave();
+    const by = apart ? { id: BO, name: "Bo" } : { id: ADA, name: "Ada" };
+    expect(back.left(back.cal!)).toMatchObject({ by });
+  }
 });
 
 it("names who left a photograph a character held or bore for them", async () => {

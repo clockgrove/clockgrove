@@ -176,6 +176,7 @@ import {
   type Alongside,
   BECAME,
   type FeedObserver,
+  GAVE_BACK,
   placeLight,
   THING_MARK,
   type WitnessedDeed,
@@ -7251,7 +7252,7 @@ export function createPrivateGameWorld(
             if (mine)
               tell(
                 { guestId: hold.for },
-                back ? `gave ${thing} back to you` : `let go of ${thing}, and it is set down`,
+                back ? GAVE_BACK : `let go of ${thing}, and it is set down`,
                 hold.objectId,
               );
             else

@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 20
 // test-claim: Whoever finds a photo or recording opens it over /mcp, in the shared space and a private game: its words
-//  always, its file by a short link for that player only while it is kept, and who left it and when.
+//  always, its file only in the answer to their own request while it is kept, and who left it and when.
 // Issue 1931. Real dev:world: PostgreSQL, workerd, HTTP and /mcp; the desk is a loopback stand-in.
 import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -89,11 +89,13 @@ async function lighthouse(): Promise<string> {
 // biome-ignore lint/suspicious/noExplicitAny: answers are read by the shape each assertion expects.
 type Body = Record<string, any>;
 
-it("lets whoever finds a photo or recording open it, in words always and by a short link where the app can show it", async () => {
+it("lets whoever finds a photo or recording open it, in words always and as the file only to their own credential", async () => {
   const desk = await standInDesk(() => WORDS);
   onTestFinished(desk.close);
   const settings = JSON.parse(desk.settings.MEDIA_DESK);
   const pack = await lighthouse();
+  const logged: string[] = [];
+  const answers: string[] = [];
   const games = await mkdtemp(path.join(tmpdir(), "media-open-games-"));
   onTestFinished(() => rm(games, { recursive: true, force: true }));
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
@@ -106,6 +108,7 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
         port: 0,
         sessionMs: 5 * 60_000,
         privateGameDirectory: games,
+        onRuntimeLog: (line) => logged.push(line),
         mediaDesk: {
           desk: settings,
           signingKey: JSON.parse(desk.settings.MEDIA_DESK_SIGNING_JWK),
@@ -123,11 +126,20 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
     const { client } = eventClient("media-open-guest");
     await client.connect(new StreamableHTTPClientTransport(new URL(`${live.origin}/mcp`)));
     onTestFinished(() => client.close());
+    /** The picture or sound the last answer carried beside its text. */
+    let carried: Body | undefined;
     const tool = async (name: string, args: Body): Promise<Body> => {
       const result = await client.callTool({ name, arguments: args });
-      return JSON.parse((result.content as { text: string }[])[0]!.text);
+      const [first, ...more] = result.content as { type: string; text: string }[];
+      carried = more.find(({ type }) => type !== "text");
+      answers.push(JSON.stringify(result));
+      return JSON.parse(first!.text);
     };
-    const opens = async (url: string) => (await fetch(url)).status;
+    const PHOTO = { type: "image", mimeType: "image/jpeg", data: btoa("a photo") };
+    const NOTHING = {
+      error: "media_not_opened",
+      reason: expect.stringContaining("nothing to open"),
+    };
 
     // In the shared space Ada brings a photo and puts it down; Bo finds it.
     const ada = await tool("shared_join", {});
@@ -164,18 +176,15 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
     const dropping = { ...body, command: encodeCanonicalNode(command) };
     expect((await post("/v1/runtime/commands", dropping, ada.token)).status).toBe(200);
 
-    // An app that shows pictures gets a link of its own for five minutes; one that can't, the words.
+    // An app that shows pictures gets the picture in the answer; one that can't, the words.
     const play = { token: bo.token, target: thingId, key: "open-1" };
     const shown = await tool("shared_play", { ...play, presents: "pictures" });
     expect(shown.perceived).toEqual([expect.stringContaining(DOOR)]);
-    expect(shown.media).toEqual({
-      kind: "picture",
-      words: WORDS,
-      file: { url: `${settings.url}/file/${item}`, expiresInS: 300 },
-    });
-    const [asked] = desk.links as Body[];
-    expect(asked!.exp - asked!.iat).toBe(300);
-    expect(await opens(shown.media.file.url)).toBe(200);
+    expect(shown.media).toEqual({ kind: "picture", words: WORDS, file: "attached" });
+    expect(carried).toEqual(PHOTO);
+    // The world asked the desk for that one item, for Bo, in a request that dies in five minutes.
+    const [asked] = desk.asked as Body[];
+    expect(asked).toMatchObject({ item, exp: asked!.iat + 300 });
     const inWords = await tool("shared_play", play);
     expect(inWords.perceived).toEqual(shown.perceived);
     expect(inWords.media).toEqual({
@@ -183,18 +192,58 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
       words: WORDS,
       reason: expect.stringContaining("Your app can't show this kind of media"),
     });
-    expect(desk.links).toHaveLength(1);
+    expect(carried).toBeUndefined();
+    expect(desk.asked).toHaveLength(1);
 
     // Ada perceives that it was shown; she can't open Bo's play as her own.
     expect((await tool("shared_wait", { token: ada.token })).perceived).toContain(
       shown.perceived[0],
     );
     const theirs = { version: 1, ...scope, event: shown.outcome.eventId, presents: "pictures" };
-    expect((await post("/v1/runtime/media/open", theirs, ada.token)).status).toBe(404);
+    const get = async (token: string, body: Body = theirs) => {
+      const response = await post("/v1/runtime/media/file", body, token);
+      const type = response.headers.get("content-type");
+      const text = await response.text();
+      if (type !== "image/jpeg") answers.push(text);
+      return type === "image/jpeg"
+        ? { status: response.status, text, cache: response.headers.get("cache-control") }
+        : { status: response.status, ...(JSON.parse(text) as Body) };
+    };
+    const FILE = { status: 200, text: "a photo", cache: "private, no-store" };
+    // The same request opens the file with Bo's own credential and no other, each time anew.
+    expect(await get(bo.token)).toEqual(FILE);
+    expect(await get(bo.token)).toEqual(FILE);
+    for (const path of ["open", "file"])
+      expect((await post(`/v1/runtime/media/${path}`, theirs, ada.token)).status).toBe(404);
+    expect(await get(ada.token)).toEqual({ status: 404, ...NOTHING });
+    expect((await get("none")).status).toBe(401);
+    const bare = await fetch(`${live.origin}/v1/runtime/media/file`, {
+      method: "POST",
+      body: JSON.stringify(theirs),
+    });
+    expect(bare.status).toBe(401);
+    // Ada opens what she brought by its item; to Bo it is nothing.
+    const mineToo = { version: 1, ...scope, item, presents: "pictures" };
+    expect(await get(ada.token, mineToo)).toEqual(FILE);
+    expect(await get(bo.token, mineToo)).toEqual({ status: 404, ...NOTHING });
+    // An app that says it shows no pictures is given none.
+    expect((await get(bo.token, { ...theirs, presents: "text" })).status).toBe(403);
+    // A file too large for a tool's answer comes in words, with why.
+    const small = desk.files.get(item)!;
+    desk.files.set(item, { ...small, bytes: Buffer.alloc(3_750_001) });
+    const large = await tool("shared_play", { ...play, presents: "pictures" });
+    expect(large.media).toEqual({
+      kind: "picture",
+      words: WORDS,
+      reason: expect.stringContaining("too large"),
+    });
+    expect(carried).toBeUndefined();
+    desk.files.set(item, small);
     // Bo's own play gives its words though the feed has long given it to them.
     const opened = async () =>
       (await (await post("/v1/runtime/media/open", theirs, bo.token)).json()) as Body;
-    expect(await opened()).toEqual(shown.media);
+    const openable = { kind: "picture", words: WORDS, file: true };
+    expect(await opened()).toEqual(openable);
 
     // Under a yes to a notice that never said finders open the file, Bo has the words alone.
     const sql = (statement: string) =>
@@ -202,9 +251,19 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
     await sql("UPDATE clockgrove.media_desk_consents SET finders_open=false");
     const unshared = { kind: "picture", words: WORDS, reason: expect.stringContaining("no file") };
     expect(await opened()).toEqual(unshared);
+    expect(await get(bo.token)).toMatchObject({ status: 403, error: "media_file_refused" });
     const agree = { version: 1, ...scope, agree: version };
     expect((await post("/v1/runtime/media/consent", agree, ada.token)).status).toBe(200);
-    expect(await opened()).toEqual(shown.media);
+    expect(await opened()).toEqual(openable);
+    // Ada takes her yes back over the same route: nobody else opens the file, and she still does.
+    const taken = { ...agree, agree: false };
+    expect((await post("/v1/runtime/media/consent", taken, ada.token)).status).toBe(200);
+    expect(await get(bo.token)).toMatchObject({ status: 403, error: "media_file_refused" });
+    expect((await tool("shared_play", { ...play, presents: "pictures" })).media).toEqual(unshared);
+    expect(carried).toBeUndefined();
+    expect(await get(ada.token, mineToo)).toEqual(FILE);
+    expect((await post("/v1/runtime/media/consent", agree, ada.token)).status).toBe(200);
+    expect(await get(bo.token)).toEqual(FILE);
 
     // Who left it and when, from the world's own events.
     const left = await tool("shared_who_left", { token: bo.token, target: thingId });
@@ -245,12 +304,14 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
       expect(JSON.stringify(far)).not.toContain(DOOR);
     }
 
-    // Deleted, the link stops at once and the play opens nothing more.
+    // Deleted, the play opens nothing more, for anyone.
     await tool("shared_media_delete", { token: ada.token, thingId });
-    expect(await opens(shown.media.file.url)).toBe(404);
+    expect(await get(bo.token)).toEqual({ status: 404, ...NOTHING });
+    expect(await get(ada.token, mineToo)).toEqual({ status: 404, ...NOTHING });
     expect((await tool("shared_play", { ...play, presents: "pictures" })).media).toEqual({
       reason: expect.stringContaining("nothing to open here now"),
     });
+    expect(carried).toBeUndefined();
 
     // A private game answers the same: Cy brings one and leaves it, Di finds it.
     const start = await tool("start_game", { name: "Cy" });
@@ -276,9 +337,22 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
     await act(cy, { kind: "drop", objectId: print.id });
 
     const seen = await act(di, view, { presents: "both" });
-    const file = { url: `${settings.url}/file/${mine}`, expiresInS: 300 };
+    const file = "attached";
     expect(seen.media).toMatchObject({ words: WORDS, file });
-    expect(await opens(file.url)).toBe(200);
+    expect(carried).toEqual(PHOTO);
+    // Cy's own by its item; Di has no such item, and nobody opens it without a credential.
+    const game = async (who: Body | undefined, body: Body) => {
+      const response = await fetch(`${live.origin}/v1/private-games/${cy.gameId}/media/file`, {
+        method: "POST",
+        ...(who && { headers: { authorization: `Bearer ${who.token}` } }),
+        body: JSON.stringify({ version: 1, presents: "pictures", ...body }),
+      });
+      return [response.status, response.headers.get("cache-control"), await response.text()];
+    };
+    expect(await game(cy, { item: mine })).toEqual([200, "private, no-store", "a photo"]);
+    expect((await game(di, { item: mine }))[0]).toBe(404);
+    expect((await game(cy, { thing: print.id }))[0]).toBe(404);
+    expect((await game(undefined, { item: mine }))[0]).toBe(401);
     expect((await act(di, view)).media).toMatchObject({
       words: WORDS,
       reason: expect.stringContaining("Your app can't show this kind of media"),
@@ -308,7 +382,9 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
       words: WORDS,
       reason: expect.stringContaining("no file"),
     });
+    expect(carried).toBeUndefined();
     expect((await act(cy, view, { presents: "both" })).media).toMatchObject({ words: WORDS, file });
+    expect(carried).toEqual(PHOTO);
     expect((await consent(terms.version)).status).toBe(200);
     const who = await tool("why", { ...di, thing: print.id });
     expect(who).toMatchObject({ by: { name: "Cy" }, text: expect.stringMatching(/^Cy put /u) });
@@ -331,9 +407,23 @@ it("lets whoever finds a photo or recording open it, in words always and by a sh
 
     await act(di, view, { presents: "both", key: "last" });
     await tool("game_media_delete", { ...cy, thingId: print.id });
-    expect(await opens(file.url)).toBe(404);
+    expect((await game(cy, { item: mine }))[0]).toBe(404);
     const after = await act(di, view, { presents: "both", key: "last" });
     expect(after.media.reason).toContain("nothing to open here now");
     expect(JSON.stringify(after)).not.toContain(DOOR);
+    expect(carried).toBeUndefined();
+
+    // Nothing the journey answered or logged is an address that gives a file to whoever has it.
+    desk.files.set(item, small);
+    desk.files.set(mine, small);
+    expect(logged.length).toBeGreaterThan(0);
+    const said = [...answers, ...logged].join("\n");
+    const urls = new Set(said.match(/https?:\/\/[^\s"'\\<>]+/gu));
+    expect(urls).toContain(new URL(page.pageUrl).href);
+    for (const url of urls)
+      if (new URL(url).hostname === "127.0.0.1")
+        for (const method of ["GET", "POST"])
+          expect(await (await fetch(url, { method })).text()).not.toContain("a photo");
+    expect(said).not.toMatch(/\/file\b|media-file/u);
   });
 }, 60_000);

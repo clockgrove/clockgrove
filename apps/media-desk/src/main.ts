@@ -438,11 +438,7 @@ export function erasesForGood(description: { scheme: string; versioning?: string
  * Opens a store with the desk's store key and checks it can do what the desk needs of it. The key
  * is offered to an `s3` store (AWS S3 or Cloudflare R2) only.
  */
-export async function openDeskStore(
-  uri: string,
-  needs: { readonly share: boolean },
-  key?: NonNullable<DeskConfig["store"]>["key"],
-) {
+export async function openDeskStore(uri: string, key?: NonNullable<DeskConfig["store"]>["key"]) {
   const storeKey: CredentialSource = {
     name: "media-desk-store-key",
     resolve: async (request) =>
@@ -457,12 +453,9 @@ export async function openDeskStore(
       `The store ${uri} must report versioning off: on a versioned bucket an erased file stays readable`,
     );
   const { operations } = description;
-  const can = (operation: "list" | "remove" | "share") =>
-    operations?.[operation]?.state !== "unsupported";
+  const can = (operation: "list" | "remove") => operations?.[operation]?.state !== "unsupported";
   if (!store.list || !store.removeIf || !can("list") || !can("remove"))
     throw new ConfigError(`The store ${uri} can't list and remove`);
-  if (needs.share && (!store.share || !can("share")))
-    throw new ConfigError(`The store ${uri} can't share links; use an s3, az or gs store`);
   return store;
 }
 
@@ -625,8 +618,8 @@ async function main(): Promise<void> {
           hold:
             store.holdUri === undefined
               ? await openBlobStore("memory:media-desk-hold")
-              : await openDeskStore(store.holdUri, { share: false }, store.key),
-          kept: await openDeskStore(store.keepUri, { share: true }, store.key),
+              : await openDeskStore(store.holdUri, store.key),
+          kept: await openDeskStore(store.keepUri, store.key),
         },
   );
   console.log(

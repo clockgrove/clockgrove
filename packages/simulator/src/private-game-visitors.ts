@@ -2,6 +2,7 @@ import { type LeavingAct, nameReading, type VisitorSenseFact } from "@clockgrove
 import type { GameFact } from "@clockgrove/world-pack-sdk";
 import type { GameEvent, PrivateGameDefinition, PrivateGamePerson } from "./private-game.js";
 import { visitorName } from "./private-game-characters.js";
+import { GAVE_BACK, type WitnessedDeed } from "./private-game-feed.js";
 import { type Helping, inHelp } from "./private-game-together.js";
 
 /** A visitor as the others perceive them: a handle for this game and their name or ordinal. */
@@ -196,7 +197,14 @@ interface LeftTurn {
   }[];
   readonly helping?: Helping;
   readonly borne?: { readonly objectId: string; readonly by: string; readonly taken: boolean };
+  /** What its act did as it was done, whoever has left since. */
+  readonly witnessed?: { readonly deed: WitnessedDeed };
 }
+
+/** Whether the turn's letting go put `objectId` back in the hands of whom it was held for. */
+const gaveBack = ({ witnessed }: LeftTurn, objectId: string) =>
+  witnessed?.deed.kind === "together" &&
+  witnessed.deed.told?.some((told) => told.objectId === objectId && told.text === GAVE_BACK);
 
 /**
  * The visitors who have `objectId` between them: its holder, who bears it too, and whoever another
@@ -243,7 +251,10 @@ export function leavingsOf(
       const lies = !state.possessions.some((held) => held.objectId === objectId);
       const before = turns[turn - 1]?.helping;
       if (event.kind === "let-go" && lies && before && inHelp(before, objectId)) {
-        if (having.includes(by)) leave("drop", by);
+        const hold = before.holds.find((held) => held.objectId === objectId);
+        // Given back, it was in its owner's hands when they left; else letting go set it down.
+        if (hold && gaveBack(state, objectId)) having = [hold.for];
+        else if (having.includes(by)) leave("drop", by);
       } else if (event.kind === "asked" && state.borne?.taken && state.borne.objectId === objectId)
         // A character asked to lift it with them does so at once.
         having = [state.borne.by];

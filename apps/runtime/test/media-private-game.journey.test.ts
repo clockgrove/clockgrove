@@ -589,7 +589,10 @@ it.each(["hosted", "local"])(
             down ? new Response("{}", { status: 500 }) : fetch(input, init),
         } as never,
       };
-      const bytes = serializePrivateGameDefinition(definition);
+      const shows = { allowedMedia: ["picture"], guestMedia: ["picture"] };
+      const policy = { ...definition.policy, ...shows };
+      const pictured = { ...definition, policy } as PrivateGameDefinition;
+      const bytes = serializePrivateGameDefinition(pictured);
       const digest = createHash("sha256").update(bytes).digest("hex");
       const bucket = {
         get: async () => ({ arrayBuffer: async () => new Uint8Array(bytes).buffer }),
@@ -611,7 +614,7 @@ it.each(["hosted", "local"])(
         return { send, look: () => open().alarm(), close: async () => {} };
       };
       const localGame = () => {
-        const { games, send } = local("gone", now, settings).open();
+        const { games, send } = local("gone", now, settings, pictured).open();
         return { send, look: () => games.sweep(), close: () => games.close() };
       };
       const { send, look, close } = where === "hosted" ? hostedGame() : localGame();
@@ -649,7 +652,20 @@ it.each(["hosted", "local"])(
         );
       const has = async () => things(await call(id, token)).includes("Print");
 
+      // The real desk sends the cleaned file through the world to its player.
+      const file = async (item: string) => {
+        const response = await send(
+          new Request(`${origin}/v1/private-games${id}/media/file`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}` },
+            body: JSON.stringify({ version: 1, item, presents: "pictures" }),
+          }),
+        );
+        const sent = new Uint8Array(await response.arrayBuffer());
+        return [response.status, response.headers.get("content-type"), sent[0], sent[1]];
+      };
       const first = await bringOne();
+      expect(await file(first)).toEqual([200, "image/jpeg", 0xff, 0xd8]);
       expect((await tell(token)).status).toBe(401);
       deliver = async (signed) => (await tell(signed)).ok;
       expect(await deleteAtDesk(first)).toBe(true);
@@ -660,6 +676,7 @@ it.each(["hosted", "local"])(
       const second = await bringOne();
       deliver = async () => false;
       expect(await deleteAtDesk(second)).toBe(false);
+      expect((await file(second))[0]).toBe(404);
       const hour = 61 * 60_000;
       down = true;
       offset += hour;
@@ -726,7 +743,7 @@ it("opens a play's file for five minutes, and names the author's file only where
   const open = () =>
     call(`${id}/media/open`, token, { version: 1, thing, pass, presents: "pictures" });
   offset = 299_000;
-  expect(await open()).toMatchObject({ words: WORDS, file: { expiresInS: 300 } });
+  expect(await open()).toMatchObject({ words: WORDS, file: true });
   // Without the pass that play gave there is no telling when it was.
   const bare = await call(`${id}/media/open`, token, { version: 1, thing, presents: "pictures" });
   expect(bare).not.toHaveProperty("file");

@@ -36,7 +36,7 @@ export function describe({ kind, keep }) {
     checks: `${checks} The words are then read for personal details through Vercel AI Gateway.`,
     who:
       keep === "file"
-        ? `You and the world's owner can see your ${noun}. Nobody else can open it unless you bring it into the world.`
+        ? `You and the world's owner can see your ${noun}. Nobody else can open it unless you bring it into the world. Then whoever finds it can open it while signed in to the world.`
         : `You and the world's owner can read its words. Nobody else in this world can.`,
     choose: kind === "photo" ? "Choose a photo" : "Choose a recording",
     make: kind === "photo" ? "Take a photo now" : "Record now",

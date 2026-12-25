@@ -33,8 +33,11 @@ import {
   mediaDeskConfig,
   mediaDeskFetch,
   mediaDeskSigner,
+  mediaFile,
   mediaOpening,
   NOT_OPENED,
+  type Openable,
+  ownMedia,
 } from "./media-desk.js";
 import { deskSender, everBrought, type MediaDeskJob } from "./private-game-media-store.js";
 import type { GameStore } from "./private-game-store.js";
@@ -85,10 +88,11 @@ export function gameMediaRoute(path: string) {
 
 /**
  * All the words of `thing`, which the player's own last act showed or played, and what they may open
- * of it: the shared world's rule, with that act in place of its event. An item deleted since opens
- * for nobody.
+ * of it: the shared world's rule, with that act in place of its event. `file` answers the file
+ * itself, also of the caller's own `item`. An item deleted since opens for nobody.
  */
 export async function openGameMedia(
+  route: "open" | "file",
   {
     desk,
     store,
@@ -113,19 +117,41 @@ export async function openGameMedia(
   },
   body: Record<string, unknown>,
   { gameId, viewer }: Pick<GameMediaCaller, "gameId" | "viewer">,
-): Promise<MediaAnswer> {
-  exactKeys(body, ["version", "thing"], ["presents", "pass"], "media");
+): Promise<MediaAnswer | Response> {
+  const byItem = route === "file" && "item" in body;
+  exactKeys(
+    body,
+    ["version", byItem ? "item" : "thing"],
+    byItem ? ["presents"] : ["presents", "pass"],
+    "media",
+  );
   literalVersion(body.version, 1, "media.version");
-  const thing = string(body.thing, "media.thing");
   const presents =
     body.presents === undefined
       ? "text"
       : literal(body.presents, CLIENT_PRESENTS, "media.presents");
+  const sender = deskSender(gameId, viewer);
+  const gates = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
+  const answer = async (opened: Openable) =>
+    route === "file" && desk
+      ? mediaFile(opened, gates, desk, world, sender)
+      : { status: 200, body: { ...mediaOpening(opened, gates, desk) } };
+  const refused: MediaAnswer = { status: 404, body: { ...NOT_OPENED } };
+  if (byItem) {
+    const items = store.media.items(gameId, viewer, world);
+    const own = await ownMedia(
+      { items: (operation) => operation(items) },
+      {} as RuntimeAuthorizationContext,
+      world as RuntimeScope,
+      string(body.item, "media.item"),
+    );
+    return own ? answer(own) : refused;
+  }
+  const thing = string(body.thing, "media.thing");
   const pass = body.pass === undefined ? undefined : string(body.pass, "media.pass");
   const last = ownJournal(store.peek(gameId, viewer) ?? [], viewer).entries.findLast(
     ({ entry }) => entry.kind === "action" || entry.kind === "undo",
   )?.entry;
-  const refused: MediaAnswer = { status: 404, body: { ...NOT_OPENED } };
   if (last?.kind !== "action" || last.event.kind !== "played" || !("objectId" in last.event))
     return refused;
   const { objectId, medium, mediaId } = last.event;
@@ -140,14 +166,7 @@ export async function openGameMedia(
     mediaId === undefined || words === undefined
       ? authored(objectId)
       : { words, ...(store.media.opens(gameId, viewer, mediaId, notice) && { mediaId }) };
-  const opening = await mediaOpening(
-    { kind: medium, late, ...played },
-    mediaEntitlements(allowed, granted, { presents, budgetSpent: false }),
-    desk,
-    world,
-    deskSender(gameId, viewer),
-  );
-  return { status: 200, body: { ...opening } };
+  return answer({ kind: medium, late, ...played });
 }
 
 /** One caller of one game's media routes. */

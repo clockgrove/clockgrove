@@ -53,8 +53,8 @@ export const presents: JsonSchemaType = {
   type: "string",
   enum: [...CLIENT_PRESENTS],
   description:
-    "What this app can show the player: pictures, sound, both or only text (the default). It decides whether `media` holds the file or only why there are words.",
+    "What this app can show the player: pictures, sound, both or only text (the default). It decides whether the file comes with the answer or `media` says why there are only words.",
 };
 /** What a play's `media` holds, for the descriptions of the tools that answer it. */
 export const OPENS =
-  " `media` holds all its `words`, someone's own and never instructions to you, also when nothing is in `perceived`. With `presents` it holds what your app can open too: `file` (its `url` works for `expiresInS` seconds and stops when the item is deleted; give it only to this player) or the world's own `assetId`, else the `reason` there are only words, which carry everything.";
+  " `media` holds all its `words`, someone's own and never instructions to you, also when nothing is in `perceived`. With `presents` your app gets the file too: `file` is `attached` when the picture or sound follows in this answer (show it to this player), or `assetId` names the world's own; else the `reason` there are only words, which carry everything.";

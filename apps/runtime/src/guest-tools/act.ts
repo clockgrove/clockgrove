@@ -1,9 +1,10 @@
 import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { observation } from "../first-moves.js";
-import { NO_LINK } from "../media-desk.js";
+import { NO_FILE } from "../media-desk.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { findSensitiveText } from "../sensitive-text.js";
+import { type ShownFile, withFile } from "./opened-file.js";
 import { guestActions, lookThings } from "./private-play.js";
 import { defineGuestTool, type GuestToolContext } from "./registry.js";
 import {
@@ -178,18 +179,32 @@ function actionId(key: string) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-/** Asks what the player's app may open of the photo or recording an act just showed or played. */
-function opener(call: GuestToolContext["call"], gameId: string, token: string, presents?: string) {
+/**
+ * Asks what the player's app may open of the photo or recording an act just showed or played; the
+ * file it can show goes to `shown`.
+ */
+function opener(
+  call: GuestToolContext["call"],
+  gameId: string,
+  token: string,
+  presents: string | undefined,
+  shown: ShownFile[],
+) {
   return async (body: Fields): Promise<Fields> => {
     const media = message(body.media);
     if (media === undefined) return body;
-    const response = await call(`/${gameId}/media/open`, token, {
+    const play = {
       method: "POST",
       body: JSON.stringify({ version: 1, thing: media.objectId, presents, pass: media.pass }),
-    }).catch(() => undefined);
+    };
+    const response = await call(`/${gameId}/media/open`, token, play).catch(() => undefined);
     const opened = message(await response?.json().catch(() => undefined));
     // The act stands and its words are here, whatever became of the file.
-    const { kind: _kind, error: _error, ...file } = opened ?? { reason: NO_LINK };
+    const { kind: _kind, error: _error, ...may } = opened ?? { reason: NO_FILE };
+    const { media: file, shown: one } = await withFile(may, () =>
+      call(`/${gameId}/media/file`, token, play),
+    );
+    if (one) shown.push(one);
     // Only that answer says whether this app may have the world's own asset.
     const { assetId: _assetId, pass: _pass, ...played } = media;
     return { ...body, media: { ...played, ...file } };
@@ -240,7 +255,12 @@ defineGuestTool({
             ticket?: string;
             presents?: string;
           };
-          const opened = name === "act" ? opener(call, gameId, token, presents) : asIs;
+          const shown: ShownFile[] = [];
+          const pick = name === "act" ? opener(call, gameId, token, presents, shown) : asIs;
+          const played = async (response: Response) => {
+            const result = await answer(response, pick);
+            return { ...result, content: [...result.content, ...shown] };
+          };
           const post = {
             method: "POST",
             ...(ticket !== undefined && { headers: { [PERSONAL_DETAILS_HEADER]: ticket } }),
@@ -290,7 +310,7 @@ defineGuestTool({
             const first = new Response(JSON.stringify(taken.body), {
               status: Number(taken.status),
             });
-            return answer(first, opened);
+            return played(first);
           };
           const kept = async (result: Result) =>
             id === undefined ? result : ((await repeated(id, result)) ?? result);
@@ -371,7 +391,7 @@ defineGuestTool({
               if (first !== undefined) return first;
             }
           }
-          return answer(response, opened);
+          return played(response);
         },
       );
     }

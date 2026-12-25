@@ -4,7 +4,7 @@ Where the pack's [bringing rules](../../../packages/world-pack-sdk/docs/visitors
 allow it and the world has a [media desk](../media-desk.md), hosted or in `pnpm dev:world`, a player
 brings their own photo or recording into their game. The desk's routes are the shared world's
 ([Routes](../media-desk.md#routes)) at `POST /v1/private-games/{gameId}/media/{route}`, `route` being
-`status`, `consent`, `ticket`, `report`, `receipt`, `collect`, `link`, `open` or `erase`, with the same
+`status`, `consent`, `ticket`, `report`, `receipt`, `collect`, `open`, `file` or `erase`, with the same
 bodies without the four scope ids: `{"version": 1, …}`. Over `/mcp` they are `game_media`,
 `game_media_page`, `game_media_bring` and `game_media_delete`. A world without a desk answers 503
 `media_desk_off`. Caves and expeditions take nothing in, so they give no ticket.
@@ -25,10 +25,11 @@ game. The answer has `media: {objectId, medium, mediaId?, words?, assetId?}` and
 
 **Open it.** `POST …/media/open` with `thing`, `presents?` and `pass?` answers as the shared world's
 [`open`](../media-desk.md#opening-it), all the words included, while the caller's own last act is the
-play of that thing, else 404 `media_not_opened`; the file only with the `pass` the
+play of that thing, else 404 `media_not_opened`; with `file` only with the `pass` the
 play's `media` gave, which lasts five minutes. Another's file opens only while its bringer's yes is
-to the notice as it stands.
-`act` over `/mcp` asks it and adds the answer to `media`.
+to the notice as it stands. `POST …/media/file` gives the file itself to the same request, or to one
+with the caller's own `item` in place of `thing` and `pass`, each time decided anew.
+`act` over `/mcp` asks both and adds the answer to `media`, with the picture or sound in its own answer.
 
 **Who left it.** `GET /why?left=ID`, or `why` with `thing` over `/mcp`, `ID` being the thing's id in
 the caller's look: `{thing, by, turn, text, causes}` from the journal's acts still in play, `by` null
@@ -69,4 +70,4 @@ which item the ticket gave. The Durable Object's alarm does this hosted; the run
 An item has one owner, so the world owner's copy of a game something was brought into answers 409
 `media-brought`.
 
-[word-budget]: # (765)
+[word-budget]: # (802)

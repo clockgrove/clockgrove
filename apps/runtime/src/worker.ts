@@ -318,9 +318,11 @@ import {
   MEDIA_ROUTES,
   type MediaDeskPort,
   type MediaPath,
+  mediaFile,
   mediaOpening,
   NOT_OPENED,
   type Openable,
+  ownMedia,
 } from "./media-desk.js";
 import { decodeModelCallSearch, type ModelCallPage, type ModelCallSearch } from "./model-calls.js";
 import { decodeModelCostQuery, type ModelCostQuery } from "./model-costs.js";
@@ -3052,17 +3054,21 @@ export class RuntimeWorker {
       refuseWatcher(context);
       if (context.personaId === undefined) throw new AuthorizationRefusedError("media refused");
       note.authorization = "authorized";
-      if (desk === undefined || route === "open") {
-        const { scope, event, presents = "text" } = input;
-        const opened = event && (await this.bindings.openedMedia?.(scope, context, event));
+      if (desk === undefined || route === "open" || route === "file") {
+        const { scope, event, item, presents = "text" } = input;
+        // Asked anew each time: the play or the item, whose it is, and whether it may be opened.
+        const opened = event
+          ? await this.bindings.openedMedia?.(scope, context, event)
+          : desk && item && (await ownMedia(desk, worldAuthorization(context), scope, item));
         note.outcome = opened ? "read" : "refused";
         if (!opened) return jsonResponse(NOT_OPENED, 404);
         const { allowed, granted } = await this.mediaGrant(scope, context);
         const gates = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
-        return jsonResponse(
-          await mediaOpening(opened, gates, desk, scope, context.principalId),
-          200,
-        );
+        if (desk === undefined || route === "open")
+          return jsonResponse(mediaOpening(opened, gates, desk), 200);
+        const file = await mediaFile(opened, gates, desk, scope, context.principalId);
+        if (!file.ok) note.outcome = "refused";
+        return file;
       }
       const answer = await answerMedia(desk, route, input, context, worldAuthorization(context));
       note.outcome = answer.status < 400 ? "read" : "refused";

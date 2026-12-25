@@ -1,7 +1,7 @@
 // The world's side of the optional media desk (issue 1926; docs/protocols/media-desk.md). The world
-// signs upload tickets, link requests and erase requests with its Ed25519 key, accepts only a
+// signs upload tickets, file requests and erase requests with its Ed25519 key, accepts only a
 // receipt the desk signed for this world and this sender, and keeps the item's id, kind and words.
-// It never holds, fetches or serves the file itself. Before a player's first ticket it shows them
+// It passes a file through to a player who may open it and never keeps one. Before a player's first ticket it shows them
 // what happens to the file and takes their yes, and it records each ticket so the player alone can
 // follow it (issue 1929).
 
@@ -171,7 +171,7 @@ export interface MediaDeskSigner {
   ): Promise<string>;
   request(
     world: MediaWorld,
-    purpose: "link" | "erase",
+    purpose: "file" | "erase",
     sender: string,
     item: string,
   ): Promise<string>;
@@ -579,7 +579,7 @@ export async function mediaNotice(
   const words = {
     seenBy: !files
       ? "The media desk deletes your file once it is checked, and only its description stays. You can read it, and so can the world's owner, who runs the desk. Nobody else in this world can, unless you bring it into the world: then those in the room when it is shown or played, characters too, learn its words."
-      : "You, and the world's owner, who runs the media desk that checks your file and keeps it in their own storage. Nobody else can open it unless you bring it into the world: then whoever finds it can show or play it, and open the file through a link that works for a few minutes. Those in the room, characters too, learn its words.",
+      : "You, and the world's owner, who runs the media desk that checks your file and keeps it in their own storage. Nobody else can open it unless you bring it into the world: then whoever finds it can show or play it, and open the file while signed in to the world. Those in the room, characters too, learn its words.",
     checkedBy: [
       ...(photo ? PHOTO_SERVICES : []),
       ...(sound ? SOUND_SERVICES : []),
@@ -591,7 +591,7 @@ export async function mediaNotice(
             "What you bring stays in this game: when the game expires, its files and words are erased.",
           ]
         : []),
-      "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Deleting can't undo copies in your own messages or saved by you or anyone who opened it, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads and new links to your files for others; erase what you brought to remove that too.",
+      "Erase anything you brought whenever you like (media erase): the desk deletes the file and the world forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too. Deleting can't undo copies in your own messages or saved by you or anyone who opened it, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads, and others opening your files from then on; erase what you brought to remove that too.",
     ].join(" "),
   };
   const bytes = new TextEncoder().encode(JSON.stringify(words));
@@ -1028,10 +1028,12 @@ export type MediaRoute =
   | "report"
   | "receipt"
   | "collect"
-  | "link"
   | "erase";
-/** `open` also answers in a world without a desk, for what its pack's author put there. */
-export type MediaPath = MediaRoute | "open";
+/**
+ * `open` and `file` are the opening of what was played or brought; `open` also answers in a world
+ * without a desk, for what its pack's author put there.
+ */
+export type MediaPath = MediaRoute | "open" | "file";
 export const MEDIA_ROUTES: Readonly<Record<string, MediaPath>> = {
   "/v1/runtime/media/status": "status",
   "/v1/runtime/media/consent": "consent",
@@ -1039,8 +1041,8 @@ export const MEDIA_ROUTES: Readonly<Record<string, MediaPath>> = {
   "/v1/runtime/media/ticket": "ticket",
   "/v1/runtime/media/receipt": "receipt",
   "/v1/runtime/media/collect": "collect",
-  "/v1/runtime/media/link": "link",
   "/v1/runtime/media/open": "open",
+  "/v1/runtime/media/file": "file",
   "/v1/runtime/media/erase": "erase",
 };
 
@@ -1055,7 +1057,7 @@ export interface MediaRequest {
   readonly ticketId?: string;
   /** Consent: the version of the notice the player says yes to, or false to take the yes back. */
   readonly agree?: string | false;
-  /** Open: the caller's own play, and what their app can present (`text` when it doesn't say). */
+  /** Open and file: the caller's own play, and what their app can present (`text` when it doesn't say). */
   readonly event?: string;
   readonly presents?: ClientPresents;
   /** Report: what the desk answered, or `unreachable`. */
@@ -1089,8 +1091,8 @@ const routeKeys: Record<MediaPath, readonly string[]> = {
   report: ["ticketId", "outcome"],
   receipt: ["receipt"],
   collect: ["ticketId"],
-  link: ["item"],
   open: ["event"],
+  file: ["event"],
   erase: ["item"],
 };
 
@@ -1105,8 +1107,10 @@ export function decodeMediaRequest(route: MediaPath, value: unknown): MediaReque
   // An erase names its item, or the receipt that proves the item the sender's, for one the
   // world never kept, or the thing it became.
   const other = route === "erase" && ["receipt", "thing"].find((field) => field in v);
-  const fields = other ? [other] : routeKeys[route];
-  const optional = { receipt: ["ticketId"], open: ["presents"] }[route as string] ?? [];
+  // A file is asked for by the caller's play, or by the item they brought.
+  const fields = other ? [other] : route === "file" && "item" in v ? ["item"] : routeKeys[route];
+  const opens = route === "open" || route === "file";
+  const optional = route === "receipt" ? ["ticketId"] : opens ? ["presents"] : [];
   exactKeys(v, [...scopeKeys, ...fields], optional, "media");
   literalVersion(v.version, 1, "media.version");
   const scope = decodeBrowserScope({
@@ -1124,10 +1128,12 @@ export function decodeMediaRequest(route: MediaPath, value: unknown): MediaReque
       throw new ContractDecodeError("media.agree", "expected a notice version or false");
     return { scope, agree: notice };
   }
-  if (route === "open")
+  if (opens)
     return {
       scope,
-      event: decodeOpaqueId(v.event, "EventId", "media.event"),
+      ...(fields[0] === "item"
+        ? { item: uuid(v.item, "media.item", "desk item id") }
+        : { event: decodeOpaqueId(v.event, "EventId", "media.event") }),
       ...(v.presents !== undefined && {
         presents: literal(v.presents, CLIENT_PRESENTS, "media.presents"),
       }),
@@ -1561,19 +1567,6 @@ export async function answerMedia(
     const answer = await collected(port, authorization, scope, await find());
     return withdraw === undefined ? answer : { ...answer, withdraw };
   }
-  if (route === "link") {
-    const item = input.item as string;
-    const kept = await port.items((store) => store.find(authorization, scope, item));
-    if (kept?.state !== "kept") return refused(404, "media_item_not_found");
-    return {
-      status: 200,
-      body: {
-        request: await port.signer.request(scope, "link", sender, item),
-        deskUrl: `${port.url}/links`,
-        expiresInS: REQUEST_LIFETIME_S,
-      },
-    };
-  }
   const asked = scope as MediaDeletionScope;
   // An erase names a kept item, or brings the desk's receipt, of any age, for one the world never
   // kept: a sender who lost the race to register it can still have it erased.
@@ -1609,15 +1602,16 @@ export async function answerMedia(
   };
 }
 
-// What a player who just viewed or played a photo or recording may open of it (issue 1931): a link
-// to the file at the media desk that works for a few minutes, for one that was brought, or the
-// asset the pack's author put there. All its words come with the answer, read from the play itself, so
-// whenever the file can't be shown, it says why in plain words and nothing is lost.
+// What a player who just viewed or played a photo or recording may open of it (issue 1931): the
+// file the media desk keeps, for one that was brought, or the asset the pack's author put there.
+// All its words come with the answer, read from the play itself, so whenever the file can't be
+// shown, it says why in plain words and nothing is lost. The file itself is only ever the answer to
+// a request with the player's own credential, checked again each time: no address opens it.
 
-/** How long after a play its player may ask to open the file; the desk's links last as long. */
+/** How long after a play its player may open the file. Decision: long enough to look, and look again. */
 export const OPEN_WITHIN_S = 300;
-// Decision: the player waits at most 10 s for the desk to sign a link, then has the words alone.
-const LINK_TIMEOUT_MS = 10_000;
+// Decision: the player waits at most 10 s for the desk to begin the file, then has the words alone.
+const FILE_TIMEOUT_MS = 10_000;
 
 /** The media kind each medium is, as the world allows and grants them. */
 export const MEDIUM_KINDS = { photograph: "picture", recording: "voice", film: "video" } as const;
@@ -1638,7 +1632,7 @@ export type MediaOpening = {
   readonly kind: (typeof MEDIUM_KINDS)[keyof typeof MEDIUM_KINDS];
   readonly words: string;
 } & (
-  | { readonly file: { readonly url: string; readonly expiresInS: number } }
+  | { /** `media/file` gives the file to the same request. */ readonly file: true }
   | { readonly assetId: string }
   | { readonly reason: string }
 );
@@ -1652,36 +1646,15 @@ export const NOT_OPENED = {
 const WORDS_ONLY = "There is no file for you to open here: what it holds comes to you in words.";
 const TOO_LATE =
   "You viewed or played it too long ago to open its file now. View or play it again, if it is still there.";
-/** The desk or the world gave no link this time. */
-export const NO_LINK = "The file can't be opened just now, so it comes to you in words.";
+/** The desk or the world gave no file this time. */
+export const NO_FILE = "The file can't be opened just now, so it comes to you in words.";
 
-/** The desk's own short-lived link to an item it keeps; undefined when it gives none. */
-async function deskLink(desk: DeskAccess, world: MediaWorld, sender: string, item: string) {
-  const request = await desk.signer.request(world, "link", sender, item);
-  try {
-    const answer = await desk.fetch(`${desk.url}/links`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${request}` },
-      signal: AbortSignal.timeout(LINK_TIMEOUT_MS),
-    });
-    if (answer.status !== 200) return undefined;
-    const { url, expiresInS } = (await answer.json()) as Record<string, unknown>;
-    if (typeof url !== "string" || typeof expiresInS !== "number") return undefined;
-    return { url, expiresInS };
-  } catch {
-    // Unreachable, timed out or not JSON: no link.
-    return undefined;
-  }
-}
-
-/** What `sender` may open of `media` under `entitlements`, or why they have only its words. */
-export async function mediaOpening(
+/** What the player may open of `media` under `entitlements`, or why they have only its words. */
+export function mediaOpening(
   media: Openable,
   entitlements: MediaEntitlements,
   desk: DeskAccess | undefined,
-  world: MediaWorld,
-  sender: string,
-): Promise<MediaOpening> {
+): MediaOpening {
   const { mediaId, assetId, words, late } = media;
   const kind = MEDIUM_KINDS[media.kind];
   const allowed = entitlements[kind];
@@ -1690,6 +1663,65 @@ export async function mediaOpening(
   if (mediaId === undefined && assetId === undefined) return only(WORDS_ONLY);
   if (late) return only(TOO_LATE);
   if (mediaId === undefined) return { kind, words, assetId: assetId! };
-  const file = desk && (await deskLink(desk, world, sender, mediaId));
-  return file ? { kind, words, file } : only(NO_LINK);
+  return desk ? { kind, words, file: true } : only(NO_FILE);
+}
+
+/** The caller's own kept item, to open as what they brought; undefined for any other. */
+export async function ownMedia(
+  port: Pick<MediaDeskPort, "items">,
+  authorization: RuntimeAuthorizationContext,
+  scope: RuntimeScope,
+  item: string,
+): Promise<Openable | undefined> {
+  const own = await port.items((store) => store.find(authorization, scope, item));
+  if (own?.state !== "kept") return undefined;
+  const kind = own.kind === "photo" ? "photograph" : "recording";
+  return { kind, words: own.words, late: false, mediaId: item };
+}
+
+/**
+ * The file of what `media` lets `sender` open, straight from the desk: asked for that one item and
+ * player, passed through as it arrives and neither kept nor logged here. The desk's address never
+ * leaves the world. Anything else is a refusal in words.
+ */
+export async function mediaFile(
+  media: Openable,
+  entitlements: MediaEntitlements,
+  desk: DeskAccess,
+  world: MediaWorld,
+  sender: string,
+): Promise<Response> {
+  const refuse = (status: number, error: string, reason: string) =>
+    Response.json({ error, reason }, { status, headers: { "cache-control": "no-store" } });
+  const opening = mediaOpening(media, entitlements, desk);
+  if (!("file" in opening))
+    return refuse(403, "media_file_refused", "reason" in opening ? opening.reason : WORDS_ONLY);
+  const request = await desk.signer.request(world, "file", sender, media.mediaId!);
+  // Only the wait for the desk to begin is limited here: the rest goes as fast as the player reads.
+  const waiting = new AbortController();
+  const timer = setTimeout(() => waiting.abort(), FILE_TIMEOUT_MS);
+  const answer = await desk
+    .fetch(`${desk.url}/file`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${request}` },
+      signal: waiting.signal,
+    })
+    .catch(() => undefined)
+    .finally(() => clearTimeout(timer));
+  if (answer?.status === 200 && answer.body) {
+    const length = answer.headers.get("content-length");
+    return new Response(answer.body, {
+      headers: {
+        "content-type": media.kind === "photograph" ? "image/jpeg" : "audio/mp4",
+        ...(length !== null && { "content-length": length }),
+        "cache-control": "private, no-store",
+        "content-disposition": "attachment",
+        "x-content-type-options": "nosniff",
+      },
+    });
+  }
+  await answer?.body?.cancel().catch(() => undefined);
+  // The desk no longer has it: deleted there, whether or not the world has heard.
+  if (answer?.status === 404) return refuse(404, NOT_OPENED.error, NOT_OPENED.reason);
+  return refuse(502, "media_desk_unreachable", NO_FILE);
 }

@@ -209,7 +209,7 @@ describe("a desk started with drawn pictures alone", () => {
         ["POST", "/intake"],
         ["POST", "/upload/intake"],
         ["GET", "/upload"],
-        ["POST", "/links"],
+        ["POST", "/file"],
         ["POST", "/erase"],
         ["POST", "/appeals"],
         ["GET", "/owner/appeals"],

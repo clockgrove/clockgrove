@@ -28,6 +28,8 @@ export interface FeedObserver {
  * they know it, or "something".
  */
 export const THING_MARK = "\uE000";
+/** What one is told when another lets go of what they held for them, and it is in their hands again. */
+export const GAVE_BACK = `gave ${THING_MARK} back to you`;
 
 /** Another who went along with the act: a lift's partner, or a visitor given a leg up. */
 export interface Alongside {

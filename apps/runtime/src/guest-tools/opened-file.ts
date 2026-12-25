@@ -1,0 +1,66 @@
+import { Buffer } from "node:buffer";
+import { NO_FILE } from "../media-desk.js";
+import { type Fields, message } from "./schema.js";
+
+/**
+ * The largest file a tool's answer carries. Decision: 5 MB once in base64, about the largest picture
+ * AI apps read; more, and the app could drop the answer with its words.
+ */
+export const MAX_SHOWN_BYTES = 3_750_000;
+const TOO_LARGE = "The file is too large to show in this app, so it comes to you in words.";
+
+/** A picture or a sound as the protocol carries it, beside an answer's text. */
+export interface ShownFile {
+  readonly type: "image" | "audio";
+  readonly data: string;
+  readonly mimeType: string;
+}
+
+/** The whole body, or undefined once it passes `limit`; a body cut short of its length throws. */
+async function readCapped(response: Response, limit: number): Promise<Uint8Array | undefined> {
+  const declared = response.headers.get("content-length");
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body!.getReader();
+  const tooLarge = async () => void (await reader.cancel().catch(() => undefined));
+  if (Number(declared) > limit) return tooLarge() as Promise<undefined>;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) return tooLarge() as Promise<undefined>;
+    chunks.push(value);
+  }
+  if (declared !== null && size !== Number(declared)) throw new Error("file cut short");
+  return Buffer.concat(chunks, size);
+}
+
+/**
+ * An opened thing's `media` as the tool answers it: where it has a file, `ask` gets it as the player
+ * and it goes in the answer itself, or `media` says why there are only words. Deleted meanwhile, it
+ * holds nothing more.
+ */
+export async function withFile(
+  media: Fields,
+  ask: () => Promise<Response>,
+): Promise<{ readonly media: Fields; readonly shown?: ShownFile }> {
+  const { file, ...words } = media;
+  if (file !== true) return { media };
+  try {
+    const response = await ask();
+    if (!response.ok) {
+      const refusal = message(await response.json());
+      const reason = refusal?.reason ?? NO_FILE;
+      return { media: response.status === 404 ? { reason } : { ...words, reason } };
+    }
+    const mimeType = response.headers.get("content-type") ?? "";
+    const bytes = await readCapped(response, MAX_SHOWN_BYTES);
+    if (bytes === undefined) return { media: { ...words, reason: TOO_LARGE } };
+    const type = mimeType.startsWith("image/") ? "image" : "audio";
+    const data = Buffer.from(bytes).toString("base64");
+    return { media: { ...words, file: "attached" }, shown: { type, data, mimeType } };
+  } catch {
+    // The words are here, whatever became of the file.
+    return { media: { ...words, reason: NO_FILE } };
+  }
+}

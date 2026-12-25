@@ -1418,13 +1418,23 @@ export function openPrivateGames(options: {
     // Whoever left the game may still delete what they brought; anything else is for its players.
     const member = store.membership(gameId, viewer) !== undefined;
     if (!member && route !== "erase") return json({ error: "unknown-game" }, 404);
-    if (route === "open") {
+    const desk = options.mediaDesk;
+    if (!desk && route !== "open")
+      return json(
+        {
+          error: "media_desk_off",
+          reason: "This world has no media desk, so it can't take files.",
+        },
+        503,
+      );
+    if (!desk || route === "open" || route === "file") {
       const { allowedMedia = [], bringing, entities } = options.definition.policy;
       const { tenantId, worldId } = guestScope() as unknown as RuntimeScope;
       try {
-        const { status, body: answer } = await openGameMedia(
+        const opened = await openGameMedia(
+          route === "file" ? "file" : "open",
           {
-            desk: options.mediaDesk,
+            desk,
             store,
             world: { tenantId, worldId },
             allowed: allowedMedia,
@@ -1436,26 +1446,18 @@ export function openPrivateGames(options: {
           value as Record<string, unknown>,
           { gameId, viewer },
         );
-        return json(answer, status);
+        return opened instanceof Response ? opened : json(opened.body, opened.status);
       } catch (error) {
         if (error instanceof ContractDecodeError)
           return json({ error: "invalid-body", reason: error.message }, 400);
         throw error;
       }
     }
-    if (!options.mediaDesk)
-      return json(
-        {
-          error: "media_desk_off",
-          reason: "This world has no media desk, so it can't take files.",
-        },
-        503,
-      );
     const { withdraw, stored } = takingOut(gameId, viewer);
     try {
       const { status, body: answer } = await answerGameMedia(
         {
-          desk: options.mediaDesk,
+          desk,
           store,
           scope: guestScope() as unknown as RuntimeScope,
           // A cave and an expedition play by their own closed rules, which take nothing in.
