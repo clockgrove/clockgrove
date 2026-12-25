@@ -1,4 +1,4 @@
-import type { WorldKernel } from "@clockgrove/application";
+import type { StoredJournalOutcome, WorldKernel } from "@clockgrove/application";
 import {
   AuthorizationRefusedError,
   advanceDueWork,
@@ -107,6 +107,7 @@ import {
   worldContinuousAt,
 } from "@clockgrove/kernel";
 import {
+  askForWorldAct,
   type ClockOwnerState,
   currentVisitorAnchor,
   currentVisitorSenses,
@@ -134,6 +135,7 @@ import {
   PostgreSqlWorldOwnerReader,
   passedAtDesk,
   replayVisitorRoute,
+  type WorldActAnswer,
   withAtomicWorldCommands,
   withClientTransaction,
   worldMode,
@@ -413,6 +415,40 @@ export interface PreparedBuiltCommand {
   readonly mode?: WorldModeState;
   /** The caller's membership stamp, read with its tenant membership (issue 1970). */
   readonly standing?: string;
+  /** The act's own question found its live place, so its owner need not ask for it (issue 2051). */
+  readonly placed?: true;
+}
+
+/** A decided receipt as its exact retry is answered, with the persona it was decided for. */
+function replayedCommand(commandId: CommandId, stored: StoredJournalOutcome<WorldCommandValue>) {
+  const result: WorldCommandResult = {
+    commandId,
+    outcome: stored.status,
+    value: restoreWorldCommandValue(stored.result.value),
+    events: stored.result.events,
+  };
+  if (privateVisitorReceipt(result) && stored.attribution)
+    privateRecipients.set(result, stored.attribution);
+  return { result, personaId: stored.attribution?.personaId };
+}
+
+/**
+ * What an act without a stored answer goes on with. Only a live world's place is known this way: a
+ * branch's act is placed by the world's owner, which writes the branch's rows on first use.
+ */
+function undecidedAct(
+  scope: RuntimeScope,
+  { ready, mode, standing, place }: Extract<WorldActAnswer<unknown>, { tenantMember: true }>,
+) {
+  return {
+    tenantMember: true,
+    ready,
+    mode,
+    ...(standing === undefined ? {} : { standing }),
+    ...(place === undefined || scope.timelineId.startsWith("branch:")
+      ? {}
+      : { placed: true as const }),
+  };
 }
 
 /** Reads the server-chosen fields back out of a receipt's canonical command bytes. */
@@ -980,19 +1016,38 @@ export class PostgreSqlCommandOwner {
       input.command.commandId,
       worldCommandBytes(input, principal),
     );
-    if (stored === undefined) return undefined;
-    const result: WorldCommandResult = {
-      commandId: input.command.commandId,
-      outcome: stored.status,
-      value: restoreWorldCommandValue(stored.result.value),
-      events: stored.result.events,
-    };
-    if (privateVisitorReceipt(result) && stored.attribution)
-      privateRecipients.set(result, stored.attribution);
-    return { result, personaId: stored.attribution?.personaId };
+    return stored && replayedCommand(input.command.commandId, stored);
   }
   /**
-   * Prepares a command the server builds (an Influence intent, issue 811) in this one connection:
+   * What an act from outside asks before it is authorized (issue 2051), in one round trip: whether
+   * the caller is a tenant member and its stamp, the act's stored answer, or whether the world is
+   * ready, its mode and whether its place is known.
+   */
+  async prepare(
+    input: WorldCommandInput,
+    principalId: import("@clockgrove/contracts").PrincipalId,
+    externalIdentityId?: string,
+  ): Promise<Omit<PreparedBuiltCommand, "input" | "storedPersonaId">> {
+    const { commandId, context } = input.command;
+    const asked = await askForWorldAct<WorldCommandValue>(this.client, {
+      scope: input.scope,
+      principalId,
+      correlationId: context.correlationId,
+      ...(externalIdentityId === undefined ? {} : { externalIdentityId }),
+      commandId,
+      commandBytes: worldCommandBytes(input, principalId),
+    });
+    if (!asked.tenantMember) return { tenantMember: false, ready: false };
+    const standing = asked.standing === undefined ? {} : { standing: asked.standing };
+    const outcome = asked.receipt?.outcome;
+    if (outcome !== undefined) {
+      const { result: stored } = replayedCommand(commandId, outcome);
+      return { tenantMember: true, ready: true, stored, ...standing };
+    }
+    return undecidedAct(input.scope, asked);
+  }
+  /**
+   * Prepares a command the server builds (an Influence intent, issue 811) in one round trip:
    * membership, then either the prior attempt's server-chosen fields or the space's epochs, then
    * the stored receipt or readiness. A retry of the same intent rebuilds the same accepted bytes,
    * so it replays; different bytes under the same command ID are a reuse.
@@ -1004,24 +1059,17 @@ export class PostgreSqlCommandOwner {
     build: (fields: PreparedCommandFields) => WorldCommandInput,
     options: PrepareBuiltOptions = {},
   ): Promise<PreparedBuiltCommand> {
-    const authorization = {
-      tenantId: scope.tenantId,
-      principalId,
-      ...(options.correlationId === undefined ? {} : { correlationId: options.correlationId }),
-      privacyCeiling: NO_PRIVACY_CEILING,
-    };
-    const { tenantMember, standing: stamp } = await this.reader.callerStanding(
-      authorization,
+    const { correlationId, externalIdentityId } = options;
+    const asked = await askForWorldAct<WorldCommandValue>(this.client, {
       scope,
-      options.externalIdentityId,
-    );
-    if (!tenantMember) return { tenantMember: false, ready: false };
-    const standing = stamp === undefined ? {} : { standing: stamp };
-    const prior = await new PostgreSqlJournal(this.client).storedCommandBytes(
-      authorization,
+      principalId,
+      ...(correlationId === undefined ? {} : { correlationId }),
+      ...(externalIdentityId === undefined ? {} : { externalIdentityId }),
       commandId,
-    );
-    if (prior !== undefined) {
+    });
+    if (!asked.tenantMember) return { tenantMember: false, ready: false };
+    if (asked.receipt !== undefined) {
+      const { commandBytes: prior, outcome } = asked.receipt;
       const { principalId: sealedBy, ...fields } = builtFieldsOf(prior, commandId);
       const sealer = options.priorPrincipal === true ? (sealedBy ?? principalId) : principalId;
       const input = build(
@@ -1030,7 +1078,11 @@ export class PostgreSqlCommandOwner {
       const bytes = worldCommandBytes(input, sealer);
       if (bytes.length !== prior.length || bytes.some((octet, index) => octet !== prior[index]))
         throw new CommandIdempotencyInvariantError(commandId);
-      const stored = await this.storedWithAttribution(input, sealer, options.correlationId);
+      // Another holder's receipt is read as that holder, whose own standing row security checks.
+      const stored =
+        sealer === principalId
+          ? outcome && replayedCommand(commandId, outcome)
+          : await this.storedWithAttribution(input, sealer, correlationId);
       if (stored !== undefined) {
         const { personaId, result } = stored;
         return {
@@ -1038,32 +1090,30 @@ export class PostgreSqlCommandOwner {
           ready: true,
           input,
           stored: result,
-          ...standing,
+          ...(asked.standing === undefined ? {} : { standing: asked.standing }),
           ...(personaId === undefined ? {} : { storedPersonaId: personaId }),
         };
       }
-      return {
-        tenantMember: true,
-        ready: await this.reader.isReady(authorization, scope),
-        input,
-        mode: await this.mode(scope, authorization),
-        ...standing,
-      };
+      return { ...undecidedAct(scope, asked), input };
     }
-    const route = await this.reader.route(authorization, scope);
+    const authorization = {
+      tenantId: scope.tenantId,
+      principalId,
+      ...(correlationId === undefined ? {} : { correlationId }),
+      privacyCeiling: NO_PRIVACY_CEILING,
+    };
+    // A branch not yet written has no place of its own: the reader answers from what it forked.
+    const { routingEpoch } = asked.place ?? (await this.reader.route(authorization, scope));
     const input = build({
-      epochs: { routingEpoch: route.routingEpoch, authorityEpoch: route.routingEpoch },
+      epochs: { routingEpoch, authorityEpoch: routingEpoch },
       ...(options.revision === true
-        ? { expectedRevision: await this.reader.revision(authorization, scope) }
+        ? {
+            expectedRevision:
+              asked.place?.revision ?? (await this.reader.revision(authorization, scope)),
+          }
         : {}),
     });
-    return {
-      tenantMember: true,
-      ready: await this.reader.isReady(authorization, scope),
-      input,
-      mode: await this.mode(scope, authorization),
-      ...standing,
-    };
+    return { ...undecidedAct(scope, asked), input };
   }
   /** The space's mode (0085): a `read_only` or `paused` space takes no command but the clock's. */
   mode(scope: RuntimeScope, authorization?: RuntimeAuthorizationContext): Promise<WorldModeState> {

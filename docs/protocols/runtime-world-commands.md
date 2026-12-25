@@ -169,12 +169,18 @@ databases, issuer settings and keys, and token. An entry lives until the earlier
 expiry and 30 seconds; an isolate keeps at most 1,000. A provider refusing every token remembers
 nothing.
 
-Each act's `prepare` reads the caller's `clockgrove.caller_membership_stamp`: the scope's
+Each act reads the caller's `clockgrove.caller_membership_stamp`: the scope's
 membership (on a branch, the live one its fork inherits), timeline, readiness, identity link,
 principal and workspace membership, each row with its `xmin`, so a stamp never comes back. Facts
 serve only the same stamp; otherwise the act resolves afresh and maps a remembered identity again,
 so a ban, revocation or changed right refuses the next act. Every grant, ban and scope check still
 runs. Refusals are never remembered; a check that cannot be made refuses, as before.
+
+### What an act asks first
+
+Before its place, an act asks PostgreSQL once (`clockgrove.prepare_world_act`), then is settled in
+order: non-member, stored answer, not ready, authorization, mode. Only a place not found, or a
+branch's, is looked up again.
 
 ## Result and retry identity
 
@@ -283,4 +289,4 @@ Hosted alarm delivery, queue delivery and cross-space transfer are not covered.
 
 [Promises](../../packages/kernel/docs/tell.md#deadline-promises).
 
-[word-budget]: # (2372)
+[word-budget]: # (2410)

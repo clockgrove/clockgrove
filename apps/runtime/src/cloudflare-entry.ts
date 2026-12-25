@@ -29,7 +29,6 @@ import {
   McpRefusal,
   maintainPartitionSnapshot,
   NO_METRICS,
-  NO_PRIVACY_CEILING,
   PreviewCredentialDenied,
   type ProvisionWorldRequest,
   parseSafetyRules,
@@ -1729,6 +1728,7 @@ async function submitOwnedWorldCommand(
   env: Pick<RuntimeEnvironment, "WORLD_DO" | "DURABLE_OBJECT_LOCATION_HINT">,
   input: WorldCommandInput,
   context: TrustedContext,
+  placed?: boolean,
 ) {
   const route = await runtimeRouteName("world", input.scope);
   return unwrapWorldCommandRpc(
@@ -1739,6 +1739,7 @@ async function submitOwnedWorldCommand(
         undefined,
         currentTrace()?.traceId,
         currentTrace()?.spanId,
+        placed,
       ),
     ),
   );
@@ -4221,29 +4222,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             ),
           ),
         prepare: (input, principalId, externalIdentityId) =>
-          withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => {
-            const authorization = {
-              tenantId: input.scope.tenantId,
-              principalId,
-              correlationId: input.command.context.correlationId,
-              privacyCeiling: NO_PRIVACY_CEILING,
-            };
-            const { tenantMember, standing } = await owner.reader.callerStanding(
-              authorization,
-              input.scope,
-              externalIdentityId,
-            );
-            if (!tenantMember) return { tenantMember: false, ready: false };
-            const stamp = standing === undefined ? {} : { standing };
-            const stored = await owner.stored(input, principalId);
-            if (stored !== undefined) return { tenantMember: true, ready: true, stored, ...stamp };
-            return {
-              tenantMember: true,
-              ready: await owner.reader.isReady(authorization, input.scope),
-              mode: await owner.mode(input.scope, authorization),
-              ...stamp,
-            };
-          }),
+          withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.prepare(input, principalId, externalIdentityId),
+          ),
         deny: (input, principalId, denial) =>
           withCommandOwner(
             env.HYPERDRIVE?.connectionString ?? "",
@@ -4254,7 +4235,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.prepareBuilt(scope, principalId, commandId, build, options),
           ),
-        submit: (input, context) => submitOwnedWorldCommand(env, input, context),
+        submit: (input, context, placed) => submitOwnedWorldCommand(env, input, context, placed),
         plainLine: (scope, context, actorId) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readPlainLine(client, worldAuthorization(context), scope, actorId),

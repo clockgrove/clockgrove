@@ -66,7 +66,7 @@ const ROUTE_FROM = `FROM clockgrove.timeline_partitions AS head
            JOIN clockgrove.partition_states AS state USING (tenant_id, world_id, timeline_id, partition_id, space_id)
            JOIN (SELECT tenant_id,world_id,timeline_id,kind FROM clockgrove.timelines WHERE state='active') AS timeline USING (tenant_id,world_id,timeline_id)`;
 
-function routeOf(stored: Readonly<Record<string, unknown>>): WorldOwnerRoute {
+export function routeOf(stored: Readonly<Record<string, unknown>>): WorldOwnerRoute {
   return {
     partitionId: decodeOpaqueId(stored.partition_id, "PartitionId"),
     spaceId: decodeOpaqueId(stored.space_id, "SpaceId"),

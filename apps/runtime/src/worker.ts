@@ -393,8 +393,14 @@ export interface RuntimeOwnerBindings extends RouteBindings {
       readonly mode?: WorldModeState;
       /** The caller's membership stamp, read with its tenant membership (issue 1970). */
       readonly standing?: string;
+      /** Its live place was found with the rest, so `submit` need not ask for it (issue 2051). */
+      readonly placed?: true;
     }>;
-    submit(input: WorldCommandInput, context: TrustedContext): Promise<WorldCommandResult>;
+    submit(
+      input: WorldCommandInput,
+      context: TrustedContext,
+      placed?: boolean,
+    ): Promise<WorldCommandResult>;
     /** The sensitive-looking values the world's installed pack wrote, read as the caller; absent, none are exempt. */
     authoredSensitiveValues?(
       scope: RuntimeScope,
@@ -1135,7 +1141,7 @@ export class RuntimeWorker {
             ...(currentTrace() ?? { traceId: freshTraceId() }),
             commandId: submission.command.commandId,
           },
-          () => bindings.submit(submission, context),
+          () => bindings.submit(submission, context, prepared.placed),
         );
       const held = decoded.writing ?? decoded.attempt;
       const result =

@@ -1312,6 +1312,69 @@ END;
 $$;
 COMMIT;
 
+-- What an act asks before its place (issue 2051): as the runtime role and under the asker's own row
+-- security, for the runtime role alone. Each call here is its own transaction, as the Worker sends it.
+DO $$
+DECLARE
+  signature CONSTANT regprocedure :=
+    'clockgrove.prepare_world_act(text,text,text,text,text,text,text,bytea,text)';
+  stranger text;
+BEGIN
+  SELECT string_agg(rolname, ', ') INTO stranger FROM pg_roles
+   WHERE rolname LIKE 'clockgrove\_%' AND NOT rolsuper
+     AND rolname NOT IN ('clockgrove_runtime', 'clockgrove_migrator')
+     AND has_function_privilege(oid, signature, 'EXECUTE');
+  IF stranger IS NOT NULL OR EXISTS (SELECT 1 FROM pg_proc, aclexplode(proacl) AS acl
+       WHERE oid = signature AND (acl.grantee = 0 OR prosecdef)) THEN
+    RAISE EXCEPTION 'prepare_world_act runs for or as another role than the runtime: %', coalesce(stranger, 'PUBLIC or its owner');
+  END IF;
+END;
+$$;
+CREATE TEMP TABLE act_answers (asked text, answer jsonb);
+INSERT INTO act_answers SELECT 'own', to_jsonb(a) FROM clockgrove.prepare_world_act(
+  'tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a', 'command-a', NULL, 'asked') a;
+DO $$
+BEGIN
+  IF coalesce(current_setting('app.tenant_id', true), '') || coalesce(current_setting('app.principal_id', true), '')
+       || coalesce(current_setting('app.privacy_ceiling', true), '') <> '' OR current_setting('application_name') = 'asked' THEN
+    RAISE EXCEPTION 'prepare_world_act left its caller installed after its own transaction';
+  END IF;
+END;
+$$;
+INSERT INTO act_answers
+SELECT asked, to_jsonb(a) FROM (VALUES
+  ('another tenant''s member', 'tenant-b', 'world-b', 'timeline-b', 'space-b', 'principal-a', 'identity-a', 'command-b', NULL),
+  ('nobody', 'tenant-a', 'world-a', 'timeline-a', 'space-a', NULL, 'identity-a', 'command-a', NULL),
+  ('no tenant', NULL, 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a', 'command-a', NULL),
+  ('another tenant''s world', 'tenant-a', 'world-b', 'timeline-b', 'space-b', 'principal-a', 'identity-a', 'command-b', NULL),
+  ('another''s identity', 'tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-b', 'command-a', NULL),
+  ('other bytes', 'tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a', 'command-a', '\x00'::bytea)
+) AS question(asked, t, w, tl, s, p, e, c, b)
+CROSS JOIN LATERAL clockgrove.prepare_world_act(t, w, tl, s, p, e, c, b, NULL) a;
+DO $$
+DECLARE
+  seen record;
+  own jsonb := (SELECT answer FROM act_answers WHERE asked = 'own');
+BEGIN
+  IF own->>'standing' !~ '^[0-9a-f]{64}$' OR own - 'standing' - 'result' - 'attribution' - 'routing_epoch' - 'revision' <> jsonb_build_object(
+       'tenant_member', true, 'status', 'committed', 'command_bytes', convert_to('command-a', 'UTF8'),
+       'ready', true, 'mode', 'active', 'reason', NULL,
+       'partition_id', 'partition-a', 'space_id', 'space-a', 'stream_id', 'stream-a') THEN
+    RAISE EXCEPTION 'prepare_world_act did not answer the caller''s own act: %', own;
+  END IF;
+  FOR seen IN SELECT asked, jsonb_strip_nulls(answer) AS answer FROM act_answers WHERE asked <> 'own' LOOP
+    IF seen.answer IS DISTINCT FROM (CASE seen.asked
+         WHEN 'another tenant''s world' THEN '{"tenant_member":true,"ready":false,"mode":"active"}'::jsonb
+         WHEN 'another''s identity' THEN jsonb_strip_nulls(own - 'standing')
+         WHEN 'other bytes' THEN jsonb_strip_nulls(own - 'status' - 'result' - 'attribution' - 'command_bytes')
+         ELSE '{"tenant_member":false,"ready":false}'::jsonb END) THEN
+      RAISE EXCEPTION 'prepare_world_act told % more than row security does: %', seen.asked, seen.answer;
+    END IF;
+  END LOOP;
+END;
+$$;
+DROP TABLE act_answers;
+
 -- Clock policy inherits the physical state's forced tenant RLS and exact privileges. The trusted
 -- ready-scope resolver is deliberately unavailable to all external identity and read-only roles.
 BEGIN;
