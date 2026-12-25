@@ -1,9 +1,9 @@
 // test-tier: 0
 // test-seconds: 4
 // test-claim: A game starts on an event of any committed command, a clock control and an earlier chunk
-//  of an unfinished one included, by what the event refers to and never by its words; a stopped world
-//  takes only its own due work; and a receipt says nothing of the games an act touched elsewhere.
-import { createWorldState } from "@clockgrove/domain";
+//  of an unfinished one included, by what the event refers to, a deed told and an amount
+//  changed included, and never by its words; a stopped world takes only its own due work; and a receipt says nothing of the games an act touched elsewhere.
+import { createWorldState, eventRefersTo } from "@clockgrove/domain";
 import { serializeNamedRandomState } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { scenarioInput, scenarios } from "../../kernel/test/weather-needs.scenario.js";
@@ -200,6 +200,35 @@ it("starts no game for a thing whose id the caller gave its command", async () =
   };
   expect(await started("den-mouth")).toBeUndefined();
   expect((await started())!.open).toMatchObject(playing);
+});
+
+it("knows a thing told of in a deed, and one whose amount changed", () => {
+  const deed = { at: 0, thingId: "jar", placeId: "hall", doer: { personId: "ada" } };
+  const told = { recipientId: "smith", subjectId: "deed:1", relation: "took" };
+  const about = (payload: object, ids: string[]) =>
+    ids.filter((id) => eventRefersTo("social.told", payload, id));
+  expect(about({ ...told, deed }, ["jar", "hall", "ada", "smith", "deed:1", "took"])).toEqual([
+    "jar",
+    "hall",
+    "ada",
+    "smith",
+  ]);
+  expect(about({ ...told, subjectId: "jar", relation: "is-at" }, ["jar", "hall"])).toEqual(["jar"]);
+  const some = { kind: "logs", quantity: 8 };
+  const changes = [
+    { type: "amount.divided", payload: { ...some, fromObjectId: "pile", objectId: "part" } },
+    { type: "amount.joined", payload: { ...some, fromObjectId: "part", toObjectId: "heap" } },
+    {
+      type: "amount.made",
+      payload: { used: [{ ...some, objectId: "flour" }], made: { ...some, objectId: "pie" } },
+    },
+  ];
+  const fact = { action: "amounts", personaId: "ada", changes };
+  expect(
+    ["pile", "part", "heap", "flour", "pie", "logs"].filter((id) =>
+      eventRefersTo("visitor.commons", { fact }, id),
+    ),
+  ).toEqual(["pile", "part", "heap", "flour", "pie"]);
 });
 
 const hours = (count: bigint, maxInputs = 1024) => ({

@@ -99,6 +99,14 @@ CREATE OR REPLACE FUNCTION clockgrove.actor_heard_words(row_tenant_id text, row_
        AND item.actor_sequence <= scope.through_sequence
      WHERE item.source_kind = 'episode' AND item.epistemic = 'direct'
        AND item.search_vector @@ 'visitorspeech | visitor & common'::tsquery
+       -- Of the commons' events only an ending has words: a change of amounts is no heard line.
+       AND (item.search_vector @@ 'visitorspeech'::tsquery OR (
+         SELECT ending.payload #>> '{fact,says}'
+           FROM clockgrove.cognitive_events AS c
+           JOIN clockgrove.events AS ending
+             ON ending.tenant_id = c.tenant_id AND ending.event_id = c.payload ->> 'sourceEventId'
+            AND ending.event_type = 'visitor.commons'
+          WHERE c.tenant_id = row_tenant_id AND c.event_id = item.event_id) IS NOT NULL)
      ORDER BY item.actor_sequence DESC LIMIT 512
   )
   SELECT heard.event_id, round(ts_rank(to_tsvector('pg_catalog.english'::regconfig, coalesce(e.payload ->> 'text', e.payload #>> '{fact,says}')),

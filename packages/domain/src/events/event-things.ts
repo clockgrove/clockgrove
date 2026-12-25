@@ -1,3 +1,4 @@
+import type { VisitorAmountFact } from "../amounts.js";
 import type { WorldEvent } from "../world.js";
 import { worldEventDeclaration } from "./world-events.js";
 
@@ -24,7 +25,16 @@ const ALSO: {
   "social.lead-offered": ["destinationId"],
   "social.demonstrated": ["recipientId"],
   "social.taught": ["subjectId", "placeId"],
-  "social.told": ["subjectId", "placeId"],
+  "social.told": [
+    "subjectId",
+    "placeId",
+    "deed.thingId",
+    "deed.placeId",
+    "deed.heard.at",
+    "deed.heard.way",
+    "deed.ownerId",
+    "deed.doer.personId",
+  ],
   "confrontation.resolved": ["playerId", "playerTo"],
   "object.created": ["object.containment.containerId"],
   "containment.transferred": ["fromContainerId"],
@@ -36,6 +46,15 @@ const ALSO: {
   "lifecycle.gestation-milestone": ["childId"],
   "lifecycle.born": ["coParentId"],
 };
+
+/** What a visitor's change of amounts refers to, in each of its changes. */
+const AMOUNTS: readonly `fact.${Field<VisitorAmountFact>}`[] = [
+  "fact.changes.payload.objectId",
+  "fact.changes.payload.fromObjectId",
+  "fact.changes.payload.toObjectId",
+  "fact.changes.payload.used.objectId",
+  "fact.changes.payload.made.objectId",
+];
 
 /** What the payload of each event a visitor's act records refers to. */
 const VISITOR: Readonly<Record<string, readonly string[]>> = {
@@ -65,11 +84,7 @@ const VISITOR: Readonly<Record<string, readonly string[]>> = {
     "fact.offer.receiveObjectId",
     "fact.offer.give.objectId",
     "fact.offer.want.objectId",
-    "fact.changes.objectId",
-    "fact.changes.fromObjectId",
-    "fact.changes.toObjectId",
-    "fact.changes.used.objectId",
-    "fact.changes.made.objectId",
+    ...AMOUNTS,
   ],
 };
 
@@ -91,6 +106,10 @@ function at(value: unknown, path: readonly string[]): readonly unknown[] {
     : [];
 }
 
+/** A telling of a deed names the deed itself as its subject, which is no thing. */
+const isDeedId = (type: string, field: string, payload: unknown): boolean =>
+  type === "social.told" && field === "subjectId" && at(payload, ["deed"]).length > 0;
+
 /** Whether an event of this journaled type can refer to a thing. */
 export const eventRefersToThings = (type: string): boolean => fieldsOf(type).length > 0;
 
@@ -99,4 +118,6 @@ export const eventRefersToThings = (type: string): boolean => fieldsOf(type).len
  * for its type, never in its words or in what wraps the payload, whose ids a caller may have chosen.
  */
 export const eventRefersTo = (type: string, payload: unknown, thing: string): boolean =>
-  fieldsOf(type).some((field) => at(payload, field.split(".")).includes(thing));
+  fieldsOf(type).some(
+    (field) => !isDeedId(type, field, payload) && at(payload, field.split(".")).includes(thing),
+  );

@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 3
 // test-claim: Talk recalls only the recording words, visitor acts and visitor speech a character
-//   itself perceived, budgeted by the recalled text
+//   itself perceived, budgeted by the recalled text, and finds words among its newest 512 heard lines
 
 import { assembleContext, estimateTokens, memoryKey } from "@clockgrove/application";
 import { type ActorDisclosure, decodePrivacyCeiling } from "@clockgrove/contracts";
@@ -256,6 +256,39 @@ it("recalls what each character itself perceived of a recording, a visitor's act
         );
       }),
     );
+    // A game's ending is a heard line; a change of amounts, seen since, takes none of the 512.
+    const larder = (id: string, sequence: number, fact: string) =>
+      seed(id, "visitor.commons", `'fact',jsonb_build_object(${fact})`, [
+        ["beacon.larder", sequence, "full", id === "ending" ? "sound" : "sight"],
+      ]);
+    await larder("ending", 1, "'action','game-ended','says','The lantern race is run.'");
+    await larder("amounts", 3, "'action','amounts','changes','[]'::jsonb");
+    // The larder hears the same words again and again, each an episode of its own.
+    const hears = (from: number, to: number) =>
+      sql(`INSERT INTO clockgrove.cognitive_events
+        SELECT (jsonb_populate_record(c,jsonb_build_object('event_id','line-'||n,'actor_sequence',n,
+          'payload',c.payload||jsonb_build_object('episodeId','episode-line-'||n,'sourceEventId','say',
+            'sourceEventType','VisitorSpeech')))).*
+        FROM clockgrove.cognitive_events c, generate_series(${from},${to}) n
+        WHERE c.event_id='EpisodeRecordedbeacon.larderamounts';
+        INSERT INTO clockgrove.cognitive_search (tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,
+          source_kind,source_id,revision,epistemic,content,byte_length,source_hash,principal_id)
+        SELECT * FROM clockgrove.cognitive_search_journal
+        WHERE event_id LIKE 'line-%' AND actor_sequence BETWEEN ${from} AND ${to}`);
+    const lantern = () =>
+      withClient(fixture.environment, (client) =>
+        withClientTransaction(client, { authorization: participant }, async () => {
+          const found = await client.query(
+            "SELECT event_id FROM clockgrove.actor_heard_words($1,'session-c','lantern')",
+            [tenantId],
+          );
+          return found.rows;
+        }),
+      );
+    await hears(5, 515);
+    expect(await lantern()).toEqual([{ event_id: "EpisodeRecordedbeacon.larderending" }]);
+    await hears(516, 516);
+    expect(await lantern()).toEqual([]);
     // Once the character is dead, an evidence reader recalls only what a readable manifest cites.
     await seed("death", "lifecycle.died", "'lifecycleActorId','beacon.master'", []);
     await sql(`UPDATE clockgrove.world_memberships SET grants=grants||'runtime:world-inspect'::text,
