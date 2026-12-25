@@ -1,5 +1,5 @@
 import * as list from "./families.js";
-import type { GuestCommand, GuestFamilies, GuestFamily, GuestTalk, Ordered } from "./family.js";
+import type { GuestCommand, GuestFamilies, GuestFamily, Ordered } from "./family.js";
 
 // A family that declares its id and is missing from the list does not compile here.
 const listed: {
@@ -24,12 +24,18 @@ export function namedParts<Part>(
 /** Every family's commands, by command type. */
 export const guestCommands = namedParts<GuestCommand>((family) => family.commands);
 
-/** The one family's answers to a talk with a resident. */
-export const guestTalk: GuestTalk = (() => {
-  const [talk, ...others] = guestFamilies.flatMap((family) => family.talk ?? []);
-  if (talk === undefined || others.length > 0) throw new Error("One guest family gives talk");
-  return talk;
-})();
+/** The part only one family gives; none or two is a mistake, refused at load. */
+function onePart<Name extends "talk" | "opening">(name: Name): NonNullable<GuestFamily[Name]> {
+  const [part, ...others] = guestFamilies.flatMap((family) => family[name] ?? []);
+  if (part === undefined || others.length > 0) throw new Error(`One guest family gives ${name}`);
+  return part as NonNullable<GuestFamily[Name]>;
+}
+
+/** The one family's talk with a resident. */
+export const guestTalk = onePart("talk");
+
+/** The one family's opening of a played photo or recording. */
+export const guestOpening = onePart("opening");
 
 /** `[name, part]` pairs by their parts' order, then by name, whatever order the list is in. */
 export function inOrder<Part extends Ordered>(

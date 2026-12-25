@@ -30,7 +30,6 @@ Import from `@clockgrove/model-gateway` (entry `src/index.ts`).
 
 ## Subsystem contracts
 
-- [Model gateway](docs/model-gateway.md): aliases, routes, outcomes, timeouts, breakers, budget,
-  accounting, credentials and `decide`.
+Each subsystem's contract is a file in [docs](docs/), named by subject.
 
-[word-budget]: # (270)
+[word-budget]: # (238)

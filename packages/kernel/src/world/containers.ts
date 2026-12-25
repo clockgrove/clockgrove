@@ -1,25 +1,30 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { type ContainmentPayload, createWorldState, type WorldEntity } from "@clockgrove/domain";
+import { thingsScope } from "../scopes.js";
 import type { WorldActs } from "./acts.js";
 import { withoutVersion } from "./events.js";
-import { active, canRetire, children, entitiesById } from "./things.js";
+import { executing } from "./executing.js";
+import { active, canRetire, children, entitiesById, withoutThings } from "./things.js";
 import { transferReferencePath } from "./transfers.js";
 
 export const containerActs: WorldActs = {
   acts: {
     "containment.put": {
+      scope: thingsScope("objectId", "containerId"),
       emits: ["containment.put"],
       run: ({ payload, emit }) => {
         emit({ type: "containment.put", payload: withoutVersion(payload) });
       },
     },
     "containment.remove": {
+      scope: thingsScope("objectId", "containerId"),
       emits: ["containment.removed"],
       run: ({ payload, emit }) => {
         emit({ type: "containment.removed", payload: withoutVersion(payload) });
       },
     },
     "containment.transfer": {
+      scope: thingsScope("objectId", "fromContainerId", "toContainerId"),
       emits: ["containment.transferred"],
       run: ({ payload, emit }) => {
         emit({ type: "containment.transferred", payload: withoutVersion(payload) });
@@ -44,9 +49,15 @@ export const containerActs: WorldActs = {
             if (!input.pack.pack.archetypes.includes(value.archetypeId))
               return "payload.object.archetypeId";
             if (value.spatial.locationId !== undefined) return "payload.object.spatial.locationId";
+            // The new thing is checked in a state of its own, where a binding would name nothing.
+            if (
+              (state.assetBindings?.length ?? 0) + (executing.place?.elsewhere.assetBindings ?? 0) >
+              0
+            )
+              return "payload.object.spatial.pose";
             try {
               createWorldState({
-                ...state,
+                ...withoutThings(state),
                 entities: [
                   {
                     ...value,

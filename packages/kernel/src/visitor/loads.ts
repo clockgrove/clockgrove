@@ -1,5 +1,5 @@
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { amountKind, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import type { VisitorMap } from "./map.js";
 import { visitorItemById } from "./things.js";
 
@@ -117,7 +117,8 @@ const factIndexes = new WeakMap<
   ReadonlyMap<string, ReadonlyMap<string, unknown>>
 >();
 
-function factOf(policy: CarryingMap, subject: string, fact: string) {
+/** What the pack plainly says of a thing or a kind of body, when it says it. */
+export function visitorFact(policy: CarryingMap, subject: string, fact: string) {
   if (policy.facts === undefined) return undefined;
   let index = factIndexes.get(policy.facts);
   if (index === undefined) {
@@ -135,13 +136,13 @@ function factOf(policy: CarryingMap, subject: string, fact: string) {
 
 /** Builds the index of a pack's facts; `indexVisitorMap` calls it. */
 export function indexVisitorFacts(policy: CarryingMap): void {
-  factOf(policy, "", "");
+  visitorFact(policy, "", "");
 }
 
 /** The body of a kind: two hands and ordinary strength unless its facts say otherwise. */
 export function bodyOf(policy: CarryingMap, kind: string): Body {
-  const hands = factOf(policy, kind, "hands");
-  const strength = factOf(policy, kind, "strength");
+  const hands = visitorFact(policy, kind, "hands");
+  const strength = visitorFact(policy, kind, "strength");
   return {
     hands: typeof hands === "number" ? hands : 2,
     strength: strength === "weak" || strength === "strong" ? strength : "ordinary",
@@ -154,12 +155,12 @@ export function bodyKind(entity: WorldEntity) {
 }
 
 function mass(policy: CarryingMap, id: string) {
-  const value = factOf(policy, id, "mass");
+  const value = visitorFact(policy, id, "mass");
   return typeof value === "number" ? value : 0;
 }
 
 function sizeOf(policy: CarryingMap, id: string) {
-  const value = factOf(policy, id, "size");
+  const value = visitorFact(policy, id, "size");
   return typeof value === "string" ? value : undefined;
 }
 
@@ -170,9 +171,19 @@ function contents(state: WorldState, id: string): string[] {
   return inside.flatMap((child) => [child, ...contents(state, child)]);
 }
 
-/** A thing's own mass and its contents', in grams. */
+/** What the units of an amount weigh: each unit's grams, however many there are. */
+function unitsMass(policy: CarryingMap, state: WorldState, id: string) {
+  if (policy.amounts === undefined) return 0;
+  const resource = state.entities.find((entity) => entity.objectId === id)?.resource;
+  return (amountKind(policy, resource?.kind)?.mass ?? 0) * (resource?.quantity ?? 0);
+}
+
+/** A thing's own mass, its units' and its contents', in grams. */
 export function thingMass(policy: CarryingMap, state: WorldState, id: string) {
-  return [id, ...contents(state, id)].reduce((total, each) => total + mass(policy, each), 0);
+  return [id, ...contents(state, id)].reduce(
+    (total, each) => total + mass(policy, each) + unitsMass(policy, state, each),
+    0,
+  );
 }
 
 /**
@@ -196,7 +207,7 @@ export function carriedLoad(
       objectId,
       mass: half ? Math.ceil(whole / 2) : whole,
       ...(size !== undefined && { size }),
-      rolled: factOf(policy, objectId, "moves") === "rolled",
+      rolled: visitorFact(policy, objectId, "moves") === "rolled",
       ...(half && { shared: true as const }),
     };
   });
@@ -237,7 +248,7 @@ export function thingName(policy: VisitorMap, id: string) {
   return entity.proper ? entity.name : `${entity.article ?? "the"} ${entity.name.toLowerCase()}`;
 }
 
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
  * Whether `thing` fits in `container`: by size, and by mass against the `bears` fact of the
@@ -262,7 +273,7 @@ export function fitDenial(
   const seen = new Set<string>();
   for (let at: string | undefined = container; at && !seen.has(at); at = parents.get(at)) {
     seen.add(at);
-    const bears = factOf(policy, at, "bears");
+    const bears = visitorFact(policy, at, "bears");
     if (typeof bears !== "number" || contents(state, at).includes(thing)) continue;
     if (thingMass(policy, state, at) - mass(policy, at) + added > bears)
       return `${capital(thingName(policy, at))} would not hold the weight of ${what} as well.`;
@@ -286,7 +297,7 @@ type Exit = VisitorMap["spaces"][number]["exits"][number];
 
 /** Ground a rolled thing will not cross: a space whose footing is soft or rough. */
 function looseGround(policy: CarryingMap, space: string) {
-  const footing = factOf(policy, space, "footing");
+  const footing = visitorFact(policy, space, "footing");
   return footing === "soft" || footing === "rough" ? footing : undefined;
 }
 

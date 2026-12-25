@@ -1,6 +1,7 @@
 import type { AttributionEnvelope } from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
 import { type ContainmentPayload, settlementSchema } from "../commands/containment-commands.js";
+import { findEntity, withEntities } from "../entity-list.js";
 import { fixedPoint, type SemanticPose } from "../spatial.js";
 import type { WorldEntity, WorldState } from "../world.js";
 import { separated, walkingOrigin } from "./origin.js";
@@ -23,7 +24,7 @@ export function planSettlement(
   const { principalId, personaId, effectiveActorId } = attribution;
   if (!principalId || effectiveActorId !== (personaId ?? principalId))
     return { ok: false, path: "attribution.effectiveActorId" };
-  const entity = state.entities.find((candidate) => candidate.objectId === objectId);
+  const entity = findEntity(state.entities, objectId);
   if (
     !entity?.physics?.movable ||
     (entity.lifecycle && entity.lifecycle.status !== "active") ||
@@ -112,7 +113,5 @@ export function reduceSettlement(
   if (!payload.success) throw new DomainValidationError("event.payload", "invalid settlement");
   const plan = planSettlement(state, payload.data, event.attribution);
   if (!plan.ok) throw new DomainValidationError(`event.${plan.path}`, "invalid settlement");
-  return state.entities.map((entity) =>
-    entity.objectId === plan.entity.objectId ? plan.entity : entity,
-  );
+  return withEntities(state.entities, [[plan.entity.objectId, plan.entity]]);
 }

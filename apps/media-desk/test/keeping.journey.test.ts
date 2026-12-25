@@ -14,12 +14,12 @@ import {
 } from "@clockgrove/grovestore";
 import { decodeJwt, importJWK, jwtVerify } from "jose";
 import { describe, expect, it, vi } from "vitest";
+import { memoryAnswers } from "../src/answers.js";
 import { createDesk } from "../src/desk.js";
 import { groveKeeper, groveLedger, groveUsedTokens, LedgerFenced } from "../src/keep.js";
 import { emptyLedgerState } from "../src/ledger.js";
 import { tellWorld } from "../src/tell.js";
 import { createTicketBook } from "../src/tickets.js";
-import { memoryPageAnswers } from "../src/upload.js";
 import { fixture, OWNER_TOKEN, recordedDeps, startDesk } from "./recorded.js";
 
 const sound = await fixture("voice-memo.m4a");
@@ -203,10 +203,10 @@ describe("a passed item is kept in the owner's store and erased from it", () => 
     await new Promise<void>((resolve) => world.listen(0, "127.0.0.1", resolve));
     const { port } = world.address() as AddressInfo;
     const { keeper, kept } = await stores();
-    const pageAnswers = memoryPageAnswers();
+    const answers = memoryAnswers();
     const set = await startDesk("clear", {
       keeper,
-      pageAnswers,
+      answers,
       tellWorld: tellWorld(`http://127.0.0.1:${port}`),
     });
     const ask = async (path: string, token: string, method = "POST", body?: object) => {
@@ -251,19 +251,19 @@ describe("a passed item is kept in the owner's store and erased from it", () => 
     expect(payload).toMatchObject({ aud: "wickerfold", sub: "player-7", item: first });
     expect(await missing()).toEqual([200, { missing: [first] }]);
     status = 503;
-    // A store that fails to erase the answer kept for the upload page leaves a deletion to try again.
-    await pageAnswers.record(
+    // A store that fails to erase the answer kept for the world leaves a deletion to try again.
+    await answers.record(
       { item: second, status: "passed", receipt: "its words" },
       Date.now() + 60_000,
     );
-    const { erase } = pageAnswers;
-    pageAnswers.erase = async () => Promise.reject(new Error("store"));
+    const { erase } = answers;
+    answers.erase = async () => Promise.reject(new Error("store"));
     expect((await remove(second))[0]).toBe(500);
-    pageAnswers.erase = erase;
+    answers.erase = erase;
     expect(await remove(second)).toEqual([200, { erased: true, told: false }]);
     expect((await remove(second))[0]).toBe(404);
     expect(await scan(kept.dir)).toEqual([]);
-    expect(await pageAnswers.read(second, Date.now())).toBeUndefined();
+    expect(await answers.read(second, Date.now())).toBeUndefined();
 
     // Only its world asks, and a store that can't answer says nothing about any item.
     expect((await missing(true))[0]).toBe(401);
@@ -472,12 +472,12 @@ describe("what the desk remembers survives a restart and a second desk", () => {
     const ticket = await set.worldTicket({ kind: "photo", mode: "invited" });
     const book = (used: ReturnType<typeof groveUsedTokens>) =>
       createTicketBook({ worldKey: set.worldKey, deskKey: set.deskKey, used });
-    await expect(book(groveUsedTokens(store)).verifyUpload(ticket)).resolves.toMatchObject({
+    await expect(book(groveUsedTokens(store)).verifyIntake(ticket)).resolves.toMatchObject({
       kind: "photo",
     });
     // A restarted desk and a second desk on the same store both refuse it.
-    await expect(book(groveUsedTokens(store)).verifyUpload(ticket)).rejects.toThrow(/used/);
-    await expect(book(groveUsedTokens(store)).verifyUpload(ticket)).rejects.toThrow(/used/);
+    await expect(book(groveUsedTokens(store)).verifyIntake(ticket)).rejects.toThrow(/used/);
+    await expect(book(groveUsedTokens(store)).verifyIntake(ticket)).rejects.toThrow(/used/);
     const link = await set.worldRequest("file", randomUUID());
     await expect(
       book(groveUsedTokens(store)).verifyWorldRequest(link, "file"),

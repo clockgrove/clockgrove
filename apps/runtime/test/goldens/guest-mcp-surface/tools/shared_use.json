@@ -1,0 +1,50 @@
+{
+  "name": "shared_use",
+  "description": "Use a thing you hold on another, or on a character or an animal here: show it, feed them with it, lead them on it (unlead lets go) or bind a wound with it. What works follows from the thing and the body, by the ids a look listed. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "toolId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "targetId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "use": {
+        "type": "string",
+        "enum": [
+          "strike",
+          "pry",
+          "open",
+          "consume",
+          "show",
+          "feed",
+          "lead",
+          "unlead",
+          "bind"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "token",
+      "toolId",
+      "targetId",
+      "use"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

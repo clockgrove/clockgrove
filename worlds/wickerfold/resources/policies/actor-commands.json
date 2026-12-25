@@ -1,1 +1,1 @@
-{"callsPerTurn":1,"commands":["plot.clear","plot.grant","plot.harvest","plot.plant","plot.water","trade.accept","water.draw"],"schemaVersion":1,"type":"clockgrove.actor-command-policy"}
+{"callsPerTurn":1,"commands":["plot.clear","plot.grant","plot.harvest","plot.plant","plot.water","trade.accept","trade.decline","water.draw"],"schemaVersion":1,"type":"clockgrove.actor-command-policy"}

@@ -1,4 +1,4 @@
-import type { VisitorOffer } from "./offers.js";
+import type { Named, VisitorOffer } from "./offers.js";
 
 /**
  * What an act still takes from the player's own words once it is chosen. Each is found by closed
@@ -27,6 +27,22 @@ export type VisitorAsk =
       readonly keep?: readonly string[];
       /** None of them is an answer too. */
       readonly orNone?: true;
+    }
+  /** At most one of these: words that name none of them leave the act without it. */
+  | {
+      readonly kind: "one";
+      readonly says: string;
+      readonly of: readonly {
+        /** As the choice is recorded and told. */
+        readonly value: string;
+        readonly says: string;
+        /** What it adds to the act's own `says`. */
+        readonly tells: string;
+        /** The fields it gives the act's own `action`. */
+        readonly gives: Readonly<Record<string, unknown>>;
+        /** The resident it is, who answers. */
+        readonly resident?: Named;
+      }[];
     };
 
 /** Where a run of words stands in what the player said. */
@@ -43,11 +59,15 @@ export interface OperandQuestion {
 }
 
 /** A run of words is given by where it stands, so an answer never repeats what the player said. */
-type Given = WordsRange | number | readonly string[];
+type Given = WordsRange | string | number | readonly string[];
 
 /** What the player's words give an act that asks for more, what they left unsaid, or what is too much. */
 export type VisitorOperands =
-  | { readonly given: Readonly<Record<string, Given>> }
+  | {
+      readonly given: Readonly<Record<string, Given>>;
+      /** Which of a `one` ask's options was chosen, by its place: two may share a `value`. */
+      readonly picked: Readonly<Record<string, number>>;
+    }
   | { readonly missing: readonly string[] }
   /** Amounts past any the act could take: never cut down to one it could. */
   | { readonly over: readonly string[] };
@@ -107,6 +127,19 @@ export function operandQuestions(
             ),
           ],
         );
+      if (ask.kind === "one")
+        return [
+          [
+            `a${index}_which`,
+            question(
+              Object.fromEntries([
+                [NONE, "They name none of these, or it is not clear which."],
+                ...ask.of.map(({ says }, at) => [String(at + 1), says]),
+              ]),
+              `Which of these is ${ask.says}?`,
+            ),
+          ],
+        ];
       return ask.of.map(({ asks: asked }, at) => [
         `a${index}_${at}`,
         question({ yes: null, no: null }, asked),
@@ -122,6 +155,7 @@ export function operandsOf(
   answers: Readonly<Record<string, string>>,
 ): VisitorOperands {
   const given: Record<string, Given> = {};
+  const picked: Record<string, number> = {};
   const missing: string[] = [];
   const over: string[] = [];
   const words = wordsOf(said);
@@ -148,6 +182,12 @@ export function operandsOf(
         continue;
       }
       if (Number.isSafeInteger(amount) && amount > 0) value = amount;
+    } else if (ask.kind === "one") {
+      const which = answer("which");
+      if (which === NONE) continue;
+      const place = ask.of.findIndex((_, at) => which === String(at + 1));
+      value = ask.of[place]?.value;
+      if (value !== undefined) picked[field] = place;
     } else {
       const some = ask.of.filter((_, at) => answer(at) === "yes").map((item) => item.value);
       if (some.length || ask.orNone) value = [...(ask.keep ?? []), ...some];
@@ -156,7 +196,7 @@ export function operandsOf(
     else given[field] = value;
   }
   if (over.length) return { over };
-  return missing.length ? { missing } : { given };
+  return missing.length ? { missing } : { given, picked };
 }
 
 /** Whether the act takes words that no record may hold. */
@@ -166,17 +206,17 @@ export const takesApart = ({ asks = {} }: Pick<VisitorOffer, "asks">) =>
 /** The offer as the whole named act, with what the player's words gave it. */
 export function withOperands(
   offer: VisitorOffer,
-  given: Extract<VisitorOperands, { given: unknown }>["given"],
+  { given, picked: places }: Extract<VisitorOperands, { given: unknown }>,
   said: string,
 ): VisitorOffer {
   const { asks = {}, act, payload, ...rest } = offer;
   const taken: Record<string, string | number | readonly string[]> = {};
   const heard: string[] = [];
   let writes: WordsRange | undefined;
-  for (const [field, ask] of Object.entries(asks)) {
-    const value = given[field]!;
+  for (const [field, value] of Object.entries(given)) {
+    const ask = asks[field];
     if (typeof value !== "object" || !("from" in value)) taken[field] = value;
-    else if (ask.kind === "words" && ask.apart) writes = value;
+    else if (ask?.kind === "words" && ask.apart) writes = value;
     else {
       const text = said.slice(value.from, value.to);
       taken[field] = text;
@@ -189,15 +229,20 @@ export function withOperands(
       typeof value === "object" ? value.join(",") : value,
     ]),
   );
+  const picked = Object.entries(asks).flatMap(([field, ask]) =>
+    ask.kind === "one" ? ask.of.filter((_, at) => at === places[field]) : [],
+  );
+  const resident = picked.find((item) => item.resident)?.resident;
+  const action = Object.assign(
+    { ...(payload.action as object), ...taken },
+    ...picked.map(({ gives }) => gives),
+  );
   return {
     ...rest,
+    says: [rest.says, ...picked.map(({ tells }) => tells)].join(" "),
     act: { ...act, ...told },
-    payload: {
-      ...payload,
-      ...(payload.action !== undefined && {
-        action: { ...(payload.action as object), ...taken },
-      }),
-    },
+    payload: { ...payload, ...(Object.keys(action).length > 0 && { action }) },
+    ...(resident && { resident }),
     ...(heard.length && { heard }),
     ...(writes && { writes }),
   };

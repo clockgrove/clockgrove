@@ -1,0 +1,67 @@
+import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import type { RuntimeScope } from "../../types.js";
+import type { PostgreSqlCommandOwner } from "../../world-commands.js";
+import { type RouteGroup, route } from "../group.js";
+import { visitorRead } from "../visitor-read.js";
+
+declare module "../group.js" {
+  interface RouteGroups {
+    looking: true;
+  }
+}
+
+declare module "../visitor-read.js" {
+  interface VisitorReads {
+    look?(scope: RuntimeScope, context: TrustedContext): ReturnType<PostgreSqlCommandOwner["look"]>;
+    visitorContext?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+    ): ReturnType<PostgreSqlCommandOwner["visitorContext"]>;
+    visitorMap?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+    ): ReturnType<PostgreSqlCommandOwner["visitorMap"]>;
+  }
+}
+
+const COMMAND = { grant: "runtime:world-command", access: "command" } as const;
+
+/** What a visitor sees where they stand, and the map and context they act on. */
+export const lookingRoutes: RouteGroup<"looking"> = {
+  id: "looking",
+  routes: [
+    route({
+      path: "/v1/runtime/visitors/look",
+      logs: "scene_observation_answered",
+      right: { ...COMMAND, watchers: true },
+      handle: (server, request, note, right) =>
+        visitorRead(server, request, note, right, {
+          name: "look",
+          ask: async (read, scope, context) => {
+            const answer = await read(scope, context);
+            return { answer, ok: answer.ok };
+          },
+        }),
+    }),
+    route({
+      path: "/v1/runtime/visitors/context",
+      logs: "scene_observation_answered",
+      right: COMMAND,
+      handle: (server, request, note, right) =>
+        visitorRead(server, request, note, right, {
+          name: "visitorContext",
+          ask: async (read, scope, context) => ({ answer: await read(scope, context), ok: true }),
+        }),
+    }),
+    route({
+      path: "/v1/runtime/visitors/map",
+      logs: "scene_observation_answered",
+      right: COMMAND,
+      handle: (server, request, note, right) =>
+        visitorRead(server, request, note, right, {
+          name: "visitorMap",
+          ask: async (read, scope, context) => ({ answer: await read(scope, context), ok: true }),
+        }),
+    }),
+  ],
+};

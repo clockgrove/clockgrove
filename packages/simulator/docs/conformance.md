@@ -60,6 +60,7 @@ directory. Committed references are never rewritten. Review mismatches as in
 ```text
 worlds/<dir>/manifest.json                    the SDK source manifest
 worlds/<dir>/resources/<manifest path>        the exact resource bytes
+worlds/<dir>/media/<path>                     the files its [found media](../../world-pack-sdk/docs/visitors.md#found-media) name
 worlds/<dir>/scenarios/<scenario-name>.json   scenario documents ([Scenarios](scenarios.md))
 worlds/<dir>/goldens/<scenario-name>.json     the scenario's reference: hashes of its bundle
 worlds/<dir>/long-runs/<scenario-name>.json   long-horizon qualification scenarios (not part of the pack)
@@ -78,19 +79,23 @@ JSON, bigints as `{"$bigint":"n"}`). Resource files are the bytes the manifest `
 A reference (`packages/simulator/cli/reference.ts`) is JSON with sorted keys and a final newline:
 
 ```text
-{ kind: "clockgrove.scenario-reference", version: 1,
-  size, sha256,                    byte length and SHA-256 of the whole canonical bundle
-  bundleHash, pack, artifact,      copied from the bundle
-  fields: { <field>: sha256 },     each top-level bundle field except runs
+{ kind: "clockgrove.scenario-reference", version: 2,
+  size, sha256,                    of the canonical bundle without `kernel` and `bundleHash`
+  pack, artifact,                  copied from the bundle
+  fields: { <field>: sha256 },     each other top-level field except runs
   runs: [{ name, finalStateHash,   each run, in bundle order
            parts: { <part>: sha256 },   each recorded field of the run: events, decisions, finalState, ...
            eventBlocks: { size, hashes, summarised? },   absent when the run records no event hashes
            parity: { events, randomState, schedules, steps: [{ identity, outcome, retryConflict? }] } }] }
 ```
 
+`kernel` lists the engine's commands, events and reducers, and `bundleHash` covers it, so both stay out: a
+new act changes no reference. `packages/simulator/engine-list.txt` holds that list, one sorted
+`<kind> <name> <version>` line each. `test/cli/diff.test.ts` names any changed entry;
+`pnpm run goldens:regenerate --engine-list` accepts it in seconds.
+
 A part's hash is the SHA-256 of that field's canonical node as JSON text. A run matches only when the
-committed file is byte for byte the reference of its bundle; `sha256` covers the whole bundle. The field
-and part hashes only name what differs.
+committed file is byte for byte its bundle's reference; field and part hashes only name what differs.
 
 `hashes` concatenates 8 hex characters of each block's SHA-256 (its events' canonical nodes, each
 length-prefixed). `size` is 1, doubling while a run has over 4096 blocks. A summarised run, such as a
@@ -126,9 +131,9 @@ stored alongside ordinary scenarios and references.
 ## Discovery
 
 Every directory under `worlds/` (recursively) with a `manifest.json` is a committed pack; there is no
-registry. The suite loads the manifest, every file under `resources/`, every `scenarios/*.json` and every
+registry. The suite loads the manifest, every file under `resources/`, the `media/` files its things name, every `scenarios/*.json` and every
 `goldens/*.json` except `*.actual.json`, byte-exact. It builds the source
-`{ manifest, resources, dependencyArtifacts: [] }`, so packs with dependencies are not supported. With no
+`{ manifest, resources, media?, dependencyArtifacts: [] }`, so packs with dependencies are not supported. With no
 pack, only the engine-neutrality check runs. Turbo's `test` inputs include `worlds/**` but exclude
 `goldens/*.actual.json`, and full outputs live outside `worlds/`, so a test run never invalidates its
 own cache.
@@ -161,12 +166,11 @@ bundle as `.scenario-outputs/worlds/<dir>/<scenario-name>/<sha256>.json` at the 
 (git-ignored). It keeps at most two outputs per scenario: the one the committed reference records, if it
 ran on this machine, and the newest other one.
 
-On a mismatch, `golden-match` names the scenario, each differing part (a top-level field such as
-`assertions`, or a run part such as `runs[main].events`), the first differing event of each run and the
-outputs directory with the expected and actual outputs. The event reads `runs[main].events[69]: actual
+On a mismatch, `golden-match` names the scenario, each differing part (`assertions` or
+`runs[main].events`), each run's first differing event and the outputs directory. The event reads `runs[main].events[69]: actual
 #69 needs.changed at 240000`, with `expected #69 ...` when the expected output is here; blocks over one
 event name a range. The expected output exists only if this machine ran the scenario on the commit that wrote
-the reference; otherwise the message says it is not on this machine, as on every CI runner. The actual
+the reference, never on a CI runner. The actual
 reference is written as `goldens/<scenario-name>.actual.json`. These files are git-ignored, never loaded
 as references, and removed by the next run where that reference matches.
 
@@ -176,15 +180,14 @@ and names the differing parts, or says the difference is in what the database ho
 
 ### Golden review workflow
 
-1. After the change (not before), run `pnpm run goldens:regenerate`. It prints `replay` or `skip`
-   with reasons, accepts each differing reference and replays those units; it exits 0 only if
-   they pass. Any other failure exits non-zero and leaves every reference as it was.
+1. After the change, run `pnpm run goldens:regenerate`. It writes the engine's list, prints
+   `replay` or `skip` with reasons, accepts each differing reference and replays those units; it exits 0
+   only if they pass. Any other failure exits non-zero and leaves every reference as it was.
 2. Read the changed parts in the failure lines or reference diffs, or diff two outputs with
    `simulate diff <expected> <actual>` ([CLI](cli.md#simulate-diff-a-b)). For one scenario's base
    output, run `pnpm run goldens:regenerate --scenario=<pack>/<name>` on the base commit
    (`git stash`, `git switch --detach <base>`, then back), the pack as its `replay` line prints it
-   (`fixture/reference/memory-answers`; `<pack>/long-runs/<name>` for a long run). Its output
-   stays beside the change's in `.scenario-outputs/`.
+   (`fixture/reference/memory-answers`; `<pack>/long-runs/<name>` for a long run).
 
 Only branches changing the same scenario conflict (`merge.journey.test.ts`); take either side and
 regenerate.
@@ -232,4 +235,4 @@ planted defect must fail with a message naming the pack and the check: a mismatc
 run, the part and the kept output), a missing reference, and an engine source that uses a pack identity
 or a reference-world name.
 
-[word-budget]: # (2030)
+[word-budget]: # (2050)

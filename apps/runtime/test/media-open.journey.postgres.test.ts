@@ -23,13 +23,9 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     const ada = await tool("shared_join", {});
     const bo = await tool("shared_join", {});
     const { version } = (await tool("shared_media", { token: ada.token })).notice;
-    const page = await tool("shared_media_page", {
-      token: ada.token,
-      kind: "photo",
-      agree: version,
-    });
-    const item = await desk.upload(page.pageUrl, "a photo", "door.jpg");
-    await tool("shared_media_bring", { token: ada.token, ticketId: page.ticketId });
+    const photo = { kind: "photo", upload: btoa("a photo") };
+    const sent = await tool("shared_media_send", { token: ada.token, agree: version, ...photo });
+    const { item } = sent.upload;
     const { thingId } = (await tool("shared_bring", { token: ada.token, item })).outcome;
 
     // In Ada's hands it is out of Bo's reach, and the refusal gives nothing of it away.
@@ -199,9 +195,8 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     const act = (who: Body, action: Body, more: Body = {}) =>
       tool("act", { ...who, action, ...more });
     const terms = (await tool("game_media", cy)).notice;
-    const link = await tool("game_media_page", { ...cy, kind: "photo", agree: terms.version });
-    const mine = await desk.upload(link.pageUrl, "a photo", "door.jpg");
-    await tool("game_media_bring", { ...cy, ticketId: link.ticketId });
+    const passed = await tool("game_media_send", { ...cy, agree: terms.version, ...photo });
+    const mine = passed.upload.item;
     const [print] = (await act(cy, { kind: "bring", item: mine })).inventory;
     const view = { kind: "play", objectId: print.id };
     expect((await act(di, view, { presents: "both" })).refusal.code).toBe("unknown-target");
@@ -316,7 +311,8 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(logged.length).toBeGreaterThan(0);
     const said = [...answers, ...logged].join("\n");
     const urls = new Set(said.match(/https?:\/\/[^\s"'\\<>]+/gu));
-    expect(urls).toContain(new URL(page.pageUrl).href);
+    // The desk's address never leaves the world.
+    expect(said).not.toContain(JSON.parse(desk.settings.MEDIA_DESK).url);
     for (const url of urls)
       if (new URL(url).hostname === "127.0.0.1")
         for (const method of ["GET", "POST"])

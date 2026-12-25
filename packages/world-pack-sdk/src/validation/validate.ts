@@ -2,8 +2,10 @@ import {
   CONSOLIDATION_POLICY_TYPE,
   ConsolidationPolicyError,
   ContractDecodeError,
+  DEED_POLICY_TYPE,
   DISCLOSURE_POLICY_TYPE,
   decodeConsolidationPolicy,
+  decodeDeedPolicy,
   decodeDisclosurePolicy,
   decodeExternalObservationPolicy,
   decodeOpaqueId,
@@ -29,7 +31,7 @@ import {
 } from "@clockgrove/domain";
 import { ECOLOGY_ENVELOPE_POLICY_TYPE, parseEcologyEnvelopePolicy } from "../ecology-envelopes.js";
 import { type ElementClassRecord, parseElementClasses } from "../elements.js";
-import { fail } from "../errors.js";
+import { fail, WorldPackError } from "../errors.js";
 import { checkFacts, type FactSubject, type PlainFactRecord, parseFacts } from "../facts.js";
 import { characterEntityMovable, movableCharacterMessage } from "../game/subjects/characters.js";
 import { resolveWorldPackLimits } from "../limits.js";
@@ -69,6 +71,7 @@ import {
   freeTextMaterials,
   parseMaterialClasses,
 } from "../materials.js";
+import { checkMediaFiles, type PackMedia, withholdMedia, withholds } from "../media-files.js";
 import { checkMigrationChains, parseMigration } from "../migrations.js";
 import { parseVisitorPolicy, VISITOR_POLICY_TYPE, type VisitorPolicy } from "../visitor-policy.js";
 import { parseWorldGenerator, WORLD_GENERATOR_TYPE } from "../world-generator.js";
@@ -556,6 +559,21 @@ function checkDisclosurePolicy(value: unknown, actorIds: ReadonlySet<string>, lo
   }
 }
 
+/** Every thing named must be the pack's, and every owner one of its characters. */
+function checkDeedPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
+  try {
+    const { owners } = decodeDeedPolicy(value, loc);
+    Object.entries(owners).forEach(([objectId, ownerId], index) => {
+      for (const [member, id] of Object.entries({ objectId, ownerId }))
+        if (!actorIds.has(id))
+          fail("INVALID_POLICY", `${loc}.belongings[${index}].${member}`, "unknown object");
+    });
+  } catch (error) {
+    if (!(error instanceof ContractDecodeError)) throw error;
+    fail("INVALID_POLICY", error.path, error.message);
+  }
+}
+
 const RELATIONSHIP_TYPES = ["trust", "affection", "familiarity", "fear"];
 const RELATIONSHIP_EVIDENCE = ["presence", "harm"];
 
@@ -739,9 +757,18 @@ export async function validateWorldPackSource(
   readonly elementClasses: readonly ElementClassRecord[];
   /** Things then places of the visitor policy with facts the record lacks. */
   readonly factSubjects: readonly FactSubject[];
+  /** The source lacks a file its policy names, or the policy withholds some: `refusal` stands unless it builds `builtAs`. */
+  readonly copyOf?: { readonly builtAs: string; readonly refusal: Error };
+  /** The SHA-256 of the visitor policy a published copy has; absent when it withholds nothing. */
+  readonly publishedPolicyHash?: string;
 }> {
   const limits = resolveWorldPackLimits(ports);
-  const top = exact(input, ["manifest", "resources", "dependencyArtifacts"], [], "source");
+  const top = exact(
+    input,
+    ["manifest", "resources", "dependencyArtifacts"],
+    ["media", "builtAs"],
+    "source",
+  );
   if (!isRecord(top.manifest)) return fail("MALFORMED_SOURCE", "manifest", "expected a record");
   const artifacts = array(top.dependencyArtifacts, "source.dependencyArtifacts").map(
     (item, index) => artifactRef(item, `source.dependencyArtifacts[${index}]`),
@@ -760,6 +787,23 @@ export async function validateWorldPackSource(
     if (bytes.byteLength > limits.resourceBytes)
       fail("LIMIT_EXCEEDED", path, "resource exceeds the byte limit");
     resources.set(name, bytes);
+  }
+  const { builtAs } = top;
+  if (builtAs !== undefined && typeof builtAs !== "string")
+    return fail("MALFORMED_SOURCE", "source.builtAs", "expected a content hash");
+  const media = new Map<string, PackMedia>();
+  if (Object.hasOwn(top, "media")) {
+    if (!isRecord(top.media))
+      return fail("MALFORMED_SOURCE", "source.media", "expected a file inventory");
+    for (const name of Object.keys(top.media).sort(compareText)) {
+      const path = `media[${JSON.stringify(name)}]`;
+      const { bytes, type } = exact(top.media[name], ["bytes"], ["type"], path);
+      if (type !== undefined && typeof type !== "string")
+        return fail("MALFORMED_SOURCE", `${path}.type`, "expected a media type");
+      if (!(bytes instanceof Uint8Array))
+        return fail("MALFORMED_SOURCE", path, "expected file bytes and their media type");
+      media.set(name, { bytes, ...(type !== undefined && { type }) });
+    }
   }
 
   const manifest = exact(
@@ -853,6 +897,10 @@ export async function validateWorldPackSource(
   const expected = hash(manifest.expectedSeedProjectionHash, "manifest.expectedSeedProjectionHash");
 
   const bytesOf = new Map<string, Uint8Array>();
+  // A published copy's visitor policy can't match its hash: the whole copy must build `builtAs`.
+  let withheld:
+    | { readonly mismatch: Error; readonly loc: string; readonly sha256: string }
+    | undefined;
   for (const { entry, loc } of [
     ...archetypes,
     ...traits,
@@ -866,12 +914,15 @@ export async function validateWorldPackSource(
     const bytes = resources.get(entry.path);
     if (bytes === undefined) fail("MISSING_RESOURCE", `${loc}.path`, "resource bytes not supplied");
     const actual = await ports.sha256(bytes);
-    if (actual !== entry.sha256)
-      fail(
+    if (actual !== entry.sha256) {
+      const mismatch = new WorldPackError(
         "HASH_MISMATCH",
         `${loc}.sha256`,
         `declared hash differs from the supplied bytes: expected ${entry.sha256}, actual ${actual}`,
       );
+      if (builtAs === undefined || withheld || !withholds(bytes, loc)) throw mismatch;
+      withheld = { mismatch, loc, sha256: actual };
+    }
     bytesOf.set(entry.path, bytes);
   }
   for (const name of names)
@@ -892,11 +943,14 @@ export async function validateWorldPackSource(
   let materialityPolicySeen = false;
   let consolidationPolicySeen = false;
   let disclosurePolicySeen = false;
+  let deedPolicySeen = false;
   let externalObservationPolicySeen = false;
   let graphExtractionPolicySeen = false;
   let visitorPolicySeen = false;
   let generatorSeen = false;
   let visitorPolicy: VisitorPolicy | undefined;
+  let visitorPolicyLoc = "";
+  let visitorPolicyPath = "";
   let deathPolicySeen = false;
   let ecologyEnvelopePolicySeen = false;
   let structural: { catalog: StructuralRelationshipCatalog; loc: string } | undefined;
@@ -983,6 +1037,12 @@ export async function validateWorldPackSource(
       checkDisclosurePolicy(decoded, actorIds, policy.loc);
       return;
     }
+    if (isRecord(decoded) && decoded.type === DEED_POLICY_TYPE) {
+      if (deedPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one deed policy");
+      deedPolicySeen = true;
+      checkDeedPolicy(decoded, actorIds, policy.loc);
+      return;
+    }
     if (isRecord(decoded) && decoded.type === "clockgrove.graph-extraction-policy") {
       if (graphExtractionPolicySeen)
         fail("DUPLICATE_POLICY", policy.loc, "at most one graph extraction policy");
@@ -1033,7 +1093,16 @@ export async function validateWorldPackSource(
       if (visitorPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one visitor policy");
       visitorPolicySeen = true;
       const visitor = parseVisitorPolicy(decoded, policy.loc);
+      const hidden = visitor.entities.findIndex(({ media }) => media?.withheld);
+      if (hidden >= 0 && !withheld)
+        fail(
+          "INVALID_POLICY",
+          `${policy.loc}.entities[${hidden}].media.withheld`,
+          "only a published copy of a built pack withholds",
+        );
       visitorPolicy = visitor;
+      visitorPolicyLoc = policy.loc;
+      visitorPolicyPath = policy.entry.path;
       const holdings = visitor.game?.holdings;
       if (holdings && !randomStreams.some((stream) => stream.name === holdings.stream))
         fail(
@@ -1124,7 +1193,13 @@ export async function validateWorldPackSource(
     if (isRecord(decoded) && decoded.type === BEHAVIOR_POLICY_TYPE) {
       if (behaviors.length > 0)
         fail("DUPLICATE_POLICY", policy.loc, "at most one world behaviour policy");
-      const behavior = parseBehaviorPolicy(decoded, id, version, policy.loc);
+      const behavior = parseBehaviorPolicy(
+        decoded,
+        id,
+        version,
+        policy.loc,
+        archetypes.map(({ entry }) => `${entry.id}@${entry.version}`),
+      );
       const repertoire = behavior.utility?.repertoire;
       if (repertoire !== undefined) {
         for (const field of ["choiceStream", "timingStream"] as const) {
@@ -1143,7 +1218,7 @@ export async function validateWorldPackSource(
       fail(
         "UNSUPPORTED_POLICY",
         policy.loc,
-        `only ${CLOCK_POLICY_TYPE}, ${MATERIALITY_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${CRISIS_REFERRAL_POLICY_TYPE}, ${AI_DISCLOSURE_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE}, ${EXTERNAL_OBSERVATION_POLICY_TYPE}, ${ECOLOGY_ENVELOPE_POLICY_TYPE}, ${VISITOR_POLICY_TYPE}, ${WORLD_GENERATOR_TYPE} and clockgrove.death-policy policies are supported`,
+        `only ${CLOCK_POLICY_TYPE}, ${MATERIALITY_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${CRISIS_REFERRAL_POLICY_TYPE}, ${AI_DISCLOSURE_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${DEED_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE}, ${EXTERNAL_OBSERVATION_POLICY_TYPE}, ${ECOLOGY_ENVELOPE_POLICY_TYPE}, ${VISITOR_POLICY_TYPE}, ${WORLD_GENERATOR_TYPE} and clockgrove.death-policy policies are supported`,
       );
     if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
     clocks.push(parseClockPolicy(decoded, policy.loc));
@@ -1468,6 +1543,20 @@ export async function validateWorldPackSource(
   const archetypeDocuments = archetypeDefinitions
     .map((item) => documentOf(item.record, item.located.entry))
     .sort(byIdentity);
+  const { files: mediaFiles, absent } = checkMediaFiles(
+    visitorPolicy,
+    visitorPolicyLoc,
+    media,
+    builtAs !== undefined,
+  );
+  // A published copy withholds every carried file, so one it still names is no part of its pack.
+  if (withheld && (absent || withheld.loc !== visitorPolicyLoc)) throw absent ?? withheld.mismatch;
+  const refusal = withheld?.mismatch ?? absent;
+  let publishedPolicyHash = withheld?.sha256;
+  if (!withheld && visitorPolicy?.entities.some(({ media: medium }) => medium?.file)) {
+    const own = { [visitorPolicyPath]: bytesOf.get(visitorPolicyPath)! };
+    publishedPolicyHash = await ports.sha256(withholdMedia(own).resources[visitorPolicyPath]!);
+  }
   const pack: ValidatedWorldPack = {
     schemaVersion: 2,
     id,
@@ -1498,6 +1587,7 @@ export async function validateWorldPackSource(
     ...(elementClasses.length
       ? { elementClasses: deepFreeze(elementClasses.map((entry) => ({ ...entry }))) }
       : {}),
+    ...(mediaFiles.length ? { mediaFiles: deepFreeze(mediaFiles) } : {}),
     definitions: deepFreeze({
       traits: applyMaterialClasses(traitDocuments, materialClasses),
       archetypes: applyMaterialClasses(archetypeDocuments, materialClasses),
@@ -1519,6 +1609,8 @@ export async function validateWorldPackSource(
     }),
   };
   return {
+    ...(builtAs !== undefined && refusal && { copyOf: { builtAs, refusal } }),
+    ...(publishedPolicyHash !== undefined && { publishedPolicyHash }),
     pack,
     materialClasses,
     freeTextMaterials: freeTextMaterials(

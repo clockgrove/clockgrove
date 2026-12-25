@@ -1,0 +1,34 @@
+{
+  "name": "shared_open",
+  "description": "Pass an item's eventIds to read the events you perceived and their recorded causes without consuming new items. With a gazette item's day, the ids you did not perceive are read from that day's public feed.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "eventIds": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "minItems": 1
+      },
+      "day": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "token",
+      "eventIds"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": true
+  }
+}

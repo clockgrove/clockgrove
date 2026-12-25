@@ -1,6 +1,6 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
-import { materialQuantitySchema } from "./components/catalog/index.js";
+import { materialQuantitySchema, resourceKindSchema } from "./components/catalog/index.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
@@ -13,7 +13,7 @@ const name = z
 const declaration = z.strictObject({
   id: name,
   name,
-  kind: z.enum(["food", "water"]),
+  kind: resourceKindSchema,
   supply: materialQuantitySchema,
   absorb: materialQuantitySchema,
   actorIds: z
@@ -24,7 +24,7 @@ const declaration = z.strictObject({
   /** What the outside pays per exported unit, from a finite lifetime `purse`. */
   payment: z
     .strictObject({
-      kind: z.enum(["food", "water"]),
+      kind: resourceKindSchema,
       perUnit: materialQuantitySchema.refine((value) => value > 0),
       purse: materialQuantitySchema,
     })
@@ -45,7 +45,7 @@ export interface BoundaryExchangePayload {
   readonly actorId: string;
   readonly objectId: string;
   readonly direction: "import" | "export";
-  readonly kind: "food" | "water";
+  readonly kind: string;
   readonly quantity: number;
   /** Required exactly on an export to a paying boundary: where the payment lands. */
   readonly paymentObjectId?: string;
@@ -62,7 +62,7 @@ export type BoundaryExchangeEventData =
         boundaryName: string;
         actorId: ObjectId;
         objectId: ObjectId;
-        kind: "food" | "water";
+        kind: string;
         direction: "import" | "export";
         quantity: number;
       }>;
@@ -75,7 +75,7 @@ export type BoundaryExchangeEventData =
         boundaryName: string;
         actorId: ObjectId;
         objectId: ObjectId;
-        kind: "food" | "water";
+        kind: string;
         quantity: number;
         purseRemaining: number;
       }>;

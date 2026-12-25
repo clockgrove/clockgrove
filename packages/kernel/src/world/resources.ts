@@ -3,7 +3,9 @@ import {
   CONTAINMENT_COMMAND_TYPES,
   type ContainmentPayload,
   closedWorldRefusal,
+  type WorldBehaviorPolicy,
 } from "@clockgrove/domain";
+import { consumeScope, thingsScope } from "../scopes.js";
 import type { WorldActs } from "./acts.js";
 import {
   addResourceQuantityChanges,
@@ -18,12 +20,14 @@ import { transferAvailablePath, transferBatchPath } from "./transfers.js";
 export const resourceActs: WorldActs = {
   acts: {
     "resource.offer": {
+      scope: thingsScope("objectId"),
       emits: ["resource.offered"],
       run: ({ payload, emit }) => {
         emit({ type: "resource.offered", payload: withoutVersion(payload) });
       },
     },
     "resource.consume": {
+      scope: consumeScope,
       emits: ["resource.consumed"],
       bringsDecisionsForward: true,
       run: ({ payload, emit }) => {
@@ -31,6 +35,7 @@ export const resourceActs: WorldActs = {
       },
     },
     "object.give": {
+      scope: thingsScope("fromObjectId", "toObjectId"),
       emits: ["resource.transferred"],
       bringsDecisionsForward: true,
       run: ({ payload, emit }) => {
@@ -38,6 +43,7 @@ export const resourceActs: WorldActs = {
       },
     },
     "resource.transfer": {
+      scope: thingsScope("fromObjectId", "toObjectId"),
       emits: ["resource.transferred"],
       bringsDecisionsForward: true,
       run: ({ payload, emit }) => {
@@ -101,6 +107,7 @@ export const resourceActs: WorldActs = {
             const gift = payload as ContainmentPayload<"object.give">;
             const routes = input.pack.pack.policy.processes?.filter(
               ({ command }) =>
+                command.type === "resource.transfer" &&
                 command.payload.fromObjectId === gift.fromObjectId &&
                 command.payload.toObjectId === gift.toObjectId &&
                 command.payload.kind === gift.kind,
@@ -199,3 +206,12 @@ export const resourceActs: WorldActs = {
     },
   ],
 };
+
+/** A vessel's draw capacity: its declared one, or less when it is also a smaller ecology water holder. */
+export function vesselCapacity(policy: WorldBehaviorPolicy, vesselObjectId: string): number {
+  const declared = policy.plots!.water!.vessels.find(
+    (vessel) => vessel.objectId === vesselObjectId,
+  )!.capacity;
+  const holder = policy.ecology?.waterHolders?.find((entry) => entry.objectId === vesselObjectId);
+  return holder === undefined ? declared : Math.min(declared, holder.capacity);
+}

@@ -11,16 +11,31 @@ import {
 import { EnvironmentValidationError } from "./environment/environment.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
-/** A declared off-screen principal performs an ordinary inventory command on a fixed cadence. */
+/** A declared off-screen principal performs an ordinary inventory command, or takes a rule's turn, on a fixed cadence. */
 export interface WorldProcess {
   readonly id: string;
   readonly principalId: PrincipalId;
   readonly firstAtMs: bigint;
   readonly periodMs: bigint;
-  readonly command: Readonly<{
-    type: "resource.transfer";
-    payload: ContainmentPayload<"resource.transfer">;
+  readonly command: WorldProcessCommand;
+}
+/** What a process may do: move an amount, or take a turn of a rule that makes or uses one up. */
+export const PROCESS_COMMAND_TYPES = Object.freeze(["resource.transfer", "amount.settle"] as const);
+export type WorldProcessCommand = {
+  [T in (typeof PROCESS_COMMAND_TYPES)[number]]: Readonly<{
+    type: T;
+    payload: ContainmentPayload<T>;
   }>;
+}[(typeof PROCESS_COMMAND_TYPES)[number]];
+/** Reads a process's command; `bad` is given the path of what is wrong with it. */
+export function parseProcessCommand(
+  { type, payload }: { readonly type?: unknown; readonly payload?: unknown },
+  bad: (path: "type" | "payload") => never,
+): WorldProcessCommand {
+  const known = PROCESS_COMMAND_TYPES.find((each) => each === type) ?? bad("type");
+  const parsed = CONTAINMENT_PAYLOAD_SCHEMAS[known].safeParse(payload);
+  if (!parsed.success) return bad("payload");
+  return { type: known, payload: parsed.data } as WorldProcessCommand;
 }
 export interface WorldProcessState {
   readonly processId: string;
@@ -78,9 +93,7 @@ export function validateWorldProcesses(value: unknown): asserts value is readonl
       if (typeof raw[key] !== "bigint" || raw[key] <= 0n || raw[key] > MAX_DURATION)
         bad(`${path}.${key}`);
     const command = record(raw.command, ["type", "payload"], `${path}.command`);
-    if (command.type !== "resource.transfer") bad(`${path}.command.type`);
-    if (!CONTAINMENT_PAYLOAD_SCHEMAS["resource.transfer"].safeParse(command.payload).success)
-      bad(`${path}.command.payload`);
+    parseProcessCommand(command, (at) => bad(`${path}.command.${at}`));
   });
 }
 export function validateWorldProcessState(

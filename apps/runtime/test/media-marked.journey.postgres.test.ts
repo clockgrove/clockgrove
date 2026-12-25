@@ -23,11 +23,10 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     expect(notice.seenBy).toContain("write on it, tear it up or answer it");
     expect(notice.deleting).toContain("can't be brought back");
     const bring = async ({ token }: Body, kind: string) => {
-      const page = await tool("shared_media_page", { token, kind, agree: notice.version });
-      const item = await desk.upload(page.pageUrl, kind, `door.${kind}`);
-      await tool("shared_media_bring", { token, ticketId: page.ticketId });
+      const file = { kind, upload: btoa(`a ${kind}`), agree: notice.version };
+      const { uploadId, item } = (await tool("shared_media_send", { token, ...file })).upload;
       const { outcome } = await tool("shared_bring", { token, item });
-      return { item, ticketId: page.ticketId, thing: outcome.thingId };
+      return { item, uploadId, thing: outcome.thingId };
     };
     /** Tears it up over HTTP: warned of first, then confirmed. */
     const tear = async ({ token }: Body, target: string, scope?: Body) => {
@@ -57,7 +56,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
 
     // The words are checked as speech is, and what is refused is kept nowhere.
     expect((await write(bo, photo.thing, CARD)).status).toBe("refused");
-    expect((await write(bo, "beacon.lamp", LAMP)).code).toMatch(/not-media|unknown-target/u);
+    expect((await write(bo, "beacon.lamp", LAMP)).code).toBe("not-media");
     const forged = { kind: "write", target: photo.thing, writing: "0".repeat(64) };
     expect((await send(bo.token, forged)).status).toBe(400);
     const writings = "SELECT count(*) FROM clockgrove.media_writings";
@@ -117,8 +116,8 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     const mistaken = { token: ada.token, target: other.thing, confirm };
     expect((await tool("shared_tear", mistaken)).outcome.code).toBe("invalid-input");
     const collect = async () => {
-      const ticket = { version: 1, ...live.scope, ticketId: photo.ticketId };
-      return (await (await post("/v1/runtime/media/collect", ticket, ada.token)).json()) as Body;
+      const asked = { version: 1, ...live.scope, uploadId: photo.uploadId };
+      return (await (await post("/v1/runtime/media/collect", asked, ada.token)).json()) as Body;
     };
     expect((await collect()).words).toBe(WORDS);
     desk.state.down = true;
@@ -128,8 +127,8 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     expect((await play(ada, photo.thing)).outcome.code).toBe("unplayable");
     desk.state.down = false;
     expect(desk.files.has(photo.item)).toBe(true);
-    // Not even its sender gets the words by its ticket, or the file the desk still has by its item.
-    expect(Object.keys(await collect())).toEqual(["ticket"]);
+    // Not even its sender gets the words by its upload, or the file the desk still has by its item.
+    expect(Object.keys(await collect())).toEqual(["upload"]);
     const own = { version: 1, ...live.scope, item: photo.item };
     expect((await post("/v1/runtime/media/file", own, ada.token)).status).toBe(404);
     await catchUp();

@@ -1,23 +1,39 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
-import { perceivedWords, sha256Hex } from "@clockgrove/kernel";
+import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
-import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE, GUEST_TALK_ROUTE } from "../guest-shared.js";
-import { NO_FILE, NOT_OPENED } from "../media-desk.js";
+import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { refereeWord } from "../private-game-view.js";
-import { quotation } from "../scene-perceptions.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
+import { accepted, parsed, SharedRefusal } from "./accepted.js";
+import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
 import type { GuestLook } from "./family.js";
-import { guestCommands, guestFamilies, guestTalk, inOrder, namedParts } from "./listed-families.js";
-import { type ShownFile, withFile } from "./opened-file.js";
+import {
+  guestCommands,
+  guestFamilies,
+  guestOpening,
+  inOrder,
+  namedParts,
+} from "./listed-families.js";
+import type { ShownFile } from "./opened-file.js";
 import { placeActions } from "./place-actions.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
-import { type Fields, KEY_REUSED, KEYED, key, list, message, object, presents } from "./schema.js";
+import {
+  appOnly,
+  type Fields,
+  KEY_REUSED,
+  KEYED,
+  key,
+  list,
+  message,
+  object,
+  presents,
+} from "./schema.js";
 
 const lookFields = inOrder(namedParts((family) => family.look?.fields));
 const lookActions = inOrder(
@@ -25,7 +41,6 @@ const lookActions = inOrder(
     (look?.actions ?? []).map((actions) => [id, actions] as const),
   ),
 );
-const erased = namedParts((family) => family.erased);
 
 /** What a shared look answers. */
 type SharedLook = GuestLook & { readonly actions: readonly Fields[] };
@@ -69,68 +84,10 @@ function holdsSensitiveText(bytes: string) {
   return [bytes, ...leaves].some((text) => findSensitiveText(text).length > 0);
 }
 
-/** What stands in for an item's words that can be erased; undefined when its words are kept. */
-const withheldWords = (item: Fields) => erased.get(String(item.category));
-const erasable = (result: Fields) =>
-  list(result.items).filter((item) => withheldWords(item) !== undefined);
+export { SharedRefusal };
 
-/**
- * `result` with each brought thing's words, in item order, given by `words`. Those words can be
- * erased, so a kept answer never holds them: a repeat reads them again, while they last.
- * `perceived` ends with the descriptions of the items that aren't speech, in item order, so each
- * brought line is known by its item, never by what it says.
- */
-function broughtWords(result: Fields, words: (item: Fields) => string): Fields {
-  const items = erasable(result);
-  if (items.length === 0) return result;
-  const given = new Map(items.map((item) => [item, words(item)]));
-  const perceived = Array.isArray(result.perceived) ? result.perceived : [];
-  const described = list(result.items).filter((item) => !("speech" in item));
-  const before = perceived.length - described.length;
-  return {
-    ...result,
-    perceived: perceived.map((line, index) => {
-      const item = described[index - before];
-      return (item && given.get(item)) ?? line;
-    }),
-    items: list(result.items).map((item) =>
-      given.has(item) ? { ...item, text: given.get(item) } : item,
-    ),
-  };
-}
-
-/**
- * `result` without the words of the item the play `eventId` showed, which was deleted: in that
- * play's own line and in any other that quotes the same words. `words` is what was known of them.
- */
-function withoutPlayed(result: Fields, eventId: unknown, words: unknown): Fields {
-  const own = erasable(result).filter(
-    ({ eventIds }) => Array.isArray(eventIds) && eventIds.includes(eventId),
-  );
-  const said = new Set(own.map(({ text }) => text));
-  const quoted = typeof words === "string" ? quotation(perceivedWords(words)) : undefined;
-  return broughtWords(result, (item) => {
-    const text = String(item.text);
-    const same = said.has(item.text) || (quoted !== undefined && text.includes(quoted));
-    return same ? String(withheldWords(item)) : text;
-  });
-}
-
-/** A refusal shared play answers as the tool's error: the status, code and the world's own reason. */
-export class SharedRefusal extends Error {
-  constructor(readonly body: Fields) {
-    super("shared play refused");
-  }
-}
-
-async function parsed(response: Response): Promise<unknown> {
-  const raw = await response.text();
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return raw;
-  }
-}
+/** The body of a refusal, or undefined for any other failure. */
+const refusalOf = (error: unknown) => (error instanceof SharedRefusal ? error.body : undefined);
 
 /** The shared space's browser scope, as every runtime visitor route takes it. */
 export function sharedScope(value: unknown): Fields {
@@ -260,7 +217,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     body?: unknown,
     ticket?: string,
   ): Promise<Response> {
-    const headers = new Headers({ "content-type": "application/json" });
+    const file = body instanceof ReadableStream;
+    const headers = new Headers({
+      "content-type": file ? "application/octet-stream" : "application/json",
+    });
     if (token !== undefined) headers.set("authorization", `Bearer ${token}`);
     if (ticket !== undefined) headers.set(PERSONAL_DETAILS_HEADER, ticket);
     const handler = serve === "games" ? guest.games : guest.runtime;
@@ -269,26 +229,18 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       new Request(`${origin}${path}`, {
         method: body === undefined ? "GET" : "POST",
         headers,
-        ...(body !== undefined && { body: typeof body === "string" ? body : JSON.stringify(body) }),
-      }),
+        ...(body !== undefined && {
+          body: file || typeof body === "string" ? body : JSON.stringify(body),
+        }),
+        ...(file && { duplex: "half" }),
+      } as RequestInit),
     );
   }
   async function call(...args: Parameters<typeof send>) {
     const response = await send(...args);
     return { status: response.status, ok: response.ok, body: await parsed(response) };
   }
-  async function required(...args: Parameters<typeof call>): Promise<Fields> {
-    const { ok, status, body } = await call(...args);
-    const value = message(body);
-    if (ok && value !== undefined) return value;
-    throw new SharedRefusal({
-      ok: false,
-      status,
-      error: value?.error ?? value?.code ?? body,
-      ...(typeof value?.category === "string" && { category: value.category }),
-      ...(value?.reason !== undefined && { reason: value.reason }),
-    });
-  }
+  const required = async (...args: Parameters<typeof send>) => accepted(await send(...args));
   /** One read of the world, asked again while it lives through the time since anyone was last there. */
   async function observe(path: string, token: string, scope: Fields, extra: Fields = {}) {
     const deadline = nowDate().getTime() + CATCH_UP_WAIT_MS;
@@ -500,40 +452,24 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   }
 
   /**
-   * Says `text` aloud to a resident and answers what they said and did. One `talkId` is one talk:
-   * asked again with it, the world answers the same talk and neither line is said twice, so an
-   * unanswered one is `pending` with its `talkId`.
+   * Asks a route that answers the same `body` again as it did the first time, again on a 5xx.
+   * `unanswered` says it may have been done all the same; `refusal` is any other answer's outcome.
    */
-  async function talk(
-    token: string,
-    scope: Fields,
-    resident: Fields,
-    text: string,
-    talkId: string = crypto.randomUUID(),
-    ticket?: string,
-  ) {
-    const said = { version: 1, ...scope, actorId: resident.id, messageId: talkId, text };
+  async function ask(path: string, token: string, body: Fields, ticket?: string) {
     let status = 0;
-    let body: unknown;
+    let answer: unknown;
     let uncertain = false;
     for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
-      if (status >= 500 && !personalDetailsHold(body)) uncertain = true;
-      ({ status, body } = await call("runtime", GUEST_TALK_ROUTE, token, said, ticket));
+      if (status >= 500 && !personalDetailsHold(answer)) uncertain = true;
+      ({ status, body: answer } = await call("runtime", path, token, body, ticket));
       if (status < 500) break;
     }
-    const answer = message(body);
-    if (status === 200 && answer?.said !== undefined)
-      return observed(
-        token,
-        scope,
-        guestTalk.answered(talkId, resident, answer),
-        // Words that were not said are not told back as said.
-        answer.said === null ? undefined : "visitor.say",
-        { text },
-      );
-    if (uncertain || (status >= 500 && !personalDetailsHold(body)))
-      return observed(token, scope, guestTalk.unanswered(talkId));
-    return observed(token, scope, commandRefusal(body) ?? refused(status, body));
+    return {
+      status,
+      body: answer,
+      unanswered: uncertain || (status >= 500 && !personalDetailsHold(answer)),
+      refusal: () => commandRefusal(answer) ?? refused(status, answer),
+    };
   }
 
   /** The guest's shared-space scope: refused, with the world's reason, unless the world lets guests in. */
@@ -757,7 +693,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     charge,
     observed,
     perform,
-    talk,
+    ask,
+    refusalOf,
     keyed,
     async eventScope(token: string) {
       try {
@@ -806,28 +743,10 @@ async function withOpened(
 ): Promise<{ readonly result: Fields; readonly shown?: ShownFile }> {
   const outcome = message(result.outcome);
   if (outcome?.status !== "committed" || outcome.eventId === undefined) return { result };
-  try {
-    const scope = await shared.scopeOf(token);
-    const play = { event: outcome.eventId, ...(presents !== undefined && { presents }) };
-    const { ok: _ok, ...opened } = await shared.observe(
-      "/v1/runtime/media/open",
-      token,
-      scope,
-      play,
-    );
-    const { media, shown, gone } = await withFile(opened, () =>
-      shared.send("runtime", "/v1/runtime/media/file", token, { version: 1, ...scope, ...play }),
-    );
-    const kept = gone ? withoutPlayed(result, outcome.eventId, opened.words) : result;
-    return { result: { ...kept, media }, ...(shown && { shown }) };
-  } catch (error) {
-    // The play stands, whatever became of the file; its words are in the feed or a repeat.
-    const refusal = error instanceof SharedRefusal ? error.body : undefined;
-    // Deleted since the play: nothing in the answer may still hold its words.
-    const gone = refusal?.error === NOT_OPENED.error;
-    const kept = gone ? withoutPlayed(result, outcome.eventId, undefined) : result;
-    return { result: { ...kept, media: { reason: refusal?.reason ?? NO_FILE } } };
-  }
+  const { media, shown, gone } = await guestOpening.open(shared, token, outcome.eventId, presents);
+  // Deleted since the play: nothing in the answer may still hold its words.
+  const kept = gone ? withoutPlayed(result, outcome.eventId, gone.words) : result;
+  return { result: { ...kept, media }, ...(shown && { shown }) };
 }
 
 /** Defines one `shared_*` tool: its refusals answered as the tool's error, its result as structured content. */
@@ -847,6 +766,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly opens?: boolean;
   /** Takes an optional `key` that makes repeating the same action answer as the first did. */
   readonly keyed?: boolean;
+  /** Only the player's app is offered the tool, never the model. */
+  readonly appOnly?: boolean;
 }): GuestTool {
   const { name, run, readOnly = false, commands = [], keyed = false, opens = false } = spec;
   const description = keyed ? `${spec.description}${KEYED}` : spec.description;
@@ -866,6 +787,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             required: Object.keys(properties).filter((key) => !optional.includes(key)),
           } as JsonSchemaType),
           annotations: { readOnlyHint: readOnly },
+          ...(spec.appOnly && { _meta: appOnly }),
         },
         async (args) => {
           try {

@@ -9,14 +9,11 @@
     "resourceManifestHash": "e707520e73d3873232c58482a9c7ff29b785ecb305006ba397cbb663c4f32114",
     "version": "1.8.0"
   },
-  "bundleHash": "a8d33237ecfdc105ccbd24df1414d80ca43bf7702e71c95a9a9556aee1569d1a",
   "fields": {
     "artifact": "087490a5aa89e225956556ac5091bab25d1581326f72d89ea7a82abbcea715fc",
     "assertions": "9401f08f9ae1231256c6a0323b525ae48248539b6cc2f8c78534093792fef30d",
-    "bundleHash": "f4b277901a61bf510e6dd3302027a777025a1c3ae7741eb61f7f0cf30b80a685",
     "equivalences": "170cab0b0d738b5da37ec7f9d8f6bd6ece46ecedbc6e8d5040cc07ce4810d0cb",
     "genesis": "a725c338f2433d8e36b22d3cb0a022c47a7b05c7987033914962861ab0fffa41",
-    "kernel": "231c836aaf1cf6b5e263867045d95b85f848def799a2d0ff288fef0ebc75b654",
     "kind": "368de4b2874c2e3b99acf87d23ae7731e8f02a473b15fa050450467a95a50d56",
     "pack": "6a5eb7015fd32e0bc4063a2dc5120362a70e80d702f5d0959ff6681e4718751c",
     "prng": "8af2bb8c1e733d319b173dcbff2e321f782152ddcd73abb2d0bddcebc5a99c07",
@@ -41,7 +38,7 @@
       "finalStateHash": "8d24802ffb49156c1b526679c370a7b8492b9382d4dcc72253143f67e3e3051e",
       "name": "main",
       "parts": {
-        "cognition": "18ac888d8949bc0f880ed226d7f0b6e304e312e7eb40ab348275b6ae486ab275",
+        "cognition": "c88ec9cede2aba70ee4a675b10b87990a7666f1dd89f0f6bd8493bc603a35755",
         "commands": "bc79b0b48be00bac98dac48f9e7e3531320642d0f77c5430acdda0cda46ec6c6",
         "decisions": "73902c4b4efc875484df55b66062ba75c073a17da879b9a0bcbef66986eee50b",
         "eventCounts": "fb37727c8bfced6e415ff49ae522d4842d568079b3de3e691790bf42298056b5",
@@ -70,7 +67,7 @@
       "finalStateHash": "74fd75d23b962a07718ed1176a626a02291756b41e7f24bcb3300bf46bc449b4",
       "name": "aggregate",
       "parts": {
-        "cognition": "6b92f2d9119d3a548bf7dd5796033a47091eef483c5511bade9f35e56928b41f",
+        "cognition": "37e719dd8d21df8311695cb0e261a4577cb58adc58a1c8f43b12ee87dc0b6b71",
         "commands": "808ad930370a647b013b894cd25dee3549dc79c4f5d457ef647f5a825c40fac9",
         "decisions": "d999f30e76d7971918b9c893bf4e8d46cd2603d19f21c531c38d71c4b1e1e834",
         "eventCounts": "9ec0ef46d5317cd34924b8c3725730ae83f790fc782ef227d15ec398a07cac3d",
@@ -91,7 +88,7 @@
       }
     }
   ],
-  "sha256": "5a6fa9bba0f1b2f108671efe173a55e59036fd623401b5637a514a1d802811eb",
-  "size": 194238,
-  "version": 1
+  "sha256": "6bda3f53a3f727500a45037db9a68cd454e8978ec5b280822cd666c35e743ba1",
+  "size": 173344,
+  "version": 2
 }

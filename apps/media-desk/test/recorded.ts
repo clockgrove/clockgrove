@@ -190,17 +190,17 @@ export async function recordedDeps(
         ...(ticket.keep === null ? {} : { keep: ticket.keep ?? "file" }),
         filters: ticket.filters ?? { violence: false, hate: false, words: null },
       },
-      "media-ticket+jwt",
+      "media-intake+jwt",
       ticket.forged ? forger.privateKey : world.privateKey,
     );
-  const worldRequest = (purpose: "file" | "erase", item: string, from?: string) =>
+  const worldRequest = (purpose: "file" | "erase" | "asset", item: string, from?: string) =>
     sign({ item }, `media-${purpose}+jwt`, world.privateKey, undefined, from);
   /** The world asks which of its items the desk no longer keeps. */
   const compareRequest = (forged = false) =>
     sign({}, "media-compare+jwt", forged ? forger.privateKey : world.privateKey);
-  /** The world asks what the desk answered `sender`'s page upload with the ticket `jti`. */
-  const answerRequest = (ticket: string, sender?: string, forged = false) =>
-    sign({ ticket }, "media-answer+jwt", forged ? forger.privateKey : world.privateKey, sender);
+  /** The world asks what the desk answered `sender`'s file on the intake request `jti`. */
+  const answerRequest = (upload: string, sender?: string, forged = false) =>
+    sign({ upload }, "media-answer+jwt", forged ? forger.privateKey : world.privateKey, sender);
   /** The world's pass for the kinds a Settings read allowed, as the world signs it. */
   const worldPass = (media: string) => sign({ media }, "media-pass+jwt", world.privateKey);
   return {

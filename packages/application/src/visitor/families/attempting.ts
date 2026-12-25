@@ -5,15 +5,19 @@ import {
   type PrincipalId,
   type SpaceId,
 } from "@clockgrove/contracts";
-import { createWorldState, type LifecyclePolicy, type WorldState } from "@clockgrove/domain";
 import {
-  createDeterministicIdSource,
+  type AmountLoss,
+  createWorldState,
+  type LifecyclePolicy,
+  type WorldState,
+} from "@clockgrove/domain";
+import {
   decideVisitorReferee,
   decideVisitorRefereeFound,
   lookAsVisitor,
   type MobilityState,
-  perceiveVisitorUse,
   type RefereeTransition,
+  refereeDeath,
   replayVisitorReferee,
   replayVisitorRefereeStrike,
   requestSuccessorIntent,
@@ -30,10 +34,11 @@ import {
   type WorldSemanticEvent,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
-import { WORLD_COMMAND_ID_STREAM } from "../../world-command/types.js";
 import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
+import { causedEvents } from "../causing.js";
 import { confirmationOf, confirming } from "../confirming.js";
-import type { VisitorFamily } from "../family.js";
+import { deedOfUse, perceiveUse, type RecordedDeed } from "../deeds.js";
+import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
 import { type Named, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
 import { takesApart, type VisitorOperands, withOperands } from "../operands.js";
 import { HELD_WORDS_ID, holdsOnly, joined } from "../reading.js";
@@ -276,7 +281,9 @@ type Prepared = Extract<ReturnType<typeof prepareVisitorReferee>, { ok: true }>;
 
 export interface RecordedRefereeEffect {
   readonly lifecycleFollows?: true;
-  readonly transition: Omit<RefereeTransition, "personaId"> | null;
+  readonly transition:
+    | (Pick<RefereeTransition, "toolId"> & Omit<PublicTransition, "toolId">)
+    | null;
   readonly revision: string;
   readonly simulationTime: string;
 }
@@ -331,7 +338,7 @@ function chosenOf(
   if (!offer.asks) return offer;
   const operands = "operands" in proposal ? (proposal.operands as VisitorOperands) : undefined;
   if (!operands) return undefined;
-  return "given" in operands ? withOperands(offer, operands.given, action) : { offer, operands };
+  return "given" in operands ? withOperands(offer, operands, action) : { offer, operands };
 }
 
 const inWords = (parts: readonly string[], joint: string) =>
@@ -355,8 +362,9 @@ const SUGGESTED = 4;
 function fitsNone({ acts }: VisitorWordsMenu) {
   const kinds = new Map<string, string>();
   // Leaving is always open, and is no answer to someone looking for what to do here.
-  for (const { act, says } of acts)
-    if (act.kind !== "leave" && !kinds.has(act.kind)) kinds.set(act.kind, says);
+  for (const { act, says, unseen, everywhere } of acts)
+    if (!unseen && !everywhere && act.kind !== "leave" && !kinds.has(act.kind))
+      kinds.set(act.kind, says);
   const open = inWords([...kinds.values()].slice(0, SUGGESTED), "or");
   const reason = "Nothing you can do here matches that.";
   return refused({
@@ -478,6 +486,10 @@ export function settleVisitorReferee(
   )
     return notOffered();
   const { personaId: _persona, ...transition } = result.transition;
+  const { condition, lost } = transition;
+  const told: { mark?: 1 | 2 | 3; lost?: AmountLoss } = lost
+    ? { lost }
+    : { mark: condition!.mark! };
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });
   return {
     state: next,
@@ -487,10 +499,12 @@ export function settleVisitorReferee(
       changed: true,
       reason: transition.killed
         ? "The blow ended the inhabitant’s life."
-        : transition.condition.broken
-          ? "The tool broke the target."
-          : "The tool left a mark on the target.",
-      mark: transition.condition.mark,
+        : lost
+          ? `The blow took ${lost.quantity} of them.`
+          : condition?.broken
+            ? "The tool broke the target."
+            : "The tool left a mark on the target.",
+      ...told,
       disclosure,
     },
     effect: {
@@ -501,7 +515,10 @@ export function settleVisitorReferee(
   } as const;
 }
 
-type PublicTransition = Pick<RefereeTransition, "spaceId" | "targetId" | "condition" | "killed"> & {
+type PublicTransition = Pick<
+  RefereeTransition,
+  "spaceId" | "targetId" | "condition" | "lost" | "killed"
+> & {
   readonly toolId?: never;
 };
 
@@ -511,7 +528,10 @@ export interface VisitorRefereePayload {
   };
   readonly outcome: ReturnType<typeof settleVisitorReferee>["outcome"] & {
     readonly confirmed?: true;
+    readonly mark?: 1 | 2 | 3;
+    readonly lost?: AmountLoss;
   };
+  readonly deed?: RecordedDeed;
 }
 
 export function publicVisitorRefereePayload({
@@ -527,7 +547,8 @@ export function publicVisitorRefereePayload({
       transition: transition && {
         spaceId: transition.spaceId,
         targetId: transition.targetId,
-        condition: transition.condition,
+        ...(transition.condition && { condition: transition.condition }),
+        ...(transition.lost && { lost: transition.lost }),
         ...(transition.killed && { killed: transition.killed }),
       },
     },
@@ -579,49 +600,28 @@ export class RefereePrepared extends Error {
   }
 }
 
-/** The kernel's own events of a death the referee settled, and of the successor it names. */
+/**
+ * The kernel's own events of a death the referee settled, and of the successor it names: `before`
+ * the death there is still what is lost in it, and `state` is after it.
+ */
 function refereeDeathEvents(
-  { commandId, attribution, behavior }: VisitorAct,
+  act: VisitorAct,
+  before: WorldState,
   state: WorldState,
   objectId: ObjectId,
-): WorldSemanticEvent[] {
-  const { tenantId, worldId, timelineId, partitionId, simulationTime } = state;
-  function scope(offset: number) {
-    const eventIndex = Number(state.revision) + offset;
-    if (!Number.isSafeInteger(eventIndex)) throw new RangeError("Event index exhausted");
-    return {
-      schemaVersion: 1 as const,
-      tenantId,
-      worldId,
-      timelineId,
-      partitionId,
-      simulationTime,
-      attribution,
-      commandId,
-      eventIndex,
-      eventId: createDeterministicIdSource({
-        commandId,
-        eventIndex,
-        randomStream: WORLD_COMMAND_ID_STREAM,
-      }).next("EventId"),
-      policyVersions: { routine: behavior.policy.version },
-    };
-  }
-  const events: WorldSemanticEvent[] = [
-    {
-      ...scope(0),
-      type: "lifecycle.died",
-      payload: { objectId, cause: "health", health: 0 },
-    },
-  ];
-  const intent = requestSuccessorIntent(state, behavior.policy, objectId);
-  if ("successorId" in intent)
-    events.push({
-      ...scope(1),
-      type: "lifecycle.successor-intended",
-      payload: { objectId, successorId: intent.successorId, rule: intent.rule },
-    });
-  return events;
+): readonly WorldSemanticEvent[] {
+  const intent = requestSuccessorIntent(state, act.behavior.policy, objectId);
+  return causedEvents(act, state, [
+    { type: "lifecycle.died", payload: refereeDeath(before, objectId) },
+    ...("successorId" in intent
+      ? [
+          {
+            type: "lifecycle.successor-intended" as const,
+            payload: { objectId, successorId: intent.successorId, rule: intent.rule },
+          },
+        ]
+      : []),
+  ]);
 }
 
 const unavailable = {
@@ -663,6 +663,13 @@ function prepare(
 }
 
 const REFEREE_FIELDS = ["schemaVersion", "action", "toolId", "targetId", "confirmCommandId"];
+
+function perceived(event: Omit<RecordedVisitorEvent, "type">): PerceiveRecorded {
+  const { effect, deed } = event.payload as VisitorRefereePayload;
+  const { transition } = effect;
+  if (!transition) return () => undefined;
+  return perceiveUse(event, { ...transition, ...(deed && { deed }) });
+}
 
 export const attemptingFamily: VisitorFamily<"attempting"> = {
   id: "attempting",
@@ -749,9 +756,10 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       });
       if (warned) return { ...warned, referee: settled.evidence };
     }
-    const payload = publicVisitorRefereePayload(settled);
+    const deed = transition && deedOfUse(act, { ...transition, use: "strike" });
+    const payload = { ...publicVisitorRefereePayload(settled), ...(deed && { deed }) };
     const lifecycle = transition?.killed
-      ? refereeDeathEvents(act, settled.state, transition.targetId)
+      ? refereeDeathEvents(act, context.current.state, settled.state, transition.targetId)
       : [];
     const next = lifecycle.length
       ? createWorldState({
@@ -784,9 +792,10 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
                 settlement: { ...settlement, action: { kind: "referee", after: next } },
               }),
           lifecycle,
-          ...("publicTargetId" in settled && {
-            receipt: { refereeTargetId: settled.publicTargetId },
-          }),
+          receipt: {
+            ...("publicTargetId" in settled && { refereeTargetId: settled.publicTargetId }),
+            ...(transition?.lost && { lost: transition.lost }),
+          },
           changed: next,
           remaining,
         },
@@ -795,40 +804,22 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     };
     if (!transition || append.outcome === "rejected") return append;
     if (lifecycle.length && act.perception) return act.perceiveEvents(next, append);
-    return withPerceptions(act, append, next, (policy, options) =>
-      perceiveVisitorUse(
-        next,
-        {
-          eventId: append.events[0]!.eventId,
-          commandId,
-          targetId: transition.targetId,
-          spaceId,
-        },
-        policy,
-        options,
-      ),
+    const recorded = {
+      payload,
+      eventId: append.events[0]!.eventId,
+      commandId,
+      attribution: act.attribution,
+    };
+    return withPerceptions(
+      act,
+      append,
+      next,
+      (policy, options) => perceived(recorded)(next, policy, options) ?? [],
     );
   },
   replay: {
     [VISITOR_REFEREE]: (state, payload) =>
       replayRecordedReferee(state, (payload as VisitorRefereePayload).effect),
   },
-  recover({ payload, eventId, commandId, privacyClass }) {
-    if (privacyClass !== "public_scene") return null;
-    const { transition } = (payload as VisitorRefereePayload).effect;
-    return (state, policy, options) =>
-      transition
-        ? perceiveVisitorUse(
-            state,
-            {
-              commandId,
-              eventId,
-              targetId: transition.targetId,
-              spaceId: transition.spaceId,
-            },
-            policy,
-            options,
-          )
-        : undefined;
-  },
+  recover: (event) => (event.privacyClass === "public_scene" ? perceived(event) : null),
 };

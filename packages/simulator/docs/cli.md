@@ -87,10 +87,18 @@ document:
 ```
 
 `artifact` holds the eight artifact reference fields. `source` holds the exact manifest and resource
-bytes. `scenarios` and `goldens` hold the pack's `scenarios/*.json` and `goldens/*.json` bytes as
+bytes. Nothing in it is of the pack's `media/` files, not even a hash: the build checked them, and the artifact rebuilds without them only as the same `contentHash`. `scenarios` and `goldens` hold the pack's `scenarios/*.json` and `goldens/*.json` bytes as
 committed, in name order; a golden is the scenario's reference file of hashes, not its bundle.
 `bundleHash` is the SHA-256 of the canonical bytes without that field. Bytes that are not exactly the
 canonical encoding, another `kind`, or an open document are unreadable.
+
+### Published copies
+
+`clockgrove-web` and the game template publish the artifact to anyone. For each thing the pack
+carries a [file](../../world-pack-sdk/docs/visitors.md#found-media) for, their copy leaves out the
+file's name, `assetId` and words, and the thing's `media` says `"withheld": true`. The copy passes `pack test` as its pack. Publishing refuses a pack that tells
+one of the three anywhere else, naming the thing and place, and an output that overlaps its source.
+Keep the full artifact private.
 
 ## Pack commands
 
@@ -199,7 +207,7 @@ A difference that names no single part appears unprefixed in `paths`:
 | `runs (<expected names> != <actual names>)` | The runs differ in name or order. |
 | `<reference is not a reference file>` | The file is not a reference; `fields` holds the same value. |
 | `<canonical encoding>` | The bundle SHA-256 differs although every part matches; `fields` is empty. |
-| `<reference file contents>` | Only a copied value (`bundleHash`, a run's `finalStateHash`, `parity`, `eventBlocks`) or the layout differs; `fields` is empty. |
+| `<reference file contents>` | Only a copied value (a run's `finalStateHash`, `parity`, `eventBlocks`) or the layout differs; `fields` is empty. |
 
 The runtime appears only in `observations.runtime`: `node/<version>`, or `Cloudflare-Workers (workerd)`
 with `peakMemoryBytes` null and a stated `peakMemoryNullReason`. So `result` is byte-identical between
@@ -276,4 +284,4 @@ verify. The file is replaced only when the step is accepted; otherwise it is lef
    `BUNDLE_FIELD_MISMATCH` at `bundle.run`; a different `finalStateHash` is the same code at
    `bundle.finalStateHash`.
 
-[word-budget]: # (2375)
+[word-budget]: # (2475)

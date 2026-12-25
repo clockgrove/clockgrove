@@ -1,0 +1,25 @@
+{
+  "name": "shared_media_bring",
+  "description": "Says where a file you sent to this world stands: `upload.state` is `checking` (not checked yet: ask again in a moment), `passed` (it is yours to bring in with `shared_bring`: `upload.item`, with its `words` and what was `kept`, `file` or only `words`), `refused` (with the `reason`) or `unchecked` (it couldn't be checked; `outcome` says why). Only your own uploads; asking again answers the same.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uploadId": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "token",
+      "uploadId"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

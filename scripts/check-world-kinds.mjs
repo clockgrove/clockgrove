@@ -63,6 +63,8 @@ export const WORLD_KINDS = [
     [
       "apps/runtime/src/cloudflare-adapters.ts",
       "apps/runtime/src/cloudflare-entry.ts",
+      "apps/runtime/src/routes/groups/conversations.ts",
+      "apps/runtime/src/routes/groups/residents.ts",
       "apps/runtime/src/trusted-composition.ts",
       "db/schema/01_tenancy.sql:observable_world_readiness",
       "db/schema/01_tenancy.sql:observable_world_scopes",
@@ -150,6 +152,7 @@ export const WORLD_KINDS = [
     "Who may enter a private world: the person who started it, those they invite, or anyone in the town.",
     [
       "apps/runtime/src/private-worlds.ts",
+      "apps/runtime/src/routes/groups/privateworlds.ts",
       "db/schema/02_authority.sql:admit_world_guest",
       "db/schema/28_world_entry.sql:copy_town_membership",
       "db/schema/28_world_entry.sql:enter_world",
@@ -159,6 +162,10 @@ export const WORLD_KINDS = [
       "db/schema/28_world_entry.sql:world_invitations",
       "packages/application/src/world-start.ts",
     ],
+  ],
+  [
+    "A world started for one person has nobody else whose acts could be news to them.",
+    ["db/schema/29_member_news.sql:hold_member_news"],
   ],
   [
     "A guest is a guest of the town, and their token may name a private world it plays in: every call and every keyed act is then that world's, and nobody is admitted to the town again.",
@@ -171,6 +178,11 @@ export const WORLD_KINDS = [
       "apps/runtime/src/guest-perceptions.ts",
       "apps/runtime/src/guest-tools/families/sensing.ts",
       "apps/runtime/src/guest-tools/shared-play.ts",
+      "apps/runtime/src/routes/groups/conversations.ts",
+      "apps/runtime/src/routes/groups/deliveries.ts",
+      "apps/runtime/src/routes/groups/media.ts",
+      "apps/runtime/src/routes/groups/saying.ts",
+      "apps/runtime/src/routes/visitor-read.ts",
       "apps/runtime/src/scene-perceptions.ts",
       "apps/runtime/src/worker.ts",
       "db/schema/28_world_entry.sql:member_feed_cursors",

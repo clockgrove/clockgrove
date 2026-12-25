@@ -54,29 +54,33 @@ export function confirming(
     /** The warning the act earns by what it would do, unless it is already confirmed. */
     warning(
       targetId: string,
-      effect: VisitorUseTransition["condition"],
+      effect: VisitorUseTransition["condition"] | undefined,
       {
         use,
         breaking,
         killed,
         torn,
-      }: { use: string; breaking?: boolean; killed?: boolean; torn?: boolean },
+      }: { use: string; breaking?: boolean; killed?: boolean; torn?: "brought" | "authored" },
     ): WorldCommandAppend | undefined {
       if (confirmed) return;
       const target = visitorItemById(act.policy, targetId)!;
       if (
         !killed &&
         !torn &&
-        !(breaking && effect.broken) &&
+        !(breaking && effect?.broken) &&
         !target.irreversible &&
         !target.irreversibleUses?.some((declared) => declared === use)
       )
         return;
-      const verb = effect.broken ? "break" : effect.consumed ? "consume" : "change";
+      const verb = effect?.broken ? "break" : effect?.consumed ? "consume" : "change";
       const reason = killed
         ? `This will end ${target.name}’s life.`
         : torn
-          ? `This will tear up ${target.name} for good: its file and words are erased and can’t be brought back.`
+          ? `This will tear up ${target.name} for good: ${
+              torn === "brought"
+                ? "its file and words are erased and can’t be brought back"
+                : "nobody in this world can view or play it again"
+            }.`
           : `This will permanently ${verb} ${target.name}.`;
       return {
         outcome: "rejected",

@@ -288,7 +288,13 @@ export const physicsSchema = dataSchema(
 );
 export type PhysicsState = z.infer<typeof physicsSchema>;
 
+/** The kinds every world has; a pack declares the rest ([amounts](../../../docs/amounts.md)). */
 export const RESOURCE_KINDS = Object.freeze(["food", "water"] as const);
+/** The name of a kind of stuff or creature; which names a world has is its policy's to say. */
+export const resourceKindSchema = z
+  .string()
+  .max(64)
+  .regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u);
 export const containmentSchema = dataSchema(
   z
     .strictObject({
@@ -302,7 +308,7 @@ export type ContainmentState = z.infer<typeof containmentSchema>;
 export const resourceSchema = dataSchema(
   z
     .strictObject({
-      kind: z.enum(RESOURCE_KINDS),
+      kind: resourceKindSchema,
       quantity: materialQuantitySchema,
     })
     .readonly(),

@@ -59,6 +59,6 @@ Before 1.0, generator options and the generated layout can change between minor 
 
 ## Subsystem contracts
 
-[Scaffolding contract](https://github.com/clockgrove/clockgrove/blob/main/packages/create-clockgrove/docs/scaffolding.md) ·
+[Contracts](https://github.com/clockgrove/clockgrove/tree/main/packages/create-clockgrove/docs) ·
 [clockgrove](https://www.npmjs.com/package/clockgrove) ·
 [@clockgrove/client](https://www.npmjs.com/package/@clockgrove/client)

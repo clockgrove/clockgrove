@@ -5,8 +5,6 @@
 //   words that fit none are refused with what they could try, at no cost in time.
 
 import { fileURLToPath } from "node:url";
-import { decodeOpaqueId, decodePrivacyCeiling, PRIVACY_CATEGORIES } from "@clockgrove/contracts";
-import { withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import type { VisitorFamilyId } from "../../../packages/application/src/visitor/family.js";
 import { visitorFamilies } from "../../../packages/application/src/visitor/registered.js";
@@ -16,6 +14,7 @@ import {
   disclosure,
   guestScope,
   guestWorlds,
+  journalOf,
   pair,
   poster,
   type World,
@@ -60,6 +59,8 @@ interface Case {
   readonly apart?: true;
 }
 
+/** What the pack's author put on a thing players can carry. */
+const SKETCH = "A whale, drawn in tar.";
 const NOTE = "Rosebud behind the lamp";
 /** One act of every family; those of the lighthouse come in the order one guest can do them. */
 const lighthouse = {
@@ -95,6 +96,34 @@ const lighthouse = {
       },
     ],
   },
+  amounts: {
+    words: "Eight of these I bundle on their own.",
+    picks: act("amount-divide", { objectId: "beacon.axe-01" }, blanks(digits(0, 8, 2))),
+    became: { kind: "amount-divide", objectId: "beacon.axe-01", quantity: 8 },
+    records: [
+      {
+        type: "visitor.commons",
+        payload: { fact: { action: "amounts", changes: [{ payload: { quantity: 8 } }] } },
+      },
+      // The part stays in the hands the whole was in.
+      { type: "visitor.mobility", payload: { action: { kind: "pickup" } } },
+    ],
+  },
+  tending: {
+    words: "Keeper, have a look at this axe.",
+    picks: act("show", { toolId: "beacon.axe-01", targetId: "beacon.master" }),
+    records: [{ type: "visitor.use", payload: { targetId: "beacon.master", use: "show" } }],
+  },
+  asking: {
+    words: "Keeper, would you mind that chair for me?",
+    picks: act("ask", { characterId: "beacon.master", act: "take", thingId: "beacon.chair" }),
+    records: [
+      {
+        type: "visitor.mobility",
+        payload: { asked: "beacon.master", action: { kind: "give", objectId: "beacon.chair" } },
+      },
+    ],
+  },
   putting: {
     words: "Stow it in the sea chest.",
     picks: act("put", { objectId: "beacon.axe-01", containerId: "beacon.chest" }),
@@ -110,6 +139,11 @@ const lighthouse = {
     picks: act("light", { target: "beacon.glass" }),
     records: [{ type: "visitor.sense", payload: { kind: "light-changed", burning: true } }],
   },
+  sounding: {
+    words: "Rap on the desk, shave and a haircut.",
+    picks: act("knock", {}, { first: "none" }),
+    records: [{ type: "visitor.sound", payload: { kind: "knock", lengthMs: 2000 } }],
+  },
   speech: {
     words: "Evening, all. Is the kettle on?",
     picks: act("say"),
@@ -122,7 +156,7 @@ const lighthouse = {
     picks: act("move", { exit: "north" }),
     records: [
       { type: "VisitorTransition", payload: { spaceId: "beacon.gallery" } },
-      // The print they brought goes with them.
+      // The print they brought, and what they divided off, go with them.
       { type: "visitor.mobility", payload: { action: { kind: "crossSpace" } } },
     ],
   },
@@ -347,43 +381,6 @@ const refereeScript: RefereeScript = {
   ),
 };
 
-/** What a world's own database and its owner's journal hold. */
-function journalOf({ world, fixture }: World) {
-  const read = async (sql: string, values: unknown[] = [], as = world.owner.principalId) => {
-    const authorization = {
-      tenantId: decodeOpaqueId(world.scope.tenantId, "TenantId"),
-      principalId: decodeOpaqueId(as, "PrincipalId"),
-      privacyCeiling: decodePrivacyCeiling({
-        version: 1,
-        allowedCategories: [...PRIVACY_CATEGORIES],
-      }),
-    };
-    const client = fixture!.runtime;
-    const { rows } = await withClientTransaction(client, { authorization }, () =>
-      client.query(sql, values),
-    );
-    return rows as Record<string, any>[];
-  };
-  const journal = async (body: object) =>
-    (await poster(world.origin)(
-      "/v1/runtime/journal",
-      { schemaVersion: 1, ...world.scope, ...body },
-      world.owner.credential,
-    ).then((response) => response.json())) as Record<string, any>;
-  return {
-    read,
-    events: () =>
-      read(
-        "SELECT event_type AS type,command_id AS command,payload FROM clockgrove.events ORDER BY journal_position",
-      ),
-    head: async () => (await journal({})).journalHead,
-    replays: async () => {
-      const { replay } = await journal({ replayTo: (await journal({})).journalHead });
-      expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
-    },
-  };
-}
-
 /** Says each case's words in turn: each becomes its own family's one act, and nothing else. */
 async function sayEach(world: World, token: string, cases: Readonly<Record<string, Case>>) {
   const { events, read } = journalOf(world);
@@ -420,6 +417,7 @@ it("turns a guest's own words into one act of every family, or none", {
   const green = start("green", true, wickerfold, { refereeScript });
   const world = await start("hall", true, undefined, {
     refereeScript,
+    stacks: { "axe-01": ["log", 20] },
     policy: (policy) => ({
       bringing: {
         level: "words",
@@ -428,9 +426,13 @@ it("turns a guest's own words into one act of every family, or none", {
       entities: policy.entities.map((item) =>
         item.id === "beacon.chest"
           ? { ...item, media: { kind: "recording", transcript: "Day nine. Fog." } }
-          : item.id === "beacon.glass"
-            ? { ...item, light: true }
-            : item,
+          : item.id === "beacon.axe-01"
+            ? { ...item, media: { kind: "photograph", description: SKETCH } }
+            : item.id === "beacon.glass"
+              ? { ...item, light: true }
+              : item.id === "beacon.master"
+                ? { ...item, manner: { heeds: ["take"] } }
+                : item,
       ),
     }),
   });
@@ -514,6 +516,24 @@ it("turns a guest's own words into one act of every family, or none", {
   // A world started from the town's pack takes the same words, by the same step.
   const mine = (await call("start_world", { key: "mine" })).value;
   expect(mine.world.worldId).not.toBe(world.world.scope.worldId);
+  // Its author's picture is torn up there by whoever holds it, and is no player's to write on.
+  const own = { token: mine.token, target: "beacon.axe-01" };
+  await call("shared_carry", { token: mine.token, act: "pickup", thingId: own.target });
+  const refused = (await call("shared_write", { ...own, text: NOTE })).value.outcome;
+  expect(refused).toMatchObject({ code: "not-media", reason: expect.stringContaining("a player") });
+  const viewed = (await call("shared_play", own)).value;
+  expect(viewed.media.words).toBe(SKETCH);
+  const open = async () => {
+    const event = { version: 1, ...scope, ...mine.world, event: viewed.outcome.eventId };
+    return (await post("/v1/runtime/media/open", event, mine.token)).status;
+  };
+  expect(await open()).toBe(200);
+  const loss = (await call("shared_tear", own)).value.outcome;
+  expect(loss.reason).toContain("nobody in this world can view or play it again");
+  const torn = (await call("shared_tear", { ...own, confirm: loss.confirm })).value.outcome;
+  expect(torn.status).toBe("committed");
+  expect(await open()).toBe(404);
+  expect((await call("shared_play", own)).value.outcome.code).toBe("unplayable");
   const { words, picks } = lighthouse.moving;
   const went = (await call("shared_attempt", { token: mine.token, text: words })).value;
   expect(went).toMatchObject({

@@ -9,14 +9,11 @@
     "resourceManifestHash": "e707520e73d3873232c58482a9c7ff29b785ecb305006ba397cbb663c4f32114",
     "version": "1.8.0"
   },
-  "bundleHash": "551624a3dd63b4e92792b77e637da47d34a82d27b3ba443d4643cc5e75a819fb",
   "fields": {
     "artifact": "087490a5aa89e225956556ac5091bab25d1581326f72d89ea7a82abbcea715fc",
     "assertions": "ef30384515702521b1971d0267d62f4d85502afc68c34445a0a1e0c15286459c",
-    "bundleHash": "4629e3c20ad20e097f916923e6df34247f629da3fdfb4011afd5b10032828a62",
     "equivalences": "bfb752bce649761c9830cdc4dc19a6d03a8a3a69200d73df3d1b8287dcb21456",
     "genesis": "a725c338f2433d8e36b22d3cb0a022c47a7b05c7987033914962861ab0fffa41",
-    "kernel": "231c836aaf1cf6b5e263867045d95b85f848def799a2d0ff288fef0ebc75b654",
     "kind": "368de4b2874c2e3b99acf87d23ae7731e8f02a473b15fa050450467a95a50d56",
     "pack": "6a5eb7015fd32e0bc4063a2dc5120362a70e80d702f5d0959ff6681e4718751c",
     "prng": "8af2bb8c1e733d319b173dcbff2e321f782152ddcd73abb2d0bddcebc5a99c07",
@@ -259,7 +256,7 @@
         ]
       },
       "parts": {
-        "cognition": "9ee7a38e4b5c6bd78ee0f4149ffe56045ad7a60f5962204d613adfa95e75c3fd",
+        "cognition": "58caec5d1e1bb56bd339b5fc5d6e9b11fffb996a80f80d4da50c817226373f48",
         "commands": "759e94d53e3b1e175f2db8bb2e8b9bca553c4a4f4e32638f65fcc0cdc82db175",
         "decisions": "ee5e28922c3e8da71bd1c9e690d175284f8e3f257dd74d9dac71e1eb1acf6ca7",
         "eventCounts": "ef67eefeb6dbee6703a88c983d676918f907cbf8a7c433e1c0be88416c04140a",
@@ -336,7 +333,7 @@
         ]
       },
       "parts": {
-        "cognition": "eedefef7fca6dab3fcfaefb3115872abd8632aa48e3b4cf68f1d88043b7eeab0",
+        "cognition": "379487c55da29344e52c39435bd334d9f7540058a4b8d72e936ab1b463446f9e",
         "commands": "cc846a4ec8ee7e59025a8833a1789595f73c5beeccf830940f773ff60062bf51",
         "decisions": "63a1b44b14f6442973afc00ef06e20039588d8e38b9fe12743e7e5ca1a97a045",
         "eventCounts": "c468507a870e6746e493f9d511078f8fb3f99c9f96dc7b9ae816e3825862e592",
@@ -355,7 +352,7 @@
       }
     }
   ],
-  "sha256": "21b3037564522a3a85d3e9129e51bb7b36f23c451916d4a8788b59914c524db8",
-  "size": 7146115,
-  "version": 1
+  "sha256": "06ce287c4b2c4b36747cd0f9bd5a0af657ca4eddeda880c2824872df37d93dbe",
+  "size": 7130520,
+  "version": 2
 }

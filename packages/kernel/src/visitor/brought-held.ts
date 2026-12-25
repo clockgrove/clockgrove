@@ -6,43 +6,63 @@ import { visitorItemById } from "./things.js";
 
 type Place = Parameters<typeof resolveVisitorTarget>;
 
-/** A photo or recording a player brought, within the visitor's reach or in their hands, still whole. */
-export function broughtInReach(
-  policy: Place[0],
-  current: MobilityState,
-  visitor: Place[2],
-  target: string,
-) {
+/** A photo, recording or film within the visitor's reach or in their hands, still whole. */
+function mediaInReach(policy: Place[0], current: MobilityState, visitor: Place[2], target: string) {
   const resolved = resolveVisitorTarget(policy, current, visitor, target);
   if (!resolved.ok) return resolved;
   const { objectId } = resolved;
-  const mediaId = visitorItemById(policy, objectId)?.media?.mediaId;
-  if (mediaId === undefined)
+  const media = visitorItemById(policy, objectId)?.media;
+  if (media === undefined)
     return {
       ok: false,
       code: "not-media",
-      reason: "Do this with a photo or recording that a player brought here.",
+      reason: "Do this with a photo or a recording.",
     } as const;
   if (current.state.entities.find((entity) => entity.objectId === objectId)?.useCondition?.broken)
     return { ok: false, code: "unplayable", reason: "It is already torn up." } as const;
-  return { ok: true, objectId, mediaId } as const;
+  // Only what a player brought names an item of the media desk.
+  return { ok: true, objectId, mediaId: media.mediaId } as const;
+}
+
+/** One that a player brought: what the world's author put there is not a player's to add to. */
+export function broughtInReach(...place: Parameters<typeof mediaInReach>) {
+  return brought(mediaInReach(...place));
 }
 
 /**
  * The same, in the visitor's own hands: only whoever holds a thing changes it, so nobody touches one
  * its maker still has.
  */
-export function broughtInHand(
-  policy: Place[0],
-  current: MobilityState,
-  visitor: Place[2],
-  target: string,
-): ReturnType<typeof broughtInReach> | typeof NOT_HELD {
-  const found = broughtInReach(policy, current, visitor, target);
-  if (!found.ok) return found;
+export function broughtInHand(...place: Parameters<typeof mediaInReach>) {
+  const found = broughtInReach(...place);
+  return found.ok ? inHand(found, ...place) : found;
+}
+
+/** Any photo, recording or film in the visitor's own hands, a player's or the author's. */
+export function mediaInHand(...place: Parameters<typeof mediaInReach>) {
+  const found = mediaInReach(...place);
+  return found.ok ? inHand(found, ...place) : found;
+}
+
+function inHand<Found extends { readonly objectId: ObjectId }>(
+  found: Found,
+  ...[, current, visitor]: Parameters<typeof mediaInReach>
+) {
   const held: readonly ObjectId[] = visitorInventory(current.possessions, visitor.personaId);
   return held.includes(found.objectId) ? found : NOT_HELD;
 }
+
+function brought(found: ReturnType<typeof mediaInReach>) {
+  if (!found.ok) return found;
+  const { mediaId } = found;
+  return mediaId === undefined ? NOT_BROUGHT : { ...found, mediaId };
+}
+
+const NOT_BROUGHT = {
+  ok: false,
+  code: "not-media",
+  reason: "Do this with a photo or recording that a player brought here.",
+} as const;
 
 const NOT_HELD = {
   ok: false,

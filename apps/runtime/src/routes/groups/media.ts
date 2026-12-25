@@ -1,0 +1,197 @@
+import { AuthorizationRefusedError, VISITOR_WITHDRAW } from "@clockgrove/application";
+import { decodeOpaqueId, mediaEntitlements } from "@clockgrove/contracts";
+import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { nowDate } from "../../clock.js";
+import { OBSERVE_GRANT } from "../../inspector.js";
+import {
+  answerMedia,
+  decodeMediaRequest,
+  MEDIA_ROUTES,
+  type MediaPath,
+  mediaFile,
+  mediaOpening,
+  NOT_OPENED,
+  ownMedia,
+  sendFields,
+} from "../../media-desk.js";
+import type { RuntimeScope } from "../../types.js";
+import {
+  refuseWatcher,
+  type WorldCommandInput,
+  WorldOwnerUnavailableError,
+  worldAuthorization,
+} from "../../world-commands.js";
+import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
+import {
+  assertContextScope,
+  jsonResponse,
+  type RequestNote,
+  readMetadata,
+  worldResultStatus,
+} from "../requests.js";
+
+declare module "../group.js" {
+  interface RouteGroups {
+    media: true;
+  }
+}
+
+/** The media desk's world routes (docs/protocols/media-desk.md); the world keeps no file. */
+export const mediaRoutes: RouteGroup<"media"> = {
+  id: "media",
+  routes: Object.entries(MEDIA_ROUTES).map(([path, kind]) =>
+    route({
+      path,
+      logs: "scene_observation_answered",
+      right: kind === "erase" ? { grant: OBSERVE_GRANT, access: "read" } : { grant: OBSERVE_GRANT },
+      handle: (server, request, note, right) => media(server, request, note, right, kind),
+    }),
+  ),
+};
+
+async function media(
+  server: RouteServer,
+  request: Request,
+  note: RequestNote,
+  right: GrantRight,
+  route: MediaPath,
+): Promise<Response> {
+  const desk = server.bindings.mediaDesk === "invalid" ? undefined : server.bindings.mediaDesk;
+  // What the pack's author put there opens without a desk.
+  if (desk === undefined && route !== "open") {
+    note.outcome = "unavailable";
+    return jsonResponse(
+      {
+        error: "media_desk_off",
+        reason: "This world has no media desk, so it can't take files.",
+      },
+      503,
+    );
+  }
+  // A sent file is the body, and stays unread until the sender may bring it: what it is comes in
+  // the address, and nothing here copies it.
+  const { url, headers } = request;
+  const sent = route === "send" ? sendFields(url) : undefined;
+  const original = sent ? new Request(url, { method: "POST", headers }) : request.clone();
+  try {
+    const identified = sent
+      ? await server.authenticator.identifyWith(original, async () => sent)
+      : await server.authenticator.identify(request.clone());
+    const input = decodeMediaRequest(route, sent ?? (await request.json()));
+    const metadata = readMetadata(identified.correlationHeader);
+    note.ids = { ...input.scope, ...metadata };
+    // What was brought on a branch is deleted there, as it was brought: by its members' own right.
+    const context = await server.authenticator.authorize(
+      identified,
+      metadata,
+      right.grant,
+      right.access,
+    );
+    assertContextScope(context, input.scope);
+    refuseWatcher(context);
+    if (context.personaId === undefined) throw new AuthorizationRefusedError("media refused");
+    note.authorization = "authorized";
+    if (desk === undefined || route === "open" || route === "file") {
+      const { scope, event, item, presents = "text" } = input;
+      // Asked anew each time: the play or the item, whose it is, and whether it may be opened.
+      const opened = event
+        ? await server.bindings.openedMedia?.(scope, context, event)
+        : desk && item && (await ownMedia(desk, worldAuthorization(context), scope, item));
+      note.outcome = opened ? "read" : "refused";
+      if (!opened) return jsonResponse(NOT_OPENED, 404);
+      const { allowed, granted } = await server.mediaGrant(scope, context);
+      const gates = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
+      if (desk === undefined || route === "open")
+        return jsonResponse(mediaOpening(opened, gates, desk), 200);
+      const file = await mediaFile(opened, gates, desk, scope, context.principalId);
+      if (!file.ok) note.outcome = "refused";
+      return file;
+    }
+    const file = { body: request.body, length: headers.get("content-length") };
+    const authorization = worldAuthorization(context);
+    const answer = await answerMedia(desk, route, input, context, authorization, file);
+    note.outcome = answer.status < 400 ? "read" : "refused";
+    if (answer.withdraw !== undefined) {
+      const gone = await withdrawMedia(server, original, input.scope, context, answer.withdraw);
+      const body = gone ? answer.body : { ...answer.body, thing: "standing" };
+      return jsonResponse(body, answer.status);
+    }
+    return jsonResponse(answer.body, answer.status);
+  } catch (error) {
+    return server.observationRefusal(note, error);
+  }
+}
+
+/**
+ * Takes an erased thing out of the world as the deleting caller's own command, so its event names
+ * its cause. Each attempt is a command of its own, so one refused is not the answer for ever; a
+ * thing already out is `absent`, so it is taken out once.
+ * False when the world couldn't take it now: the file and the words are already gone.
+ */
+async function withdrawMedia(
+  server: RouteServer,
+  request: Request,
+  scope: RuntimeScope,
+  context: TrustedContext,
+  thing: string,
+): Promise<boolean> {
+  const { principalId, personaId, worldMembershipId } = context;
+  const { tenantId, worldId, timelineId } = scope;
+  const commandId = decodeOpaqueId(`media-withdraw:${crypto.randomUUID()}`, "CommandId");
+  const note: RequestNote = { ids: {}, outcome: "refused", authorization: "not_evaluated" };
+  let withdrawn = false;
+  await server.submitWorldCommand(
+    request,
+    note,
+    async (identified) => {
+      const prepareBuilt = server.bindings.worldCommands?.prepareBuilt;
+      if (prepareBuilt === undefined) throw new WorldOwnerUnavailableError();
+      const metadata = readMetadata(identified.correlationHeader);
+      const issuedAt = nowDate().toISOString();
+      const prepared = await prepareBuilt(
+        scope,
+        identified.principalId,
+        commandId,
+        (fields) => ({
+          scope,
+          epochs: fields.epochs,
+          command: {
+            schemaVersion: 1,
+            commandId,
+            type: VISITOR_WITHDRAW,
+            target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+            expected: {},
+            issuedAt: fields.issuedAt ?? issuedAt,
+            context: { version: 1, ...(fields.context ?? metadata) },
+            attribution: {
+              principalId,
+              worldMembershipId,
+              personaId,
+              effectiveActorId: personaId,
+              causalRootActionId: `action-${commandId}`,
+            },
+            payload: { schemaVersion: 1, thing },
+          } as unknown as WorldCommandInput["command"],
+        }),
+        {
+          correlationId: metadata.correlationId,
+          externalIdentityId: identified.identity.externalIdentityId,
+        },
+      );
+      if (prepared.input === undefined)
+        throw new AuthorizationRefusedError("tenant membership required");
+      return { input: prepared.input, prepared };
+    },
+    (result) => {
+      // Refused as absent, it had already left, or never stood in this branch.
+      const { value } = result;
+      withdrawn =
+        value.status === "committed" ||
+        (value.status === "refused" && value.refusal.code === "absent");
+      return jsonResponse({}, worldResultStatus(result));
+    },
+    // Deleting is taken in every world mode, as a clock control is.
+    { physicalCommand: true, modeExempt: true, recordDenial: false },
+  );
+  return withdrawn;
+}

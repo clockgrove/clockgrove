@@ -3,11 +3,11 @@ import {
   confrontationRefusal,
   decodeConfrontationPayload,
   planConfrontation,
-  reduceWorldEvent,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
 import type { RegistrationResult } from "../execute/refusal.js";
-import { WORLD_OWNER } from "../reducers/world.js";
+import { reduceOnce, WORLD_OWNER } from "../reducers/world.js";
+import { confrontationScope } from "../scopes.js";
 import type { WorldCheckRegistry, WorldInvariantSubject, WorldPrecondition } from "./checks.js";
 import { executing } from "./executing.js";
 import type { WorldCommandRegistry } from "./input.js";
@@ -24,6 +24,7 @@ export function registerConfrontations(
       version,
       owner: WORLD_OWNER,
       expectedRevision: "required",
+      scope: confrontationScope,
       validatePayload: (value) => {
         decodeConfrontationPayload(type, value);
       },
@@ -79,7 +80,7 @@ export function registerConfrontations(
         )
           return "events[0]";
         if (actual.simulationTime !== initial.simulationTime) return "events[0].simulationTime";
-        const final = reduceWorldEvent(initial, actual);
+        const final = reduceOnce(initial, actual);
         return canonicalSerialize(final) === canonicalSerialize(state) ? undefined : "state";
       },
     });

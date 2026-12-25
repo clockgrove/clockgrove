@@ -11,6 +11,7 @@ import {
   parseAnchorGraph,
   planSettlement,
   type WorldEntity,
+  type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
@@ -210,6 +211,38 @@ describe("portal navigation (graph 3)", () => {
     expect(
       run(withState(base, stopped.state), "portal.close", close, "c1").refusal,
     ).toBeUndefined();
+  });
+
+  it("keeps a portal open on a live world while someone in another space has still to cross it", async () => {
+    const base = await separated("open", [0n, 0n]);
+    const start = {
+      ...startPayload("mover", toAnchor("garden-edge")),
+      observeUntil: base.simulationTime,
+    };
+    const { state } = run(base, "movement.start", start, "m1");
+    const apart = createWorldState({
+      ...state,
+      entities: state.entities.map((entity) =>
+        entity.objectId === "gate" ? { ...entity, spaceId: "elsewhere" } : entity,
+      ),
+    } as never);
+    const close = { schemaVersion: 1, portalId: "gate" };
+    for (const mode of ["test", "production"] as const) {
+      const live = LiveWorld.from(apart);
+      const input = movementInput(withState(base, live.current), "portal.close", close, "c1");
+      expect(executeWorldKernel(input, { mode, live })).toMatchObject({
+        ok: false,
+        error: { path: "payload.portalId", check: "portal.transit@1" },
+      });
+    }
+    // The gate alone may close; the same event is refused in replay while someone is on the way.
+    const idle = withState(base, createWorldState({ ...base.partition.state } as never));
+    const closed = executeWorldKernel(movementInput(idle, "portal.close", close, "c1"), {
+      mode: "test",
+    });
+    if (!closed.ok) throw new Error(closed.error.path);
+    const [event] = closed.result.events;
+    expect(() => LiveWorld.from(apart).replay(event as WorldEvent)).toThrow("still has to cross");
   });
 
   it("leaves the shelter a portal walk starts in and enters the one it ends in (issue 204)", async () => {

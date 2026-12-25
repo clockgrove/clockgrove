@@ -1,5 +1,9 @@
-import { basename } from "node:path";
+import { readFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { buildWorldPack, decodeResource } from "@clockgrove/world-pack-sdk";
 import { describe, expect, it } from "vitest";
+import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
+import { sha256Hex } from "../fixtures/lamp-hall.js";
 import { discoverPackDirectories, loadPack, SMALL_PACKS } from "./pack-source.js";
 import { ResourceLedger } from "./runtime.js";
 import { checkScenarios } from "./scenarios.js";
@@ -36,6 +40,12 @@ const WORKERD_SCENARIOS: Readonly<Record<string, readonly string[]>> = {
   wickerfold: ["wickerfold-day"],
 };
 
+// Decision (PR 2218): native-parity.long-run.test.ts runs each plan of Wickerfold's soak in a process
+// of its own, so nothing there compares the two. Every other pack's soak is compared there.
+const SOAKS_COMPARED_HERE = ["wickerfold"];
+// Decision: twice the limit of one thirty-day scenario, since a soak has two plans of thirty days.
+const SOAK_TIMEOUT = 2 * RUNTIME_TIMEOUT;
+
 // Loaded at collection time so each scenario gets its own test.
 const packs = await Promise.all(directories.map((directory) => loadPack(directory)));
 
@@ -69,6 +79,31 @@ describe("pack conformance", () => {
         },
         RUNTIME_TIMEOUT,
       );
+
+      if (SOAKS_COMPARED_HERE.includes(pack.name))
+        it(
+          "ends its thirty-day soak alike in daily steps and in one aggregate",
+          async () => {
+            const ports = { sha256: sha256Hex };
+            const built = await buildWorldPack(pack.source, createSimulatorPackPorts(ports));
+            if (!built.ok) throw new Error(JSON.stringify(built.error));
+            const scenario = decodeResource(
+              await readFile(join(pack.directory, "long-runs/long-run-30-days.json")),
+              "long-runs/long-run-30-days.json",
+            );
+            const ran = await runScenario(
+              { artifact: built.value.artifact, source: pack.source, scenario },
+              ports,
+            );
+            if (!ran.ok) throw new Error(JSON.stringify(ran.error));
+            expect(ran.value.bundle.assertions.map(({ id, passed }) => [id, passed])).toEqual([
+              ["replay-matches", true],
+              ["aggregate-replay-matches", true],
+              ["small-step-equals-aggregate", true],
+            ]);
+          },
+          SOAK_TIMEOUT,
+        );
     });
   }
 });

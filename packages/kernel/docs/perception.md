@@ -81,6 +81,8 @@ Frozen `{code, path, check?}`, never thrown.
 
 The `perception` section of [evidence reports](evidence.md#evidence-report-files) uses stream `perception` (seed `perception-audience-v1`).
 
+Perceived deeds form [beliefs](deeds.md#the-belief).
+
 Local [confrontation outcomes](../../simulator/docs/in-page-host.md#local-confrontations) form resident-only episodes.
 
 ## Anchored observers and sound through exits
@@ -96,5 +98,8 @@ resolution without writing drafts.
 one range unit. The effective sound range must be declared and positive after weather adjustments. Occlusion, attention and access apply.
 Remote listeners hear only reduced sound with reason `nearby-peer`. `heardIn` identifies their room even when
 inattentive. Local modality and worlds without visitor policies remain unchanged.
+
+A map of rooms to ways out lets a [visitor's sound](../../../docs/protocols/visitor-anchors.md#sounds) carry
+further. Each way costs one range unit. Subscribing brings none.
 
 [word-budget]: # (660)

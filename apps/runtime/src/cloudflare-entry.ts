@@ -64,6 +64,7 @@ import {
   type RunWalk,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { isBuiltInKind } from "@clockgrove/domain";
 import { sha256Hex } from "@clockgrove/kernel";
 import type { DecisionAdapter, RouteAdapter } from "@clockgrove/model-gateway";
 import {
@@ -218,6 +219,7 @@ import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-cloc
 import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
 import {
+  carriesAsset,
   type MediaDeskPort,
   type MediaDeskService,
   mediaDeskConfig,
@@ -225,7 +227,7 @@ import {
   mediaDeskSigner,
   OPEN_WITHIN_S,
   PostgreSqlMediaItems,
-  PostgreSqlMediaTickets,
+  PostgreSqlMediaUploads,
 } from "./media-desk.js";
 import {
   catchUpWithDesk,
@@ -350,7 +352,7 @@ import { admitSpaceSpend } from "./usage-admission.js";
 import { sweepUsageWebhooks } from "./usage-webhooks.js";
 import { PostgreSqlClientViewInspector } from "./view-trace.js";
 import type { refereeModel } from "./visitor-referee.js";
-import { allowedMediaOf, bringingOf, guestMediaOf } from "./visitors.js";
+import { allowedMediaOf, bringingOf, guestMediaOf, visitorPolicyOf } from "./visitors.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
 import {
@@ -369,6 +371,7 @@ import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js
 import { worldMcpEvents } from "./world-mcp-events.js";
 import { answerStatelessMcp, worldWebhookSender } from "./world-mcp-server.js";
 import { webhookCredential, webhookCredentials } from "./world-mcp-subscriptions.js";
+import { worldNews } from "./world-news.js";
 
 installEngineTelemetry(workerEnv, waitUntil);
 
@@ -534,9 +537,9 @@ function mediaDeskPort(
       withHyperdrivePostgreSqlClient(connection, (client) =>
         operation(new PostgreSqlMediaItems(client)),
       ),
-    tickets: (operation) =>
+    uploads: (operation) =>
       withHyperdrivePostgreSqlClient(connection, (client) =>
-        operation(new PostgreSqlMediaTickets(client)),
+        operation(new PostgreSqlMediaUploads(client)),
       ),
     brought: {
       find: (authorization, asked, key) =>
@@ -1278,9 +1281,14 @@ export async function perceiveScene(
       const { scene, stored, authorization } = await new PostgreSqlLivingSceneReader(
         reader,
       ).observeCanonical(scope, context);
-      // Only a world with plots pays for this read: the actor is told of the ones it tends.
+      // Only a world with plots or with amounts of its own pays for this read: the actor is told of
+      // the plots it tends, and of amounts in their units.
       const policy =
-        focus?.actorId !== undefined && stored.document.state.plots !== undefined
+        focus?.actorId !== undefined &&
+        (stored.document.state.plots !== undefined ||
+          stored.document.state.entities.some(
+            ({ resource }) => resource !== undefined && !isBuiltInKind(resource.kind),
+          ))
           ? await scenePolicy(reader, authorization, scope)
           : undefined;
       const { worldMembershipId, personaId } = context;
@@ -3686,6 +3694,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       mcpStrictlyPublic,
       identityLinking: dependencies.identityLinking,
       privateWorlds,
+      worldNews: worldNews(
+        (operation) => withHyperdrivePostgreSqlClient(connection, operation),
+        installedPolicies,
+      ),
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
       personalDetails: sharedPersonalDetailsPort(env),
       safetyRules: rules,
@@ -3696,10 +3708,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       guestMedia: async (scope, context) => guestMediaOf(await installedPolicies(scope, context)),
       bringing: async (scope, context) => bringingOf(await installedPolicies(scope, context)),
       bringingCap: bringCap,
-      openedMedia: (scope, context, event) =>
-        withHyperdrivePostgreSqlClient(connection, (client) =>
+      openedMedia: async (scope, context, event) => {
+        const opened = await withHyperdrivePostgreSqlClient(connection, (client) =>
           openedMedia(client, worldAuthorization(context), scope, event, OPEN_WITHIN_S),
-        ),
+        );
+        if (opened?.assetId === undefined) return opened;
+        const { entities = [] } = visitorPolicyOf(await installedPolicies(scope, context)) ?? {};
+        return { ...opened, carried: carriesAsset(entities, opened.assetId) };
+      },
       // Without the secret that names them no words are held apart, so none can be written.
       ...(env.RUNTIME_SIGNING_SECRET && {
         writings: {

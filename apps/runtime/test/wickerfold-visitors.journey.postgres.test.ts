@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
+import { writeQuietWickerfold } from "../../../packages/simulator/test/fixtures/quiet-wickerfold.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import {
@@ -18,7 +19,6 @@ import {
 } from "../local/world.js";
 import { eventClient, visitor } from "./guest-shared-world.js";
 
-const wickerfold = path.resolve(import.meta.dirname, "../../../worlds/wickerfold");
 const STILE = "wick.plot-green-1";
 const HOUR = 3_600_000;
 
@@ -28,6 +28,8 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
   const directory = await mkdtemp(path.join(tmpdir(), "wickerfold-visitors-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const workerScript = bundleLocalWorker(directory);
+  // Growers with no working day, so only what the guests do happens.
+  const pack = writeQuietWickerfold(path.join(directory, "pack"));
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     /** Serves Wickerfold on `fixture` for `play`, then stops it; its guests' games stay on disk. */
     const serve = async <T>(
@@ -40,7 +42,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
         {
           database: { fixture, mode },
           workerScript,
-          pack: wickerfold,
+          pack: await pack,
           privateGameDirectory: path.join(directory, "games"),
           refereeScript: {},
           reuseSessions: true,

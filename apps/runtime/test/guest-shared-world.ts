@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { decodeOpaqueId, decodePrivacyCeiling, PRIVACY_CATEGORIES } from "@clockgrove/contracts";
+import { withClientTransaction } from "@clockgrove/persistence";
 import { previewSeedProjection } from "@clockgrove/simulator";
 import { decodeResource, encodeResource, type VisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -13,6 +15,7 @@ import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winn
 import { type LocalWorldOptions, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 import type { GuestFixture } from "./guest-background.js";
+import { comeInAmounts } from "./visitor-fixture.js";
 
 export function eventClient(name: string) {
   const feed = new EventsClientExtension();
@@ -98,6 +101,8 @@ export async function startWorld(
   extra: {
     policy?: Record<string, unknown> | ((policy: VisitorPolicy) => Record<string, unknown>);
     dayLengthMs?: bigint;
+    /** The things that come in amounts, by archetype. */
+    stacks?: Parameters<typeof comeInAmounts>[1];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
     privateGameNow?: () => number;
     refereeScript?: LocalWorldOptions["refereeScript"];
@@ -114,7 +119,8 @@ export async function startWorld(
       ...(typeof extra.policy === "function" ? extra.policy(policy) : extra.policy),
     }));
     const { manifest, resources } = source;
-    const { dayLengthMs } = extra;
+    const { dayLengthMs, stacks } = extra;
+    if (stacks) await comeInAmounts(source, stacks);
     if (dayLengthMs !== undefined) {
       const path = "policies/behavior.json";
       const behavior = decodeResource(resources[path]!, path) as {
@@ -126,6 +132,8 @@ export async function startWorld(
       resources[path] = encodeResource(behavior);
       const entry = manifest.policies.find((item: { path: string }) => item.path === path);
       entry.sha256 = await sha256Hex(resources[path]);
+    }
+    if (stacks || dayLengthMs !== undefined) {
       const seed = await previewSeedProjection(source, { sha256: sha256Hex });
       if (!seed.ok) throw new Error(JSON.stringify(seed.error));
       manifest.expectedSeedProjectionHash = seed.value.actual;
@@ -268,3 +276,40 @@ export const poster = (origin: string) => (path: string, body: unknown, token: s
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+
+/** What a world's own database and its owner's journal hold. */
+export function journalOf({ world, fixture }: World) {
+  const read = async (sql: string, values: unknown[] = [], as = world.owner.principalId) => {
+    const authorization = {
+      tenantId: decodeOpaqueId(world.scope.tenantId, "TenantId"),
+      principalId: decodeOpaqueId(as, "PrincipalId"),
+      privacyCeiling: decodePrivacyCeiling({
+        version: 1,
+        allowedCategories: [...PRIVACY_CATEGORIES],
+      }),
+    };
+    const client = fixture!.runtime;
+    const { rows } = await withClientTransaction(client, { authorization }, () =>
+      client.query(sql, values),
+    );
+    return rows as Record<string, any>[];
+  };
+  const journal = async (body: object) =>
+    (await poster(world.origin)(
+      "/v1/runtime/journal",
+      { schemaVersion: 1, ...world.scope, ...body },
+      world.owner.credential,
+    ).then((response) => response.json())) as Record<string, any>;
+  return {
+    read,
+    events: () =>
+      read(
+        "SELECT event_type AS type,command_id AS command,payload FROM clockgrove.events ORDER BY journal_position",
+      ),
+    head: async () => (await journal({})).journalHead,
+    replays: async () => {
+      const { replay } = await journal({ replayTo: (await journal({})).journalHead });
+      expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
+    },
+  };
+}

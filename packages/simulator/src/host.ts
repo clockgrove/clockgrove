@@ -36,6 +36,8 @@ export interface InMemoryWorldHost extends InMemorySceneSource {
     readonly actorId: string;
     readonly text: string;
     readonly messageCount?: number;
+    /** Who speaks, by the ID the world knows them by. */
+    readonly from?: string;
   }): Promise<{ readonly text: string }>;
   snapshot(): Promise<InMemoryWorldSnapshot>;
   finish(): Promise<ScenarioRun>;
@@ -179,7 +181,7 @@ export async function createInMemoryWorldHost(
       try {
         if (!isRecord(input)) refuse("MALFORMED_INPUT", "talk", "talk must be a record");
         for (const field of Object.keys(input))
-          if (field !== "actorId" && field !== "text" && field !== "messageCount")
+          if (!["actorId", "text", "messageCount", "from"].includes(field))
             refuse("UNKNOWN_FIELD", `talk.${field}`, "unknown input field");
         if (
           typeof input.text !== "string" ||
@@ -194,6 +196,8 @@ export async function createInMemoryWorldHost(
             "talk.messageCount",
             "messageCount must be a positive safe integer",
           );
+        if (input.from !== undefined && (typeof input.from !== "string" || input.from === ""))
+          refuse("MALFORMED_INPUT", "talk.from", "from must name who speaks");
         const actor = latest.state.entities.find((entity) => entity.objectId === input.actorId);
         if (actor?.conversationMode !== "cognitive" || actor.lifecycle?.status === "dead")
           refuse("INVALID_STEP", "talk.actorId", "talk names a living cognitive actor in the pack");
@@ -203,7 +207,7 @@ export async function createInMemoryWorldHost(
           ({ actorId }) => actorId === actor.objectId,
         );
         if (disclosure !== undefined && isScriptedQuestion(input.text))
-          return { text: await execution.scriptedQuestion(actor.objectId, input.text) };
+          return { text: await execution.scriptedQuestion(actor.objectId, input.text, input.from) };
         return {
           text: scriptedConversationText(
             messageCount as number,

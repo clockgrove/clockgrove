@@ -6,6 +6,7 @@ import {
   type PerceptionRecordedPayload,
 } from "@clockgrove/contracts";
 import {
+  DEED_SALIENCE_POLICY,
   episodeSaliencePolicy,
   MODEL_SALIENCE_POLICY,
   perceptionSalience,
@@ -58,7 +59,7 @@ export interface HeldPerception {
  * maximum, every cited perception a scoring candidate, the reason the perceiver's role, and its
  * `modelVersion` the scoring model's, never `none`. Under `TESTIMONY_SALIENCE_POLICY` every cited
  * perception is directly given testimony the table scores below its threshold, and the score is the
- * threshold.
+ * threshold. Under `DEED_SALIENCE_POLICY` likewise, for a perceived event the table scores below it.
  */
 export function episodeRefusal(
   actorId: string,
@@ -148,11 +149,16 @@ export function episodeRefusal(
       ? undefined
       : "episode-salience-unsupported";
   }
-  if (episode.salience.policyVersion === TESTIMONY_SALIENCE_POLICY.version)
-    return perceptions.every(testimonyFastPath) &&
-      episode.salience.score === TESTIMONY_SALIENCE_POLICY.threshold &&
-      episode.salience.threshold === TESTIMONY_SALIENCE_POLICY.threshold &&
-      episode.provenance.policyVersion === TESTIMONY_SALIENCE_POLICY.version &&
+  const fast = [TESTIMONY_SALIENCE_POLICY, DEED_SALIENCE_POLICY].find(
+    ({ version }) => version === episode.salience.policyVersion,
+  );
+  if (fast !== undefined)
+    return perceptions.every(
+      fast === TESTIMONY_SALIENCE_POLICY ? testimonyFastPath : salienceScoringCandidate,
+    ) &&
+      episode.salience.score === fast.threshold &&
+      episode.salience.threshold === fast.threshold &&
+      episode.provenance.policyVersion === fast.version &&
       episode.provenance.modelVersion === "none" &&
       episode.salience.reason === salience.reason
       ? undefined

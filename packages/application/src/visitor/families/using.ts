@@ -1,24 +1,24 @@
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { createWorldState, type WorldState } from "@clockgrove/domain";
 import {
   decideVisitorUse,
-  perceiveVisitorUse,
+  type RecordedUse,
   replayVisitorUse,
   tearThing,
-  type VisitorUseTransition,
   validSpeechText,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import type { WorldCommandAppend } from "../../world-command/types.js";
-import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
+import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { confirmationOf, confirming } from "../confirming.js";
+import { deedOfUse, perceiveUse, perceivingUse, type RecordedDeed } from "../deeds.js";
+import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 
-export const VISITOR_USE = "visitor.use";
-/** Tears up or breaks a brought thing in hand: recorded as a use, `tear`, that no tool made. */
+/** Tears up or breaks a photo, recording or film in hand: recorded as a use, `tear`, that no tool made. */
 export const VISITOR_TEAR = "visitor.tear";
 
 type ObjectUse = Parameters<typeof decideVisitorUse>[3];
@@ -31,11 +31,11 @@ declare module "../family.js" {
   }
 }
 
-export type VisitorUsePayload = Omit<VisitorUseTransition, "personaId" | "toolId" | "use"> & {
-  /** Absent when the visitor tore it with their own hands. */
-  readonly toolId?: VisitorUseTransition["toolId"];
-  readonly use: VisitorUseTransition["use"] | "tear";
+export type VisitorUsePayload = RecordedUse & {
+  /** The character that did it because the visitor asked; absent, the visitor did. */
+  readonly asked?: ObjectId;
   readonly confirmed?: true;
+  readonly deed?: RecordedDeed;
   readonly revision: string;
   readonly simulationTime: string;
 };
@@ -54,16 +54,16 @@ export function replayRecordedUse(state: WorldState, payload: unknown): WorldSta
   });
 }
 
-/** Commits a use that left `after`, with what residents perceived of it. */
+/** Commits a use that left `after`, with the deed it did and what residents perceived of it. */
 function recordUse(
   act: VisitorAct,
   after: WorldState,
-  facts: Omit<VisitorUsePayload, "revision" | "simulationTime">,
+  facts: Omit<VisitorUsePayload, "deed" | "revision" | "simulationTime">,
 ): WorldCommandAppend {
-  const { spaceId, commandId } = act;
-  const { targetId } = facts;
   const next = createWorldState({ ...after, revision: act.state.revision + 1n });
+  const deed = deedOfUse(act, facts);
   const payload: VisitorUsePayload = {
+    ...(deed && { deed }),
     ...facts,
     revision: next.revision.toString(),
     simulationTime: next.simulationTime.toString(),
@@ -72,31 +72,28 @@ function recordUse(
     simulationTime: next.simulationTime,
     settlement: { ...settling(act), action: { kind: "use", after: next } },
     changed: next,
+    ...(facts.lost && { receipt: { lost: facts.lost } }),
   });
-  return withPerceptions(act, append, next, (perceivers, options) =>
-    perceiveVisitorUse(
-      next,
-      { eventId: append.events[0]!.eventId, commandId, targetId, spaceId },
-      perceivers,
-      options,
-    ),
-  );
+  return perceivingUse(act, append, next);
 }
 
 /** Warned of first, whether named or found in a player's own words: nothing brings the file back. */
 function tear(act: VisitorAct, target: string, confirmCommandId?: string): WorldCommandAppend {
-  // Its file is the live world's too, and can't be put back there.
+  // What it holds is the live world's too, and can't be put back there.
   if (act.locked.physicalBranch)
     return refused({
       code: "policy-denied",
-      reason: "Nothing can be torn up in a preview: its file belongs to the live world.",
+      reason: "Nothing can be torn up in a preview: what it holds belongs to the live world.",
     });
   const torn = tearThing(act.policy, act.current, act, target);
   if (!torn.ok) return refused(torn);
   const { targetId, condition, use } = torn.transition;
   const confirm = confirming(act, { targetId }, confirmCommandId !== undefined, { anyScene: true });
   if (!confirm.matches()) return confirm.mismatch();
-  const warned = confirm.warning(targetId, condition, { use, torn: true });
+  const warned = confirm.warning(targetId, condition, {
+    use,
+    torn: torn.mediaId === undefined ? "authored" : "brought",
+  });
   return warned ?? recordUse(act, torn.state, { confirmed: true, ...torn.transition });
 }
 
@@ -178,9 +175,6 @@ export const usingFamily: VisitorFamily<"using"> = {
     });
   },
   replay: { [VISITOR_USE]: replayRecordedUse },
-  recover({ payload, eventId, commandId }) {
-    const { targetId, spaceId } = payload as VisitorUsePayload;
-    return (state, policy, options) =>
-      perceiveVisitorUse(state, { commandId, eventId, targetId, spaceId }, policy, options);
-  },
+  // For every family that records a use.
+  recover: (event) => perceiveUse(event, event.payload as VisitorUsePayload),
 };

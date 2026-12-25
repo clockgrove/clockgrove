@@ -8,14 +8,17 @@ import {
   parsePortalPayload,
   pendingPortalSteps,
   portalIsOpen,
+  taskBodies,
   type WorldEntity,
   type WorldEvent,
   type WorldState,
+  withContents,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
 import { invalid, RefusalSignal, type RegistrationResult } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { PORTAL_OWNER } from "../reducers/world.js";
+import { movingScope } from "../scopes.js";
 import { guardDomain, parseMovementPayloadAtBoundary } from "../spatial/boundary.js";
 import {
   type MovementRuntime,
@@ -49,6 +52,7 @@ import { MAX_EVENTS_PER_CALL, MAX_INPUTS_PER_CALL } from "./limits.js";
 import { isProcessCommandEvent } from "./processes.js";
 import { runWorld } from "./running.js";
 import { children, entitiesById, entityPath, removedEntityDisagreement } from "./things.js";
+import { isWorkEvent } from "./work.js";
 
 /** A movement or portal command, run by `runWorld` so it passes the world time like `world.advance`. */
 function runMovingCommand(
@@ -146,6 +150,13 @@ function passedTimeDisagreement(
     } else if (event.type === "resource.consumed") {
       quantities.set(objectId, (quantities.get(objectId) ?? 0) - event.payload.quantity);
       if (quantities.get(objectId) === 0 && arrived.has(objectId)) arrived.set(objectId, null);
+    } else if (event.type === "amount.settled") {
+      const { change, quantity } = event.payload;
+      const before = quantities.get(objectId) ?? 0;
+      const after = before + (change === "make" ? quantity : -quantity);
+      quantities.set(objectId, after);
+      if (arrived.has(objectId) && (before === 0 || after === 0))
+        arrived.set(objectId, after === 0 ? null : time);
     } else if (event.type === "growth.stage-changed" && event.payload.spoiled !== undefined) {
       quantities.set(objectId, 0);
     } else if (event.type === "growth.stage-changed" && event.payload.yield !== undefined) {
@@ -169,9 +180,12 @@ function movingEventAuthority(
   const mover = (subject.payload as { readonly objectId?: string }).objectId;
   const { events } = subject;
   const index = events.findIndex((event, at) => {
+    if (isWorkEvent(events, at)) return false;
     if (!WORLD_TIME_TYPES.includes(event.type)) return true;
     if (
-      (event.type === "resource.transferred" || event.type === "process.command-attempted") &&
+      (event.type === "resource.transferred" ||
+        event.type === "amount.settled" ||
+        event.type === "process.command-attempted") &&
       !isProcessCommandEvent(events, at)
     )
       return true;
@@ -326,6 +340,24 @@ export function registerMovementChecks(
               released.set(id, set);
             }
           }
+          if (event.type === "plot.watered")
+            released.set(
+              event.payload.fromObjectId,
+              (released.get(event.payload.fromObjectId) ?? new Set<string>()).add("resource"),
+            );
+          if (event.type === "social.promise-kept")
+            for (const id of withContents(
+              initial.entities,
+              taskBodies(event.payload, initial.entities),
+            ))
+              released.set(
+                id,
+                new Set([
+                  ...(released.get(id) ?? []),
+                  ...["spaceId", "pose", "locationId", "movement", "settledDwells"],
+                  "selectedAction",
+                ]),
+              );
           const objectId = objectOf(event);
           // What the dead held is put down where they lie (`releaseHeld`).
           if (event.type === "lifecycle.died")
@@ -431,6 +463,7 @@ export function registerMovementCommands(commands: WorldCommandRegistry): Regist
       version: 1,
       owner: "clockgrove.movement",
       expectedRevision: "required",
+      scope: movingScope,
       validatePayload: (payload) => {
         try {
           canonicalSerialize(payload);
@@ -450,6 +483,7 @@ export function registerMovementCommands(commands: WorldCommandRegistry): Regist
       version: 1,
       owner: PORTAL_OWNER,
       expectedRevision: "required",
+      scope: movingScope,
       validatePayload: (payload) => {
         try {
           canonicalSerialize(payload);

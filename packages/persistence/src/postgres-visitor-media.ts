@@ -23,7 +23,7 @@ export interface OpenedMedia {
 /**
  * The photo, recording or film the caller's own `visitor.media` event played, `late` after `withinS`
  * seconds. Undefined for anyone else's event, and for a brought thing whose words were erased or that
- * the caller was not in the room for.
+ * the caller was not in the room for, or one torn up since.
  */
 export async function openedMedia(
   client: PostgreSqlClient,
@@ -42,7 +42,11 @@ export async function openedMedia(
             clockgrove.media_file_opens($1,$2,payload->>'mediaId') AS opens
            FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_id=$4
             AND event_type='visitor.media' AND privacy_class='public_scene'
-            AND principal_id=clockgrove.runtime_principal_id()`,
+            AND principal_id=clockgrove.runtime_principal_id()
+            -- Torn up since, nobody opens it: a player's item is closed by its own row, the author's by this.
+            AND NOT EXISTS (SELECT 1 FROM clockgrove.events AS torn
+              WHERE (torn.tenant_id,torn.world_id,torn.timeline_id)=($1,$2,$3) AND torn.event_type='visitor.use'
+                AND torn.payload->>'use'='tear' AND torn.payload->>'targetId'=events.payload->>'objectId')`,
         [scope.tenantId, scope.worldId, scope.timelineId, eventId, withinS],
       ),
   );

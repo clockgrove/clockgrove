@@ -4,6 +4,8 @@ The `social.tell` version 1 world command takes `recipientId`, `subjectId`, and 
 `relation`, with a `placeId` exactly when the relation is [`is-at`](belief-acts.md#the-belief). The sender is the effective actor of an authorized actor proposal. Both actors must be
 active within the same space and frame. The recipient must be within the world behavior perception
 range, or at the speaker's position when the pack declares no range. The subject must be active.
+The relation may instead be a kind of deed, with a `deed` member and a deed ID for its subject
+([deeds](deeds.md#telling)): the deed may be false or its things gone, but not yet to come.
 
 The journal's `social.told` event records the statement. Its only potential cognitive observer is the
 recipient, who needs full perception and attention to form a private `hearsay` episode and
@@ -120,6 +122,10 @@ proof that a physical task was performed. They emit `social.promise-kept` or `so
 An unresolved promise emits `social.promise-expired` exactly at its deadline during ordinary advance,
 including bounded catch-up and worlds without environment systems. Every outcome carries the original
 promise fact, is terminal, and removes its pending projection; the journal retains its evidence.
+
+A promise a character makes when [asked to go somewhere](characters.md#asking) has a `task`. The world
+itself keeps it, moving the promisor exactly at the deadline, or expires it; `social.promise-keep` is
+refused for it.
 
 Actor proposals use pack-declared world.command capability types. The proposal deadline is a canonical
 decimal string converted to bigint by the actor command builder. Raw runtime envelopes reserve these

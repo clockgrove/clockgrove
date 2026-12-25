@@ -1,4 +1,5 @@
 export * from "./actor-process.js";
+export * from "./amounts.js";
 export * from "./archetypes/index.js";
 export * from "./belief-acts.js";
 export * from "./boundary-exchange.js";
@@ -38,6 +39,7 @@ export {
   portalScopeIssues,
   RESOURCE_KINDS,
   type ResourceState,
+  resourceKindSchema,
   resourceSchema,
   type ShelterState,
   type SpatialTransformState,
@@ -70,6 +72,7 @@ export * from "./plots.js";
 export * from "./promises.js";
 export * from "./purchase.js";
 export * from "./random.js";
+export * from "./relocation.js";
 export * from "./rules/index.js";
 export * from "./sha256.js";
 export * from "./spatial/index.js";
@@ -80,6 +83,8 @@ export * from "./surface.js";
 export * from "./trades.js";
 export * from "./utility/index.js";
 export * from "./wellbeing/index.js";
+export * from "./without-thing.js";
+export * from "./work.js";
 export * from "./world.js";
 export * from "./world-input.js";
 export * from "./world-process.js";
