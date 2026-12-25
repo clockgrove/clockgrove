@@ -55,6 +55,8 @@ their views. An invitation to play makes either a player.
 How many may play is the pack's [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitors.md), the
 same in any of its worlds.
 
+Each member may ask for [news](world-news.md) of the world while they are away.
+
 ## Its clock
 
 A new world takes the town's clock speed, and runs if the town's does. When nobody has entered or
