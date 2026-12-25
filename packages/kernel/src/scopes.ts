@@ -1,5 +1,10 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import { taskThings, type WorldBehaviorPolicy, type WorldState } from "@clockgrove/domain";
+import {
+  taskThings,
+  type WorldBehaviorPolicy,
+  type WorldState,
+  workResident,
+} from "@clockgrove/domain";
 import type { PlaceSeeds } from "./live-world/world-rows.js";
 import { compareSchedules, type ScheduledItem } from "./scheduler.js";
 import type { WorldKernelInput } from "./world/input.js";
@@ -35,6 +40,21 @@ export const thingsScope =
 export const consumeScope: Scope = (payload, input) => ({
   ...thingsScope("objectId", "consumerId")(payload, input),
   referenced: sender(input),
+});
+
+/** Something made: who makes it, what it is made from, and what is to hold it. */
+export const makeScope: Scope = (payload) => ({
+  things: strings([
+    payload.actorId,
+    payload.intoObjectId,
+    ...(Array.isArray(payload.fromObjectIds) ? (payload.fromObjectIds as unknown[]) : []),
+  ]),
+});
+
+/** A declared rule's turn: what it makes or uses up, and the amount it is counted for. */
+export const settleScope: Scope = (payload, input) => ({
+  ...thingsScope("objectId")(payload, input),
+  referenced: strings([payload.perObjectId]),
 });
 
 /**
@@ -91,49 +111,111 @@ const goingBy = (input: WorldKernelInput, through: unknown, most?: number): read
 };
 
 /**
+ * What ends with the claims that lapse by `through`, at most the first `most` in the order they do: a
+ * room that would clear is read whole, since one something lies in stays. A plot's crop, which may
+ * start again, is among what time alone changes, and the rest of a claim is in the header.
+ */
+const lapsingBy = (input: WorldKernelInput, through: unknown, most?: number): readonly string[] =>
+  typeof through !== "bigint"
+    ? []
+    : (headerOf(input).claims ?? [])
+        .filter(({ deadline }) => deadline <= through)
+        .sort(
+          (left, right) =>
+            Number(left.deadline > right.deadline) - Number(left.deadline < right.deadline),
+        )
+        .slice(0, most)
+        .flatMap(({ place, id, standing }) =>
+          place === "space" && standing === "clears" ? [id] : [],
+        );
+
+/**
  * A walk or a passage: the mover's room, and what time changes while they are on their way, which is
  * at most one decision interval (`movement.passed-time`).
  */
 export const movingScope: Scope = (payload, input) => {
   const { simulationTime } = headerOf(input);
+  const through =
+    simulationTime === undefined
+      ? undefined
+      : simulationTime + input.pack.pack.policy.decisionIntervalMs;
   return {
     ...thingsScope("objectId", "portalId")(payload, input),
-    named: goingBy(
-      input,
-      simulationTime === undefined
-        ? undefined
-        : simulationTime + input.pack.pack.policy.decisionIntervalMs,
-    ),
+    named: goingBy(input, through),
+    spaces: lapsingBy(input, through),
     timed: true,
   };
 };
 
+/** A door opened or shut: a passage, and where whoever does it stands (`character.at-door`). */
+export const doorScope: Scope = (payload, input) => ({
+  ...movingScope(payload, input),
+  referenced: sender(input),
+});
+
+/** What a character does where it stands that moves nothing: itself, and what it turns to. */
+export const gestureScope: Scope = (payload, input) => ({
+  referenced: [...sender(input), ...strings([payload.towardId])],
+});
+
+/**
+ * A character going to another room: the room it leaves, and what goes along, wherever that is kept.
+ * The walks this ends are settled as a walk is. Only its frame is read of the room it goes to.
+ */
+export const goingScope: Scope = (_payload, input) => ({
+  things: sender(input),
+  named: strings(Array.isArray(input.along) ? input.along : []),
+  timed: true,
+});
+
 /** What time alone changes, wherever it is, for a command that settles it now and passes no time. */
 export const timedScope: Scope = () => ({ timed: true });
 
-/** A choice an actor makes now: their room, what they could choose, and what time has changed. */
-export const choiceScope: Scope = (payload, input) => ({
-  things: [...sender(input), ...strings([payload.objectId])],
+/**
+ * Whether one of those who decide has a trace that lists the world's food, water and shelters. That
+ * of a resident with a working day lists only what it perceives or has evidence of, and its work is
+ * done where it stands: its plots, sources, vessels and store and the goods of whoever it trades with
+ * are of use to it only in its own room, so one elsewhere is as good as none.
+ */
+const soughtBy = (input: WorldKernelInput, deciders: readonly unknown[]): PlaceSeeds =>
+  strings(deciders).some((id) => workResident(input.pack.pack.policy, id) === undefined)
+    ? { sought: true }
+    : {};
+
+/** A choice made now: the room of whoever makes it, what they could choose, and what time has changed. */
+const choiceOf = (
+  payload: Payload,
+  input: WorldKernelInput,
+  deciders: readonly string[],
+): PlaceSeeds => ({
+  things: [...deciders, ...strings([payload.objectId])],
   referenced: strings([
     (payload.proposal as { targetObjectId?: unknown } | null | undefined)?.targetObjectId,
   ]),
   timed: true,
-  sought: true,
+  ...soughtBy(input, deciders),
 });
+
+/** A choice proposed for whoever sends it. */
+export const choiceScope: Scope = (payload, input) => choiceOf(payload, input, sender(input));
 
 /** A scheduled decision: the choice, and what time brings on the way to when it falls due. */
 export const dueChoiceScope: Scope = (payload, input) => {
   const { scheduleId } = (input.input as { scheduled?: { scheduleId?: unknown } }).scheduled ?? {};
-  const item = (input.schedules as readonly ScheduledItem<unknown>[]).find(
-    ({ id }) => id === scheduleId,
-  );
-  return { ...choiceScope(payload, input), named: goingBy(input, item?.dueAt) };
+  const item = (
+    input.schedules as readonly ScheduledItem<{ readonly objectId?: unknown } | undefined>[]
+  ).find(({ id }) => id === scheduleId);
+  return {
+    ...choiceOf(payload, input, strings([item?.payload?.objectId])),
+    named: goingBy(input, item?.dueAt),
+    spaces: lapsingBy(input, item?.dueAt),
+  };
 };
 
 /**
  * Time passing to `targetTime`: what time alone changes, and the room of each actor whose decision
  * falls due on the way, in the order they are dispatched and no more than the step may decide, and
- * whoever goes as they promised, no more than the step may tell of. A room only an event on the way
+ * whoever goes as they promised and each room whose claim lapses, no more than the step may tell of. A room only an event on the way
  * leads to is read when it does.
  */
 export const passingScope: Scope = (payload, input) => {
@@ -157,8 +239,9 @@ export const passingScope: Scope = (payload, input) => {
   return {
     things: due,
     named: goingBy(input, target, maxEvents),
+    spaces: lapsingBy(input, target, maxEvents),
     timed: true,
-    ...(due.length === 0 ? {} : { sought: true }),
+    ...soughtBy(input, due),
   };
 };
 
@@ -248,19 +331,33 @@ const offered = (offer: unknown): readonly string[] => {
   return strings([held(give), held(want), receiveObjectId]);
 };
 
+/** The plant and the holder of `kind` on the open plot a visitor holds, where their goods are. */
+const visitorGood = (input: WorldKernelInput, personaId: unknown, kind: unknown) => {
+  if (typeof personaId !== "string") return [];
+  const held = headerOf(input).plots?.find((plot) => plot.holderPersonaId === personaId)?.plotId;
+  const plot = input.pack.pack.policy.plots?.entries.find(({ id }) => id === held);
+  return strings([plot?.plantId, kind === "water" ? plot?.waterObjectId : plot?.foodObjectId]);
+};
+
 /**
- * An offer made or taken back: who does it and, for a new one, the holders they name. No goods move,
- * so whom it is made to and the holder it asks goods of are only asked about.
+ * An offer made, taken back or turned down: who does it and, for a new one, the holders they name.
+ * No goods move, so whom it is made to, the holder it asks goods of and, for a visitor's goods, the
+ * plot they belong to are only asked about.
  */
-export const offerScope: Scope = (payload) => {
-  const { give, want, receiveObjectId } = payload;
+export const offerScope: Scope = (payload, input) => {
+  const { give, want, receiveObjectId, toPersonaId } = payload;
+  const { kind } = (want ?? {}) as { readonly kind?: unknown };
   return {
     things: [...strings([payload.actorId]), ...offered({ give, receiveObjectId })],
-    referenced: [...strings([payload.toActorId]), ...offered({ want })],
+    referenced: [
+      ...strings([payload.toActorId]),
+      ...offered({ want }),
+      ...visitorGood(input, toPersonaId, kind),
+    ],
   };
 };
 
-/** An offer answered: the holders and people it names, and the holder its goods go into. */
+/** An offer accepted: the holders and people it names, and the holder its goods go into. */
 export const acceptScope: Scope = (payload, input) => {
   const open = headerOf(input).trades?.find((offer) => offer.tradeId === payload.tradeId);
   return {
@@ -320,6 +417,16 @@ export function visitorGoods(
   };
 }
 
+/**
+ * What stopping a walk reads beside the walker's room, for a visitor's act that stops one: what time
+ * changes, and what every command's checks ask about.
+ */
+export const visitorStops = (
+  policy: WorldBehaviorPolicy,
+  schedules: WorldKernelInput["schedules"],
+): PlaceSeeds =>
+  commonSeeds({ pack: { pack: { policy } }, schedules } as WorldKernelInput, { timed: true });
+
 /** Work on a surface: whoever does it, and the thing the surface is on. */
 export const surfaceScope: Scope = (payload, input) => {
   const zones = input.pack.pack.policy.surfaces?.zones;
@@ -355,6 +462,8 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
   for (const list of [input.learnedCognition?.entries, input.learnedCognition?.contradicted])
     for (const entry of Array.isArray(list) ? list : [])
       if (typeof entry?.targetObjectId === "string") referenced.push(entry.targetObjectId);
+  // Whether a character acting by its own rule still can is asked of every such act.
+  if (input.byCharacter) referenced.push(...sender(input));
   if (seeds.timed !== true) return { ...seeds, referenced };
   // Where a due actor believes a thing to be, and where it is to have it, are places it may choose.
   const whereabouts: unknown = input.learnedCognition?.whereabouts;
@@ -364,10 +473,11 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
   ])
     if (typeof placeId === "string") referenced.push(placeId);
   // While time passes, declared processes fall due and a family may need its refuge.
-  for (const process of policy.processes ?? []) {
-    const { fromObjectId, toObjectId } = process.command.payload;
-    referenced.push(fromObjectId, toObjectId);
-  }
+  for (const { command } of policy.processes ?? [])
+    if (command.type === "amount.settle") {
+      const { objectId, perObjectId } = command.payload;
+      referenced.push(objectId, ...strings([perObjectId]));
+    } else referenced.push(command.payload.fromObjectId, command.payload.toObjectId);
   const refuge = policy.utility?.familySafety?.refugeObjectId;
   if (refuge !== undefined) referenced.push(refuge);
   return { ...seeds, referenced };

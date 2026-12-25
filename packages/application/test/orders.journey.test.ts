@@ -3,8 +3,9 @@
 // test-claim: A character sent with an order goes there room by room on the world's clock, tries the
 //   task by how things are there, and comes back or sends a runner or a letter, and the player learns
 //   only what reaches them: all of it, a runner's part of it, late, or nothing; one who carries an
-//   order or its word can be met, questioned and kept back; an order that never got there was never
-//   tried; and every step is the same on a live world, on a replay and on the whole state
+//   order or its word can be met, questioned and kept back, and ends a talk to go on; an order that
+//   never got there was never tried; and every step is the same on a live world, on a replay and on
+//   the whole state
 
 import { decodeCanonicalNode, type PrincipalId, type WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState, reduceWorldEvent, type WorldEvent } from "@clockgrove/domain";
@@ -153,6 +154,8 @@ class Play {
   #commands = 0;
   readonly steps: { readonly type: string; readonly payload: Payload; readonly time: bigint }[] =
     [];
+  /** Each exchange that was broken off, as whose it was, why and the minute. */
+  readonly brokenOff: string[] = [];
 
   async command(type: string, payload: object, who = "ada") {
     const { state } = this;
@@ -245,6 +248,10 @@ class Play {
       if (!kernelEvent) continue;
       const event = decodeCanonicalNode(kernelEvent) as WorldEvent;
       replayed = reduceWorldEvent(replayed, event);
+      if (event.type === "exchange.ended" && event.payload.by === "character")
+        this.brokenOff.push(
+          `${event.payload.personaId}: ${event.payload.reason} ${event.simulationTime / MINUTE}`,
+        );
       if (event.type.startsWith("order."))
         this.steps.push({
           type: event.type,
@@ -393,6 +400,30 @@ it("refuses an order only for what the character, the way and the giver's words 
     "declined",
     "The keeper is on an errand for someone, and will do nothing else first.",
   ]);
+});
+
+it("lets a talk with someone else finish before it sets out, and breaks one off to go on", async () => {
+  const play = new Play();
+  play.at.ben = "hall";
+  const says = { text: "A word with you.", actorId: "keeper" };
+  await play.command("visitor.say", says, "ben");
+  expect(await play.send("keeper", "road", { kind: "find", objectId: "axe" })).toEqual([
+    "sent",
+    "The keeper is talking with someone, and will set out after that, for the road.",
+  ]);
+  await play.until(9);
+  await play.command("visitor.say", says, "ben");
+  await play.until(20);
+  expect(play.told()).toEqual([
+    "given hall 0",
+    "moved road 10",
+    "tried road 10",
+    "moved hall 15",
+    "arrived hall 15",
+    "reported hall 15",
+  ]);
+  expect(play.brokenOff).toEqual(["ben: I am on an errand, and must go on. 10"]);
+  expect(play.state.exchanges).toBeUndefined();
 });
 
 it("sends word by a runner, who knows only whether it was done, or by a letter", async () => {

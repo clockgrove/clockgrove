@@ -1,4 +1,9 @@
-export { validateWorldBehaviorPack, type WorldBehaviorPack } from "@clockgrove/domain";
+export {
+  decodeGameTable,
+  type GameTable,
+  validateWorldBehaviorPack,
+  type WorldBehaviorPack,
+} from "@clockgrove/domain";
 // Persistence reads visits without a dependency on the kernel.
 export {
   canonicalBytes,
@@ -81,6 +86,7 @@ export * from "./timeline-branches.js";
 export * from "./timeline-clock.js";
 export * from "./timeline-forks.js";
 export * from "./visitor/events.js";
+export { commonsReceipt } from "./visitor/facts.js";
 export * from "./visitor/families.js";
 export {
   publicVisitorInventory,
@@ -95,6 +101,7 @@ export type {
 } from "./visitor/offers.js";
 export { operandQuestions, operandsOf, type VisitorOperands } from "./visitor/operands.js";
 export { MEDIA_ITEM_ID } from "./visitor/reading.js";
+export { changesWorld, replayVisitorEvent } from "./visitor/registered.js";
 export * from "./visitor/senses.js";
 export {
   characterPresent,

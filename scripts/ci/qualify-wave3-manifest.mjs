@@ -174,7 +174,13 @@ function reportsEveryRun(rows, required) {
 }
 
 // The lanes whose native-parity logs the Wave 3 scenario rows are read from.
-const NATIVE_LANES = ["native-reference-golden", "native-reference-rule", "other-native"];
+const NATIVE_LANES = [
+  "native-reference-golden",
+  "native-reference-rule",
+  "other-native",
+  "wickerfold",
+  "wickerfold-soak",
+];
 
 // The read-back verifier authenticates both the observed hash and the reference selected by the
 // actual parent. The regular reference-fixture parent disables rules on both sides of its proof.

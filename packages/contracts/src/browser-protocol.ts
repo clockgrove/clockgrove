@@ -886,6 +886,13 @@ const SELECTION_ACTIONS = [
   "look-for",
   "take-thing",
   "put-thing",
+  "clear-plot",
+  "draw-water",
+  "harvest-plot",
+  "plant-plot",
+  "store-food",
+  "trade",
+  "water-plot",
 ] as const;
 export interface SelectionAction {
   readonly kind: (typeof SELECTION_ACTIONS)[number];
@@ -1431,6 +1438,11 @@ export interface PublicCausalLinks {
   readonly parents: readonly CommandId[];
   readonly children: readonly CommandId[];
 }
+/** The event a character perceived and answered with the recorded command, by its own rule. */
+export interface PublicPerceivedCause {
+  readonly eventId: EventId;
+  readonly commandId: CommandId;
+}
 /** A schedule row the recorded command scheduled or consumed: trigger and deadline (§11.1). */
 export interface PublicScheduledAction {
   readonly scheduleId: string;
@@ -1631,6 +1643,7 @@ const refereeRefusalCodes = [
 
 const discoveryReason = "You discovered something.";
 
+/** What a referee's ruling did. A blow at a group leaves no mark: it takes `lost` of them. */
 export type PublicVisitorReferee = {
   readonly eventId: EventId;
   readonly reason: string;
@@ -1644,6 +1657,12 @@ export type PublicVisitorReferee = {
       readonly confirmed?: never;
     }
   | { readonly changed: true; readonly mark: 1 | 2 | 3; readonly confirmed?: true }
+  | {
+      readonly changed: true;
+      readonly mark?: never;
+      readonly lost: { readonly kind: string; readonly quantity: number };
+      readonly confirmed?: true;
+    }
 );
 
 export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee {
@@ -1652,7 +1671,7 @@ export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee
   exactKeys(
     v,
     ["eventId", "changed", "reason", "disclosure"],
-    v.changed === true ? ["mark", "confirmed"] : ["code"],
+    v.changed === true ? ["mark", "lost", "confirmed"] : ["code"],
     path,
   );
   const disclosure = record(v.disclosure, `${path}.disclosure`);
@@ -1674,13 +1693,22 @@ export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee
         : {}),
     };
   if (v.changed !== true) throw new ContractDecodeError(`${path}.changed`, "expected a boolean");
+  if (Object.hasOwn(v, "lost") && !Object.hasOwn(v, "mark")) {
+    const lost = record(v.lost, `${path}.lost`);
+    exactKeys(lost, ["kind", "quantity"], [], `${path}.lost`);
+    const { quantity } = lost;
+    if (typeof quantity !== "number" || !Number.isSafeInteger(quantity) || quantity < 1)
+      throw new ContractDecodeError(`${path}.lost.quantity`, "expected whole units");
+    const kind = string(lost.kind, `${path}.lost.kind`);
+    return { ...outcome, changed: true, lost: { kind, quantity }, ...decodeConfirmation(v, path) };
+  }
   if (!Object.hasOwn(v, "mark") && !Object.hasOwn(v, "confirmed"))
     return {
       ...outcome,
       changed: true,
       reason: literal(v.reason, [discoveryReason], `${path}.reason`),
     };
-  if (v.mark !== 1 && v.mark !== 2 && v.mark !== 3)
+  if (Object.hasOwn(v, "lost") || (v.mark !== 1 && v.mark !== 2 && v.mark !== 3))
     throw new ContractDecodeError(`${path}.mark`, "expected a mark grade from 1 to 3");
   return { ...outcome, changed: true, mark: v.mark, ...decodeConfirmation(v, path) };
 }
@@ -1738,6 +1766,8 @@ interface RecordedWhyBase extends BrowserScope {
   readonly orderSteps?: readonly PublicOrderStep[];
   readonly schedules: readonly PublicScheduledAction[];
   readonly links: PublicCausalLinks;
+  /** Present when the caller may read that event; its command is one of `links.parents`. */
+  readonly perceivedCause?: PublicPerceivedCause;
 }
 export type RecordedWhy = RecordedWhyBase &
   (
@@ -1943,6 +1973,14 @@ function decodePublicDecisionTrace(value: unknown, path: string): PublicDecision
     selectedAction: decodeSelectionAction(v.selectedAction, `${path}.selectedAction`),
   };
 }
+function decodePublicPerceivedCause(value: unknown): PublicPerceivedCause {
+  const v = record(value, "why.perceivedCause");
+  exactKeys(v, ["eventId", "commandId"], [], "why.perceivedCause");
+  return {
+    eventId: decodeOpaqueId(v.eventId, "EventId", "why.perceivedCause.eventId"),
+    commandId: decodeOpaqueId(v.commandId, "CommandId", "why.perceivedCause.commandId"),
+  };
+}
 export function decodeRecordedWhy(value: unknown): RecordedWhy {
   const v = record(value, "why");
   exactKeys(
@@ -1964,7 +2002,15 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
       "schedules",
       "links",
     ],
-    ["resourceCauses", "visitorUse", "visitorReferee", "orderSteps", "channel", "counterfactual"],
+    [
+      "resourceCauses",
+      "visitorUse",
+      "visitorReferee",
+      "orderSteps",
+      "channel",
+      "counterfactual",
+      "perceivedCause",
+    ],
     "why",
   );
   const evidence = decodeEvidenceLabels(v.evidence, RECORDED_WHY_EVIDENCE, "why.evidence");
@@ -2008,6 +2054,13 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
     throw new ContractDecodeError("why.traces.drafts", "unavailable evidence cannot carry drafts");
   const links = record(v.links, "why.links");
   exactKeys(links, ["parents", "children"], [], "why.links");
+  const parents = array(links.parents, "why.links.parents", (value) =>
+    decodeOpaqueId(value, "CommandId"),
+  );
+  const perceivedCause =
+    v.perceivedCause === undefined ? undefined : decodePublicPerceivedCause(v.perceivedCause);
+  if (perceivedCause && !parents.includes(perceivedCause.commandId))
+    throw new ContractDecodeError("why.perceivedCause.commandId", "expected a linked parent");
   const grounding = groundedRead(v.grounding, request, ["canonical"]);
   const visitorUse = v.visitorUse === undefined ? undefined : decodePublicVisitorUse(v.visitorUse);
   const visitorReferee =
@@ -2055,13 +2108,12 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
     ...(v.channel === undefined ? {} : { channel: string(v.channel, "why.channel") }),
     traces: { status: t.status, drafts },
     links: {
-      parents: array(links.parents, "why.links.parents", (value) =>
-        decodeOpaqueId(value, "CommandId"),
-      ),
+      parents,
       children: array(links.children, "why.links.children", (value) =>
         decodeOpaqueId(value, "CommandId"),
       ),
     },
+    ...(perceivedCause && { perceivedCause }),
   };
 }
 

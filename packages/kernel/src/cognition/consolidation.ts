@@ -1,5 +1,6 @@
 import {
   BELIEF_REVISED_SCHEMA_VERSION,
+  type BeliefLastEvidence,
   type BeliefRevisedPayload,
   type BeliefStatus,
   COGNITIVE_PRIVACY_CLASS,
@@ -25,7 +26,7 @@ import {
 } from "@clockgrove/contracts";
 import { canonicalBytes } from "../canonical.js";
 import { sha256Hex } from "../perception/sha256.js";
-import { type BeliefPolicy, beliefRevisionId } from "./beliefs.js";
+import { type BeliefPolicy, beliefRevisionId, lastEvidenceOf } from "./beliefs.js";
 
 // Kept on the kernel surface for policy users and the scenario engine.
 export {
@@ -102,7 +103,10 @@ function maintenancePolicyOf(policy: ConsolidationPolicy) {
  */
 export function freezeConsolidationManifest(
   header: Omit<ConsolidationManifest, "schemaVersion" | "items" | "maintenance"> & {
-    readonly maintenance?: Omit<NonNullable<ConsolidationManifest["maintenance"]>, "policy"> & {
+    readonly maintenance?: Omit<
+      NonNullable<ConsolidationManifest["maintenance"]>,
+      "policy" | "keepsEvidence"
+    > & {
       readonly policy: ConsolidationPolicy;
     };
   },
@@ -136,6 +140,7 @@ export function freezeConsolidationManifest(
       ? {}
       : {
           maintenance: {
+            keepsEvidence: true as const,
             sources: maintenance.sources,
             policy: maintenancePolicyOf(maintenance.policy),
           },
@@ -200,7 +205,8 @@ export function consolidationCandidates(
   const beliefs = manifest.items
     .filter((item) => item.kind === "belief")
     .map((item) => payloadOf<BeliefRevisedPayload>(payloads, item))
-    .filter((belief) => REVISABLE.includes(belief.status))
+    // Only rules make, raise or end a guess: no model is asked about one.
+    .filter((belief) => REVISABLE.includes(belief.status) && belief.guess === undefined)
     .sort((left, right) => compare(left.beliefId, right.beliefId));
   const candidates: ConsolidationCandidate[] = [];
   for (const item of manifest.items) {
@@ -234,6 +240,26 @@ function manifestItem(
 }
 
 /**
+ * What a belief rests on once `episode` is judged to bear on it: the later of the two. An episode
+ * against where a thing is shows no place, so that belief rests on what it did.
+ */
+function judgedEvidence(
+  { proposition }: BeliefRevisedPayload,
+  label: ConsolidationDecision["label"],
+  episode: EpisodeRecordedPayload,
+  before: BeliefLastEvidence | undefined,
+): BeliefLastEvidence | undefined {
+  if (proposition.relation === "is-at" && label === "contradicts") return before;
+  const { sourceEventId, simulationTime, label: epistemic, provenance } = episode;
+  const revision = provenance.sources.find(({ id }) => id === sourceEventId)?.revision ?? 0;
+  const later =
+    before === undefined ||
+    simulationTime > before.simulationTime ||
+    (simulationTime === before.simulationTime && revision > before.revision);
+  return later ? { simulationTime, revision, epistemic } : before;
+}
+
+/**
  * The belief revisions a job's decisions propose, with the belief maths of `reviseBelief`: each
  * `supports` or `contradicts` decision revises its belief once more, chained on the revision before
  * it; `unrelated` proposes nothing. Byte-stable for the same inputs.
@@ -248,7 +274,12 @@ export function consolidationProposals(input: {
   const { manifest, payloads, beliefPolicy: policy, simulationTime } = input;
   const heads = new Map<
     string,
-    { readonly confidence: number; readonly revision: number; readonly eventId: string }
+    {
+      readonly confidence: number;
+      readonly revision: number;
+      readonly eventId: string;
+      readonly lastEvidence: BeliefLastEvidence | undefined;
+    }
   >();
   const proposals: ConsolidationProposal[] = [];
   for (const decision of input.decisions) {
@@ -260,6 +291,7 @@ export function consolidationProposals(input: {
       confidence: belief.confidence,
       revision: beliefItem.revision,
       eventId: beliefItem.eventId,
+      lastEvidence: lastEvidenceOf([belief]),
     };
     let confidence: number;
     let status: BeliefStatus;
@@ -270,6 +302,15 @@ export function consolidationProposals(input: {
       confidence = Math.max(0, head.confidence - policy.weakening);
       status = confidence < policy.contradictedBelow ? "contradicted" : "weakened";
     }
+    const lastEvidence =
+      manifest.maintenance?.keepsEvidence === true
+        ? judgedEvidence(
+            belief,
+            decision.label,
+            payloadOf<EpisodeRecordedPayload>(payloads, episodeItem),
+            head.lastEvidence,
+          )
+        : undefined;
     const revision = head.revision + 1;
     const eventId = beliefRevisionId(belief.beliefId, manifest.timelineId, revision);
     const payload: BeliefRevisedPayload = {
@@ -296,6 +337,7 @@ export function consolidationProposals(input: {
       previousRevisionId: head.eventId,
       episodeId: decision.episodeId,
       evidence: decision.label,
+      ...(lastEvidence === undefined ? {} : { lastEvidence }),
       simulationTime,
     };
     proposals.push({
@@ -308,7 +350,7 @@ export function consolidationProposals(input: {
       payloadHash: `sha256:${sha256Hex(canonicalBytes(payload))}`,
       payload,
     });
-    heads.set(belief.beliefId, { confidence, revision, eventId });
+    heads.set(belief.beliefId, { confidence, revision, eventId, lastEvidence });
   }
   return proposals;
 }

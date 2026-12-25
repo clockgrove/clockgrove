@@ -22,6 +22,7 @@ single `clockgrove.belief-policy` resource.
 | `policyShadowSampleBp` | policy shadow sampling in basis points | 0 |
 | `bindingLifetime` | adopted policy lifetime in [simulation milliseconds](../../../docs/world-and-play.md#time) | 86400000 |
 | `assumedFreshness` | `freshness` of unseen, believed food | 10000 |
+| `guesses` | optional rules by which characters [guess](guesses.md) | none |
 
 Confidence, freshness and sampling use integer basis points (0–10000). `bindingLifetime` requires a positive safe integer.
 Default and fixture policies reconsider daily.
@@ -69,7 +70,8 @@ emits `resource.consumed` without `needs.relieved` and without requiring the eat
 `episodeEvidence` reads neither, so it trusts that a named eater ate. `resource.consumer@1` lets an
 actor's own command name only itself.
 
-[Tell](tell.md) forms hearsay beliefs weighted by directed trust.
+[Tell](tell.md) forms hearsay beliefs weighted by directed trust. Beliefs about what someone did follow
+[their own rules](deeds.md).
 
 ## Revisions
 
@@ -78,7 +80,7 @@ actor's own command name only itself.
 canonical bytes) or nothing.
 
 - The proposition is `{subject: holder, relation, object: owner}`. [`is-at`](belief-acts.md#the-belief)
-  names a place as its object and has its own rules.
+  names a place as its object.
 - `history` is the belief's latest revisions visible on the fold's timeline, ascending and
   contiguous, each `{timelineId, payload}`: all from 1, or only the latest. A branch's history may
   begin with revisions inherited from its parent.
@@ -88,10 +90,11 @@ canonical bytes) or nothing.
 | --- | --- |
 | Learning off for the owner, or an episode `history` already cites | nothing (a second fold is a no-op) |
 | `supports` | revision 1 at `initialConfidence`, else previous plus `reinforcement` (max 10000); `active` |
-| `contradicts`, no belief | nothing |
+| `contradicts`, no belief | nothing; 0 and `contradicted` if a rule of the owner could [guess](guesses.md) it |
+| `contradicts` or `supports`, a [guess](guesses.md) | sight decides it: 0 and `contradicted`, or as revision 1 |
 | `contradicts` | previous less `weakening` (min 0); `contradicted` below `contradictedBelow`, else `weakened` |
 
-The fold has no `superseded` transition. Each immutable revision cites its episode, time, sources and `policyVersion`. Firsthand evidence
+Only a [guess](guesses.md) that lost its grounds becomes `superseded`. Each immutable revision cites its episode, time, sources and `policyVersion`. Firsthand evidence
 uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
 
 ## IDs and decision entries
@@ -119,7 +122,8 @@ uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
 - Only version-2 `BeliefRevised` bodies are read.
 - With `learning` `on`, the record also carries the policy's `assumedFreshness` and
   `contradicted`: each `contradicted` latest revision as a `belief` entry, bounded the same way,
-  never in `entries` ([utility decisions](utility-decisions.md)). With learning off, neither.
+  never in `entries` ([utility decisions](utility-decisions.md)), and so is a thing believed
+  [taken or broken](deeds.md#answers-and-choices). With learning off, neither.
 
 ## The fold
 
@@ -128,7 +132,7 @@ uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
 | Function | Needs world state | Does |
 | --- | --- | --- |
 | `perceiveWorldCognition(stateBefore, events, perceptionPolicy)` | yes | Gives the drafts of `foldWorldPerceptions`, each episode with the holder it is evidence about |
-| `reviseWorldBeliefs(perceived, {policy, scope, history})` | no | Revises against `history`, placing each event's revisions after its episodes |
+| `reviseWorldBeliefs(perceived, {policy, scope, history})` | no | Revises against `history`, then [guesses](guesses.md), placing each event's revisions after its episodes |
 | `foldWorldCognition(stateBefore, events, perceptionPolicy, {policy, scope, history}, relationships?)` | yes | Both steps in one call; returns `perceptions` (drafts in record order), `revisions`, `relationships` (empty without the argument; see [relationships](relationships.md#the-fold)) and `state` |
 | `worldLearnedCognition(actorIds, beliefs, episodes, policy)` | no | Union of each actor's `learnedCognition`, sorted by ref |
 
@@ -141,4 +145,4 @@ uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
   post-commit perception pass
   ([cognitive events](../../../docs/protocols/cognitive-events.md#recording-revisions)).
 
-[word-budget]: # (1190)
+[word-budget]: # (1250)

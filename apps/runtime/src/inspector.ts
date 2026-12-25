@@ -53,7 +53,7 @@ import {
   narrowTrustedExecutionContext,
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
-import type { WorldEvent } from "@clockgrove/domain";
+import { isBuiltInKind, type WorldEvent } from "@clockgrove/domain";
 import {
   type InspectorAccess,
   type PostgreSqlBranchTimelines,
@@ -780,6 +780,8 @@ function publicResourceCauses(view: CausalCommandView): readonly PublicResourceC
       quantity = payload.quantity;
       objectId = payload.objectId;
     } else return [];
+    // The public Why explains food and water; a declared kind's numbers are for who could know them.
+    if (typeof kind === "string" && !isBuiltInKind(kind)) return [];
     if (quantity === 0 || quantity === undefined) return [];
     if (
       !Number.isSafeInteger(quantity) ||
@@ -907,12 +909,22 @@ export async function publicRecordedWhy(
   };
   // Declared causes can name foreign commands. Only expose identities readable in this scope.
   // Work is bounded by the immutable receipt's existing link set and existing inspector admission.
+  // A character's own rule acts on one event it perceived, which its events name as their cause.
+  const cause = view.events.find((event) => event.ruleFiringId && event.causationId)?.causationId;
+  let perceivedCause: RecordedWhy["perceivedCause"];
   for (const direction of ["parents", "children"] as const) {
     const admitted = [];
     for (const commandId of view.links[direction]) {
       try {
-        await inspectLinked({ scope: input.scope, commandId });
+        const linked = await inspectLinked({ scope: input.scope, commandId });
         admitted.push(commandId);
+        const source =
+          direction === "parents" &&
+          linked.events.find(
+            ({ eventId, privacyClass }) =>
+              (eventId as string) === cause && privacyClass === "public_scene",
+          );
+        if (source) perceivedCause = { eventId: source.eventId, commandId };
       } catch (error) {
         if (!(error instanceof InspectedCommandNotFoundError)) throw error;
       }
@@ -981,6 +993,7 @@ export async function publicRecordedWhy(
     ...(includeResourceCauses ? { resourceCauses: publicResourceCauses(view) } : {}),
     schedules,
     links,
+    ...(perceivedCause && { perceivedCause }),
   };
 }
 

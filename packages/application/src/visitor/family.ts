@@ -88,6 +88,7 @@ export interface RecordedVisitorEvent {
   readonly payload?: unknown;
   readonly payloadHash?: string;
   readonly simulationTime?: bigint | string;
+  readonly attribution?: { readonly personaId?: string };
 }
 
 /** Who perceives a recorded act, on the state after it; `undefined` when nobody could. */
@@ -129,6 +130,8 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
         readonly named?: Iterable<string>;
         readonly things?: readonly string[];
         readonly spaces?: readonly SpaceId[];
+        /** Whether it may stop someone's walk in the visitor's space (`visitorStops`). */
+        readonly stops?: boolean;
       }
     | undefined;
   /**

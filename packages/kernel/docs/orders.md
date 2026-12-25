@@ -25,7 +25,8 @@ or `steady` exit. A refusal speaks of the character, the way and the player's wo
 the place is never told: an order for something that isn't there is taken all the same.
 
 Each room takes the exit's `way.minutes`, or five world minutes. Who is walking, resting, eating or
-drinking finishes first.
+drinking finishes first. Who is in an [exchange](characters.md#exchanges) with another player sets out
+when it would lapse; one still open when a carrier leaves a room is broken off.
 
 ## On the way
 

@@ -1,20 +1,19 @@
-import type { ObjectId } from "@clockgrove/contracts";
-import { orderCarriedBy, taskBodies, type WorldEntity, type WorldState } from "@clockgrove/domain";
-import { bodyKind, bodyOf, type CarryingMap, capital, thingName } from "./loads.js";
+import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  isCharacter,
+  orderCarriedBy,
+  pendingTaskOf,
+  type WorldEntity,
+  type WorldState,
+  withContents,
+} from "@clockgrove/domain";
+import { bodyKind, bodyOf, type CarryingMap, capital, thingName, wayDenial } from "./loads.js";
 import type { VisitorMap } from "./map.js";
-import type { MobilityState, Visitor } from "./possessions.js";
+import { type InstalledMap, type MobilityState, resolve, type Visitor } from "./possessions.js";
 import { visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
 
 type Exit = VisitorMap["spaces"][number]["exits"][number];
-
-/** Someone rather than something: a character or an animal, alive and in the world. */
-export function isCharacter(entity: WorldEntity): boolean {
-  return (
-    Boolean(entity.needs || entity.conversationMode) &&
-    (!entity.lifecycle || entity.lifecycle.status === "active")
-  );
-}
 
 /** The pack's name for someone, as it begins a sentence. */
 export const personName = (policy: VisitorMap, id: string) => capital(thingName(policy, id));
@@ -45,14 +44,11 @@ export function promisedDenial(
 ) {
   if (orderCarriedBy(state, id))
     return `${who} is on an errand for someone, and will do nothing else first.`;
-  for (const promise of state.promises ?? []) {
-    if (!promise.task) continue;
-    if (promise.promisorId === id)
-      return `${who} has promised to go somewhere, and will do nothing else first.`;
-    if (taskBodies(promise, state.entities).includes(id))
-      return `${who} is on the lead of someone about to go somewhere.`;
-  }
-  return undefined;
+  const promise = pendingTaskOf(state, id);
+  if (promise === undefined) return undefined;
+  return promise.promisorId === id
+    ? `${who} has promised to go somewhere, and will do nothing else first.`
+    : `${who} is on the lead of someone about to go somewhere.`;
 }
 
 /** A character's own reason not to take `thing`, or undefined when it takes it. */
@@ -146,4 +142,69 @@ export function characterHere(
         code: "target-unreachable",
         reason: "Choose a character or an animal here.",
       } as const);
+}
+
+/**
+ * Whether the pack's mobility lets a character take `things` to `to`: every binding on them and on
+ * the rooms, and each one's ceiling, as when a visitor carries them. A pack without it says nothing.
+ */
+function mayTake(
+  policy: InstalledMap,
+  character: WorldEntity,
+  things: readonly WorldEntity[],
+  to: SpaceId,
+) {
+  if (!policy.mobility || things.length === 0) return true;
+  const ceilings = new Map(policy.mobility.archetypes.map(({ id, mobility }) => [id, mobility]));
+  // With no ceiling of its own, a contained thing the pack shows visitors is fixed in place.
+  const fixed = ({ objectId, containment }: WorldEntity) =>
+    containment?.kind === "object" && visitorItemById(policy, objectId) !== undefined;
+  const held = things.some((thing) => {
+    const ceiling = ceilings.get(bodyKind(thing));
+    return ceiling === undefined ? fixed(thing) : ceiling !== "world";
+  });
+  if (held) return false;
+  const { objectId, spaceId } = character;
+  const bearer = { spaceId, personaId: objectId as string as WorldPersonaId, roles: [] };
+  return resolve(policy, bearer, { kind: "crossSpace", spaceId: to }, things).denial === null;
+}
+
+/**
+ * Who and what goes along when a character's own rule sends it to `to`: what it holds, and whoever
+ * it leads with what they hold. Undefined when one of them stays in the room or cannot take any way
+ * there, or something with them may not leave, as when a visitor leads or asks them.
+ */
+export function goingAlong(
+  policy: InstalledMap,
+  { state, possessions }: MobilityState,
+  character: WorldEntity,
+  to: SpaceId,
+): readonly ObjectId[] | undefined {
+  const from = character.spaceId;
+  const held = heldByCharacter(possessions, character.objectId);
+  const led = onLead(state, from, held);
+  const walkers = [character, ...led].map((body) => {
+    const own = body === character ? held : heldByCharacter(possessions, body.objectId);
+    const inside = state.entities.filter(
+      ({ containment }) => containment?.containerId === body.objectId,
+    );
+    return { body, own, cargo: [...inside.map(({ objectId }) => objectId), ...own] };
+  });
+  if (walkers.some(({ body }) => staysInRoom(policy, body))) return undefined;
+  const all = walkers.flatMap(({ cargo }) => cargo);
+  const crossing = withContents(state.entities, all);
+  const things = state.entities.filter(({ objectId }) => crossing.has(objectId));
+  if (!mayTake(policy, character, things, to)) return undefined;
+  const takes = (exit: Exit) =>
+    walkers.every(({ body, cargo }) => {
+      if (climbDenial(policy, body, exit)) return false;
+      if (!policy.carrying) return true;
+      // They bear it already, so only the way is judged, with all that crosses it at once.
+      const bearer = { ...bodyOf(policy, bodyKind(body)), hands: Number.POSITIVE_INFINITY };
+      return !wayDenial(policy, state, bearer, cargo, exit, { from, to }, () => false, [], all);
+    });
+  const exits = policy.spaces.find(({ id }) => id === from)?.exits ?? [];
+  if (!exits.some((exit) => exit.to === to && !exit.way?.high && !exit.way?.steady && takes(exit)))
+    return undefined;
+  return [...held, ...walkers.slice(1).flatMap(({ body, own }) => [body.objectId, ...own])];
 }

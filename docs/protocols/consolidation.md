@@ -104,6 +104,8 @@ The decision point follows the [actor decision ladder](../adr/clockgrove-adr-act
 §6 "evidence against a belief". A candidate pairs a current belief with a newer `direct` episode of
 the manifest that has the belief's subject among its participants.
 
+A [guess](../../packages/kernel/docs/guesses.md) is never a candidate.
+
 For each candidate, at most `maxDecisions` per job, the bounded decision model picks `supports`,
 `contradicts` or `unrelated`. Each decision is journaled on the job: alias, model, status, answer,
 applied label, confidence, threshold, cause, latency and cost, as wake triage does. The applied label
@@ -183,6 +185,7 @@ and retains the previous head’s `episodeId` and `evidence`. It adds these memb
 | Member | Meaning |
 |---|---|
 | `consolidationId` | Optional for maintenance, required for a `consolidated` revision; names its consolidation event |
+| `lastEvidence` | `{simulationTime, revision, epistemic}`: when, by which journal event and how the holder last learned what the belief rests on. A judged proposal carries it too. Absent when the manifest's `maintenance` lacks `keepsEvidence`: an older job, which replays as it was. |
 | `evidenceStatus` | `contradicted` when decay or summary inherits a contradicted belief. The decision reads it as contradicted until new evidence changes it. |
 | `revisionSummary` | Present exactly for `consolidated`: `{count, firstRevisionId, lastRevisionId, netConfidenceChange, revisionIds}` |
 

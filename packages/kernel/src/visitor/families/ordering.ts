@@ -6,6 +6,7 @@ import type {
   WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
+  isCharacter,
   MAX_ORDER_RUNNERS,
   MAX_ORDER_STOPS,
   movementCompletionTime,
@@ -13,6 +14,7 @@ import {
   type OrderStop,
   type OrderTask,
   type OrderWord,
+  openExchanges,
   orderCarriedBy,
   orderHome,
   orderPlace,
@@ -28,7 +30,6 @@ import {
   characterHere,
   climbDenial,
   heldByCharacter,
-  isCharacter,
   LATER_MS,
   mannerOf,
   namesThing,
@@ -232,8 +233,14 @@ export function decideOrder(
     character.movement?.status === "active"
       ? movementCompletionTime(character.movement.segment)
       : undefined;
-  const start =
+  const free =
     busy === undefined ? now : walked !== undefined && walked > now ? walked : now + LATER_MS;
+  // Whoever talks with someone else finishes that before it goes: at the latest when it would lapse.
+  const start = openExchanges(state).reduce(
+    (at, { actorId, personaId: other, until }) =>
+      actorId === characterId && other !== personaId && until > at ? until : at,
+    free as bigint,
+  );
   const total = [...out, ...back].reduce((sum, { takesMs }) => sum + takesMs, start - now);
   if (total >= ORDER_LIFE_MS) return declined(`${who} will not go so far.`);
   if (!roomForOrder(state.orders ?? [], personaId, now))
@@ -308,7 +315,8 @@ export function decideOrder(
     carried,
     inside: inside.sort(),
   };
-  const when = busy === undefined ? "sets out" : `is ${busy}, and will set out after that,`;
+  const first = busy ?? (start > now ? "talking with someone" : undefined);
+  const when = first === undefined ? "sets out" : `is ${first}, and will set out after that,`;
   return { ok: true, order, says: `${who} ${when} for ${placeName(policy, placeId)}.` } as const;
 }
 

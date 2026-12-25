@@ -93,8 +93,8 @@ export const playingFamily: VisitorFamily<"playing"> = {
       : undefined;
   },
   offers: ({ things }) =>
-    things.flatMap(({ id, name, item }) =>
-      item.media
+    things.flatMap(({ id, name, item, entity }) =>
+      item.media && !entity.useCondition?.broken
         ? [
             offer(
               { kind: "play", target: id },

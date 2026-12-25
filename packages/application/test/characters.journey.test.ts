@@ -4,7 +4,8 @@
 //   their own manner: a gift is kept or declined, a dog is fed, led and bandaged but climbs no
 //   ladder, and an act asked for is done, declined or promised for later; whoever crosses takes
 //   only what may cross, is settled under the shelter they leave, and replays to the same place;
-//   and each act and the world's clock give the same on a live world, putting no whole state together
+//   a talk is finished before a character goes, or broken off and its player told why; and each act
+//   and the world's clock give the same on a live world, putting no whole state together
 
 import {
   decodeCanonicalNode,
@@ -30,6 +31,7 @@ import {
   decodeStoredPartitionDocument,
   executeWorldCommand,
   LivePartition,
+  replayCommons,
   replayMobility,
   replayRecordedUse,
   type WorldCommandAppend,
@@ -175,6 +177,8 @@ async function live(
     holds = {},
     rules = behavior as object,
     schedules = idleSchedules(state) as object,
+    /** The character whose own rule gives the command, in place of Ada. */
+    by = "ada",
   } = {},
 ) {
   const request = fixtureRequest(
@@ -204,13 +208,18 @@ async function live(
         schemaVersion: 1,
         type,
         expected: { partitionRevision: state.revision },
-        attribution: { ...request.command.attribution, ...identity, effectiveActorId: "ada" },
+        attribution: { ...request.command.attribution, ...identity, effectiveActorId: by },
         payload: { schemaVersion: 1, ...payload },
       },
+      ...(by !== "ada" && { ruleFiringId: "firing", perceivedEventId: "seen" }),
     } as never,
     {
       visitors: { policy: map, contentHash: pack.contentHash, spaceDefinitions, facts: says },
-      behavior: { behaviorFor: async () => ({ ...pack, policy: rules }) as never },
+      behavior: {
+        behaviorFor: async () => ({ ...pack, policy: rules }) as never,
+        spacesFor: async () => spaceDefinitions,
+        visitorFactsFor: async () => says,
+      },
       journal: {
         async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
           const document = { state, randomState: RANDOM, schedules };
@@ -257,6 +266,7 @@ async function live(
   // What the journal says happened gives the same world, whatever it was decided from.
   const replayed = append.events.reduce((at, { type: told, payload: fact }) => {
     if (told === "visitor.mobility") return replayMobility(at, fact);
+    if (told === "visitor.commons") return replayCommons(at, fact);
     if (told === "visitor.use") return replayRecordedUse(at, fact);
     const { kernelEvent } = (fact ?? {}) as { kernelEvent?: never };
     return kernelEvent ? reduceWorldEvent(at, decodeCanonicalNode(kernelEvent) as WorldEvent) : at;
@@ -266,6 +276,14 @@ async function live(
     refusal: result.refusal && [result.refusal.code, result.refusal.reason],
     answer: result.answer,
     types: append.events.map((event) => event.type),
+    /** Whose talks ended, with whom, by whom, and what they are told. */
+    ended: append.events.flatMap(({ type: told, payload: fact }) => {
+      if (told !== "exchange.ended") return [];
+      const { kernelEvent } = fact as { kernelEvent: never };
+      const { payload } = decodeCanonicalNode(kernelEvent) as WorldEvent;
+      const { actorId, personaId, by, reason } = payload as Record<string, unknown>;
+      return [[actorId, personaId, by, ...(reason === undefined ? [] : [reason])]];
+    }),
     state: next ?? state,
     of: (id: string) => next?.entities.find(({ objectId }) => objectId === id),
   };
@@ -515,7 +533,12 @@ it("settles whoever crosses under the shelter they leave, asked or led", async (
 
 /** The world's own schedules, with nobody choosing anew before a promise falls due. */
 const idleSchedules = (state: WorldState) => {
-  const idle = createWorldState({ ...state, promises: [], simulationTime: 350_000n as never });
+  const idle = createWorldState({
+    ...state,
+    promises: [],
+    orders: [],
+    simulationTime: 350_000n as never,
+  });
   const ids = createDeterministicIdSource({
     commandId: "hall" as never,
     eventIndex: 0,
@@ -678,4 +701,237 @@ it("never names a led animal the visitor has not found", async () => {
   const climb = await led(hidden({ climb: true }), {});
   expect(climb.refusal?.[0]).toBe("will-not-climb");
   expect(climb.refusal?.[1]).toMatch(/^What you lead has no hands to climb north with\./);
+});
+
+/** The world with the keeper, or whoever `among` names, talking with each until then. */
+const talking = (among: Record<string, bigint>, state: WorldState = world, actorId = "keeper") =>
+  createWorldState({
+    ...state,
+    exchanges: Object.entries(among)
+      .sort()
+      .map(([personaId, until]) => ({ actorId, personaId, until })),
+  } as never);
+
+it("finishes a talk before it goes as asked or promised, or tells its player why it is broken off", async () => {
+  const north = { kind: "go", exit: "north" };
+  // The asker sends it away from their own talk.
+  const sent = await ask(north, "keeper", talking({ ada: 9_000n }));
+  expect([sent.answer?.outcome, sent.of("keeper")?.spaceId]).toEqual(["done", "yard"]);
+  expect(sent.ended).toEqual([["keeper", "ada", "player"]]);
+  expect(sent.state.exchanges).toBeUndefined();
+
+  // It finishes with anyone else first, and goes when that would lapse.
+  const later = await ask(north, "keeper", talking({ ada: 9_000n, bo: 310_000n }));
+  expect(later.answer).toMatchObject({
+    outcome: "later",
+    reason: "The keeper is talking with someone, and will go after that.",
+    at: "310000",
+  });
+  expect(later.ended).toEqual([]);
+  // Still talking then, it keeps its word and says so.
+  const still = talking({ bo: 400_000n }, later.state);
+  const budget = { targetTime: 320_000n, maxInputs: 64, maxEvents: 256 };
+  const left = await live("world.advance", budget, still, [], { schedules: idleSchedules(still) });
+  expect(left.of("keeper")?.spaceId).toBe("yard");
+  expect(left.ended).toEqual([["keeper", "bo", "character", "I promised to go."]]);
+  // Nobody said another word: the talk has lapsed by then, and there is no one to tell.
+  const quiet = await live("world.advance", budget, later.state, [], {
+    schedules: idleSchedules(later.state),
+  });
+  expect(quiet.refusal).toBeUndefined();
+  expect([quiet.of("keeper")?.spaceId, quiet.ended]).toEqual(["yard", []]);
+});
+
+it("tells whoever talks with a led animal that it is led away", async () => {
+  const onLead = with_("dog", { useCondition: { lead: "rope" } });
+  const state = talking({ ada: 9_000n, bo: 9_000n }, onLead, "dog");
+  const moved = await live("visitor.move", { exit: "north" }, state, ["rope"]);
+  expect(moved.of("dog")?.spaceId).toBe("yard");
+  expect(moved.ended).toEqual([
+    ["dog", "ada", "player"],
+    ["dog", "bo", "character", "I am being led away."],
+  ]);
+  expect(moved.state.exchanges).toBeUndefined();
+});
+
+it("sends a character by its own rule with what it holds and leads, unless it is led, promised or sent", async () => {
+  const holds = { rope: "keeper", stone: "dog" };
+  const goes = (toSpaceId: string, state: WorldState, by = "keeper", map: object = policy) =>
+    live("character.go", { toSpaceId, reason: "The bell." }, state, [], {
+      by,
+      holds,
+      map,
+      schedules: idleSchedules(state),
+    });
+  const onLead = with_("dog", { useCondition: { lead: "rope" } });
+  const state = talking({ bo: 9_000n }, onLead);
+  const gone = await goes("yard", state);
+  expect(gone.refusal).toBeUndefined();
+  expect(["keeper", "lamp", "rope", "dog", "stone"].map((id) => gone.of(id)?.spaceId)).toEqual(
+    Array(5).fill("yard"),
+  );
+  expect(gone.ended).toEqual([["keeper", "bo", "character", "The bell."]]);
+  // The dog climbs no ladder, however it is taken there, and never leaves a room that keeps it.
+  expect((await goes("loft", state)).refusal?.[0]).toBe("precondition-failed");
+  expect((await goes("loft", world)).of("keeper")?.spaceId).toBe("loft");
+  const kinds = [...policy.mobility.archetypes, { id: "dog-kind", mobility: "space" }];
+  const kept = { ...policy, mobility: { ...policy.mobility, archetypes: kinds } };
+  expect((await goes("yard", state, "keeper", kept)).refusal?.[0]).toBe("precondition-failed");
+  // Nor does it go with what the pack lets nobody take out: held by it or by the dog, or from the room.
+  const { mobility } = policy;
+  const deny = (scopeType: string, scopeId: string) => {
+    const stay = { policyId: "stay", policyVersion: "1", rules: { crossSpace: "deny" } };
+    const bindings = [...mobility.bindings, { ...stay, scopeType, scopeId }];
+    return { ...policy, mobility: { ...mobility, bindings } };
+  };
+  for (const map of [
+    deny("object", "lamp"),
+    deny("object", "stone"),
+    deny("archetype", "lamp-kind"),
+    deny("space", hall),
+  ]) {
+    const stayed = await goes("yard", state, "keeper", map);
+    expect([stayed.refusal?.[0], stayed.of("keeper")?.spaceId]).toEqual([
+      "precondition-failed",
+      undefined,
+    ]);
+  }
+  expect((await goes("yard", state, "keeper", deny("object", "ham"))).refusal).toBeUndefined();
+  // A ceiling holds what is inside it too, though the pack tells visitors of no such thing.
+  const inside = with_("rag", {
+    containment: { kind: "object", capacity: 1, containerId: "keeper" },
+  });
+  const ragged = (ceiling?: string) => ({
+    ...policy,
+    entities: policy.entities.filter(({ id }) => id !== "rag"),
+    mobility: {
+      ...mobility,
+      archetypes: [
+        ...mobility.archetypes.filter(({ id }) => id !== "rag-kind"),
+        ...(ceiling ? [{ id: "rag-kind", mobility: ceiling }] : []),
+      ],
+    },
+  });
+  for (const ceiling of ["space", "anchored"])
+    expect((await goes("yard", inside, "keeper", ragged(ceiling))).refusal?.[0]).toBe(
+      "precondition-failed",
+    );
+  for (const ceiling of ["world", undefined])
+    expect((await goes("yard", inside, "keeper", ragged(ceiling))).of("rag")?.spaceId).toBe("yard");
+
+  expect((await goes("yard", onLead, "dog")).refusal?.[0]).toBe("precondition-failed");
+  const promised = await ask({ kind: "go", exit: "north" }, "keeper", state);
+  expect(promised.answer?.outcome).toBe("later");
+  expect((await goes("loft", promised.state)).refusal?.[0]).toBe("precondition-failed");
+  const order = { characterId: "keeper", place: "yard", word: "return" };
+  const task = { kind: "find", objectId: "ham" };
+  const sent = await live("visitor.order", { ...order, task }, world, []);
+  expect(sent.answer?.outcome).toBe("sent");
+  expect((await goes("loft", sent.state)).refusal?.[0]).toBe("precondition-failed");
+});
+
+it("feeds, gives and asks for what comes in amounts by whole units, and a no divides nothing", async () => {
+  const kind = { mass: 5, splits: true, archetypeId: "glass-kind@1" };
+  const amounts = {
+    schemaVersion: 1,
+    kinds: [
+      { ...kind, kind: "ham", one: "ham", many: "hams", food: "meat", feeds: 3000 },
+      { ...kind, kind: "bead", one: "bead", many: "beads", archetypeId: "stone-kind@1" },
+    ],
+  };
+  const counts: Record<string, [string, number]> = {
+    ham: ["ham", 3],
+    glass: ["ham", 4],
+    stone: ["bead", 9],
+    rope: ["bead", 2],
+  };
+  const stocked = createWorldState({
+    ...world,
+    entities: world.entities.map((e) => {
+      const [name, quantity] = counts[e.objectId] ?? [];
+      return name ? { ...e, resource: { kind: name, quantity } } : e;
+    }),
+  } as never);
+  const act = (type: string, payload: object, state = stocked, carries = HELD, map = policy) =>
+    live(type, payload, state, carries, { map, rules: { ...behavior, amounts } });
+  const count = (state: WorldState, name: string) =>
+    state.entities.flatMap(({ resource }) => (resource?.kind === name ? [resource.quantity] : []));
+
+  // One of three is eaten, and the rest are whole.
+  const feed = { toolId: "ham", targetId: "dog", use: "feed" };
+  const fed = await act("visitor.use", feed);
+  expect(fed.of("dog")?.needs?.hunger).toBe(2000);
+  expect(fed.of("ham")).toMatchObject({ resource: { kind: "ham", quantity: 2 } });
+  expect(fed.of("ham")?.useCondition).toBeUndefined();
+
+  // A part has no facts of its own, and is the food its kind is.
+  const divide = { action: { kind: "amount-divide", objectId: "ham", quantity: 1 } };
+  const divided = await act("visitor.commons", divide, stocked, ["ham"]);
+  expect(divided.refusal).toBeUndefined();
+  const part = divided.state.entities.find(({ made }) => made)!.objectId;
+  const last = await act("visitor.use", { ...feed, toolId: part }, divided.state, ["ham", part]);
+  expect(last.of("dog")?.needs?.hunger).toBe(2000);
+  // The last one is gone from the count, so nothing is left to eat again.
+  expect(last.of(part)).toMatchObject({
+    resource: { kind: "ham", quantity: 0 },
+    useCondition: { consumed: true },
+  });
+  // What was eaten goes in with nothing, nor anything in with it.
+  for (const [objectId, withObjectId] of [
+    [part, "ham"],
+    ["ham", part],
+  ]) {
+    const join = { action: { kind: "amount-join", objectId, withObjectId } };
+    const joined = await act("visitor.commons", join, last.state, ["ham", part]);
+    expect(joined.refusal?.[0]).toBe("not-possible");
+  }
+
+  // The part is a new thing: whoever wants its kind of thing takes it, and the rest stays in hand.
+  const some = (wants: string) => {
+    const entities = policy.entities.map((entity) =>
+      entity.id === "keeper" ? { ...entity, manner: { wants: [wants] } } : entity,
+    );
+    const action = { kind: "amount-give", objectId: "glass", quantity: 1, to: "keeper" };
+    const map = { ...policy, entities } as typeof policy;
+    return act("visitor.commons", { action }, stocked, HELD, map);
+  };
+  const unwanted = await some("stone-kind");
+  expect(unwanted.refusal).toEqual(["gift-refused", "The keeper does not want one ham."]);
+  expect(unwanted.state).toBe(stocked);
+  const wanted = await some("glass-kind");
+  expect(wanted.refusal).toBeUndefined();
+  expect(count(wanted.state, "ham")).toEqual([1, 3, 3]);
+
+  // Asked to take them, the keeper takes them all.
+  const loose = HELD.filter((id) => id !== "glass");
+  const take = { characterId: "keeper", action: { kind: "take", objectId: "glass" } };
+  const taken = await act("visitor.ask", take, stocked, loose);
+  expect(taken.answer?.outcome).toBe("done");
+  expect(count(taken.state, "ham")).toEqual(count(stocked, "ham"));
+
+  // What a character holds goes along when its own rule sends it, as heavy as its units are.
+  const goes = (bears: number, state: WorldState, holds: object) => {
+    const spaces = policy.spaces.map((space) => ({
+      ...space,
+      exits: space.exits.map((exit) => (exit.to === "yard" ? { ...exit, way: { bears } } : exit)),
+    }));
+    return live("character.go", { toSpaceId: "yard", reason: "The bell." }, state, [], {
+      by: "keeper",
+      holds,
+      map: { ...policy, spaces },
+      rules: { ...behavior, amounts },
+    });
+  };
+  const heaps = { glass: "keeper", [part]: "keeper" };
+  const gone = await goes(25, divided.state, heaps);
+  expect(gone.refusal).toBeUndefined();
+  expect([gone.of("glass"), gone.of(part)]).toMatchObject([
+    { spaceId: "yard", resource: { quantity: 4 } },
+    { spaceId: "yard", resource: { quantity: 1 } },
+  ]);
+  expect((await goes(24, divided.state, heaps)).refusal?.[0]).toBe("precondition-failed");
+
+  // A lead is one thing: an amount can go into another, with whoever is on it.
+  const lead = await act("visitor.use", { toolId: "rope", targetId: "dog", use: "lead" });
+  expect(lead.refusal?.[0]).toBe("tool-unsupported");
 });

@@ -6,7 +6,7 @@ import type {
   SpatialFrameId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
-import { movementCompletionTime, relocated, withContents } from "@clockgrove/domain";
+import { movementCompletionTime, openExchanges, relocated, withContents } from "@clockgrove/domain";
 import {
   busyWith,
   characterHere,
@@ -96,6 +96,10 @@ export function decideAskedAct(
   if (promised) return declined(promised);
   const busy = busyWith(character);
   if (busy && kind !== "go") return declined(`${who} is ${busy}, and will not do that now.`);
+  // Whoever talks with someone else finishes that before it goes; the asker may send it from their own.
+  const talks = openExchanges(state).filter(
+    (exchange) => exchange.actorId === characterId && exchange.personaId !== personaId,
+  );
 
   // The character acts as a persona of its own that holds what it holds, under the asker's rules.
   const self = characterId as string as WorldPersonaId;
@@ -145,7 +149,7 @@ export function decideAskedAct(
         : unable(`${who} cannot take that way with what they carry.`);
     const entities = relocated(state, taken.objectIds, crossing);
     if (!entities) return unable(`${who} cannot go there now.`);
-    if (busy) {
+    if (busy || talks.length > 0) {
       const { movement } = character;
       const walked =
         movement?.status === "active" ? movementCompletionTime(movement.segment) : undefined;
@@ -161,11 +165,13 @@ export function decideAskedAct(
       const inside = new Set(withContents(state.entities, bodies) as ReadonlySet<ObjectId>);
       for (const id of bodies) inside.delete(id);
       const now = state.simulationTime;
-      const deadline = walked !== undefined && walked > now ? walked : now + LATER_MS;
+      const free = walked !== undefined && walked > now ? walked : busy ? now + LATER_MS : now;
+      // When the talk would lapse. One still going on then is broken off, and its player told.
+      const deadline = talks.reduce((at, { until }) => (until > at ? until : at), free);
       return {
         ok: true,
         outcome: "later",
-        reason: `${who} is ${busy}, and will go after that.`,
+        reason: `${who} is ${busy ?? "talking with someone"}, and will go after that.`,
         deadline: deadline as SimTimeMs,
         carried,
         inside: [...inside].sort(),

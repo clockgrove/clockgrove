@@ -1,0 +1,199 @@
+import { createHash } from "node:crypto";
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { onTestFinished } from "vitest";
+import { visitorRequest } from "../../../packages/client/src/index.js";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import * as database from "../../../scripts/database/lib.mjs";
+import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import { syncMediaDesk } from "../src/cloudflare-entry.js";
+import { eventClient, poster } from "./guest-shared-world.js";
+import { standInDesk } from "./media-desk-stand-in.js";
+import { connectionString } from "./world-fixture.js";
+
+const LIGHTHOUSE = path.resolve(
+  import.meta.dirname,
+  "../../../examples/world-packs/shared-lighthouse",
+);
+const VISITORS = "policies/visitors.json";
+export const PAINTED = "A ship under two moons.";
+export const TAPED = "The tide comes at seven.";
+
+// biome-ignore lint/suspicious/noExplicitAny: answers are read by the shape each assertion expects.
+export type Body = Record<string, any>;
+
+/** The lighthouse with a photograph and a cassette of its author's, and a dark gallery. */
+async function lighthouse(): Promise<string> {
+  const pack = await mkdtemp(path.join(tmpdir(), "media-open-"));
+  onTestFinished(() => rm(pack, { recursive: true, force: true }));
+  await cp(LIGHTHOUSE, pack, { recursive: true });
+  const file = path.join(pack, "resources", VISITORS);
+  const policy = decodeResource(await readFile(file), VISITORS) as {
+    entities: { id: string }[];
+    spaces: { id: string }[];
+  };
+  const media: Record<string, object> = {
+    "beacon.lamp": {
+      media: { kind: "photograph", description: PAINTED, assetId: "beacon.two-moons" },
+    },
+    "beacon.larder": {
+      media: { kind: "recording", transcript: TAPED, playerId: "beacon.cistern" },
+    },
+    "beacon.cistern": { discoverBy: "touch" },
+  };
+  const bytes = encodeResource({
+    ...policy,
+    entities: policy.entities.map((item) => ({ ...item, ...media[item.id] })),
+    spaces: policy.spaces.map((space) =>
+      space.id === "beacon.upper" ? { ...space, dark: true } : space,
+    ),
+    game: { points: [], win: { kind: "moved", spaceId: "beacon.tower" }, visitors: { maximum: 2 } },
+    allowedMedia: ["picture", "voice"],
+    guestMedia: ["picture", "voice"],
+    mobility: {
+      archetypes: [],
+      acceptsGifts: [],
+      bindings: [
+        {
+          policyId: "beacon.hands",
+          policyVersion: "1",
+          scopeType: "world",
+          scopeId: "clockgrove.shared-lighthouse",
+          rules: { drop: "allow", pickup: "allow", moveWithinSpace: "allow", crossSpace: "allow" },
+        },
+      ],
+    },
+    bringing: {
+      level: "full",
+      photograph: { becomes: "a print", needsLight: true, perVisitor: 2, worldTotal: 3 },
+      recording: { becomes: "a tape", needsPlayer: false, perVisitor: 2, worldTotal: 3 },
+    },
+  });
+  await writeFile(file, bytes);
+  const manifest = JSON.parse(await readFile(path.join(pack, "manifest.json"), "utf8"));
+  manifest.policies.find((entry: { path: string }) => entry.path === VISITORS).sha256 = createHash(
+    "sha256",
+  )
+    .update(bytes)
+    .digest("hex");
+  await writeFile(path.join(pack, "manifest.json"), JSON.stringify(manifest));
+  return pack;
+}
+
+/** A real dev:world on the lighthouse, with a media desk that passes every file with `words`. */
+export async function lighthouseWorld(
+  words: string,
+  run: (world: LighthouseWorld) => Promise<void>,
+) {
+  const desk = await standInDesk(() => words);
+  onTestFinished(desk.close);
+  const settings = JSON.parse(desk.settings.MEDIA_DESK);
+  const pack = await lighthouse();
+  const logged: string[] = [];
+  const games = await mkdtemp(path.join(tmpdir(), "lighthouse-games-"));
+  onTestFinished(() => rm(games, { recursive: true, force: true }));
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const stop = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<LocalWorldReady>();
+    const running = runLocalWorld(
+      {
+        database: { fixture, mode: "provision" },
+        pack,
+        port: 0,
+        sessionMs: 5 * 60_000,
+        privateGameDirectory: games,
+        onRuntimeLog: (line) => logged.push(line),
+        mediaDesk: {
+          desk: settings,
+          signingKey: JSON.parse(desk.settings.MEDIA_DESK_SIGNING_JWK),
+        },
+      },
+      ready.resolve,
+      stop.promise,
+    );
+    onTestFinished(async () => {
+      stop.resolve();
+      await running;
+    });
+    const live = await Promise.race([ready.promise, running]);
+    if (!live) throw new Error("dev:world stopped before ready");
+    const sql = async (statement: string): Promise<string> =>
+      (await database.psqlQuery(fixture.tools, fixture.environment, statement)).trim();
+    /** The scheduled look at the desk, now, whatever waits for its next try. */
+    const catchUp = async () => {
+      await sql("UPDATE clockgrove.media_desk_gone SET next_at=now()");
+      await syncMediaDesk({
+        ...desk.settings,
+        HYPERDRIVE: { connectionString: connectionString(fixture.environment) },
+        MEDIA_DESK_ISSUER: "clockgrove-local",
+      } as unknown as Parameters<typeof syncMediaDesk>[0]);
+    };
+    /** Whether the host's own files, the kept `/mcp` commands and answers among them, hold `text`. */
+    const stored = async (text: string) => {
+      const files = await readdir(games, { recursive: true, withFileTypes: true });
+      const held = files.filter((file) => file.isFile());
+      const read = held.map((file) => readFile(path.join(file.parentPath, file.name)));
+      return (await Promise.all(read)).some((bytes) => bytes.includes(text));
+    };
+    await run({ ...(await opened(live)), desk, sql, catchUp, stored, logged });
+  });
+}
+
+interface LighthouseWorld extends Awaited<ReturnType<typeof opened>> {
+  readonly desk: Awaited<ReturnType<typeof standInDesk>>;
+  readonly sql: (statement: string) => Promise<string>;
+  readonly catchUp: () => Promise<void>;
+  readonly stored: (text: string) => Promise<boolean>;
+  readonly logged: readonly string[];
+}
+
+async function opened(live: LocalWorldReady) {
+  const { client } = eventClient("lighthouse-guest");
+  const answers: string[] = [];
+  /** The last answer's cache header, and the picture or sound it carried beside its text. */
+  const last: { caching: string | null; carried: Body | undefined } = {
+    caching: null,
+    carried: undefined,
+  };
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`${live.origin}/mcp`), {
+      fetch: async (url, init) => {
+        const response = await fetch(url, init);
+        last.caching = response.headers.get("cache-control");
+        return response;
+      },
+    }),
+  );
+  onTestFinished(() => client.close());
+  const tool = async (name: string, args: Body): Promise<Body> => {
+    const result = await client.callTool({ name, arguments: args });
+    const [first, ...more] = result.content as { type: string; text: string }[];
+    last.carried = more.find(({ type }) => type !== "text");
+    answers.push(JSON.stringify(result));
+    return JSON.parse(first!.text);
+  };
+  const post = poster(live.origin);
+  /** A visitor's own command over HTTP, as the client builds it, and the same bytes again. */
+  const send = async (token: string, action: Body, scope: Body = live.scope) => {
+    const context = { version: 1, ...scope };
+    const known = (await (
+      await post("/v1/runtime/visitors/context", context, token)
+    ).json()) as Body;
+    const { body } = visitorRequest(scope as never, known as never, action as never);
+    const command = decodeCanonicalNode(body.command) as Body;
+    // The client's own commands leave nothing down yet, so the revision a move needs is added here.
+    if (action.kind === "mobility")
+      command.expected = { partitionRevision: BigInt(known.partitionRevision) };
+    const sent = { ...body, command: encodeCanonicalNode(command) };
+    const again = () => post("/v1/runtime/commands", sent, token);
+    const answer = await again();
+    return { status: answer.status, text: await answer.text(), id: command.commandId, sent, again };
+  };
+  const move = async (token: string, kind: string, objectId: string, scope?: Body) =>
+    (await send(token, { kind: "mobility", action: { kind, objectId } }, scope)).status;
+  return { live, answers, last, tool, post, send, move };
+}

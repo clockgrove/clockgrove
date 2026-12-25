@@ -1,5 +1,6 @@
 import { AUDIENCE_INCLUSION_REASONS, type AudienceInclusionReason } from "@clockgrove/contracts";
 import {
+  PERCEIVABLE_EVENT_TYPES,
   placeOf,
   positionAt,
   regionAncestors,
@@ -38,48 +39,14 @@ export const PERCEPTION_MODALITIES = Object.freeze([
 ] as const);
 export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 
-/** Semantic event types (version 1) the resolver knows how to place in space. */
-export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
-  "belief.acted",
-  "containment.put",
-  "containment.removed",
-  "containment.transferred",
-  "movement.completed",
-  "lifecycle.died",
-  "movement.interrupted",
-  "movement.region-entered",
-  "movement.region-exited",
-  "movement.replanned",
-  "movement.started",
-  "object.created",
-  "object.retired",
-  "resource.consumed",
-  "resource.offered",
-  "resource.transferred",
-  "confrontation.resolved",
-  "social.told",
-  "social.taught",
-  "social.demonstrated",
-  "social.lead-offered",
-  "visitor.use",
-  "visitor.media",
-] as const);
+export { PERCEIVABLE_EVENT_TYPES } from "@clockgrove/domain";
 export const PERCEPTION_EVENT_VERSION = 1;
 
-/** Statements, object uses and deaths during a walk use each active movement's event-time position. */
-export function perceptionStateAtEvent(state: WorldState, type: string): unknown {
-  if (
-    type !== "visitor.use" &&
-    type !== "visitor.media" &&
-    type !== "lifecycle.died" &&
-    type !== "belief.acted" &&
-    type !== "social.told" &&
-    type !== "social.taught" &&
-    type !== "social.demonstrated" &&
-    type !== "visitor.speech" &&
-    type !== "social.lead-offered"
-  )
-    return state;
+/**
+ * The state an event is perceived in. Any event can happen while someone else walks, so whoever is
+ * walking stands where its walk has brought it by then, not at the pose it set out from.
+ */
+export function perceptionStateAtEvent(state: WorldState): unknown {
   return {
     ...state,
     entities: state.entities.map((entity) =>
@@ -192,14 +159,19 @@ export type AudienceOutcome =
 /** Optional, never hashed and never part of the canonical input (like `spatialIndexFactory`). */
 export interface ResolveAudienceOptions {
   readonly spatialIndexFactory?: SpatialIndexFactory;
-  /** Open outgoing exits of the source room, when governed by a visitor policy. */
-  readonly soundNeighbors?: ReadonlySet<string>;
+  /**
+   * The rooms a sound reaches from the source room, when governed by a visitor policy: those its
+   * open exits lead to, or each room by how many ways out away it is. Each way costs one range unit.
+   */
+  readonly soundNeighbors?: ReadonlySet<string> | ReadonlyMap<string, number>;
   /** A read-only observer, never an event participant. */
   readonly anchor?: {
     readonly observerId: string;
     readonly spaceId: string;
     readonly pose?: Pose;
   };
+  /** Another visitor, listening to the sound the `anchor` makes from its own room's origin. */
+  readonly listener?: { readonly observerId: string; readonly spaceId: string };
 }
 
 type Rec = Record<string, unknown>;
@@ -221,6 +193,8 @@ interface EventInput {
   readonly modality: PerceptionModality;
   readonly sourceRevision: bigint;
   readonly spaceId: string;
+  /** Where it happened, when that is not where its actor, or else its target, is. */
+  readonly subjectId?: string | undefined;
   readonly actorId: string | null;
   readonly targetId: string | null;
   readonly regionIds: readonly string[];
@@ -297,17 +271,22 @@ function parseModality(value: unknown, path: string): PerceptionModality {
 }
 
 function parseEvent(value: unknown): EventInput {
-  const raw = exact(value, "event", [
-    "actorId",
-    "eventId",
-    "modality",
-    "regionIds",
-    "sourceRevision",
-    "spaceId",
-    "targetId",
-    "type",
-    "version",
-  ]);
+  const raw = exact(
+    value,
+    "event",
+    [
+      "actorId",
+      "eventId",
+      "modality",
+      "regionIds",
+      "sourceRevision",
+      "spaceId",
+      "targetId",
+      "type",
+      "version",
+    ],
+    ["subjectId"],
+  );
   const eventId = text(raw.eventId, "event.eventId");
   const type = text(raw.type, "event.type");
   if (typeof raw.version !== "number" || !Number.isSafeInteger(raw.version))
@@ -334,6 +313,7 @@ function parseEvent(value: unknown): EventInput {
     modality,
     sourceRevision: raw.sourceRevision,
     spaceId: text(raw.spaceId, "event.spaceId"),
+    subjectId: raw.subjectId === undefined ? undefined : text(raw.subjectId, "event.subjectId"),
     actorId,
     targetId,
     regionIds,
@@ -612,18 +592,25 @@ function resolve(
 
   const byId = new Map(state.observers.map((observer) => [observer.id, observer]));
   const anchor = options.anchor;
-  if (anchor !== undefined) {
-    const id = text(anchor.observerId, "anchor.observerId");
+  // A visitor's sound is made where the anchor stands, and may be heard only from other rooms.
+  const visitorSound = event.type === "visitor.sound";
+  const anchors: readonly NonNullable<ResolveAudienceOptions["anchor"]>[] = [
+    ...(anchor ? [anchor] : []),
+    ...(options.listener ? [options.listener] : []),
+  ];
+  for (const placed of anchors) {
+    const id = text(placed.observerId, "anchor.observerId");
     if (byId.has(id)) return stop("invalid-input", "anchor.observerId");
-    const spaceId = text(anchor.spaceId, "anchor.spaceId");
+    const spaceId = text(placed.spaceId, "anchor.spaceId");
     const reference =
       state.observers.find((entry) => entry.spaceId === spaceId) ??
-      byId.get(event.actorId ?? event.targetId ?? "");
+      byId.get(event.actorId ?? event.targetId ?? "") ??
+      (visitorSound ? state.observers[0] : undefined);
     if (!reference) return stop("invalid-input", "anchor.spaceId");
     const pose =
-      anchor.pose === undefined
+      placed.pose === undefined
         ? { ...reference.pose, coordinates: reference.pose.coordinates.map(() => 0n) }
-        : parsePose(anchor.pose, "anchor.pose");
+        : parsePose(placed.pose, "anchor.pose");
     const observer = { id, spaceId, pose, active: true, containerId: undefined };
     byId.set(id, observer);
   }
@@ -636,12 +623,14 @@ function resolve(
   if (
     anchor !== undefined &&
     event.type !== "visitor.speech" &&
+    !visitorSound &&
     (anchor.observerId === event.actorId || anchor.observerId === event.targetId)
   )
     return stop("invalid-input", "anchor.observerId");
   if (event.actorId !== null) known(event.actorId, "event.actorId");
   if (event.targetId !== null) known(event.targetId, "event.targetId");
-  if (!knownSpaces.has(event.spaceId))
+  if (event.subjectId !== undefined) known(event.subjectId, "event.subjectId");
+  if (!knownSpaces.has(event.spaceId) && !visitorSound)
     stop("precondition-failed", "event.spaceId", PERCEPTION_CHECKS.space);
   for (const [index, observerId] of policy.subscribers.entries())
     known(observerId, `policy.subscribers[${index}].observerId`);
@@ -670,7 +659,7 @@ function resolve(
   const localStatement = event.type === "social.demonstrated" || event.type === "visitor.speech";
   if (!telling && !localStatement && event.targetId !== null) add(event.targetId, "direct-target");
   if (event.actorId !== null) add(event.actorId, "event-actor");
-  const subject = byId.get(event.actorId ?? event.targetId ?? "")!;
+  const subject = byId.get(event.subjectId ?? event.actorId ?? event.targetId ?? "")!;
   if (subject.containerId !== undefined) add(subject.containerId, "containing-space");
   for (const observer of byId.values())
     if (observer.spaceId === event.spaceId) add(observer.id, "space-contents");
@@ -714,9 +703,12 @@ function resolve(
         add(id, "nearby-peer");
     }
   }
-  for (const id of policy.subscribers) add(id, "explicit-subscriber");
+  // Subscribing to a world's events brings no visitor's sound from out of earshot.
+  if (!visitorSound) for (const id of policy.subscribers) add(id, "explicit-subscriber");
 
   const neighbors = options.soundNeighbors;
+  const waysTo = (spaceId: string): number =>
+    neighbors instanceof Map ? (neighbors.get(spaceId) ?? 0) : 1;
   const audible =
     neighbors !== undefined &&
     !telling &&
@@ -757,8 +749,8 @@ function resolve(
         return stop("invalid-input", "sourceState.entities.shelter");
     }
     const effectiveRain = (protection = 0) => Math.floor((rain * (10000 - protection)) / 10000);
-    if (anchor !== undefined) {
-      const observer = byId.get(anchor.observerId)!;
+    for (const { observerId } of anchors) {
+      const observer = byId.get(observerId)!;
       const location = { ...observer, objectId: observer.id };
       let protection = 0;
       for (const entity of weatherState.entities) {
@@ -833,7 +825,9 @@ function resolve(
       // Poses in different rooms can have incomparable frames. One exit costs one range unit.
       if (
         remote
-          ? !audible || !neighbors.has(observer.spaceId) || effectiveRange < 1
+          ? !audible ||
+            !neighbors.has(observer.spaceId) ||
+            effectiveRange < waysTo(observer.spaceId)
           : (localStatement && observer.spaceId !== event.spaceId) ||
             ((telling || localStatement || !distanceFree) &&
               !withinRange(subject.pose, observer.pose, effectiveRange))
@@ -970,9 +964,44 @@ function speechAudience(
   policy: Readonly<Record<string, unknown>>,
   anchored: boolean,
 ): ReadonlySet<string> {
+  const heard = visitorAudience("visitor.speech", state, spaceId, actorId, modality, policy, {
+    ...(anchored && { anchor: { observerId: actorId, spaceId } }),
+  });
+  return new Set(
+    heard.filter(({ detailLevel }) => detailLevel === "full").map(({ observerId }) => observerId),
+  );
+}
+
+/** Who hears a sound a visitor makes: in full where they stand, faintly in each room it reaches. */
+export function resolveVisitorSoundAudience(
+  state: WorldState,
+  spaceId: string,
+  personaId: string,
+  reach: ReadonlyMap<string, number>,
+  policy: Readonly<Record<string, unknown>>,
+  /** Another visitor who may hear it too, by the same rules. */
+  listener?: ResolveAudienceOptions["listener"],
+): readonly AudiencePerception[] {
+  const observerId = `scene:${personaId}`;
+  return visitorAudience("visitor.sound", state, spaceId, observerId, "sound", policy, {
+    anchor: { observerId, spaceId },
+    soundNeighbors: reach,
+    ...(listener && { listener }),
+  });
+}
+
+function visitorAudience(
+  type: "visitor.speech" | "visitor.sound",
+  state: WorldState,
+  spaceId: string,
+  actorId: string,
+  modality: "sound" | "sight",
+  policy: Readonly<Record<string, unknown>>,
+  options: ResolveAudienceOptions,
+): readonly AudiencePerception[] {
   const event = {
-    type: "visitor.speech",
-    eventId: "visitor.speech",
+    type,
+    eventId: type,
     sourceRevision: state.revision,
     actorId,
     targetId: null,
@@ -981,19 +1010,11 @@ function speechAudience(
     regionIds: [],
   };
   try {
-    const audience = resolve(
-      event,
-      perceptionStateAtEvent(state, event.type),
-      policy,
-      anchored ? { anchor: { observerId: actorId, spaceId } } : {},
-    );
-    return new Set(
-      audience.perceptions
-        .filter((item) => item.observerId !== actorId && item.detailLevel === "full")
-        .map((item) => item.observerId),
+    return resolve(event, perceptionStateAtEvent(state), policy, options).perceptions.filter(
+      ({ observerId }) => observerId !== actorId,
     );
   } catch (error) {
-    if (isRefusalSignal(error)) return new Set();
+    if (isRefusalSignal(error)) return [];
     throw error;
   }
 }

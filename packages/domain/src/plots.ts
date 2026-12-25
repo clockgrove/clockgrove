@@ -1,7 +1,17 @@
-import type { ObjectId } from "@clockgrove/contracts";
+import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import { z } from "zod";
+import { isBuiltInKind } from "./amounts.js";
+import {
+  type ClaimLapsedPayload,
+  type ClaimTerm,
+  claimRuleSchema,
+  claimTerm,
+  endedClaims,
+  tendedClaims,
+  type WorldClaim,
+} from "./claims.js";
 import type { EcologyEventData, EcologyPolicy } from "./ecology/ecology.js";
-import { findEntity } from "./entity-list.js";
+import { findEntity, withEntities } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
@@ -14,6 +24,9 @@ export const PLOT_USES = ["clear", "harvest", "plant", "water"] as const;
 export type PlotUse = (typeof PLOT_USES)[number];
 /** The most helpers one open plot may have. */
 export const PLOT_MAX_HELPERS = 64;
+/** The acts a pack may count as tending a plot, by its holder or anyone they allow. */
+export const PLOT_TENDING = ["allow", "clear", "fill", "harvest", "plant", "water"] as const;
+export type PlotTending = (typeof PLOT_TENDING)[number];
 const count = z
   .number()
   .int()
@@ -72,6 +85,8 @@ const policySchema = z.strictObject({
       path: ["vessels"],
     })
     .optional(),
+  /** What becomes of a crop when a claim ends, and when an untended claim lapses. */
+  claims: claimRuleSchema(["stays", "restarts"], PLOT_TENDING).optional(),
 });
 const grant = z.strictObject({ actorId: name, uses });
 const helper = z.strictObject({ personaId: name, uses });
@@ -85,6 +100,10 @@ const stateSchema = z
           .max(64)
           .refine((grants) => sortedUnique(grants.map((value) => value.actorId))),
         holderPersonaId: name.optional(),
+        /** The actor that claimed the plot. */
+        holderActorId: name.optional(),
+        /** The declared owner's claim has ended. */
+        vacated: z.literal(true).optional(),
         /** Canonical form: absent when the store is empty. */
         seeds: count.optional(),
         /** Cleared and not yet planted again. */
@@ -103,7 +122,10 @@ const stateSchema = z
           (plot.holderPersonaId !== undefined &&
             plot.helpers.every((value) => value.personaId !== plot.holderPersonaId)),
         { path: ["helpers"] },
-      ),
+      )
+      .refine((plot) => plot.holderPersonaId === undefined || plot.holderActorId === undefined, {
+        path: ["holderActorId"],
+      }),
   )
   .max(64);
 
@@ -116,6 +138,10 @@ export type PlotState = Readonly<{
   plotId: string;
   grants: readonly PlotGrant[];
   holderPersonaId?: string;
+  /** The actor that claimed the plot; an owned plot's declared owner is not repeated here. */
+  holderActorId?: string;
+  /** Present on an owned plot once its declared owner gave it up or let it lapse. */
+  vacated?: true;
   helpers?: readonly PlotHelper[];
   /** The plot's seed store; absent when empty. */
   seeds?: number;
@@ -123,19 +149,40 @@ export type PlotState = Readonly<{
   fallow?: true;
 }>;
 export type PlotWaterPolicy = NonNullable<PlotsPolicy["water"]>;
+export type PlotStanding = "stays" | "restarts";
 type GrowthIntegration = Extract<EcologyEventData, { type: "growth.integrated" }>["payload"];
 /**
  * A visitor's decided plot action ([plots](../docs/plots.md#open-plots-and-visitors)). `personaId`
  * is the acting visitor persona; no fact names an actor.
  */
-export type VisitorPlotFact =
+export type VisitorPlotFact = VisitorPlotAct &
+  /** Present when the act counts as tending under the pack's lapse rule. */
+  Readonly<{ term?: ClaimTerm }>;
+type VisitorPlotAct =
   | Readonly<{ action: "plot-claim"; personaId: string; plotId: string }>
+  | Readonly<{
+      action: "plot-release";
+      personaId: string;
+      plotId: string;
+      plantId: string;
+      standing: PlotStanding;
+      /** The growth integration a restart settles first; null when settled or when it stays. */
+      growth: GrowthIntegration | null;
+    }>
   | Readonly<{
       action: "plot-allow";
       personaId: string;
       plotId: string;
       helperPersonaId: string;
       /** Empty revokes the helper. */
+      uses: readonly PlotUse[];
+    }>
+  | Readonly<{
+      action: "plot-allow";
+      personaId: string;
+      plotId: string;
+      /** The grower asked to help, whose grant this sets; empty `uses` ends it. */
+      helperActorId: string;
       uses: readonly PlotUse[];
     }>
   | Readonly<{
@@ -204,6 +251,8 @@ export interface PlotClearPayload {
   readonly actorId: string;
 }
 export type PlotPlantPayload = PlotClearPayload;
+export type PlotClaimPayload = PlotClearPayload;
+export type PlotReleasePayload = PlotClearPayload;
 export interface WaterDrawPayload {
   readonly schemaVersion: 1;
   readonly actorId: string;
@@ -211,6 +260,29 @@ export interface WaterDrawPayload {
   readonly vesselObjectId: string;
 }
 export type PlotEventData =
+  | Readonly<{ type: "claim.lapsed"; payload: ClaimLapsedPayload }>
+  | Readonly<{
+      type: "claim.tended";
+      /** An actor's act that counts as tending, journaled after the act itself. */
+      payload: Readonly<{ plotId: string; actorId: ObjectId; act: "claim" | PlotTending }> &
+        ClaimTerm;
+    }>
+  | Readonly<{
+      type: "plot.claimed";
+      payload: Readonly<{ plotId: string; actorId: ObjectId; objectId: ObjectId }>;
+    }>
+  | Readonly<{
+      type: "plot.released";
+      payload: Readonly<{
+        plotId: string;
+        actorId: ObjectId;
+        /** The plot's plant. */
+        objectId: ObjectId;
+        standing: PlotStanding;
+        /** The food on a crop that restarted. */
+        lost?: Readonly<{ quantity: number }>;
+      }>;
+    }>
   | Readonly<{
       type: "plot.granted";
       payload: Readonly<{
@@ -282,6 +354,20 @@ export function initialPlots(policy: PlotsPolicy): readonly PlotState[] {
     ...(plot.seeds === undefined ? {} : { seeds: plot.seeds }),
   }));
 }
+/** Genesis: under a lapse rule, every owned plot is its owner's claim, tended at the world's birth. */
+export function initialPlotClaims(policy: PlotsPolicy, epoch: SimTimeMs): readonly WorldClaim[] {
+  const term = claimTerm(policy.claims, "claim");
+  let claims: readonly WorldClaim[] = [];
+  if (term !== undefined)
+    for (const { id, ownerActorId } of policy.entries)
+      if (ownerActorId !== undefined)
+        claims = tendedClaims(
+          claims,
+          { place: "plot", id, tendedAt: epoch, tendedBy: ownerActorId, act: "claim" },
+          term,
+        );
+  return claims;
+}
 /**
  * The first path where `state.plots` disagrees with `policy.plots`, else undefined. It never asks
  * the owner to be present: after genesis an owner leaves `entities` only by dying, and lifecycle
@@ -298,7 +384,12 @@ export function plotDisagreement(
     const cursor = state.plots[index]!;
     if (cursor.plotId !== plot.id) return `state.plots[${index}].plotId`;
     const open = plot.ownerActorId === undefined;
-    if (cursor.grants.some((value) => open || value.actorId === plot.ownerActorId))
+    if (open ? cursor.vacated !== undefined : cursor.holderActorId && !cursor.vacated)
+      return `state.plots[${index}].vacated`;
+    // Grants are the growers its holder, a grower or on an open plot a visitor, has asked to help.
+    const holder = holderOf(plot, cursor);
+    const holding = holder !== undefined && "actorId" in holder ? holder.actorId : undefined;
+    if (cursor.grants.some((value) => holder === undefined || value.actorId === holding))
       return `state.plots[${index}].grants`;
     if (!open && cursor.holderPersonaId !== undefined)
       return `state.plots[${index}].holderPersonaId`;
@@ -363,7 +454,107 @@ export function plotOwnerDisagreement(
     if (!holdsWater(vessel.objectId)) return `policy.plots.water.vessels[${index}].objectId`;
   return undefined;
 }
-/** Whether `actorId` may `use` the plot: its owner always may, anyone else only by grant. */
+/** Who holds a plot: the persona or actor that claimed it, or its declared owner until they leave. */
+export type PlotHolder = Readonly<{ personaId: string } | { actorId: string }>;
+function holderOf(plot: PlotDeclaration, cursor: PlotState): PlotHolder | undefined {
+  if (cursor.holderPersonaId !== undefined) return { personaId: cursor.holderPersonaId };
+  const actorId = cursor.holderActorId ?? (cursor.vacated ? undefined : plot.ownerActorId);
+  return actorId === undefined ? undefined : { actorId };
+}
+export function plotHolder(
+  policy: WorldBehaviorPolicy,
+  state: Pick<WorldState, "plots">,
+  plotId: string,
+): PlotHolder | undefined {
+  const plot = policy.plots?.entries.find((entry) => entry.id === plotId);
+  const cursor = state.plots?.find((entry) => entry.plotId === plotId);
+  return plot === undefined || cursor === undefined ? undefined : holderOf(plot, cursor);
+}
+/** Every plot an actor holds, in policy order: a pack may declare one owner for several. */
+export function plotsHeldBy(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  actorId: string,
+): readonly PlotDeclaration[] {
+  return (policy.plots?.entries ?? []).filter((plot) => {
+    const holder = plotHolder(policy, state, plot.id);
+    return holder !== undefined && "actorId" in holder && holder.actorId === actorId;
+  });
+}
+
+/**
+ * The sections of `state` after the claim on a plot ends: nobody holds it or helps on it, every
+ * open offer of a visitor's that needs its can or basket is gone, and under `restarts` its settled plant loses its food and grows
+ * again from its first stage. The can, basket and seed store keep what they hold.
+ */
+export function endPlotClaim(
+  state: WorldState,
+  plotId: string,
+  plantId: string,
+  standing: PlotStanding,
+): WorldState {
+  const cursor = state.plots?.find((entry) => entry.plotId === plotId);
+  if (cursor === undefined) throw new EnvironmentValidationError("plotId", "unknown plot");
+  const { holderPersonaId, holderActorId, helpers: _helpers, fallow, ...rest } = cursor;
+  const { claims: _claims, ...base } = state;
+  const claims = endedClaims(state.claims, "plot", plotId);
+  const next: WorldState = {
+    ...base,
+    ...(claims.length === 0 ? {} : { claims }),
+    plots: state.plots!.map((entry) =>
+      entry === cursor
+        ? {
+            ...rest,
+            grants: [],
+            // Only a declared owner holds a plot whose state names no holder.
+            ...(holderPersonaId === undefined && holderActorId === undefined
+              ? { vacated: true as const }
+              : {}),
+            ...(fallow === true && standing === "stays" ? { fallow } : {}),
+          }
+        : entry,
+    ),
+    ...(state.trades === undefined || holderPersonaId === undefined
+      ? {}
+      : {
+          // Food and water, whichever way they go, are the plot's; a declared kind is in their hands.
+          trades: state.trades.filter(
+            (offer) =>
+              !(
+                ("personaId" in offer && offer.personaId === holderPersonaId) ||
+                ("toPersonaId" in offer && offer.toPersonaId === holderPersonaId)
+              ) || !(isBuiltInKind(offer.give.kind) || isBuiltInKind(offer.want.kind)),
+          ),
+        }),
+  };
+  if (standing === "stays") return next;
+  const ecology = state.ecology;
+  const plant = ecology?.plants.find((entry) => entry.objectId === plantId);
+  if (ecology === undefined || plant?.integratedAt !== state.simulationTime)
+    throw new EnvironmentValidationError("plantId", "only a settled crop restarts");
+  const crop = findEntity(state.entities, plantId);
+  return {
+    ...next,
+    ...(crop?.resource === undefined
+      ? {}
+      : {
+          entities: withEntities(state.entities, [
+            [plantId, { ...crop, resource: { ...crop.resource, quantity: 0 } }],
+          ]),
+        }),
+    ecology: {
+      ...ecology,
+      plants: ecology.plants.map((entry) =>
+        entry === plant ? { ...entry, stage: 0, growingMs: 0n } : entry,
+      ),
+    },
+  };
+}
+
+/**
+ * Whether `actorId` may `use` the plot: the actor holding it always may, anyone else only by a grant
+ * of its holder, a grower or, on an open plot, a visitor.
+ */
 export function plotAllows(
   policy: WorldBehaviorPolicy,
   state: WorldState,
@@ -373,7 +564,8 @@ export function plotAllows(
 ): boolean {
   const plot = policy.plots?.entries.find((entry) => entry.id === plotId);
   if (plot === undefined || actorId === undefined) return false;
-  if (plot.ownerActorId === actorId) return true;
+  const holder = plotHolder(policy, state, plotId);
+  if (holder !== undefined && "actorId" in holder && holder.actorId === actorId) return true;
   return (
     state.plots
       ?.find((entry) => entry.plotId === plotId)
@@ -386,12 +578,13 @@ export function plotAllows(
  * One English sentence for a refusal of a `plot.*` check, naming the plot, its owner and what is
  * missing; undefined for any other refusal. `context` names the plot (`plotId`) or, for a transfer
  * out of a plot's plant, the plant (`fromObjectId`). A `plot.permission@1` refusal's path is
- * `uses.<use>`.
+ * `uses.<use>`. `state` says who holds the plot now; without it, its holder is the declared owner.
  */
 export function describePlotRefusal(
   policy: WorldBehaviorPolicy,
   context: Readonly<{ plotId?: string; fromObjectId?: string }>,
   refusal: Readonly<{ path: string; check?: string }>,
+  state?: Pick<WorldState, "plots">,
 ): string | undefined {
   if (refusal.check?.startsWith("plot.") !== true) return undefined;
   const plot = policy.plots?.entries.find((entry) =>
@@ -400,14 +593,27 @@ export function describePlotRefusal(
       : entry.id === context.plotId,
   );
   if (plot === undefined) return `There is no plot ${context.plotId ?? context.fromObjectId}.`;
-  if (plot.ownerActorId === undefined)
-    return `Plot ${plot.name} is open to visitors; growers cannot tend it.`;
-  const owned = `Plot ${plot.name} belongs to ${plot.ownerActorId}`;
+  if (refusal.check === "plot.held@1") return `Plot ${plot.name} already has a holder.`;
+  if (refusal.check === "plot.holding@1") return "You already hold a plot; give it up first.";
+  const holder = plotHolder(policy, state ?? { plots: initialPlots(policy.plots!) }, plot.id);
+  if (holder === undefined)
+    return refusal.check === "plot.reach@1"
+      ? `Plot ${plot.name} has no holder; you must be where it grows to claim it.`
+      : `Plot ${plot.name} has no holder; claim it first.`;
+  if (!("actorId" in holder))
+    return refusal.check === "plot.holder@1"
+      ? `Plot ${plot.name} is held by a visitor; a grower who helps uses its own can and basket.`
+      : refusal.check === "plot.permission@1"
+        ? `Plot ${plot.name} is held by a visitor, who has not asked you to ${refusal.path.split(".").at(-1)} it.`
+        : `Plot ${plot.name} is held by a visitor; you cannot do that to it now.`;
+  const owned = `Plot ${plot.name} belongs to ${holder.actorId}`;
   switch (refusal.check) {
     case "plot.permission@1":
       return `${owned}, who has not allowed you to ${refusal.path.split(".").at(-1)} it.`;
     case "plot.owner@1":
       return `${owned}; only they may grant its use.`;
+    case "plot.release@1":
+      return `${owned}; only they may give it up.`;
     case "plot.reach@1":
       return `${owned}; you must be where it grows to tend it.`;
     case "plot.holder@1":
@@ -481,9 +687,10 @@ export function describeTendingRefusal(
   policy: WorldBehaviorPolicy,
   command: Readonly<{ type: string; payload: unknown }>,
   refusal: Readonly<{ path: string; check?: string }>,
+  state?: Pick<WorldState, "plots">,
 ): string | undefined {
   if (command.type.startsWith("plot."))
-    return describePlotRefusal(policy, command.payload as { plotId: string }, refusal);
+    return describePlotRefusal(policy, command.payload as { plotId: string }, refusal, state);
   return command.type === "water.draw"
     ? describeWaterRefusal(command.payload as WaterDrawPayload, refusal)
     : undefined;

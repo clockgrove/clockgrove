@@ -1,5 +1,5 @@
 import type { BringingPolicy } from "@clockgrove/contracts";
-import type { CommonsPolicy } from "@clockgrove/domain";
+import type { AmountsPolicy, CommonsPolicy, GameDeclaration } from "@clockgrove/domain";
 import type { StandingSound } from "../standing-sounds.js";
 import type { VisitorMobility } from "./possessions.js";
 
@@ -24,6 +24,8 @@ export interface VisitorMap {
   readonly standingSounds?: readonly StandingSound[];
   readonly mobility?: VisitorMobility;
   readonly commons?: CommonsPolicy;
+  /** The games the pack declares ([games](../../../domain/docs/games.md)). */
+  readonly games?: readonly GameDeclaration[];
   /** The world opts into carrying ([carrying](../../docs/carrying.md)). */
   readonly carrying?: true;
   readonly entrySpaceId: string;
@@ -89,6 +91,10 @@ export interface VisitorMap {
    * a list of its own so that a new one never copies the pack's; the index of a map's items covers both.
    */
   readonly brought?: VisitorMap["entities"];
+  /** The kinds of the world's behaviour policy that come in amounts (`withAmounts`). */
+  readonly amounts?: AmountsPolicy;
+  /** What acts divided off or made, as if it followed `brought`; read from the state each time. */
+  readonly heaps?: VisitorMap["entities"];
 }
 
 export type ObjectUse = "strike" | "pry" | "open" | "consume";

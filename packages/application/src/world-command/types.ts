@@ -6,6 +6,7 @@ import {
   decodePrivacyCategory,
   type EpisodeRecordedPayload,
   type EventEnvelope,
+  type EventId,
   type ObjectId,
   type PartitionId,
   type RuleFiringId,
@@ -15,7 +16,12 @@ import {
   type TimelineId,
   type WorldId,
 } from "@clockgrove/contracts";
-import { MAX_SCRIPTED_ENTRIES, type WorldBehaviorPack, type WorldEntity } from "@clockgrove/domain";
+import {
+  type GameTable,
+  MAX_SCRIPTED_ENTRIES,
+  type WorldBehaviorPack,
+  type WorldEntity,
+} from "@clockgrove/domain";
 import type {
   BeliefPolicy,
   RelationshipPolicy,
@@ -48,6 +54,7 @@ import type { ClockCommand, TimelineClockPolicy } from "../timeline-clock.js";
 import type {
   BringingItem,
   BroughtThing,
+  MediaMarks,
   PreparedReferee,
   RefereeAnswer,
   RefereeEvidence,
@@ -97,11 +104,20 @@ export interface LockedPartitionState {
   readonly utilityAnswer?: unknown;
   readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
   readonly holdings?: VisitorHoldings;
+  /** Who holds what, for the world's games to judge an act that reads no `holdings`. */
+  readonly hands?: VisitorHoldings["possessions"];
+  /**
+   * The carried tables of games that the state no longer keeps, by key, as a step that threw
+   * `GameTableForgottenError` for one had them read from the journal; `null` for one nobody added to.
+   */
+  readonly gameTables?: ReadonlyMap<string, GameTable | null>;
   readonly visitorAnchor?: SpaceId | null;
   /** The things brought into this partition, which a visitor sees and carries like any other. */
   readonly brought?: readonly BroughtThing[];
   /** A bring's desk item, when the caller holds it: its kind and words' fingerprint only. */
   readonly bringing?: BringingItem;
+  /** What is written on the brought things and answers them, for an act that adds to it. */
+  readonly marks?: MediaMarks;
   /** As whom the caller may delete the thing a withdrawal names; absent, they may not. */
   readonly withdrawal?: Withdrawal;
   /** A preview branch keeps cognition in timeline-local rows rather than the physical document. */
@@ -120,6 +136,8 @@ export interface LockedPartitionState {
   /** The installed pack's id and version, when the read joins its installation. */
   readonly packId?: string;
   readonly packVersion?: string;
+  /** Whether the installed pack declares games, when the read looked: `false` spares reading the pack. */
+  readonly declaresGames?: boolean;
   readonly document: PartitionStateDocument;
   /**
    * The partition as its owner keeps it between acts, when one does: the act then runs on its live
@@ -182,6 +200,8 @@ export interface WorldCommandAppend {
   readonly projectionDelta: unknown;
   /** The new partition state; present exactly when the outcome is `committed`. */
   readonly state?: EncodedPartitionState;
+  /** `state` before it was encoded, when the act ran on no live world. */
+  readonly after?: PartitionStateDocument;
   /**
    * The rows the act changed, when it ran on its owner's live world; otherwise they are the
    * difference between the rows it was given and those of `state`.
@@ -252,6 +272,10 @@ export interface WorldCommandJournal {
 export interface WorldBehaviorSource {
   /** Read from the same installed resources as behaviorFor. */
   visitorPolicyFor?(): Promise<InstalledVisitorPolicy["policy"] | undefined>;
+  /** The pack's rooms, which a character's own rule may send it between, from the same resources. */
+  spacesFor?(): Promise<InstalledVisitorPolicy["spaceDefinitions"]>;
+  /** The pack's plain facts, which say what a body can climb and what it bears. */
+  visitorFactsFor?(): Promise<InstalledVisitorPolicy["facts"]>;
   behaviorFor(scope: {
     readonly tenantId: TenantId;
     readonly worldId: WorldId;
@@ -305,13 +329,20 @@ export interface WorldCommandPorts {
   readonly referee?: {
     readonly alias: string;
     /** For words that name no thing: who is asked, and what the sender's look names around them. */
-    readonly words?: { readonly alias: string; readonly around: VisitorSurroundings };
+    readonly words?: {
+      readonly alias: string;
+      readonly around: VisitorSurroundings;
+      /** The words, when the command names them by an id: nothing recorded of it may hold them. */
+      readonly held?: string;
+    };
     dispatch(prepared: PreparedReferee, anchor: SpaceId): Promise<RefereeAnswer>;
   };
   readonly visitors?: InstalledVisitorPolicy;
   readonly branchAuthoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"];
   readonly journal: WorldCommandJournal;
   readonly behavior: WorldBehaviorSource;
+  /** Whether a game's ending may stop this world; asked only of a pack with such an ending. */
+  readonly mayStop?: () => Promise<boolean>;
   /** When present and the world declares perception, a committed command computes its perceptions. */
   readonly perception?: WorldPerceptionSource;
   /** The pure kernel; `executeWorldKernel` unless a test supplies a counting double. */
@@ -361,6 +392,8 @@ export interface WorldCommandRequest {
   readonly runAt?: bigint;
   /** The rule firing whose command this is (`executeRuleCommand`); its events carry the firing's ID. */
   readonly ruleFiringId?: RuleFiringId;
+  /** The event whose perception fired the rule: the cause of the command's events. */
+  readonly perceivedEventId?: EventId;
 }
 
 export type WorldCommandValue =

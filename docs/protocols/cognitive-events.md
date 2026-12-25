@@ -59,7 +59,7 @@ cognition is never broadcast.
 | `detailLevel` | `full`, `reduced` or `none` |
 | `modality` | `sight`, `sound`, `smell`, `touch`, `social`, `system` or `interpreted` |
 | `resolverVersion` | The resolver version, such as `clockgrove-audience-resolver@3` |
-| `perceived` | Present unless `detailLevel` is `none`: `simulationTime`, `spaceId` and `regionIds`. At `full` it also carries `actorId` and `targetId` when the event has them. |
+| `perceived` | Present unless `detailLevel` is `none`: `simulationTime`, `spaceId` and `regionIds`. `full` adds the event's `actorId` and `targetId`; a bystander's omits one in another space. At `reduced`, `recognizedId` names the source of a sound the actor knows. |
 
 `decodePerceptionRecorded` refuses malformed bodies as `cognitive-provenance-missing`.
 Sound through one open exit carries reduced detail, the listener's space and no source regions
@@ -138,22 +138,26 @@ perceptions, episodes and policy-driven belief and relationship revisions, with 
 the SHA-256 of the canonical `[eventId, payloadHash]` list. Compute it over the perceptions,
 episodes and beliefs in stream order, then the relationship revisions in event-ID order. This lets
 the same revisions hash identically when the live pass appends them by command and the rebuild
-appends them by replay page.
+appends them by replay page. What consolidation revised is taken as recorded, not recomputed, after
+the last perception its actor had by then, so later revisions build on it.
 
 ## BeliefRevised body (version 2)
 
 | Member | Meaning |
 |---|---|
 | `beliefId` | `belief:` and the SHA-256 of canonical `[worldId, actorId, proposition]`. The same on every timeline. |
-| `provenance` | Its sources are the cited episode's perception and event |
-| `proposition` | `{subject, relation, object}`; `relation` is `relieves-hunger`, `relieves-thirst`, `shelters`, or [`is-at`](../../packages/kernel/docs/belief-acts.md) |
+| `provenance` | Its sources are the cited episode's perception and event, then for a guess the revisions it came from |
+| `proposition` | `{subject, relation, object}`; `relation` is `relieves-hunger`, `relieves-thirst`, `shelters`, [`is-at`](../../packages/kernel/docs/belief-acts.md) or a kind of [deed](../../packages/kernel/docs/deeds.md) |
+| `deed` | Present exactly for a deed: [what its holder knows of it](../../packages/kernel/docs/deeds.md#the-belief) |
+| `guess` | Present exactly for a [guess](../../packages/kernel/docs/guesses.md) (`inference`, `inferred`): `source` `guessed`, `ruleId`, and `from`, the `beliefId` and `revision` of each belief it came from |
 | `confidence` | Integer basis points, 0 to 10000 |
 | `status` | `active`, `weakened`, `contradicted`, `superseded` or `consolidated` |
 | `revision` | Integer from 1 |
 | `previousRevisionId` | `null` at revision 1, else the previous revision's event ID. A branch's first revision points at the parent's row it inherits. |
-| `episodeId` | The one episode that caused this revision |
+| `episodeId` | The episode that caused it |
 | `evidence` | `supports` or `contradicts` |
-| `simulationTime` | When it was revised |
+| `simulationTime` | Revision time |
+| `lastEvidence` | [Consolidation](consolidation.md#belief-maintenance-revisions) |
 
 A revision's event ID is `belief-revision:` and the SHA-256 of canonical
 `[beliefId, timelineId, revision]`. Folding the same evidence twice on one timeline gives the same
@@ -166,7 +170,8 @@ one world share a belief ID but differ in revision event IDs.
 
 After a command commits, the world's perception pass revises the beliefs its episodes bear on
 (`reviseWorldBeliefs`, [beliefs](../../packages/kernel/docs/beliefs.md#the-fold)). It revises
-against the latest stored revision of each belief. It writes the revisions, perceptions and episodes
+against the latest stored revision of each belief; for a character with rules to guess by, of all
+it believes. It writes the revisions, perceptions and episodes
 in one transaction under one perception cursor. A failed pass writes none of them and leaves the
 cursor in place.
 
@@ -203,7 +208,7 @@ and actor. It holds:
 
 `clockgrove.cognitive_search_text` renders the text from the payload alone:
 
-- belief: `belief <subject> <relation> <object> (<status>, confidence <basis points>)`;
+- belief: `belief <subject> <relation> <object> (<status>, confidence <basis points>)`; one about a deed says who did what (`deedWords`);
 - episode: `episode <source event type> <participants> in <space>`.
 
 `clockgrove.cognitive_search_journal` renders the rows of every such event recorded by
@@ -407,4 +412,4 @@ perception, nor an act's `beliefRef`.
 Logs, metrics and analytics name cognitive events by opaque IDs and safe categories only: type, class
 and counts. Raw perception, memory, belief or source text is never logged.
 
-[word-budget]: # (3520)
+[word-budget]: # (3640)

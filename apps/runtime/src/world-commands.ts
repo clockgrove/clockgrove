@@ -98,6 +98,7 @@ import {
   emptyVisitorSenses,
   executeWorldKernel,
   indexVisitorMap,
+  isCharacterCommand,
   lookAsVisitor,
   sha256Hex,
   usesVisitorSenses,
@@ -112,6 +113,7 @@ import {
   currentVisitorView,
   databaseFailureClass,
   type HydratedWorldOwner,
+  heldWords,
   type PlaceActGroup,
   type PlaceActOptions,
   PlaceBatchStaleError,
@@ -169,7 +171,13 @@ import {
   seenMap,
 } from "./visitor-looks/registered.js";
 import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
-import { installedVisitors, VISITOR_DENIED, visitorPlaces, visitorPolicyOf } from "./visitors.js";
+import {
+  installedSpaces,
+  installedVisitors,
+  VISITOR_DENIED,
+  visitorPlaces,
+  visitorPolicyOf,
+} from "./visitors.js";
 
 export type { VisitorLook } from "./visitor-looks/family.js";
 
@@ -272,6 +280,8 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     throw new ContractDecodeError("command.type", "reserved for a resident's own answer");
   if (isAuthoringCommandType(command.type))
     throw new ContractDecodeError("command.type", "reserved for branch changeset applications");
+  if (isCharacterCommand(command.type))
+    throw new ContractDecodeError("command.type", "reserved for characters' own rules");
   if (isRuleControlCommand(command.type)) decodeRuleControl(command.type, command.payload);
   // These proposals derive actor identity and authority through their own admission paths.
   if (
@@ -289,7 +299,13 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     command.type === "actor.policy-propose" ||
     // A grower answers an offer and withdraws its own only through its own proposal.
     command.type === "trade.accept" ||
-    command.type === "trade.withdraw"
+    command.type === "trade.decline" ||
+    command.type === "trade.withdraw" ||
+    // Nor does a member make a grower offer its goods to a visitor: that is the grower's own work.
+    (command.type === "trade.offer" &&
+      typeof command.payload === "object" &&
+      command.payload !== null &&
+      "toPersonaId" in command.payload)
   )
     throw new ContractDecodeError("command", "reserved for actor capability proposals");
   return {
@@ -864,6 +880,17 @@ export class PostgreSqlCommandOwner {
       residents,
       passed: await passedAtDesk(this.client, worldAuthorization(context), scope),
     };
+  }
+
+  /** The words of an attempt whose command names them only by an id. */
+  private async heldAttempt(
+    { scope, command }: WorldCommandInput,
+    authorization: RuntimeAuthorizationContext,
+  ): Promise<{ readonly held?: string }> {
+    const { held } = command.payload as { readonly held?: unknown };
+    if (typeof held !== "string") return {};
+    const words = await heldWords(this.client, authorization, scope, held);
+    return words === undefined ? {} : { held: words };
   }
 
   /** Keep the scene feed and the visitor's view on the same partition head. */
@@ -1796,6 +1823,7 @@ export class PostgreSqlCommandOwner {
         ? {
             alias: this.model.words.alias,
             around: await this.surroundings(input.scope, context),
+            ...(await this.heldAttempt(input, authorization)),
           }
         : undefined;
     return executeWorldCommand(
@@ -2908,6 +2936,7 @@ export class PostgreSqlCommandOwner {
       | Promise<{
           pack: WorldBehaviorPack;
           visitorPolicy: ReturnType<typeof visitorPolicyOf>;
+          spaces: ReturnType<typeof installedSpaces> | undefined;
           perception: WorldPerceptionPolicy | undefined;
           beliefs: BeliefPolicy | undefined;
           relationships: RelationshipPolicy | undefined;
@@ -2936,11 +2965,20 @@ export class PostgreSqlCommandOwner {
       behavior: {
         behaviorFor: async () => (await read()).pack,
         visitorPolicyFor: async () => (await read()).visitorPolicy,
+        spacesFor: async () => (await read()).spaces,
+        visitorFactsFor: async () =>
+          this.reader.installedFacts(authorization, scope, (await read()).pack),
       },
       perception: {
         policyFor: async () => (await read()).perception,
         beliefPolicyFor: async () => (await read()).beliefs,
         relationshipPolicyFor: async () => (await read()).relationships,
+      },
+      // A game's ending may stop a private world, never a town.
+      mayStop: async () => {
+        const kept = () =>
+          new PostgreSqlKeptWorldStore(this.client).unattended(authorization, scope.worldId);
+        return (await (place?.remember(`kept:${scope.worldId}`, kept) ?? kept())) !== null;
       },
     };
   }
@@ -3082,9 +3120,11 @@ export class PostgreSqlCommandOwner {
       value: policies[index],
     }));
     const perception = perceptionPolicyOf(resources);
+    const visitorPolicy = visitorPolicyOf(policies);
     return {
       pack,
-      visitorPolicy: visitorPolicyOf(policies),
+      visitorPolicy,
+      spaces: visitorPolicy && installedSpaces(installed),
       perception,
       beliefs: worldBeliefPolicy(perception, resources),
       relationships: worldRelationshipPolicy(perception, resources),

@@ -1,25 +1,30 @@
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  type AmountLoss,
   type PhysicsState,
   type UseCondition,
   validateWorldState,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { takesLast, useTakes } from "./amounts.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { ObjectUse, VisitorMap } from "./map.js";
 import type { MobilityState } from "./possessions.js";
 import { visitorConditionDenial, visitorTargetDenial } from "./reach.js";
 import { visitorConditionsOf, visitorItemById } from "./things.js";
 
-export interface VisitorUseTransition {
+export type VisitorUseTransition = {
   readonly personaId: WorldPersonaId;
   readonly spaceId: SpaceId;
   readonly toolId: ObjectId;
   readonly targetId: ObjectId;
   readonly use: ObjectUse;
-  readonly condition: UseCondition;
-}
+} & (
+  | { readonly condition: UseCondition; readonly lost?: never }
+  /** What a use took of an amount, whose own condition stays as it was unless that was the last. */
+  | { readonly condition?: UseCondition; readonly lost: AmountLoss }
+);
 
 /** What a visitor does to a character or an animal with a thing they hold. */
 export const TENDING_USES = ["show", "feed", "lead", "unlead", "bind"] as const;
@@ -28,12 +33,17 @@ export type TendingUse = (typeof TENDING_USES)[number];
 /** A recorded use's effects: on its target, and on the thing used when that was used up. */
 export interface RecordedUse {
   readonly spaceId: SpaceId;
-  readonly use?: ObjectUse | TendingUse;
+  /** `tear` is done with the visitor's own hands, so it names no `toolId`. */
+  readonly use?: ObjectUse | TendingUse | "tear";
   readonly toolId?: ObjectId;
   readonly targetId: ObjectId;
   /** The target's condition after it; absent when nothing marks it any more. */
   readonly condition?: UseCondition;
+  /** What it took of a target that comes in an amount; without a `condition`, that stays as it was. */
+  readonly lost?: AmountLoss;
   readonly toolCondition?: UseCondition;
+  /** What it used up of a thing that comes in an amount: with a `toolCondition`, the last of it. */
+  readonly toolLost?: AmountLoss;
 }
 
 function hardness(material: string) {
@@ -89,13 +99,24 @@ export function replayVisitorUse(state: WorldState, transition: RecordedUse): Wo
   if (!target || target.spaceId !== transition.spaceId)
     throw new Error("Missing visitor use target in recorded space.");
   const entities = [...state.entities];
+  const taken = (thing: WorldEntity, { kind, quantity }: AmountLoss): WorldEntity => {
+    if (thing.resource?.kind !== kind || thing.resource.quantity < quantity)
+      throw new Error("Missing units a recorded use took.");
+    return { ...thing, resource: { kind, quantity: thing.resource.quantity - quantity } };
+  };
   const conditioned = ({ useCondition: _before, ...thing }: WorldEntity, after?: UseCondition) =>
     after ? { ...thing, useCondition: after } : thing;
-  entities[index] = conditioned(target, transition.condition);
-  if (transition.toolCondition) {
+  // A group that lost some keeps its own condition, such as the lead it is on.
+  const used = (thing: WorldEntity, after?: UseCondition, loss?: AmountLoss) => {
+    const left = loss ? taken(thing, loss) : thing;
+    return loss && !after ? left : conditioned(left, after);
+  };
+  const { condition, lost, toolCondition, toolLost } = transition;
+  entities[index] = used(target, condition, lost);
+  if (toolCondition || toolLost) {
     const tool = state.entities.findIndex(({ objectId }) => objectId === transition.toolId);
     if (tool < 0) throw new Error("Missing the thing a visitor used up.");
-    entities[tool] = conditioned(entities[tool]!, transition.toolCondition);
+    entities[tool] = used(entities[tool]!, toolCondition, toolLost);
   }
   const next = { ...state, entities };
   validateWorldState(next);
@@ -164,20 +185,16 @@ export function visitorUseLimit(
     return refuse("unusable", "Broken or consumed objects cannot be used.");
   if (use === "open" && target.useCondition?.opened)
     return refuse("already-opened", "The target has already been opened.");
-  const { condition, grade } = settle(
-    use,
-    tool.physics,
-    target.physics,
-    target.useCondition,
-    eventId,
-  );
+  const settled = settle(use, tool.physics, target.physics, target.useCondition, eventId);
+  const lost = useTakes(policy, use, target);
+  const { condition, grade } = settled;
   const transition: VisitorUseTransition = {
     personaId,
     spaceId,
     toolId,
     targetId,
     use,
-    condition,
+    ...(lost ? { lost, ...(takesLast(target, lost) && { condition }) } : { condition }),
   };
   return { ok: true, transition, grade, previous: target.useCondition } as const;
 }
@@ -187,13 +204,20 @@ export function visitorUseDenial(
   state: WorldState,
   senses: VisitorSenses | undefined,
   previous: UseCondition | undefined,
-  transition: Pick<VisitorUseTransition, "targetId" | "spaceId" | "use" | "condition">,
+  transition: Pick<VisitorUseTransition, "targetId" | "spaceId" | "condition" | "lost"> & {
+    readonly use: ObjectUse | "tear";
+  },
 ) {
-  const { targetId, spaceId, use, condition } = transition;
+  const { targetId, spaceId, use, lost } = transition;
+  // What is eaten of a group is consumed, under the pack's rules for it; a blow leaves no mark on it.
+  const consumed = lost && use === "consume" ? ({ consumed: true } as const) : undefined;
+  const condition: UseCondition | undefined = lost
+    ? { ...previous, ...consumed }
+    : transition.condition;
   for (const rule of visitorConditionsOf(policy, targetId)) {
     if (rule.state === "found") continue;
     const field = rule.state === "marked" ? "mark" : rule.state;
-    if (condition[field] === previous?.[field]) continue;
+    if (condition?.[field] === previous?.[field]) continue;
     const denial = visitorConditionDenial(policy, state, spaceId, senses, rule, use);
     if (denial) return denial;
   }

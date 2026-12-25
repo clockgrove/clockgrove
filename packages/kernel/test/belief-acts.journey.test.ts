@@ -4,13 +4,15 @@
 //   false, never without one, and the record leads from the act back to the telling; on a live world
 //   each step and each replayed event gives the same without the whole world being read
 
-import type {
-  BeliefRevisedPayload,
-  EpisodeRecordedPayload,
-  ObjectId,
-  SimTimeMs,
+import {
+  type BeliefRevisedPayload,
+  DEFAULT_DEED_POLICY,
+  type EpisodeRecordedPayload,
+  type ObjectId,
+  type SimTimeMs,
 } from "@clockgrove/contracts";
 import {
+  applyBeliefAct,
   createWorldState,
   type DecisionTrace,
   reduceWorldEvent,
@@ -25,6 +27,7 @@ import {
   executeWorldKernel,
   foldWorldCognition,
   LiveWorld,
+  learnedCognition,
   type OutOfReach,
   type WorldKernelInput,
   type WorldKernelOutcome,
@@ -168,6 +171,9 @@ class Life {
   /** The kinds of the events of each step nobody decided in. */
   undecided: string[] = [];
   readonly start;
+  /** The world as the teller left it, and the events before then. */
+  leftFrom: EnvironmentWorld["state"] | undefined;
+  #left = 0;
   constructor(
     public world: EnvironmentWorld,
     readonly outOfReach?: OutOfReach,
@@ -250,14 +256,53 @@ class Life {
     return this;
   }
 
-  /** Steps of one second, each reading what was learned before it, as a hosted world advances. */
+  /** The teller picks the bag up and walks out with it into the yard, by a rule of its own. */
+  carryOff() {
+    const entities = this.world.state.entities.map((entity) =>
+      entity.objectId === "bag"
+        ? { ...entity, containment: { ...entity.containment!, containerId: teller as never } }
+        : entity,
+    );
+    this.world = { ...this.world, state: { ...this.world.state, entities } };
+    this.leftFrom = this.world.state;
+    this.#left = this.events.length;
+    const base = advanceInput(this.world, "leave", this.world.state.simulationTime + 1n);
+    if (base.input.kind !== "command") throw new Error("command fixture required");
+    const command = {
+      ...base.input.command,
+      attribution: { ...base.input.command.attribution, effectiveActorId: teller },
+    };
+    this.#run({
+      ...(movementInput(
+        {
+          ...base,
+          attribution: { ...base.attribution, effectiveActorId: teller },
+          input: { kind: "command", command },
+        },
+        "character.go",
+        { ...SCHEMA, toSpaceId: "yard", reason: "Someone is calling outside." },
+        "leave",
+      ) as unknown as WorldKernelInput),
+      rooms: [
+        { id: "zone", frameId: "zone-ground", exits: ["yard"] },
+        { id: "yard", frameId: "zone-ground", exits: ["zone"] },
+      ],
+    });
+    return this;
+  }
+
+  /** Steps of one second unless said, each reading what was learned before it, as a hosted world advances. */
   live(seconds: number, stepMs = 1000n) {
-    const until = this.world.state.simulationTime + BigInt(seconds) * 1000n;
+    const until = this.world.state.simulationTime + BigInt(seconds * 1000);
     while (this.world.state.simulationTime < until) {
       const target = this.world.state.simulationTime + stepMs;
       this.#run(advanceInput(this.world, `advance-${target}`, target));
     }
     return this;
+  }
+
+  sinceLeft() {
+    return this.events.slice(this.#left);
   }
 
   acts() {
@@ -333,6 +378,38 @@ describe("acting on a belief", () => {
       expect(life.acts().map(({ payload }) => payload.outcome)).toEqual([outcome]);
       expect(life.where().containment!.containerId).toBe("shed");
     }
+  });
+
+  it("takes an amount of a declared kind whole, and leaves food and a group that acts", async () => {
+    const outcome = async (change: Partial<WorldEntity>) => {
+      const { state } = await village({ want: "take" }, "shed");
+      const entities = state.entities.map((entity) =>
+        entity.objectId === thing ? { ...entity, ...change } : entity,
+      );
+      const actor = {
+        ...entities.find(({ objectId }) => objectId === seeker)!,
+        selectedAction: {
+          kind: "take-thing" as const,
+          targetObjectId: "shed" as never,
+          thingId: thing as never,
+          beliefRef: "learned:belief:told@1",
+        },
+      };
+      const payload = beliefActAt({ ...state, entities }, actor, "plan", undefined);
+      const after = applyBeliefAct(entities, payload).find(({ objectId }) => objectId === thing)!;
+      return [payload.outcome, after.containment!.containerId, after.resource?.quantity];
+    };
+    const logs = { resource: { kind: "log", quantity: 20 } };
+    const { needs } = (await village({ want: "take" })).state.entities.find(
+      ({ objectId }) => objectId === teller,
+    )!;
+    expect(await outcome(logs)).toEqual(["taken", seeker, 20]);
+    expect(await outcome({ resource: { kind: "food", quantity: 20 } })).toEqual([
+      "refused",
+      "shed",
+      20,
+    ]);
+    expect(await outcome({ ...logs, needs: needs! })).toEqual(["refused", "shed", 20]);
   });
 
   it("puts what it took where it is wanted, and leaves it there", async () => {
@@ -435,6 +512,28 @@ describe("acting on a belief", () => {
     }
   });
 
+  it("gives up a walk to a bag that someone takes to another room, and the world goes on", async () => {
+    const life = new Life(await village({ want: "take" }, "bag", { at: ["2000", "0"] }));
+    life.tell("bag");
+    while (life.where(seeker).movement?.status !== "active") life.live(0.1, 100n);
+    expect(life.where(seeker)).toMatchObject({
+      movement: { status: "active" },
+      selectedAction: { kind: "take-thing", targetObjectId: "bag" },
+    });
+    life.carryOff();
+    expect(life.where(seeker).movement?.status).toBe("interrupted");
+    expect(life.where(seeker).selectedAction).toBeUndefined();
+    life.live(12);
+    expect(life.acts()).toEqual([]);
+    expect([teller, "bag", thing].map((id) => life.where(id).spaceId)).toEqual([
+      "yard",
+      "yard",
+      "yard",
+    ]);
+    expect(life.where().containment?.containerId).toBe("bag");
+    expect(replayWorldEvents(life.leftFrom!, life.sinceLeft())).toEqual(life.world.state);
+  });
+
   it("learns nothing from a telling it only half caught", async () => {
     const life = new Life(await village({ want: "look" }), undefined, {
       ...perception,
@@ -444,6 +543,23 @@ describe("acting on a belief", () => {
     expect(life.episodes.map(({ payload }) => payload.participants)).toContainEqual([]);
     expect(life.revisions).toEqual([]);
     expect(life.acts()).toEqual([]);
+  });
+
+  it("does a deed when it takes what is another's, and the owner who sees it knows who has it", async () => {
+    const modalities = ["sight", "social"].map((modality) => ({ modality, range: 5000 }));
+    const life = new Life(await village({ want: "take" }, "shed"), undefined, {
+      ...perception,
+      modalities: { "belief.acted": "sight" },
+      policy: { ...perception.policy, modalities },
+      deeds: { ...DEFAULT_DEED_POLICY, owners: { [thing]: teller } },
+    });
+    const held = life.tell("shed").live(12).held();
+    const owners = held.filter(({ provenance }) => provenance.ownerActorId === teller);
+    expect(owners.map(({ proposition }) => proposition.relation)).toEqual(["took", "is-at"]);
+    expect(owners[0]!.deed).toMatchObject({ thingId: thing, doer: { personId: seeker } });
+    expect(held.filter(({ deed }) => deed)).toHaveLength(1);
+    const { whereabouts } = learnedCognition(teller, held, [], DEFAULT_BELIEF_POLICY);
+    expect(whereabouts).toMatchObject([{ thingId: thing, placeId: seeker }]);
   });
 
   it("does not say in the public trace how sure it was", async () => {

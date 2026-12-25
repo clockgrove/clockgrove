@@ -1,4 +1,10 @@
-import type { ContainmentPayload, MovementCommandType, WorldEntity } from "@clockgrove/domain";
+import type { ObjectId } from "@clockgrove/contracts";
+import type {
+  ContainmentPayload,
+  MovementCommandType,
+  WorldEntity,
+  WorldEvent,
+} from "@clockgrove/domain";
 
 /** What the carriers of orders do as time passes. */
 const ORDER_STEP_TYPES: readonly string[] = Object.freeze([
@@ -14,8 +20,10 @@ const ORDER_STEP_TYPES: readonly string[] = Object.freeze([
  * `world.advance` emits for its time, other than `time.advanced`.
  */
 export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
+  "exchange.ended",
   "social.promise-kept",
   "social.promise-expired",
+  "claim.lapsed",
   ...ORDER_STEP_TYPES,
   "environment.phase-changed",
   "weather.transitioned",
@@ -27,6 +35,7 @@ export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
   "surface.carried-drained",
   "process.command-attempted",
   "resource.transferred",
+  "amount.settled",
   "growth.integrated",
   "growth.stage-changed",
   "needs.changed",
@@ -56,8 +65,10 @@ export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
 ]);
 // Enforced by the resource event-authority invariant. Weather has no process-event exception.
 export const WORLD_COMMAND_AUTHORITY_EVENTS: readonly string[] = Object.freeze([
+  "exchange.ended",
   "social.promise-kept",
   "social.promise-expired",
+  "claim.lapsed",
   ...ORDER_STEP_TYPES,
   "weather.changed",
   "needs.changed",
@@ -122,14 +133,16 @@ export const MOVING_ENTITY_FIELDS: Readonly<Record<string, readonly (keyof World
     "needs.changed": ["needs"],
     "needs.relieved": ["needs"],
     "resource.spoiled": ["resource"],
+    "claim.lapsed": ["resource"],
     "resource.appeared": ["resource"],
     "resource.weather-integrated": ["resource"],
     "growth.stage-changed": ["resource"],
     "resource.consumed": ["resource"],
+    "amount.settled": ["resource"],
     "routine.selected": ["selectedAction"],
     "belief.acted": ["containment", "pose", "locationId"],
     "location.changed": ["locationId"],
-    "lifecycle.died": ["lifecycle"],
+    "lifecycle.died": ["lifecycle", "resource"],
     "movement.started": ["movement"],
     "movement.region-entered": ["movement"],
     "movement.region-exited": ["movement"],
@@ -139,13 +152,26 @@ export const MOVING_ENTITY_FIELDS: Readonly<Record<string, readonly (keyof World
     "movement.completed": ["movement", "pose"],
   });
 /**
- * Two actors may consume together, and two declared processes may transfer identical payloads.
+ * Two actors may consume together, and two declared processes may transfer or settle identical payloads.
  * Process transfer identity and adjacency are checked by `process.journaled-commands@1`.
  */
 export const REPEATABLE_MOVING_TYPES: ReadonlySet<string> = new Set([
   "resource.consumed",
   "resource.transferred",
+  "amount.settled",
 ]);
+/** The holder one of those events takes units from, when it takes any. */
+export function spentBy(event: WorldEvent): ObjectId | undefined {
+  switch (event.type) {
+    case "resource.transferred":
+      return event.payload.fromObjectId;
+    case "resource.consumed":
+    case "amount.settled":
+      return event.payload.objectId;
+    default:
+      return undefined;
+  }
+}
 /** The movement events that begin, change or end one mover's movement (not its crossings). */
 export const MOVEMENT_LIFECYCLE_TYPES: ReadonlySet<string> = new Set([
   "movement.started",

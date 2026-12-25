@@ -73,8 +73,8 @@ recording, and in a world without one nothing does.
 Optional `filters` turns on `violence`, `hate` and `badLanguage` with an editable list of `words`,
 each listed once ignoring case. All are off by default. They add to the fixed checks
 `sexual_minors` and `personal_details`, which always run and cannot be named, turned off or
-replaced. The world signs them into each media-desk ticket, so the word list takes at most 2,048
-bytes as JSON: room for it in the desk's 4,096-character ticket. The deployment can only lower the
+replaced. The world signs them into each request that passes a file to the media desk, so the word list takes
+at most 2,048 bytes as JSON: room for it in the desk's 4,096-character token. The deployment can only lower the
 level and the counts
 ([Settings](../../../docs/protocols/settings.md)).
 
@@ -360,12 +360,15 @@ An entity that is a character may have a `manner`: how it answers visitors
 
 An optional `commons` record lets guests share a world. Builders claim spaces and
 build rooms on empty lots. Residents make objects from shared materials and vote
-on shared settings. Omit the record and nothing changes. Every field is required.
+on shared settings. Omit the record and nothing changes. Every field but `claims` is required.
 
 - `builderRoles` lists one or more distinct roles. Builders may claim, build,
   describe, share and set access.
 - `residentRoles` lists one or more distinct roles. Residents may make and name
   objects, raise proposals and vote.
+- `claims`, optional, is `{standing, lapse?}` ([claims](../../domain/docs/claims.md)): `stays` or
+  `clears` for a room given up, and when an untended claim lapses. Its `tending` acts are `access`,
+  `build`, `describe`, `keep`, `make` and `share`.
 - `claimable` lists distinct visitor spaces a builder may claim. It may be empty.
 - `lots` lists one or more distinct visitor spaces held empty for building. A lot
   needs a `denyEntry`, has no exits, and no listed space has an exit to it. A
@@ -417,6 +420,40 @@ on shared settings. Omit the record and nothing changes. Every field is required
   "quorum": 3
 }
 ```
+
+## Games
+
+An optional `games` list declares up to 16 [games](../../domain/docs/games.md). Omit it and the world has none.
+
+- `id`, `name` and `about` say what it is.
+- `players` is `{min, max, roles?}`, at most 16. `roles` limits who may play.
+- `start` is `{on: "world"}`, `{on: "players"}` or `{on: "event", type, thing?}`, a journaled event type and
+  a listed entity its payload must refer to; an event that refers to none, such as `weather.changed`, takes
+  no `thing`. An event cannot be limited by `roles`.
+- `atOnce` is how many may run at the same time, 1 to 8, by default 1. One that starts with the world runs once.
+- `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
+- `score` is `{name, points?, carry?}`. Each of `points` is `{id, worth, when}` and is earned once per
+  player. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
+- `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?}`. `how` tells
+  players beforehand what would end it, and `says` is what is heard. `result` and `others` are `win`, `loss` or
+  `neither`, for the players `when` holds for and for the rest. `who` is `any` (the default) or `all`.
+  `world` is `goes-on` (the default) or `stops`, which only a private world obeys.
+- `givingUp` and `agreeing` are optional `{name, says, result?, others?, world?}` for the endings every game has.
+
+A condition, at most 128 in a game, is one of:
+
+| `is` | Fields | Holds when |
+| --- | --- | --- |
+| `thing-in` | `thing`, `space` | the thing is in the space |
+| `thing-inside` | `thing`, `container` | it is in the container, however deep |
+| `thing-state` | `thing`, `state` | it is `broken`, `opened`, `consumed` or `gone` |
+| `amount` | `thing`, `atLeast?`, `atMost?` | it holds that much |
+| `player-in` | `space` | the player is there |
+| `player-holds` | `thing` | the player has it in hand |
+| `score` | `atLeast` | the player has that score in this game |
+| `elapsed` | `ms` | the game, or for one that starts with the world the world, has run that long in world time |
+| `all`, `any` | `of`, a list | every one, or some one, holds |
+| `not` | `of`, one | it does not hold |
 
 ## Single-player game
 

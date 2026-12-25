@@ -7,6 +7,7 @@ import {
 import {
   applyVisitorPlotFact,
   decideVisitorPlot,
+  resolveVisitorParty,
   resolveVisitorSource,
   type VisitorPlotAction,
   visitorGoods,
@@ -15,8 +16,16 @@ import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
-import { mostOf, offer, type VisitorOffer } from "../offers.js";
-import { decodeAction, fieldsOf, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
+import { offer, type VisitorOffer } from "../offers.js";
+import {
+  decodeAction,
+  fieldsOf,
+  holdsOnly,
+  isRecord,
+  isStringArray,
+  joined,
+  termed,
+} from "../reading.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -26,6 +35,7 @@ declare module "../family.js" {
 
 const PLOT_ACTION_FIELDS: Readonly<Record<VisitorPlotAction["kind"], readonly string[]>> = {
   "plot-claim": ["plotId"],
+  "plot-release": ["plotId"],
   "plot-allow": ["plotId", "personaId", "uses"],
   "plot-water": ["plotId", "quantity"],
   "plot-harvest": ["plotId", "quantity"],
@@ -47,8 +57,10 @@ export function isVisitorPlotAction(action: {
   return Object.hasOwn(PLOT_ACTION_FIELDS, action.kind);
 }
 
+const PLOT_STANDINGS: readonly unknown[] = ["stays", "restarts"];
 const PLOT_FACT_FIELDS: Readonly<Record<VisitorPlotFact["action"], readonly string[]>> = {
   "plot-claim": ["plotId"],
+  "plot-release": ["plotId", "plantId", "standing", "growth"],
   "plot-allow": ["plotId", "helperPersonaId", "uses"],
   "plot-water": ["plotId", "plantId", "fromObjectId", "quantity", "wetness", "growth"],
   "plot-harvest": ["plotId", "plantId", "toObjectId", "quantity"],
@@ -62,7 +74,7 @@ const GROWTH_BIGINTS = ["growingMs", "wetnessRemainder", "integratedAt"] as cons
 
 /**
  * A visitor fact as its `visitor.commons` payload records it: journal payloads hold no bigint, so a
- * watering's, clearing's or planting's `growth` carries its bigint fields as decimal strings. `replayCommons`
+ * watering's, clearing's, planting's or release's `growth` carries its bigint fields as decimal strings. `replayCommons`
  * restores them.
  */
 export function recordedVisitorFact(
@@ -93,7 +105,8 @@ function plotFact(record: unknown): VisitorPlotFact | undefined {
   if (
     fields &&
     typeof record.personaId === "string" &&
-    Object.keys(record).length === fields.length + (seeds ? 3 : 2) &&
+    Object.keys(record).length === fields.length + (seeds ? 3 : 2) + ("term" in record ? 1 : 0) &&
+    termed(record) &&
     (!seeds || Number.isSafeInteger(record.seeds)) &&
     fields.every((field) =>
       field === "growth"
@@ -103,7 +116,9 @@ function plotFact(record: unknown): VisitorPlotFact | undefined {
             Object.getPrototypeOf(record.growth) === Object.prototype)
         : field === "wetness"
           ? Number.isSafeInteger(record.wetness)
-          : plotField(field, record[field]),
+          : field === "standing"
+            ? PLOT_STANDINGS.includes(record.standing)
+            : plotField(field, record[field]),
     )
   ) {
     if (!fields.includes("growth") || record.growth === null)
@@ -114,13 +129,28 @@ function plotFact(record: unknown): VisitorPlotFact | undefined {
   return undefined;
 }
 
-/** The visitor as the plot rules read them, naming a water source by the handle they know it by. */
+/** A grower asked to help on an open plot, named by its actor id. */
+function helperFact(record: unknown): VisitorPlotFact | undefined {
+  return isRecord(record) &&
+    record.action === "plot-allow" &&
+    Object.keys(record).length === ("term" in record ? 6 : 5) &&
+    termed(record) &&
+    typeof record.personaId === "string" &&
+    plotField("plotId", record.plotId) &&
+    plotField("helperActorId", record.helperActorId) &&
+    plotField("uses", record.uses)
+    ? (record as unknown as VisitorPlotFact)
+    : undefined;
+}
+
+/** The visitor as the plot rules read them, naming a water source or a grower by the handle they know it by. */
 function visitorOnPlots(act: VisitorAct) {
   const { policy, current, personaId, spaceId } = act;
   return {
     personaId,
     spaceId,
     sourceOf: (operand: string) => resolveVisitorSource(policy, current, act, operand),
+    partyOf: (operand: string) => resolveVisitorParty(policy, current, act, operand),
   };
 }
 
@@ -142,17 +172,26 @@ export const plotsFamily: VisitorFamily<"plots"> = {
       allowed(action) ? [offer(told, says, VISITOR_COMMONS, { action })] : [];
     const quantityOf = (objectId: string | undefined) =>
       state.entities.find((entry) => entry.objectId === objectId)?.resource?.quantity ?? 0;
+    // Whoever may be asked to help: the other visitors here, and the growers this one can name.
+    const others = [
+      ...people
+        .filter(({ id }) => id !== personaId)
+        .map(({ id, name }) => ({ id, name, helperId: id })),
+      ...things
+        .filter(({ entity }) => entity.needs)
+        .map(({ id, name, objectId }) => ({ id, name, helperId: String(objectId) })),
+    ];
     return (behavior.plots?.entries ?? []).flatMap((plot) => {
       const { id: plotId, name } = plot;
       const some = (
         kind: "plot-water" | "plot-harvest",
-        available: number,
+        most: number,
         says: string,
         amount: string,
       ) => {
-        const most = mostOf(available, (quantity) => allowed({ kind, plotId, quantity }));
         const act = { kind, plotId };
-        return most === 0
+        // What there is and what there is room for bound the most; the rest is the same for one.
+        return most < 1 || !allowed({ ...act, quantity: 1 })
           ? []
           : [
               offer(
@@ -164,23 +203,34 @@ export const plotsFamily: VisitorFamily<"plots"> = {
               ),
             ];
       };
-      const simple = (kind: "plot-claim" | "plot-clear" | "plot-plant", says: string) =>
-        open({ kind, plotId }, `${says} ${name}`, { kind, plotId });
-      const helpers = state.plots?.find((entry) => entry.plotId === plotId)?.helpers ?? [];
+      const simple = (
+        kind: "plot-claim" | "plot-release" | "plot-clear" | "plot-plant",
+        says: string,
+      ) => open({ kind, plotId }, `${says} ${name}`, { kind, plotId });
+      const cursor = state.plots?.find((entry) => entry.plotId === plotId);
+      const helpers = [
+        ...(cursor?.helpers ?? []).map((helper) => helper.personaId),
+        ...(cursor?.grants ?? []).map((grant) => String(grant.actorId)),
+      ];
+      const seeds = cursor?.seeds ?? 0;
+      const harvest = Math.min(
+        quantityOf(plot.plantId),
+        Number.MAX_SAFE_INTEGER - quantityOf(plot.foodObjectId),
+        // Each unit's seed must fit the plot's store.
+        plot.seedsPerFood
+          ? Math.floor((Number.MAX_SAFE_INTEGER - seeds) / plot.seedsPerFood)
+          : Number.MAX_SAFE_INTEGER,
+      );
       return [
         ...simple("plot-claim", "claim"),
+        ...simple("plot-release", "give up"),
         ...some(
           "plot-water",
           quantityOf(plot.waterObjectId),
           `water ${name} from its can`,
           "how much water they pour",
         ),
-        ...some(
-          "plot-harvest",
-          quantityOf(plot.plantId),
-          `harvest ${name}`,
-          "how much they harvest",
-        ),
+        ...some("plot-harvest", harvest, `harvest ${name}`, "how much they harvest"),
         ...simple("plot-clear", "clear the spent crop from"),
         ...simple("plot-plant", "plant"),
         ...(behavior.plots?.water?.sources ?? []).flatMap((objectId) => {
@@ -193,10 +243,13 @@ export const plotsFamily: VisitorFamily<"plots"> = {
               )
             : [];
         }),
-        ...people
-          .filter(({ id }) => id !== personaId)
-          .flatMap(({ id, name: person }) => [
-            ...(allowed({ kind: "plot-allow", plotId, personaId: id, uses: PLOT_USES })
+        ...others.flatMap(({ id, name: person, helperId }) => {
+          // A grower is asked only for what it is willing to do.
+          const willing = PLOT_USES.filter((use) =>
+            allowed({ kind: "plot-allow", plotId, personaId: id, uses: [use] }),
+          );
+          return [
+            ...(willing.length > 0
               ? [
                   offer(
                     { kind: "plot-allow", plotId, personaId: id },
@@ -206,8 +259,8 @@ export const plotsFamily: VisitorFamily<"plots"> = {
                     {
                       uses: {
                         kind: "some",
-                        says: `which of ${PLOT_USES.join(", ")} they may do`,
-                        of: PLOT_USES.map((use) => ({
+                        says: `which of ${willing.join(", ")} they may do`,
+                        of: willing.map((use) => ({
                           value: use,
                           asks: `By the action, may ${person} ${use} there?`,
                         })),
@@ -216,14 +269,15 @@ export const plotsFamily: VisitorFamily<"plots"> = {
                   ),
                 ]
               : []),
-            ...(helpers.some((helper) => helper.personaId === id)
+            ...(helpers.includes(helperId)
               ? open(
                   { kind: "plot-allow", plotId, personaId: id, uses: [] },
                   `stop letting ${person} help with ${name}`,
                   { kind: "plot-allow", plotId, personaId: id, uses: "" },
                 )
               : []),
-          ]),
+          ];
+        }),
       ];
     });
   },
@@ -244,6 +298,11 @@ export const plotsFamily: VisitorFamily<"plots"> = {
   },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
-      replayFact(state, payload, plotFact, applyVisitorPlotFact),
+      replayFact(
+        state,
+        payload,
+        (record) => plotFact(record) ?? helperFact(record),
+        applyVisitorPlotFact,
+      ),
   },
 };

@@ -1,5 +1,6 @@
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { isBroughtArchetype } from "../brought.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { CarryingMap } from "./loads.js";
 
@@ -129,6 +130,15 @@ export function archetype(entity: WorldEntity) {
   return entity.archetypeId.split("@")[0]!;
 }
 
+/** How far an archetype lets a thing go, which no binding widens. */
+export function ceilingOf({ mobility }: Pick<InstalledMap, "mobility">, archetypeId: string) {
+  const id = archetypeId.split("@")[0]!;
+  return (
+    mobility?.archetypes.find((entry) => entry.id === id)?.mobility ??
+    (isBroughtArchetype(archetypeId) ? "world" : "anchored")
+  );
+}
+
 /** List directly held objects in stable identity order. */
 export function visitorInventory(possessions: readonly Possession[], personaId: WorldPersonaId) {
   return possessions
@@ -169,8 +179,10 @@ export function indexVisitorBindings({ mobility }: Pick<InstalledMap, "mobility"
 
 export function resolve(
   policy: InstalledMap,
-  visitor: Visitor,
-  action: MobilityAction,
+  visitor: Pick<Visitor, "spaceId" | "personaId" | "roles" | "asked">,
+  action:
+    | Exclude<MobilityAction, { readonly kind: "crossSpace" }>
+    | { readonly kind: "crossSpace"; readonly spaceId: SpaceId },
   objects: readonly WorldEntity[],
 ) {
   const bindings = bindingsOf(policy.mobility?.bindings ?? []);
@@ -245,4 +257,27 @@ export function resolve(
     denial:
       chain[0]?.scopeType === "world" ? null : "No world mobility policy permits this action.",
   };
+}
+
+/** Why `giver` may not hand over what they hold, `objectId` and all that is in it, else undefined. */
+export function givingDenial(
+  policy: InstalledMap,
+  state: WorldState,
+  giver: Visitor,
+  objectId: ObjectId,
+  recipient: WorldPersonaId,
+): string | undefined {
+  const ids = new Set<string>([objectId]);
+  for (const id of ids)
+    for (const entity of state.entities)
+      if (entity.containment?.containerId === id) ids.add(entity.objectId);
+  const things = state.entities.filter((entity) => ids.has(entity.objectId));
+  const action = { kind: "give", objectId, recipient: { kind: "persona", personaId: recipient } };
+  const { denial } = resolve(policy, giver, action as MobilityAction, things);
+  if (denial !== null) return denial;
+  if (things.some((entity) => entity.needs || entity.conversationMode))
+    return "That object is unavailable here.";
+  return things.some(({ archetypeId }) => ceilingOf(policy, archetypeId) === "anchored")
+    ? "That object is fixed in place."
+    : undefined;
 }

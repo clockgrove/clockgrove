@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { BlobStore, FileEntry, FileStore } from "@clockgrove/grovestore";
 import { openFiles } from "@clockgrove/grovestore";
+import type { DeskAnswer, DeskAnswers } from "./answers.js";
 import type {
   Appeal,
   HeldItem,
@@ -12,7 +13,6 @@ import type {
   PaintingShelf,
 } from "./ports.js";
 import type { UsedTokens } from "./tickets.js";
-import type { PageAnswer, PageAnswers } from "./upload.js";
 
 /**
  * Decision: a kept file is read for at most 5 minutes, as fast as the player takes it: the largest
@@ -578,17 +578,23 @@ export function groveUsedTokens(
 }
 
 /**
- * Answers of page uploads, shared by every desk on the store and kept across restarts until each
+ * The desk's answers, shared by every desk on the store and kept across restarts until each
  * expires or its item is erased. An answer names its own item, so no two items' answers share a
- * blob, and an expired one is dropped by a sweep of its own hash, as used token claims are.
+ * blob, and an expired one is dropped by a sweep of its own hash, as used token claims are. That a
+ * pass is finished is an entry of its own, so its late write can never be taken for a finished one.
  */
-export function grovePageAnswers(
+export function groveAnswers(
   store: BlobStore,
-): PageAnswers & { sweep(atMs: number): Promise<void> } {
+): DeskAnswers & { sweep(atMs: number): Promise<void> } {
   if (!store.removeIf) throw new Error("The store must remove blobs");
   const removeIf = store.removeIf.bind(store);
   const files = openFiles(store);
   const name = (item: string) => `answers/${checkId(item)}`;
+  const finished = (item: string) => `${name(item)}/finished`;
+  const live = async (named: string, atMs: number) => {
+    const entry = await files.latest(named, limit());
+    return (entry?.expiresAt?.getTime() ?? 0) > atMs ? entry : undefined;
+  };
   return {
     async record(answer, untilMs) {
       await files.put(JSON.stringify(answer), {
@@ -599,23 +605,38 @@ export function grovePageAnswers(
       });
     },
 
+    async finish(item, untilMs) {
+      // Its own bytes for each item, so that no two share a blob.
+      await files.put(`finished ${item}`, {
+        name: finished(item),
+        contentType: "text/plain",
+        expiresAt: new Date(untilMs),
+        ...limit(),
+      });
+    },
+
     async read(item, atMs) {
-      const entry = await files.latest(name(item), limit());
-      if (entry === undefined || (entry.expiresAt?.getTime() ?? 0) <= atMs) return undefined;
-      return JSON.parse(
+      const entry = await live(name(item), atMs);
+      if (entry === undefined) return undefined;
+      const answer = JSON.parse(
         new TextDecoder().decode(await readAll(await files.read(entry, limit()))),
-      ) as PageAnswer;
+      ) as DeskAnswer;
+      return answer.status === "passed" && (await live(finished(item), atMs)) === undefined
+        ? { ...answer, unfinished: true }
+        : answer;
     },
 
     async erase(item) {
-      const named = () => collect(files.byName(name(item), limit()));
+      const names = [name(item), finished(item)];
+      const named = async () =>
+        (await Promise.all(names.map((one) => collect(files.byName(one, limit()))))).flat();
       // The bytes go first: until they are confirmed gone the name still leads to them, so an erase
       // that failed part way finds them again.
       for (const { hash } of await named()) {
         await removeIf(hash, { notWrittenAfter: ANY_TIME }, limit());
         if (await store.has(hash, limit())) throw new Error("The store still holds this answer");
       }
-      await eraseName(files, name(item));
+      for (const one of names) await eraseName(files, one);
       if ((await named()).length > 0) throw new Error("The store still names this answer");
     },
 

@@ -75,6 +75,7 @@ At most one of each: a second is `DUPLICATE_POLICY` (clock aside); an unknown ty
 | `clockgrove.perception-policy` | see below |
 | `clockgrove.ecology-envelope-policy` | [Ecology envelopes](ecology-envelopes.md) |
 | `clockgrove.belief-policy` | see below; absent means the engine default, learning on ([kernel beliefs](../../kernel/docs/beliefs.md)) |
+| `clockgrove.deed-policy` | optional: whose things are whose, and what [deeds](../../kernel/docs/deeds.md#the-policy-resource) do to regard |
 | `clockgrove.structural-relationships` | Optional v1 catalog of `kinds`; initial `relationships` have unique IDs, a declared kind and placed actors `fromId`, `toId`. |
 | `clockgrove.relationship-policy` | see below; absent means the engine default, relationships on ([kernel relationships](../../kernel/docs/relationships.md)) |
 
@@ -85,6 +86,8 @@ At most one of each: a second is `DUPLICATE_POLICY` (clock aside); an unknown ty
 - `modalities` maps event types to overrides (possibly empty).
 - `policy` requires audience resolver `version` 3, `modalities`, `occlusions`, `attention`,
   `access`, `subscribers` and `viewers`.
+- Optional `knownSounds` maps one of `actors` to the pack actors whose sound it knows from the next
+  room, e.g. `{"beacon.pilot": ["beacon.bell"]}` ([characters](../../kernel/docs/characters.md)).
 - Optional `resourceModalities` lists unique senses (nonempty), e.g. `["smell", "sight"]`.
   Any listed sense granting full detail at decision time adds food or water candidates beyond
   utility `perceptionRange` without creating memories. Ranges come from `policy.modalities`.
@@ -104,6 +107,8 @@ The kernel validates deeper resolver semantics at use.
 - `optOutActors` lists exempt pack actor ids, sorted and unique.
 - `initialConfidence`, `testimonyConfidence`, `reinforcement`, `weakening`, `contradictedBelow`,
   `episodeMemoryValue` and `assumedFreshness` take integer basis points, 0 to 10000.
+- `guesses` is optional: [rules by which characters guess](../../kernel/docs/guesses.md#the-rules).
+  Every actor, object and place a rule names must be the pack's.
 
 Invalid fields, version, learning mode, actors or numbers yield `INVALID_POLICY` at their path.
 
@@ -199,4 +204,4 @@ hash. Validation fills classified entries' `surface` into definitions and overri
 record as `materialClasses`; provisioning keeps it so installed definitions get the same surface.
 Malformed entries refuse with `MALFORMED_SOURCE` (repeats `DUPLICATE_IDENTITY`).
 
-[word-budget]: # (1555)
+[word-budget]: # (1620)

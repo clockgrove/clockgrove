@@ -300,10 +300,10 @@ function listQuestion(request: WordsRequest) {
                   : `try to break ${offer.targetId} with ${offer.toolId}, only when that is plainly meant and plausible`,
             } as const),
       ),
-      ...acts.map(({ act, says }, index) => ({
+      ...acts.map(({ act, says, hint }, index) => ({
         kind: "act" as const,
         act,
-        says,
+        says: hint === undefined ? says : `${says} (${hint})`,
         offer: index,
       })),
     ],
@@ -372,7 +372,16 @@ async function answerWords(
   });
   if ("ok" in found) return found;
   if (found.status === "failed")
-    return { ok: true, reply: { ...found, record, operandsRecord: found.record } };
+    return {
+      ok: true,
+      reply: {
+        ...found,
+        record,
+        operandsRecord: found.record,
+        // Which act it was: the evidence of a writing leaves the words out.
+        rejectedProposal: { kind: "act", offer: index },
+      },
+    };
   const operands = operandsOf(offer, action, found.labels);
   return completed({ kind: "act", offer: index, operands }, found.record);
 }

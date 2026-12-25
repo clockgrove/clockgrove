@@ -215,9 +215,9 @@ fixtureIt(
       await walk(owner, "m3", "fixture.keeper", 9_000n);
       later = await walk(owner, "m4", "fixture.companion", 9_100n);
       expect(await settle(owner)).toEqual({ started: 4, settled: 4 });
-      // 57 perceptions of 57 distinct experiences, and 4 relationship revisions (issue 542): the
+      // 67 perceptions of 67 distinct experiences, and 4 relationship revisions (issue 542): the
       // keeper and the companion each see the other arrive, which moves trust and familiarity.
-      expect(await fingerprint(owner)).toMatch(/^61\/\w+\/44\/true\/57$/u);
+      expect(await fingerprint(owner)).toMatch(/^71\/\w+\/44\/true\/67$/u);
       // The keeper's own movement.started: the keeper is the event's actor, the others are in the space
       // and in range; the dependent is privacy-reduced and learns neither who nor what.
       expect(await perceptions(owner, "payload->>'sourceEventId' = 'm1:event:0'")).toBe(
@@ -282,7 +282,7 @@ fixtureIt(
   async () => {
     await withFixtureOwner(async (owner) => {
       const before = await fingerprint(owner);
-      expect(before).toMatch(/^61\/\w+\/44\/true\/57$/u);
+      expect(before).toMatch(/^71\/\w+\/44\/true\/67$/u);
       expect((await owner.submit(later)).status).toBe(200);
       await settle(owner);
       expect(await fingerprint(owner)).toBe(before);
@@ -293,7 +293,7 @@ fixtureIt(
       try {
         const store = new PostgreSqlPerceptionStore(client);
         const [first, last] = [await drafts("m1"), await drafts("m4")];
-        expect(first).toHaveLength(16);
+        expect(first).toHaveLength(14);
         // An earlier batch delivered late: the cursor stands past it.
         expect(await store.record(authorization, scope, 0n, 10n, first)).toBe("moved");
         expect(await fingerprint(owner)).toBe(before);
@@ -694,6 +694,23 @@ fixtureIt(
         expect(await fingerprint(owner)).toBe(stable);
         expect(stable).toMatch(/^\d+\/\w+\/\d+\/true\/\d+$/u);
         expect(await projected()).toBe(latest);
+
+        // New perceptions, the first named twice by one reference, as overlapping slices of a retry
+        // give it: each is recorded once, and no sequence number is skipped.
+        const seen = batch.find(
+          ({ draft }) => draft.type === "PerceptionRecorded" && draft.actorId !== KEEPER,
+        )!;
+        const [one, two] = ["perception:one", "perception:two"].map((perceptionId) =>
+          variant(seen, (payload) => ({ ...payload, perceptionId })),
+        );
+        const top = `SELECT max(actor_sequence) FROM clockgrove.cognitive_events
+                      WHERE actor_id = '${seen.draft.actorId}'`;
+        const last = Number(await owner.sql(top));
+        expect(await store.record(authorization, scope, cursor, cursor, [one!, one!, two!])).toBe(
+          "recorded",
+        );
+        expect(Number(await owner.sql(top))).toBe(last + 2);
+        expect(await fingerprint(owner)).toMatch(/^\d+\/\w+\/\d+\/true\/\d+$/u);
 
         // A second proposal for the same experience, as stored or under another ID, links to the first.
         const [stored] = await storedDrafts(

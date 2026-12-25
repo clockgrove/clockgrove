@@ -13,6 +13,7 @@ import {
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
+  VISITOR_SOUND,
   VISITOR_SPEECH,
   VISITOR_USE,
   VISITOR_WITHDRAWN,
@@ -35,7 +36,7 @@ const physicalTypes = new Set([
   VISITOR_USE,
   VISITOR_WITHDRAWN,
 ]);
-const perceivedTypes = new Set([...physicalTypes, VISITOR_MEDIA, VISITOR_SPEECH]);
+const perceivedTypes = new Set([...physicalTypes, VISITOR_MEDIA, VISITOR_SOUND, VISITOR_SPEECH]);
 
 function personaWhisper(payload: unknown): boolean {
   return typeof payload === "object" && payload !== null && "recipientPersonaId" in payload;
@@ -43,7 +44,7 @@ function personaWhisper(payload: unknown): boolean {
 
 /**
  * The database redacts nonphysical entries before they cross the world system principal's boundary.
- * Rule evaluation reads `rule_replay_positions`, where visitor media and room speech stay positions.
+ * Rule evaluation reads `rule_replay_positions`, where visitor media, sounds and room speech stay positions.
  * Perception recovery (`words`) reads `perception_replay_positions`, which also carries them as the
  * public_scene content characters perceive; a whisper to a persona stays a position there too.
  */
@@ -158,6 +159,7 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           payloadHash: event.payloadHash,
           privacyClass: event.privacyClass,
           simulationTime: event.simulationTime,
+          attribution: event.attribution,
           ...(event.ruleFiringId === undefined
             ? {}
             : { ruleFiringId: decodeRuleFiringId(event.ruleFiringId) }),

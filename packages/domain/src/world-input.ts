@@ -1,8 +1,10 @@
 import { ContractDecodeError, decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
+import { z } from "zod";
+import { type AmountsPolicy, individualSchema } from "./amounts.js";
 import type { ThingWant } from "./belief-acts.js";
 import { validateBoundaryExchangeState, validateBoundaryExchanges } from "./boundary-exchange.js";
 import { decodePreviewSeedStock } from "./changesets/physical.js";
-import { CONTAINMENT_PAYLOAD_SCHEMAS } from "./commands/containment-commands.js";
+import { validateWorldClaims } from "./claims.js";
 import {
   containmentSchema,
   conversationModeSchema,
@@ -57,6 +59,7 @@ import {
   type UtilityPolicy,
 } from "./utility/utility.js";
 import type { WellbeingPolicy, WellbeingState } from "./wellbeing/wellbeing.js";
+import type { WorkPolicy } from "./work.js";
 import {
   createWorldState,
   useConditionSchema,
@@ -66,7 +69,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "./world.js";
-import type { WorldProcess, WorldProcessState } from "./world-process.js";
+import { parseProcessCommand, type WorldProcess, type WorldProcessState } from "./world-process.js";
 
 /** First-slice input, not the complete WorldPackManifest or an installation/genesis receipt. */
 export interface WorldScenario {
@@ -107,6 +110,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "boundaryExchanges",
       "plots",
       "trading",
+      "amounts",
       "confrontations",
       "resourceAccess",
       "previewSeedStock",
@@ -137,6 +141,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       : { boundaryExchanges: rawPolicy.boundaryExchanges }),
     ...(rawPolicy.plots === undefined ? {} : { plots: rawPolicy.plots as PlotsPolicy }),
     ...(rawPolicy.trading === undefined ? {} : { trading: rawPolicy.trading as TradingPolicy }),
+    ...(rawPolicy.amounts === undefined ? {} : { amounts: rawPolicy.amounts as AmountsPolicy }),
     schemaVersion: 1,
     version: text(rawPolicy.version, "policy.version"),
     ...(rawPolicy.processes === undefined
@@ -149,22 +154,15 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
               at,
             );
             const command = object(raw.command, ["type", "payload"], `${at}.command`);
-            if (command.type !== "resource.transfer")
-              throw new ContractDecodeError(`${at}.command.type`, "expected resource.transfer");
-            const parsed = CONTAINMENT_PAYLOAD_SCHEMAS["resource.transfer"].safeParse(
-              command.payload,
-            );
-            if (!parsed.success)
-              throw new ContractDecodeError(
-                `${at}.command.payload`,
-                "invalid resource transfer payload",
-              );
+            const parsed = parseProcessCommand(command, (part) => {
+              throw new ContractDecodeError(`${at}.command.${part}`, "invalid process command");
+            });
             return {
               id: text(raw.id, `${at}.id`),
               principalId: decodeOpaqueId(raw.principalId, "PrincipalId", `${at}.principalId`),
               firstAtMs: decimal(raw.firstAtMs, `${at}.firstAtMs`),
               periodMs: decimal(raw.periodMs, `${at}.periodMs`),
-              command: { type: "resource.transfer", payload: parsed.data },
+              command: parsed,
             };
           }),
         }),
@@ -228,6 +226,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "processes",
       "boundaryExchanges",
       "plots",
+      "claims",
       "trades",
       "surfaces",
     ],
@@ -255,7 +254,26 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
           };
         });
   if (promises !== undefined) validateWorldPromises(promises);
+  const claims =
+    raw.claims === undefined
+      ? undefined
+      : list(raw.claims, "initialState.claims", (input, at) => {
+          const entry = object(
+            input,
+            ["place", "id", "tendedAt", "tendedBy", "act", "warnAt", "deadline", "standing"],
+            at,
+          );
+          const time = (key: string) => decimal(entry[key], `${at}.${key}`);
+          return {
+            ...entry,
+            tendedAt: time("tendedAt"),
+            warnAt: time("warnAt"),
+            deadline: time("deadline"),
+          };
+        });
+  if (claims !== undefined) validateWorldClaims(claims);
   const initialState: WorldState = {
+    ...(claims === undefined ? {} : { claims }),
     ...(promises === undefined ? {} : { promises }),
     ...(raw.confrontations === undefined ? {} : { confrontations: raw.confrontations }),
     ...(raw.confrontationMemories === undefined
@@ -952,6 +970,7 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
       "familySafety",
       "scaleExpectationByNeed",
       "wants",
+      "work",
     ],
   );
   version(raw, path);
@@ -978,6 +997,7 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
       ? {}
       : { familySafety: familySafety(raw.familySafety, `${path}.familySafety`) }),
     ...(raw.wants === undefined ? {} : { wants: list(raw.wants, `${path}.wants`, thingWant) }),
+    ...(raw.work === undefined ? {} : { work: workPolicy(raw.work, `${path}.work`) }),
     ...(raw.repertoire === undefined
       ? {}
       : { repertoire: routineRepertoire(raw.repertoire, `${path}.repertoire`) }),
@@ -990,6 +1010,26 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
           decisionPoints: decisionPointsDeclaration(raw.decisionPoints, `${path}.decisionPoints`),
         }),
   };
+}
+
+/** Reads the durations and times of day; `validateWorkPolicy` checks everything else. */
+function workPolicy(input: unknown, path: string): WorkPolicy {
+  const raw = input as Record<string, unknown>;
+  if (raw === null || typeof raw !== "object") fail(path, "expected an object");
+  const span = (value: unknown, at: string) => {
+    const entry = object(value, ["startMs", "endMs"], at);
+    return {
+      startMs: decimal(entry.startMs, `${at}.startMs`),
+      endMs: decimal(entry.endMs, `${at}.endMs`),
+    };
+  };
+  return {
+    ...raw,
+    hours: span(raw.hours, `${path}.hours`),
+    turnMs: decimal(raw.turnMs, `${path}.turnMs`),
+    restMs: decimal(raw.restMs, `${path}.restMs`),
+    ...(raw.market === undefined ? {} : { market: span(raw.market, `${path}.market`) }),
+  } as WorkPolicy;
 }
 
 function familySafety(input: unknown, path: string): NonNullable<UtilityPolicy["familySafety"]> {
@@ -1211,6 +1251,9 @@ function entity(input: unknown, path: string): WorldEntity {
     "locationId",
     "containment",
     "resource",
+    "individual",
+    "made",
+    "partOf",
     "lifecycle",
   ]);
   const conversation =
@@ -1250,6 +1293,11 @@ function entity(input: unknown, path: string): WorldEntity {
       ? {}
       : { containment: containmentSchema.parse(raw.containment) }),
     ...(raw.resource === undefined ? {} : { resource: resourceSchema.parse(raw.resource) }),
+    ...(raw.individual === undefined ? {} : { individual: individualSchema.parse(raw.individual) }),
+    ...(raw.made === undefined ? {} : { made: z.literal(true).parse(raw.made) }),
+    ...(raw.partOf === undefined
+      ? {}
+      : { partOf: decodeOpaqueId(raw.partOf, "ObjectId", `${path}.partOf`) }),
     ...(raw.personality === undefined
       ? {}
       : { personality: personalitySchema.parse(raw.personality) }),

@@ -147,7 +147,8 @@ post-command state. Fast-forward ranges use actors' positions at advance end, pi
 without memory preparation or citations, before interpreted coordinate answers. Without scripts,
 interpreted objects describe coordinates, frame and space at step time; cognitive actors use up to
 20 current beliefs and accessible direct episodes. Ranking counts shared lowercase alphanumeric
-words of at least three characters, then memory kind and ID. After disclosure rules, `answers`
+words of at least three characters, then memory kind and ID. An optional `from` says who asks, and [regard](../../kernel/docs/deeds.md#regard) for them opens the
+answer or refuses it. After disclosure rules, `answers`
 records mode, answer, cited revisions and withheld rule IDs. Runtime search uses PostgreSQL rank.
 
 1. Kernel `foldWorldCognition` folds each call’s events from its starting state.
@@ -215,7 +216,8 @@ Pack rules run by default. After every kernel call, kernel `evaluateRules`
 ([rules](../../kernel/docs/rules.md)) evaluates the pack's rules over that call's transition, at the
 causal depth of the command that made it (0 for a step's own command).
 
-- Event and schedule rules read every call.
+- Event, perception and schedule rules read every call. A
+  [perception rule's](../../kernel/docs/characters.md) command runs as its character.
 - Threshold and geofence rules compare two states, so they read only calls that end where every advance
   mode stops: a command's or firing's call, the call reaching an advance's target, and a call reaching a
   time an event or schedule rule fires at. Each compares with the previous such point; each step starts
@@ -256,7 +258,7 @@ validates it like any step command.
 - A refused intent is recorded and never retried.
 
 `rules.firings` records firings in order: `{ call, firingId, ruleId, ruleVersion,
-depth, trigger: { kind, key, firedAt }, intent: { intentKey, commandType, commandVersion, payload },
+depth, trigger: { kind, key, firedAt, perceived? }, intent: { intentKey, commandType, commandVersion, payload },
 commandId, disposition, ... }`.
 
 - `call` is the kernel call whose transition fired it.
@@ -390,4 +392,4 @@ lifespan, resources and routines. Every advance variant splits at identical arri
 fast-forward durations include all kernel work, including authoring. Results include the workload and
 actual creation attribution; immigrants receive no invented scripted cognition or provider calls.
 
-[word-budget]: # (3540)
+[word-budget]: # (3570)

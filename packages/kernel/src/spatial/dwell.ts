@@ -132,9 +132,10 @@ export function dwellChanges<T>(
       return cancel(pending(payload.regionId!));
     case "lifecycle.died":
     case "object.settled":
+    case "character.arrived":
     case "object.retired": {
       const pose =
-        event.type === "object.settled"
+        event.type === "object.settled" || event.type === "character.arrived"
           ? state.entities.find((entity) => entity.objectId === objectId)?.pose
           : undefined;
       const inside = new Set(
@@ -217,4 +218,21 @@ export function validateDwellItem(state: WorldState, item: ScheduledItem<unknown
     !state.entities.some((entity) => entity.objectId === payload.objectId)
   )
     throw new RangeError("malformed remain-in-region schedule");
+}
+
+/** The dwell schedules of amounts an act made that left the world after `before`: they wait for no one now. */
+export function spentDwells<T>(
+  schedules: readonly ScheduledItem<T>[],
+  before: Pick<WorldState, "entities">,
+  state: Pick<WorldState, "entities">,
+): readonly ScheduledItem<T>[] {
+  if (before.entities === state.entities) return [];
+  return schedules.filter((item) => {
+    if (!isDwellItem(item)) return false;
+    const { objectId } = item.payload as unknown as DwellPayload;
+    return (
+      before.entities.some((entity) => entity.objectId === objectId && entity.made) &&
+      !state.entities.some((entity) => entity.objectId === objectId)
+    );
+  });
 }

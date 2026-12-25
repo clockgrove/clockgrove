@@ -199,6 +199,11 @@ it("decodes consolidated heads with an exact cited revision span and refuses mal
   expect(
     problem({ ...belief, status: "weakened", consolidationId, provenance: maintenance }),
   ).toBeUndefined();
+  const lastEvidence = { simulationTime: 41, revision: 7, epistemic: "hearsay" };
+  expect(decodeBeliefRevised({ ...consolidated, lastEvidence })).toMatchObject({ lastEvidence });
+  const unordered = { ...consolidated, lastEvidence: { ...lastEvidence, revision: -1 } };
+  for (const payload of [{ ...belief, lastEvidence }, unordered])
+    expect(problem(payload)).toBe("cognitive-provenance-missing");
 });
 
 it("decodes inaccessible episodes as separate private events with consolidation provenance", () => {

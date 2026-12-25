@@ -38,7 +38,7 @@ cost nothing. Talk among players has none either.
 ## Game
 
 A game is something players play inside a world. It says who is in it, how they take turns if they
-do, who it waits for, and how it ends. It has no clock of its own. The card game is a game in the
+do, who it waits for, and how it ends, which may be a win, a loss or neither. It has no clock of its own. The card game is a game in the
 town: it can wait for the player whose go it is while the town around it carries on. A world needs no
 game in it.
 
@@ -64,8 +64,8 @@ give them a meaning of their own: `pnpm check` refuses a document under `docs/` 
 ## What is not built yet
 
 This page says what the words mean, for new work to be built to. The contracts below say what runs
-today. A clock that moves with play, the skip and a game's own turn rule are not built yet in the
-living world.
+today. [Games](../packages/domain/docs/games.md) have players, endings and scores. A clock that moves
+with play, the skip and a game's own turn rule are not built yet in the living world.
 
 The private-game engine in `packages/simulator` is being retired. Add nothing to it.
 
@@ -169,6 +169,7 @@ doesn't link here.
 - [packages/domain/docs/component-composition.md](../packages/domain/docs/component-composition.md): the form world time takes
 - [packages/domain/docs/ecology.md](../packages/domain/docs/ecology.md): water settled up to now, and work done on a schedule
 - [packages/domain/docs/environment.md](../packages/domain/docs/environment.md): the length of a day and its phases
+- [packages/domain/docs/games.md](../packages/domain/docs/games.md): games in a living world, their players, endings and scores
 - [packages/domain/docs/lifecycle.md](../packages/domain/docs/lifecycle.md): ages, seasons and lifespans
 - [packages/domain/docs/plots.md](../packages/domain/docs/plots.md): growth settled up to now
 - [packages/domain/docs/rules.md](../packages/domain/docs/rules.md): a trigger that fires on a schedule
@@ -178,6 +179,7 @@ doesn't link here.
 - [packages/domain/docs/utility.md](../packages/domain/docs/utility.md): evidence that counts only from its time on
 - [packages/kernel/docs/beliefs.md](../packages/kernel/docs/beliefs.md): how long an adopted policy lasts
 - [packages/kernel/docs/carrying.md](../packages/kernel/docs/carrying.md): what a visitor can carry, private games included
+- [packages/kernel/docs/characters.md](../packages/kernel/docs/characters.md): how long a talk holds a character
 - [packages/kernel/docs/commons.md](../packages/kernel/docs/commons.md): guests' plots, rooms and votes
 - [packages/kernel/docs/containment.md](../packages/kernel/docs/containment.md): needs and growth settled up to a change of shelter
 - [packages/kernel/docs/ecology.md](../packages/kernel/docs/ecology.md): the order of growth, spoilage and weather at one time

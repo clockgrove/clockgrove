@@ -3,6 +3,7 @@ import {
   AuthorizationRefusedError,
   BranchRefusedError,
   CanonicalNodeError,
+  commonsReceipt,
   computePayloadHash,
   decodeVisitorTransition,
   encodeCanonicalNode,
@@ -23,24 +24,34 @@ import {
   type RuntimeResponseCode,
   runtimeLogRecord,
   type SafetyRuleName,
+  soundCue,
+  soundReceipt,
   speechReceipt,
   VISITOR_ANSWER,
   VISITOR_BRING,
+  VISITOR_COMMONS,
   VISITOR_HEARING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_SENSE,
+  VISITOR_SOUND,
   VISITOR_SPEECH,
+  VISITOR_TEAR,
   VISITOR_TRANSITION,
   VISITOR_USE,
   VISITOR_WITHDRAW,
+  VISITOR_WRITE,
   type VisitorOffer,
   type VisitorRefereePayload,
   type VisitorUsePayload,
+  validSpeechText,
+  validWriting,
   type WorldCommandResult,
   WorldContinuationPendingError,
+  WRITING_LENGTH,
   withoutActBelief,
+  withoutGames,
 } from "@clockgrove/application";
 import {
   type ActorHouseholdRequest,
@@ -146,6 +157,7 @@ import { isGuestPrincipal } from "./guest-shared.js";
 import {
   DECLINED_LINE,
   decodeGuestTalkRequest,
+  guestSaidId,
   guestTalkId,
   guestThread,
   guestTurnContext,
@@ -300,6 +312,21 @@ export interface RuntimeOwnerBindings extends RouteBindings {
     context: TrustedContext,
     event: string,
   ) => Promise<Openable | undefined>;
+  /** Keeps a writing's checked words apart from the journal, for the command that names their id. */
+  readonly writings?: {
+    /** The id that stands for a command's words, and only for those (`heldWordsId`). */
+    id(kind: "writing" | "attempt", commandId: string, words: string): Promise<string>;
+    /** False when the command already holds other words. */
+    hold(
+      scope: RuntimeScope,
+      context: TrustedContext,
+      writing: string,
+      words: string,
+    ): Promise<boolean>;
+    drop(scope: RuntimeScope, context: TrustedContext, writing: string): Promise<void>;
+  };
+  /** Erases the file and words of a thing just torn up; what fails is tried again by the cron. */
+  readonly eraseTorn?: (thing: string) => Promise<void>;
   /** The optional media desk (`MEDIA_DESK`); absent or `invalid`, every media route answers off. */
   readonly mediaDesk?: MediaDeskPort | "invalid" | undefined;
   readonly observation?: {
@@ -692,13 +719,16 @@ export class RuntimeWorker {
     let visitor: WorldCommandInput["command"] | undefined;
     let scope: RuntimeScope | undefined;
     let chosen: ChosenAct | undefined;
+    let said: string | undefined;
     const answer = await this.submitWorldCommand(
       request,
       note,
       async () => {
         // Read from a copy: an act the player's words become is asked for with the same request.
-        const input = decodeWorldCommandInput(await request.clone().json());
+        let input = decodeWorldCommandInput(await request.clone().json());
         scope = input.scope;
+        let writing: HeldWords | undefined;
+        let attempt: HeldWords | undefined;
         let sensitive: readonly string[] | undefined;
         let heard: readonly string[] | undefined;
         let seen: readonly string[] | undefined;
@@ -710,12 +740,12 @@ export class RuntimeWorker {
           const { causalRootActionId, immediateCauseId } = input.command.attribution;
           const causes = [causalRootActionId, ...(immediateCauseId ? [immediateCauseId] : [])];
           // A bring or a withdrawal names its item by a random id, which is no text of the caller's.
-          const said =
+          const leaves =
             input.command.type === VISITOR_BRING || input.command.type === VISITOR_WITHDRAW
               ? []
               : stringLeaves(input.command.payload);
           const texts = [
-            ...said,
+            ...leaves,
             ...stringLeaves(input.command.context),
             input.command.commandId,
             ...causes,
@@ -725,23 +755,45 @@ export class RuntimeWorker {
           // A referee attempt and a sense are answered to their sender alone; other text is heard.
           // Metadata is judged unless it is a generated ID, and is always heard: the command ID
           // names the events, and the cause of a sound, that others are delivered.
-          const payload = said;
           const metadata = [
             ...stringLeaves(input.command.context).filter((leaf) => !CONTEXT_KEYS.has(leaf)),
             input.command.commandId,
             ...causes,
           ].filter((id) => !generatedId(id));
           if (senderOnlyVisitorCommand(input.command.type)) {
-            seen = payload;
+            seen = leaves;
             if (metadata.length > 0) heard = metadata;
-          } else heard = [...payload, ...metadata];
+          } else heard = [...leaves, ...metadata];
           if (texts.some((text) => findSensitiveText(text).length > 0)) sensitive = texts;
+          // The words can be erased, so from here on the command carries only their id. An attempt in
+          // words alone may become a writing, so it holds its own the same way.
+          let payload: object | undefined;
+          const { commandId } = input.command;
+          if (input.command.type === VISITOR_WRITE) {
+            writing = await this.holdWords("writing", commandId, writingOf(input.command));
+            const { target } = input.command.payload as { target?: unknown };
+            payload = { schemaVersion: 1, target, writing: writing.id };
+          } else if (input.command.type === VISITOR_REFEREE && this.bindings.writings) {
+            const words = attemptOf(input.command);
+            if (words !== undefined) attempt = await this.holdWords("attempt", commandId, words);
+            if (attempt) payload = { schemaVersion: 1, held: attempt.id };
+          }
+          if (payload) {
+            input = {
+              ...input,
+              command: { ...input.command, payload } as WorldCommandInput["command"],
+            };
+            visitor = input.command;
+          }
+          said = attempt?.words;
         }
         return {
           input: { ...input, ...(mcpClientId === undefined ? {} : { mcpClientId }) },
           ...(sensitive === undefined ? {} : { sensitive }),
           ...(heard === undefined ? {} : { heard }),
           ...(seen === undefined ? {} : { seen }),
+          ...(writing === undefined ? {} : { writing }),
+          ...(attempt === undefined ? {} : { attempt }),
         };
       },
       (result, replayed, _personaId, context) => {
@@ -752,6 +804,7 @@ export class RuntimeWorker {
             offer: value.chosen,
             spaceId: value.visitorSpaceId,
             context,
+            ...(said !== undefined && { said }),
             ...(mcpClientId !== undefined && { mcpClientId }),
           };
         return worldResult(note, result, replayed, visitor);
@@ -770,9 +823,16 @@ export class RuntimeWorker {
     request: Request,
     note: RequestNote,
     scope: RuntimeScope,
-    { attemptId, offer, spaceId, context, mcpClientId }: ChosenAct,
+    { attemptId, offer, spaceId, context, said, mcpClientId }: ChosenAct,
   ): Promise<Response> {
-    const { act, says, type, payload, resident, heard: composed, invited } = offer;
+    const { act, says, type, resident, heard: composed, invited, writes } = offer;
+    const id = `${attemptId}:act`;
+    // The choice says where in the player's words the writing stands: they themselves are in no record.
+    const writing =
+      writes && said !== undefined
+        ? await this.holdWords("writing", id, said.slice(writes.from, writes.to))
+        : undefined;
+    const payload = writing ? { ...offer.payload, writing: writing.id } : offer.payload;
     const { personaId, worldMembershipId } = context;
     if (personaId === undefined || worldMembershipId === undefined)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
@@ -782,6 +842,8 @@ export class RuntimeWorker {
         encodeCanonicalNode({ ...result, value: { ...result.value, ruling, ...extra } }),
         worldResultStatus(result),
       );
+    // A sound aimed at a resident is answered as words to it are, but it holds no words of theirs.
+    const sound = type === VISITOR_SOUND ? soundTo(payload) : undefined;
     if (resident) {
       const headers = new Headers(request.headers);
       headers.delete("content-length");
@@ -793,29 +855,51 @@ export class RuntimeWorker {
           ...scope,
           actorId: resident.id,
           messageId: attemptId,
-          text: payload.text,
+          text: sound ? sound.cue : payload.text,
         }),
       });
-      const answered = await this.guestTalk(talk, note, spaceId);
-      if (!answered.ok) return answered;
-      const value = { status: "committed", visitorSpaceId: spaceId, ruling };
-      const talked = { resident, answer: await answered.json() };
-      return jsonResponse(
-        encodeCanonicalNode({
-          commandId: attemptId,
-          outcome: "committed",
-          value: { ...value, talked },
-          events: [],
-        }),
-        200,
-      );
+      const answered = await this.guestTalk(talk, note, spaceId, sound);
+      if (answered?.ok) {
+        const value = { status: "committed", visitorSpaceId: spaceId, ruling };
+        const talked = { resident, answer: await answered.json() };
+        return jsonResponse(
+          encodeCanonicalNode({
+            commandId: attemptId,
+            outcome: "committed",
+            value: { ...value, talked },
+            events: [],
+          }),
+          200,
+        );
+      }
+      if (answered) return answered;
+      // No one there can take a turn: the sound is made, and heard, all the same.
+      delete note.code;
+      delete note.failureClass;
+      delete note.outcome;
     }
     const speech = typeof payload.text === "string" ? [payload.text] : undefined;
-    const heard = speech ?? composed;
-    const id = `${attemptId}:act`;
+    const heard = writing ? [writing.words] : (speech ?? composed);
     const { correlationId } = context;
     const who = { ...context, personaId, worldMembershipId };
-    const command = { scope, who, correlationId, id, type, payload, mcpClientId, spaceId, invited };
+    const own =
+      resident && sound
+        ? // The first line of the talk it would have begun, byte for byte: whichever route made the
+          // sound, asking again finds that receipt.
+          {
+            id: guestSaidId(
+              guestTalkId(context.principalId, {
+                scope,
+                actorId: decodeOpaqueId(resident.id, "ObjectId"),
+                messageId: attemptId,
+              }),
+            ),
+          }
+        : { id, mcpClientId };
+    const command = {
+      ...{ scope, who, correlationId, type, payload, spaceId, invited, writing },
+      ...own,
+    };
     for (let attempt = 1; ; attempt++) {
       let result: WorldCommandResult | undefined;
       const response = await this.visitorCommand(
@@ -853,6 +937,10 @@ export class RuntimeWorker {
           readonly heard?: readonly string[];
           /** A visitor's texts only its sender sees; judged in the background, never held. */
           readonly seen?: readonly string[];
+          /** Words others will read on a thing, kept apart from the command that names their id. */
+          readonly writing?: HeldWords;
+          /** An attempt's words, kept apart until it is settled. */
+          readonly attempt?: HeldWords;
         }
       | {
           readonly resourceError:
@@ -1024,6 +1112,10 @@ export class RuntimeWorker {
         note.code = "world_mode_refused";
         return jsonResponse({ error: "world_mode_refused", ...prepared.mode }, 409);
       }
+      if (decoded.writing !== undefined) {
+        const unsafe = this.freeTextSafety(context, note);
+        if (unsafe !== undefined) return unsafe;
+      }
       // A stored command was judged when it was first sent; its replay answers without a new call.
       if (decoded.heard !== undefined) {
         const held = await this.personalDetails(decoded.heard, input.scope, context, note, request);
@@ -1037,13 +1129,21 @@ export class RuntimeWorker {
           context,
         });
       const submission = input;
-      const result = await withTrace(
-        {
-          ...(currentTrace() ?? { traceId: freshTraceId() }),
-          commandId: submission.command.commandId,
-        },
-        () => bindings.submit(submission, context),
-      );
+      const submit = () =>
+        withTrace(
+          {
+            ...(currentTrace() ?? { traceId: freshTraceId() }),
+            commandId: submission.command.commandId,
+          },
+          () => bindings.submit(submission, context),
+        );
+      const held = decoded.writing ?? decoded.attempt;
+      const result =
+        held === undefined
+          ? await submit()
+          : await this.submitHeld(submission, context, held, submit);
+      if (submission.command.type === VISITOR_TEAR && result.outcome === "committed")
+        await this.eraseTorn(result);
       return answer(result, undefined, context.personaId, context);
     } catch (error) {
       return this.worldCommandFailure(
@@ -1053,6 +1153,48 @@ export class RuntimeWorker {
         input !== undefined && isVisitorCommand(input.command.type),
       );
     }
+  }
+
+  /** Words as a command names them: their id stands for them, so changed words are another command. */
+  private async holdWords(
+    kind: "writing" | "attempt",
+    commandId: string,
+    words: string,
+  ): Promise<HeldWords> {
+    const { writings } = this.bindings;
+    if (writings === undefined) throw new WorldOwnerUnavailableError();
+    return { id: await writings.id(kind, commandId, words), words };
+  }
+
+  /** Holds a command's words while it is decided; only a writing on a thing keeps them. */
+  private async submitHeld(
+    { scope, command }: WorldCommandInput,
+    context: TrustedContext,
+    { id, words }: HeldWords,
+    submit: () => Promise<WorldCommandResult>,
+  ): Promise<WorldCommandResult> {
+    const { writings } = this.bindings;
+    if (writings === undefined) throw new WorldOwnerUnavailableError();
+    if (!(await writings.hold(scope, context, id, words)))
+      throw new CommandIdempotencyInvariantError(command.commandId);
+    let placed = false;
+    try {
+      const result = await submit();
+      placed = command.type === VISITOR_WRITE && result.outcome === "committed";
+      return result;
+    } finally {
+      // An act that commits after this finds its words gone and fails; words already placed stay.
+      if (!placed) await writings.drop(scope, context, id).catch(() => undefined);
+    }
+  }
+
+  /** The torn thing is closed to everyone already; the desk and the world now erase what it held. */
+  private async eraseTorn({ events }: WorldCommandResult): Promise<void> {
+    const torn = events.find(({ type }) => type === VISITOR_USE);
+    if (torn)
+      await this.bindings
+        .eraseTorn?.((torn.payload as VisitorUsePayload).targetId)
+        .catch(() => undefined);
   }
 
   worldCommandFailure(
@@ -1153,12 +1295,25 @@ export class RuntimeWorker {
    * the author's plain line and no cause, unless moderation refused it: then no one speaks, and the
    * guest is told. Words a spent budget left unjudged are not kept: they get the plain line alone.
    */
+  guestTalk(request: Request, note: RequestNote): Promise<Response>;
+  /**
+   * With a sound in place of a line, undefined when no turn can begin. This call then made no sound,
+   * but an earlier one may have, under the same `guestSaidId`.
+   */
+  guestTalk(
+    request: Request,
+    note: RequestNote,
+    spaceId: SpaceId,
+    sound: SoundTo | undefined,
+  ): Promise<Response | undefined>;
   async guestTalk(
     request: Request,
     note: RequestNote,
     /** The room the guest's words were said in, when they were chosen as talk there. */
     spaceId?: SpaceId,
-  ): Promise<Response> {
+    /** The sound the guest makes at the resident, which has no words. */
+    sound?: SoundTo,
+  ): Promise<Response | undefined> {
     try {
       const identified = await this.authenticator.identify(request.clone());
       const talk = decodeGuestTalkRequest(await request.clone().json());
@@ -1183,6 +1338,7 @@ export class RuntimeWorker {
       if (unsafe !== undefined) return unsafe;
       const talkId = guestTalkId(context.principalId, talk);
       const who = { ...context, personaId, worldMembershipId };
+      const first = sound ?? { type: "visitor.say", fields: { text: talk.text, actorId } };
       // A talk whose first line is recorded is answered as it was, though the resident died since.
       const begun = async () => {
         const said = await this.prepareVisitorCommand(
@@ -1190,20 +1346,24 @@ export class RuntimeWorker {
             scope,
             who,
             correlationId: metadata.correlationId,
-            id: `${talkId}:said`,
-            type: "visitor.say",
-            payload: { schemaVersion: 1, text: talk.text },
+            id: guestSaidId(talkId),
+            type: first.type,
+            payload: { schemaVersion: 1, ...first.fields },
           },
           context.principalId,
           identified.identity.externalIdentityId,
         );
         return said.stored?.value.status === "committed";
       };
-      const voice = await this.addressed(scope, actorId, context, note, begun);
-      if (voice instanceof Response) return voice;
+      const voice = await this.addressed(scope, actorId, context, note, begun).catch((error) => {
+        if (sound === undefined || !(error instanceof EntitySelectionUnavailableError)) throw error;
+        return this.observationRefusal(note, error);
+      });
+      if (voice instanceof Response) return sound ? undefined : voice;
       const { conversations: stores, turns: owners } = this.bindings;
       const plainLine = this.bindings.worldCommands?.plainLine;
       if (stores === undefined || owners === undefined || plainLine === undefined) {
+        if (sound) return undefined;
         note.outcome = "unavailable";
         return jsonResponse({ error: "conversation_unavailable" }, 503);
       }
@@ -1228,7 +1388,8 @@ export class RuntimeWorker {
           suffix === "said" || suffix === "plain" ? spaceId : undefined,
         );
       const sayNote: RequestNote = { ids: {}, authorization: "not_evaluated" };
-      const say = await line("said", "visitor.say", { text: talk.text }, [talk.text], sayNote);
+      const heardWords = sound ? undefined : [talk.text];
+      const say = await line("said", first.type, first.fields, heardWords, sayNote);
       if (say instanceof Response && sayNote.spent !== true) return say;
       const said = say instanceof Response ? undefined : say;
       note.outcome = "committed";
@@ -1446,6 +1607,7 @@ export class RuntimeWorker {
           input: prepared.input,
           prepared,
           ...(heard !== undefined && { heard }),
+          ...(built.writing && { writing: built.writing }),
           ...(heard?.some((text) => findSensitiveText(text).length > 0) && { sensitive: heard }),
         };
       },
@@ -1715,6 +1877,43 @@ export class RuntimeWorker {
   }
 }
 
+/** A sound made at a resident: the command it is, and the server's words that tell the resident. */
+interface SoundTo {
+  readonly type: typeof VISITOR_SOUND;
+  readonly fields: { readonly action: unknown };
+  readonly cue: string;
+}
+
+/** Words kept apart from the journal, and the id a command and its event carry in their place. */
+interface HeldWords {
+  readonly id: string;
+  readonly words: string;
+}
+
+function writingOf({ payload }: WorldCommandInput["command"]): string {
+  const { text } = payload as { text?: unknown };
+  if (!validWriting(text) || Object.keys(payload as object).length !== 3)
+    throw new ContractDecodeError(
+      "payload",
+      `expected a target and 1 to ${WRITING_LENGTH} characters`,
+    );
+  return text;
+}
+
+/** The words of an attempt that is nothing else; one that names a thing or confirms is a strike. */
+function attemptOf({ payload }: WorldCommandInput["command"]): string | undefined {
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const { action, held } = payload as { action?: unknown; held?: unknown };
+  // Only this worker names held words.
+  if (held !== undefined) throw new ContractDecodeError("payload", "expected an action");
+  return validSpeechText(action) && Object.keys(payload).length === 2 ? action : undefined;
+}
+
+function soundTo({ action }: VisitorOffer["payload"]): SoundTo {
+  const { kind } = action as { kind: Parameters<typeof soundCue>[0] };
+  return { type: VISITOR_SOUND, fields: { action }, cue: soundCue(kind) };
+}
+
 /** A command context's own field names, which its string leaves include. */
 const CONTEXT_KEYS: ReadonlySet<string> = new Set(["version", "correlationId", "requestId"]);
 
@@ -1740,6 +1939,8 @@ interface ChosenAct {
   readonly offer: VisitorOffer;
   readonly spaceId: SpaceId;
   readonly context: TrustedContext;
+  /** The player's words, when the record of the choice leaves them out. */
+  readonly said?: string;
   readonly mcpClientId?: string;
 }
 
@@ -1760,6 +1961,8 @@ interface BuiltVisitorCommand {
   readonly spaceId?: SpaceId | undefined;
   /** The invitations the act rewrites, checked with it. */
   readonly invited?: VisitorOffer["invited"];
+  /** The words of a writing, kept apart from the command that names their id. */
+  readonly writing?: HeldWords | undefined;
 }
 
 /** A world command's committed or rejected receipt, new or (`replayed`) stored. */
@@ -1773,7 +1976,7 @@ function worldResult(
   if (result.value.status === "committed") note.revision = result.value.revision;
   const visible = {
     ...result,
-    events: result.events
+    events: withoutGames(result.events, visitor?.type)
       .filter(({ type }) => type !== VISITOR_HEARING && type !== VISITOR_SENSE)
       .map(withoutActBelief),
   };
@@ -1805,6 +2008,8 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     }
     if (event.type === VISITOR_SPEECH) return speechReceipt(event);
     if (event.type === VISITOR_MEDIA) return mediaReceipt(event);
+    if (event.type === VISITOR_COMMONS) return commonsReceipt(event);
+    if (event.type === VISITOR_SOUND) return soundReceipt(event);
     if (event.type === VISITOR_MOBILITY) {
       // Witnesses, nested contents and policy scopes belong to the journal.
       const payload = { kind: (event.payload as { kind: string }).kind };
@@ -1813,10 +2018,16 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     // A successful use records resolved object IDs. Return the visitor's public operands.
     if (event.type === VISITOR_USE || event.type === VISITOR_REFEREE) {
       if (event.type === VISITOR_USE) {
+        if (command.type === VISITOR_TEAR) {
+          const { deed: _deed, ...torn } = event.payload as VisitorUsePayload;
+          const { target: targetId } = command.payload as { target: string };
+          const payload = withoutLead({ ...torn, targetId });
+          return { ...event, payload, payloadHash: computePayloadHash(payload) };
+        }
         // An asked act names its operands within what was asked.
         const { action = command.payload } = command.payload as { action?: unknown };
         const { toolId, targetId } = action as VisitorUsePayload;
-        const { asked: _character, ...used } = event.payload as VisitorUsePayload;
+        const { asked: _character, deed: _deed, ...used } = event.payload as VisitorUsePayload;
         const payload = withoutLead({ ...used, toolId, targetId });
         return { ...event, payload, payloadHash: computePayloadHash(payload) };
       }

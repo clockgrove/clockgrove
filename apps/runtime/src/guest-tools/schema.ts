@@ -9,11 +9,14 @@ export const ticket = {
   description:
     "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong.",
 } as const;
-export function object(properties: Record<string, JsonSchemaType>): JsonSchemaType {
+export function object(
+  properties: Record<string, JsonSchemaType>,
+  optional: readonly string[] = [],
+): JsonSchemaType {
   return {
     type: "object",
     properties,
-    required: Object.keys(properties),
+    required: Object.keys(properties).filter((key) => !optional.includes(key)),
     additionalProperties: false,
   };
 }

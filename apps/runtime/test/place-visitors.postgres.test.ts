@@ -25,6 +25,7 @@ import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import {
   advanceCommand,
+  byKey,
   commandRequest,
   type DatabaseFixture,
   provisionTestWorld,
@@ -58,7 +59,7 @@ const written = (sql: (query: string) => Promise<string>) =>
 
 const untimed = (value: unknown) =>
   JSON.stringify(value, (key, item: unknown) =>
-    key === "recordedAt" ? undefined : typeof item === "bigint" ? `${item}n` : item,
+    key === "recordedAt" ? undefined : typeof item === "bigint" ? `${item}n` : byKey(item),
   );
 
 async function addVisitor({ sql, target }: Visitors, name: string): Promise<Visitor> {
@@ -144,6 +145,7 @@ function visit(alice: Visitor) {
       at: true,
     },
     { key: "say", by: alice, type: "visitor.say", input: { text: "Thank you" } },
+    { key: "sing", by: alice, type: "visitor.sound", input: { action: { kind: "sing" } } },
     { key: "up", by: alice, input: "north", at: true },
     { key: "far", type: "visitor.whisper", input: { text: "Gone?", recipient: to } },
     { key: "snuff", type: "visitor.sense", input: sense("extinguish", "beacon.hammer") },

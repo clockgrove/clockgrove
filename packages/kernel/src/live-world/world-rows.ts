@@ -425,6 +425,8 @@ export interface LiveRows<TState> {
   readonly stage: (next: TState) => StagedRows;
   /** The place an act on `seeds` runs on, or `undefined` (or a `whole` place) for the whole state. */
   readonly place?: (seeds: PlaceSeeds) => LivePlace<TState> | undefined;
+  /** The live state as it stands, to read whole after it has moved on; without it, `state` is read. */
+  readonly version?: () => { readonly state: () => TState };
   /** The report of an act that read the whole state and was refused before it wrote anything. */
   readonly wholeRead?: () => RowAccessReport;
 }
@@ -746,8 +748,8 @@ function isSubsequence(keys: readonly string[], items: readonly (readonly [strin
 
 /**
  * Events whose reducer reads only the things they name, those things' place and the header, which
- * holds the clock, the weather, its environment, the surface zones, promises, orders, trades,
- * plots, processes and confrontations; a birth also asks what the world holds elsewhere. The edits an
+ * holds the clock, the weather, its environment, the surface zones, promises, orders, trades, plots,
+ * claims, the commons, processes and confrontations; a birth also asks what the world holds elsewhere. The edits an
  * author makes to the world itself are not among them.
  */
 const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
@@ -784,6 +786,10 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "belief.acted",
   "resource.consumed",
   "resource.transferred",
+  "amount.divided",
+  "amount.joined",
+  "amount.made",
+  "amount.settled",
   "resource.spoiled",
   "resource.appeared",
   "resource.weather-integrated",
@@ -796,6 +802,10 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "object.created",
   "portal.opened",
   "portal.closed",
+  "claim.tended",
+  "claim.lapsed",
+  "plot.claimed",
+  "plot.released",
   "plot.granted",
   "plot.watered",
   "plot.cleared",
@@ -803,6 +813,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "plot.seeds-gathered",
   "trade.offered",
   "trade.settled",
+  "trade.declined",
   "trade.withdrawn",
   "process.command-attempted",
   "confrontation.started",
@@ -815,6 +826,12 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "order.stopped",
   "order.arrived",
   "order.reported",
+  "character.turned",
+  "character.called",
+  "character.left",
+  "character.arrived",
+  "exchange.opened",
+  "exchange.ended",
   "social.promised",
   "social.promise-kept",
   "social.promise-broken",
@@ -868,11 +885,20 @@ const REPLAYED_REFERENCES = [
   "granteeActorId",
   "promisorId",
   "recipientId",
+  "towardId",
 ] as const;
+
+const HEADER_ONLY: ReadonlySet<string> = new Set([
+  "confrontation.started",
+  "confrontation.opened",
+  "character.turned",
+  "character.called",
+  "character.left",
+]);
 
 /** Whether an event changes the header alone, so every thing it names is only asked about. */
 const asksOnly = (type: string): boolean =>
-  type.startsWith("social.") || type === "confrontation.started" || type === "confrontation.opened";
+  type.startsWith("social.") || type.startsWith("exchange.") || HEADER_ONLY.has(type);
 
 /** What a replayed event reads: its things with their place, and what it only asks about. */
 function replaySeeds(event: WorldEvent): PlaceSeeds {
@@ -885,6 +911,9 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
   const ids = (values: readonly unknown[]): string[] =>
     values.filter((id): id is string => typeof id === "string");
   const things = ids([
+    ...(event.type === "amount.made"
+      ? [...event.payload.used, event.payload.made].map(({ objectId }) => objectId)
+      : []),
     ...REPLAYED_THINGS.map((name) => (name === "portalId" && crosses ? undefined : payload[name])),
     ...(isRecord(object)
       ? [
@@ -911,6 +940,9 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
   // Someone who does what they promised goes with all they carry, to a bare spot in another room.
   if (event.type === "social.promise-kept" && event.payload.task !== undefined)
     return { named: taskThings(event.payload) };
+  // So does a character that goes by its own rule, with whoever it leads.
+  if (event.type === "character.arrived")
+    return { named: [event.payload.objectId, ...(event.payload.along ?? [])] };
   return asksOnly(event.type) ? { referenced: [...things, ...referenced] } : { things, referenced };
 }
 
@@ -1106,6 +1138,14 @@ export class LiveWorld implements LiveRows<WorldState> {
         throw new RowStoreError("a world's clock never moves back");
       return { simulationTime };
     });
+  }
+
+  /**
+   * Changes fields of the state that belong to no thing, which their owner has validated, after an act
+   * and beside it. Writes the header row alone.
+   */
+  amend(fields: Pick<WorldState, "games" | "revision" | "simulationTime">): void {
+    this.#onHeader(() => fields);
   }
 
   /** Changes the header row's own fields, reading and writing that row alone. */
@@ -1446,6 +1486,7 @@ export class LiveWorld implements LiveRows<WorldState> {
         keys.map((key) => rows.get(key)),
       );
     }
+    const indexes = this.#indexes;
     return {
       state: createWorldState(state as unknown as WorldState),
       header,
@@ -1457,6 +1498,13 @@ export class LiveWorld implements LiveRows<WorldState> {
           this.#rows.count("asset-binding") -
           itemsAt(state, WORLD_ROW_COLLECTIONS.find(({ table }) => table === "asset-binding")!)
             .length,
+        get made(): number {
+          let here = 0;
+          for (const { made } of things.values()) if (made === true) here += 1;
+          return indexes.count("made", "made") - here;
+        },
+        individual: (name: string): boolean =>
+          indexes.some("individual", name, (key) => !things.has(key)),
         holds: (id: string): boolean =>
           !things.has(id) && this.#rows.value("thing", id) !== undefined,
         names: (id: string): boolean =>

@@ -1,8 +1,10 @@
 import { AuthorizationRefusedError, type InstalledVisitorPolicy } from "@clockgrove/application";
 import type { BringingPolicy, MediaKind } from "@clockgrove/contracts";
+import type { AmountsPolicy, WorldBehaviorPolicy } from "@clockgrove/domain";
 import { indexVisitorMap } from "@clockgrove/kernel";
 import type { InstalledWorldResources } from "@clockgrove/persistence";
 import {
+  BEHAVIOR_POLICY_TYPE,
   decodeResource,
   parseVisitorPolicy,
   type SpaceEntry,
@@ -22,6 +24,13 @@ export function visitorPolicyOf(policies: readonly unknown[]) {
   return policy === undefined ? undefined : parseVisitorPolicy(policy);
 }
 
+/** The world's behavior policy among its installed `policies`. */
+export function behaviorPolicyOf(policies: readonly unknown[]): WorldBehaviorPolicy | undefined {
+  return (policies as readonly { type?: unknown; policy?: WorldBehaviorPolicy }[]).find(
+    (value) => value?.type === BEHAVIOR_POLICY_TYPE,
+  )?.policy;
+}
+
 /** The media kinds the world's visitor policy allows; none without a policy or a declaration. */
 export function allowedMediaOf(policies: readonly unknown[]): readonly MediaKind[] {
   return visitorPolicyOf(policies)?.allowedMedia ?? [];
@@ -37,26 +46,43 @@ export function bringingOf(policies: readonly unknown[]): BringingPolicy | undef
   return visitorPolicyOf(policies)?.bringing;
 }
 
+/** The installed pack's rooms, each with the frame it is laid out on. */
+export function installedSpaces({ resources }: Pick<InstalledWorldResources, "resources">) {
+  return resources
+    .filter(({ kind }) => kind === "spaces")
+    .map(({ content, path, id, version }) => {
+      // Installed resources have passed pack validation. A root omits parent on disk.
+      const { frame, parent } = decodeResource(content, path) as Pick<
+        SpaceEntry,
+        "frame" | "parent"
+      >;
+      return { id, version, frame, parent: parent ?? null };
+    });
+}
+
+/** The kinds the world's behavior policy says come in amounts. */
+function declaredAmounts({ resources }: InstalledWorldResources): AmountsPolicy | undefined {
+  for (const { kind, content, path } of resources) {
+    if (kind !== "policies") continue;
+    const value = decodeResource(content, path) as { type?: unknown; policy?: unknown };
+    if (value?.type === BEHAVIOR_POLICY_TYPE) return (value.policy as WorldBehaviorPolicy).amounts;
+  }
+  return undefined;
+}
+
 export function installedVisitors(installed: InstalledWorldResources): InstalledVisitorPolicy {
   for (const resource of installed.resources) {
     if (resource.kind !== "policies") continue;
-    const policy = visitorPolicyOf([decodeResource(resource.content, resource.path)]);
-    if (policy) {
+    const declared = visitorPolicyOf([decodeResource(resource.content, resource.path)]);
+    if (declared) {
+      const amounts = declaredAmounts(installed);
+      const policy = amounts === undefined ? declared : { ...declared, amounts };
       // The pack is indexed as it is loaded, so not even the first act on a kept world walks it.
       indexVisitorMap(policy);
       return {
         contentHash: installed.contentHash,
         policy,
-        spaceDefinitions: installed.resources
-          .filter(({ kind }) => kind === "spaces")
-          .map(({ content, path, id, version }) => {
-            // Installed resources have passed pack validation. A root omits parent on disk.
-            const { frame, parent } = decodeResource(content, path) as Pick<
-              SpaceEntry,
-              "frame" | "parent"
-            >;
-            return { id, version, frame, parent: parent ?? null };
-          }),
+        spaceDefinitions: installedSpaces(installed),
       };
     }
   }

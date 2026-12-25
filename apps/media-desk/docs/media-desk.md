@@ -1,14 +1,14 @@
 # Media desk
 
-The media desk is an optional Node service that a world owner runs beside the world. A player sends it a photo or a voice recording together with a ticket the world signed. The desk holds the file in memory, checks it, makes a fresh copy, writes words for it and hands the copy to a `Keeper`. A file that fails a check, whose check cannot run, or that runs out of time is deleted, and the sender gets a fixed sentence that names only the category. The world itself never holds or serves media.
+The media desk is an optional Node service that a world owner runs beside the world. It takes a photo or a voice recording only from the world, on a one-use request the world signed for one player's file. The desk holds the file in memory, checks it, makes a fresh copy, writes words for it and hands the copy to a `Keeper`. A file that fails a check, whose check cannot run, or that runs out of time is deleted, and the sender gets a fixed sentence that names only the category. The world passes the file on and never holds it.
 
 The desk is a Node service, not a Worker: sharp is a native module, and the HEIC decoder needs WebAssembly and more memory than a Worker gives.
 
 ## What ships when
 
-- **Part 1:** the desk library (`src/desk.ts`), the HTTP server (`src/server.ts`), tickets, cleaning, the words checks, the production adapters and an in-memory ledger. There is no `main.ts`, so part 1 cannot be deployed on its own.
+- **Part 1:** the desk library (`src/desk.ts`), the HTTP server (`src/server.ts`), tokens, cleaning, the words checks, the production adapters and an in-memory ledger. There is no `main.ts`, so part 1 cannot be deployed on its own.
 - **Part 2:** keeping through GroveStore 1.2.0 (`src/keep.ts`): the keeper, the durable ledger and the shared used-token store, plus `src/main.ts`, which composes and starts the desk. See [Keeping through GroveStore](#keeping-through-grovestore).
-- **Part 3:** the world side ([protocol](../../../docs/protocols/media-desk.md)). The world signs tickets and requests, accepts only a receipt the desk signed and deploys nothing for the desk unless it turns it on. Its infrastructure makes the desk's bucket, with a one-day expiry rule on `hold/`, and its deploy runs the desk beside the world ([running a world's desk](../../../docs/runbooks/media-desk-deploy.md)).
+- **Part 3:** the world side ([protocol](../../../docs/protocols/media-desk.md)). The world signs its requests, accepts only a receipt the desk signed and deploys nothing for the desk unless it turns it on. Its infrastructure makes the desk's bucket, with a one-day expiry rule on `hold/`, and its deploy runs the desk beside the world ([running a world's desk](../../../docs/runbooks/media-desk-deploy.md)).
 
 `memoryLedger()` stays for tests; a deployed desk keeps counts, spend and appeals with `groveLedger`.
 
@@ -18,34 +18,34 @@ All tokens are JWTs signed with EdDSA (Ed25519) and checked with `jose` 6.3.1 (`
 
 | Token | Signed by | `typ` | `aud` | Claims, exactly | Lifetime |
 | --- | --- | --- | --- | --- | --- |
-| Upload ticket | world | `media-ticket+jwt` | `clockgrove-media-desk` | `iss` (world), `aud`, `sub` (sender), `kind` (`photo` or `sound`), `mode` (`invited` or `open`), `keep` (`file` or `words`), `filters` (below), `iat`, `exp`, `jti` | at most 600 s |
+| Intake request | world | `media-intake+jwt` | `clockgrove-media-desk` | `iss` (world), `aud`, `sub` (sender), `kind` (`photo` or `sound`), `mode` (`invited` or `open`), `keep` (`file` or `words`), `filters` (below), `iat`, `exp`, `jti` | at most 300 s |
 | File request | world | `media-file+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub` (the player it is for), `item`, `iat`, `exp`, `jti` | at most 300 s |
 | Asset request | world | `media-asset+jwt` | `clockgrove-media-desk` | as a file request, `item` being an asset id of the world's author | at most 300 s |
 | Erase request | world | `media-erase+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `item`, `iat`, `exp`, `jti` | at most 300 s |
-| Answer request | world | `media-answer+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub` (sender), `ticket` (an upload ticket's `jti`), `iat`, `exp`, `jti` | at most 300 s |
+| Answer request | world | `media-answer+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub` (sender), `upload` (an intake request's `jti`), `iat`, `exp`, `jti` | at most 300 s |
 | Compare request | world | `media-compare+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `iat`, `exp`, `jti` | at most 300 s |
 | Media pass | world | `media-pass+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `media` (allowed kinds, space-separated), `iat`, `exp`, `jti` | at most 600 s |
 | Budget request | world | `media-budget+jwt` | `clockgrove-media-desk` | `iss`, `aud`, `sub`, `iat`, `exp`, `jti` | at most 300 s |
-| Receipt | desk | `media-receipt+jwt` | the world (`iss` of the ticket) | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `item`, `kind`, `keep`, `words`, `iat`, `exp` | 7 days |
-| Gone message | desk | `media-gone+jwt` | the world (`iss` of the ticket) | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `item`, `iat`, `exp`, `jti` | 300 s |
+| Receipt | desk | `media-receipt+jwt` | the world (`iss` of the intake request) | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `item`, `kind`, `keep`, `words`, `iat`, `exp` | 7 days |
+| Gone message | desk | `media-gone+jwt` | the world (`iss` of the intake request) | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `item`, `iat`, `exp`, `jti` | 300 s |
 | Appeal token | desk | `media-appeal+jwt` | `clockgrove-media-desk` | `iss` (`clockgrove-media-desk`), `aud`, `sub` (sender), `world`, `refusal`, `category`, `mode`, `iat`, `exp`, `jti` | 30 days |
 
 Rules for the tokens the world signs:
 
-- An upload ticket's `filters` is `{ "violence": boolean, "hate": boolean, "words": [string, …] | null }`, exactly those keys: the world author's [filters](#the-authors-filters), with `words` the author's bad-language list (each word 1 to 256 characters) or `null` when that filter is off.
+- An intake request's `filters` is `{ "violence": boolean, "hate": boolean, "words": [string, …] | null }`, exactly those keys: the world author's [filters](#the-authors-filters), with `words` the author's bad-language list (each word 1 to 256 characters) or `null` when that filter is off.
 - The claim set must match exactly; an extra or missing claim refuses the token. A file or erase request must carry `sub`; the world has decided that this player may, and the desk does not judge it again.
 - `exp - iat` must not exceed the lifetime, `iat` must not be in the future, and the clock tolerance is 0.
-- Each `jti` is accepted once, except a media pass's, used for every picture while it lives, and a budget request's, which makes and keeps nothing. Used `jti`s go through the `UsedTokens` port (`claim(jti, exp, at)`, atomic), shared by tickets and requests. `memoryUsedTokens()` keeps them in one process and drops each once its `exp` passes; `groveUsedTokens(store)` keeps them in GroveStore, shared across restarts and desk instances (below).
+- Each `jti` is accepted once, except a media pass's, used for every picture while it lives, and a budget request's, which makes and keeps nothing. Used `jti`s go through the `UsedTokens` port (`claim(jti, exp, at)`, atomic), shared by every request. `memoryUsedTokens()` keeps them in one process and drops each once its `exp` passes; `groveUsedTokens(store)` keeps them in GroveStore, shared across restarts and desk instances (below).
 - A token is at most 4,096 characters and each string claim at most 256 (decision in `src/tickets.ts`: no claim the world signs needs more).
-- An upload ticket is spent when the desk reads it, even if the file is then refused.
+- An intake request is spent when the desk reads it, even if the file is then refused.
 
-The 7-day receipt lifetime is a decision: the world takes the receipt as soon as the sender returns, and a week covers a dropped connection. The 30-day appeal lifetime is a decision: time for a person to read the appeal. The appeal `refusal` claim is a random UUID; appeal tokens are not single-use.
+The 7-day receipt lifetime is a decision: the world takes the receipt when the desk answers or the sender next asks, and a week covers a dropped connection. The 30-day appeal lifetime is a decision: time for a person to read the appeal. The appeal `refusal` claim is a random UUID; appeal tokens are not single-use.
 
 ## Order of checks
 
 Every upload goes through `Desk.admit` and then `Desk.check`. `admit`, before any byte of the file is read:
 
-1. Ticket: verify the upload ticket. Failure: `ticket`.
+1. Request: verify the world's intake request. Failure: `ticket`.
 2. Busy: at most 8 admissions waiting for their file or being checked at once. Failure: `busy`.
 3. Photos off: a photo while the known-image matcher is not ready. Failure: `photos-off`.
 4. Budget: spent plus reserved has reached the budget. Failure: `budget`.
@@ -69,14 +69,14 @@ A photo then goes through:
 14. A child in `open` mode: `child`.
 15. In `open` mode, every face and plate must have a place in the picture: four finite numbers (a missing coordinate is never read as zero), a width and height above zero, and some part inside the picture. Otherwise: `check-failed`, because it can't be blurred. A box partly outside is cut to the picture and blurred.
 16. Describe the photo and check the words. Sexual content in the words: `sexual-content`; any other hit: `words`.
-17. The author's filters that the ticket turns on, and only those: violence (`violence`), a hate symbol (`hate`), the author's words in the readable text (`bad-language`), hate in the readable text (`hate`). See [The author's filters](#the-authors-filters).
-18. Under the ticket's `keep: "file"`: keep the copy in the store's holding place, sign a receipt, save the pass and finish the item. Under `keep: "words"`: write nothing to the store, sign a receipt that says `keep: "words"`, save the pass, and confirm by reading the store that nothing is left under the item's id before answering; an erase not confirmed in time is the usual failure, and the sweep finishes the job.
+17. The author's filters that the request turns on, and only those: violence (`violence`), a hate symbol (`hate`), the author's words in the readable text (`bad-language`), hate in the readable text (`hate`). See [The author's filters](#the-authors-filters).
+18. Under the request's `keep: "file"`: keep the copy in the store's holding place, sign a receipt, save the pass and finish the item. Under `keep: "words"`: write nothing to the store, sign a receipt that says `keep: "words"`, save the pass, and confirm by reading the store that nothing is left under the item's id before answering; an erase not confirmed in time is the usual failure, and the sweep finishes the job.
 
 A sound skips the match, classification and blur: fresh copy, transcribe, check the words (no clear words: `no-words`; sexual content: `sexual-content`; personal details: `words`), the author's filters on the transcript (its words: `bad-language`; violence: `violence`; hate: `hate`), keep, receipt.
 
 When the item ends, passed or refused, the held bytes are overwritten with zeros and dropped. Any other error is `check-failed`, and an error after the deadline is `timeout`. Every adapter call gets the deadline as an `AbortSignal`, and the desk stops waiting at the deadline even if a call never returns.
 
-The item's id is worked out from its ticket before the write: a version 8 UUID from the SHA-256 of the ticket's `iss`, `sub` and random `jti`. A ticket is used once, so it gives at most one item, no other world's ticket names it, and nobody without the `jti` can guess it. The desk passes it to `Keeper.keep(id, kind, bytes)`, so it can always erase by that id, and can tell the world the id from the ticket for as long as the file is kept. The write lands in the store's holding place, apart from kept items, where nothing can be read or sent. Only `Keeper.finish(id)`, called after the receipt is signed and the pass is saved, makes it a kept item. `finish` is a conditional commit: in one step of the store it makes a kept item only if the held item is still there, so once an erase has confirmed the id absent, a finish still in flight can never make a kept item, however late it lands; and `Keeper.link` gives a link only for a finished item. Keeping is undone whenever the sender is not told it passed: on a deadline, an error, a receipt that can't be signed, a pass the ledger can't save or a finish that doesn't answer within the deadline, the desk erases that id, and again once the write or finish settles if it ever does. Erasing runs in the background, so the sender's answer never waits for it: each try is bounded by the deadline, and a failed or silent try is retried, the wait doubling from 250 ms to 30 s, until the store confirms the id is gone. `Desk.settled()` resolves once every such erasure is confirmed. A pass is counted only when its save succeeds; a pass rolled back is uncounted and refused (`timeout` or `check-failed`), and the corrected counts stay marked until a save holds them, however long the ledger's store is out.
+The item's id is worked out from its request before the write: a version 8 UUID from the SHA-256 of the intake request's `iss`, `sub` and random `jti`. A request is used once, so it gives at most one item, no other world's request names it, and nobody without the `jti` can guess it. The desk passes it to `Keeper.keep(id, kind, bytes)`, so it can always erase by that id, and can tell the world the id from the upload's `jti` for as long as the file is kept. The write lands in the store's holding place, apart from kept items, where nothing can be read or sent. Only `Keeper.finish(id)`, called after the receipt is signed and the pass is saved, makes it a kept item. `finish` is a conditional commit: in one step of the store it makes a kept item only if the held item is still there, so once an erase has confirmed the id absent, a finish still in flight can never make a kept item, however late it lands. Keeping is undone whenever the sender is not told it passed: on a deadline, an error, a receipt that can't be signed, a pass the ledger can't save or a finish that doesn't answer within the deadline, the desk erases that id, and again once the write or finish settles if it ever does. Erasing runs in the background, so the sender's answer never waits for it: each try is bounded by the deadline, and a failed or silent try is retried, the wait doubling from 250 ms to 30 s, until the store confirms the id is gone. `Desk.settled()` resolves once every such erasure is confirmed. A pass is counted only when its save succeeds; a pass rolled back is uncounted and refused (`timeout` or `check-failed`), and the corrected counts stay marked until a save holds them, however long the ledger's store is out.
 
 The promise rests on the sweep, not on any write answering. `Desk.sweep()` lists the holding place (`Keeper.list()`) and erases every item that no check is working on, that no erasure already under way is erasing, and that is older than the deadline. It erases with `Keeper.eraseHeld(id)`, which in one step of the store erases the id only while it is still held, so a listing that went stale while an item finished never erases a kept item. It runs when the desk starts and on a timer (`sweepEveryMs`, the deadline by default), so a write that commits late, whether or not it ever answered, is found by the next sweep. `Desk.close()` stops the timer and hands the ledger over (below). Part 2's store also puts an expiry rule on the holding place, so its files go even if the desk never runs again.
 
@@ -92,7 +92,7 @@ A refusal body is `{ "error": "media-refused", "category", "reason", "appealToke
 
 | Category | HTTP | Reason | Appeal token |
 | --- | --- | --- | --- |
-| `ticket` | 401 | This upload had no valid ticket from the world, so nothing was kept. | no |
+| `ticket` | 401 | This file came without a valid request from the world, so nothing was kept. | no |
 | `too-large` | 413 | This file is too large to send, so nothing was kept. | no |
 | `unsupported-type` | 415 | This kind of file can't be sent here. Send a photo or a voice recording instead. | yes |
 | `photos-off` | 503 | Photos can't be accepted right now, so nothing was kept. | no |
@@ -129,7 +129,7 @@ An appeal token is given for every refusal reached after the hold, except the ma
 | A clothed child | passed | refused |
 | Faces and plates | passed as they are | blurred |
 
-The mode comes from the ticket. No option or environment variable turns off holding, matching, these refusals or cleaning. The author's filters add refusals on top, by the ticket, never in place of these.
+The mode comes from the world's request. No option or environment variable turns off holding, matching, these refusals or cleaning. The author's filters add refusals on top, by that request, never in place of these.
 
 ## Hold, deadline, budget and counts
 
@@ -160,16 +160,14 @@ A sender posts the appeal token to `/appeals`. The desk records an `Appeal` with
 
 | Route | Authorization | Body | Answer |
 | --- | --- | --- | --- |
-| `POST /intake` | `Bearer <upload ticket>` | the raw file bytes | `200 { status: "passed", item, kind, keep, words, receipt }` or a refusal |
+| `POST /intake` | `Bearer <intake request>` | the raw file bytes | `200 { status: "passed", item, kind, keep, words, receipt }` or a refusal; the answer is also [kept for the world](#who-sends-a-file) |
+| `POST /intake/answer` | `Bearer <answer request>` | none | `200 { item, status: "waiting" }`, `200 { item, status: "passed", receipt }`, `200 { item, status: "refused", category, reason }`, or `401 { error: "invalid-request" }` |
 | `POST /appeals` | none | `{ "appealToken" }` | `201 { id, status }`, or `401 { error: "invalid-appeal" }` |
 | `GET /appeals/<id>` | `Bearer <appeal token>` | none | `200 { id, status }`, or `404 { error: "not-found" }` |
 | `POST /file` | `Bearer <file request>` | none | `200` with the file of an item that came from that world (`image/jpeg` or `audio/mp4`, `private, no-store`), `404 { error: "not-found" }`, or `401 { error: "invalid-request" }`. The world passes it to the one player it asked for and [keeps nothing of it](../../../docs/protocols/media-desk.md#opening-it). No address opens a file, and the desk gives no link to one |
 | `POST /asset` | `Bearer <asset request>` | none | as `/file`, for a [file of the world's author](#the-authors-files), with its own type |
-| `POST /erase` | `Bearer <erase request>` | none | `200 { erased: true }` once the item and any [answer kept for it](#the-upload-page) are gone, or `401 { error: "invalid-request" }` |
+| `POST /erase` | `Bearer <erase request>` | none | `200 { erased: true }` once the item and any [answer kept for it](#who-sends-a-file) are gone, or `401 { error: "invalid-request" }` |
 | `POST /items/missing` | `Bearer <compare request>` | `{ "items": [id, …] }`, at most 50 | `200 { missing }`, the ids asked that are not kept items, `400 { error: "invalid-items" }` or `401 { error: "invalid-request" }`; an error if the store can't answer for every one |
-| `GET /upload`, `/upload/page.css`, `/upload/page.js`, `/upload/say.js` | none | none | the [upload page](#the-upload-page) and its own files |
-| `POST /upload/intake` | `Bearer <upload ticket>` | the raw file bytes | as `/intake`; the answer is also kept for the world |
-| `POST /upload/answer` | `Bearer <answer request>` | none | `200 { item, status: "waiting" }`, `200 { item, status: "passed", receipt }`, `200 { item, status: "refused", category, reason }`, or `401 { error: "invalid-request" }` |
 | `POST /pictures` | `Bearer <media pass>` | `{ "answer", "before"?, "seen"? }`, at most 256 KiB | `200 { type: "image/svg+xml", svg, alt, view }`, `400 { error: "invalid-answer" }` or `422 { error: "nothing-to-show" }`; before the body is read, `403 { error: "media-not-allowed" }` without a valid pass naming `picture`, or `402 { error: "media-budget-spent" }`; see [Pictures](#pictures) |
 | `POST /paintings` | `Bearer <media pass>` | `{ "answer", "before"?, "seen"?, "asked" }`, `asked` being `look` or `return`, at most 256 KiB | `200` a [painting](#paintings) or the drawn picture, `400 { error: "invalid-answer" }`, `422 { error: "nothing-to-show" }` or `409 { error: "superseded" }`; refused before the body as `/pictures` is; `503 { error: "media-part-off", part: "making" }` while making is off |
 | `POST /strips` | `Bearer <media pass>` | `{ "panels": [answer, …], "before"? }`, 1 to 6 panels, at most 1 MiB | `200 { panels }`, each a painting or a drawn picture ([comic strips](#comic-strips)); otherwise as `/paintings` |
@@ -181,25 +179,15 @@ A sender posts the appeal token to `/appeals`. The desk records an `Appeal` with
 | `GET /owner/appeals` | `Bearer <owner token>` | none | `200 { appeals: Appeal[] }` |
 | `POST /owner/appeals/<id>` | `Bearer <owner token>` | `{ "decision": "upheld" \| "overturned" }` | `200 { id, status }`, `400 { error: "invalid-decision" }` or `404 { error: "not-found" }` |
 
-Any `/owner/` path without the owner token answers `401 { error: "unauthorized" }`. `createDeskServer` throws on an owner token shorter than 16 characters (`MIN_OWNER_TOKEN_LENGTH`). A missing bearer never matches; a present one is compared by SHA-256 digest in constant time. A request without a valid ticket, or with a body past the cap, is answered with `connection: close` and its body is not read further. An unknown route is `404 { error: "not-found" }`.
+Any `/owner/` path without the owner token answers `401 { error: "unauthorized" }`. `createDeskServer` throws on an owner token shorter than 16 characters (`MIN_OWNER_TOKEN_LENGTH`). A missing bearer never matches; a present one is compared by SHA-256 digest in constant time. An `/intake` without a valid request, or with a body past the cap, is answered with `connection: close` and its body is not read further. An unknown route is `404 { error: "not-found" }`.
 
-## The upload page
+## Who sends a file
 
-A player whose app can't send a file (a chat app, a plain browser) is given a link to the desk's one-time upload page, `<desk>/upload#<upload ticket>`. The ticket rides in the fragment, which a browser never sends, so it reaches no server log and no `Referer`. The link works once, because the ticket's `jti` is used once. It works only for that player, because the answer is kept under the ticket's `sub`. It runs out with the ticket, after at most 600 s.
+Only the world. The desk serves no page and gives no link, and no player, app or model ever holds a token that opens `/intake`: the world checks its signed-in player on the request that carries the file, then signs an intake request that names them (`sub`) and the kind, and passes the bytes on as they arrive. The desk takes that request once and accepts nothing else, a media pass, an appeal token or another of the world's requests included. How a client sends a file, and who may, is in [the world side](../../../docs/protocols/media-desk.md#sending-a-file). Players need no way to reach the desk to upload; pictures and sounds are still asked for at its address.
 
-The page reads the ticket's `kind` and `keep` and says, in plain words (`src/upload/say.js`):
+Once the request has been read, the desk keeps its answer for the world, a pass with its receipt or a refusal with its category and sentence, before it answers. Since the request is spent at that point, a `busy`, `photos-off` or `budget` refusal is kept too. So a check that outlasts the sender's wait, or an answer lost on the way, is not lost to the player. Answers go through the `DeskAnswers` port: `memoryAnswers()` for one process, or `groveAnswers(store)` in the kept store as `answers/<item id>`, expiring with its GroveStore expiry. `main.ts` sweeps expired answers every minute, along with the used tokens. An answer is kept for 24 hours (`ANSWER_MS`; decision: as long as the holding place keeps a file, a day for the player to ask how it went). A pass's receipt holds the item's words, so an erase of the item erases its answer too, and is confirmed only once both are gone. A pass is readable only once its check is over: until then the world reads `waiting`. A pass taken back because its answer couldn't be kept within the deadline reads as its refusal from then on; once the write left behind settles, the desk erases what it left and keeps the refusal in its place, one step after another so that no slow erase loses the refusal, trying until the store confirms, and `close` waits for that. A read under way when that ends reads the store again. So that this holds for another desk on the store, or one started after a stop, a pass is recorded unfinished and counts only once `DeskAnswers.finish` is confirmed (`answers/<item id>/finished`, with no words in it). The desk asks for that only after the pass itself was kept within the deadline, and tries until the store confirms, `close` waiting for it too. An unfinished pass reads as `waiting`, so a write that lands after its deadline is never a pass to any desk; a desk that stops in between leaves an upload that ends unchecked, which its sender can erase.
 
-- where the file goes: only to this desk, which the world's owner runs, and what the desk does with it under `keep`;
-- which services check it;
-- who will see it: the player and the world's owner, or, under `words`, who can read its words.
-
-It offers two native, labelled file inputs: one to choose a file, and one with `capture` that opens the phone's camera or recorder to make one on the spot. A live `role="status"` region says whether the file is being checked, has passed, was refused (with the desk's own sentence), or whether the link was already used or has run out. Once a file is sent, the form goes.
-
-The page holds nothing else. It loads only its own stylesheet and scripts, under `content-security-policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`, with `referrer-policy: no-referrer`, no cookie and no outside address. A test checks this without launching a browser, which `pnpm check` refuses outside `scripts/browser-host/`.
-
-A file sent from the page goes to `POST /upload/intake`. That is `/intake` with one addition: once the ticket has been read, the desk keeps its answer for the world, a pass with its receipt or a refusal with its category and sentence, before it answers the page. Since the ticket is spent at that point, a `busy`, `photos-off` or `budget` refusal is kept too. Answers go through the `PageAnswers` port: `memoryPageAnswers()` for one process, or `grovePageAnswers(store)` in the kept store as `answers/<item id>`, expiring with its GroveStore expiry. `main.ts` sweeps expired answers every minute, along with the used tokens. An answer is kept for 24 hours (`PAGE_ANSWER_MS`; decision: as long as the holding place keeps a file, a day for the player to bring it in from their app). A pass's receipt holds the item's words, so an erase of the item erases its answer too, and is confirmed only once both are gone.
-
-The world reads an answer with an answer request signed by its own key, posted to `POST /upload/answer`. The desk gives the answer only when the request's `iss` and `sub` are the ticket's. Any other request, or a ticket with no answer yet or any more, reads `waiting`. Every answer names the `item` that ticket gives, also when the file went to `/intake` or the answer has expired, so the world can erase an upload whose receipt it never saw. The world then takes the receipt exactly as if the player had brought it ([world side](../../../docs/protocols/media-desk.md)).
+The world reads an answer with an answer request signed by its own key, posted to `POST /intake/answer`. The desk gives the answer only when the request's `iss` and `sub` are the intake request's. Any other request, or a file with no answer yet or any more, reads `waiting`. Every answer names the `item` that upload gives, also when the answer has expired, so the world can erase an upload whose receipt it never saw.
 
 ## Ports and adapters
 
@@ -268,7 +256,7 @@ The describer is told: "Describe what the photo shows in one to three plain sent
 
 ## The author's filters
 
-A world's pack may turn on three optional filters in its [bringing rules](../../../packages/world-pack-sdk/docs/visitors.md#bringing-photographs-and-recordings); the world signs them into each upload ticket's `filters`. Each is off unless the author turned it on, and the desk has no setting of its own for them.
+A world's pack may turn on three optional filters in its [bringing rules](../../../packages/world-pack-sdk/docs/visitors.md#bringing-photographs-and-recordings); the world signs them into each intake request's `filters`. Each is off unless the author turned it on, and the desk has no setting of its own for them.
 
 They run only once every fixed check has passed (`src/filters.ts`), so a file a fixed check refuses is refused with the same category, after the same judge call, whichever filters are on.
 
@@ -333,7 +321,7 @@ The photographs, recordings and films a world's author gave its things ([found m
 
 The desk has three parts, turned on separately in `MEDIA_DESK_PARTS`, comma-separated: `pictures` (drawn pictures), `uploads` (players' photos and recordings) and `making` (made pictures and sound). Each part asks only for what it uses, and the desk reads no setting of a part that is off.
 
-- **Off answers plainly.** A route of a part that is off answers `503 { "error": "media-part-off", "part" }` and reads nothing the sender sent. `POST /pictures` and `POST /sounds` belong to `pictures`, because a sound is mixed from the look file and costs nothing, as a drawn picture is. `POST /paintings`, `POST /strips`, `POST /why-strips`, `POST /radio` and `POST /ambience` belong to `making`. The intake, upload page, appeal, file, erase and owner-appeal routes belong to `uploads`. `GET /owner/counts`, `POST /budget` and `POST /asset` belong to the whole desk. With `making` off, `Desk.make` and `Desk.read` answer `off`.
+- **Off answers plainly.** A route of a part that is off answers `503 { "error": "media-part-off", "part" }` and reads nothing the sender sent. `POST /pictures` and `POST /sounds` belong to `pictures`, because a sound is mixed from the look file and costs nothing, as a drawn picture is. `POST /paintings`, `POST /strips`, `POST /why-strips`, `POST /radio` and `POST /ambience` belong to `making`. The intake, answer, appeal, file, erase and owner-appeal routes belong to `uploads`. `GET /owner/counts`, `POST /budget` and `POST /asset` belong to the whole desk. With `making` off, `Desk.make` and `Desk.read` answer `off`.
 - **Off loads nothing.** Each part's providers are loaded by a dynamic `import()` only when it is on: the upload checks (`src/checks.ts`: Rekognition, Anthropic, OpenAI and the gateway judge) and Assetgrove's library (`src/adapters/assetgrove.ts`). A desk with drawn pictures alone loads none of them.
 - **Uploads take every check.** Every upload check's settings are required, so no check can be turned off by leaving out its key: the desk does not start without all of them.
 - **A budget, never a default.** Uploads and making call paid services, so each needs `MEDIA_DESK_BUDGET_MICROUSD`. Drawn pictures cost nothing and take no budget; a desk with them alone has no budget to spend.
@@ -346,7 +334,7 @@ The desk has three parts, turned on separately in `MEDIA_DESK_PARTS`, comma-sepa
 | `MEDIA_DESK_WORLD_PUBLIC_JWK`, `MEDIA_DESK_PRIVATE_JWK` | all | The world's public Ed25519 key, and the desk's private one. |
 | `MEDIA_DESK_OWNER_TOKEN` | all | The owner's bearer token, at least 16 characters. |
 | `MEDIA_DESK_PORT`, optional | all | The port; 8080 when unset. |
-| `MEDIA_DESK_WORLD_URL`, optional | `uploads` | Where to [tell the world](#telling-the-world) of a deleted item, for a world whose tickets don't name its address: `pnpm dev:world`. https, or http on this machine. |
+| `MEDIA_DESK_WORLD_URL`, optional | `uploads` | Where to [tell the world](#telling-the-world) of a deleted item, for a world whose requests don't name its address: `pnpm dev:world`. https, or http on this machine. |
 | `MEDIA_DESK_AUTHORED_DIR`, optional | all | The [files of the world's author](#the-authors-files) with their index; a world's deploy sets it when the pack carries any. Set, the desk refuses to start unless every file the index names is there. |
 | `MEDIA_DESK_LOOK_DIR`, optional | `pictures`, `making` | The world's `picture/` directory, holding its look file; a world's deploy sets it when the world has one. Unset, there is no radio play and every picture is the plain map; set, the desk refuses to start unless the look file there is whole. |
 | `MEDIA_DESK_KEEP_URI` | `uploads`, `making` | The kept store, as a GroveStore `s3://` URI (AWS S3, or Cloudflare R2 with `endpoint`). |

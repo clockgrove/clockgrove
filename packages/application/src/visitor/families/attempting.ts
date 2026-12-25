@@ -5,14 +5,19 @@ import {
   type PrincipalId,
   type SpaceId,
 } from "@clockgrove/contracts";
-import { createWorldState, type LifecyclePolicy, type WorldState } from "@clockgrove/domain";
+import {
+  type AmountLoss,
+  createWorldState,
+  type LifecyclePolicy,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   decideVisitorReferee,
   decideVisitorRefereeFound,
   lookAsVisitor,
   type MobilityState,
-  perceiveVisitorUse,
   type RefereeTransition,
+  refereeDeath,
   replayVisitorReferee,
   replayVisitorRefereeStrike,
   requestSuccessorIntent,
@@ -32,10 +37,11 @@ import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
 import { causedEvents } from "../causing.js";
 import { confirmationOf, confirming } from "../confirming.js";
-import type { VisitorFamily } from "../family.js";
+import { deedOfUse, perceiveUse, type RecordedDeed } from "../deeds.js";
+import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
 import { type Named, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
-import { type VisitorOperands, withOperands } from "../operands.js";
-import { joined } from "../reading.js";
+import { takesApart, type VisitorOperands, withOperands } from "../operands.js";
+import { HELD_WORDS_ID, holdsOnly, joined } from "../reading.js";
 
 export const VISITOR_REFEREE = "visitor.referee";
 
@@ -43,7 +49,8 @@ declare module "../family.js" {
   interface VisitorFamilies {
     attempting: {
       readonly referee: {
-        readonly action: string;
+        /** Absent when the words are held apart, as the owner is handed them. */
+        readonly action?: string;
         readonly toolId?: ObjectId;
         readonly targetId?: ObjectId;
       };
@@ -238,7 +245,8 @@ export function prepareVisitorReferee(
 
 /** The private record of one ruling: the words, what was chosen for them, and the call's receipt. */
 export interface RefereeEvidence {
-  readonly action: string;
+  /** Absent when they were, or may have been, to be written on a thing: nothing but it keeps them. */
+  readonly action?: string;
   pair?: VisitorRefereePair;
   /** The act the model picked from the list. */
   readonly chosen?: VisitorOffer["act"];
@@ -247,17 +255,35 @@ export interface RefereeEvidence {
   readonly operandsReceipt?: Receipt;
 }
 
-/** The receipts of a reply's calls, as the evidence keeps them. */
-const receiptsOf = ({ record, operandsRecord }: Reply) => ({
-  receipt: record,
-  ...(operandsRecord && { operandsReceipt: operandsRecord }),
-});
+/** The act of the menu a reply picked, though its call may have failed after that. */
+function pickedOf(menu: VisitorWordsMenu | undefined, reply: Reply): VisitorOffer | undefined {
+  const picked = reply.status === "completed" ? reply.value.proposal : reply.rejectedProposal;
+  return picked && typeof picked === "object" && "kind" in picked && picked.kind === "act"
+    ? menu?.acts["offer" in picked ? Number(picked.offer) : -1]
+    : undefined;
+}
+
+/** What the evidence keeps of the words and of the calls they took. */
+function askedOf({ request: { action, menu } }: Prepared, reply: Reply) {
+  const { record, operandsRecord } = reply;
+  const picked = pickedOf(menu, reply);
+  const apart = picked
+    ? takesApart(picked)
+    : reply.status === "failed" && menu?.acts.some(takesApart);
+  return {
+    ...(!apart && { action }),
+    receipt: record,
+    ...(operandsRecord && { operandsReceipt: operandsRecord }),
+  };
+}
 
 type Prepared = Extract<ReturnType<typeof prepareVisitorReferee>, { ok: true }>;
 
 export interface RecordedRefereeEffect {
   readonly lifecycleFollows?: true;
-  readonly transition: Omit<RefereeTransition, "personaId"> | null;
+  readonly transition:
+    | (Pick<RefereeTransition, "toolId"> & Omit<PublicTransition, "toolId">)
+    | null;
   readonly revision: string;
   readonly simulationTime: string;
 }
@@ -298,19 +324,21 @@ interface Unfit {
 
 /** What the model chose of a words menu: an act of the list, or none. A strike or find is neither. */
 function chosenOf(
-  { request: { menu } }: Prepared,
+  { request: { action, menu } }: Prepared,
   reply: Reply,
 ): VisitorOffer | Unfit | "none" | undefined {
   if (!menu || reply.status !== "completed") return undefined;
   const { proposal } = reply.value;
   if (!proposal || typeof proposal !== "object" || !("kind" in proposal)) return undefined;
   if (proposal.kind === "none") return "none";
-  const offer =
-    proposal.kind === "act" && "offer" in proposal ? menu.acts[Number(proposal.offer)] : undefined;
-  if (!offer?.asks) return offer;
+  const listed = pickedOf(menu, reply);
+  if (!listed) return undefined;
+  const { whole, ...rest } = listed;
+  const offer = whole ? { ...rest, payload: { ...rest.payload, [whole]: action } } : listed;
+  if (!offer.asks) return offer;
   const operands = "operands" in proposal ? (proposal.operands as VisitorOperands) : undefined;
   if (!operands) return undefined;
-  return "given" in operands ? withOperands(offer, operands.given) : { offer, operands };
+  return "given" in operands ? withOperands(offer, operands, action) : { offer, operands };
 }
 
 const inWords = (parts: readonly string[], joint: string) =>
@@ -334,8 +362,9 @@ const SUGGESTED = 4;
 function fitsNone({ acts }: VisitorWordsMenu) {
   const kinds = new Map<string, string>();
   // Leaving is always open, and is no answer to someone looking for what to do here.
-  for (const { act, says, unseen } of acts)
-    if (!unseen && act.kind !== "leave" && !kinds.has(act.kind)) kinds.set(act.kind, says);
+  for (const { act, says, unseen, everywhere } of acts)
+    if (!unseen && !everywhere && act.kind !== "leave" && !kinds.has(act.kind))
+      kinds.set(act.kind, says);
   const open = inWords([...kinds.values()].slice(0, SUGGESTED), "or");
   const reason = "Nothing you can do here matches that.";
   return refused({
@@ -357,9 +386,8 @@ export function settleVisitorReferee(
   let { pair } = prepared;
   let publicTargetId: ObjectId | undefined;
   const evidence: RefereeEvidence = {
-    action: request.action,
+    ...askedOf(prepared, reply),
     ...(pair && { pair }),
-    ...receiptsOf(reply),
   };
   const disclosure = { voiceMode: "interpreted", text: "AI decision" } as const;
   const unchanged = (reason: string, code?: string) =>
@@ -458,6 +486,10 @@ export function settleVisitorReferee(
   )
     return notOffered();
   const { personaId: _persona, ...transition } = result.transition;
+  const { condition, lost } = transition;
+  const told: { mark?: 1 | 2 | 3; lost?: AmountLoss } = lost
+    ? { lost }
+    : { mark: condition!.mark! };
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });
   return {
     state: next,
@@ -467,10 +499,12 @@ export function settleVisitorReferee(
       changed: true,
       reason: transition.killed
         ? "The blow ended the inhabitant’s life."
-        : transition.condition.broken
-          ? "The tool broke the target."
-          : "The tool left a mark on the target.",
-      mark: transition.condition.mark,
+        : lost
+          ? `The blow took ${lost.quantity} of them.`
+          : condition?.broken
+            ? "The tool broke the target."
+            : "The tool left a mark on the target.",
+      ...told,
       disclosure,
     },
     effect: {
@@ -481,7 +515,10 @@ export function settleVisitorReferee(
   } as const;
 }
 
-type PublicTransition = Pick<RefereeTransition, "spaceId" | "targetId" | "condition" | "killed"> & {
+type PublicTransition = Pick<
+  RefereeTransition,
+  "spaceId" | "targetId" | "condition" | "lost" | "killed"
+> & {
   readonly toolId?: never;
 };
 
@@ -491,7 +528,10 @@ export interface VisitorRefereePayload {
   };
   readonly outcome: ReturnType<typeof settleVisitorReferee>["outcome"] & {
     readonly confirmed?: true;
+    readonly mark?: 1 | 2 | 3;
+    readonly lost?: AmountLoss;
   };
+  readonly deed?: RecordedDeed;
 }
 
 export function publicVisitorRefereePayload({
@@ -507,7 +547,8 @@ export function publicVisitorRefereePayload({
       transition: transition && {
         spaceId: transition.spaceId,
         targetId: transition.targetId,
-        condition: transition.condition,
+        ...(transition.condition && { condition: transition.condition }),
+        ...(transition.lost && { lost: transition.lost }),
         ...(transition.killed && { killed: transition.killed }),
       },
     },
@@ -546,20 +587,32 @@ export class RefereePrepared extends Error {
   constructor(
     readonly prepared: PreparedReferee,
     readonly anchor: SpaceId,
+    /** Whether the words are kept apart, so that no record may hold them. */
+    private readonly held = false,
   ) {
     super("Referee prepared");
   }
+
+  /** The request as its pending receipt keeps it; the settling step puts held words back. */
+  get recorded(): PreparedReferee {
+    const { prepared, held } = this;
+    return held ? { ...prepared, request: { ...prepared.request, action: "" } } : prepared;
+  }
 }
 
-/** The kernel's own events of a death the referee settled, and of the successor it names. */
+/**
+ * The kernel's own events of a death the referee settled, and of the successor it names: `before`
+ * the death there is still what is lost in it, and `state` is after it.
+ */
 function refereeDeathEvents(
   act: VisitorAct,
+  before: WorldState,
   state: WorldState,
   objectId: ObjectId,
 ): readonly WorldSemanticEvent[] {
   const intent = requestSuccessorIntent(state, act.behavior.policy, objectId);
   return causedEvents(act, state, [
-    { type: "lifecycle.died", payload: { objectId, cause: "health", health: 0 } },
+    { type: "lifecycle.died", payload: refereeDeath(before, objectId) },
     ...("successorId" in intent
       ? [
           {
@@ -606,10 +659,17 @@ function prepare(
       code: "code" in prepared ? prepared.code : "invalid-input",
       reason: prepared.reason,
     });
-  throw new RefereePrepared(prepared, act.spaceId);
+  throw new RefereePrepared(prepared, act.spaceId, alone && words?.held !== undefined);
 }
 
 const REFEREE_FIELDS = ["schemaVersion", "action", "toolId", "targetId", "confirmCommandId"];
+
+function perceived(event: Omit<RecordedVisitorEvent, "type">): PerceiveRecorded {
+  const { effect, deed } = event.payload as VisitorRefereePayload;
+  const { transition } = effect;
+  if (!transition) return () => undefined;
+  return perceiveUse(event, { ...transition, ...(deed && { deed }) });
+}
 
 export const attemptingFamily: VisitorFamily<"attempting"> = {
   id: "attempting",
@@ -617,8 +677,10 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
   events: [VISITOR_REFEREE],
   perceived: true,
   decode({ payload }) {
+    const { action, held } = payload;
+    if (typeof held === "string" && HELD_WORDS_ID.test(held) && holdsOnly(payload, "held"))
+      return joined({ referee: {} });
     const confirmation = confirmationOf(payload);
-    const { action } = payload;
     if (
       !Object.keys(payload).every((key) => REFEREE_FIELDS.includes(key)) ||
       !validSpeechText(action)
@@ -633,7 +695,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
   },
   // Its own strikes and finds are ruled by this step itself, beside the acts the others offer.
   offers: () => [],
-  run(act, { referee, confirmCommandId }) {
+  run(act, { referee: named, confirmCommandId }) {
     const { spaceId, commandId } = act;
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
@@ -643,12 +705,15 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       lifecycle: act.behavior.policy.lifecycle,
       visitor: act,
     };
+    const action = named.action ?? act.referee?.words?.held;
+    if (action === undefined) return refused(unavailable);
+    const referee = { ...named, action };
     const confirmed = confirmCommandId !== undefined;
     const confirm = confirming(act, referee, confirmed);
     const decision = act.locked.refereeDecision;
     if (!confirm.matches() || (confirmed && !decision)) return confirm.mismatch();
     if (!decision) return prepare(act, context, referee);
-    const { prepared, answer } = decision;
+    const { answer } = decision;
     if (!answer.ok)
       return {
         ...refused({ code: answer.code ?? "unavailable", reason: answer.reason }),
@@ -656,12 +721,14 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
         visitorDenial: "unavailable",
       };
     const { reply } = answer;
+    const { request } = decision.prepared;
+    const prepared = { ...decision.prepared, request: { ...request, action } };
     const chosen = chosenOf(prepared, reply);
     // An act chosen for another room is not one for this room: that settles as a changed scene.
     if (chosen === "none" || (chosen && spaceId === prepared.request.spaceId)) {
       verifyReply(context, prepared, reply);
-      const { action, menu } = prepared.request;
-      const evidence: RefereeEvidence = { action, ...receiptsOf(reply) };
+      const { menu } = prepared.request;
+      const evidence: RefereeEvidence = askedOf(prepared, reply);
       if (chosen === "none")
         return { ...fitsNone(menu!), visitorDenial: "policy-denied", referee: evidence };
       if ("operands" in chosen)
@@ -689,9 +756,10 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       });
       if (warned) return { ...warned, referee: settled.evidence };
     }
-    const payload = publicVisitorRefereePayload(settled);
+    const deed = transition && deedOfUse(act, { ...transition, use: "strike" });
+    const payload = { ...publicVisitorRefereePayload(settled), ...(deed && { deed }) };
     const lifecycle = transition?.killed
-      ? refereeDeathEvents(act, settled.state, transition.targetId)
+      ? refereeDeathEvents(act, context.current.state, settled.state, transition.targetId)
       : [];
     const next = lifecycle.length
       ? createWorldState({
@@ -724,9 +792,10 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
                 settlement: { ...settlement, action: { kind: "referee", after: next } },
               }),
           lifecycle,
-          ...("publicTargetId" in settled && {
-            receipt: { refereeTargetId: settled.publicTargetId },
-          }),
+          receipt: {
+            ...("publicTargetId" in settled && { refereeTargetId: settled.publicTargetId }),
+            ...(transition?.lost && { lost: transition.lost }),
+          },
           changed: next,
           remaining,
         },
@@ -735,40 +804,22 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     };
     if (!transition || append.outcome === "rejected") return append;
     if (lifecycle.length && act.perception) return act.perceiveEvents(next, append);
-    return withPerceptions(act, append, next, (policy, options) =>
-      perceiveVisitorUse(
-        next,
-        {
-          eventId: append.events[0]!.eventId,
-          commandId,
-          targetId: transition.targetId,
-          spaceId,
-        },
-        policy,
-        options,
-      ),
+    const recorded = {
+      payload,
+      eventId: append.events[0]!.eventId,
+      commandId,
+      attribution: act.attribution,
+    };
+    return withPerceptions(
+      act,
+      append,
+      next,
+      (policy, options) => perceived(recorded)(next, policy, options) ?? [],
     );
   },
   replay: {
     [VISITOR_REFEREE]: (state, payload) =>
       replayRecordedReferee(state, (payload as VisitorRefereePayload).effect),
   },
-  recover({ payload, eventId, commandId, privacyClass }) {
-    if (privacyClass !== "public_scene") return null;
-    const { transition } = (payload as VisitorRefereePayload).effect;
-    return (state, policy, options) =>
-      transition
-        ? perceiveVisitorUse(
-            state,
-            {
-              commandId,
-              eventId,
-              targetId: transition.targetId,
-              spaceId: transition.spaceId,
-            },
-            policy,
-            options,
-          )
-        : undefined;
-  },
+  recover: (event) => (event.privacyClass === "public_scene" ? perceived(event) : null),
 };

@@ -1,8 +1,11 @@
 export * from "./actor-process.js";
+export * from "./amounts.js";
 export * from "./archetypes/index.js";
 export * from "./belief-acts.js";
 export * from "./boundary-exchange.js";
 export * from "./changesets/index.js";
+export * from "./characters.js";
+export * from "./claims.js";
 export * from "./commands/closed-world.js";
 export * from "./commands/confrontation-commands.js";
 export * from "./commands/containment-commands.js";
@@ -38,6 +41,7 @@ export {
   portalScopeIssues,
   RESOURCE_KINDS,
   type ResourceState,
+  resourceKindSchema,
   resourceSchema,
   type ShelterState,
   type SpatialTransformState,
@@ -62,9 +66,12 @@ export * from "./confrontation.js";
 export * from "./ecology/index.js";
 export * from "./environment/index.js";
 export * from "./events/containment-events.js";
+export { eventRefersTo, eventRefersToThings } from "./events/event-things.js";
 export * from "./events/movement-events.js";
+export * from "./events/perceivable-events.js";
 export * from "./events/portal-events.js";
 export * from "./events/world-events.js";
+export * from "./games.js";
 export * from "./lifecycle/index.js";
 export * from "./orders.js";
 export * from "./plots.js";
@@ -82,6 +89,8 @@ export * from "./surface.js";
 export * from "./trades.js";
 export * from "./utility/index.js";
 export * from "./wellbeing/index.js";
+export * from "./without-thing.js";
+export * from "./work.js";
 export * from "./world.js";
 export * from "./world-input.js";
 export * from "./world-process.js";

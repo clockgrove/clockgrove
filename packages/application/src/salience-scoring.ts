@@ -95,13 +95,22 @@ export interface SalienceScoringResult {
   readonly episodeId: string | null;
 }
 
-/** The batch's perceptions the model may score (`salienceScoringCandidate`). */
+/**
+ * The batch's perceptions the model may score (`salienceScoringCandidate`): none that formed its
+ * episode already, as a perceived deed does whatever its event weighs.
+ */
 export function salienceScoringCandidates(
   drafts: readonly RecordedPerception[],
 ): SalienceScoringCandidate[] {
+  const remembered = new Set(
+    drafts.flatMap(({ draft }) =>
+      draft.type === "EpisodeRecorded" ? (draft.payload.perceptionIds as readonly string[]) : [],
+    ),
+  );
   return drafts.filter(
     ({ draft }) =>
       draft.type === "PerceptionRecorded" &&
+      !remembered.has(draft.eventId) &&
       salienceScoringCandidate(decodePerceptionRecorded(draft.payload)),
   );
 }

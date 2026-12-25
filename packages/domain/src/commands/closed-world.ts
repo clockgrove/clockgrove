@@ -28,6 +28,13 @@ const CREATES_RESOURCE: Readonly<Record<ContainmentCommandType, Refusal | null>>
   "resource.consume": null,
   "object.give": null,
   "resource.transfer": null,
+  // Dividing, joining and leaving conserve; making uses up what the pack's recipe says; a rule's turn
+  // is a declared cause the journal records.
+  "amount.divide": null,
+  "amount.join": null,
+  "amount.single": null,
+  "amount.make": null,
+  "amount.settle": null,
   "surface.interact": null,
   "surface.repair": null,
   // A purchase's grant is an outside cause the journal records; a refund removes.
@@ -38,17 +45,21 @@ const CREATES_RESOURCE: Readonly<Record<ContainmentCommandType, Refusal | null>>
   // Clearing and planting move no resource; a draw is an ordinary transfer.
   "plot.clear": null,
   "plot.plant": null,
+  // A claim moves nothing; giving one up may only remove the food on its crop.
+  "plot.claim": null,
+  "plot.release": null,
   "water.draw": null,
   // Offers move nothing; a settled trade is two ordinary transfers.
   "trade.offer": null,
   "trade.accept": null,
+  "trade.decline": null,
   "trade.withdraw": null,
   "purchase.grant": null,
   "purchase.refund": null,
 };
 
 /**
- * The closed-world rule: food and water enter a world only through a modelled cause (a
+ * The closed-world rule: food, water and declared amounts enter a world only through a modelled cause (a
  * boundary exchange, or initial inventory in actor components), never by a command that
  * creates quantity. Returns the payload path of the offending quantity, else undefined.
  */

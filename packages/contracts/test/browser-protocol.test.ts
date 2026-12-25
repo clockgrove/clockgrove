@@ -593,7 +593,9 @@ it("preserves immutable recorded Why evidence and distinguishes absent, redacted
   };
   const discovery = { ...decision, changed: true, reason: "You discovered something." };
   const refusal = { ...decision, code: "state-condition", reason: "The pebble must hum." };
-  for (const visitorReferee of [decision, marked, discovery, refusal]) {
+  const { mark: _mark, ...blow } = marked;
+  const thinned = { ...blow, lost: { kind: "sheep", quantity: 2 }, reason: "The blow took 2." };
+  for (const visitorReferee of [decision, marked, thinned, discovery, refusal]) {
     expect(decodeRecordedWhy({ ...cited, visitorReferee }).visitorReferee).toEqual(visitorReferee);
     expect(() => decodeRecordedWhy({ ...why, visitorReferee })).toThrow(ContractDecodeError);
   }
@@ -606,6 +608,8 @@ it("preserves immutable recorded Why evidence and distinguishes absent, redacted
     { ...discovery, code: "state-condition" },
     { ...discovery, objectId: "private" },
     { ...marked, mark: 4 },
+    { ...thinned, mark: 1 },
+    { ...thinned, lost: { kind: "sheep", quantity: 0 } },
     { ...decision, disclosure: { ...decision.disclosure, voiceMode: "canonical" } },
     { ...decision, disclosure: { ...decision.disclosure, text: "Decision" } },
     { ...decision, action: "private" },
@@ -663,6 +667,11 @@ it("preserves immutable recorded Why evidence and distinguishes absent, redacted
   expect(() => decodeRecordedWhy({ ...why, links: { ...why.links, authorization: {} } })).toThrow(
     ContractDecodeError,
   );
+  const perceivedCause = { eventId: "ring", commandId: "cause" };
+  expect(decodeRecordedWhy({ ...why, perceivedCause })).toMatchObject({ perceivedCause });
+  expect(() =>
+    decodeRecordedWhy({ ...why, perceivedCause: { ...perceivedCause, commandId: "unlinked" } }),
+  ).toThrow(ContractDecodeError);
   expect(() => decodeRecordedWhy({ ...why, traces: { ...why.traces, receipt: {} } })).toThrow(
     ContractDecodeError,
   );

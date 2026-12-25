@@ -1,4 +1,6 @@
 import {
+  isBuiltInKind,
+  isCharacter,
   orderPlace,
   type ThingWant,
   taskBodies,
@@ -16,6 +18,7 @@ import {
   visitorItemById,
   type WorldSemanticEvent,
 } from "@clockgrove/kernel";
+import type { JournalExecuteRequest } from "../journal.js";
 import type { LivePartition } from "../live-partition.js";
 import type { VisitorHoldings } from "../visitor/mobility.js";
 import type { InstalledVisitorPolicy } from "../visitor-command.js";
@@ -33,33 +36,51 @@ export function* thingPairs(before: WorldState, after: WorldState): Iterable<Thi
 type ThingPair = readonly [before: WorldEntity, after: WorldEntity];
 
 /**
- * Who and what went where they promised to go. The policy's ceilings and bindings were asked when
- * they promised, and the promise is broken off if anything was put in them since, so the world's
- * clock is not refused for them, nor for what they hold.
+ * Who and what went to another room together (`gone`), and which of them the policy's ceilings are
+ * not asked of again (`walkers`). Those of a promise or an order were judged when it was made, and
+ * nobody goes if anything was put in them since, so the world's clock is not refused for them. Of those who
+ * went by a character's own rule only the bodies were (`goingAlong`): each thing is asked of still.
  */
-export function goneAsPromised(
+export function goneTogether(
   events: readonly WorldSemanticEvent[],
   /** The world before the step, or the place of it the step ran on, which holds all who go. */
   before: () => WorldState,
-): ReadonlySet<string> {
-  return new Set(
-    events.flatMap((event) => {
-      if (event.type.startsWith("order.")) {
-        const { orderId, moved, fetched } = event.payload as {
-          readonly orderId: string;
-          readonly moved?: readonly string[];
-          readonly fetched?: string;
-        };
-        // What was fetched is in the carrier's hands, and is put down where they end.
-        const { entities, orders } = before();
-        const held = fetched ?? orders?.find((order) => order.orderId === orderId)?.fetched;
-        return [...(moved ?? []), ...(held === undefined ? [] : withContents(entities, [held]))];
-      }
-      if (event.type !== "social.promise-kept" || !event.payload.task) return [];
+): { readonly gone: ReadonlySet<string>; readonly walkers: ReadonlySet<string> } {
+  const gone = new Set<string>();
+  const walkers = new Set<string>();
+  for (const event of events) {
+    if (event.type === "social.promise-kept" && event.payload.task) {
       const { entities } = before();
-      return [...withContents(entities, taskBodies(event.payload, entities))];
-    }),
-  );
+      for (const id of withContents(entities, taskBodies(event.payload, entities))) {
+        gone.add(id);
+        walkers.add(id);
+      }
+    } else if (event.type.startsWith("order.")) {
+      const { orderId, moved, fetched } = event.payload as {
+        readonly orderId: string;
+        readonly moved?: readonly string[];
+        readonly fetched?: string;
+      };
+      // What was fetched is in the carrier's hands, and is put down where they end.
+      const { entities, orders } = before();
+      const held = fetched ?? orders?.find((order) => order.orderId === orderId)?.fetched;
+      for (const id of [
+        ...(moved ?? []),
+        ...(held === undefined ? [] : withContents(entities, [held])),
+      ]) {
+        gone.add(id);
+        walkers.add(id);
+      }
+    } else if (event.type === "character.arrived") {
+      const { objectId, along = [] } = event.payload;
+      const { entities } = before();
+      const bodies = new Set<string>([objectId, ...along]);
+      for (const id of withContents(entities, bodies)) gone.add(id);
+      for (const entity of entities)
+        if (bodies.has(entity.objectId) && isCharacter(entity)) walkers.add(entity.objectId);
+    }
+  }
+  return { gone, walkers };
 }
 
 const mobilityCeilings = (policy: InstalledVisitorPolicy["policy"]) =>
@@ -170,6 +191,31 @@ function exceedsCeiling(
   );
 }
 
+/**
+ * Whether an act that is no visitor's own reads who holds what: it could change what is in a visitor's
+ * hands, or it sends a character away with what it holds.
+ */
+export function readsPossessions({
+  type,
+  payload,
+}: Pick<JournalExecuteRequest["command"], "type" | "payload">): boolean {
+  const kind = (payload as { kind?: unknown } | null)?.kind;
+  return (
+    type.startsWith("containment.") ||
+    type === "character.go" ||
+    type === "object.retire" ||
+    type === "object.create" ||
+    type === "world.space.move" ||
+    type.startsWith("world.component.") ||
+    type.startsWith("world.entity.") ||
+    // Units of a kind the pack declares; food and water are poured from hand to hand as ever.
+    type.startsWith("amount.") ||
+    ((type.startsWith("resource.") || type === "object.give" || type === "boundary.exchange") &&
+      typeof kind === "string" &&
+      !isBuiltInKind(kind))
+  );
+}
+
 type ThingChange = readonly [before: WorldEntity | undefined, after: WorldEntity | undefined];
 
 /** Every thing of either state, as it was and as it is. */
@@ -195,12 +241,23 @@ export function* possessionsAndChanges(
     yield [thing, thing];
 }
 
+/** Whether an amount of a declared kind is no longer as many; food and water are poured as ever. */
+function takesUnits({ resource }: WorldEntity, after: WorldEntity): boolean {
+  return (
+    resource !== undefined &&
+    !isBuiltInKind(resource.kind) &&
+    resource.quantity !== after.resource?.quantity
+  );
+}
+
 // Kernel parents stop at an inventory root. Only visitor commands may change that subtree.
 export function changesPossessions(
   things: Iterable<ThingChange>,
   before: ThingLookup,
   holdings: VisitorHoldings,
   judged: ReadonlySet<string>,
+  /** Whether the act may change how many of a declared kind are in the hands, as a rule's turn may. */
+  counts = false,
 ) {
   const held = new Set<string>(holdings.possessions.map(({ objectId }) => objectId));
   function possessed(id: string | undefined) {
@@ -219,6 +276,7 @@ export function changesPossessions(
         updated.spaceId !== entity.spaceId ||
         updated.containment?.kind !== entity.containment?.kind ||
         updated.containment?.containerId !== entity.containment?.containerId ||
+        (!counts && takesUnits(entity, updated)) ||
         (!entity.conversationMode && updated.conversationMode)) &&
       possessed(entity.objectId)
     )

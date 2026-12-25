@@ -2,16 +2,21 @@ import {
   AuthorizationRefusedError,
   type BringingItem,
   type BroughtThing,
+  decodeGameTable,
   decodeVisitorSpeech,
   decodeVisitorTransition,
   foldVisitorTransition,
+  type GameTable,
   type InstalledVisitorPolicy,
   MEDIA_ITEM_ID,
   placeAfter,
   type RuntimeAuthorizationContext,
   replayVisitorSenses,
   usesVisitorSenses,
+  VISITOR_REFEREE,
+  VISITOR_REPLY,
   VISITOR_WITHDRAW,
+  VISITOR_WRITE,
   type VisitorHoldings,
   visitorCommandGrant,
   visitorPossession,
@@ -158,7 +163,7 @@ export const heldObject =
  * moment asked for: a deleted thing is gone from its past too. An archived branch, which can record no
  * withdrawal, shows nothing the world forgot.
  */
-const notWithdrawn = ({ timelineId }: Route, object: string) => ` AND NOT EXISTS (
+export const notWithdrawn = ({ timelineId }: Route, object: string) => ` AND NOT EXISTS (
    SELECT 1 FROM clockgrove.events AS gone WHERE gone.tenant_id=$1 AND gone.world_id=$2
       AND gone.timeline_id IN ($3,$6) AND gone.event_type='visitor.withdrawn'
       AND gone.payload->>'objectId'=${object})${
@@ -230,6 +235,84 @@ async function readBrought(
     mediaId: row.mediaId,
     mediaKind: row.mediaKind === "sound" ? "sound" : "photo",
   }));
+}
+
+/** What is written on this lineage's brought things, and which of them answer one still in the world. */
+async function readMarks(client: PostgreSqlClient, scope: Route, cut: Cut | undefined) {
+  const { rows } = await client.query(
+    `SELECT payload->>'objectId' AS thing,count(*) FILTER (WHERE event_type='visitor.written')::int AS written,
+       bool_or(event_type='visitor.replied'${notWithdrawn(scope, "events.payload->>'answers'")}) AS answering
+     ${lineage} AND event_type IN ('visitor.written','visitor.replied') GROUP BY 1`,
+    [
+      scope.tenantId,
+      scope.worldId,
+      scope.timelineId,
+      scope.partitionId,
+      scope.spaceId,
+      cut?.parent ?? null,
+      cut?.sequence ?? null,
+    ],
+  );
+  const marked = rows as { thing: string; written: number; answering: boolean }[];
+  return {
+    written: new Map(marked.map(({ thing, written }) => [thing, written])),
+    answering: new Set(marked.flatMap(({ thing, answering }) => (answering ? [thing] : []))),
+  };
+}
+
+/**
+ * Keeps a writing's checked words under `writing` for the command that puts them on a thing; false
+ * when that command already holds other words. The journal carries the id alone.
+ */
+export async function holdMediaWriting(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<Route, "tenantId" | "worldId">,
+  writing: string,
+  words: string,
+): Promise<boolean> {
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query("SELECT clockgrove.hold_media_writing($1,$2,$3,$4) AS held", [
+      scope.tenantId,
+      scope.worldId,
+      writing,
+      words,
+    ]),
+  );
+  return (rows[0] as { held: boolean }).held;
+}
+
+/** The caller's own words held under `writing`; undefined once they are on a thing or let go. */
+export async function heldWords(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<Route, "tenantId" | "worldId">,
+  writing: string,
+): Promise<string | undefined> {
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query("SELECT clockgrove.held_media_writing($1,$2,$3) AS words", [
+      scope.tenantId,
+      scope.worldId,
+      writing,
+    ]),
+  );
+  return (rows[0] as { words: string | null }).words ?? undefined;
+}
+
+/** Lets go of the words of a command that was refused; words already on a thing stay. */
+export async function dropMediaWriting(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<Route, "tenantId" | "worldId">,
+  writing: string,
+): Promise<void> {
+  await withClientTransaction(client, { authorization }, () =>
+    client.query("SELECT clockgrove.drop_media_writing($1,$2,$3)", [
+      scope.tenantId,
+      scope.worldId,
+      writing,
+    ]),
+  );
 }
 
 /** The key a desk item's writes lock, of a tenant ($1), world ($2) and item ($3). */
@@ -688,12 +771,16 @@ export async function placeLights(
   });
 }
 
-/** An open physical command needs only shared flames and authorized hearing recipients. */
+/**
+ * An open physical command needs only shared flames and authorized hearing recipients, and in a world
+ * with games what each visitor holds.
+ */
 export async function lockedPhysicalSounds(
   client: PostgreSqlClient,
   scope: Route,
   authorization: RuntimeAuthorizationContext,
   physicalBranch: boolean,
+  policy: InstalledVisitorPolicy["policy"] | undefined,
 ) {
   const cut = physicalBranch ? await parentCut(client, scope) : undefined;
   const values = [
@@ -710,12 +797,33 @@ export async function lockedPhysicalSounds(
   return {
     visitorSenses: (await readSenses(client, authorization, undefined, values)).senses,
     visitorListeners: await readListeners(client, values, []),
+    ...(policy?.games?.length ? { hands: await readPossessions(client, scope, cut) } : {}),
   };
 }
 
 /**
- * Whether an act under `policy` reads where every visitor is: to tell who hears it, or, for a join,
- * whether the world has room.
+ * The carried table of a game with this key, as the latest ending of a game between its players left
+ * it: for one the world's state no longer keeps. `null` when nobody has added to it.
+ */
+export async function readGameTable(
+  client: PostgreSqlClient,
+  scope: Pick<Route, "tenantId" | "timelineId" | "partitionId">,
+  key: string,
+): Promise<GameTable | null> {
+  const { rows } = await client.query(
+    `SELECT payload #> '{fact,table}' AS game_table FROM clockgrove.events
+      WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
+        AND event_type = 'visitor.commons' AND payload #>> '{fact,table,key}' = $4
+      ORDER BY partition_sequence DESC LIMIT 1`,
+    [scope.tenantId, scope.timelineId, scope.partitionId, key],
+  );
+  const found = (rows[0] as { game_table: unknown } | undefined)?.game_table;
+  return found === undefined ? null : decodeGameTable(found);
+}
+
+/**
+ * Whether an act under `policy` reads where every visitor is: to tell who hears it, to judge the
+ * world's games, or, for a join, whether the world has room.
  */
 export function readsEveryone(
   policy: InstalledVisitorPolicy["policy"] | undefined,
@@ -723,17 +831,22 @@ export function readsEveryone(
 ): boolean {
   return Boolean(
     policy?.standingSounds?.length ||
+      policy?.games?.length ||
       (type === "visitor.join" && policy?.maximumPlayers !== undefined),
   );
 }
 
-/** Whom a visitor act names, if it names a persona, and whether it gives them something. */
+/** Whom a visitor act names or is aimed at, if a persona, and whether it gives them something. */
 export function namedPersona(
   payload: unknown,
 ): { readonly personaId: string; readonly gift: boolean } | undefined {
   type Targeted = { recipient?: { kind: string; personaId: string } };
-  const input = payload as (Targeted & { action?: Targeted }) | null;
-  const recipient = input?.action?.recipient ?? input?.recipient;
+  type Given = Targeted & { kind?: unknown; to?: unknown; at?: Targeted["recipient"] };
+  const input = payload as (Targeted & { action?: Given }) | null;
+  // Part of an amount is given to whoever is named, a visitor or a character.
+  if (input?.action?.kind === "amount-give" && typeof input.action.to === "string")
+    return { personaId: input.action.to, gift: true };
+  const recipient = input?.action?.recipient ?? input?.recipient ?? input?.action?.at;
   return recipient?.kind === "persona"
     ? { personaId: recipient.personaId, gift: input?.action?.recipient !== undefined }
     : undefined;
@@ -773,6 +886,11 @@ export async function lockedVisitorAnchor(
   const bringing = item === undefined ? undefined : await readBringingItem(client, scope, item);
   const deletable =
     thing === undefined ? undefined : await readDeletable(client, authorization, scope, thing);
+  const marks =
+    // An attempt's words may become either.
+    type === VISITOR_WRITE || type === VISITOR_REPLY || type === VISITOR_REFEREE
+      ? await readMarks(client, scope, cut)
+      : undefined;
   const withdrawal = deletable?.deletesAs && { held: deletable.held, by: deletable.deletesAs };
   let presentRecipient: VisitorHoldings["presentRecipient"];
   const recipient = namedPersona(payload);
@@ -804,6 +922,7 @@ export async function lockedVisitorAnchor(
     visitorAnchor,
     ...(brought.length ? { brought } : {}),
     ...(bringing ? { bringing } : {}),
+    ...(marks ? { marks } : {}),
     ...(withdrawal ? { withdrawal } : {}),
     ...(needsSenses
       ? { visitorSenses: (await readSenses(client, authorization, scope, values)).senses }

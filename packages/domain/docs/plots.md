@@ -1,12 +1,14 @@
 # Plots
 
 A plot is an [ecology](ecology.md) plant. An owned plot's owner, an actor, may water, harvest,
-clear and plant it and grant those uses to other actors. An open plot has no owner: visitors farm it
+clear and plant it and grant those uses to other actors. A pack may have it do so as a day of
+[work](work.md). An open plot has no owner: visitors farm it
 ([open plots and visitors](#open-plots-and-visitors)).
 
 ## Policy and state
 
-Optional `WorldBehaviorPolicy.plots` is `{schemaVersion: 1, wetnessPerWaterUnit, entries, water?}`:
+Optional `WorldBehaviorPolicy.plots` is
+`{schemaVersion: 1, wetnessPerWaterUnit, entries, water?, claims?}`:
 
 | Field | Contract |
 | --- | --- |
@@ -19,12 +21,15 @@ Optional `WorldBehaviorPolicy.plots` is `{schemaVersion: 1, wetnessPerWaterUnit,
 | `seedsPerFood` | optional positive safe integer: seed a harvest adds to the plot's store per food unit |
 | `seeds` | optional positive safe integer: the plot's seed store at genesis |
 | `water` | optional `{reach, sources, vessels}`: see [drawing water](#drawing-water) |
+| `claims` | optional: what becomes of a given-up crop and when an untended claim lapses ([claims](claims.md)) |
 
 `WorldState.plots` is present exactly when the policy has plots: one `{plotId, grants}` per plot in
 policy order, starting with no grants. `grants` holds at most 64 `{actorId, uses}`, sorted by actor
 id, never the owner. `uses` is a nonempty, sorted, duplicate-free list of `clear`, `harvest`,
 `plant` and `water`. An entry may add `seeds`, the plot's seed store (absent when empty; genesis
-copies the policy's `seeds`), and `fallow: true` once cleared and until planted again.
+copies the policy's `seeds`), `fallow: true` once cleared and until planted again,
+`vacated: true` on an owned plot whose owner's claim ended, and `holderActorId`, the actor that has
+claimed it since. That actor then has every right of an owner below.
 
 - `validatePlots(value, ecology)` and `validatePlotState` throw at `policy.plots...` or
   `state.plots...`.
@@ -45,8 +50,14 @@ that is not walking.
 | `plot.harvest` | `{plotId, actorId, toObjectId, quantity}` | the ordinary `resource.transferred@1` from the plant, then `plot.seeds-gathered@1` when the plot declares `seedsPerFood` |
 | `plot.clear` | `{plotId, actorId}` | `growth.integrated@1` when unsettled, then `plot.cleared@1` |
 | `plot.plant` | `{plotId, actorId}` | `growth.integrated@1` when unsettled, then `plot.planted@1` |
+| `plot.claim` | `{plotId, actorId}` | `plot.claimed@1` |
+| `plot.release` | `{plotId, actorId}` | `growth.integrated@1` when a crop restarts unsettled, then `plot.released@1` |
 | `water.draw` | `{actorId, sourceObjectId, vesselObjectId}` | the ordinary `resource.transferred@1` from the source to the vessel |
 
+- An actor claims a plot nobody holds, standing in its plant's space, and holds one at a time. A
+  holder gives a plot up from anywhere; its grants end with the claim.
+- `claim.tended@1` follows a claim, grant, watering, harvest, clearing or planting that the pack
+  counts as tending.
 - Only the owner grants. A grant replaces the grantee's uses; empty `uses` revokes them.
 - Watering, harvesting, clearing and planting need the owner or a grant of that use. The actor must
   stand, uncontained, in the plant's space. The holder must be the actor or carried by it: water for watering, food for
@@ -97,8 +108,11 @@ Refusals are returned `precondition-failed` values with a distinct check:
 | `plot.occupied@1` | `payload.plotId` | planting a plot that has a crop |
 | `plot.seed@1` | `payload.plotId` | planting with an empty seed store |
 | `plot.crop@1` | `payload.toObjectId` | a transfer or give into a plot's plant |
+| `plot.held@1` | `payload.plotId` | claiming a plot that has a holder |
+| `plot.holding@1` | `payload.actorId` | claiming a second plot |
+| `plot.release@1` | `payload.actorId` | giving up a plot the actor does not hold |
 
-`describePlotRefusal(policy, context, refusal)` turns a `plot.*` refusal into one English sentence
+`describePlotRefusal(policy, context, refusal, state?)` turns a `plot.*` refusal into one English sentence
 naming the plot, its owner and what is missing, for example "Plot Hazel Row belongs to actor.x, who
 has not allowed you to harvest it." `context` is the command payload: its `plotId`, or a
 transfer's `fromObjectId`. Other refusals give `undefined`. A live world records a refused `plot.*`
@@ -138,11 +152,14 @@ entity holding `water` or `food`, in the plant's space, not an actor and not car
 
 An open plot's state entry may add `holderPersonaId`, the visitor persona that claimed it, and
 `helpers`: at most 64 `{personaId, uses}`, sorted by persona id, never the holder. `helpers` is
-absent when empty and needs a holder. Owned plots carry neither, and open plots carry no grants
-(`plotDisagreement`). Genesis has no holder.
+absent when empty and needs a holder. Owned plots carry neither. An open plot's `grants` are the
+growers its holder has asked to help, and also need a holder (`plotDisagreement`). Genesis has none.
 
-No actor can grant, water or harvest an open plot: `plot.grant` is refused `plot.owner@1`, and the
-rest `plot.permission@1`. A visitor never acts through an actor and no fact names one.
+An actor may claim an open plot no visitor holds, and then holds it as it would its own; until then
+`plot.grant` is refused `plot.owner@1` and the rest `plot.permission@1`. A grower a visitor holding
+the plot has asked to help waters, harvests, clears and plants by the ordinary commands, from the
+plot's own can and into the plot's own basket (`plot.holder@1` otherwise); any other is refused
+`plot.permission@1`. A visitor never acts through an actor.
 
 ### Deciding
 
@@ -152,15 +169,22 @@ The kernel's `decideVisitorPlot(policy, state, {personaId, spaceId}, action)` re
 | Action | Fact |
 | --- | --- |
 | `{kind: "plot-claim", plotId}` | `{action: "plot-claim", personaId, plotId}` |
-| `{kind: "plot-allow", plotId, personaId, uses}` | `{action: "plot-allow", personaId, plotId, helperPersonaId, uses}` |
+| `{kind: "plot-release", plotId}` | `{action: "plot-release", personaId, plotId, plantId, standing, growth}` |
+| `{kind: "plot-allow", plotId, personaId, uses}` | `{action: "plot-allow", personaId, plotId, helperPersonaId, uses}`, or `helperActorId` for a grower |
 | `{kind: "plot-water", plotId, quantity}` | `{action: "plot-water", personaId, plotId, plantId, fromObjectId, quantity, wetness, growth}` |
 | `{kind: "plot-harvest", plotId, quantity}` | `{action: "plot-harvest", personaId, plotId, plantId, toObjectId, quantity, seeds?}` |
 | `{kind: "plot-clear", plotId}` | `{action: "plot-clear", personaId, plotId, plantId, growth}` |
 | `{kind: "plot-plant", plotId}` | `{action: "plot-plant", personaId, plotId, plantId, growth}` |
 | `{kind: "plot-fill", plotId, sourceObjectId}` | `{action: "plot-fill", personaId, plotId, fromObjectId, toObjectId, quantity}` |
 
-- A persona holds at most one plot. Claiming needs the visitor where the plant grows.
-- Only the holder allows. `uses` is sorted and deduplicated; empty `uses` revokes.
+- A persona holds at most one plot. Claiming needs the visitor where the plant grows; releasing does
+  not. A release ends its helpers, growers among them, and its holder's open offers in which food
+  or water changes hands, since those are its can's and basket's; an offer of declared kinds alone stands.
+  A lapse does the same. `standing` says what became of the crop. A vacated owned plot is for actors to claim: it has no can or basket.
+- A fact that tends the claim also carries its `term` ([claims](claims.md)).
+- Only the holder allows. `uses` is sorted and deduplicated; empty `uses` revokes. `personaId` may be
+  the actor id of a grower in the plant's space, which agrees only to uses in its
+  [`helps`](work.md#policy).
 - The holder may water, harvest, clear and plant. A helper may do what its `uses` allow; `water`
   also allows filling the can. Both must stand in the plant's space.
 - Watering takes from the plot's can and settles as `plot.water` does. `growth` is the
@@ -190,14 +214,15 @@ Revision and simulation time are unchanged. A fact that cannot apply throws
 | Code | Meaning |
 | --- | --- |
 | `unknown-plot` | no such plot, or its plant is gone or inactive |
-| `not-open` | the plot belongs to a grower |
+| `not-open` | the plot is a grower's |
 | `held` | the plot already has a holder |
 | `has-plot` | the visitor already holds a plot |
 | `not-here` | the visitor is not where the plant grows |
-| `not-holder` | only the holder may allow |
-| `invalid-helper` | the helper is the holder or not a valid persona id |
+| `not-holder` | only the holder may allow or release |
+| `invalid-helper` | the helper is the holder, not a valid persona id, or a grower who does not live there |
+| `unwilling` | the grower does not help with one of these uses |
 | `invalid-uses` | a use other than `clear`, `harvest`, `plant` or `water` |
-| `helpers-full` | the plot already has 64 helpers |
+| `helpers-full` | the plot already has 64 helpers, growers included |
 | `not-allowed` | no holder yet, or the holder has not allowed this use |
 | `invalid-quantity` | not a positive safe integer |
 | `short` | the can or the plant holds less than asked |

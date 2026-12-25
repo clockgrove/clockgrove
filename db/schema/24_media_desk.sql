@@ -28,13 +28,11 @@ GRANT SELECT, INSERT, DELETE ON clockgrove.media_desk_items TO clockgrove_runtim
 -- room of the caller's own latest transition before the play (a branch inherits its parent's up to
 -- the fork), else the space's own room, as the feed places a caller who never joined, or who left. The table's
 -- policy shows a row only to its sender, but everyone who perceives the thing learns its words.
--- NULL once they were erased.
+-- What players wrote on it by then comes first (issue 1932). NULL once they were erased.
 CREATE FUNCTION clockgrove.brought_media_words(t text, w text, tl text, played_event text) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT kept.words
+  SELECT clockgrove.played_media_words(t, w, played.event_id)
     FROM clockgrove.events AS played
-    JOIN clockgrove.media_desk_items AS kept
-      ON (kept.tenant_id, kept.world_id, kept.item_id) = (played.tenant_id, played.world_id, played.payload ->> 'mediaId')
     LEFT JOIN LATERAL clockgrove.public_graph_fork_cut(t, w, tl) AS cut ON cut.partition_id = played.partition_id
    WHERE (played.tenant_id, played.world_id, played.timeline_id, played.event_id) = (t, w, tl, played_event)
      AND played.event_type = 'visitor.media' AND played.privacy_class = 'public_scene'

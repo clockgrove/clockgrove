@@ -191,11 +191,13 @@ once. Unsupported capabilities are absent. `reason` is
 `conversation_not_permitted` ("Your privacy ceiling does not allow conversation."). Safety-blocked free text also yields `conversation_not_permitted`.
 Cognitive and interpreted entities offer Talk until death. Actors and canonical entities offer Why.
 
+Why’s optional `perceivedCause` names the event a character's own rule answered, and its command, one of `links.parents`.
+
 Why’s optional [`visitorUse`](visitor-anchors.md#visitor-use-and-physical-condition), `visitorReferee` and [`orderSteps`](../../packages/kernel/docs/orders.md) require matching
 `public_scene` `eventId` in `grounding.citations`. Irreversible acts carry `confirmed:true`.
 `visitorReferee` includes `eventId`, engine `reason`, boolean `changed` and
 `disclosure` (`voiceMode:"interpreted"`, `text:"AI decision"`).
-Refusals allow known `code` values. Only successful strikes carry `mark` (1–3) or confirmation.
+Refusals allow known `code` values. Only successful strikes carry `mark` (1–3)/`lost:{kind,quantity}` or confirmation.
 Discovery returns `changed:true` and “You discovered something.”
 Visitor text, identities and receipts remain private.
 
@@ -237,7 +239,7 @@ Start or replace the path at simulation time `startedAt`. Interpolate each leg l
 
 Activities are `{objectId, action, atTarget?}`. Selected kinds: `stay`, `seek-food`, `seek-water`,
 `seek-shelter`, `rest`, `groom`, `play`, `investigate`, `leave-den`, `return-den`,
-`look-for`, `take-thing`, `put-thing`. Inspector actions share this vocabulary.
+`look-for`, `take-thing`, `put-thing`, [work](../../packages/domain/docs/work.md) kinds. Inspector actions share this vocabulary.
 `atTarget: true` means standing at the target; targets remain unnamed.
 
 Worlds omit empty `routes`, `movements` and `activities`. Clients treat empty arrays as absent.
@@ -304,9 +306,9 @@ movement and activity lists. Validate the complete snapshot before display. Disc
 - Runtime cues supply both optional fields, use `<sourceEventId>:<kind>` as `dedupeKey`
   and expire two seconds after commit.
 
-The persona feed resolves live `visitor.use` sounds from target to listener anchor regardless
-of projection visibility, omitting participant IDs. Public `visitor.referee` events qualify only
-for changed marks, using their event IDs as sound sources.
+The persona feed resolves `visitor.use` sounds from the recorded event, live or replayed, from
+target to listener anchor regardless of projection visibility, omitting participant IDs. Public
+`visitor.referee` events qualify only for changed marks.
 
 Display at most `expiresAt` minus `sentAt` from client arrival, ignoring skew.
 Ignore duplicates throughout without extending it. Retain keys across reconnects
@@ -706,4 +708,4 @@ SDK [away summaries](living-yard-observation.md#away-summaries) expose `readAway
 
 [Ecology](ecology-observation.md); [Settings](settings.md) (`presents`/`forms`).
 
-[word-budget]: # (4720)
+[word-budget]: # (4742)

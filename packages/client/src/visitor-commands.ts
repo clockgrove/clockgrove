@@ -151,6 +151,13 @@ export function decodeVisitorReceipt(body: unknown): VisitorReceipt {
   return result;
 }
 
+/** What a sound may be aimed at, by the ids and exit names a look gives. */
+export type VisitorSoundAim =
+  | { kind: "persona"; personaId: string }
+  | { kind: "character"; characterId: string }
+  | { kind: "thing"; objectId: string }
+  | { kind: "exit"; exit: string };
+
 type Recipient = { kind: "persona"; personaId: string } | { kind: "character"; objectId: string };
 type HandledThing =
   | { kind: "drop"; objectId: string }
@@ -170,12 +177,25 @@ export type VisitorAction =
   | { kind: "say" | "emote"; text: string }
   | { kind: "whisper"; text: string; recipient: { kind: "persona"; personaId: string } }
   | {
+      kind: "sound";
+      action: {
+        kind: "sing" | "hum" | "whistle" | "call" | "knock" | "clap" | "noise";
+        at?: VisitorSoundAim;
+      };
+    }
+  | {
       kind: "use";
       toolId: string;
       targetId: string;
       use: ObjectUse | "show" | "feed" | "lead" | "unlead" | "bind";
       confirmCommandId?: string;
     }
+  /** Writes on a brought photo or recording in hand; the server keeps the words apart. */
+  | { kind: "write"; target: string; text: string }
+  /** Tears one up for good: its file and words are erased. Warned of first, then confirmed. */
+  | { kind: "tear"; target: string; confirmCommandId?: string }
+  /** Answers one with the visitor's own, in their hands. */
+  | { kind: "reply"; target: string; with: string }
   | { kind: "mobility"; action: HandledThing | { kind: "pickup"; objectId: string } }
   | { kind: "ask"; characterId: string; action: AskedAction }
   | {

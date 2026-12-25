@@ -1,0 +1,160 @@
+import { RELATIONSHIP_TYPES, type RelationshipType } from "./cognitive-events.js";
+import { DEED_KINDS, type DeedKind } from "./deeds.js";
+import {
+  array,
+  ContractDecodeError,
+  exactKeys,
+  freeze,
+  integer,
+  literal,
+  literalVersion,
+  nonNegativeInteger,
+  optional,
+  record,
+  string,
+} from "./validation.js";
+
+/** The pack resource type that says whose things are whose and what deeds do to regard. */
+export const DEED_POLICY_TYPE = "clockgrove.deed-policy";
+
+/** What believing one deed of a person surely does to regard for them, in signed basis points. */
+export interface DeedRegard extends Readonly<Record<RelationshipType, number>> {
+  /** Simulation milliseconds over which it fades evenly to nothing; `null` holds for good. */
+  readonly fadesOverMs: number | null;
+}
+
+/**
+ * Where regard turns into how a character answers someone, in basis points. Distrust is how far
+ * what they did has lowered its trust in them, whatever that trust was.
+ */
+export interface DeedResponses {
+  /** At this distrust it asks them about what it believes first. */
+  readonly questionAtDistrust: number;
+  /** At this distrust it will not help them. */
+  readonly refuseAtDistrust: number;
+  /** At this fear it wants nothing to do with them. */
+  readonly avoidAtFear: number;
+}
+
+/** A decoded `clockgrove.deed-policy` (`packages/kernel/docs/deeds.md`). */
+export interface DeedPolicy {
+  /** Whose each thing is, by the thing's ID. */
+  readonly owners: Readonly<Record<string, string>>;
+  /** How sure a deed's witness is of it, by how it was perceived. */
+  readonly confidence: Readonly<{ seen: number; heard: number }>;
+  readonly regard: Readonly<Record<DeedKind, DeedRegard>>;
+  readonly responses: DeedResponses;
+}
+
+const WEEK_MS = 604_800_000;
+const NONE = { trust: 0, affection: 0, familiarity: 0, fear: 0 };
+const PROPERTY = { ...NONE, trust: -6667, fadesOverMs: WEEK_MS };
+const KINDNESS = { ...NONE, trust: 2500, fear: -2500, fadesOverMs: WEEK_MS };
+
+/** The engine's policy for a pack without one. `packages/kernel/docs/deeds.md` sources each number. */
+export const DEFAULT_DEED_POLICY: DeedPolicy = freeze({
+  owners: freeze({}),
+  confidence: freeze({ seen: 9000, heard: 9000 }),
+  regard: freeze({
+    took: freeze(PROPERTY),
+    forced: freeze(PROPERTY),
+    broke: freeze(PROPERTY),
+    shoved: freeze({ ...PROPERTY, fear: 6667 }),
+    gave: freeze({ ...KINDNESS, affection: 2500 }),
+    returned: freeze(KINDNESS),
+  }),
+  responses: freeze({ questionAtDistrust: 1, refuseAtDistrust: 5000, avoidAtFear: 5000 }),
+});
+
+function points(value: unknown, path: string, min = 0): number {
+  const point = integer(value, path);
+  if (point < min || point > 10000)
+    throw new ContractDecodeError(path, `expected basis points from ${min} to 10000`);
+  return point;
+}
+
+function decodeRegard(value: unknown, path: string): DeedRegard {
+  const input = record(value, path);
+  exactKeys(input, ["fadesOverMs"], RELATIONSHIP_TYPES, path);
+  const fades = input.fadesOverMs;
+  if (fades !== null && nonNegativeInteger(fades, `${path}.fadesOverMs`) === 0)
+    throw new ContractDecodeError(`${path}.fadesOverMs`, "expected null or a positive duration");
+  const weights = { ...NONE };
+  for (const type of RELATIONSHIP_TYPES)
+    weights[type] =
+      optional(input, type, (weight, at) => points(weight, at, -10000), path) ?? weights[type];
+  return freeze({ ...weights, fadesOverMs: fades as number | null });
+}
+
+/**
+ * Decodes a `clockgrove.deed-policy` resource (schema version 1); any breach throws
+ * `ContractDecodeError`. Each absent part is `DEFAULT_DEED_POLICY`'s.
+ */
+export function decodeDeedPolicy(value: unknown, path = "policy"): DeedPolicy {
+  const input = record(value, path);
+  exactKeys(
+    input,
+    ["type", "schemaVersion"],
+    ["belongings", "confidence", "regard", "responses"],
+    path,
+  );
+  literal(input.type, [DEED_POLICY_TYPE], `${path}.type`);
+  literalVersion(input.schemaVersion, 1, `${path}.schemaVersion`);
+  const owners = new Map<string, string>();
+  for (const [index, item] of (
+    optional(input, "belongings", (list, at) => array(list, at, record), path) ?? []
+  ).entries()) {
+    const at = `${path}.belongings[${index}]`;
+    exactKeys(item, ["objectId", "ownerId"], [], at);
+    const objectId = string(item.objectId, `${at}.objectId`);
+    if (owners.has(objectId))
+      throw new ContractDecodeError(`${at}.objectId`, "expected each thing once");
+    owners.set(objectId, string(item.ownerId, `${at}.ownerId`));
+  }
+  const confidence = optional(
+    input,
+    "confidence",
+    (raw, at) => {
+      const given = record(raw, at);
+      exactKeys(given, ["seen", "heard"], [], at);
+      return freeze({
+        seen: points(given.seen, `${at}.seen`),
+        heard: points(given.heard, `${at}.heard`),
+      });
+    },
+    path,
+  );
+  const regard = optional(
+    input,
+    "regard",
+    (raw, at) => {
+      const given = record(raw, at);
+      exactKeys(given, [], DEED_KINDS, at);
+      const decoded = { ...DEFAULT_DEED_POLICY.regard };
+      for (const kind of DEED_KINDS)
+        decoded[kind] = optional(given, kind, decodeRegard, at) ?? decoded[kind];
+      return freeze(decoded);
+    },
+    path,
+  );
+  const responses = optional(
+    input,
+    "responses",
+    (raw, at) => {
+      const given = record(raw, at);
+      exactKeys(given, ["questionAtDistrust", "refuseAtDistrust", "avoidAtFear"], [], at);
+      return freeze({
+        questionAtDistrust: points(given.questionAtDistrust, `${at}.questionAtDistrust`, 1),
+        refuseAtDistrust: points(given.refuseAtDistrust, `${at}.refuseAtDistrust`, 1),
+        avoidAtFear: points(given.avoidAtFear, `${at}.avoidAtFear`, 1),
+      });
+    },
+    path,
+  );
+  return freeze({
+    owners: freeze(Object.fromEntries(owners)),
+    confidence: confidence ?? DEFAULT_DEED_POLICY.confidence,
+    regard: regard ?? DEFAULT_DEED_POLICY.regard,
+    responses: responses ?? DEFAULT_DEED_POLICY.responses,
+  });
+}
