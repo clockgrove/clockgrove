@@ -1,8 +1,10 @@
 import { AuthorizationRefusedError, type InstalledVisitorPolicy } from "@clockgrove/application";
 import type { BringingPolicy, MediaKind } from "@clockgrove/contracts";
+import type { AmountsPolicy, WorldBehaviorPolicy } from "@clockgrove/domain";
 import { indexVisitorMap } from "@clockgrove/kernel";
 import type { InstalledWorldResources } from "@clockgrove/persistence";
 import {
+  BEHAVIOR_POLICY_TYPE,
   decodeResource,
   parseVisitorPolicy,
   type SpaceEntry,
@@ -37,11 +39,23 @@ export function bringingOf(policies: readonly unknown[]): BringingPolicy | undef
   return visitorPolicyOf(policies)?.bringing;
 }
 
+/** The kinds the world's behavior policy says come in amounts. */
+function declaredAmounts({ resources }: InstalledWorldResources): AmountsPolicy | undefined {
+  for (const { kind, content, path } of resources) {
+    if (kind !== "policies") continue;
+    const value = decodeResource(content, path) as { type?: unknown; policy?: unknown };
+    if (value?.type === BEHAVIOR_POLICY_TYPE) return (value.policy as WorldBehaviorPolicy).amounts;
+  }
+  return undefined;
+}
+
 export function installedVisitors(installed: InstalledWorldResources): InstalledVisitorPolicy {
   for (const resource of installed.resources) {
     if (resource.kind !== "policies") continue;
-    const policy = visitorPolicyOf([decodeResource(resource.content, resource.path)]);
-    if (policy) {
+    const declared = visitorPolicyOf([decodeResource(resource.content, resource.path)]);
+    if (declared) {
+      const amounts = declaredAmounts(installed);
+      const policy = amounts === undefined ? declared : { ...declared, amounts };
       // The pack is indexed as it is loaded, so not even the first act on a kept world walks it.
       indexVisitorMap(policy);
       return {

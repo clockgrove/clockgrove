@@ -1,5 +1,5 @@
 import { type BringingPolicy, decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import { sha256Hex, type WorldState } from "@clockgrove/domain";
+import { sha256Hex } from "@clockgrove/domain";
 import type { VisitorMap } from "./visitor/map.js";
 
 /**
@@ -22,37 +22,6 @@ export type BroughtKind = "photo" | "sound";
 export function broughtObjectId(item: string): ObjectId {
   const digest = sha256Hex(new TextEncoder().encode(item)).slice(0, 32);
   return decodeOpaqueId(`brought.${digest}`, "ObjectId");
-}
-
-/**
- * The state without the thing, whatever names it included: what it held takes its place, loose or in
- * the same container, and assets bound to it and its authored relationships go with it.
- */
-export function withoutThing(state: WorldState, objectId: ObjectId): WorldState {
-  const holder = state.entities.find((entity) => entity.objectId === objectId)?.containment
-    ?.containerId;
-  const entities = state.entities
-    .filter((entity) => entity.objectId !== objectId)
-    .map((entity) => {
-      if (entity.containment?.containerId !== objectId) return entity;
-      const { containerId: _gone, ...rest } = entity.containment;
-      return {
-        ...entity,
-        containment: { ...rest, ...(holder !== undefined && { containerId: holder }) },
-      };
-    });
-  return {
-    ...state,
-    entities,
-    ...(state.assetBindings && {
-      assetBindings: state.assetBindings.filter(({ subjectId }) => subjectId !== objectId),
-    }),
-    ...(state.structuralRelationships && {
-      structuralRelationships: state.structuralRelationships.filter(
-        ({ fromId, toId }) => fromId !== objectId && toId !== objectId,
-      ),
-    }),
-  };
 }
 
 /** The rule that takes a kind, if the world takes it at all. */

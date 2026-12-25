@@ -344,7 +344,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
         {
           settlement: { ...settling(act), action: { kind: "ask", after: next } },
           changed: next,
-          receipt,
+          receipt: {
+            ...receipt,
+            ...(decided.transition.lost && { lost: decided.transition.lost }),
+          },
         },
       );
       const { targetId } = decided.transition;

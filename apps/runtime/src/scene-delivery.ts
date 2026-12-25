@@ -25,7 +25,7 @@ import type { HydratedWorldOwner } from "@clockgrove/persistence";
 import { now as clockNow, nowDate } from "./clock.js";
 import { OwnerMailboxError } from "./mailbox.js";
 import type { SceneAudienceDecision } from "./scene-audience.js";
-import { positionedCues, type SceneCueHint } from "./scene-cues.js";
+import { LiveCues, positionedCues, type SceneCueHint } from "./scene-cues.js";
 import { SceneFeed, type SceneFeedReader } from "./scene-feed.js";
 import { ScenePresenceFeed } from "./scene-presence.js";
 
@@ -260,6 +260,8 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
   }
 
   readonly presence: ScenePresenceFeed;
+  /** What perceptions resolve from, whichever delivery first reads their event. */
+  cues = new LiveCues();
 
   /** Admission times of sockets that have not yet been sent their first projection frame. */
   private admissions = new WeakMap<SceneSocket, number>();
@@ -322,6 +324,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
    */
   reset(): void {
     this.presence.reset();
+    this.cues = new LiveCues();
     this.intents = new WeakMap();
     this.fresh = new WeakSet();
     this.retired = new WeakSet();
@@ -435,10 +438,12 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
       ...stored,
       connectionVersion: stored.connectionVersion + (replacing ? 1 : 0),
     };
+    // A new connection was not there for what came before its resume; a restored one was.
+    const liveFrom = this.fresh.has(socket) ? this.cues.position : 0;
     const intent = this.intend(socket, attachment, debt);
     if (previous) intent.feed = previous.feed;
     else if (stored.perceptionCursor === undefined)
-      intent.feed = new SceneFeed(control.lastPerceptionCursor);
+      intent.feed = new SceneFeed(control.lastPerceptionCursor, liveFrom);
     intent.stalledSince = stalledSince;
     if (previous !== undefined) intent.acknowledgedAudience = previous.acknowledgedAudience;
     socket.serializeAttachment(attachment);
@@ -733,7 +738,7 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
           ? await this.readFeed(
               intent.attachment,
               authority,
-              intent.feed.request(accounting.cues, result.stored),
+              intent.feed.request(this.cues, result.stored),
             )
           : undefined;
       if (!this.current(socket, intent) || this.expired(socket, intent.attachment)) return;

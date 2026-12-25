@@ -15,6 +15,7 @@ import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winn
 import { type LocalWorldOptions, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 import type { GuestFixture } from "./guest-background.js";
+import { comeInAmounts } from "./visitor-fixture.js";
 
 export function eventClient(name: string) {
   const feed = new EventsClientExtension();
@@ -100,6 +101,8 @@ export async function startWorld(
   extra: {
     policy?: Record<string, unknown> | ((policy: VisitorPolicy) => Record<string, unknown>);
     dayLengthMs?: bigint;
+    /** The things that come in amounts, by archetype. */
+    stacks?: Parameters<typeof comeInAmounts>[1];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
     privateGameNow?: () => number;
     refereeScript?: LocalWorldOptions["refereeScript"];
@@ -116,7 +119,8 @@ export async function startWorld(
       ...(typeof extra.policy === "function" ? extra.policy(policy) : extra.policy),
     }));
     const { manifest, resources } = source;
-    const { dayLengthMs } = extra;
+    const { dayLengthMs, stacks } = extra;
+    if (stacks) await comeInAmounts(source, stacks);
     if (dayLengthMs !== undefined) {
       const path = "policies/behavior.json";
       const behavior = decodeResource(resources[path]!, path) as {
@@ -128,6 +132,8 @@ export async function startWorld(
       resources[path] = encodeResource(behavior);
       const entry = manifest.policies.find((item: { path: string }) => item.path === path);
       entry.sha256 = await sha256Hex(resources[path]);
+    }
+    if (stacks || dayLengthMs !== undefined) {
       const seed = await previewSeedProjection(source, { sha256: sha256Hex });
       if (!seed.ok) throw new Error(JSON.stringify(seed.error));
       manifest.expectedSeedProjectionHash = seed.value.actual;

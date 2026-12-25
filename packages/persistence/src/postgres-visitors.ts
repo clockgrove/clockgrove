@@ -732,8 +732,11 @@ export function namedPersona(
   payload: unknown,
 ): { readonly personaId: string; readonly gift: boolean } | undefined {
   type Targeted = { recipient?: { kind: string; personaId: string } };
-  type Aimed = { at?: Targeted["recipient"] };
-  const input = payload as (Targeted & { action?: Targeted & Aimed }) | null;
+  type Given = Targeted & { kind?: unknown; to?: unknown; at?: Targeted["recipient"] };
+  const input = payload as (Targeted & { action?: Given }) | null;
+  // Part of an amount is given to whoever is named, a visitor or a character.
+  if (input?.action?.kind === "amount-give" && typeof input.action.to === "string")
+    return { personaId: input.action.to, gift: true };
   const recipient = input?.action?.recipient ?? input?.recipient ?? input?.action?.at;
   return recipient?.kind === "persona"
     ? { personaId: recipient.personaId, gift: input?.action?.recipient !== undefined }

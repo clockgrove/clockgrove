@@ -15,6 +15,15 @@ import { decodeAttributionEnvelope, PERCEPTION_MODALITIES } from "@clockgrove/co
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import {
+  type AmountEventData,
+  type AmountsPolicy,
+  changeAmounts,
+  type IndividualState,
+  individualSchema,
+  validateAmounts,
+  withoutSpent,
+} from "./amounts.js";
+import {
   applyBeliefAct,
   type BeliefActEventData,
   type BeliefActKind,
@@ -238,6 +247,8 @@ export interface WorldBehaviorPolicy {
   readonly plots?: PlotsPolicy;
   /** Optional actor-to-actor trades ([trades](../docs/trades.md)). */
   readonly trading?: TradingPolicy;
+  /** Optional kinds of stuff and creature that come in amounts ([amounts](../docs/amounts.md)). */
+  readonly amounts?: AmountsPolicy;
   readonly previewSeedStock?: PreviewSeedStock;
   readonly schemaVersion: 1;
   readonly version: string;
@@ -316,6 +327,10 @@ export interface WorldEntity {
   readonly blockingRadius?: FixedPoint;
   readonly containment?: ContainmentState;
   readonly resource?: ResourceState;
+  /** An act, not the pack, made this amount: it leaves the world once nothing is left of it. */
+  readonly made?: true;
+  /** One who left its group: an amount of one, with a name. */
+  readonly individual?: IndividualState;
   readonly lifecycle?: LifecycleComponentState;
   readonly needs?: WorldNeeds;
   readonly personality?: PersonalityState;
@@ -499,7 +514,7 @@ export type WorldEvent = WorldEventScope &
               payload: Readonly<{
                 recipientId: string;
                 objectId: string;
-                kind: "food" | "water";
+                kind: string;
                 consumptionKernelEventId: string;
               }>;
             }>
@@ -531,6 +546,7 @@ export type WorldEvent = WorldEventScope &
           | SettlementEventData
           | SurfaceEventData
           | ContainmentEventData
+          | AmountEventData
           | MovementEventData
           | PortalEventData
           | EnvironmentEventData
@@ -565,6 +581,7 @@ const POLICY_SECTIONS: readonly string[] = [
   "boundaryExchanges",
   "plots",
   "trading",
+  "amounts",
   "previewSeedStock",
   "confrontations",
   "resourceAccess",
@@ -711,6 +728,7 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
   if (Object.hasOwn(policy, "ecology")) validateEcologyPolicy(policy.ecology, policy.environment);
   if (Object.hasOwn(policy, "plots")) validatePlots(policy.plots, policy.ecology);
   if (Object.hasOwn(policy, "trading")) validateTradingPolicy(policy.trading);
+  validateAmounts(policy, pack.archetypes);
   if (Object.hasOwn(policy, "wellbeing"))
     validateWellbeingPolicy(policy.wellbeing, policy.environment);
   if (Object.hasOwn(policy, "utility")) {
@@ -1010,6 +1028,13 @@ function validateEntityShape(state: WorldState, entity: WorldEntity): SpatialFra
   if (entity.containment !== undefined)
     validateOwnedPart(entity.containment, containmentSchema.parse);
   if (entity.resource !== undefined) validateOwnedPart(entity.resource, resourceSchema.parse);
+  if (entity.made !== undefined && (entity.made !== true || entity.resource === undefined))
+    throw new DomainValidationError("entity.made", "only an amount is made by an act");
+  if (entity.individual !== undefined) {
+    validateOwnedPart(entity.individual, individualSchema.parse);
+    if ((entity.resource?.quantity ?? 2) > 1)
+      throw new DomainValidationError("entity.individual", "an individual is an amount of one");
+  }
   if (entity.lifecycle !== undefined) validateOwnedPart(entity.lifecycle, lifecycleSchema.parse);
   requireName(entity.spaceId, "entity.spaceId");
   requireName(entity.archetypeId, "entity.archetypeId");
@@ -1689,7 +1714,7 @@ export function reducePlaceEvent(
           },
         ],
       ]);
-      return nextWorldState(state, {
+      const next = {
         ...advanced,
         boundaryExchanges: state.boundaryExchanges!.map((value) =>
           value === entry ? { ...value, [key]: value[key] - payload.quantity } : value,
@@ -1698,7 +1723,8 @@ export function reducePlaceEvent(
         ...withEcology(
           settleArrivals(state.ecology, state.entities, entities, event.simulationTime),
         ),
-      });
+      };
+      return nextWorldState(state, withoutSpent(next, [payload.objectId]));
     }
     case "resource.boundary-paid": {
       const payload = event.payload;
@@ -2168,7 +2194,7 @@ export function reducePlaceEvent(
         fromId === undefined
           ? undefined
           : state.ecology?.perishables.find((entry) => entry.objectId === fromId)?.arrivedAt;
-      return nextWorldState(state, {
+      const next = {
         ...advanced,
         entities,
         ...withEcology(
@@ -2182,7 +2208,28 @@ export function reducePlaceEvent(
               : { objectId: toId, arrivedAt: inherited },
           ),
         ),
-      });
+      };
+      return nextWorldState(
+        state,
+        withoutSpent(
+          next,
+          changes.map(([id]) => id),
+        ),
+      );
+    }
+    case "amount.divided":
+    case "amount.joined":
+    case "amount.made":
+    case "amount.settled": {
+      const made =
+        event.type === "amount.divided"
+          ? event.payload.objectId
+          : event.type === "amount.made" && event.payload.made.archetypeId !== undefined
+            ? event.payload.made.objectId
+            : undefined;
+      if (made !== undefined && elsewhere.holds(made))
+        throw new DomainValidationError("event.objectId", "not a new amount");
+      return nextWorldState(state, changeAmounts(advanced, event));
     }
     case "resource.weather-integrated": {
       const entity = requireEntity(state, event.payload.objectId);
@@ -2831,10 +2878,20 @@ export function applyLifecycleDeath(
   if (payload.cause !== "lifespan" && payload.cause !== "health")
     throw new DomainValidationError("event.cause", "unsupported cause of death");
   requireBasisPoints(payload.health, "event.health");
+  const { lost } = payload;
+  if (lost && (entity.resource?.kind !== lost.kind || entity.resource.quantity !== lost.quantity))
+    throw new DomainValidationError("event.lost", "a group dies whole");
   return nextWorldState(checked, {
     ...state,
     entities: withEntities(releaseHeld(state.entities, entity), [
-      [entity.objectId, { ...entity, lifecycle: { status: "dead" as const } }],
+      [
+        entity.objectId,
+        {
+          ...entity,
+          ...(lost && { resource: { kind: lost.kind, quantity: 0 } }),
+          lifecycle: { status: "dead" as const },
+        },
+      ],
     ]),
     lifecycle: {
       ...lifecycle,

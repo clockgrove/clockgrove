@@ -213,7 +213,8 @@ export function timeLimit(milliseconds) {
 
 /**
  * The `vi.setConfig` options that replace the timeouts a Vitest config set (`testTimeout`,
- * `hookTimeout`, `expect.poll.timeout`) with hang guards.
+ * `hookTimeout`, `expect.poll.timeout`) with hang guards. A poll gives up by half its test's time:
+ * a poll that outlasts its test loses the assertion message that says what never came.
  */
 export function configTimeouts(config) {
   const options = {};
@@ -223,7 +224,10 @@ export function configTimeouts(config) {
   if (typeof poll?.timeout === "number")
     options.expect = {
       ...config.expect,
-      poll: { ...poll, timeout: timeLimit(poll.timeout) },
+      poll: {
+        ...poll,
+        timeout: Math.min(timeLimit(poll.timeout), (options.testTimeout ?? Infinity) / 2),
+      },
     };
   return options;
 }
