@@ -1,8 +1,9 @@
 // test-tier: 0
 // test-seconds: 9.6
 // test-claim: Shared guests see each other in the hall, say, whisper privately and emote heard once
-//   by poll, push and bystander feeds, are refused by the runtime's own limits and as another
-//   token, and a signed member hears them on its own feed
+//   by poll, push and bystander feeds, only the whisper marked private to its listener, are
+//   refused by the runtime's own limits and as another token, and a signed member hears them on
+//   its own feed
 
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -75,6 +76,10 @@ it("lets guests in a shared world say, whisper and emote to each other within th
   expect(said.value.speech).toEqual([]);
   const hello = line(a.personaId, "Hello there.");
   expect(heard.value.speech).toEqual([hello]);
+  // Everyone here could hear it, so nothing of it is marked private.
+  expect(heard.value.items).toEqual([
+    { category: "say", speech: hello, eventIds: [expect.any(String)] },
+  ]);
   expect(JSON.stringify(heard.value.perceived)).not.toContain("Hello there.");
   // Read once: the next call reports only what happened since.
   expect((await call("shared_wait", { token: b.token })).value).toMatchObject({
@@ -90,8 +95,8 @@ it("lets guests in a shared world say, whisper and emote to each other within th
   const listener = hall.people.find(({ id }: { id: string }) => id === b.personaId);
   expect(whisper.value.outcome.text).toBe(`You whispered to ${listener.name}: Psst.`);
   expect(whisper.value.outcome.text).not.toContain(b.personaId);
-  const whispered = line(a.personaId, "Psst.", "whisper");
-  const secret = { kind: "whisper", speakerId: a.personaId, text: "Psst." };
+  const whispered = { ...line(a.personaId, "Psst.", "whisper"), private: true };
+  const secret = { kind: "whisper", speakerId: a.personaId, text: "Psst.", private: true };
   const [recipient, bystander] = await Promise.all([
     call("shared_wait", { token: b.token }),
     call("shared_wait", { token: c.token }),
@@ -99,6 +104,9 @@ it("lets guests in a shared world say, whisper and emote to each other within th
     stream(secret),
   ]);
   expect(recipient.value.speech).toEqual([whispered]);
+  expect(recipient.value.items).toEqual([
+    { category: "whisper", private: true, speech: whispered, eventIds: [expect.any(String)] },
+  ]);
   expect(bystander.value.speech).toEqual([hello]);
   expect(JSON.stringify(bystander.value)).not.toContain("Psst.");
 

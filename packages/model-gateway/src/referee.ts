@@ -64,6 +64,8 @@ const guidance = {
 /** A named act the player could take, by the ids its own fields hold. */
 type ActOffer = {
   readonly kind: "act";
+  /** What the act does, for one whose kind and ids do not say it; it is told as it stands. */
+  readonly says?: string;
   readonly act: { readonly kind: string } & Readonly<Record<string, unknown>>;
 };
 type ExamineOffer = {
@@ -90,11 +92,15 @@ type RefereeScene = {
  * player stands, so it takes more input than a shadow decision; its 5 s timeout and $0.001 ceiling are the defaults.
  */
 export function privateRefereeAlias(
-  options: { readonly provider?: "scripted" | "vercel-ai-gateway" } = {},
+  options: {
+    readonly provider?: "scripted" | "vercel-ai-gateway";
+    /** The name its calls are recorded under. */
+    readonly alias?: string;
+  } = {},
 ) {
   return decisionAlias({
-    ...options,
     alias: "private.referee",
+    ...options,
     model: PPLX_DECIDER_MODEL,
     priceUsdPerMTok: PPLX_DECIDER_PRICE_CEILING,
     maxInputBytes: REFEREE_INPUT_BYTES,
@@ -239,7 +245,15 @@ export function visitorRefereeDecision(
         // A way out is told by what the player sees of it, so its gate or lock can be asked for.
         const { kind, ...operands } = offer.act;
         if (form === "terse") {
-          options[label] = brief(kind, acts[kind] ?? kind, operands);
+          const fields = Object.keys(operands).join(", ");
+          const does = offer.says
+            ? `such as "${offer.says}"${fields && `, by its ${fields}`}`
+            : (acts[kind] ?? kind);
+          options[label] = brief(kind, does, operands);
+          return;
+        }
+        if (offer.says) {
+          options[label] = `${offer.says}. ${JSON.stringify(operands)}`;
           return;
         }
         const way = kind === "move" && limit !== 0 ? ways.get(String(operands.exit)) : undefined;

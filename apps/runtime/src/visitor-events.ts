@@ -12,8 +12,9 @@ import { readVisitorEvents } from "./visitor-event-read.js";
 const events = [
   [
     "visitor.speech",
-    "Words heard by this visitor, including a whisper addressed to them.",
+    "Words heard by this visitor, including a whisper addressed to them, marked private: true.",
     ["speakerId", "kind", "text"],
+    { private: { const: true } },
   ],
   ["visitor.arrived", "A person came into view here.", ["personId"]],
   ["visitor.left", "A person left the visitor's view here.", ["personId"]],
@@ -21,10 +22,13 @@ const events = [
   ["visitor.outcome", "A private game reached its outcome.", ["outcome"]],
 ] as const;
 const text = { type: "string", minLength: 1 } as const;
-function fields<T = string>(keys: readonly string[]) {
+function fields<T = string>(
+  keys: readonly string[],
+  optional: Readonly<Record<string, JsonSchemaType>> = {},
+) {
   return fromJsonSchema<Record<string, T>>({
     type: "object",
-    properties: Object.fromEntries(keys.map((key) => [key, text])),
+    properties: { ...Object.fromEntries(keys.map((key) => [key, text])), ...optional },
     required: [...keys],
     additionalProperties: false,
   });
@@ -52,12 +56,12 @@ export function registerVisitorEvents(extension: EventsExtension, visit: Visit, 
         additionalProperties: false,
       })
     : fields(["tenantId", "worldId", "timelineId", "spaceId"]);
-  for (const [name, description, keys] of events) {
+  for (const [name, description, keys, optional] of events) {
     if (!guest && name === "visitor.outcome") continue;
     extension.registerEvent(name, {
       description,
       inputSchema,
-      payloadSchema: fields<unknown>(keys),
+      payloadSchema: fields<unknown>(keys, optional),
       async check(ctx, args, cursor) {
         try {
           // SEP-3415 default page when the client supplies no maximum.
@@ -165,7 +169,12 @@ async function privateEvents(
       if (events.length === max) return { events, cursor: String(last), hasMore: true };
       const data =
         perception.kind === "speech"
-          ? { speakerId: perception.speaker.id, kind: "say", text: perception.text }
+          ? {
+              speakerId: perception.speaker.id,
+              kind: "say",
+              text: perception.text,
+              ...(perception.private && { private: true }),
+            }
           : { personId: perception.person.id };
       events.push({ eventId: `${gameId}-${position}`, data });
     }

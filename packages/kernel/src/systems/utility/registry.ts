@@ -12,6 +12,9 @@ export const UTILITY_CANDIDATE_KINDS = Object.freeze([
   "investigate",
   "leave-den",
   "return-den",
+  "look-for",
+  "take-thing",
+  "put-thing",
 ] as const);
 export const UTILITY_CANDIDATE_VERSION = 1;
 

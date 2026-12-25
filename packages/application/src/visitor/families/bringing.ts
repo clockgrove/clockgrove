@@ -16,6 +16,7 @@ import { PartitionStateIntegrityError } from "../../partition-state.js";
 import type { LockedPartitionState } from "../../world-command/types.js";
 import { refused } from "../act.js";
 import type { VisitorFamily } from "../family.js";
+import { offer } from "../offers.js";
 import { holdsOnly, joined, MEDIA_ITEM_ID } from "../reading.js";
 
 export {
@@ -169,6 +170,20 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
     const entry = decodeOpaqueId(installed.policy.entrySpaceId, "SpaceId");
     return (anchor) => ({ ok: true, spaceId: anchor ?? entry, transition: null, withdraw });
   },
+  // Taking a deleted thing out follows its deletion at the desk, never a player's words here.
+  offers: ({ passed, policy, state }) =>
+    passed.flatMap(({ item, kind }) =>
+      policy.bringing && !state.entities.some((entity) => entity.objectId === broughtObjectId(item))
+        ? [
+            offer(
+              { kind: "bring", item },
+              `bring in the ${kind === "photo" ? "photo" : "recording"} you passed at the desk`,
+              VISITOR_BRING,
+              { item },
+            ),
+          ]
+        : [],
+    ),
   run(act, decided) {
     const { locked, state } = act;
     if ("withdraw" in decided) {

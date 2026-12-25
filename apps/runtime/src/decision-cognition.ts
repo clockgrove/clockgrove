@@ -26,7 +26,7 @@ const WITHHELD: DecisionCognitionView = Object.freeze({ version: 1, status: "wit
 
 /**
  * The decision-cognition inspector (issue 499): one routine decision's chain from the belief
- * revisions it read back to the perceptions and world events behind them. It is checked and audited
+ * revisions it read, or from the one an act was done on, back to the perceptions and world events behind them. It is checked and audited
  * as the causal inspector is: `runtime:world-inspect` and membership of the scope, else 403 and a
  * `deny` row; then one admission under the inspector rate limit and one `allow` row, subject
  * `decision-cognition`. Without `private_cognition` in the ceiling it answers `withheld`, reads
@@ -65,13 +65,15 @@ export class PostgreSqlDecisionCognitionInspector {
       const view =
         input.runId !== undefined
           ? await this.reader.runPage(authorization, input.scope, input.runId, input.page)
-          : await this.reader.page(
-              authorization,
-              input.scope,
-              input.commandId,
-              input.draftIndex,
-              input.page,
-            );
+          : input.eventId !== undefined
+            ? await this.reader.actPage(authorization, input.scope, input.eventId, input.page)
+            : await this.reader.page(
+                authorization,
+                input.scope,
+                input.commandId,
+                input.draftIndex,
+                input.page,
+              );
       reasonCode = "served";
       return view;
     } catch (error) {
@@ -109,7 +111,7 @@ function access(
   const { worldId, timelineId, spaceId } = input.scope;
   return {
     subject: "decision-cognition",
-    entryId: input.runId ?? JSON.stringify([input.commandId, input.draftIndex]),
+    entryId: input.runId ?? input.eventId ?? JSON.stringify([input.commandId, input.draftIndex]),
     worldId,
     timelineId,
     spaceId,

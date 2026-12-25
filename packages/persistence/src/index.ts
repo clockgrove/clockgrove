@@ -86,6 +86,12 @@ export * from "./postgres-transfer-promotions.js";
 export * from "./postgres-usage.js";
 export * from "./postgres-usage-admission.js";
 export * from "./postgres-usage-webhooks.js";
+export {
+  type OpenedMedia,
+  openedMedia,
+  type ThingLeaving,
+  thingLeavings,
+} from "./postgres-visitor-media.js";
 export * from "./postgres-visitor-moderation.js";
 export {
   beginMediaDeletion,
@@ -101,6 +107,7 @@ export {
   forgetBroughtMedia,
   MEDIA_ITEM_LOCK,
   type MediaDeletionScope,
+  passedAtDesk,
   presentVisitors,
   replayVisitorAnchor,
   replayVisitorRoute,
