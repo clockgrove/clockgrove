@@ -1,5 +1,6 @@
 import { AUDIENCE_INCLUSION_REASONS, type AudienceInclusionReason } from "@clockgrove/contracts";
 import {
+  PERCEIVABLE_EVENT_TYPES,
   placeOf,
   positionAt,
   regionAncestors,
@@ -38,56 +39,14 @@ export const PERCEPTION_MODALITIES = Object.freeze([
 ] as const);
 export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 
-/** Semantic event types (version 1) the resolver knows how to place in space. */
-export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
-  "amount.joined",
-  "amount.made",
-  "belief.acted",
-  "containment.put",
-  "containment.removed",
-  "containment.transferred",
-  "movement.completed",
-  "claim.lapsed",
-  "lifecycle.died",
-  "movement.interrupted",
-  "movement.region-entered",
-  "movement.region-exited",
-  "movement.replanned",
-  "movement.started",
-  "object.created",
-  "object.retired",
-  "resource.consumed",
-  "resource.offered",
-  "resource.transferred",
-  "confrontation.resolved",
-  "social.told",
-  "social.taught",
-  "social.demonstrated",
-  "social.lead-offered",
-  "visitor.use",
-  "visitor.media",
-  "visitor.mobility",
-  "visitor.commons",
-] as const);
+export { PERCEIVABLE_EVENT_TYPES } from "@clockgrove/domain";
 export const PERCEPTION_EVENT_VERSION = 1;
 
-/** Statements, object uses and deaths during a walk use each active movement's event-time position. */
-export function perceptionStateAtEvent(state: WorldState, type: string): unknown {
-  if (
-    type !== "visitor.use" &&
-    type !== "visitor.media" &&
-    type !== "visitor.mobility" &&
-    type !== "visitor.commons" &&
-    type !== "lifecycle.died" &&
-    type !== "belief.acted" &&
-    type !== "social.told" &&
-    type !== "social.taught" &&
-    type !== "social.demonstrated" &&
-    type !== "visitor.speech" &&
-    type !== "visitor.sound" &&
-    type !== "social.lead-offered"
-  )
-    return state;
+/**
+ * The state an event is perceived in. Any event can happen while someone else walks, so whoever is
+ * walking stands where its walk has brought it by then, not at the pose it set out from.
+ */
+export function perceptionStateAtEvent(state: WorldState): unknown {
   return {
     ...state,
     entities: state.entities.map((entity) =>
@@ -234,6 +193,8 @@ interface EventInput {
   readonly modality: PerceptionModality;
   readonly sourceRevision: bigint;
   readonly spaceId: string;
+  /** Where it happened, when that is not where its actor, or else its target, is. */
+  readonly subjectId?: string | undefined;
   readonly actorId: string | null;
   readonly targetId: string | null;
   readonly regionIds: readonly string[];
@@ -310,17 +271,22 @@ function parseModality(value: unknown, path: string): PerceptionModality {
 }
 
 function parseEvent(value: unknown): EventInput {
-  const raw = exact(value, "event", [
-    "actorId",
-    "eventId",
-    "modality",
-    "regionIds",
-    "sourceRevision",
-    "spaceId",
-    "targetId",
-    "type",
-    "version",
-  ]);
+  const raw = exact(
+    value,
+    "event",
+    [
+      "actorId",
+      "eventId",
+      "modality",
+      "regionIds",
+      "sourceRevision",
+      "spaceId",
+      "targetId",
+      "type",
+      "version",
+    ],
+    ["subjectId"],
+  );
   const eventId = text(raw.eventId, "event.eventId");
   const type = text(raw.type, "event.type");
   if (typeof raw.version !== "number" || !Number.isSafeInteger(raw.version))
@@ -347,6 +313,7 @@ function parseEvent(value: unknown): EventInput {
     modality,
     sourceRevision: raw.sourceRevision,
     spaceId: text(raw.spaceId, "event.spaceId"),
+    subjectId: raw.subjectId === undefined ? undefined : text(raw.subjectId, "event.subjectId"),
     actorId,
     targetId,
     regionIds,
@@ -662,6 +629,7 @@ function resolve(
     return stop("invalid-input", "anchor.observerId");
   if (event.actorId !== null) known(event.actorId, "event.actorId");
   if (event.targetId !== null) known(event.targetId, "event.targetId");
+  if (event.subjectId !== undefined) known(event.subjectId, "event.subjectId");
   if (!knownSpaces.has(event.spaceId) && !visitorSound)
     stop("precondition-failed", "event.spaceId", PERCEPTION_CHECKS.space);
   for (const [index, observerId] of policy.subscribers.entries())
@@ -691,7 +659,7 @@ function resolve(
   const localStatement = event.type === "social.demonstrated" || event.type === "visitor.speech";
   if (!telling && !localStatement && event.targetId !== null) add(event.targetId, "direct-target");
   if (event.actorId !== null) add(event.actorId, "event-actor");
-  const subject = byId.get(event.actorId ?? event.targetId ?? "")!;
+  const subject = byId.get(event.subjectId ?? event.actorId ?? event.targetId ?? "")!;
   if (subject.containerId !== undefined) add(subject.containerId, "containing-space");
   for (const observer of byId.values())
     if (observer.spaceId === event.spaceId) add(observer.id, "space-contents");
@@ -1042,7 +1010,7 @@ function visitorAudience(
     regionIds: [],
   };
   try {
-    return resolve(event, perceptionStateAtEvent(state, type), policy, options).perceptions.filter(
+    return resolve(event, perceptionStateAtEvent(state), policy, options).perceptions.filter(
       ({ observerId }) => observerId !== actorId,
     );
   } catch (error) {

@@ -500,6 +500,8 @@ export function feedSentence(
           : `${who} reached its ${str("stageName")} stage.`;
       case "movement.completed":
         return who === undefined ? undefined : `${who} arrived.`;
+      case "character.arrived":
+        return who === undefined ? undefined : `${who} came in.`;
       case "movement.portal-crossed":
         return who === undefined || named("portalId") === undefined
           ? undefined

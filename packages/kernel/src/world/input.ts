@@ -48,6 +48,7 @@ import type {
   ScheduleMutation,
   SemanticEventDraft,
 } from "../transition.js";
+import type { CharacterRoom } from "./character.js";
 
 export interface WorldCommandPayload {
   readonly schemaVersion: 1 | 2;
@@ -118,6 +119,12 @@ export interface WorldKernelInput
   readonly policyProposalAuthorized?: boolean;
   /** An original full perception read by the owner for this recipient and invitation. */
   readonly witnessedLead?: WitnessedLead;
+  /** The act of a character by its own rule: refused unless whoever it is attributed to can act. */
+  readonly byCharacter?: true;
+  /** The installed rooms and their open exits, given to a `character.go`. */
+  readonly rooms?: readonly CharacterRoom[];
+  /** Who and what goes along with a `character.go` beside what is inside them (`goingAlong`). */
+  readonly along?: readonly ObjectId[];
   /** What the kernel's containment does not say about things; absent means nothing to say. */
   readonly outOfReach?: OutOfReach;
 }

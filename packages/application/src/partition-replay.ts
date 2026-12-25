@@ -28,6 +28,8 @@ export type PhysicalReplayEvent = PhysicalReplayPosition &
     Pick<StoredEvent, "commandId" | "payload" | "payloadHash" | "ruleFiringId" | "simulationTime">
   > & {
     readonly privacyClass?: string;
+    /** Whose act a visitor's event was: what it did to another's thing is known by it. */
+    readonly attribution?: { readonly personaId?: string };
   };
 
 /** A physical replay may consume position-only markers for nonphysical journal entries. */

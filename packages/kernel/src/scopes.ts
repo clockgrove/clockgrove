@@ -139,6 +139,27 @@ export const movingScope: Scope = (payload, input) => {
   };
 };
 
+/** A door opened or shut: a passage, and where whoever does it stands (`character.at-door`). */
+export const doorScope: Scope = (payload, input) => ({
+  ...movingScope(payload, input),
+  referenced: sender(input),
+});
+
+/** What a character does where it stands that moves nothing: itself, and what it turns to. */
+export const gestureScope: Scope = (payload, input) => ({
+  referenced: [...sender(input), ...strings([payload.towardId])],
+});
+
+/**
+ * A character going to another room: the room it leaves, and what goes along, wherever that is kept.
+ * The walks this ends are settled as a walk is. Only its frame is read of the room it goes to.
+ */
+export const goingScope: Scope = (_payload, input) => ({
+  things: sender(input),
+  named: strings(Array.isArray(input.along) ? input.along : []),
+  timed: true,
+});
+
 /** What time alone changes, wherever it is, for a command that settles it now and passes no time. */
 export const timedScope: Scope = () => ({ timed: true });
 
@@ -388,6 +409,16 @@ export function visitorGoods(
   };
 }
 
+/**
+ * What stopping a walk reads beside the walker's room, for a visitor's act that stops one: what time
+ * changes, and what every command's checks ask about.
+ */
+export const visitorStops = (
+  policy: WorldBehaviorPolicy,
+  schedules: WorldKernelInput["schedules"],
+): PlaceSeeds =>
+  commonSeeds({ pack: { pack: { policy } }, schedules } as WorldKernelInput, { timed: true });
+
 /** Work on a surface: whoever does it, and the thing the surface is on. */
 export const surfaceScope: Scope = (payload, input) => {
   const zones = input.pack.pack.policy.surfaces?.zones;
@@ -423,6 +454,8 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
   for (const list of [input.learnedCognition?.entries, input.learnedCognition?.contradicted])
     for (const entry of Array.isArray(list) ? list : [])
       if (typeof entry?.targetObjectId === "string") referenced.push(entry.targetObjectId);
+  // Whether a character acting by its own rule still can is asked of every such act.
+  if (input.byCharacter) referenced.push(...sender(input));
   if (seeds.timed !== true) return { ...seeds, referenced };
   // Where a due actor believes a thing to be, and where it is to have it, are places it may choose.
   const whereabouts: unknown = input.learnedCognition?.whereabouts;

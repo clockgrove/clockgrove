@@ -194,6 +194,8 @@ export interface PerceivedEvent {
   /** Only at `full` detail, and only when the event has one. */
   readonly actorId?: string;
   readonly targetId?: string;
+  /** Only at `reduced` detail: whose sound it was, when the actor knows that sound. */
+  readonly recognizedId?: string;
 }
 
 /** The version-2 payload of `PerceptionRecorded`. */
@@ -269,17 +271,19 @@ function decodePerceived(
   exactKeys(
     input,
     ["simulationTime", "spaceId", "regionIds"],
-    detailLevel === "full" ? ["actorId", "targetId"] : [],
+    detailLevel === "full" ? ["actorId", "targetId"] : ["recognizedId"],
     path,
   );
   const actorId = optional(input, "actorId", string, path);
   const targetId = optional(input, "targetId", string, path);
+  const recognizedId = optional(input, "recognizedId", string, path);
   return freeze({
     simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
     spaceId: string(input.spaceId, `${path}.spaceId`),
     regionIds: array(input.regionIds, `${path}.regionIds`, string),
     ...(actorId === undefined ? {} : { actorId }),
     ...(targetId === undefined ? {} : { targetId }),
+    ...(recognizedId === undefined ? {} : { recognizedId }),
   });
 }
 
