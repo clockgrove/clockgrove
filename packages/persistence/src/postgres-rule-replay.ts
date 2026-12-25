@@ -54,7 +54,8 @@ function personaWhisper(payload: unknown): boolean {
 
 /**
  * The database redacts nonphysical entries before they cross the world system principal's boundary.
- * Rule evaluation reads `rule_replay_positions`, where visitor media, sounds and room speech stay positions.
+ * Rule evaluation reads `rule_replay_positions`, where visitor media, sounds and room speech stay positions,
+ * or, in a world whose characters' rules may answer what they perceive, `words` without `finds`.
  * Recovery (`words`) reads `perception_replay_positions`, which also carries them as the public_scene
  * content characters perceive, and what visitors found, as the state it rebuilds is compared by hash; a
  * whisper to a persona stays a position there too.
@@ -65,6 +66,8 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
     private readonly authorization: RuntimeAuthorizationContext,
     private readonly worldId: string,
     private readonly words = false,
+    /** Whether what visitors found is given with the words; without it, each stays a position. */
+    private readonly finds = words,
   ) {}
 
   async readPartition(
@@ -124,6 +127,10 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           continue;
         }
         const sense = senseCrosses(p.type, p.physical.payload, this.words);
+        if (sense && !this.finds && !senseCrosses(p.type, p.physical.payload, false)) {
+          events.push(position);
+          continue;
+        }
         if (
           !(sense || (this.words ? perceivedTypes : physicalTypes).has(p.type)) ||
           (p.type === VISITOR_SPEECH && personaWhisper(p.physical.payload))

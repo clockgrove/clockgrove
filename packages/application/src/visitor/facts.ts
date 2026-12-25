@@ -74,7 +74,7 @@ export function recordAmounts(
       ...(putDown && { putDown }),
       ...(movement && { movement }),
       ...(hands && { hands }),
-      changed: hands?.next ?? next,
+      changed: movement?.next ?? hands?.next ?? next,
       ...(spent.size > 0 && { remaining: schedules.filter(({ id }) => !spent.has(id)) }),
     },
   );

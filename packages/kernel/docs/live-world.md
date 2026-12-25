@@ -275,7 +275,9 @@ about, such as who is let use a plot or is made an offer, is `referenced`, so th
 `commonSeeds` adds what every act's checks ask about: whatever the queue, a confrontation or a learned
 belief names, and while time passes each place an actor [believes a thing to be](belief-acts.md) or
 wants it put. A command of the world itself declares its scope in its `WorldAct`, a visitor's act what
-it `reads` in its [family](visitor-families.md).
+it `reads` in its [family](visitor-families.md). One that may stop a walk reads what the kernel does
+to stop it (`visitorStops`). A [character's own act](characters.md) reads the character; when it goes, its room and what
+goes along as well, and of the room it goes to only the frame.
 
 - A step of time may lead someone to a room its place does not hold. The act then stops there
   (`needRoom` in `src/world/executing.ts`), its rows are put back, and it runs again with that room and those of whoever is

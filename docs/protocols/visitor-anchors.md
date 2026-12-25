@@ -53,6 +53,8 @@ partition lock, of visitors who may still visit. Resuming is never refused for i
 ## Room speech
 
 After joining, send `visitor.say` or `visitor.emote` with `{schemaVersion: 1, text: string}`.
+`visitor.say` may add `actorId`, the character it is said to; if that character hears it, it
+[stays to talk](../../packages/kernel/docs/characters.md#exchanges).
 For `visitor.whisper`, add `recipient: {kind: "persona", personaId: string}` or
 `recipient: {kind: "character", characterId: string}`.
 Text must be well-formed Unicode, nonblank, free of NUL and at most 512 UTF-16 code units.
@@ -93,7 +95,8 @@ contiguous history, so export refuses any range containing a whisper.
 After joining, send `visitor.sound` with `{schemaVersion: 1, action: {kind, at?}}` to make a sound
 that is not words. The optional `at` is where it is meant: `{kind: "persona", personaId}`,
 `{kind: "character", characterId}`, `{kind: "thing", objectId}` or `{kind: "exit", exit}`. It must be
-in the room, or the act is refused as `absent`. A sound changes nothing it is aimed at.
+in the room, or the act is refused as `absent`. A sound changes nothing it is aimed at, but a
+character who hears one made at it [stays to talk](../../packages/kernel/docs/characters.md#exchanges).
 
 | `kind` | Carries | Length |
 | --- | --- | --- |
@@ -106,7 +109,7 @@ in the room, or the act is refused as `absent`. A sound changes nothing it is ai
 | `call` | two ways out | 2 s |
 
 Each accepted command records one public `visitor.sound` at the locked anchor without changing the
-physical revision. It holds the kind, the aim, `spaceId`, `carries`, `lengthMs` in world time and who
+physical revision, unless a character it is made at stays to talk. It holds the kind, the aim, `spaceId`, `carries`, `lengthMs` in world time and who
 heard: `witnesses` in full in the room, `saw`, those of them who also saw who made it, and `faint`,
 each `{actorId, spaceId}` who heard it less clearly. The length is declared: no clock waits for it.
 The receipt and causal inspection expose only `kind` and `lengthMs`.

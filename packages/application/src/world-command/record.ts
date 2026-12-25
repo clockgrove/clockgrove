@@ -1,6 +1,7 @@
 import {
   type AttributionEnvelope,
   decodeOpaqueId,
+  type EventId,
   type ObjectId,
   type RuleFiringId,
   type SimTimeMs,
@@ -70,7 +71,7 @@ export interface ControlRecord {
   readonly settlement?: Omit<Settlement, "firstEventIndex">;
   /** World events the act caused, such as a death. */
   readonly lifecycle?: readonly WorldSemanticEvent[];
-  /** The state the act made, when it changed the world otherwise than by `movement`. */
+  /** The state the act left, when more than `movement` changed the world. */
   readonly changed?: WorldState;
   /** The schedules the act left, when it ended some. */
   readonly remaining?: LockedPartitionState["document"]["schedules"];
@@ -154,7 +155,7 @@ export function appendControl(
       .filter((_, index) => index >= letGo.length || things.has(letGo[index]!))
       .reduce(recordVisitorFacts, state);
   };
-  const made = movement?.next ?? changed;
+  const made = changed ?? movement?.next;
   const next = made && recorded(made);
   const mobility = (movement ?? hands ?? putDown)?.evidence;
   const live = next
@@ -177,7 +178,10 @@ export function appendControl(
     ...(live && { rowChanges: live.rowChanges }),
     ...(dispatches && { dispatches }),
     ...(lifecycle.length && {
-      startingThings: thingsBefore(lifecycle, thingsOf(versionOf(locked.document.state))),
+      startingThings: thingsBefore(
+        lifecycle,
+        thingsOf(locked.live?.found ?? versionOf(locked.document.state)),
+      ),
     }),
     schedules:
       lifecycle.length || remaining
@@ -289,7 +293,7 @@ export function draftOf(
   event: WorldSemanticEvent,
   index: number,
   batch: readonly WorldSemanticEvent[],
-  ruleFiringId?: RuleFiringId,
+  firing?: { readonly id: RuleFiringId; readonly perceivedEventId: EventId | undefined },
 ): JournalEventDraft {
   const { command, route } = request;
   if (route === undefined) throw new TypeError("a world command always has a route");
@@ -298,7 +302,8 @@ export function draftOf(
     ...(event.type === "lifecycle.died" ? { lifecycleActorId: event.payload.objectId } : {}),
     ...(event.type === "rule.authored" ? { ruleId: event.payload.ruleId } : {}),
   };
-  let causationId: JournalEventDraft["causationId"];
+  let causationId: JournalEventDraft["causationId"] =
+    firing?.perceivedEventId && decodeOpaqueId(firing.perceivedEventId, "CausationId");
   if (event.type === "social.demonstrated") {
     const physicalIndex = batch.findIndex(
       (source) =>
@@ -334,7 +339,7 @@ export function draftOf(
     ...(command.attribution.principalId === undefined
       ? {}
       : { principalId: command.attribution.principalId }),
-    ...(ruleFiringId === undefined ? {} : { ruleFiringId }),
+    ...(firing && { ruleFiringId: firing.id }),
     policyVersions: event.policyVersions,
     privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
     payloadHash: computePayloadHash(payload),

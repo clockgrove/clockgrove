@@ -19,6 +19,7 @@ import type { StoredEvent } from "../../journal-reader.js";
 import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { refusedAt, type VisitorAct, withPerceptions } from "../act.js";
+import { keepExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
 import { offer, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
 import type { VisitorAsk } from "../operands.js";
@@ -227,10 +228,15 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
     );
   },
   reads({ payload }, { policy, anchor, world }) {
-    const { kind } = payload.action as Sound;
+    const { kind, at } = payload.action as Sound;
     const reach =
       anchor && visitorSoundReach(policy, world.commons, anchor, VISITOR_SOUNDS[kind].carries);
-    return { named: textsIn(payload), spaces: [...(reach || []).keys()] as SpaceId[] };
+    return {
+      named: textsIn(payload),
+      spaces: [...(reach || []).keys()] as SpaceId[],
+      // Whoever the sound is made at stops where they stand.
+      stops: at?.kind === "character",
+    };
   },
   run(act, { sound }) {
     const { state, spaceId, personaId, commandId, policy } = act;
@@ -257,7 +263,13 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
         perceivers: act.perception?.policy,
       }),
     };
-    const append = act.append(VISITOR_SOUND, recorded);
+    // A sound made at a character who hears it is a word to them: it begins or keeps up a talk.
+    const kept =
+      at?.kind === "character" && recorded.witnesses.includes(at.characterId)
+        ? keepExchanges(act, at.characterId)
+        : undefined;
+    const append = act.append(VISITOR_SOUND, recorded, kept);
+    if (kept) return act.perceiveEvents(kept.changed, append);
     return withPerceptions(act, append, state, (perceivers, options) =>
       perceiveVisitorSpeech(
         state,

@@ -1,9 +1,9 @@
 // test-tier: 0
 // test-seconds: 3
-// test-claim: every kind of a visitor's act (join, move, take, put, use, sense, speech, plot and trade) takes the same counted steps in a village of 128 things and of 12,800, puts no whole state together, and gives what the same act gives on the decoded partition
+// test-claim: every kind of a visitor's act (join, move, take, put, use, sense, speech, plot and trade), and one that stops a resident's walk, takes the same counted steps in a village of 128 things and of 12,800, puts no whole state together, and gives what the same act gives on the decoded partition
 import { join } from "node:path";
 import { createWorldState, type WorldEntity, type WorldState } from "@clockgrove/domain";
-import { serializeNamedRandomState } from "@clockgrove/kernel";
+import { executeWorldKernel, serializeNamedRandomState } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { scenarioInput, scenarios } from "../../kernel/test/weather-needs.scenario.js";
 import {
@@ -160,6 +160,7 @@ const ACTS: readonly Act[] = [
   ["join", "visitor.join", {}, "newcomer"],
   ["move", "visitor.move", { exit: "north" }],
   ["say", "visitor.say", { text: "Good day." }],
+  ["say", "visitor.say", { text: "Good day, Bettany.", actorId: "wick.bettany" }],
   ["emote", "visitor.emote", { text: "waves" }],
   [
     "whisper",
@@ -406,6 +407,103 @@ it("reads a room its owner gives up from elsewhere, which clears only when nothi
     }
     expect(live.head!.commons!.rooms.map(({ spaceId }) => spaceId)).toEqual(["lot-2"]);
     counted.push(steps);
+  }
+  expect(counted[1]).toEqual(counted[0]);
+});
+
+const WALKER = "wick.bettany";
+const at = { kind: "character", characterId: WALKER };
+const TO_WALKER: { act: Act }[] = [
+  { act: ["say", "visitor.say", { text: "Wait!", actorId: WALKER }] },
+  { act: ["sing", "visitor.sound", { action: { kind: "sing", at } }] },
+];
+it.each(TO_WALKER)("stops a walking resident a visitor would $act.0 to", async ({ act: said }) => {
+  const counted: unknown[] = [];
+  for (const size of [128, 12_800]) {
+    // The other green's plants grow in a room the act never reads. Bettany has
+    // chosen food nine metres off.
+    const near = village(size, /-green-2$/u);
+    const { pose } = near.entities.find(({ objectId }) => objectId === WALKER)!;
+    const [x, y] = pose.coordinates;
+    const there = { ...pose, coordinates: [x! + 9_000n, y!] };
+    const state = createWorldState({
+      ...near,
+      entities: near.entities.map((entity) =>
+        entity.objectId === "ball"
+          ? { ...entity, pose: there, resource: { kind: "food", quantity: 2 } }
+          : entity.objectId === WALKER
+            ? { ...entity, selectedAction: { kind: "seek-food", targetObjectId: "ball" } }
+            : entity,
+      ),
+    } as never);
+    if (base.input.kind !== "command") throw new Error("command required");
+    const { command } = base.input;
+    const started = executeWorldKernel({
+      ...base,
+      partition: {
+        ...base.partition,
+        partitionId: state.partitionId,
+        revision: state.revision,
+        state,
+      },
+      simulationTime: state.simulationTime,
+      schedules: seeded.value.bundle.schedules,
+      pack: {
+        ...base.pack,
+        packId: behavior.packId,
+        packVersion: behavior.packVersion,
+        pack: behavior,
+      },
+      policies: {
+        schemaVersion: 1,
+        policyVersions: { routine: behavior.policy.version },
+        policy: behavior.policy,
+      },
+      input: {
+        kind: "command",
+        command: {
+          ...command,
+          type: "movement.start",
+          target: {
+            ...command.target,
+            tenantId: state.tenantId,
+            worldId: state.worldId,
+            timelineId: state.timelineId,
+            id: state.worldId,
+          },
+          expected: { partitionRevision: state.revision },
+          payload: {
+            schemaVersion: 1,
+            objectId: WALKER,
+            destination: { kind: "pose", pose: there },
+            unitsPerSecond: 1_000n,
+            observeUntil: state.simulationTime,
+          },
+        },
+      },
+    } as never);
+    if (!started.ok) throw new Error(JSON.stringify(started.error));
+    const walker = started.result.state.entities.find(({ objectId }) => objectId === WALKER)!;
+    expect([walker.spaceId, walker.movement?.status]).toEqual([GREEN, "active"]);
+    const document = {
+      state: started.result.state,
+      schedules: started.result.schedules as typeof base.schedules,
+      randomState: serializeNamedRandomState(base.randomState),
+    };
+    const live = new LivePartition(document);
+    await step("open", ["emote", "visitor.emote", { text: "waves" }], document, live);
+    live.settle(true);
+    const before = live.steps()!;
+    const { outcome, events, state: kept } = await step("say", said, live.document, live);
+    expect(outcome).toBe("committed");
+    expect(events.map(({ type }) => type)).toEqual(
+      expect.arrayContaining(["movement.interrupted", "exchange.opened"]),
+    );
+    const taken = difference(live.steps()!, before);
+    expect(taken).toContainEqual(["materialized", 0]);
+    if (size === 128)
+      expect(kept!.stateHash).toBe((await step("say", said, document)).state!.stateHash);
+    counted.push([events, taken]);
   }
   expect(counted[1]).toEqual(counted[0]);
 });

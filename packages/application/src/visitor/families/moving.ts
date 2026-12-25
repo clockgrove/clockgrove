@@ -9,6 +9,7 @@ import {
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { transitionFacts } from "../bodies.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
+import { endExchanges } from "../exchanges.js";
 import type { InstalledVisitorPolicy, VisitorFamily } from "../family.js";
 import {
   movePossessions,
@@ -137,6 +138,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       return act.append(VISITOR_TRANSITION, witnessedVisit(transition, state), {
         visitorSpaceId: undefined,
         ...(putDown && { putDown, changed: putDown.next }),
+        ...endExchanges(act, putDown?.next ?? state, { leaves: true }),
       });
     }
     const moved = transition?.kind === "moved" ? transition : undefined;
@@ -156,6 +158,12 @@ export const movingFamily: VisitorFamily<"moving"> = {
         witnessedVisit(movement?.laden && moved ? { ...moved, laden: true } : transition, state),
       {
         ...settled,
+        ...(moved &&
+          endExchanges(act, movement?.next ?? state, {
+            leaves: true,
+            gone: movement?.payload.objectIds ?? [],
+            earlier: settled?.lifecycle,
+          })),
         ...(moved && {
           settlement: {
             ...settlement,

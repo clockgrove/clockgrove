@@ -70,6 +70,11 @@ export class LivePartition {
     });
   }
 
+  /** The world as the open act found it, whose things are read one by one; `undefined` between acts. */
+  get found(): WorldVersion | undefined {
+    return this.#found;
+  }
+
   /** The visitors as they stand, what they hold and what burns. */
   get visitors(): WorldVisitors {
     return this.#world?.visitors ?? visitorsOf(this.#document.state);

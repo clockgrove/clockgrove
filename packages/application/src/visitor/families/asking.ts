@@ -1,12 +1,11 @@
 import { decodeOpaqueId, type ObjectId, type WorldPersonaId } from "@clockgrove/contracts";
-import { createWorldState, type WorldPromise } from "@clockgrove/domain";
+import { createWorldState, isCharacter, type WorldPromise } from "@clockgrove/domain";
 import {
   type AskedAct,
   commonsVisitorMap,
   decideAskedAct,
   decideVisitorAction,
   hidesVisitorItems,
-  isCharacter,
   resolveVisitorTarget,
   visitorDark,
   visitorItem,
@@ -16,6 +15,7 @@ import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { causedEvents } from "../causing.js";
 import { deedOfUse, deedsOfMove, perceivingDeeds, perceivingUse } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
+import { endExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
 import {
   frameOf,
@@ -177,7 +177,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const movable = movableKinds(policy);
     const loose = things.filter((thing) => thing.loose && !thing.held);
     const lying = loose.filter(
-      ({ entity }) => !isCharacter(entity) && movable.has(entity.archetypeId.split("@")[0]!),
+      ({ entity }) => movable.has(entity.archetypeId.split("@")[0]!) && !isCharacter(entity),
     );
     // One who heeds no asking of a kind answers all of it alike, so only what they heed is listed.
     return things.flatMap((character) => {
@@ -386,6 +386,11 @@ export const askingFamily: VisitorFamily<"asking"> = {
     });
     const append = act.append(VISITOR_TRANSITION, null, {
       ...settled,
+      ...(action.kind === "crossSpace" &&
+        endExchanges(act, settled.movement.next, {
+          gone: settled.movement.payload.objectIds,
+          earlier: settled.lifecycle,
+        })),
       settlement: { ...settling(act), action: { kind: "ask", after: settled.movement.next } },
       receipt,
     });

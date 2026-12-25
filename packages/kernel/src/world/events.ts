@@ -11,6 +11,7 @@ import type {
  * `world.advance` emits for its time, other than `time.advanced`.
  */
 export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
+  "exchange.ended",
   "social.promise-kept",
   "social.promise-expired",
   "claim.lapsed",
@@ -54,6 +55,7 @@ export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
 ]);
 // Enforced by the resource event-authority invariant. Weather has no process-event exception.
 export const WORLD_COMMAND_AUTHORITY_EVENTS: readonly string[] = Object.freeze([
+  "exchange.ended",
   "social.promise-kept",
   "social.promise-expired",
   "claim.lapsed",

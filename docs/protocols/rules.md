@@ -27,6 +27,9 @@ A pass:
    carried and the transition's depth. A rule command runs at its firing's depth. Work an advance
    finds due at its starting time inherits that time's deepest committed firing. Later groups and
    independent commands use their own causal depth, including when a continuation advances [time](../world-and-play.md#time).
+   A perception rule reads what the pack's characters perceived of that command, a visitor's act
+   included ([characters](../../packages/kernel/docs/characters.md)). A visitor's act that moves no world
+   time evaluates only perception rules and, when it lit a thing or put one out, threshold rules.
 4. In one transaction, records each firing and moves the cursor past the command, carrying the new
    cooldowns and any unfinished group. A pass writes only if the cursor's sequence and carry still
    match what it read.
@@ -58,7 +61,8 @@ recorded as one of two kinds:
 
 A row has the rule's ID and version, the trigger command (the committed command whose transition
 fired the rule), the firing time and depth (the transition's depth plus one), and the trigger
-(`{kind, key, firedAt}`). It also has the evidence (`{firingKey, outcome, eventIds, ordinal,
+(`{kind, key, firedAt}`; for a perception rule also `perceived: {characterId, eventId}`, `key` then
+being the perception's ID). It also has the evidence (`{firingKey, outcome, eventIds, ordinal,
 evaluation}`) and the intent (`{intentKey, commandType, commandVersion, command}`, with the command
 payload as a canonical node for an emitting firing).
 
@@ -72,6 +76,8 @@ one row per world partition. Only that principal moves it, and only forward.
 A firing's command is a trusted world command, `trusted:rule:<digest>`, where `<digest>` is the
 firing ID's SHA-256. Every byte derives from the firing:
 
+- A perception rule's command acts as its character, and its events' `causationId` is the event
+  perceived, so why follows the act back to it (`perceivedCause`).
 - The type and payload are the intent's (`ruleCommandPayload`).
 - The attribution is `clockgrove:rule`, with the trigger command as immediate cause.
 - No expected revision: it runs at the partition's state when submitted.
@@ -226,7 +232,8 @@ markers; a missing position still fails closed. Perception recovery reads a sepa
 `clockgrove.perception_replay_positions`: the same positions, plus the payload of `public_scene`
 visitor media, sounds and room speech (say, emote, a whisper to a character) that characters perceive, and what
 visitors found, which the state it compares by hash holds.
-A whisper to a persona stays a position there; rule evaluation never reads that projection.
+A whisper to a persona stays a position there; rule evaluation reads that
+projection only where a character's rule may wait on a perception, and there each find stays a position.
 
 This repairs a general engine defect: private entries formerly broke the rule owner's range
 read with `sequence-gap`, leaving rules unsettled. The public showcase authoring journey
