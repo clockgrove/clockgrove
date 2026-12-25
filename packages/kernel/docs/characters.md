@@ -99,12 +99,12 @@ A pack gives a character ordinary [rules](../../domain/docs/rules.md) with a `pe
 }
 ```
 
-The character must be an actor of the pack's [perception](perception.md) policy.
+The character must be in the pack's [perception](perception.md) policy.
 
 ### When a rule runs
 
 `perceivedRuleEvents` (`src/rules/perceived.ts`) turns a command's perceptions into events rules
-read. A character never answers what it did not perceive.
+read. A character never answers what it missed.
 
 - `aboutId` names whoever acted or was acted on: a character [asked](#asking) or
   [tended](#tending), what a sound was seen aimed at, any amount units left or went to, a
@@ -114,7 +114,7 @@ read. A character never answers what it did not perceive.
   `knownSounds` says the character knows it. The record keeps it as `recognizedId`: the thing
   struck or whoever called, never the tool or a deed's parties.
 - What privacy or another room hides never matches a named thing.
-- A character may perceive its own act.
+- A character may perceive its own act. `maxDepth` ends a chain.
 
 ### What a rule can have it do
 
@@ -125,7 +125,7 @@ read. A character never answers what it did not perceive.
 | `character.go` | `toSpaceId`, `reason` | no open exit of its room leads there; it is on a lead or has promised to go; it, or whoever it leads, cannot take the way ([leading](#leading)), or the mobility policy keeps something they take in the room |
 | `portal.open`, `portal.close` | `portalId` | the door is not in the character's room |
 
-A rule may name any other catalogued command. Each runs as the character; a gone, dead or carried one is refused. `character.go` crosses one room by the visitor policy's ways, without closed rooms and ways that take two people. It ends its walk and records `character.left` and `character.arrived`. What it holds and whoever it leads go too
+A rule may name any catalogued command. Each runs as the character; a gone, dead or carried one is refused. `character.go` crosses one room by the visitor policy's ways, without closed rooms and ways that take two people. It ends its walk and records `character.left` and `character.arrived`. What it holds and whoever it leads go too
 (`along`); whoever was heading there stops. Others perceive all four `character` events.
 Clients cannot submit `character` commands.
 

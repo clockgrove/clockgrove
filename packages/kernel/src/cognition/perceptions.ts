@@ -211,8 +211,9 @@ export function foldWorldPerceptions(
     const done = agreed.has(source.eventId)
       ? []
       : deedsOfEvent(state, source.kernelEvent, policy.deeds ?? DEFAULT_DEED_POLICY);
+    const before = state;
     state = replayWorldEvents(state, [source.kernelEvent]);
-    const perceived = perceiveWorldEvent(state, source, policy, declared, done);
+    const perceived = perceiveWorldEvent(state, source, policy, declared, done, before);
     perceptions.push(
       ...perceived.perceptions,
       ...perceived.episodes.map(({ commandId, draft }) => ({ commandId, draft })),
@@ -323,6 +324,22 @@ function idWithin(
     : null;
 }
 
+/**
+ * Whether what a deed was done to, and what it was given or put back into, were in the room
+ * `spaceId` before or after it. Without both in sight, nobody can tell it from an act on one's own.
+ */
+function deedIsIn(
+  states: readonly WorldState[],
+  { thingId, intoId }: DoneDeed,
+  spaceId: string,
+): boolean {
+  return [thingId, intoId].every(
+    (id) =>
+      id === undefined ||
+      states.some(({ entities }) => idWithin(entities, outermost(entities, id), spaceId) !== null),
+  );
+}
+
 export interface UseSource {
   readonly eventId: string;
   readonly commandId: string;
@@ -365,8 +382,8 @@ export function perceptionInputOf(
 
 /**
  * One event's perceptions, in observer order, and the episodes they form, in the same order,
- * resolved against `state`, the state after the event. `done` is the deeds the event did, if any.
- * Internal to the cognition folds.
+ * resolved against `state`, the state after the event. `done` is the deeds the event did, if any,
+ * and `before` the state a kernel event met. Internal to the cognition folds.
  */
 export function perceiveWorldEvent(
   state: WorldState,
@@ -374,6 +391,7 @@ export function perceiveWorldEvent(
   policy: WorldPerceptionPolicy,
   declared: ReadonlySet<string>,
   done: readonly DoneDeed[] = [],
+  before?: WorldState,
 ): {
   readonly perceptions: RecordedPerception[];
   readonly episodes: PerceivedEpisode[];
@@ -471,16 +489,22 @@ export function perceiveWorldEvent(
             : perceivedOfDeed(whole, first, sense, reason.observerId),
     });
     perceptions.push({ commandId: source.commandId, draft });
-    const deeds = done.flatMap(
-      (deed) =>
+    // Whoever takes part knows both sides; a visitor's deed (no `before`) is done where it is seen.
+    const partial =
+      before !== undefined && reason.observerId !== actorId && reason.observerId !== targetId;
+    const deeds = done.flatMap((deed) => {
+      if (partial && !deedIsIn([before, state], deed, spaceId)) return [];
+      return (
         observeDeed(
           deed,
           state.worldId,
           spaceId,
           decodePerceptionRecorded(draft.payload),
           policy.deeds ?? DEFAULT_DEED_POLICY,
-        ) ?? [],
-    );
+          !partial || idWithin(state.entities, deed.doerId, spaceId) !== null,
+        ) ?? []
+      );
+    });
     const episode = formEpisode(draft) ?? (deeds.length > 0 ? formDeedEpisode(draft) : undefined);
     if (episode !== undefined)
       formed.push({

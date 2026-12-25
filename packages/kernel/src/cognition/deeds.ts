@@ -62,6 +62,8 @@ export interface DoneDeed {
   /** Absent for a deed done to a person. */
   readonly thingId?: string;
   readonly part?: true;
+  /** What a thing given or put back went to: its receiver, or something of theirs. */
+  readonly intoId?: string;
   /** It went along with another: inside the thing the event moved, or used up beside it. */
   readonly inside?: true;
 }
@@ -247,6 +249,7 @@ function deedOfEvent(
         doerId,
         ownerId: taker,
         thingId,
+        intoId: into!,
         ...share,
       };
   }
@@ -311,7 +314,8 @@ export function perceivedOfDeed<T>(
  * was and who did it; in poor sight, only that it was done there. A sound tells the kind of a noisy
  * deed and, in the same room, the place; from another room, only where the hearer stood and which
  * way it came from. It never tells who. What went along inside a thing is told only by clear sight. One who is shoved knows it was itself. No other sense tells
- * a deed from an act on one's own things.
+ * a deed from an act on one's own things. With `doerKnown` false, whoever did it was out of the
+ * observer's sight.
  */
 export function observeDeed(
   done: DoneDeed,
@@ -319,6 +323,7 @@ export function observeDeed(
   placeId: string,
   perception: PerceptionRecordedPayload,
   { confidence: sure }: DeedPolicy,
+  doerKnown = true,
 ): ObservedDeed | undefined {
   const observerId = perception.provenance.ownerActorId;
   const { perceived, modality, detailLevel } = perception;
@@ -339,7 +344,9 @@ export function observeDeed(
       ...(thingId === undefined ? {} : { thingId }),
       ...(part === undefined ? {} : { part }),
       ownerId,
-      doer: { personId: doerId, confidence: sure.seen, source: "seen", since: at },
+      ...(doerKnown && {
+        doer: { personId: doerId, confidence: sure.seen, source: "seen", since: at },
+      }),
     });
   }
   if (modality !== "sound") return undefined;

@@ -329,7 +329,7 @@ it("shows an amount given, divided, joined or made where it is, not beside whoev
       }
     },
   );
-  /** Who perceives an act of the maker's, and everything a rule of theirs may name in it. */
+  /** Who perceives an act of the maker's, as what, and everything a rule of theirs may name in it. */
   const seenBy = (type: string, payload: Loose, policy = near) => {
     const before = world.state;
     const run = applyCommand(world, command(world, type, payload, "maker"));
@@ -340,39 +340,39 @@ it("shows an amount given, divided, joined or made where it is, not beside whoev
     return Object.fromEntries(
       perceivedRuleEvents(seen, (_, as) => kernelEventAbout(kernelEvent, as)).map(({ payload }) => [
         payload.characterId,
-        payload.about,
+        [payload.eventType, ...payload.about],
       ]),
     );
   };
   const divided = seenBy("amount.divide", { objectId: "pile", quantity: 8 });
   const part = world.state.entities.find(({ made }) => made)!.objectId;
-  expect(divided).toEqual({ beyond: ["pile", part] });
+  expect(divided).toEqual({ beyond: ["amount.divided", "pile", part] });
   expect(seenBy("amount.join", { fromObjectId: part, toObjectId: "heap" })).toEqual({
-    beyond: ["heap", part],
+    beyond: ["amount.joined", "heap", part],
   });
   expect(seenBy("object.retire", { objectId: "crate", disposition: "discard" })).toEqual({
-    beyond: ["crate"],
+    beyond: ["object.retired", "crate"],
   });
   // Beside its doer, an act is about them too, and about each amount that units left or went to.
   const both = (...about: string[]) => ({ beside: about, maker: about });
   const apart = seenBy("amount.divide", { objectId: "stack", quantity: 3 });
   const three = world.state.entities.find(({ made }) => made)!.objectId;
-  expect(apart).toEqual(both("maker", "stack", three));
+  expect(apart).toEqual(both("amount.divided", "maker", "stack", three));
   const log = { fromObjectId: "stack", toObjectId: three, kind: "log", quantity: 1 };
-  expect(seenBy("resource.transfer", log)).toEqual(both("stack", three));
+  expect(seenBy("resource.transfer", log)).toEqual(both("resource.transferred", "stack", three));
   const join = { fromObjectId: three, toObjectId: "stack" };
-  expect(seenBy("amount.join", join)).toEqual(both("maker", "stack", three));
+  expect(seenBy("amount.join", join)).toEqual(both("amount.joined", "maker", "stack", three));
   const make = { actorId: "maker", recipeId: "fence", times: 1, fromObjectIds: ["stack"] };
   const made = seenBy("amount.make", make);
   const fence = world.state.entities.find(({ resource }) => resource?.kind === "fence")!.objectId;
-  expect(made).toEqual(both("maker", fence, "stack"));
+  expect(made).toEqual(both("amount.made", "maker", fence, "stack"));
   // What passes to another room, or is eaten from one, is named only to those who took part.
   const units = { kind: "food", quantity: 2 };
   expect(
     seenBy("resource.transfer", { fromObjectId: "pantry", toObjectId: "larder", ...units }),
-  ).toEqual({ beside: ["pantry"], maker: ["pantry"] });
+  ).toEqual(both("resource.transferred", "pantry"));
   expect(seenBy("resource.consume", { objectId: "larder", consumerId: "maker", ...units })).toEqual(
-    { beside: ["maker"], maker: ["maker", "larder"] },
+    { beside: ["resource.consumed", "maker"], maker: ["resource.consumed", "maker", "larder"] },
   );
   // Nor does one next door know by its sound what is in a room it cannot hear.
   const policy = { ...near.policy, modalities: [{ modality: "sound", range: 1000 }] };
@@ -381,9 +381,9 @@ it("shows an amount given, divided, joined or made where it is, not beside whoev
     const heard = { ...ear, modality: "sound", knownSounds: { listener } };
     return seenBy("resource.consume", { objectId, consumerId: "maker", ...units }, heard);
   };
-  expect(eat("larder", ["larder"])).toEqual({ listener: [] });
-  expect(eat("larder", ["larder", "maker"])).toEqual({ listener: ["maker"] });
-  expect(eat("pantry", ["pantry", "maker"])).toEqual({ listener: ["pantry"] });
+  expect(eat("larder", ["larder"])).toEqual({ listener: ["resource.consumed"] });
+  expect(eat("larder", ["larder", "maker"])).toEqual({ listener: ["resource.consumed", "maker"] });
+  expect(eat("pantry", ["pantry", "maker"])).toEqual({ listener: ["resource.consumed", "pantry"] });
   // What someone carries is where they are, wherever it was picked up.
   const carried = applyCommand(
     world,
@@ -391,7 +391,7 @@ it("shows an amount given, divided, joined or made where it is, not beside whoev
   );
   world = carried.world;
   expect(seenBy("amount.divide", { objectId: "heap", quantity: 1 })).toEqual({
-    distant: ["heap", expect.any(String)],
+    distant: ["amount.divided", "heap", expect.any(String)],
   });
 });
 
