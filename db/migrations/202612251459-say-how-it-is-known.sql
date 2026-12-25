@@ -55,3 +55,54 @@ $$;
 
 REVOKE ALL ON FUNCTION clockgrove.actor_memory_grounds(row_tenant_id text, row_session_id text, requested_belief_ids text[], requested_revisions integer[], historical boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.actor_memory_grounds(row_tenant_id text, row_session_id text, requested_belief_ids text[], requested_revisions integer[], historical boolean) TO clockgrove_runtime;
+
+-- The reply whose claims and sources a turn read again, and may repeat, so that deleting what that reply
+-- was said from takes the turn back too.
+ALTER TABLE clockgrove.conversation_turn_fibers ADD COLUMN said_message_id text;
+GRANT UPDATE(said_message_id) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+
+CREATE OR REPLACE FUNCTION clockgrove.runs_recalling(t text, w text, recalled text[]) RETURNS text[]
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  touched text[];
+  more text[];
+BEGIN
+  SELECT coalesce(array_agg(DISTINCT m.run_id), '{}') INTO touched
+    FROM clockgrove.context_manifests AS m CROSS JOIN LATERAL jsonb_array_elements(m.entries) AS entry
+   WHERE m.tenant_id = t AND m.world_id = w AND entry ->> 'decision' = 'included'
+     AND entry ->> 'source' IN ('episode', 'belief') AND entry ->> 'sourceId' = ANY (recalled);
+  WHILE touched <> '{}' LOOP
+    WITH carried AS (
+      SELECT l.document, l.edition::text AS version FROM clockgrove.document_lines_of(t, touched) AS l
+       WHERE l.told <> '{}'
+    ), said AS (
+      SELECT DISTINCT r.session_id, r.input_message_id || ':reply' AS message_id FROM clockgrove.agent_runs AS r
+       WHERE r.tenant_id = t AND r.run_id = ANY (touched)
+    ), read AS (
+      SELECT m.run_id, m.session_id, entry ->> 'source' AS source, entry ->> 'sourceId' AS source_id,
+             entry ->> 'version' AS version
+        FROM clockgrove.context_manifests AS m CROSS JOIN LATERAL jsonb_array_elements(m.entries) AS entry
+       WHERE m.tenant_id = t AND m.world_id = w AND NOT m.run_id = ANY (touched)
+         AND entry ->> 'decision' = 'included' AND entry ->> 'source' IN ('document', 'message')
+    )
+    SELECT array_agg(DISTINCT found.run_id) INTO more FROM (
+      SELECT read.run_id FROM read JOIN carried ON read.source = 'document'
+         AND (read.source_id, read.version) = (carried.document, carried.version)
+      UNION ALL SELECT read.run_id FROM read JOIN said ON read.source = 'message'
+         AND (read.session_id, read.source_id) = (said.session_id, said.message_id)
+      UNION ALL SELECT r.run_id FROM said JOIN clockgrove.conversation_turn_fibers AS turn
+          ON turn.tenant_id = t AND (turn.session_id, turn.said_message_id) = (said.session_id, said.message_id)
+        JOIN clockgrove.agent_runs AS r
+          ON (r.tenant_id, r.session_id, r.input_message_id) = (turn.tenant_id, turn.session_id, turn.message_id)
+       WHERE NOT r.run_id = ANY (touched)
+      UNION ALL SELECT child.run_id FROM clockgrove.agent_runs AS child
+       WHERE child.tenant_id = t AND child.parent_run_id = ANY (touched) AND NOT child.run_id = ANY (touched)
+      UNION ALL SELECT again.run_id FROM clockgrove.agent_runs AS r JOIN clockgrove.agent_runs AS again
+          ON (again.tenant_id, again.session_id, again.input_message_id) = (r.tenant_id, r.session_id, r.input_message_id)
+       WHERE r.tenant_id = t AND r.run_id = ANY (touched) AND NOT again.run_id = ANY (touched)
+    ) AS found;
+    EXIT WHEN more IS NULL;
+    touched := touched || more;
+  END LOOP;
+  RETURN touched;
+END $$;

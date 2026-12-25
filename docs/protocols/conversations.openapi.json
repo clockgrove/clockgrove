@@ -2700,7 +2700,8 @@
                   "episode",
                   "scene",
                   "source",
-                  "tool"
+                  "tool",
+                  "script"
                 ]
               },
               "id": {

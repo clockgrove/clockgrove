@@ -204,7 +204,8 @@ export async function createInMemoryWorldHost(
         if (actor?.conversationMode !== "cognitive" || actor.lifecycle?.status === "dead")
           refuse("INVALID_STEP", "talk.actorId", "talk names a living cognitive actor in the pack");
         const scripted = scriptedConversationAnswer(actor.scriptedConversationLines, input.text);
-        if (scripted !== undefined) return { text: scripted };
+        if (scripted !== undefined)
+          return await execution.scriptedQuestion(actor.objectId, input.text, input.from, scripted);
         const disclosure = context.disclosure?.actors.find(
           ({ actorId }) => actorId === actor.objectId,
         );

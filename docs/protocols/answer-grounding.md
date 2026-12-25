@@ -55,7 +55,7 @@ says nothing of the world.
 | `words` | The source in the speaker's words, as the reply says it: `Bettany Crake told me` |
 | `how` | The source as data, below |
 | `parts` | The parts of a deed known another way: `{part,how}`, `part` one of `who`, `what`, `whose`, `where` or `sound` |
-| `record` | What holds the source: `{kind,id,revision}`, `kind` one of `belief`, `episode`, `scene`, `source` or `tool` |
+| `record` | What holds the source: `{kind,id,revision}`, `kind` one of `belief`, `episode`, `scene`, `source`, `tool` or `script` |
 
 `how` is one of:
 
@@ -79,21 +79,29 @@ The source is read from the speaker's own records (`packages/contracts/src/how-k
   made is no evidence, because a model may have decided it.
 - What the speaker perceives during the turn is seen, at the revision the reply is grounded on. A tool
   result or an ingested source is told, by that tool or source.
+- A line its pack's author wrote is sent as written, and is told by `pack-author`: "The one who wrote my
+  part told me". Its record is the speaker's own `script`.
 - A memory whose records don't say how it is known has no source, and isn't said.
 
 A model never says how the speaker knows. It puts each thing it says of the world in `claims`, with the
-key of a record from its prompt, and the runtime adds the words. The runtime leaves out:
+key of a record from its prompt, and the runtime adds the words. A sentence that cites a tool
+result is a claim too, held to that result. The runtime sends:
 
-- a claim whose key names no record, that shares no word with its record, that names someone or something its record
-  doesn't, that denies what its record doesn't, or that says "I saw" of what was told;
-- a sentence outside `claims` that reads as a claim, or names someone or something the prompt holds.
+- a claim that says what its record says, in the record's words and order. It may leave out where, whose
+  or to whom, and call anyone it names by any name the speaker has for them, or by "someone". It may
+  not name who did what its record gives to someone unknown. Questions, and beliefs the speaker no
+  longer holds, support no claim;
+- a sentence outside `claims` that is known to say nothing of the world: a greeting, a courtesy, an
+  offer, a question, or that it doesn't know (`packages/contracts/src/small-talk.ts`).
 
-What is left is sent, or `I don't know.` The check reads English words. It can't tell a wrong paraphrase
-from a right one when both use the record's words. Lines the pack's author wrote are sent as written.
+Everything else is left out, however true. With nothing left, the reply is `I don't know.` The check
+reads English words.
 
 "How do you know?" and its usual wordings are answered from the `sources` of the last reply in the
-session that had any, with no model call, whether models are on or off.
+session that had any, with no model call, whether models are on or off. A reply that nobody heard, because its command
+was refused or its line was cut short, is not counted for what was left unsaid. An ordinary question gives the model
+those sources too, unless the speaker's `retrievalScopes` leave out `session`.
 
 `sources` quotes the reply, so it is a `conversation` artifact beside the reply's own and is never in a
-row. It is erased with the run's other artifacts when a memory the reply used is
-forgotten. A replay or retry returns the same words and sources.
+row. It is erased with the run's other artifacts when a memory the reply used, or one
+behind a source it repeated, is forgotten or its media deleted. A replay or retry returns the same words and sources.

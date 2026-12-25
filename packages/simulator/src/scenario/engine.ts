@@ -1,6 +1,7 @@
 import {
   type AttributionEnvelope,
   asksHowKnown,
+  authoredSources,
   type BeliefRevisedPayload,
   type ConsolidationPolicy,
   DEFAULT_DEED_POLICY,
@@ -377,11 +378,15 @@ export interface PlanSnapshot {
 
 /** A single-writer execution session; supplied steps have already been decoded. */
 export interface PlanExecution {
-  /** Answer from the retained actor-relative cognition without adding a scenario step. */
+  /**
+   * Answer from the retained actor-relative cognition without adding a scenario step, or with the
+   * line `authored` for the actor.
+   */
   scriptedQuestion(
     actor: string,
     text: string,
     from?: string,
+    authored?: string,
   ): Promise<{ readonly text: string; readonly sources?: readonly ReplySource[] }>;
   snapshot(): Promise<PlanSnapshot>;
   step(step: ScenarioStep): Promise<void>;
@@ -610,12 +615,33 @@ export function createPlanExecution(
   // What each actor last said about the world to each person who asked, with its sources.
   const lastSaid = new Map<string, readonly ReplySource[]>();
   const saidKey = (actor: string, from?: string) => JSON.stringify([actor, from ?? null]);
-  function answered(question: AskStep, answer: () => ScenarioAnswer): ScenarioAnswer {
+  function authoredAnswer(
+    step: AskStep,
+    answer: string,
+    mode: ScenarioAnswer["mode"] = "cognitive",
+  ): ScenarioAnswer {
+    const sources = authoredSources(answer, step.actor, step.question);
+    return {
+      mode,
+      step: step.key,
+      actor: step.actor,
+      question: step.question,
+      answer,
+      cited: [],
+      withheld: [],
+      ...(sources && { sources }),
+    };
+  }
+  function answered(
+    question: AskStep,
+    answer: () => ScenarioAnswer,
+    mode: ScenarioAnswer["mode"] = "cognitive",
+  ): ScenarioAnswer {
     const key = saidKey(question.actor, question.from);
     const said = lastSaid.get(key);
     const given =
       said !== undefined && asksHowKnown(question.question)
-        ? howKnownScenarioAnswer(question, said)
+        ? { ...howKnownScenarioAnswer(question, said), mode }
         : answer();
     if (given.sources !== undefined) lastSaid.set(key, given.sources);
     return given;
@@ -1869,15 +1895,8 @@ export function createPlanExecution(
         );
       const scripted = scriptedConversationAnswer(target?.scriptedConversationLines, step.question);
       if (scripted !== undefined && target?.conversationMode !== "canonical") {
-        answers.push({
-          mode: target?.conversationMode ?? "cognitive",
-          step: step.key,
-          actor: step.actor,
-          question: step.question,
-          answer: scripted,
-          cited: [],
-          withheld: [],
-        });
+        const mode = target?.conversationMode ?? "cognitive";
+        answers.push(answered(step, () => authoredAnswer(step, scripted, mode), mode));
         return;
       }
       if (target?.conversationMode === "interpreted") {
@@ -2322,15 +2341,9 @@ export function createPlanExecution(
     busy = true;
   };
   return {
-    async scriptedQuestion(actor, text, from) {
+    async scriptedQuestion(actor, text, from, authored) {
       enter();
       try {
-        const disclosure = ctx.disclosure?.actors.find(({ actorId }) => actorId === actor);
-        if (
-          disclosure?.retrievalScopes !== undefined &&
-          !disclosure.retrievalScopes.includes("actor")
-        )
-          return { text: "I don't know." };
         const asked: AskStep = {
           kind: "ask",
           key: "talk",
@@ -2338,6 +2351,16 @@ export function createPlanExecution(
           question: text,
           ...(from === undefined ? {} : { from }),
         };
+        if (authored !== undefined) {
+          const { answer, sources } = answered(asked, () => authoredAnswer(asked, authored));
+          return { text: answer, ...(sources && { sources }) };
+        }
+        const disclosure = ctx.disclosure?.actors.find(({ actorId }) => actorId === actor);
+        if (
+          disclosure?.retrievalScopes !== undefined &&
+          !disclosure.retrievalScopes.includes("actor")
+        )
+          return { text: "I don't know." };
         const question = new MemoryQuestion(
           asked,
           "runtime",

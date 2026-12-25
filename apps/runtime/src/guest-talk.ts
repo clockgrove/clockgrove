@@ -9,14 +9,20 @@ import {
   decodeCreateConversationRequest,
   decodeTalkRequest,
   type ObjectId,
+  type ReplySource,
   type TalkCommandOutcome,
+  withoutEnd,
 } from "@clockgrove/contracts";
 import {
   constructTrustedExecutionContext,
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
 import { sha256Hex } from "@clockgrove/kernel";
-import { type PostgreSqlClient, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
+import {
+  ALOUD_THREAD,
+  type PostgreSqlClient,
+  PostgreSqlWorldOwnerReader,
+} from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { visitorPolicyOf } from "./visitors.js";
 
@@ -77,7 +83,7 @@ export function guestTalkId(principalId: string, talk: Omit<GuestTalkRequest, "t
 export const guestSaidId = (talkId: string) => `${talkId}:said`;
 
 /** The guest's one session with a resident, so the resident remembers what they said before. */
-export const guestThread = (actorId: string) => `aloud:${actorId}`;
+export const guestThread = (actorId: string) => `${ALOUD_THREAD}${actorId}`;
 
 /**
  * The guest's context for this one turn. Its stored membership holds no `conversation`, so no other
@@ -111,6 +117,16 @@ export function spokenLines(text: string): string[] {
     rest = rest.slice(end).trim();
   }
   return lines.filter(validSpeechText);
+}
+
+/** The sources of what the lines a resident said aloud say, and of nothing that was left out of them. */
+export function aloudSources(
+  lines: readonly string[],
+  sources: readonly ReplySource[],
+): readonly ReplySource[] {
+  const oneLine = (text: string) => text.replace(/\s+/gu, " ").trim();
+  const aloud = oneLine(lines.join(" "));
+  return sources.filter(({ claim }) => aloud.includes(withoutEnd(oneLine(claim), ".!…")));
 }
 
 /**

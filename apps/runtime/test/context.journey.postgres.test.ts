@@ -149,7 +149,7 @@ const referenceActorCommands = () =>
 it.skipIf(isNativeWorldOwnerChild())(
   "the actor's model request carries no member grant, and no capability in a prompt section",
   async () => {
-    const chunks = [JSON.stringify({ reply: "Answer.", command: null })];
+    const chunks = [JSON.stringify({ reply: "Thank you.", command: null })];
     const provider = new ScriptedModelProvider({
       "vercel-ai-gateway/claude-opus-5.5": [
         { kind: "reply", chunks, inputTokens: 1_000, outputTokens: 5 },
@@ -204,7 +204,7 @@ it.skipIf(isNativeWorldOwnerChild())(
       scope: { tenantId: "tenant-g1", worldId: "world-g1" },
     } as unknown as ConversationSession;
     expect(await (await prepare(session, 1, "How many acorns?", prompt)).send()).toMatchObject({
-      text: "Answer.",
+      text: "Thank you.",
     });
 
     // The request the provider received: instructions and one user message.

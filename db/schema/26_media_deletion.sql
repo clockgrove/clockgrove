@@ -451,7 +451,7 @@ REVOKE ALL ON FUNCTION clockgrove.scrub_run_documents(text,text[]) FROM PUBLIC;
 
 -- The runs whose context held a forgotten episode or belief, the other attempts of their turns, and
 -- those that read what such a run left behind: a document line it added, in whichever version carries
--- it on, or its reply in the chat.
+-- it on, or its reply in the chat, from its context or as what the actor last said (issue 1987).
 CREATE FUNCTION clockgrove.runs_recalling(t text, w text, recalled text[]) RETURNS text[]
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
@@ -481,6 +481,11 @@ BEGIN
          AND (read.source_id, read.version) = (carried.document, carried.version)
       UNION ALL SELECT read.run_id FROM read JOIN said ON read.source = 'message'
          AND (read.session_id, read.source_id) = (said.session_id, said.message_id)
+      UNION ALL SELECT r.run_id FROM said JOIN clockgrove.conversation_turn_fibers AS turn
+          ON turn.tenant_id = t AND (turn.session_id, turn.said_message_id) = (said.session_id, said.message_id)
+        JOIN clockgrove.agent_runs AS r
+          ON (r.tenant_id, r.session_id, r.input_message_id) = (turn.tenant_id, turn.session_id, turn.message_id)
+       WHERE NOT r.run_id = ANY (touched)
       UNION ALL SELECT child.run_id FROM clockgrove.agent_runs AS child
        WHERE child.tenant_id = t AND child.parent_run_id = ANY (touched) AND NOT child.run_id = ANY (touched)
       UNION ALL SELECT again.run_id FROM clockgrove.agent_runs AS r JOIN clockgrove.agent_runs AS again

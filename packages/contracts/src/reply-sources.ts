@@ -56,10 +56,10 @@ export interface KnownFrom {
 
 /**
  * What holds the source: a `belief` revision or an `episode` of the character's own; what it
- * perceives of an object at a world `revision` (`scene`); a `source` it was given; or a recorded
- * `tool` result.
+ * perceives of an object at a world `revision` (`scene`); a `source` it was given; a recorded
+ * `tool` result; or the `script` its pack's author wrote for it.
  */
-export const KNOWN_RECORDS = ["belief", "episode", "scene", "source", "tool"] as const;
+export const KNOWN_RECORDS = ["belief", "episode", "scene", "source", "tool", "script"] as const;
 export interface KnownRecord {
   readonly kind: (typeof KNOWN_RECORDS)[number];
   readonly id: string;

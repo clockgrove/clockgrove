@@ -1,3 +1,4 @@
+import { authoredSources } from "@clockgrove/contracts";
 import { fixedPoint, movementCompletionTime } from "@clockgrove/domain";
 import { SCENARIO_LIMITS } from "../src/scenario/document.js";
 import {
@@ -94,6 +95,7 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
       const id = actorId(brief.actors.findIndex((item) => item.id === sourceId));
       const key = `quest-${chapter + 1}-wake-${wake + 1}`;
       const line = briefTalkLine(quest.when, sourceId);
+      const sources = authoredSources(line, id, line);
       steps.push({ kind: "ask", key, actor: id, question: line });
       wakes.push({
         step: key,
@@ -103,6 +105,7 @@ export function briefScenario(brief: NamedBrief, pack: { id: string; version: st
         answer: line,
         cited: [],
         withheld: [],
+        ...(sources && { sources }),
       });
       return { id, key: `actor-${wake + 1}` };
     });

@@ -80,6 +80,7 @@ import {
   type ActorProcessBudget,
   type ActorProcessMode,
   type AuthoringWorkflowRequest,
+  authoredSources,
   type BrowserScope,
   CONSOLIDATION_STEPS,
   type ConsolidationJobState,
@@ -5226,9 +5227,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       },
       authoredResponse: async (_participant, _fiber, input) => {
         const text = this.scriptedAnswer(input.prompt);
-        return text === undefined
-          ? undefined
-          : { text, usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 } };
+        if (text === undefined) return undefined;
+        const sources = authoredSources(text, actorId, input.input);
+        return {
+          text,
+          ...(sources && { sources }),
+          usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 },
+        };
       },
       deterministicResponse: (participant, fiber) => this.policyResponse(participant, fiber),
       beforeModel: async (participant, fiber, input) => {

@@ -507,7 +507,7 @@ const breakerAdapter: RouteAdapter = {
     const prompt = call.messages.at(-1)?.text ?? "";
     if (prompt.slice(prompt.lastIndexOf("Caretaker message:")).includes("fixture:breaker overload"))
       throw new ProviderFailure("unavailable", 529, true);
-    yield { kind: "text", text: '{"reply":"Hello from the breaker route.","command":null}' };
+    yield { kind: "text", text: '{"reply":"Good morning to you.","command":null}' };
     yield {
       kind: "finish",
       finishReason: "stop",
@@ -706,7 +706,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
                 }),
               }
             : null;
-        yield { kind: "text", text: JSON.stringify({ reply: "Private fallback answer", command }) };
+        yield { kind: "text", text: JSON.stringify({ reply: "Good evening to you.", command }) };
         elapsed += 8;
         yield {
           kind: "finish",
@@ -1853,7 +1853,7 @@ const rerunRouteAdapter: RouteAdapter = {
   async *stream(call) {
     previewDispatches.push(call.system);
     previewMessages = call.messages;
-    yield { kind: "text", text: JSON.stringify({ reply: "Preview only", command: null }) };
+    yield { kind: "text", text: JSON.stringify({ reply: "Good day to you.", command: null }) };
     yield {
       kind: "finish",
       finishReason: "stop",

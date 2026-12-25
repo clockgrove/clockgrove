@@ -486,6 +486,8 @@ export interface TurnInput {
   readonly prompt: string;
   /** What the character last said about the world in this session, with its sources; none at first. */
   readonly said: readonly ReplySource[];
+  /** The reply that said it. */
+  readonly saidText?: string;
 }
 
 /** Explicit scripted input and model identity for paired branch runs. */

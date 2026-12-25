@@ -22,6 +22,7 @@ import {
 } from "@clockgrove/application";
 import {
   asksHowKnown,
+  authoredSources,
   type ConversationReferral,
   howKnownAnswer,
   type TalkReceipt,
@@ -34,6 +35,8 @@ import {
   scriptedConversationReply,
 } from "./conversations.js";
 import type { TurnCrisisReferral } from "./crisis-referral.js";
+import { isGuestPrincipal } from "./guest-shared.js";
+import { aloudSources, spokenLines } from "./guest-talk.js";
 import type { AdmissionAnswer, SpendAdmission } from "./usage-admission.js";
 
 /**
@@ -571,9 +574,12 @@ export class TurnFibers {
             );
             break;
           case "model_running": {
-            const { session, caretakerMessages, input, prompt, said } = await this.store((store) =>
-              store.turnInput(participant, current),
-            );
+            const read = await this.store((store) => store.turnInput(participant, current));
+            const { session, caretakerMessages, input, prompt } = read;
+            // A guest heard what was said aloud, and no more of the reply.
+            const said = isGuestPrincipal(participant.principalId)
+              ? aloudSources(spokenLines(read.saidText ?? ""), read.said)
+              : read.said;
             if (current.previewFixtureRunKey !== undefined) {
               // A recovered declared input must select the same local responder even if this owner now has production routes.
               const grant = await this.store(
@@ -857,7 +863,11 @@ export class TurnFibers {
                 ? undefined
                 : await this.host.plainLine?.(participant, current);
             const { sources: _unsaid, ...unsourced } = reply;
-            const answer = plain === undefined ? reply : { ...unsourced, text: plain };
+            const sources = plain && authoredSources(plain, current.actorId, input);
+            const answer =
+              plain === undefined
+                ? reply
+                : { ...unsourced, text: plain, ...(sources && { sources }) };
             next = await this.store((store) => store.answerTurn(participant, current, answer));
             break;
           }

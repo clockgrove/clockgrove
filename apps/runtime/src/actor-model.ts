@@ -633,7 +633,7 @@ export function talkPolicyInstructions(
 
 /** How a model says anything about the world: by the record it rests on (issue 1987). */
 const CLAIM_INSTRUCTIONS =
-  'Whatever you say about the world, its people or what happened goes in claims, never in reply: {"says":<one short sentence>,"source":<key>}. The key is a memory\'s, one of your last words\', an object id or "scene" for what you perceive, or [tool:<callId>]. Say only what that record holds. Never say how you know it: the world adds that, and drops a claim without a record. Reply holds the rest: a greeting, a question, an offer, or "I don\'t know."';
+  'Whatever you say about the world, its people or what happened goes in claims, never in reply: {"says":<one short sentence>,"source":<key>}. The key is a memory\'s, one of your last words\', an object id or "scene" for what you perceive, or [tool:<callId>]. Say one thing that record holds, in its own words and order: "Wren took the bell", "The bell is here", or a sentence it quotes, word for word. Never say how you know it: the world adds that, and drops a claim its record doesn\'t make. A tool result\'s citation goes in source. Reply holds only a greeting, thanks, a question, an offer, or "I don\'t know."';
 
 const ALOUD_IDENTITY =
   "You are a model-backed world actor talking aloud with one visitor. Say so plainly if asked.";
@@ -856,12 +856,14 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     const sourced: ReplyContext = {
       input,
       actorId: String(session.actorId),
+      personaId: String(participant.personaId),
       things: scene?.things ?? [],
       records: sayableRecords({
         memories: promptMemories(prompt),
         said,
         scene,
         spaceId: session.scope.spaceId,
+        actorId: String(session.actorId),
         personaId: String(participant.personaId),
         toolCalls: promptToolCalls(prompt),
       }),
@@ -991,7 +993,12 @@ function promptToolCalls(prompt: string) {
   }[];
   return calls
     .filter(({ status }) => status !== "waiting")
-    .map(({ callId, capability, text }) => ({ callId, capability, text: text ?? "" }));
+    .map(({ callId, capability, status, text }) => ({
+      callId,
+      capability,
+      status,
+      text: text ?? "",
+    }));
 }
 
 const routeReserve = (microusd: number) => Math.max(1, Math.ceil(microusd));

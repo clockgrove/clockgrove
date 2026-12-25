@@ -60,6 +60,7 @@ import {
   type ActorMuteView,
   type AuthoringWorkflowRequest,
   type AuthoringWorkflowView,
+  authoredSources,
   type BringingCap,
   type BringingPolicy,
   type BrowserScope,
@@ -134,7 +135,6 @@ import {
   type WorldOfferRequest,
   type WorldPersonaId,
   type WorldStatus,
-  withoutEnd,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { UseCondition, WorldState } from "@clockgrove/domain";
@@ -156,6 +156,7 @@ import type { FlashbackInput } from "./flashback.js";
 import type { GraphTraversalInput } from "./graph-inspector.js";
 import { isGuestPrincipal } from "./guest-shared.js";
 import {
+  aloudSources,
   DECLINED_LINE,
   decodeGuestTalkRequest,
   guestSaidId,
@@ -1460,12 +1461,15 @@ export class RuntimeWorker {
             ? [DECLINED_LINE]
             : spokenLines(receipt.reply.text);
       const lines = words.length ? words : [await plainLine(scope, context, actorId)];
-      // The sources of what was said aloud, and of nothing that was left out of it.
-      const oneLine = (text: string) => text.replace(/\s+/gu, " ").trim();
-      const aloud = oneLine(words.join(" "));
-      const sources = (receipt?.reply.grounding?.sources ?? [])
-        .filter(({ claim }) => aloud.includes(withoutEnd(oneLine(claim), ".!…")))
-        .map(({ claim, words, how, parts }) => ({ claim, words, how, ...(parts && { parts }) }));
+      const known = words.length
+        ? (receipt?.reply.grounding?.sources ?? [])
+        : (authoredSources(lines.join(" "), actorId, talk.text) ?? []);
+      const sources = aloudSources(lines, known).map(({ claim, words, how, parts }) => ({
+        claim,
+        words,
+        how,
+        ...(parts && { parts }),
+      }));
       for (const [index, text] of lines.entries()) {
         // A retry whose words are heard later answers them under its own command.
         const suffix = said === undefined ? "plain" : `answer-${index}`;

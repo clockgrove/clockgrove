@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 40
 // test-claim: A Wickerfold grower a guest asks waters her plot, accepts its trade and declines what her
-//  world refuses her; a muted guest is refused; past the owner's budget or with models off she says
+//  world refuses her, and answers for no claim that went unheard with it; a muted guest is refused; past the owner's budget or with models off she says
 //  her author's plain line, and the guest is told no cause.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -21,7 +21,17 @@ const plainly = {
   status: "committed",
   talkId: expect.any(String),
   text: `You said: ${HELLO}`,
-  reply: { speaker: { id: "wick.bettany", name: "Bettany Crake" }, text: PLAIN },
+  reply: {
+    speaker: { id: "wick.bettany", name: "Bettany Crake" },
+    text: PLAIN,
+    sources: [
+      {
+        claim: "I must see to my quickcress first.",
+        words: "The one who wrote my part told me",
+        how: { way: "told", tellerId: "pack-author" },
+      },
+    ],
+  },
   disclosure: expect.any(String),
 };
 
@@ -45,7 +55,13 @@ function answer(asked: string, prompt: string) {
       command: null,
     };
   if (asked.includes("water your plot")) return act("Gladly.", water("bettany"));
-  if (asked.includes("water Dellis's plot")) return act("At once.", water("dellis"));
+  if (asked.includes("water Dellis's plot")) {
+    const [, source, label] = /- (wick[.][\w-]+): ([^(\\]+) [(]/u.exec(prompt)!;
+    return {
+      ...act("With pleasure.", water("dellis")),
+      claims: [{ says: `${label} is here.`, source }],
+    };
+  }
   const tradeId = /Offer (visitor-offer-\d+) to you/u.exec(prompt)?.[1];
   if (asked.includes("take my offer") && tradeId !== undefined)
     return act("A fair trade.", {
@@ -92,6 +108,12 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       expect(declined.outcome).toMatchObject({
         reply: { text: "I can't do that." },
         act: { status: "declined" },
+      });
+      // What else she would have said was never heard, so it is not what she is asked about.
+      expect(declined.outcome.reply.sources).toBeUndefined();
+      expect((await talk("How do you know?")).outcome.reply).toEqual({
+        speaker: { id: "wick.bettany", name: "Bettany Crake" },
+        text: "And to you.",
       });
       const commons = async (args: object) =>
         (await call("shared_commons", { token: asker.token, ...args })).value.outcome;

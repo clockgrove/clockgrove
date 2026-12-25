@@ -363,6 +363,14 @@ it("completes a generated brief quest through the host without a cognition polic
       { artifact, source: pack.source, genesis: seeded.value.bundle, scenario: document },
       ports,
     );
+    const scripted = (claim: string) => [
+      {
+        claim,
+        words: "The one who wrote my part told me",
+        how: { way: "told", tellerId: "pack-author" },
+        record: { kind: "script", id: "brief.actor-1", revision: 0 },
+      },
+    ];
     const before = await host.snapshot();
     expect(
       before.state.entities.find(({ objectId }) => objectId === "brief.actor-1"),
@@ -376,7 +384,15 @@ it("completes a generated brief quest through the host without a cognition polic
       ],
       ["What do you remember?", "A mobile keeper who eats, drinks and remembers the cistern."],
     ])
-      expect(await host.talk({ actorId: "brief.actor-1", text: text! })).toEqual({ text: answer });
+      expect(await host.talk({ actorId: "brief.actor-1", text: text! })).toEqual({
+        text: answer,
+        sources: scripted(answer!),
+      });
+    // Its author's line is said again with whose words it is.
+    expect(await host.talk({ actorId: "brief.actor-1", text: "How do you know?" })).toEqual({
+      text: "A mobile keeper who eats, drinks and remembers the cistern: The one who wrote my part told me.",
+      sources: scripted("A mobile keeper who eats, drinks and remembers the cistern."),
+    });
     expect(await host.snapshot()).toEqual(before);
     for (const step of document.steps) await host.step(step);
     const result = await host.finish();
@@ -389,6 +405,7 @@ it("completes a generated brief quest through the host without a cognition polic
         answer: "The keeper needs food, water or shelter from rain.",
         cited: [],
         withheld: [],
+        sources: scripted("The keeper needs food, water or shelter from rain."),
       },
     ]);
     expect(result.replay.matches).toBe(true);

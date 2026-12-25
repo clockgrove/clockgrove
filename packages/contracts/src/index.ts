@@ -58,6 +58,7 @@ export * from "./scene-protocol.js";
 export * from "./scene-surfaces.js";
 export { wireValue } from "./scene-wire.js";
 export * from "./settings.js";
+export * from "./small-talk.js";
 export * from "./spatial-units.js";
 export * from "./turn-fibers.js";
 export * from "./usage.js";
