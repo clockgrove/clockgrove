@@ -1,4 +1,4 @@
-import type { StoredJournalOutcome, WorldKernel } from "@clockgrove/application";
+import type { HeldWords, StoredJournalOutcome, WorldKernel } from "@clockgrove/application";
 import {
   AuthorizationRefusedError,
   advanceDueWork,
@@ -57,6 +57,7 @@ import {
   runtimeLogRecord,
   VISITOR_ANSWER,
   VISITOR_REFEREE,
+  VISITOR_WRITE,
   type VisitorSurroundings,
   visitorCommandGrant,
   type WorldBehaviorPack,
@@ -114,7 +115,6 @@ import {
   currentVisitorView,
   databaseFailureClass,
   type HydratedWorldOwner,
-  heldWords,
   type PlaceActGroup,
   type PlaceActOptions,
   PlaceBatchStaleError,
@@ -199,6 +199,11 @@ export interface WorldCommandInput {
   readonly visitorSpaceId?: SpaceId;
   /** The invitations such an act rewrites, refused in the same way once they have changed. */
   readonly visitorInvited?: ListedInvitations;
+  /**
+   * The checked words a writing or an attempt names by id, set only by the worker that checked them.
+   * They are no part of the command: the owner keeps a writing's as it commits, and reads an attempt's.
+   */
+  readonly held?: HeldWords;
   readonly clockCommand?: ClockCommand;
   readonly scope: RuntimeScope;
   readonly epochs: RuntimeEpochs;
@@ -359,6 +364,14 @@ export interface PrepareBuiltOptions {
   readonly priorPrincipal?: true;
   /** The caller's external identity: with it, `standing` carries the caller's stamp (issue 1970). */
   readonly externalIdentityId?: string;
+  /**
+   * A command this one needs committed (a refund's grant), matched to its receipt as a prior attempt
+   * is: `needed` says whether it was.
+   */
+  readonly needs?: {
+    readonly commandId: CommandId;
+    readonly build: (fields: PreparedCommandFields) => WorldCommandInput;
+  };
 }
 
 /** An attempt in words alone, which may become any act; one that names a thing is a strike. */
@@ -417,6 +430,8 @@ export interface PreparedBuiltCommand {
   readonly standing?: string;
   /** The act's own question found its live place, so its owner need not ask for it (issue 2051). */
   readonly placed?: true;
+  /** Whether the command `needs` names was committed; absent when none was named. */
+  readonly needed?: boolean;
 }
 
 /** A decided receipt as its exact retry is answered, with the persona it was decided for. */
@@ -918,17 +933,6 @@ export class PostgreSqlCommandOwner {
     };
   }
 
-  /** The words of an attempt whose command names them only by an id. */
-  private async heldAttempt(
-    { scope, command }: WorldCommandInput,
-    authorization: RuntimeAuthorizationContext,
-  ): Promise<{ readonly held?: string }> {
-    const { held } = command.payload as { readonly held?: unknown };
-    if (typeof held !== "string") return {};
-    const words = await heldWords(this.client, authorization, scope, held);
-    return words === undefined ? {} : { held: words };
-  }
-
   /** Keep the scene feed and the visitor's view on the same partition head. */
   async lookWithState(
     scope: RuntimeScope,
@@ -998,25 +1002,18 @@ export class PostgreSqlCommandOwner {
   }
 
   async stored(input: WorldCommandInput, principalId: import("@clockgrove/contracts").PrincipalId) {
-    return (await this.storedWithAttribution(input, principalId))?.result;
-  }
-  private async storedWithAttribution(
-    input: WorldCommandInput,
-    principalId: import("@clockgrove/contracts").PrincipalId,
-    correlationId = input.command.context.correlationId,
-  ) {
-    const principal = principalId;
+    const { commandId, context } = input.command;
     const stored = await new PostgreSqlJournal(this.client).storedOutcome<WorldCommandValue>(
       {
         tenantId: input.scope.tenantId,
-        principalId: principal,
-        correlationId,
+        principalId,
+        correlationId: context.correlationId,
         privacyCeiling: NO_PRIVACY_CEILING,
       },
-      input.command.commandId,
-      worldCommandBytes(input, principal),
+      commandId,
+      worldCommandBytes(input, principalId),
     );
-    return stored && replayedCommand(input.command.commandId, stored);
+    return stored && replayedCommand(commandId, stored).result;
   }
   /**
    * What an act from outside asks before it is authorized (issue 2051), in one round trip: whether
@@ -1056,35 +1053,47 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     principalId: import("@clockgrove/contracts").PrincipalId,
     commandId: CommandId,
-    build: (fields: PreparedCommandFields) => WorldCommandInput,
+    buildCommand: (fields: PreparedCommandFields) => WorldCommandInput,
     options: PrepareBuiltOptions = {},
   ): Promise<PreparedBuiltCommand> {
-    const { correlationId, externalIdentityId } = options;
+    const { correlationId, externalIdentityId, needs } = options;
     const asked = await askForWorldAct<WorldCommandValue>(this.client, {
       scope,
       principalId,
       ...(correlationId === undefined ? {} : { correlationId }),
       ...(externalIdentityId === undefined ? {} : { externalIdentityId }),
       commandId,
+      ...(needs === undefined ? {} : { neededCommandId: needs.commandId }),
     });
     if (!asked.tenantMember) return { tenantMember: false, ready: false };
-    if (asked.receipt !== undefined) {
-      const { commandBytes: prior, outcome } = asked.receipt;
-      const { principalId: sealedBy, ...fields } = builtFieldsOf(prior, commandId);
+    /** The input a prior attempt was accepted as, when it is this same command. */
+    const rebuilt = (id: CommandId, prior: Uint8Array, build: typeof buildCommand) => {
+      const { principalId: sealedBy, ...fields } = builtFieldsOf(prior, id);
       const sealer = options.priorPrincipal === true ? (sealedBy ?? principalId) : principalId;
       const input = build(
         options.priorPrincipal === true ? { ...fields, principalId: sealer } : fields,
       );
       const bytes = worldCommandBytes(input, sealer);
       if (bytes.length !== prior.length || bytes.some((octet, index) => octet !== prior[index]))
-        throw new CommandIdempotencyInvariantError(commandId);
-      // Another holder's receipt is read as that holder, whose own standing row security checks.
-      const stored =
-        sealer === principalId
-          ? outcome && replayedCommand(commandId, outcome)
-          : await this.storedWithAttribution(input, sealer, correlationId);
-      if (stored !== undefined) {
-        const { personaId, result } = stored;
+        throw new CommandIdempotencyInvariantError(id);
+      return input;
+    };
+    const committed = () => {
+      if (needs === undefined || asked.needed?.committed !== true) return false;
+      try {
+        rebuilt(needs.commandId, asked.needed.commandBytes, needs.build);
+        return true;
+      } catch (error) {
+        if (error instanceof CommandIdempotencyInvariantError) return false;
+        throw error;
+      }
+    };
+    const needed = needs === undefined ? {} : { needed: committed() };
+    if (asked.receipt !== undefined) {
+      const { commandBytes, outcome } = asked.receipt;
+      const input = rebuilt(commandId, commandBytes, buildCommand);
+      if (outcome !== undefined) {
+        const { personaId, result } = replayedCommand(commandId, outcome);
         return {
           tenantMember: true,
           ready: true,
@@ -1092,9 +1101,10 @@ export class PostgreSqlCommandOwner {
           stored: result,
           ...(asked.standing === undefined ? {} : { standing: asked.standing }),
           ...(personaId === undefined ? {} : { storedPersonaId: personaId }),
+          ...needed,
         };
       }
-      return { ...undecidedAct(scope, asked), input };
+      return { ...undecidedAct(scope, asked), input, ...needed };
     }
     const authorization = {
       tenantId: scope.tenantId,
@@ -1104,7 +1114,7 @@ export class PostgreSqlCommandOwner {
     };
     // A branch not yet written has no place of its own: the reader answers from what it forked.
     const { routingEpoch } = asked.place ?? (await this.reader.route(authorization, scope));
-    const input = build({
+    const input = buildCommand({
       epochs: { routingEpoch, authorityEpoch: routingEpoch },
       ...(options.revision === true
         ? {
@@ -1113,7 +1123,7 @@ export class PostgreSqlCommandOwner {
           }
         : {}),
     });
-    return { ...undecidedAct(scope, asked), input };
+    return { ...undecidedAct(scope, asked), input, ...needed };
   }
   /** The space's mode (0085): a `read_only` or `paused` space takes no command but the clock's. */
   mode(scope: RuntimeScope, authorization?: RuntimeAuthorizationContext): Promise<WorldModeState> {
@@ -1873,7 +1883,7 @@ export class PostgreSqlCommandOwner {
         ? {
             alias: this.model.words.alias,
             around: await this.surroundings(input.scope, context),
-            ...(await this.heldAttempt(input, authorization)),
+            ...(input.held && { held: input.held.words }),
           }
         : undefined;
     return executeWorldCommand(
@@ -1898,6 +1908,7 @@ export class PostgreSqlCommandOwner {
         commandBytes: worldCommandBytes(input, context.principalId),
         ...(input.visitorSpaceId && { visitorSpaceId: input.visitorSpaceId }),
         ...(input.visitorInvited && { visitorInvited: input.visitorInvited }),
+        ...(input.held && command.type === VISITOR_WRITE && { writing: input.held }),
         route: {
           partitionId: canonical.partitionId,
           spaceId: input.scope.spaceId,

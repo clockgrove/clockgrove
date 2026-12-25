@@ -111,25 +111,6 @@ export class PostgreSqlJournal implements Journal, JournalOutcomeReader {
     const row = query.rows[0];
     return row === undefined ? undefined : decodeStoredOutcome<TResult>(row);
   }
-
-  /** The exact accepted bytes of a command ID's receipt in any status, for a server-built retry. */
-  async storedCommandBytes(
-    authorization: RuntimeAuthorizationContext,
-    commandId: CommandId,
-  ): Promise<Uint8Array | undefined> {
-    const query = await withClientTransaction(this.client, { authorization }, () =>
-      this.client.query(`SELECT command_bytes ${RETRY_RECEIPT}`, [
-        authorization.tenantId,
-        commandId,
-      ]),
-    );
-    const bytes = (query.rows[0] as { readonly command_bytes?: unknown } | undefined)
-      ?.command_bytes;
-    if (bytes === undefined) return undefined;
-    if (!(bytes instanceof Uint8Array))
-      throw new TypeError("PostgreSQL returned malformed command bytes");
-    return new Uint8Array(bytes);
-  }
 }
 
 export class PostgreSqlJournalEventReader implements JournalEventReader {

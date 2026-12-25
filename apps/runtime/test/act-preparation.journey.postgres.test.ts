@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 8
 // test-claim: A repeated act from a signed-in caller opens one database connection and makes one
-//   round trip on it before its place writes it, and one whose database lacks the function still acts
+//   round trip on it before its place writes it, a refund with its grant too, and is refused
+//   without the function that asks
 
 import { setTimeout } from "node:timers/promises";
 import { expect, it } from "vitest";
@@ -21,7 +22,10 @@ interface RoundTrip {
   readonly statement: string;
 }
 
-/** Reads each connection's frontend messages (PostgreSQL protocol 3.0) as its chunks arrive. */
+/**
+ * Reads each connection's frontend messages (PostgreSQL protocol 3.0) as its chunks arrive.
+ * See docs/adr/clockgrove-adr-test-session-reuse.md, "Counting statements".
+ */
 function wire(trips: RoundTrip[]) {
   const unread = new Map<number, Buffer>();
   const started = new Set<number>();
@@ -50,7 +54,10 @@ function wire(trips: RoundTrip[]) {
 it.skipIf(isNativeWorldOwnerChild())(
   "owns a native runtime and disposable PostgreSQL",
   async () => {
-    await runNativeWorldOwnerProcess("apps/runtime/test/act-preparation.journey.postgres.test.ts");
+    await runNativeWorldOwnerProcess(
+      "apps/runtime/test/act-preparation.journey.postgres.test.ts",
+      "fixture/reference",
+    );
   },
   180_000,
 );
@@ -62,17 +69,18 @@ it.skipIf(!isNativeWorldOwnerChild())(
     await withNativeWorldOwner(
       async (owner) => {
         let acts = 0;
-        const act = async () => {
-          const key = `asked-once-${++acts}`;
-          const { status, body } = await owner.submit({
-            ...advanceCommand(owner.world, key, 0n, null),
+        const send = () =>
+          owner.submit({
+            ...advanceCommand(owner.world, `asked-once-${++acts}`, 0n, null),
             type: "world.weather.set",
             payload: { schemaVersion: 2, rainIntensity: acts * 100 },
           });
+        const act = async () => {
+          const { status, body } = await send();
           expect(status, JSON.stringify(body)).toBe(200);
         };
         /** What an act sent before its place's batch, which carries the act once it is stepped. */
-        const before = async () => {
+        const before = async (act: () => Promise<void>) => {
           // The act before this one is answered while work its commit started still asks PostgreSQL.
           for (let seen = -1; seen !== trips.length; await setTimeout(QUIET_MS))
             seen = trips.length;
@@ -91,23 +99,48 @@ it.skipIf(!isNativeWorldOwnerChild())(
 
         // The first act signs the caller in and loads the place; the next ones repeat it.
         await act();
-        const repeated = await before();
+        const repeated = await before(act);
         // Written past the run's console filter: the counts are the change's evidence.
         process.stdout.write(`act-preparation ${JSON.stringify(repeated, null, 1)}\n`);
-        expect(repeated).toEqual({
+        const once = {
           connections: 1,
           statements: [
-            "SELECT * FROM clockgrove.prepare_world_act($1, $2, $3, $4, $5, $6, $7, $8::bytea, $9)",
+            "SELECT * FROM clockgrove.prepare_world_act($1, $2, $3, $4, $5, $6, $7, $8::bytea, $9, $10)",
           ],
-        });
+        };
+        expect(repeated).toEqual(once);
 
-        // Code deployed ahead of the database's upgrade asks its questions apart, and still acts.
+        // A refund asks for its purchase's grant in the same call.
+        await owner.sql(
+          `UPDATE clockgrove.world_memberships SET grants = array_append(grants, 'runtime:world-purchase')
+            WHERE principal_id = 'principal-runtime'`,
+        );
+        const purchase = async (action: "grant" | "refund") => {
+          const { status, body } = await owner.request("/v1/runtime/purchases", {
+            version: 1,
+            ...owner.scope,
+            action,
+            purchaseId: "asked-once",
+            principalId: "principal-runtime",
+            objectId: "fixture.household-food",
+            resourceKind: "food",
+            quantity: 2,
+          });
+          expect(status, JSON.stringify(body)).toBe(200);
+        };
+        await purchase("grant");
+        expect(await before(() => purchase("refund"))).toEqual(once);
+
+        // Without the function there is no other way to ask: the act is refused, and nothing written.
+        const receipts = () => owner.sql("SELECT count(*) FROM clockgrove.command_receipts");
+        const written = await receipts();
         const rename = (from: string, to: string) =>
           owner.sql(`ALTER FUNCTION clockgrove.${from} RENAME TO ${to}`);
-        await rename("prepare_world_act", "not_yet");
-        expect((await before()).statements.length).toBeGreaterThan(1);
-        await rename("not_yet", "prepare_world_act");
-        expect(await before()).toEqual(repeated);
+        await rename("prepare_world_act", "gone");
+        expect(await send()).toEqual({ status: 500, body: { error: "world_command_failed" } });
+        expect(await receipts()).toBe(written);
+        await rename("gone", "prepare_world_act");
+        expect(await before(act)).toEqual(once);
       },
       { databaseDelay: { delayMs: 0, sent: wire(trips) } },
     );

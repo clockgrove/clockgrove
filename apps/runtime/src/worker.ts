@@ -8,6 +8,7 @@ import {
   decodeVisitorTransition,
   encodeCanonicalNode,
   freeTextRefusal,
+  type HeldWords,
   type IdentityLinkPort,
   isRuleControlCommand,
   isVisitorCommand,
@@ -312,18 +313,10 @@ export interface RuntimeOwnerBindings extends RouteBindings {
     context: TrustedContext,
     event: string,
   ) => Promise<Openable | undefined>;
-  /** Keeps a writing's checked words apart from the journal, for the command that names their id. */
+  /** Names a writing's checked words, which its command carries only as that id. */
   readonly writings?: {
     /** The id that stands for a command's words, and only for those (`heldWordsId`). */
     id(kind: "writing" | "attempt", commandId: string, words: string): Promise<string>;
-    /** False when the command already holds other words. */
-    hold(
-      scope: RuntimeScope,
-      context: TrustedContext,
-      writing: string,
-      words: string,
-    ): Promise<boolean>;
-    drop(scope: RuntimeScope, context: TrustedContext, writing: string): Promise<void>;
   };
   /** Erases the file and words of a thing just torn up; what fails is tried again by the cron. */
   readonly eraseTorn?: (thing: string) => Promise<void>;
@@ -1134,20 +1127,15 @@ export class RuntimeWorker {
           scope: input.scope,
           context,
         });
-      const submission = input;
-      const submit = () =>
-        withTrace(
-          {
-            ...(currentTrace() ?? { traceId: freshTraceId() }),
-            commandId: submission.command.commandId,
-          },
-          () => bindings.submit(submission, context, prepared.placed),
-        );
       const held = decoded.writing ?? decoded.attempt;
-      const result =
-        held === undefined
-          ? await submit()
-          : await this.submitHeld(submission, context, held, submit);
+      const submission = held === undefined ? input : { ...input, held };
+      const result = await withTrace(
+        {
+          ...(currentTrace() ?? { traceId: freshTraceId() }),
+          commandId: submission.command.commandId,
+        },
+        () => bindings.submit(submission, context, prepared.placed),
+      );
       if (submission.command.type === VISITOR_TEAR && result.outcome === "committed")
         await this.eraseTorn(result);
       return answer(result, undefined, context.personaId, context);
@@ -1170,28 +1158,6 @@ export class RuntimeWorker {
     const { writings } = this.bindings;
     if (writings === undefined) throw new WorldOwnerUnavailableError();
     return { id: await writings.id(kind, commandId, words), words };
-  }
-
-  /** Holds a command's words while it is decided; only a writing on a thing keeps them. */
-  private async submitHeld(
-    { scope, command }: WorldCommandInput,
-    context: TrustedContext,
-    { id, words }: HeldWords,
-    submit: () => Promise<WorldCommandResult>,
-  ): Promise<WorldCommandResult> {
-    const { writings } = this.bindings;
-    if (writings === undefined) throw new WorldOwnerUnavailableError();
-    if (!(await writings.hold(scope, context, id, words)))
-      throw new CommandIdempotencyInvariantError(command.commandId);
-    let placed = false;
-    try {
-      const result = await submit();
-      placed = command.type === VISITOR_WRITE && result.outcome === "committed";
-      return result;
-    } finally {
-      // An act that commits after this finds its words gone and fails; words already placed stay.
-      if (!placed) await writings.drop(scope, context, id).catch(() => undefined);
-    }
   }
 
   /** The torn thing is closed to everyone already; the desk and the world now erase what it held. */
@@ -1888,12 +1854,6 @@ interface SoundTo {
   readonly type: typeof VISITOR_SOUND;
   readonly fields: { readonly action: unknown };
   readonly cue: string;
-}
-
-/** Words kept apart from the journal, and the id a command and its event carry in their place. */
-interface HeldWords {
-  readonly id: string;
-  readonly words: string;
 }
 
 function writingOf({ payload }: WorldCommandInput["command"]): string {

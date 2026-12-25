@@ -179,8 +179,9 @@ runs. Refusals are never remembered; a check that cannot be made refuses, as bef
 ### What an act asks first
 
 Before its place, an act asks PostgreSQL once (`clockgrove.prepare_world_act`), then is settled in
-order: non-member, stored answer, not ready, authorization, mode. Only a place not found, or a
-branch's, is looked up again.
+order: non-member, stored answer, not ready, authorization, mode. A stored answer is read without the
+questions after it. A refund's call also reads its grant's receipt. Only a place not found, or a
+branch's, is looked up again. A call that fails refuses the act.
 
 ## Result and retry identity
 
@@ -289,4 +290,4 @@ Hosted alarm delivery, queue delivery and cross-space transfer are not covered.
 
 [Promises](../../packages/kernel/docs/tell.md#deadline-promises).
 
-[word-budget]: # (2410)
+[word-budget]: # (2435)

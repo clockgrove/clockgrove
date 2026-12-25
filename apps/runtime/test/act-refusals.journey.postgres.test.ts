@@ -104,6 +104,13 @@ it.skipIf(!isNativeWorldOwnerChild())(
       expect(await act()).toEqual({ status: 404, body: { error: "space_not_found" } });
       await owner.sql("UPDATE clockgrove.timelines SET state = 'active'");
 
+      // One question fails: a new act is refused, and a retry is answered before it is asked.
+      const mode = "EXECUTE ON FUNCTION clockgrove.world_mode(text, text, text, text)";
+      await owner.sql(`REVOKE ${mode} FROM clockgrove_runtime`);
+      expect(await act()).toEqual({ status: 500, body: { error: "world_command_failed" } });
+      await retried();
+      await owner.sql(`GRANT ${mode} TO clockgrove_runtime`);
+
       // The questions cannot be asked: refused as a server failure, with nothing written.
       const tenants = "SELECT ON clockgrove.tenant_principals";
       await owner.sql(`REVOKE ${tenants} FROM clockgrove_runtime`);

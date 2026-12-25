@@ -84,6 +84,7 @@ import {
   withClientTransaction,
 } from "./postgres-transaction.js";
 import {
+  holdMediaWriting,
   lockedGoneThing,
   lockedPhysicalSounds,
   lockedVisitorAnchor,
@@ -855,6 +856,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             [proposalCitation(request, append)],
           );
         }
+        if (request.writing !== undefined && append.outcome === "committed")
+          await holdMediaWriting(this.client, request, request.writing);
         const appendCommand = () =>
           this.client.query(`SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`, [
             encodeAppend(request, append, () =>

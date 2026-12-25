@@ -67,6 +67,10 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     const second = await send(bo.token, { kind: "write", target: photo.thing, text: OIL });
     expect([second.status, (await second.again()).status]).toEqual([200, 200]);
     expect(await sql(writings)).toBe("2");
+    // The transaction that put them on the thing stored them: none before it had their words.
+    const together = `SELECT bool_and(w.recorded_at >= e.recorded_at) FROM clockgrove.media_writings AS w
+      JOIN clockgrove.events AS e ON e.payload->>'writingId' = w.writing_id`;
+    expect(await sql(together)).toBe("t");
     // The same command with other words is another command, not the first one's answer.
     const command = decodeCanonicalNode(second.sent.command) as Body;
     command.payload.text = CHANGED;

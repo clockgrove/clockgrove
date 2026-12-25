@@ -53,7 +53,7 @@ it("attributes command, inspector and operator transactions to only their reques
         query: async (sql, values) => {
           // One statement that is its own transaction is over once it answers: it says the name itself.
           if (sql.includes("clockgrove.prepare_world_act(")) {
-            const named = sql.replace("*", "*, current_setting('application_name') AS named");
+            const named = `SELECT asked.*, current_setting('application_name') AS named FROM (${sql}) AS asked`;
             const result = await client.query(named, values);
             expect(result.rows).toMatchObject([{ named: expected }]);
             expect(await applicationName()).toBe(baseline);

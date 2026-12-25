@@ -83,14 +83,12 @@ import {
   currentVisitorTransition,
   deletableMedia,
   deleteExpiredObjects,
-  dropMediaWriting,
   type EffectIntentMetadata,
   erasedObjectsDeleted,
   expireIdleWorlds,
   forgetBroughtMedia,
   forgetGoneMedia,
   freshTraceId,
-  holdMediaWriting,
   ingestionArtifactStore,
   openedMedia,
   PostgreSqlActivations,
@@ -3719,17 +3717,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       },
       // Without the secret that names them no words are held apart, so none can be written.
       ...(env.RUNTIME_SIGNING_SECRET && {
-        writings: {
-          id: heldWordsId(env.RUNTIME_SIGNING_SECRET),
-          hold: (scope, context, writing, words) =>
-            withHyperdrivePostgreSqlClient(connection, (client) =>
-              holdMediaWriting(client, worldAuthorization(context), scope, writing, words),
-            ),
-          drop: (scope, context, writing) =>
-            withHyperdrivePostgreSqlClient(connection, (client) =>
-              dropMediaWriting(client, worldAuthorization(context), scope, writing),
-            ),
-        },
+        writings: { id: heldWordsId(env.RUNTIME_SIGNING_SECRET) },
       }),
       eraseTorn: async (thing) => {
         const ports = mediaGonePorts(env);

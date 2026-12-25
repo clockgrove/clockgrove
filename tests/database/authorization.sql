@@ -1317,7 +1317,7 @@ COMMIT;
 DO $$
 DECLARE
   signature CONSTANT regprocedure :=
-    'clockgrove.prepare_world_act(text,text,text,text,text,text,text,bytea,text)';
+    'clockgrove.prepare_world_act(text,text,text,text,text,text,text,bytea,text,text)';
   stranger text;
 BEGIN
   SELECT string_agg(rolname, ', ') INTO stranger FROM pg_roles
@@ -1332,7 +1332,7 @@ END;
 $$;
 CREATE TEMP TABLE act_answers (asked text, answer jsonb);
 INSERT INTO act_answers SELECT 'own', to_jsonb(a) FROM clockgrove.prepare_world_act(
-  'tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a', 'command-a', NULL, 'asked') a;
+  'tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a', 'command-a', NULL, NULL, 'asked') a;
 DO $$
 BEGIN
   IF coalesce(current_setting('app.tenant_id', true), '') || coalesce(current_setting('app.principal_id', true), '')
@@ -1343,30 +1343,38 @@ END;
 $$;
 INSERT INTO act_answers
 SELECT asked, to_jsonb(a) FROM (VALUES
-  ('another tenant''s member', 'tenant-b', 'world-b', 'timeline-b', 'space-b', 'principal-a', 'identity-a', 'command-b', NULL),
-  ('nobody', 'tenant-a', 'world-a', 'timeline-a', 'space-a', NULL, 'identity-a', 'command-a', NULL),
-  ('no tenant', NULL, 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a', 'command-a', NULL),
-  ('another tenant''s world', 'tenant-a', 'world-b', 'timeline-b', 'space-b', 'principal-a', 'identity-a', 'command-b', NULL),
-  ('another''s identity', 'tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-b', 'command-a', NULL),
-  ('other bytes', 'tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a', 'command-a', '\x00'::bytea)
-) AS question(asked, t, w, tl, s, p, e, c, b)
-CROSS JOIN LATERAL clockgrove.prepare_world_act(t, w, tl, s, p, e, c, b, NULL) a;
+  ('another tenant''s member', 'tenant-b', 'world-b', 'timeline-b', 'space-b', 'principal-a', 'identity-a', 'command-b', NULL, 'command-a'),
+  ('nobody', 'tenant-a', 'world-a', 'timeline-a', 'space-a', NULL, 'identity-a', 'command-a', NULL, 'command-a'),
+  ('no tenant', NULL, 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a', 'command-a', NULL, 'command-a'),
+  ('another tenant''s world', 'tenant-a', 'world-b', 'timeline-b', 'space-b', 'principal-a', 'identity-a', 'command-b', NULL, 'command-b'),
+  ('another''s identity', 'tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-b', 'command-a', NULL, NULL),
+  ('a needed command', 'tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a', 'command-none', NULL, 'command-a'),
+  ('other bytes', 'tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a', 'command-a', '\x00'::bytea, NULL)
+) AS question(asked, t, w, tl, s, p, e, c, b, n)
+CROSS JOIN LATERAL clockgrove.prepare_world_act(t, w, tl, s, p, e, c, b, n, NULL) a;
 DO $$
 DECLARE
   seen record;
-  own jsonb := (SELECT answer FROM act_answers WHERE asked = 'own');
+  own jsonb := (SELECT jsonb_strip_nulls(answer) FROM act_answers WHERE asked = 'own');
+  -- What an act without an answer of its own is told: its place, and never another's receipt.
+  undecided jsonb := (SELECT jsonb_strip_nulls(answer) - 'routing_epoch' - 'revision' FROM act_answers WHERE asked = 'other bytes');
+  bytes jsonb := to_jsonb(convert_to('command-a', 'UTF8'));
 BEGIN
-  IF own->>'standing' !~ '^[0-9a-f]{64}$' OR own - 'standing' - 'result' - 'attribution' - 'routing_epoch' - 'revision' <> jsonb_build_object(
-       'tenant_member', true, 'status', 'committed', 'command_bytes', convert_to('command-a', 'UTF8'),
-       'ready', true, 'mode', 'active', 'reason', NULL,
-       'partition_id', 'partition-a', 'space_id', 'space-a', 'stream_id', 'stream-a') THEN
-    RAISE EXCEPTION 'prepare_world_act did not answer the caller''s own act: %', own;
+  IF own->>'standing' !~ '^[0-9a-f]{64}$' OR own - 'standing' - 'result' - 'attribution' <> jsonb_build_object(
+       'tenant_member', true, 'status', 'committed', 'command_bytes', bytes) THEN
+    RAISE EXCEPTION 'prepare_world_act did not answer the caller''s own decided act alone: %', own;
   END IF;
-  FOR seen IN SELECT asked, jsonb_strip_nulls(answer) AS answer FROM act_answers WHERE asked <> 'own' LOOP
+  IF undecided IS DISTINCT FROM jsonb_build_object('tenant_member', true, 'standing', own->'standing',
+       'ready', true, 'mode', 'active',
+       'partition_id', 'partition-a', 'space_id', 'space-a', 'stream_id', 'stream-a') THEN
+    RAISE EXCEPTION 'prepare_world_act did not place the caller''s own act: %', undecided;
+  END IF;
+  FOR seen IN SELECT asked, jsonb_strip_nulls(answer) - 'routing_epoch' - 'revision' AS answer
+                FROM act_answers WHERE asked NOT IN ('own', 'other bytes') LOOP
     IF seen.answer IS DISTINCT FROM (CASE seen.asked
          WHEN 'another tenant''s world' THEN '{"tenant_member":true,"ready":false,"mode":"active"}'::jsonb
-         WHEN 'another''s identity' THEN jsonb_strip_nulls(own - 'standing')
-         WHEN 'other bytes' THEN jsonb_strip_nulls(own - 'status' - 'result' - 'attribution' - 'command_bytes')
+         WHEN 'another''s identity' THEN own - 'standing'
+         WHEN 'a needed command' THEN undecided || jsonb_build_object('needed_status', 'committed', 'needed_command_bytes', bytes)
          ELSE '{"tenant_member":false,"ready":false}'::jsonb END) THEN
       RAISE EXCEPTION 'prepare_world_act told % more than row security does: %', seen.asked, seen.answer;
     END IF;
