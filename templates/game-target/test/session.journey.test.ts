@@ -1,9 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
+import { COMMANDS } from "../../../packages/simulator/cli/commands/index.js";
+import { runCli } from "../../../packages/simulator/cli/main.js";
+import { publishPack } from "../../../packages/simulator/cli/published-artifact.js";
+import { SOUND, sha256 } from "../../../packages/simulator/test/fixtures/authored-lighthouse.js";
 import { WebGraybox } from "../src/graybox.js";
 import { loadPack } from "../src/load.js";
 import { createSession, feedbackBytes, readFeedback, replayFeedback } from "../src/session.js";
@@ -17,7 +21,7 @@ const VARIANT_ARRIVALS = 1;
 const fixturePacks = new Map<string | undefined, TargetPack>();
 afterAll(() => fixturePacks.clear());
 
-async function loadCliFixture(briefText?: string) {
+async function loadCliFixture(briefText?: string, author?: (pack: string) => Promise<void>) {
   const cached = fixturePacks.get(briefText);
   if (cached) return structuredClone(cached);
   const root = path.resolve(import.meta.dirname, "../../..");
@@ -25,17 +29,10 @@ async function loadCliFixture(briefText?: string) {
   const pack = path.join(directory, "pack");
   const artifact = path.join(directory, "artifact.json");
   const server = createServer(async (request, response) => {
-    const files: Record<string, string> = {
-      "/artifact.json": artifact,
-      "/map.json": path.join(pack, "map.json"),
-      "/presentation.json": path.join(pack, "presentation.json"),
-    };
-    const file = files[request.url ?? ""];
-    if (!file) return void response.writeHead(404).end();
     try {
-      response.end(await readFile(file));
+      response.end(await readFile(path.join(directory, "page/pack", request.url ?? "")));
     } catch {
-      response.writeHead(500).end();
+      response.writeHead(404).end();
     }
   });
   try {
@@ -52,15 +49,11 @@ async function loadCliFixture(briefText?: string) {
       ],
       ["pack", "build", "--pack", pack, "--out", artifact],
     ]) {
-      execFileSync(
-        process.execPath,
-        [path.join(root, "packages/simulator/cli/clockgrove.mjs"), ...args],
-        {
-          cwd: root,
-          timeout: 30_000,
-          stdio: "pipe",
-        },
-      );
+      if (args[1] === "build") await author?.(pack);
+      // In this process: a CLI start of its own per command takes most of this file's time.
+      const said: string[] = [];
+      const say = (text: Uint8Array | string) => void said.push(Buffer.from(text).toString());
+      expect(await runCli(args, COMMANDS, { stdout: say, stderr: say }), said.join()).toBe(0);
     }
     const file = path.join(pack, "presentation.json");
     const presentation = JSON.parse(await readFile(file, "utf8"));
@@ -72,6 +65,7 @@ async function loadCliFixture(briefText?: string) {
       },
     };
     await writeFile(file, JSON.stringify(presentation));
+    await publishPack(path.join(directory, "page"), { pack, artifact }, []);
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
       server.listen(0, "127.0.0.1", resolve);
@@ -208,7 +202,8 @@ it.each([
     at,
     collider: { kind: "box", size: [1, 1], at },
   });
-  const objects = [landmark("larder", larder), landmark("lamp", lamp)];
+  const withheld = "You can open this in the world.";
+  const objects = [landmark("larder", larder), { ...landmark("lamp", lamp), withheld }];
   const player = { id: "player", sourceId: "player", at: [0, 0] };
   const pack = {
     layout: {
@@ -246,7 +241,7 @@ it.each([
   const markers = [...labels].filter(([label]) => !label.startsWith("tick "));
   expect(markers.map(([label]) => label)).toEqual([
     "object: larder",
-    "object: lamp",
+    "object: lamp. You can open this in the world.",
     "player: player",
   ]);
   for (const [label, [x, y]] of markers) {
@@ -686,6 +681,49 @@ it("keeps saved facing for interaction after a movement save fails", async () =>
     expect((await session.interact())?.id).toBe("brief.landmark-3");
     expect(session.facing).toBe(1);
     expect(faces).toEqual([1]);
+  } finally {
+    session.close();
+  }
+});
+
+// Issue 2227: a page with no world behind it can't keep a secret, so it names the world instead.
+it("says a thing whose recording the pack carries can be opened in the world", async () => {
+  const brief = (
+    await readFile(new URL("../../../worlds/fixture/world-brief.yaml", import.meta.url), "utf8")
+  )
+    .replace("camera: overhead", "camera: side-on")
+    // The space tells this brief from the side-on one above: fixtures are kept by their brief.
+    .replaceAll(", 100]", ", 0] ");
+  const pack = await loadCliFixture(brief, async (directory) => {
+    const media = {
+      kind: "recording",
+      transcript: "Low at nine.",
+      assetId: "brief.tide",
+      file: "a.m4a",
+    };
+    const about = { name: "larder", description: "A larder." };
+    const policy = JSON.stringify({
+      type: "clockgrove.visitor-policy",
+      schemaVersion: 1,
+      entrySpaceId: "brief.map",
+      spaces: [{ id: "brief.map", name: "hall", description: "A hall.", exits: [] }],
+      entities: [{ id: "brief.landmark-2", ...about, media }],
+    });
+    await writeFile(path.join(directory, "resources/policies/visitors.json"), policy);
+    await mkdir(path.join(directory, "media"));
+    await writeFile(path.join(directory, "media/a.m4a"), SOUND);
+    const file = path.join(directory, "manifest.json");
+    const manifest = JSON.parse(await readFile(file, "utf8"));
+    const entry = { id: "brief.visitors", path: "policies/visitors.json", version: 1 };
+    manifest.policies.push({ ...entry, sha256: sha256(Buffer.from(policy)) });
+    await writeFile(file, JSON.stringify(manifest));
+  });
+  const session = await createSession(pack);
+  try {
+    expect(await session.interact()).toEqual({
+      id: "brief.landmark-2",
+      text: "A holder of finite food for the keeper. You can open this in the world.",
+    });
   } finally {
     session.close();
   }

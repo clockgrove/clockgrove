@@ -169,6 +169,7 @@ export {
   VISITOR_POLICY_TYPE,
   type VisitorManner,
   type VisitorPolicy,
+  WITHHELD_WORDS,
 } from "./visitor-policy.js";
 export {
   GENERATOR_ATTEMPT_LIMIT,

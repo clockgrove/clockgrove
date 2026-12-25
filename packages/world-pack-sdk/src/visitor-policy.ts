@@ -85,7 +85,7 @@ export interface FoundMedia {
 }
 
 /** What a thing of a published copy says in place of the words left out. */
-const WITHHELD_WORDS = "You can open this in the world.";
+export const WITHHELD_WORDS = "You can open this in the world.";
 
 // 4000 leaves room for a caption under 96 units within the 4096-unit perception description.
 const MEDIA_TEXT_LIMIT = 4000;

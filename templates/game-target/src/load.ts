@@ -1,6 +1,6 @@
 import type { ConfrontationDeclaration } from "@clockgrove/domain";
 import { decodeCanonicalBytes } from "@clockgrove/simulator";
-import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { decodeResource, WITHHELD_WORDS } from "@clockgrove/world-pack-sdk";
 import type { CueTable, Layout, TargetPack } from "./target.js";
 
 /** The built artifact envelope uses the existing CLI artifact format and base64 resource bytes. */
@@ -40,11 +40,22 @@ export async function loadPack(base: string): Promise<TargetPack> {
   const presentation = decodeResource(await get("presentation.json"), "presentation") as {
     cues?: CueTable;
   };
+  const layout = decodeResource(await get("map.json"), "map") as Layout;
+  const things = Object.values(source.resources).flatMap((resource) => {
+    const { type, entities } = decodeResource(resource, "resource") as {
+      type?: string;
+      entities?: { id: string; media?: { withheld?: true } }[];
+    };
+    return type === "clockgrove.visitor-policy" ? (entities ?? []) : [];
+  });
+  const withheld = new Set(things.flatMap(({ id, media }) => (media?.withheld ? [id] : [])));
+  for (const entry of [...(layout.objects ?? []), ...(layout.actors ?? [])])
+    if (withheld.has(entry.id) || withheld.has(entry.sourceId)) entry.withheld = WITHHELD_WORDS;
   return {
     artifact: artifact.artifact,
     source,
     scenario: decodeResource(bytes(quest.bytes), "quest") as TargetPack["scenario"],
-    layout: decodeResource(await get("map.json"), "map") as Layout,
+    layout,
     cues: presentation.cues ?? {},
     confrontations: (source.manifest as { policies: { path: string }[] }).policies.flatMap(
       ({ path }) => {

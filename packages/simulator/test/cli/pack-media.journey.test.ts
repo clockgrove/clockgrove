@@ -7,7 +7,13 @@
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { canonicalBytes } from "@clockgrove/kernel";
-import { buildWorldPack, encodeResource, validateWorldPack } from "@clockgrove/world-pack-sdk";
+import {
+  buildWorldPack,
+  decodeResource,
+  encodeResource,
+  validateWorldPack,
+  withholdMedia,
+} from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { readPackDirectory, sdkSource } from "../../cli/pack-source.js";
 import { packPorts } from "../../cli/ports.js";
@@ -81,6 +87,28 @@ it("carries exactly the files its things name, and its artifact tells nothing of
     expect(await check({ ...source, builtAs }, packPorts)).toMatchObject({ ok: true });
     for (const fresh of [source, { ...source, builtAs: "a".repeat(64) }])
       expect(await check(fresh, packPorts)).toMatchObject({ error });
+  }
+  // A published copy builds that pack only as it was published: no other file named, nothing reworded.
+  const { resources } = withholdMedia(source.resources);
+  const visitors = "policies/visitors.json";
+  type Thing = { id: string; media?: object };
+  const policy = decodeResource(resources[visitors]!, visitors) as { entities: Thing[] };
+  const changed = (id: string, change: object) => {
+    const entities = policy.entities.map((one) => (one.id === id ? { ...one, ...change } : one));
+    const bytes = encodeResource({ ...policy, entities });
+    return { ...source, resources: { ...resources, [visitors]: bytes }, builtAs };
+  };
+  const another = { media: { ...recording, assetId: "asset.other", file: "another.m4a" } };
+  const reworded = { code: "HASH_MISMATCH" };
+  for (const check of [buildWorldPack, validateWorldPack]) {
+    expect(await check(changed("", {}), packPorts)).toMatchObject({ ok: true });
+    for (const id of ["beacon.lamp", "beacon.master"]) {
+      const named = `"${id}" names media/another.m4a, which the pack does not carry`;
+      const missing = { code: "MISSING_MEDIA_FILE", message: named };
+      expect(await check(changed(id, another), packPorts)).toMatchObject({ error: missing });
+    }
+    const other = changed("beacon.lamp", { description: "A lie." });
+    expect(await check(other, packPorts)).toMatchObject({ error: reworded });
   }
   // Another JSON spelling of the policy's type is the same policy, and carries the same files.
   const spell = (policy: unknown) =>

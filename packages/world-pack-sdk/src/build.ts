@@ -86,6 +86,7 @@ async function assemble(
   materialClasses: readonly MaterialClassRecord[],
   facts: readonly PlainFactRecord[],
   elementClasses: readonly ElementClassRecord[],
+  publishedPolicyHash: string | undefined,
   source: unknown,
   ports: WorldPackPorts,
 ): Promise<WorldPackBuild> {
@@ -139,6 +140,8 @@ async function assemble(
     ...(materialClasses.length ? { materialClasses } : {}),
     ...(facts.length ? { facts } : {}),
     ...(elementClasses.length ? { elementClasses } : {}),
+    // So a published copy, whose policy can't match its own hash, still proves what it says.
+    ...(publishedPolicyHash !== undefined ? { publishedPolicyHash } : {}),
   });
   const artifact: WorldPackArtifactRef = Object.freeze({
     packId: pack.id,
@@ -204,8 +207,16 @@ async function buildValidated(
   );
   const facts = await proposeFacts(validated.factSubjects, validated.facts, ports.factProposal);
   const elementClasses = await sortMaterials(facts, validated.elementClasses, ports.materialSort);
-  const { pack, copyOf } = validated;
-  const built = await assemble(pack, materialClasses, facts, elementClasses, source, ports);
+  const { pack, copyOf, publishedPolicyHash } = validated;
+  const built = await assemble(
+    pack,
+    materialClasses,
+    facts,
+    elementClasses,
+    publishedPolicyHash,
+    source,
+    ports,
+  );
   if (copyOf && built.artifact.contentHash !== copyOf.builtAs) throw copyOf.refusal;
   return built;
 }

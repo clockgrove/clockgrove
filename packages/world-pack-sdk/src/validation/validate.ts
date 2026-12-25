@@ -69,7 +69,7 @@ import {
   freeTextMaterials,
   parseMaterialClasses,
 } from "../materials.js";
-import { checkMediaFiles, type PackMedia, withholds } from "../media-files.js";
+import { checkMediaFiles, type PackMedia, withholdMedia, withholds } from "../media-files.js";
 import { checkMigrationChains, parseMigration } from "../migrations.js";
 import { parseVisitorPolicy, VISITOR_POLICY_TYPE, type VisitorPolicy } from "../visitor-policy.js";
 import { parseWorldGenerator, WORLD_GENERATOR_TYPE } from "../world-generator.js";
@@ -742,6 +742,8 @@ export async function validateWorldPackSource(
   readonly factSubjects: readonly FactSubject[];
   /** The source lacks a file its policy names, or the policy withholds some: `refusal` stands unless it builds `builtAs`. */
   readonly copyOf?: { readonly builtAs: string; readonly refusal: Error };
+  /** The SHA-256 of the visitor policy a published copy has; absent when it withholds nothing. */
+  readonly publishedPolicyHash?: string;
 }> {
   const limits = resolveWorldPackLimits(ports);
   const top = exact(
@@ -879,7 +881,9 @@ export async function validateWorldPackSource(
 
   const bytesOf = new Map<string, Uint8Array>();
   // A published copy's visitor policy can't match its hash: the whole copy must build `builtAs`.
-  let withheld: WorldPackError | undefined;
+  let withheld:
+    | { readonly mismatch: Error; readonly loc: string; readonly sha256: string }
+    | undefined;
   for (const { entry, loc } of [
     ...archetypes,
     ...traits,
@@ -899,8 +903,8 @@ export async function validateWorldPackSource(
         `${loc}.sha256`,
         `declared hash differs from the supplied bytes: expected ${entry.sha256}, actual ${actual}`,
       );
-      if (builtAs === undefined || !withholds(bytes, loc)) throw mismatch;
-      withheld = mismatch;
+      if (builtAs === undefined || withheld || !withholds(bytes, loc)) throw mismatch;
+      withheld = { mismatch, loc, sha256: actual };
     }
     bytesOf.set(entry.path, bytes);
   }
@@ -928,6 +932,7 @@ export async function validateWorldPackSource(
   let generatorSeen = false;
   let visitorPolicy: VisitorPolicy | undefined;
   let visitorPolicyLoc = "";
+  let visitorPolicyPath = "";
   let deathPolicySeen = false;
   let ecologyEnvelopePolicySeen = false;
   let structural: { catalog: StructuralRelationshipCatalog; loc: string } | undefined;
@@ -1073,6 +1078,7 @@ export async function validateWorldPackSource(
         );
       visitorPolicy = visitor;
       visitorPolicyLoc = policy.loc;
+      visitorPolicyPath = policy.entry.path;
       const holdings = visitor.game?.holdings;
       if (holdings && !randomStreams.some((stream) => stream.name === holdings.stream))
         fail(
@@ -1513,7 +1519,14 @@ export async function validateWorldPackSource(
     media,
     builtAs !== undefined,
   );
-  const refusal = withheld ?? absent;
+  // A published copy withholds every carried file, so one it still names is no part of its pack.
+  if (withheld && (absent || withheld.loc !== visitorPolicyLoc)) throw absent ?? withheld.mismatch;
+  const refusal = withheld?.mismatch ?? absent;
+  let publishedPolicyHash = withheld?.sha256;
+  if (!withheld && visitorPolicy?.entities.some(({ media: medium }) => medium?.file)) {
+    const own = { [visitorPolicyPath]: bytesOf.get(visitorPolicyPath)! };
+    publishedPolicyHash = await ports.sha256(withholdMedia(own).resources[visitorPolicyPath]!);
+  }
   const pack: ValidatedWorldPack = {
     schemaVersion: 2,
     id,
@@ -1567,6 +1580,7 @@ export async function validateWorldPackSource(
   };
   return {
     ...(builtAs !== undefined && refusal && { copyOf: { builtAs, refusal } }),
+    ...(publishedPolicyHash !== undefined && { publishedPolicyHash }),
     pack,
     materialClasses,
     freeTextMaterials: freeTextMaterials(

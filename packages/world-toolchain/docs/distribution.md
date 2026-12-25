@@ -525,7 +525,7 @@ third-party code. `--test` selects the game target's feedback/quest harness. Gen
 dependencies, launch a browser, mutate the pack or contact a service. Browser replay remains the
 game-target template's responsibility. A page that plays by itself, with no world behind it, can't
 keep a secret, so a thing whose photo, recording or film the pack carries says there only "You can
-open this in the world." ([what is left out](../../simulator/docs/cli.md#published-copies)).
+open this in the world.", on the map and when a player interacts with it ([what is left out](../../simulator/docs/cli.md#published-copies)).
 
 The package journey installs the tarball offline in an empty temporary project, executes the real
 fixture brief check, generation and build, checks a winning walkthrough and verifies both web variants.

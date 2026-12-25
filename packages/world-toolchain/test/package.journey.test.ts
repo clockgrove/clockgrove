@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   copyFile,
+  cp,
   mkdir,
   mkdtemp,
   readdir,
@@ -267,6 +268,17 @@ it("packed toolchain builds the real fixture and standalone web target outside t
     }
     await writeFile(path.join(authored, "presentation.json"), '{"cue":"Low at nine."}');
     expect(() => publish(web, "told")).toThrow(/beacon\.larder.*words/u);
+    const cue = '{"cues":{"play":{"soundCueId":"recordings/asset.tide"}}}';
+    await writeFile(path.join(authored, "presentation.json"), cue);
+    expect(() => publish(web, "told")).toThrow(/beacon\.larder.*asset id/u);
+    // Neither publisher serves the directory the source pack is in.
+    await writeFile(path.join(authored, "presentation.json"), "{}");
+    const served = path.join(scratch, "served");
+    await cp(authored, path.join(served, "pack"), { recursive: true });
+    const args = ["--pack", path.join(served, "pack"), "--artifact", full, "--out", served];
+    for (const builder of [web, template])
+      expect(() => run(process.execPath, [builder, ...args])).toThrow("must not overlap");
+    expect(await readdir(served)).toEqual(["pack"]);
     // Only the test bundle keeps the feedback replay harness; production tree-shakes it out.
     const production = await readFile(path.join(scratch, "production/app.js"), "utf8");
     const harness = await readFile(path.join(scratch, "test/app.js"), "utf8");

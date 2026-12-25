@@ -12,8 +12,8 @@
 - `builtAs` marks a copy without those files, as a pack artifact: the `contentHash` of the build that
   checked them. One that builds another is refused: `MISSING_MEDIA_FILE`. In a published copy
   (`withholdMedia`) a thing's `media` also says `"withheld": true` in place of the file's name,
-  `assetId` and words. That policy can't match its `sha256`; one that builds another
-  pack, or has no `builtAs`, is `HASH_MISMATCH`. Never run a world from such a copy.
+  `assetId` and words. `contentHash` covers that policy too: one changed or without `builtAs` is
+  `HASH_MISMATCH`, one naming a file `MISSING_MEDIA_FILE`. Never run a world from such a copy.
 - `dependencyArtifacts` alone supply dependencies.
 
 Food and water come only from declared causes; the ecology `sources` field is refused

@@ -1,20 +1,12 @@
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { build } from "esbuild";
 
-export async function copyPack(out, { pack, artifact }) {
+export async function copyPack(out, source) {
   // The hooks let Node load the repository's TypeScript.
   await import("../../../packages/simulator/cli/typescript-hooks.mjs");
-  const { publishedArtifact } = await import(
-    "../../../packages/simulator/cli/published-artifact.ts"
-  );
-  const files = {};
-  for (const name of ["map.json", "presentation.json"])
-    files[name] = await readFile(path.join(pack, name));
-  files["artifact.json"] = publishedArtifact(await readFile(artifact), files);
-  await mkdir(path.join(out, "pack"), { recursive: true });
-  for (const [name, bytes] of Object.entries(files))
-    await writeFile(path.join(out, "pack", name), bytes);
+  const { publishPack } = await import("../../../packages/simulator/cli/published-artifact.ts");
+  await publishPack(out, source, ["app.js", "index.html"]);
 }
 
 if (import.meta.main) {
@@ -25,6 +17,13 @@ if (import.meta.main) {
   };
   const root = path.resolve(import.meta.dirname, "..");
   const out = path.resolve(option("--out", path.join(root, "dist")));
+  // First, so a refused pack leaves nothing written.
+  const pack = option("--pack");
+  if (pack) {
+    if (!option("--artifact"))
+      throw new Error("--pack requires --artifact (built with clockgrove pack build)");
+    await copyPack(out, { pack, artifact: option("--artifact") });
+  }
   await mkdir(out, { recursive: true });
   await build({
     entryPoints: [path.join(root, "src/main.ts")],
@@ -36,11 +35,5 @@ if (import.meta.main) {
     define: { TEST_BUILD: String(args.includes("--test")) },
   });
   await copyFile(path.join(root, "index.html"), path.join(out, "index.html"));
-  const pack = option("--pack");
-  if (pack) {
-    if (!option("--artifact"))
-      throw new Error("--pack requires --artifact (built with clockgrove pack build)");
-    await copyPack(out, { pack, artifact: option("--artifact") });
-  }
   console.log(`Built ${out}`);
 }

@@ -124,7 +124,7 @@ export class WebGraybox implements GameTarget {
       }
       context.fillStyle = "#17231d";
       context.fillText(
-        `${kind}: ${entry.sourceId}`,
+        `${kind}: ${entry.sourceId}${entry.withheld ? `. ${entry.withheld}` : ""}`,
         x + 12,
         y + (kind === "place" ? -10 : 12 + 14 * order),
       );
