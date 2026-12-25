@@ -32,16 +32,19 @@ export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
 export {
   BODY_FACTS,
+  BODY_TENDING_FACTS,
   checkFacts,
   FACT_FOOTINGS,
   FACT_GRIPS,
   FACT_HEATS,
   FACT_HEIGHTS,
+  FACT_LED,
   FACT_LIGHTS,
   FACT_MOVES,
   FACT_POURABLES,
   FACT_REACHES,
   FACT_SENSES,
+  FACT_SERVICES,
   FACT_SIZES,
   FACT_SKIES,
   FACT_STATUSES,
@@ -62,6 +65,7 @@ export {
   type PlainFactValue,
   THING_FACTS,
   THING_STATE_FACTS,
+  THING_TENDING_FACTS,
   VISITOR_BODY,
 } from "./facts.js";
 export type { FragmentExportMetadata } from "./fragment.js";
@@ -151,9 +155,11 @@ export { describePerception, type PerceptionDescriptionInput } from "./perceptio
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
 export {
+  ASKED_ACTS,
   type NameReading,
   parseVisitorPolicy,
   VISITOR_POLICY_TYPE,
+  type VisitorManner,
   type VisitorPolicy,
 } from "./visitor-policy.js";
 export {
