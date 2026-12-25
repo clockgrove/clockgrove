@@ -20,6 +20,8 @@ export interface GuestToolContext extends PrivateAnswers {
       }
     | undefined;
   readonly shared: SharedPlay;
+  /** The world's answer to the file this exchange carried, for the tool that sends one. */
+  readonly sent: Response | undefined;
   /** The world's edition for a finished in-world day; undefined where the world serves no paper. */
   readonly gazette: (day: bigint) => Promise<GuestEdition | undefined>;
   /** The causes of `eventIds` that `day`'s public feed published; undefined where there is no paper. */

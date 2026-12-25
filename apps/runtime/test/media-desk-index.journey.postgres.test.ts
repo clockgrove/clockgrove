@@ -73,12 +73,12 @@ it("takes out what the desk deleted, told by its message or found by comparing",
       const passed = async (kind: "photo" | "sound", file: Uint8Array) => {
         const filters = { violence: false, hate: false, words: null };
         const world = { tenantId, worldId };
-        const ticket = await signer.ticket(
+        const request = await signer.intake(
           ...([world, BRINGER, kind, "invited", "file", filters, randomUUID()] as const),
         );
         const sent = await fetch(`${desk.url}/intake`, {
           method: "POST",
-          headers: { authorization: `Bearer ${ticket}` },
+          headers: { authorization: `Bearer ${request}` },
           body: new Uint8Array(file),
         });
         const { receipt: signed } = (await sent.json()) as { receipt: string };
