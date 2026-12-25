@@ -1344,7 +1344,6 @@ export function openPrivateGames(options: {
       : (await verifier.facts(credential)).media;
 
   /** The media kinds the world allows that the request's bearer was granted; none without one. */
-  /** The media desk's routes for one game, for its players and, to delete, the world's owner. */
   async function mediaKinds(
     request: Request,
     verifier: TrustedIssuers,
@@ -1363,6 +1362,7 @@ export function openPrivateGames(options: {
     }
   }
 
+  /** The media desk's routes for one game, for its players and, to delete, the world's owner. */
   async function mediaRoute(
     request: Request,
     verifier: TrustedIssuers,
