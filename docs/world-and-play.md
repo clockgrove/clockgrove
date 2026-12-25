@@ -138,6 +138,7 @@ doesn't link here.
 - [docs/protocols/private-games/start-and-resume.md](protocols/private-games/start-and-resume.md): how a guest starts a game, and how long it lasts
 - [docs/protocols/private-games/storage-and-limits.md](protocols/private-games/storage-and-limits.md): how many turns and games are kept
 - [docs/protocols/private-games/together.md](protocols/private-games/together.md): acts that take two in a private game
+- [docs/protocols/private-worlds.md](protocols/private-worlds.md): starting, entering and leaving a world of one's own
 - [docs/protocols/realtime-projection.md](protocols/realtime-projection.md): world time sent as decimal strings
 - [docs/protocols/rules.md](protocols/rules.md): rules that fire as time advances
 - [docs/protocols/runs.md](protocols/runs.md): the attempts at a Talk turn

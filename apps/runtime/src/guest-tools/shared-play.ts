@@ -161,6 +161,8 @@ function commandRefusal(body: unknown): Fields | undefined {
 
 /** Attempts of one command's exact bytes while the runtime answers 5xx (its retry rule). */
 const COMMAND_ATTEMPTS = 3;
+/** How long an act waits for a world that is catching up before it answers `pending`. Decision: well inside a client's usual minute. */
+const CATCH_UP_WAIT_MS = 20_000;
 export const RETRY_TYPE = "clockgrove-guest-retry+jwt";
 // Five minutes for the client to recover a timed-out answer, without an indefinite replay window.
 const RETRY_SECONDS = GUEST_RETRY_MS / 1000;
@@ -258,8 +260,22 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       ...(value?.reason !== undefined && { reason: value.reason }),
     });
   }
-  const observe = (path: string, token: string, scope: Fields, extra: Fields = {}) =>
-    required("runtime", path, token, { version: 1, ...scope, ...extra });
+  /** One read of the world, asked again while it lives through the time since anyone was last there. */
+  async function observe(path: string, token: string, scope: Fields, extra: Fields = {}) {
+    const deadline = nowDate().getTime() + CATCH_UP_WAIT_MS;
+    for (;;)
+      try {
+        return await required("runtime", path, token, { version: 1, ...scope, ...extra });
+      } catch (error) {
+        if (
+          !(error instanceof SharedRefusal) ||
+          error.body.error !== "world_catching_up" ||
+          nowDate().getTime() >= deadline
+        )
+          throw error;
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+  }
 
   async function perceptions(token: string, scope: Fields) {
     const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope);
@@ -285,7 +301,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     });
     return {
       ...(Object.fromEntries(shown) as unknown as GuestLook),
-      actions: lookActions.flatMap(([, { actions }]) => actions(seen)),
+      actions: lookActions
+        .filter(([, { watching }]) => watching || seen.watching !== true)
+        .flatMap(([, { actions }]) => actions(seen)),
     };
   }
 
@@ -309,6 +327,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     // (`owner_mailbox_timeout`), so a later hold is no answer for this command. A retry token
     // carries this from the call that issued it.
     let uncertain = mayHaveCommitted;
+    const deadline = nowDate().getTime() + CATCH_UP_WAIT_MS;
     for (let attempt = 0; attempt < COMMAND_ATTEMPTS; attempt++) {
       if (status >= 500 && !personalDetailsHold(body)) uncertain = true;
       try {
@@ -319,6 +338,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         body = { error: "runtime_unreachable" };
       }
       if (status < 500) break;
+      // The world is living through the time since anyone was last there: nothing was decided yet.
+      if (message(body)?.error === "world_catching_up" && nowDate().getTime() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        attempt = -1;
+      }
     }
     // A retry token is readable, so text holding a sensitive-looking detail is never put in one.
     const unkept = {

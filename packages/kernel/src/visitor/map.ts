@@ -27,6 +27,8 @@ export interface VisitorMap {
   /** The world opts into carrying ([carrying](../../docs/carrying.md)). */
   readonly carrying?: true;
   readonly entrySpaceId: string;
+  /** How many visitors may have a place at once; absent, any number. */
+  readonly maximumPlayers?: number;
   readonly spaces: readonly (Description & {
     readonly exits: readonly {
       readonly name: string;

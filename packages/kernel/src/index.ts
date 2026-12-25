@@ -69,6 +69,8 @@ export * from "./visitor/indexes.js";
 export {
   type Discovery,
   emptyVisitorSenses,
+  placeAfter,
+  placeBefore,
   remembersPassage,
   type VisitorObserver,
   type VisitorSenseFact,
