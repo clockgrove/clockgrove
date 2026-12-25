@@ -64,8 +64,8 @@ it("merges two features that each add an act, its words and a sentence", async (
     git("checkout", "--quiet", "-b", id, env.CONTRACT_BASE_COMMIT);
     const words = 'export const words = { unreached: "A made-up family." };\n';
     await put(`apps/runtime/test/guest-shared-words/${id}.ts`, () => words);
-    // Both ask for the same place: neither knows of the other.
-    const part = { order: 60, description: `; or ${says}` };
+    // Both ask for the same place, after every family there is: neither knows of the other.
+    const part = { order: 1000, description: `; or ${says}` };
     const commons = { ...part, actions: { [act]: { fields: [`${id}Id`] } } };
     const family = `export const ${id}GuestFamily = ${JSON.stringify({ id, commons })};\n`;
     await put(`${GUEST}/families/${id}.ts`, () => family);
