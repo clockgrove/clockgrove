@@ -1,5 +1,7 @@
 import { createWorldState, DomainValidationError, type WorldState } from "@clockgrove/domain";
 import { spentDwells, type VisitorAmountDecision } from "@clockgrove/kernel";
+import type { StoredEvent } from "../journal-reader.js";
+import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { ControlRecord } from "../world-command/record.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
@@ -77,6 +79,14 @@ export function recordAmounts(
     },
   );
   return perceivingDeeds(act, append, movement?.next ?? next);
+}
+
+/** A `visitor.commons` event as its visitor gets it: its deeds name owners they may not have found. */
+export function commonsReceipt(event: StoredEvent): StoredEvent {
+  const { deeds, ...payload } = event.payload as { readonly deeds?: unknown };
+  return deeds === undefined
+    ? event
+    : { ...event, payload, payloadHash: computePayloadHash(payload) };
 }
 
 /**

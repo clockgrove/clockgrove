@@ -3,6 +3,7 @@ import {
   AuthorizationRefusedError,
   BranchRefusedError,
   CanonicalNodeError,
+  commonsReceipt,
   computePayloadHash,
   decodeVisitorTransition,
   encodeCanonicalNode,
@@ -26,6 +27,7 @@ import {
   speechReceipt,
   VISITOR_ANSWER,
   VISITOR_BRING,
+  VISITOR_COMMONS,
   VISITOR_HEARING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
@@ -1805,6 +1807,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     }
     if (event.type === VISITOR_SPEECH) return speechReceipt(event);
     if (event.type === VISITOR_MEDIA) return mediaReceipt(event);
+    if (event.type === VISITOR_COMMONS) return commonsReceipt(event);
     if (event.type === VISITOR_MOBILITY) {
       // Witnesses, nested contents and policy scopes belong to the journal.
       const payload = { kind: (event.payload as { kind: string }).kind };

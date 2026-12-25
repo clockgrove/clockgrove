@@ -17,6 +17,7 @@ import {
 } from "@clockgrove/kernel";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, type VisitorAct, withPerceptions } from "./act.js";
+import { VISITOR_COMMONS, VISITOR_MOBILITY } from "./events.js";
 import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
 
 /** The character that did the act because the visitor asked; absent, the visitor did it. */
@@ -221,7 +222,7 @@ export function perceiveDeeds(
   }: Pick<RecordedVisitorEvent, "eventId" | "commandId" | "attribution" | "payload">,
   deeds: readonly RecordedDeed[],
   where: {
-    readonly type?: "visitor.mobility";
+    readonly type?: typeof VISITOR_MOBILITY | typeof VISITOR_COMMONS;
     readonly targetId: string;
     readonly spaceId: string;
   },
@@ -246,9 +247,7 @@ export function perceiveDeeds(
 }
 
 /** The deeds of a recorded move or change of amounts, seen by those with the light to see them. */
-export function recoverDeeds(
-  event: Omit<RecordedVisitorEvent, "type">,
-): PerceiveRecorded | undefined {
+export function recoverDeeds(event: RecordedVisitorEvent): PerceiveRecorded | undefined {
   const { deeds, action, fact } = event.payload as {
     readonly deeds?: readonly RecordedDeed[];
     /** What a move moved. */
@@ -267,8 +266,9 @@ export function recoverDeeds(
   return (state, policy, options) => {
     const spaceId = state.entities.find(({ objectId }) => objectId === targetId)?.spaceId;
     if (targetId === undefined || spaceId === undefined) return undefined;
-    const where = { type: "visitor.mobility", targetId, spaceId } as const;
-    return perceiveDeeds(event, deeds, where)(state, policy, options);
+    const type: typeof VISITOR_COMMONS | typeof VISITOR_MOBILITY =
+      event.type === VISITOR_COMMONS ? VISITOR_COMMONS : VISITOR_MOBILITY;
+    return perceiveDeeds(event, deeds, { type, targetId, spaceId })(state, policy, options);
   };
 }
 

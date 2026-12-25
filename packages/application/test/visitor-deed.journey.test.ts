@@ -18,6 +18,8 @@ import {
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
+  commonsReceipt,
+  computePayloadHash,
   decodePartitionState,
   encodePartitionState,
   executeWorldCommand,
@@ -243,6 +245,12 @@ async function acts(
       ...append.events.map((event) => ({ ...event, commandId: request.command.commandId })),
     );
     live.push(...(append.perceptions?.perceptions ?? []));
+    const types = new Map<unknown, string>(append.events.map((each) => [each.eventId, each.type]));
+    for (const { draft } of append.perceptions?.perceptions ?? [])
+      expect(draft.payload.sourceEventType).toBe(types.get(draft.payload.sourceEventId));
+    const told = append.events.map((event) => commonsReceipt(event as never));
+    expect(told.filter(({ payload }) => "deeds" in (payload as object))).toEqual([]);
+    for (const it of told) expect(it.payloadHash).toBe(computePayloadHash(it.payload));
     // A sound tells nobody but the doer what it was made on.
     const heard = live.filter(({ draft }) => dark && draft.actorId !== "smith");
     const named = heard.map(({ draft: { payload } }) => payload.perceived as { targetId?: string });

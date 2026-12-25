@@ -66,6 +66,7 @@ export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
   "visitor.use",
   "visitor.media",
   "visitor.mobility",
+  "visitor.commons",
 ] as const);
 export const PERCEPTION_EVENT_VERSION = 1;
 
@@ -75,6 +76,7 @@ export function perceptionStateAtEvent(state: WorldState, type: string): unknown
     type !== "visitor.use" &&
     type !== "visitor.media" &&
     type !== "visitor.mobility" &&
+    type !== "visitor.commons" &&
     type !== "lifecycle.died" &&
     type !== "belief.acted" &&
     type !== "social.told" &&

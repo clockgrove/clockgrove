@@ -268,7 +268,7 @@ export interface UseSource {
   readonly targetId: string;
   readonly spaceId: string;
   /** Defaults to "visitor.use". */
-  readonly type?: "visitor.use" | "visitor.media" | "visitor.mobility";
+  readonly type?: "visitor.use" | "visitor.media" | "visitor.mobility" | "visitor.commons";
   /** Defaults to "sound". */
   readonly modality?: "sound" | "sight";
 }
