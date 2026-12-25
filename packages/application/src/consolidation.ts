@@ -210,6 +210,8 @@ export interface ConsolidationStore {
   committedEvents(job: ConsolidationJobRecord): Promise<readonly ConsolidationCommittedEvent[]>;
   /** Simulation time of the actor's newest episode, and of the newest episode item in its latest committed job's manifest (null when none). */
   cadence(scope: ConsolidationJobScope): Promise<{
+    /** What the job's id names the timeline's history by, when players have taken acts back. */
+    readonly line?: string;
     readonly newestEpisode: number | null;
     readonly lastConsolidatedEpisode: number | null;
   }>;
@@ -286,11 +288,11 @@ export async function openConsolidation(
   const { scope, simulationTime } = input;
   if (!(scope.actorId === null ? policy.consolidation : consolidationOn(policy, scope.actorId)))
     return { status: "off" };
-  const { newestEpisode } = await store.cadence(scope);
+  const { newestEpisode, line = scope.timelineId } = await store.cadence(scope);
   const slot = consolidationSlot(simulationTime, policy);
   const consolidationId = consolidationJobId(
     scope.worldId,
-    scope.timelineId,
+    line,
     scope.actorId,
     slot,
     "audience" in scope ? scope.audience : undefined,

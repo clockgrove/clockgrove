@@ -588,6 +588,7 @@ export async function recordCommittedRuleFirings(
   let heldGroup: RuleHeldGroup | undefined;
   const firings: RuleFiringDraft[] = [];
   const emitting: RuleFiringCommand[] = [];
+  let line: string | undefined;
   for (let call = 0; ; call += 1) {
     if (call === RULE_PASS_CALLS) throw new Error("rule evaluation did not converge");
     const evaluationInput = {
@@ -615,6 +616,7 @@ export async function recordCommittedRuleFirings(
       throw new Error(`rule evaluation refused at ${outcome.error.path}: ${outcome.error.code}`);
     const result = outcome.result;
     let next = 0;
+    if (result.trace.length > 0) line ??= await store.line(authorization, scope);
     for (const entry of result.trace) {
       const rule = declared.get(`${entry.ruleId}@${entry.ruleVersion}`);
       if (rule === undefined) throw new Error("a trace entry names no installed rule");
@@ -631,7 +633,7 @@ export async function recordCommittedRuleFirings(
         const firingId = decodeRuleFiringId(
           ruleFiringId({
             worldId,
-            timelineId,
+            timelineId: line!,
             ruleId: entry.ruleId,
             ruleVersion: entry.ruleVersion,
             triggerKey,

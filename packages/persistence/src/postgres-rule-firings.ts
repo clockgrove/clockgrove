@@ -9,6 +9,7 @@ import type { AuthoredRuleChange } from "@clockgrove/domain";
 
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
+import { readLine } from "./postgres-undo.js";
 
 function decodeAuthoredChange(row: unknown): AuthoredRuleChange {
   return (
@@ -168,6 +169,13 @@ export class PostgreSqlRuleFiringStore {
       );
       return result.rows.map(decodeAuthoredChange);
     });
+  }
+
+  /** The name of the line of history the timeline is on: its id, until players take an act back. */
+  async line(authorization: RuntimeAuthorizationContext, scope: RulePassScope): Promise<string> {
+    return withClientTransaction(this.client, { authorization }, () =>
+      readLine(this.client, scope),
+    );
   }
 
   /** The partition's cursor; undefined before its first pass. */

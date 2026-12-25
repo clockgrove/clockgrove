@@ -39,6 +39,22 @@ export interface SequenceRange {
 export interface JournalRangeRows {
   readonly head: bigint;
   readonly eventBytes: readonly Uint8Array[];
+  /** The stretches an undo put out of play, lowest first: their events are not in the rows. */
+  readonly takenBack?: readonly TakenBackStretch[];
+}
+
+/** Sequences past `after` and up to `through` that are out of play (`docs/protocols/undo.md`). */
+export interface TakenBackStretch {
+  readonly after: bigint;
+  readonly through: bigint;
+}
+
+/** The next sequence in play at or past `sequence`. */
+export function nextInPlay(sequence: bigint, takenBack: readonly TakenBackStretch[] = []): bigint {
+  let next = sequence;
+  for (const { after, through } of takenBack)
+    if (after < next && next <= through) next = through + 1n;
+  return next;
 }
 
 /** Persistence port. It reads under the caller's transaction-local authorization and does not interpret rows. */
@@ -100,6 +116,10 @@ export class JournalRangeReader {
     );
   }
 
+  async partitionHead(scope: PartitionScope): Promise<bigint> {
+    return (await this.source.readPartitionRows(scope, { from: 1n, to: 1n })).head;
+  }
+
   private verify(
     rows: JournalRangeRows,
     range: SequenceRange & { readonly from: bigint },
@@ -108,7 +128,7 @@ export class JournalRangeReader {
   ): StoredEvent[] {
     const last = range.to === undefined || range.to > rows.head ? rows.head : range.to;
     const events: StoredEvent[] = [];
-    let expected = range.from;
+    let expected = nextInPlay(range.from, rows.takenBack);
     for (const bytes of rows.eventBytes) {
       const event = this.decode(bytes);
       if (!inScope(event)) {
@@ -123,7 +143,7 @@ export class JournalRangeReader {
           `expected sequence ${expected}, read ${sequenceOf(event)}`,
         );
       }
-      expected += 1n;
+      expected = nextInPlay(expected + 1n, rows.takenBack);
       events.push(event);
     }
     if (expected <= last) {

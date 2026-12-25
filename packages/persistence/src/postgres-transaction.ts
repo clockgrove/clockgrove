@@ -255,8 +255,12 @@ class PostgreSqlAuthorizedTransaction implements AuthorizedPersistenceTransactio
     const routedSpace = routed.rows[0] && columns(routed.rows[0], "routed space").routed_space_id;
     const spans = await this.client.query(
       `SELECT timeline_id, partition_id, space_id, min(partition_sequence)::text AS first,
-              max(partition_sequence)::text AS last
-         FROM clockgrove.events WHERE tenant_id = $1 AND command_id = $2
+              max(partition_sequence)::text AS last,
+              bool_or(EXISTS (SELECT FROM clockgrove.taken_back AS gone
+                WHERE gone.tenant_id = event.tenant_id AND gone.timeline_id = event.timeline_id
+                  AND gone.partition_id = event.partition_id AND gone.through_sequence >= event.partition_sequence
+                  AND gone.after_sequence < event.partition_sequence)) AS taken_back
+         FROM clockgrove.journal_events AS event WHERE tenant_id = $1 AND command_id = $2
         GROUP BY timeline_id, partition_id, space_id`,
       [tenantId, commandId],
     );
@@ -275,7 +279,7 @@ class PostgreSqlAuthorizedTransaction implements AuthorizedPersistenceTransactio
       `SELECT dispatch.dispatch_id, dispatch.event_id, dispatch.channel, dispatch.status,
               dispatch.attempts, dispatch.last_error_class,
               to_char(dispatch.settled_at AT TIME ZONE 'UTC', ${ISO_UTC}) AS settled_at
-         FROM clockgrove.events AS event
+         FROM clockgrove.journal_events AS event
          JOIN clockgrove.event_dispatches AS dispatch USING (tenant_id, event_id)
         WHERE event.tenant_id = $1 AND event.command_id = $2
         ORDER BY event.partition_sequence, dispatch.channel`,
@@ -308,6 +312,7 @@ class PostgreSqlAuthorizedTransaction implements AuthorizedPersistenceTransactio
               spaceId: decodeOpaqueId(span.space_id, "SpaceId"),
               from: BigInt(String(span.first)),
               to: BigInt(String(span.last)),
+              ...(span.taken_back === true && { takenBack: true as const }),
             },
           }),
       schedules: schedules.rows.map(decodeScheduleLinkRow),
@@ -321,7 +326,7 @@ class PostgreSqlAuthorizedTransaction implements AuthorizedPersistenceTransactio
   /** One lookup on the events' `(tenant_id, event_id)` key; RLS filters the privacy class. */
   async getEventCommand(eventId: EventId): Promise<InspectedEventOrigin | undefined> {
     const result = await this.client.query(
-      `SELECT command_id, world_id, timeline_id, space_id FROM clockgrove.events
+      `SELECT command_id, world_id, timeline_id, space_id FROM clockgrove.journal_events
         WHERE tenant_id = $1 AND event_id = $2`,
       [this.authorization.tenantId, eventId],
     );

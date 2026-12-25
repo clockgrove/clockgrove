@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import { sha256Hex } from "./sha256.js";
+import type { WorldState } from "./world.js";
 
 /** What an ending is for one player. */
 export type GameResult = "win" | "loss" | "neither";
@@ -73,6 +74,8 @@ export interface GameDeclaration {
       readonly id: string;
       readonly worth: number;
       readonly when: GameCondition;
+      /** `kept`: a player who takes back the act that brought the points still has them. */
+      readonly undo?: "kept";
     }[];
     /** The score carries over games between the same players until one has the points, or the games are played. */
     readonly carry?: { readonly points: number } | { readonly games: number };
@@ -457,4 +460,72 @@ export function applyGameFact(
         awarded: [...playing.awarded, fact.points],
       });
   }
+}
+
+/** Points an undo leaves with their player, recorded with it. */
+export interface KeptPoints extends GamePerson {
+  readonly gameId: string;
+  readonly points: string;
+  readonly worth: number;
+}
+
+/** What the journal keeps of an undo: how many acts, whose, and what stays. */
+export interface UndoneFact {
+  readonly action: "undone";
+  readonly acts: number;
+  readonly players: readonly string[];
+  readonly kept: readonly KeptPoints[];
+}
+
+const undoneSchema = z.strictObject({
+  action: z.literal("undone"),
+  acts: count,
+  players: z.array(id),
+  kept: z.array(z.strictObject({ ...person, points: id, worth: points })),
+});
+
+/** The fact a recorded value is, or `undefined` when it is not an undo's. */
+export function undoneFactOf(value: unknown): UndoneFact | undefined {
+  const parsed = undoneSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
+/** The points of `facts`, taken back, that the pack keeps through an undo and `restored` has a place for. */
+export function keptThroughUndo(
+  declared: readonly GameDeclaration[] | undefined,
+  restored: GamesState | undefined,
+  facts: readonly unknown[],
+): readonly KeptPoints[] {
+  const kept = new Map<string, KeptPoints>();
+  for (const value of facts) {
+    const fact = gameFactOf(value);
+    const found =
+      fact?.action === "game-points"
+        ? [{ ...personOf(fact), gameId: fact.gameId, points: fact.points, worth: fact.worth }]
+        : (undoneFactOf(value)?.kept ?? []);
+    for (const one of found) {
+      const open = restored?.open.find(({ gameId }) => gameId === one.gameId);
+      const player = open?.players.find((other) => samePerson(other, one));
+      const point = declared
+        ?.find((game) => game.id === open?.game)
+        ?.score?.points.find((each) => each.id === one.points);
+      if (
+        point?.undo === "kept" &&
+        player?.status === "playing" &&
+        !player.awarded.includes(one.points)
+      )
+        kept.set(JSON.stringify([one.gameId, personKey(one), one.points]), one);
+    }
+  }
+  return [...kept.values()];
+}
+
+/** The state with the points an undo kept. */
+export function applyKeptPoints(state: WorldState, kept: readonly KeptPoints[]): WorldState {
+  if (!kept.length) return state;
+  const games = kept.reduce<GamesState | undefined>(
+    (held, one) => applyGameFact(held, { action: "game-points", ...one }, state.simulationTime),
+    state.games,
+  );
+  return { ...state, ...(games && { games }) };
 }

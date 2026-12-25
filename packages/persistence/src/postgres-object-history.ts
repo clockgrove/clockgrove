@@ -167,6 +167,7 @@ export class PostgreSqlObjectHistoryReader {
       const rows = await new PostgreSqlJournalRangeSource(
         this.client,
         segment.authorization,
+        "whole",
       ).readPartitionRows(segment.scope, { from: segment.from, to: segment.to });
       let previous = segment.from - 1n;
       for (const bytes of rows.eventBytes) {

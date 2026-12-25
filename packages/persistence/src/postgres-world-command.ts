@@ -55,6 +55,7 @@ import {
   readsPossessions,
   recordMetric,
   stateRowChanges,
+  undoActionOf,
   UtilityPrepared,
   visitorsOf,
 } from "@clockgrove/application";
@@ -83,6 +84,7 @@ import {
 import { assertPreviewRunActive } from "./postgres-preview-runs.js";
 import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
+import { takeBack } from "./postgres-undo.js";
 import {
   afterWorldCommandCommit,
   installAuthorization,
@@ -538,17 +540,27 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           admitted = await lockedGoneThing(this.client, place, request.command.payload);
         const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
         const holds = readsPossessions(request.command) || learning?.possessions;
+        // An undo goes on from the world as it was, which every read below then finds in place.
+        const undo = physicalBranch
+          ? undefined
+          : undoActionOf(request.command.type, request.command.payload);
+        const left = undo && {
+          revision: BigInt(text(record(opened.aggregate, "partition state"), "revision")),
+          clock: await readTimelineClockPolicy(this.client, key),
+        };
+        const back = undo && left && (await takeBack(this.client, undo, left));
+        const aggregate = back?.aggregate ?? opened.aggregate;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
         const clockPolicy = await readTimelineClockPolicy(this.client, key);
         if (
           this.clockPolicyVersion !== undefined &&
-          this.clockPolicyVersion !== clockPolicy.version
+          this.clockPolicyVersion !== (left?.clock ?? clockPolicy).version
         ) {
           throw new JournalRevisionConflictError(
             "clock-policy",
             this.clockPolicyVersion,
-            clockPolicy.version,
+            (left?.clock ?? clockPolicy).version,
           );
         }
         if (this.ownerGeneration !== undefined) {
@@ -580,8 +592,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const cognition = await readPartitionCognition(this.client, key, physicalBranch);
           const locked = decodeLockedPartitionState(
             control
-              ? { ...record(opened.aggregate, "partition state"), declaresGames }
-              : opened.aggregate,
+              ? { ...record(aggregate, "partition state"), declaresGames }
+              : aggregate,
             schedules,
             continuation,
             cognition,
@@ -724,6 +736,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                     }
                   : {}),
                 ...locked,
+                ...(back && { takenBack: back.takenBack }),
                 // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
                 // beside the kernel, so its world opens here, which checks the same.
                 ...(isVisitorCommand(request.command.type)
@@ -832,7 +845,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         const appendCommand = () =>
           this.client.query(`SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`, [
             encodeAppend(request, append, () =>
-              decodeStateRows(record(opened.aggregate, "partition state").rows),
+              decodeStateRows(record(aggregate, "partition state").rows),
             ),
             appendStage,
           ]);

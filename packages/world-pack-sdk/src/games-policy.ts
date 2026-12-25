@@ -221,11 +221,14 @@ export function parseGames(
         input.points === undefined
           ? []
           : each(input.points, `${at}.score.points`, MAX_GAME_POINTS, (point, inner) => {
-              const given = record(point, inner, ["id", "worth", "when"]);
+              const given = record(point, inner, ["id", "worth", "when"], ["undo"]);
               return {
                 id: text(given.id, `${inner}.id`, CODE),
                 worth: whole(given.worth, `${inner}.worth`, 1, MAX_GAME_WORTH),
                 when: condition(given.when, `${inner}.when`, counted),
+                ...(given.undo !== undefined && {
+                  undo: oneOf(given.undo, `${inner}.undo`, ["kept"]),
+                }),
               };
             });
       distinct(

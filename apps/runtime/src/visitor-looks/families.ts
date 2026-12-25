@@ -9,3 +9,4 @@ export * from "./families/playing.js";
 export * from "./families/plots.js";
 export * from "./families/sensing.js";
 export * from "./families/speech.js";
+export * from "./families/undoing.js";

@@ -3,6 +3,7 @@ import {
   computePayloadHash,
   JOURNAL_EVENT_REGISTRY,
   JournalReadIntegrityError,
+  nextInPlay,
   type PartitionScope,
   type PhysicalReplayEvent,
   type PhysicalReplayReader,
@@ -27,6 +28,7 @@ import {
   decodeRuleFiringId,
   resolveEventType,
 } from "@clockgrove/contracts";
+import { decodeStretch, TAKEN_BACK_SQL } from "./postgres-journal-range.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 const physicalTypes = new Set([
@@ -74,6 +76,17 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
     private readonly reads: keyof typeof PROJECTIONS = "rules",
   ) {}
 
+  async partitionHead(scope: PartitionScope): Promise<bigint> {
+    return withClientTransaction(this.client, { authorization: this.authorization }, async () => {
+      const { rows } = await this.client.query(
+        `SELECT head_sequence::text AS head FROM clockgrove.timeline_partitions
+          WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
+        [scope.tenantId, scope.timelineId, scope.partitionId],
+      );
+      return BigInt((rows[0] as { head: string } | undefined)?.head ?? 0);
+    });
+  }
+
   async readPartition(
     scope: PartitionScope,
     range: SequenceRange = {},
@@ -93,10 +106,16 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           range.to === undefined ? null : String(range.to),
         ],
       );
+      const gone = await this.client.query(TAKEN_BACK_SQL, [
+        scope.tenantId,
+        scope.timelineId,
+        scope.partitionId,
+      ]);
+      const takenBack = gone.rows.map(decodeStretch);
       const rows = result.rows as Array<{ head: string; entry: unknown }>;
       const head = BigInt(rows[0]?.head ?? "0");
       const last = range.to === undefined || range.to > head ? head : range.to;
-      let expected = from;
+      let expected = nextInPlay(from, takenBack);
       const events: PhysicalReplayEvent[] = [];
       for (const row of rows) {
         if (row.entry === null) continue;
@@ -115,10 +134,11 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
         if (BigInt(p.partitionSequence) !== expected)
           throw new JournalReadIntegrityError("sequence-gap", `expected sequence ${expected}`);
         const position = {
-          partitionSequence: expected++,
+          partitionSequence: expected,
           eventId: decodeOpaqueId(p.eventId, "EventId"),
           type: p.type,
         };
+        expected = nextInPlay(expected + 1n, takenBack);
         if (p.physical === undefined) {
           if (physicalTypes.has(p.type))
             throw new JournalReadIntegrityError(

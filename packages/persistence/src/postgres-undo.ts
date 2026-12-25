@@ -1,0 +1,77 @@
+import {
+  type RuntimeAuthorizationContext,
+  type TakenBack,
+  type TimelineClockPolicy,
+  type undoActionOf,
+} from "@clockgrove/application";
+import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+
+interface Answer {
+  readonly refused?: string;
+  readonly waiting?: readonly string[];
+  readonly undoId?: string;
+  readonly aggregate?: unknown;
+  readonly acts?: number;
+  readonly players?: readonly string[];
+  readonly facts?: readonly unknown[];
+  readonly wallTime?: string;
+}
+
+/**
+ * Asks the journal to take back what a visitor's undo names, in the command's transaction with its
+ * place locked. A world it did take back answers with the partition's state as it now is, which the
+ * command goes on from in place of the one it locked.
+ */
+export async function takeBack(
+  client: PostgreSqlClient,
+  action: NonNullable<ReturnType<typeof undoActionOf>>,
+  before: { readonly revision: bigint; readonly clock: TimelineClockPolicy },
+): Promise<{ readonly takenBack: TakenBack; readonly aggregate?: unknown }> {
+  const { rows } = await client.query("SELECT clockgrove.take_back($1::jsonb, $2) AS answer", [
+    JSON.stringify(action),
+    before.clock.running,
+  ]);
+  const { answer } = rows[0] as { readonly answer: Answer };
+  const { refused, waiting, undoId, aggregate, acts, players, facts, wallTime } = answer;
+  if (refused !== undefined)
+    return {
+      takenBack: { refused, ...(waiting && { waiting }), ...(undoId !== undefined && { undoId }) },
+    };
+  if (acts === undefined || !players || !facts || wallTime === undefined || !aggregate)
+    throw new TypeError("PostgreSQL returned a malformed undo");
+  return {
+    takenBack: { ...before, wallTime: BigInt(wallTime), acts, players, facts },
+    aggregate,
+  };
+}
+
+/**
+ * What ids derived from a timeline's history name it by. A firing or a job that happens again after an
+ * undo is another one: the first keeps its receipts.
+ */
+export async function readLine(
+  client: PostgreSqlClient,
+  scope: { readonly tenantId: string; readonly timelineId: string },
+): Promise<string> {
+  const { rows } = await client.query(
+    "SELECT line::text AS line FROM clockgrove.undo_lines WHERE tenant_id = $1 AND timeline_id = $2 AND line > 0",
+    [scope.tenantId, scope.timelineId],
+  );
+  const line = (rows[0] as { readonly line: string } | undefined)?.line;
+  return line === undefined ? scope.timelineId : `${scope.timelineId}/line/${line}`;
+}
+
+/** The undo someone asks this world's players to agree to, if there is one, as the caller may see it. */
+export async function readAskedUndo(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: { readonly worldId: string; readonly timelineId: string },
+): Promise<
+  { readonly undoId: string; readonly askedBy: string; readonly needsYou: boolean } | undefined
+> {
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query("SELECT * FROM clockgrove.asked_undo($1, $2)", [scope.worldId, scope.timelineId]),
+  );
+  const row = rows[0] as { undo_id: string; asked_by: string; needs_you: boolean } | undefined;
+  return row && { undoId: row.undo_id, askedBy: row.asked_by, needsYou: row.needs_you };
+}

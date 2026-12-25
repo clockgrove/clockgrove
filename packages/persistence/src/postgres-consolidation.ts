@@ -46,6 +46,7 @@ import {
   type WakeCapabilityReader,
 } from "./postgres-consolidation-wakes.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
+import { readLine } from "./postgres-undo.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 import { ensureWorldGraph } from "./postgres-world-graph.js";
 import { sha256Hex } from "./r2-bucket.js";
@@ -841,12 +842,16 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
   }
 
   async cadence(scope: ConsolidationJobScope): Promise<{
+    readonly line: string;
     readonly newestEpisode: number | null;
     readonly lastConsolidatedEpisode: number | null;
   }> {
     if (scope.actorId === null) {
       const sources = await this.publicPayloads(scope, undefined, 1);
       return {
+        line: await this.transaction(scope.tenantId, scope.worldId, () =>
+          readLine(this.client, scope),
+        ),
         newestEpisode: [...sources.values()][0]?.simulationTime ?? null,
         lastConsolidatedEpisode: null,
       };
@@ -869,6 +874,7 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
       );
       const row = result.rows[0] as Row;
       return {
+        line: await readLine(this.client, scope),
         newestEpisode: optionalCount(row, "newest_episode"),
         lastConsolidatedEpisode: optionalCount(row, "last_consolidated_episode"),
       };

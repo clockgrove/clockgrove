@@ -1,3 +1,4 @@
+import type { TakenBack } from "../visitor/families/undoing.js";
 import {
   type AuthorityDecisionInputs,
   type BeliefRevisedPayload,
@@ -104,6 +105,8 @@ export interface LockedPartitionState {
   readonly utilityAnswer?: unknown;
   readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
   readonly holdings?: VisitorHoldings;
+  /** What the journal answered an undo; the rest is then the world as it went back to. */
+  readonly takenBack?: TakenBack;
   /**
    * The carried tables of games that the state no longer keeps, by key, as a step that threw
    * `GameTableForgottenError` for one had them read from the journal; `null` for one nobody added to.

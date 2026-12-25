@@ -45,6 +45,8 @@ export interface CausalCommandView {
   readonly evidence: typeof COMMAND_VIEW_EVIDENCE & { readonly deliveries?: "operational" };
   readonly receipt: CommandReceiptView;
   readonly decision?: AuthorityDecision;
+  /** An undo took the command back: it is in the record, and out of play. */
+  readonly takenBack?: true;
   /** Verified by the Journal range reader; only the events the principal may read. */
   readonly events: readonly StoredEvent[];
   /** Original routine drafts as a canonical node, only under public_scene. Index within the
@@ -378,6 +380,7 @@ export async function inspectCommand(
     receipt:
       scene && !partial && !withheld && result !== undefined ? { ...identity, result } : identity,
     ...(decision === undefined ? {} : { decision }),
+    ...(span?.takenBack && { takenBack: true }),
     events: shown,
     ...(traces === undefined
       ? {}
