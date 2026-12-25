@@ -207,8 +207,7 @@ describe("a desk started with drawn pictures alone", () => {
       expect(((await picture.json()) as { svg: string }).svg).toMatch(/^<svg /u);
       for (const [method, path] of [
         ["POST", "/intake"],
-        ["POST", "/upload/intake"],
-        ["GET", "/upload"],
+        ["POST", "/intake/answer"],
         ["POST", "/file"],
         ["POST", "/erase"],
         ["POST", "/appeals"],

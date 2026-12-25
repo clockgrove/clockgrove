@@ -318,7 +318,7 @@ function chosenOf(
   if (!offer?.asks) return offer;
   const operands = "operands" in proposal ? (proposal.operands as VisitorOperands) : undefined;
   if (!operands) return undefined;
-  return "given" in operands ? withOperands(offer, operands.given) : { offer, operands };
+  return "given" in operands ? withOperands(offer, operands) : { offer, operands };
 }
 
 const inWords = (parts: readonly string[], joint: string) =>
@@ -342,8 +342,9 @@ const SUGGESTED = 4;
 function fitsNone({ acts }: VisitorWordsMenu) {
   const kinds = new Map<string, string>();
   // Leaving is always open, and is no answer to someone looking for what to do here.
-  for (const { act, says, unseen } of acts)
-    if (!unseen && act.kind !== "leave" && !kinds.has(act.kind)) kinds.set(act.kind, says);
+  for (const { act, says, unseen, everywhere } of acts)
+    if (!unseen && !everywhere && act.kind !== "leave" && !kinds.has(act.kind))
+      kinds.set(act.kind, says);
   const open = inWords([...kinds.values()].slice(0, SUGGESTED), "or");
   const reason = "Nothing you can do here matches that.";
   return refused({

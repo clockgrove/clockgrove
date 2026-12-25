@@ -389,8 +389,8 @@ describe("the desk runs beside the world's database, its bucket as near as R2 al
   });
 
   it("answers under the world's host at /media-desk, handing the desk its own path", async () => {
-    const forwarded = deskRequest(new Request("https://world.test/media-desk/upload/intake?x=1"));
-    expect(forwarded?.url).toBe("https://world.test/upload/intake?x=1");
+    const forwarded = deskRequest(new Request("https://world.test/media-desk/intake/answer?x=1"));
+    expect(forwarded?.url).toBe("https://world.test/intake/answer?x=1");
     expect(deskRequest(new Request("https://world.test/media-desks"))).toBeUndefined();
     // biome-ignore lint/suspicious/noTemplateCurlyInString: OpenTofu's own interpolation
     expect(mainTf).toContain('pattern = "${local.config.domains.runtime}/media-desk/*"');
@@ -466,7 +466,7 @@ describe("turning the desk off removes the running service, never the kept files
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const answer = deskObject(fakeContainer({ up: false })).fetch(
-        new Request("https://desk/upload"),
+        new Request("https://desk/intake"),
       );
       await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
       await vi.runAllTimersAsync();
@@ -535,19 +535,19 @@ const deskObject = (
 
 describe("the desk Worker runs one desk, with the settings deployed last", () => {
   const ask = async (desk: MediaDesk) =>
-    (await desk.fetch(new Request("https://world.test/upload"))).text();
+    (await desk.fetch(new Request("https://world.test/intake"))).text();
 
   it("starts a stopped desk once for requests that arrive together, and each waits for it", async () => {
     const container = fakeContainer({ refusals: 1 });
     const desk = deskObject(container);
     expect(await Promise.all([ask(desk), ask(desk)])).toEqual([
-      "http://world.test/upload",
-      "http://world.test/upload",
+      "http://world.test/intake",
+      "http://world.test/intake",
     ]);
     expect(container.events).toEqual(["start first"]);
     // One that stops by itself is started again.
     container.signal(9);
-    expect(await ask(desk)).toBe("http://world.test/upload");
+    expect(await ask(desk)).toBe("http://world.test/intake");
     expect(container.events).toEqual(["start first", "signal 9", "start first"]);
   });
 

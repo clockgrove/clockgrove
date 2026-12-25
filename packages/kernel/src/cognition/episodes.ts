@@ -75,6 +75,16 @@ export function episodeSaliencePolicy(
         VisitorSpeech: SALIENCE_POLICY.threshold,
       },
     };
+  if (sourceEventType === "visitor.sound")
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-visitor-sound-salience@1",
+      eventWeights: {
+        ...SALIENCE_POLICY.eventWeights,
+        // Even one heard faintly, from another room, is remembered.
+        "visitor.sound": SALIENCE_POLICY.threshold + SALIENCE_POLICY.reducedPenalty,
+      },
+    };
   if (sourceEventType === "belief.acted")
     return {
       ...SALIENCE_POLICY,

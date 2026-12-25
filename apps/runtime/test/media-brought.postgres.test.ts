@@ -111,12 +111,12 @@ it("brings a passed photo into its player's hands as a thing they carry, hide, p
     const sender = identity.principalId;
     const pass = async (kind: MediaKind, keep: "file" | "words", file: Buffer) => {
       const filters = { violence: false, hate: false, words: null };
-      const ticketId = crypto.randomUUID();
-      const ticket = await signer.ticket(target, sender, kind, "invited", keep, filters, ticketId);
+      const id = crypto.randomUUID();
+      const request = await signer.intake(target, sender, kind, "invited", keep, filters, id);
       const response = await fetch(`${desk.url}/intake`, {
         method: "POST",
         headers: {
-          authorization: `Bearer ${ticket}`,
+          authorization: `Bearer ${request}`,
           "content-disposition": `attachment; filename="${fileName}"`,
         },
         body: new Uint8Array(file),
