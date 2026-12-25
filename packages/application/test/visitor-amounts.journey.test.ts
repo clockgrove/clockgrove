@@ -50,6 +50,7 @@ const policy: VisitorMap = {
     thing("flock", { targetUses: USES, visitorUses: USES }),
     thing("stick", { toolUses: USES }),
     thing("crowd"),
+    thing("others"),
   ],
   mobility: {
     bindings: [
@@ -410,32 +411,39 @@ const keeping = (who: "ada" | "bob") =>
     },
   }) as VisitorMap;
 
-it("trades only the goods an offer names, that both may give and carry", async () => {
-  const settle = async (yard: Yard, before?: (world: ReturnType<typeof theYard>) => unknown) => {
-    const world = theYard(yard);
-    const refused = await world.change("ada", offer);
-    const { tradeId } = world.state().trades![0] ?? {};
-    if (tradeId === undefined) return refused;
-    await before?.(world);
-    const { change, hands } = world;
-    const outcome = await change("bob", { kind: "trade-accept", tradeId });
-    return typeof outcome === "string" ? outcome : [hands("ada"), hands("bob")];
-  };
+/** What comes of Ada's offer when Bob accepts it, after what happens `before` he does. */
+async function settle(yard: Yard, before?: (world: ReturnType<typeof theYard>) => Promise<void>) {
+  const world = theYard(yard);
+  const refused = await world.change("ada", offer);
+  const { tradeId } = world.state().trades![0] ?? {};
+  if (tradeId === undefined) return refused;
+  await before?.(world);
+  const outcome = await world.change("bob", { kind: "trade-accept", tradeId });
+  return typeof outcome === "string" ? outcome : [world.hands("ada"), world.hands("bob")];
+}
+
+it("trades only the goods an offer names", async () => {
   expect(await settle({})).toEqual([["1 coin"], ["20 logs", "11 coins"]]);
   // Ada puts the offered logs down; as many others in her hands are not what she offered.
-  const others = { more: [heap("others", "log", 20)] };
-  const swap = async ({ act }: ReturnType<typeof theYard>) => {
+  const outcome = settle({ more: [heap("others", "log", 20)] }, async ({ act, hands }) => {
     await act("ada", "visitor.mobility", { action: { kind: "drop", objectId: "logs" } });
     await act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: "others" } });
-  };
-  expect(await settle(others, swap)).toBe("short");
-  // Whoever may not give may not trade it away, on either side.
+    expect(hands("ada")).toEqual(["20 logs"]);
+  });
+  expect(await outcome).toBe("short");
+});
+
+it("lets nobody trade away what they may not give, on either side", async () => {
   expect(await settle({ map: keeping("ada") })).toBe("policy-denied");
   expect(await settle({ map: keeping("bob") })).toBe("policy-denied");
+});
+
+it("weighs what a trade brings by the strength the pack's facts declare", async () => {
   // Bob has five kilos of logs already, and is too weak for ten more.
   const facts = [{ subject: "visitor", fact: "strength", value: "weak" }];
-  const laden = { more: [heap("timber", "log", 10)], held: { timber: "bob" }, facts } as const;
-  expect(await settle(laden)).toBe("too-much");
+  const laden = { more: [heap("timber", "log", 10)], held: { timber: "bob" } } as const;
+  expect(await settle(laden)).toEqual([["1 coin"], ["20 logs", "11 coins", "10 logs"]]);
+  expect(await settle({ ...laden, facts })).toBe("too-much");
 });
 
 it("makes no more things than a world has room for, both sides of a trade counted", async () => {
@@ -452,7 +460,9 @@ it("makes no more things than a world has room for, both sides of a trade counte
     const accepted = await world.change("bob", { kind: "trade-accept", tradeId });
     expect(typeof accepted === "string" ? accepted : "traded").toBe(outcome);
   }
-  // The pack's own things fill a world too.
+});
+
+it("divides nothing more in a world full of the pack's own things", async () => {
   const full = Array.from({ length: 12_800 - 5 }, (_, at) => heap(`stone-${at}`, "coin", 1));
   const divide = { kind: "amount-divide", objectId: "logs", quantity: 8 };
   expect(await theYard({ more: full }).change("ada", divide)).toBe("not-possible");

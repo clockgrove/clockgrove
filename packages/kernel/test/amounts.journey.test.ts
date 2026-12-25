@@ -337,25 +337,25 @@ it("costs the same work and storage whatever the count", async () => {
   });
 });
 
-it("keeps what the pack named like a made thing, and counts any kind and quantity exactly", async () => {
-  const half = 4_503_599_627_370_496;
-  const world = await amountsWorld(
-    [
-      ["amount.pantry", "food", 1],
-      ["robots", "constructor", 9],
-      ["left", "log", half],
-      ["right", "log", half],
-    ],
-    ({ pack }) => {
-      pack.policy.amounts.recipes[0].uses[0].quantity = 3_002_399_751_580_331;
-    },
-  );
+it("keeps an emptied thing of the pack, though it is named as a made one is", async () => {
+  const world = await amountsWorld([["amount.pantry", "food", 1]]);
   const eat = { objectId: "amount.pantry", kind: "food", quantity: 1 };
   const eaten = applyCommand(world, command(world, "resource.consume", eat)).world.state;
   expect(quantityOf(eaten, "amount.pantry")).toBe(0);
-  const divide = { objectId: "robots", quantity: 4 };
-  const divided = applyCommand(world, command(world, "amount.divide", divide)).world.state;
-  expect(quantityOf(divided, "robots")).toBe(5);
+});
+
+it("conserves a kind whatever its name", async () => {
+  const world = await amountsWorld([["robots", "constructor", 9]]);
+  const divide = command(world, "amount.divide", { objectId: "robots", quantity: 4 });
+  expect(quantityOf(applyCommand(world, divide).world.state, "robots")).toBe(5);
+});
+
+it("makes nothing for less than its recipe takes, however large the numbers", async () => {
+  const half = 4_503_599_627_370_496;
+  const heaps = ["left", "right"].map((id) => [id, "log", half] as const);
+  const world = await amountsWorld(heaps, ({ pack }) => {
+    pack.policy.amounts.recipes[0].uses[0].quantity = 3_002_399_751_580_331;
+  });
   // Three times the logs is one more than the two heaps hold, and than a number can say.
   const make = { actorId: "maker", recipeId: "fence", times: 3, fromObjectIds: ["left", "right"] };
   expect(
