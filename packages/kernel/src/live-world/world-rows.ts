@@ -3,6 +3,7 @@ import {
   advanceWorldClock,
   createWorldState,
   type Elsewhere,
+  PRIVATE_STATE_FIELDS,
   physicalWorldState,
   reducePlaceEvent,
   reduceWorldEvent,
@@ -247,16 +248,13 @@ export function* worldRows(state: WorldState): Generator<Row> {
     for (const [key, item] of items) yield [table, key, item];
 }
 
-/** The members of a state's header that are private cognition, outside its state hash. */
-const PRIVATE_MEMBERS = ["scriptedCognition", "confrontationMemories"] as const;
-
 /** A header row's value without the private members `physicalWorldState` leaves out. */
 function physicalHeader(value: unknown): unknown {
   if (!isRecord(value) || !isRecord(value.state)) return value;
   const state = value.state;
-  if (!PRIVATE_MEMBERS.some((member) => Object.hasOwn(state, member))) return value;
+  if (!PRIVATE_STATE_FIELDS.some((member) => Object.hasOwn(state, member))) return value;
   const physical: Record<string, unknown> = { ...state };
-  for (const member of PRIVATE_MEMBERS) delete physical[member];
+  for (const member of PRIVATE_STATE_FIELDS) delete physical[member];
   return { ...value, state: physical };
 }
 
