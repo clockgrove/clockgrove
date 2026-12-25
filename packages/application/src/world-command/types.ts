@@ -372,6 +372,11 @@ export type WorldCommandValue =
       sounds?: readonly string[];
       soundChanges?: SenseResult["changes"];
       clockPolicy?: TimelineClockPolicy;
+      /** When a wait ended, once the world has lived through it, and what roused the player. */
+      waited?: Readonly<{
+        simulationTime: string;
+        roused?: Readonly<{ eventId: string; text: string }>;
+      }>;
     }>
   | Readonly<{
       status: "refused";

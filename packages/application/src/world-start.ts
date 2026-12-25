@@ -275,16 +275,26 @@ export interface WorldStart extends Omit<StartWorldRequest, "pack"> {
   readonly live: LiveHandoff;
 }
 
-export type WorldStartRefusal = "WORLD_LIMIT_REACHED" | "WORLD_START_RULE_UNSET";
+/** How a new world's time runs: on its own, as the town's does, or only with what its player does. */
+export const WORLD_TIMES = ["own", "play"] as const;
+export type WorldTime = (typeof WORLD_TIMES)[number];
 
-/** The operator's rule does not allow this person another world. The message is for the person. */
+export type WorldStartRefusal =
+  | "WORLD_LIMIT_REACHED"
+  | "WORLD_START_RULE_UNSET"
+  | "TIME_NOT_OFFERED";
+
+const START_REFUSALS: Readonly<Record<WorldStartRefusal, string>> = {
+  WORLD_LIMIT_REACHED: "You already keep as many worlds as this town allows one person.",
+  WORLD_START_RULE_UNSET:
+    "This town's operator has not said how many worlds one person may keep, so none can start.",
+  TIME_NOT_OFFERED: "Time doesn't run that way in worlds started here. Leave out time.",
+};
+
+/** This person can't start this world. The message is for them. */
 export class WorldStartRefusedError extends Error {
   constructor(readonly code: WorldStartRefusal) {
-    super(
-      code === "WORLD_LIMIT_REACHED"
-        ? "You already keep as many worlds as this town allows one person."
-        : "This town's operator has not said how many worlds one person may keep, so none can start.",
-    );
+    super(START_REFUSALS[code]);
     this.name = "WorldStartRefusedError";
   }
 }

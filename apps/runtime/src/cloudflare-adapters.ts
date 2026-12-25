@@ -17,6 +17,7 @@ import {
   type CapabilityDefinition,
   type CapabilityGrants,
   type CatchUpWorkflowEnvelope,
+  CLOCK_POLICY_CHANGED,
   type ConsolidationCadenceCommit,
   type ConversationParticipant,
   ConversationRefusedError,
@@ -65,6 +66,7 @@ import {
   runtimeLogRecord,
   type ShadowDecider,
   type StoredCommandProposal,
+  type TimelineClockPolicy,
   type TurnCommandRecord,
   type TurnFiber,
   VISITOR_TRANSITION,
@@ -652,6 +654,37 @@ type AlarmOutcome = readonly [
 /** A run step's summary within the 256 octets the journal keeps, cut between characters. */
 function stepSummary(text: string): string {
   return text.slice(0, new TextEncoder().encodeInto(text, new Uint8Array(256)).read);
+}
+
+/**
+ * Decision (issue 2166): how long an act waits for the time it took to be lived through before it
+ * answers `world_catching_up`: 20 s, inside the space mailbox's 30 s `requestDeadlineMs`, as the
+ * guest tools wait for a world that catches up.
+ */
+const PLAYED_TIME_WAIT_MS = 20_000;
+
+/** Whether a visitor's act took time: only where time moves with play does it record a clock. */
+const movedTheClock = ({ events }: WorldCommandResult) =>
+  events.some(({ type }) => type === CLOCK_POLICY_CHANGED);
+
+/** A wait's answer with when it ended and what roused the player, once the world has got there. */
+function withWait(
+  result: WorldCommandResult,
+  clock: TimelineClockPolicy | undefined,
+): WorldCommandResult {
+  const { value } = result;
+  if (value.status !== "committed" || clock?.wait?.commandId !== result.commandId) return result;
+  const { roused } = clock.wait;
+  return {
+    ...result,
+    value: {
+      ...value,
+      waited: {
+        simulationTime: clock.simulationAnchor.toString(),
+        ...(roused && { roused: { eventId: roused.eventId, text: roused.text } }),
+      },
+    },
+  };
 }
 
 function requestEntry(
@@ -1577,6 +1610,24 @@ export class SpaceDO extends OwnerAdapter {
           value: delivered - mark.at,
         });
     };
+    // Where time moves with play, the time a player's act takes is lived through right after it, each
+    // step's rules settled before the next (`livePlayed`). An alarm that steps meanwhile would not
+    // wait for them, so it comes back in a second, and does the rest only if that work was lost.
+    const waits = async (journal?: PostgreSqlPlaceJournal) => {
+      const scope = await this.state.storage.get<RuntimeScope>("clock-alarm-scope");
+      const acting =
+        this.placeActsInFlight > 0 &&
+        scope !== undefined &&
+        journal?.clockFacts(scope)?.policy.time === "play";
+      if (this.played === undefined && !acting) return false;
+      await this.writeAlarm(async (transaction) => {
+        const at = clockNow() + RECOVERY_ALARM_MS;
+        await transaction.setAlarm(toPlatform(at));
+        await transaction.put("clock-alarm-at", { at, label: "recovery" } satisfies AlarmMark);
+        return at;
+      });
+      return true;
+    };
     // An act that outlasts the recovery alarm's second meets that alarm every time. With nothing due
     // by the place's memory, the alarm only plans the next one, and the next act needs no reload.
     // With work due, the alarm steps it on the memory and it goes into the place's batches: the
@@ -1588,6 +1639,7 @@ export class SpaceDO extends OwnerAdapter {
       beside: OwnerMailboxLane["beside"],
     ) => {
       const scope = await this.state.storage.get<RuntimeScope>("clock-alarm-scope");
+      if (await waits(journal)) return { value: undefined };
       if (scope === undefined || journal.alarmFacts(scope) === undefined) return undefined;
       // An alarm that failed part-way left its activation, which only a full one settles.
       if (await this.state.storage.get("clock-alarm-activation")) return undefined;
@@ -1614,7 +1666,7 @@ export class SpaceDO extends OwnerAdapter {
       // Client acts step on the memory while this waits for the database.
       const beside = place?.beside ?? (<T>(wait: Promise<T>) => wait);
       const scope = await this.state.storage.get<RuntimeScope>("clock-alarm-scope");
-      if (scope === undefined) return;
+      if (scope === undefined || (await waits())) return;
       measured.scope = scope;
       const point = { tenantId: scope.tenantId, worldId: scope.worldId };
       await this.assertAlarmRoute(scope);
@@ -2406,6 +2458,98 @@ export class SpaceDO extends OwnerAdapter {
     )
       setTimeout(() => this.state.abort("clock owner superseded by a newer generation"), 0);
   }
+  /** The world living through the time a player's act took, until it has; then where its clock is. */
+  private played: Promise<TimelineClockPolicy> | undefined;
+
+  /**
+   * Lives through the time a player's act took, after whatever an earlier act left. It runs on by
+   * itself: a caller who stops waiting for it, or never does, changes nothing. What a failure or a
+   * restart leaves is work the alarm finds due.
+   */
+  private livePlayed(scope: RuntimeScope): void {
+    const earlier = this.played ?? Promise.resolve();
+    const living = earlier.then(
+      () => this.playedThrough(scope),
+      () => this.playedThrough(scope),
+    );
+    this.played = living;
+    this.state.waitUntil(
+      living
+        .then(
+          () => undefined,
+          (error: unknown) =>
+            console.error(
+              "played time not lived through",
+              error instanceof Error ? error.name : "",
+            ),
+        )
+        .finally(() => {
+          if (this.played === living) this.played = undefined;
+        }),
+    );
+  }
+
+  private async playedThrough(scope: RuntimeScope): Promise<TimelineClockPolicy> {
+    let recovered: bigint | undefined;
+    for (;;) {
+      await this.settledRules();
+      const { owner, lived } = await this.admit(
+        { kind: "command", scope, commandId: `played:${crypto.randomUUID()}` },
+        scope,
+        async () => {
+          const generation = await this.claimAlarmGeneration(scope);
+          await this.retainAlarm(scope, generation);
+          const [step, plan] = await this.withOwner(async (owner) => {
+            const step = await owner.livePlayed(
+              scope,
+              generation,
+              { executionEnabled: ruleExecutionEnabled(this.environment), given: recovered },
+              (commands) => this.hydrated(commands),
+            );
+            return [
+              step,
+              step.lived ? await owner.clockAlarmPlan(scope, this.now(), generation) : undefined,
+            ] as const;
+          }, true);
+          if (plan) await this.reconcile(scope, generation, plan);
+          return step;
+        },
+      );
+      if (lived) return owner.policy;
+      const head = owner.unsettledRuleHead;
+      // A lost notification or a failed pass gets one more pass; then time goes on, as a town's does.
+      if (head !== undefined && head !== recovered) {
+        await this.settledRules();
+        recovered = head;
+        this.queueRulePass({
+          scope: { ...scope, partitionId: owner.partitionId },
+          partitionSequence: head,
+        });
+      }
+    }
+  }
+
+  /**
+   * Waits until the world has lived through the time earlier acts took. A long night may outlast one
+   * request: `WorldCatchingUpError` then asks the caller to come back, and the same command again
+   * finds its receipt.
+   */
+  private async lived(): Promise<TimelineClockPolicy | undefined> {
+    const { played } = this;
+    if (played === undefined) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        played,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new WorldCatchingUpError()), PLAYED_TIME_WAIT_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async submitWorldCommand(
     input: WorldCommandInput,
     context: TrustedExecutionContext,
@@ -2430,8 +2574,11 @@ export class SpaceDO extends OwnerAdapter {
         // memory its entry lets the next start, so the next act steps while the write is in flight.
         // It keeps its client slot and deadline, and its answer, and everything that shows it,
         // waits for the commit.
-        if (!input.previewStep && !input.scope.timelineId.startsWith("branch:"))
-          return this.admit(
+        if (!input.previewStep && !input.scope.timelineId.startsWith("branch:")) {
+          const visiting = isVisitorCommand(input.command.type);
+          // What an earlier act of theirs left to live through comes before the next.
+          if (visiting) await this.lived();
+          const committed = await this.admit(
             entry,
             input.scope,
             async (activation, _entry, release) => {
@@ -2453,6 +2600,10 @@ export class SpaceDO extends OwnerAdapter {
                   owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
                 );
                 this.hydrated([result]);
+                if (visiting && movedTheClock(result)) {
+                  this.livePlayed(input.scope);
+                  return result;
+                }
                 // A later act (a ResumeWorld, say) may have set its recovery alarm and not yet be in
                 // the memory this plan read: while one is in flight, this act keeps a recovery wake.
                 await this.reconcile(
@@ -2469,6 +2620,10 @@ export class SpaceDO extends OwnerAdapter {
             },
             true,
           );
+          return visiting && movedTheClock(committed)
+            ? withWait(committed, await this.lived())
+            : committed;
+        }
         const result = await this.admit(entry, input.scope, async () => {
           const generation = await this.claimAlarmGeneration(input.scope);
           await this.retainAlarm(input.scope, generation);
