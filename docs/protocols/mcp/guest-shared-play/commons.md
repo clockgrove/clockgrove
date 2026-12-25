@@ -4,6 +4,8 @@
 
 `shared_plot {plotId?,since?}` reads [your, open, growers' plots/offers](../../../../packages/kernel/docs/commons.md#visitor-plots).
 
-`shared_games` reads your [games](../../../../packages/domain/docs/games.md#reading-and-acting): players, score, what ends them.
+`shared_games` reads your [games](../../../../packages/domain/docs/games.md#reading-and-acting): players, score, tests, what ends them.
 
-[word-budget]: # (23)
+`shared_try` reports your player's own [test of skill](../../../../packages/domain/docs/games.md#tests-of-skill).
+
+[word-budget]: # (31)

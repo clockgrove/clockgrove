@@ -7,6 +7,7 @@ import type {
   InstalledVisitorPolicy,
   VisitorActFields,
   VisitorFamily,
+  VisitorPayload,
 } from "./visitor/family.js";
 import { isRecord } from "./visitor/reading.js";
 import { familiesOf, replayVisitorEvent } from "./visitor/registered.js";
@@ -30,6 +31,10 @@ export function isVisitorCommand(type: string) {
 export interface AdmittedVisitorAct {
   readonly family: VisitorFamily;
   readonly decide: DecideVisitorAct<VisitorActFields>;
+  /** The ordinary act it carries, admitted as if it had been sent alone. */
+  readonly carried?: AdmittedVisitorAct & {
+    readonly command: { readonly type: string; readonly payload: VisitorPayload };
+  };
 }
 
 /** Only the authenticated persona may act. The journal also checks current membership under lock. */
@@ -64,14 +69,19 @@ export function admitVisitorAct(
     !authorization.privacyCeiling.allowedCategories.some((category) => category === "public_scene")
   )
     throw new AuthorizationRefusedError("You do not have permission to visit this world.");
-  if (isRecord(payload) && payload.schemaVersion === 1) {
-    const { personaId } = inputs;
-    for (const family of familiesOf(command.type)) {
-      const decide = family.decode({ type: command.type, payload, installed, personaId });
-      if (decide) return { family, decide } as AdmittedVisitorAct;
-    }
-  }
-  throw new ContractDecodeError("command.payload", "expected a visitor action");
+  const { personaId } = inputs;
+  const admit = (type: string, sent: unknown): AdmittedVisitorAct => {
+    if (isRecord(sent) && sent.schemaVersion === 1)
+      for (const family of familiesOf(type)) {
+        const decide = family.decode({ type, payload: sent, installed, personaId });
+        if (!decide) continue;
+        const inner = family.carries?.({ payload: sent });
+        const carried = inner && { ...admit(inner.type, inner.payload), command: inner };
+        return { family, decide, ...(carried && { carried }) } as AdmittedVisitorAct;
+      }
+    throw new ContractDecodeError("command.payload", "expected a visitor action");
+  };
+  return admit(command.type, payload);
 }
 
 /** What `admitVisitorAct` decides, for a caller that needs no more than the answer. */

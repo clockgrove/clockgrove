@@ -436,6 +436,7 @@ An optional `games` list declares up to 16 [games](../../domain/docs/games.md). 
   players beforehand what would end it, and `says` is what is heard. `result` and `others` are `win`, `loss` or
   `neither`, for the players `when` holds for and for the rest. `who` is `any` (the default) or `all`.
   `world` is `goes-on` (the default) or `stops`, which only a private world obeys.
+- `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.
 - `givingUp` and `agreeing` are optional `{name, says, result?, others?, world?}` for the endings every game has.
 
 A condition, at most 128 in a game, is one of:
@@ -450,8 +451,21 @@ A condition, at most 128 in a game, is one of:
 | `player-holds` | `thing` | the player has it in hand |
 | `score` | `atLeast` | the player has that score in this game |
 | `elapsed` | `ms` | the game, or for one that starts with the world the world, has run that long in world time |
+| `tried` | `test`, `result` | the player's client claimed that result for the act just done; only for `points` |
 | `all`, `any` | `of`, a list | every one, or some one, holds |
 | `not` | `of`, one | it does not hold |
+
+### Tests of skill in a game
+
+Each of `tests` is `{id, act, does, good, fair, poor}`, as in a single-player game's
+[tests of skill](#tests-of-skill), and each result is `{happens, words}`: that is all
+[a claim](../../domain/docs/games.md#tests-of-skill) can cause, with the points that name it as `tried`.
+
+- `act` is one of `moved`, `pickup`, `drop`, `put`, `use` and `sensed`, with the fields listed below, and no two
+  tests cover the same act.
+- The game must start `{on: "players"}`, and its score has no `carry`.
+- `fair` must let the act happen, and no ending may name `tried` or wait for a score only claims reach, so a
+  player whose client runs no test can finish.
 
 ## Single-player game
 

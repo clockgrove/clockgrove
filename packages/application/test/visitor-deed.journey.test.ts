@@ -404,6 +404,23 @@ it("knows a visitor by its deeds in the light, and by their noise in the dark, l
   expect(await acts(true, [strike])).toEqual({ keeper: noise, porter: next, smith: noise });
 });
 
+it("knows a visitor by what a test of skill let it take as by a plain taking", async () => {
+  const ada = { principalId: "player", worldMembershipId: "member", personaId: "ada" };
+  const player = { ...ada, status: "playing", agrees: false, score: 0, awarded: [] };
+  const open = [{ gameId: "game-1", game: "heist", since: 100n, players: [player], invited: [] }];
+  const games = { started: [{ game: "heist", count: 1 }], open, ended: [], tables: [] };
+  const good = { happens: true, words: "Got it." };
+  const lift = { id: "lift", act: { kind: "pickup", ...jar }, good };
+  const rules = { players: { min: 1, max: 1 }, endings: [], givingUp: {}, agreeing: {} };
+  const heist = { id: "heist", start: { on: "players" }, ...rules };
+  const claim = { gameId: "game-1", result: "good", type: "visitor.mobility" };
+  const tried: Act = ["visitor.try", { ...claim, action: { action: lift.act } }, []];
+  const start = createWorldState({ ...birth, games } as never);
+  const known = [["took", what]];
+  const believed = await acts(false, [tried], start, { games: [{ ...heist, tests: [lift] }] });
+  expect(believed).toEqual({ keeper: known, porter: [], smith: known });
+});
+
 it("knows a character by the deeds a visitor asks of it, in the light and in the dark", async () => {
   const who = { characterId: "smith" };
   const ask = (action: object, held: string[]): Act => ["visitor.ask", { ...who, action }, held];

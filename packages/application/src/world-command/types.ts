@@ -10,6 +10,7 @@ import {
   type ObjectId,
   type PartitionId,
   type RuleFiringId,
+  type SimTimeMs,
   type SpaceId,
   type StreamId,
   type TenantId,
@@ -24,6 +25,7 @@ import {
 } from "@clockgrove/domain";
 import type {
   BeliefPolicy,
+  GameTry,
   RelationshipPolicy,
   UtilityDecisionResolution,
   WorldKernelInput,
@@ -201,6 +203,8 @@ export interface WorldCommandAppend {
   readonly state?: EncodedPartitionState;
   /** `state` before it was encoded, when the act ran on no live world. */
   readonly after?: PartitionStateDocument;
+  /** What the visitor's client claimed of the act, and when: recorded with what games make of it. */
+  readonly tried?: { readonly fact: GameTry; readonly at: SimTimeMs };
   /**
    * The rows the act changed, when it ran on its owner's live world; otherwise they are the
    * difference between the rows it was given and those of `state`.

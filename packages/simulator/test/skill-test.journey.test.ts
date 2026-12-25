@@ -11,34 +11,16 @@ import { checkWinnability } from "../cli/winnability.js";
 import {
   createPrivateGameWorld,
   createSimulatorPackPorts,
-  type GameAction,
   journaledAction,
   seedGenesis,
 } from "../src/index.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
+import { claim, north, RECORDED_TRIES, swing, swingTest } from "./fixtures/skill-test.js";
 import { lighthouseSource } from "./fixtures/winnability.js";
 
 const hammer = decodeOpaqueId("beacon.hammer", "ObjectId");
-const desk = decodeOpaqueId("beacon.desk", "ObjectId");
 const glass = decodeOpaqueId("beacon.glass", "ObjectId");
-const swing = { kind: "use", use: "strike", toolId: hammer, targetId: desk } as const;
-const north = { kind: "move", exit: "north" } as const;
 const up = { kind: "move", exit: "up" } as const;
-const claim = (result: "good" | "fair" | "poor", action: typeof swing = swing): GameAction => ({
-  kind: "try",
-  result,
-  action,
-});
-
-/** A hammer swung at the desk: a good swing rings true, a poor one glances off and does nothing. */
-const swingTest = {
-  id: "swing",
-  act: { kind: "use", use: "strike", targetId: "beacon.desk" },
-  does: "Swing the hammer at the desk.",
-  good: { happens: true, words: "The hammer rings true." },
-  fair: { happens: true, words: "The hammer lands." },
-  poor: { happens: false, words: "The hammer glances off." },
-};
 
 function game(extra: Record<string, unknown> = {}) {
   return {
@@ -170,6 +152,7 @@ it("a pack declares a test of skill only where it wants one, never in a ranked g
 it("the rules settle every result first; the app's claim only picks one, recorded as its own", async () => {
   const { world, issuer } = await lighthouse(game());
   const session = world.start(issuer);
+  const [poor, good, again, perfect, leave, far] = RECORDED_TRIES;
   expect(session.skillTest(swing)).toEqual({
     ok: true,
     test: {
@@ -188,25 +171,23 @@ it("the rules settle every result first; the app's claim only picks one, recorde
     },
   });
   // A poor try spends the turn and changes nothing; a claim never reaches past what the act can do.
-  expect(session.act(claim("poor"))).toMatchObject({
+  expect(session.act(poor)).toMatchObject({
     turn: 1,
     score: 0,
     skill: { test: "swing", result: "poor", source: "app-claim", happens: false },
   });
-  expect(session.act(claim("good"))).toMatchObject({
+  expect(session.act(good)).toMatchObject({
     turn: 2,
     score: 3,
     skill: { test: "swing", result: "good", source: "app-claim", happens: true },
   });
   // A perfect try every time gains nothing beyond the best allowed result: each point pays once.
-  expect(session.act(claim("good"))).toMatchObject({ turn: 3, score: 3 });
-  expect(
-    session.act({ kind: "try", result: "perfect", action: swing } as never).refusal,
-  ).toBeDefined();
+  expect(session.act(again)).toMatchObject({ turn: 3, score: 3 });
+  expect(session.act(perfect).refusal).toBeDefined();
   // No arrow passes a wall: from the gallery the desk is out of reach, whatever is claimed.
-  const wall = session.act(north);
+  const wall = session.act(leave);
   expect(wall.score).toBe(4);
-  const refused = session.act(claim("good"));
+  const refused = session.act(far);
   expect(refused.turn).toBe(4);
   expect(refused.refusal?.code).not.toMatch(/skill/u);
   expect(session.skillTest(swing)).toMatchObject({ ok: false });

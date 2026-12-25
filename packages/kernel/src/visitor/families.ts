@@ -17,4 +17,5 @@ export * from "./families/sounding.js";
 export * from "./families/speech.js";
 export * from "./families/tending.js";
 export * from "./families/trades.js";
+export * from "./families/trying.js";
 export * from "./families/using.js";

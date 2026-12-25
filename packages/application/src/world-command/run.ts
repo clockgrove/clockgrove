@@ -61,9 +61,13 @@ export async function runWorldCommand(
     authorityDecision.outcome === "allow" && isVisitorCommand(command.type)
       ? admitVisitorAct(request, ports.visitors)
       : undefined;
-  const { perceived: perceivable } = visit?.family ?? {};
-  // Whether residents perceive what the visitor does by this command.
-  const seen = perceivable === true || perceivable?.includes(command.type) === true;
+  // Whether residents perceive what the visitor does by this command. An act that carries another is
+  // perceived as that one is.
+  const {
+    family,
+    command: { type },
+  } = visit?.carried ?? { family: visit?.family, command };
+  const seen = family?.perceived === true || family?.perceived?.includes(type) === true;
   const kernel = ports.kernel ?? executeWorldKernel;
   const behavior =
     authorityDecision.outcome === "allow" &&

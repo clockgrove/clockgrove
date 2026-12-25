@@ -223,6 +223,8 @@ const farm = {
     ],
   },
 } satisfies Partial<Record<VisitorFamilyId, Case>>;
+/** What no words become: only the player's client may say how a test of skill went. */
+const WORDLESS: readonly VisitorFamilyId[] = ["trying"];
 
 /** Acts that take words of the player's own, on a plot of Tallowmere's that they own. */
 const LOT = "tallowmere.lot-2";
@@ -425,9 +427,11 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
 it("turns a guest's own words into one act of every family, or none", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
-  expect(Object.keys({ ...lighthouse, ...town, ...farm }).sort()).toEqual(
+  expect([...Object.keys({ ...lighthouse, ...town, ...farm }), ...WORDLESS].sort()).toEqual(
     visitorFamilies.map(({ id }) => id).sort(),
   );
+  for (const family of visitorFamilies.filter(({ id }) => WORDLESS.includes(id)))
+    expect(family.offers({} as never), family.id).toEqual([]);
   const start = await guestWorlds(onTestFinished);
   const market = start("market", true, tallowmere, { refereeScript });
   const green = start("green", true, wickerfold, { refereeScript });
