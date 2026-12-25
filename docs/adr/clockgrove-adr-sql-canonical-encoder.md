@@ -1,10 +1,10 @@
 # ADR: Canonical Encoder in the SQL That Splits Stored Worlds
 
 **Status:** Accepted  
-**Version:** 1.0  
-**Date:** December 23, 2026  
-**Applies to:** the database release that creates `partition_state_rows` (in `db/migrations/`) only; worlds stored by implementation Wave 9 and earlier
-**Scope:** the one-time split of stored worlds into rows (issue 1964)
+**Version:** 1.1  
+**Date:** December 24, 2026  
+**Applies to:** the database release that creates `partition_state_rows` (in `db/migrations/`), for worlds stored by implementation Wave 9 and earlier, and the one that gives stored worlds their visitors (`*-hold-visitors-in-the-world.sql`)
+**Scope:** the one-time split of stored worlds into rows (issue 1964), and the one-time writing of visitor rows (issue 2170)
 
 ---
 
@@ -32,3 +32,12 @@ Two checks hold it to the application's encoder:
 - **PL/v8 with the application's encoder bundled in:** a native extension to install on every database, for one migration.
 
 None fits, so the exception in `AGENTS.md` for byte-for-byte deterministic output applies. A later release that must re-encode documents should weigh this again rather than copy the function.
+
+## Second use, weighed again (issue 2170)
+
+Visitors became rows of the state, so each stored world with visitors needs its document and state hashes recorded again. The two outside options are no better than before. Two inside ones were looked at:
+
+- **Folding the visitors in when the application next loads a world:** SQL that reads visitor rows (who hears a whisper, what a guest found) would miss every world not loaded since, and the old per-visitor replay would have to stay to serve them.
+- **Leaving old worlds without their visitors:** guests would lose their place, what they hold and what they found.
+
+So that release carries the encoder again, with the same two checks. It first recomputes both recorded hashes, in whichever form the state carries (`worldStateHashMatches`), and `apps/runtime/test/visitors-upgrade.postgres.test.ts` compares its rows and hashes with those the application's own commands wrote.

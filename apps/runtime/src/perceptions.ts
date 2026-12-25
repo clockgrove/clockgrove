@@ -26,7 +26,8 @@ import { HINT_PASS_DEADLINE_MS, PostgreSqlCommandOwner } from "./world-commands.
 
 /**
  * Only the scoped system reader may cross private positions, which arrive without payloads. It reads
- * the perception projection, which also carries the public visitor media and room speech characters perceive.
+ * the recovery projection, which also carries the public visitor media and room speech characters perceive, and
+ * what visitors found.
  */
 export function physicalRecoveryReader(
   client: PostgreSqlClient,
@@ -38,7 +39,7 @@ export function physicalRecoveryReader(
         client,
         authorization,
         authorization.principalId.slice(prefix.length),
-        true,
+        "recovery",
       )
     : new JournalRangeReader(
         new PostgreSqlJournalRangeSource(client, authorization),
@@ -56,6 +57,8 @@ export function perceptionReplayPorts(
     store: new PostgreSqlPerceptionStore(client),
     guideReadings: (caller, scope, through, commandId) =>
       new PostgreSqlPerceptionStore(client).guideReadings(caller, scope, through, commandId, true),
+    beliefMaintenance: (caller, scope) =>
+      new PostgreSqlPerceptionStore(client).beliefMaintenance(caller, scope),
     perceptionBaseline: (caller, scope, actorId) =>
       new PostgreSqlBranchTimelines(client, { artifacts, decodeResource }).cognitionBaseline(
         caller,

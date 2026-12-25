@@ -66,7 +66,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { isBuiltInKind } from "@clockgrove/domain";
-import { sha256Hex } from "@clockgrove/kernel";
+import { sha256Hex, visitorsOf } from "@clockgrove/kernel";
 import type { DecisionAdapter, RouteAdapter } from "@clockgrove/model-gateway";
 import {
   AiSdkEmbeddingAdapter,
@@ -82,7 +82,6 @@ import {
   controlPreviewRun,
   conversationMessageLimit,
   currentTrace,
-  currentVisitorTransition,
   deletableMedia,
   deleteExpiredObjects,
   dropMediaWriting,
@@ -129,6 +128,7 @@ import {
   sessionSelfResults,
   settlePreviewRun,
   sweepForgottenMedia,
+  visitorWitnessed,
   WebCryptoKeyring,
   WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
@@ -1299,15 +1299,22 @@ export async function perceiveScene(
           ? await scenePolicy(reader, authorization, scope)
           : undefined;
       const { worldMembershipId, personaId } = context;
+      const { principalId } = context;
+      const body =
+        worldMembershipId && personaId
+          ? visitorsOf(stored.document.state).body({ principalId, worldMembershipId, personaId })
+          : undefined;
       const visit =
         focus?.actorId &&
         worldMembershipId &&
         personaId &&
+        body &&
         context.grants.includes(decodeOpaqueId("runtime:world-command", "GrantRef"))
-          ? await currentVisitorTransition(
+          ? await visitorWitnessed(
               client,
               worldAuthorization(context),
               { ...scope, partitionId: stored.partitionId, worldMembershipId, personaId },
+              body,
               stored.coveredHeadSequence,
               focus.actorId,
             ).catch((error: unknown) => {

@@ -84,7 +84,6 @@ const entryPoints = {
     "replayCommons",
     "visitorAction",
     "visitorCommandGrant",
-    "visitorPossession",
   ],
   [`${guest}/shared-play.ts`]: [
     "CATCH_UP_WAIT_MS",
@@ -184,9 +183,14 @@ const lookBuilders = {
     "VISITOR_DENIED",
     "assertWorldCommandContext",
     "isWorldWatcher",
+    "glancedThings",
+    "requireVisitor",
     "sightOf",
+    "standingOf",
+    "this.client",
     "this.reader",
-    "this.visitorStanding",
+    "visitorStanding",
+    "watchingFrom",
     "worldAuthorization",
   ],
   look: [
@@ -223,11 +227,19 @@ const lookBuilders = {
   sightOf: [
     "InstalledVisitorPolicy",
     "PlaceGlance",
-    "Standing",
+    "VisitorView",
     "WorldPersonaId",
     "WorldState",
-    "emptyVisitorSenses",
     "seenMap",
+    "standingOf",
+  ],
+  standingOf: [
+    "InstalledVisitorPolicy",
+    "Standing",
+    "VisitorView",
+    "WorldPersonaId",
+    "emptyVisitorSenses",
+    "usesVisitorSenses",
   ],
   sightedRead: [
     "RuntimeScope",
@@ -238,36 +250,12 @@ const lookBuilders = {
     "this.visitorRead",
     "this.visitorSight",
   ],
-  visitorSight: [
-    "PostgreSqlCommandOwner",
-    "currentVisitorView",
-    "sightOf",
-    "this.client",
-    "this.visitorStanding",
-  ],
-  visitorStanding: [
-    "HeardChange",
-    "InstalledVisitorPolicy",
-    "SpaceId",
-    "currentVisitorAnchor",
-    "currentVisitorSenses",
-    "glancedThings",
-    "this.client",
-    "usesVisitorSenses",
-    "watcherPlace",
-    "worldAuthorization",
-  ],
+  visitorSight: ["PostgreSqlCommandOwner", "sightOf", "this.reader"],
+  watchingFrom: ["VisitorMap", "watcherPlace"],
 };
 
 /** What reads the world as one visitor, and who beside `lookBuilders` may ask it. */
-const visitorReads = [
-  "glancedLook",
-  "projectLook",
-  "sightedRead",
-  "visitorRead",
-  "visitorSight",
-  "visitorStanding",
-];
+const visitorReads = ["glancedLook", "projectLook", "sightedRead", "visitorRead", "visitorSight"];
 const visitorReaders = ["constructor", "visitorMap"];
 
 /** The packages a family's file may name, by the index each name opens. */

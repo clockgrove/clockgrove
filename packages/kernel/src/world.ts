@@ -271,7 +271,9 @@ export function worldRuleCommandEffects(): readonly ChangesetCommandEffect[] {
         // an entity or region. An open/close reducer changes only the named portal, and only a
         // character that goes moves.
         moves: type === "character.go",
-        quantities: weather ? THRESHOLD_QUANTITIES : [],
+        quantities: weather
+          ? THRESHOLD_QUANTITIES.filter((name) => !name.startsWith("thing."))
+          : [],
       },
     ];
   });

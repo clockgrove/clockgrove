@@ -1,0 +1,141 @@
+import {
+  type AttributionEnvelope,
+  decodeOpaqueId,
+  type EventId,
+  type ObjectId,
+  type SpaceId,
+} from "@clockgrove/contracts";
+import {
+  DomainValidationError,
+  type Holder,
+  type VisitorIdentity,
+  type WorldState,
+} from "@clockgrove/domain";
+import {
+  type Possession,
+  placeBody,
+  recordDiscovery,
+  recordFlame,
+  recordHolder,
+  sensesOf,
+  standingIn,
+  visitorsOf,
+  type WorldVisitors,
+} from "@clockgrove/kernel";
+import { PartitionStateIntegrityError } from "../partition-state.js";
+import type { VisitorFactEvent } from "./family.js";
+import { decodeVisitorSense } from "./senses.js";
+import { decodeVisitorTransition } from "./transitions.js";
+
+/** The visitor a recorded event is of. */
+export function visitorOf(
+  attribution:
+    | Pick<AttributionEnvelope, "principalId" | "worldMembershipId" | "personaId">
+    | undefined,
+): VisitorIdentity {
+  return {
+    principalId: decodeOpaqueId(attribution?.principalId, "PrincipalId"),
+    worldMembershipId: decodeOpaqueId(attribution?.worldMembershipId, "WorldMembershipId"),
+    personaId: decodeOpaqueId(attribution?.personaId, "WorldPersonaId"),
+  };
+}
+
+/** What a recorded event names that the state must hold: anything else is a corrupt journal. */
+function recorded(apply: () => WorldState): WorldState {
+  try {
+    return apply();
+  } catch (error) {
+    if (error instanceof DomainValidationError)
+      throw new PartitionStateIntegrityError("malformed-document");
+    throw error;
+  }
+}
+
+/** `VisitorTransition`: the visitor stands where they joined or the exit led, or left the world. */
+export const transitionFacts = (state: WorldState, event: VisitorFactEvent) =>
+  recorded(() =>
+    placeBody(
+      state,
+      visitorOf(event.attribution),
+      decodeVisitorTransition(event),
+      decodeOpaqueId(event.eventId, "EventId") as EventId,
+    ),
+  );
+
+/** `visitor.sense`: the visitor found a hidden thing, or a thing was lit or put out. */
+export const senseFacts = (state: WorldState, event: VisitorFactEvent) =>
+  recorded(() => {
+    const fact = decodeVisitorSense(event);
+    return fact.kind === "discovered"
+      ? recordDiscovery(state, visitorOf(event.attribution), fact.objectId)
+      : recordFlame(state, fact.objectId, fact.burning);
+  });
+
+/** A thing came into `holder`'s hands or, for `null`, left whoever had it. */
+export const holderFacts = (state: WorldState, objectId: ObjectId, holder: Holder | null) =>
+  recorded(() => recordHolder(state, objectId, holder));
+
+type Brought = readonly { readonly objectId: string }[];
+
+/**
+ * `held` without the things withdrawn since: a branch keeps what its cut held, but a deleted photo or
+ * recording is gone from its past too. `brought` lists the ones that are not.
+ */
+export function heldHere(
+  held: readonly Possession[],
+  brought: Brought,
+  { isBrought }: Pick<WorldVisitors, "isBrought">,
+): readonly Possession[] {
+  const kept = new Set(brought.map(({ objectId }) => objectId));
+  return held.filter(({ objectId }) => kept.has(objectId) || !isBrought(objectId));
+}
+
+/** A visitor whose view is taken. One invited only to watch never joins, and sees from `watchesFrom`. */
+export interface VisitorLooker extends VisitorIdentity {
+  readonly watchesFrom?: SpaceId;
+}
+
+/** Where a visitor sees from, null when they are nowhere in the world, and what they know of it. */
+export function visitorStanding(visitors: WorldVisitors, visitor: VisitorLooker) {
+  const body = visitors.body(visitor);
+  return {
+    body,
+    anchor: standingIn(body) ?? visitor.watchesFrom ?? null,
+    senses: sensesOf(visitors, visitor),
+  };
+}
+
+/**
+ * What the world's state says of a visitor and what is around them: where they are, what they know,
+ * who else stands in their room, and who holds the things of `state` or anything the visitor has.
+ */
+export function visitorView(
+  state: WorldState,
+  visitor: VisitorLooker,
+  brought: Brought,
+  visitors: WorldVisitors = visitorsOf(state),
+) {
+  const standing = visitorStanding(visitors, visitor);
+  const held = new Map(
+    [...visitorsOf(state).held(), ...visitors.heldBy([visitor.personaId])].map((one) => [
+      one.objectId,
+      one,
+    ]),
+  );
+  return {
+    ...standing,
+    beside:
+      standing.anchor === null
+        ? []
+        : visitors
+            .standing(standing.anchor)
+            .filter(({ personaId }) => personaId !== visitor.personaId),
+    possessions: heldHere(
+      [...held.values()].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)),
+      brought,
+      visitors,
+    ),
+  };
+}
+
+export type VisitorView = ReturnType<typeof visitorView>;

@@ -209,7 +209,7 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   expect(replay).toMatchObject({
     status: "replayed",
     start: "birth",
-    eventsApplied: 11,
+    eventsApplied: 25,
     revision: "11",
     matchesLive: true,
   });

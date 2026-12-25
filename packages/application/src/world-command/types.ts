@@ -105,8 +105,6 @@ export interface LockedPartitionState {
   readonly utilityAnswer?: unknown;
   readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
   readonly holdings?: VisitorHoldings;
-  /** Who holds what, for the world's games to judge an act that reads no `holdings`. */
-  readonly hands?: VisitorHoldings["possessions"];
   /**
    * The carried tables of games that the state no longer keeps, by key, as a step that threw
    * `GameTableForgottenError` for one had them read from the journal; `null` for one nobody added to.

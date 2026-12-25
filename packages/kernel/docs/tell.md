@@ -13,10 +13,10 @@ recipient, who needs full perception and attention to form a private `hearsay` e
 policy. The statement leaves the subject's physical state unchanged.
 
 Confidence is `floor(base × trust / 10000)`. The base is `testimonyConfidence` from the [belief policy](beliefs.md#the-policy-resource),
-capped by the speaker's confidence in the same proposition when their belief is hearsay.
+capped by the speaker's confidence in the same proposition when their belief is hearsay or a [guess](guesses.md).
 Trust is the recipient's directed trust toward the speaker at the statement's simulation time,
 with `strangerTrust` from the [relationship policy](relationships.md#the-policy-resource) when no edge exists. A zero weight forms no belief.
-A stronger statement can replace a weaker hearsay belief. Further testimony leaves firsthand
+A stronger statement can replace a weaker hearsay belief or guess. Further testimony leaves firsthand
 beliefs intact. An actor that later gains firsthand evidence revises from that episode under the
 ordinary reinforcement and weakening rules.
 

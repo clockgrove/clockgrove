@@ -40,6 +40,7 @@ type VisitorVariant =
   | "pebble-day"
   | "pebble-dark"
   | "bringing"
+  | "planted"
   | "two-players"
   | "amounts"
   | "places";
@@ -50,6 +51,9 @@ const CARRYING_FACTS = [
   { subject: "beacon.axe-01", fact: "size", value: "armful" },
   { subject: "beacon.chest", fact: "size", value: "hand" },
 ];
+
+/** What the `planted` world calls its hammer, and its desk, which only touch finds. */
+export const PLANTED = { held: "Relic 4f2a", found: "Niche 9c1d" };
 
 /** Makes things of the lighthouse amounts, each a stack of units of a kind of its own. */
 export async function comeInAmounts(
@@ -91,10 +95,48 @@ export async function comeInAmounts(
 export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
   const carrying = asked === "dark-carrying";
   const variant = carrying ? "dark" : asked;
-  const source = await buildVisitorWorldSource(variant === "sight" || variant === "sound");
+  const source = await buildVisitorWorldSource(
+    variant === "sight" || variant === "sound" || variant === "planted",
+  );
   const pebble = variant === "pebble-day" || variant === "pebble-dark";
   const dark = variant === "dark" || variant === "media";
-  if (variant === "amounts") {
+  if (variant === "planted") {
+    // Names found nowhere else, so an answer that holds one says what its reader may not know.
+    const path = "policies/visitors.json";
+    const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+    const bytes = encodeResource({
+      ...visitors,
+      entities: visitors.entities.map((item) => {
+        if (item.id === "beacon.hammer") return { ...item, name: PLANTED.held };
+        return item.id === "beacon.desk"
+          ? { ...item, name: PLANTED.found, discoverBy: "touch" }
+          : item;
+      }),
+      // A game that starts with the world takes in whoever arrives.
+      games: [
+        {
+          id: "vigil",
+          name: "Vigil",
+          about: "Keep the light.",
+          players: { min: 1, max: 4 },
+          start: { on: "world" },
+          endings: [
+            {
+              id: "dawn",
+              name: "Dawn",
+              how: "Time passes.",
+              says: "It is dawn.",
+              when: { is: "elapsed", ms: 1_000_000_000 },
+              result: "win",
+            },
+          ],
+        },
+      ],
+    });
+    source.resources[path] = bytes;
+    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+      await sha256Hex(bytes);
+  } else if (variant === "amounts") {
     await comeInAmounts(source, { "axe-01": ["log", 20], hammer: ["coin", 12] });
     source.manifest.expectedSeedProjectionHash =
       "fc7b2bb7c4dfe00792be39bb7b1e21ee478078edf229c688ce22452b318ae9c7";

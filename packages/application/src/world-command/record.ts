@@ -32,6 +32,7 @@ import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { VISITOR_MOBILITY } from "../visitor/events.js";
 import type { Movement, PutDown } from "../visitor/mobility.js";
+import { recordsFacts, recordVisitorFacts } from "../visitor/registered.js";
 import { settleVisitorSenses } from "../visitor/senses.js";
 import { encodeWorldContinuation } from "../world-continuation.js";
 import {
@@ -154,14 +155,29 @@ export function appendControl(
     for (const draft of sensory.events) events.push({ ...envelope, ...draft });
   }
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
-  const next = changed ?? movement?.next;
+  // The events say what became of the visitor and what they changed, live as in a replay. What the act
+  // used up was let go and is gone from the state it made, so nothing holds it there.
+  const recorded = (state: WorldState) => {
+    const letGo = putDown?.payloads.map(({ objectIds }) => objectIds[0]!) ?? [];
+    const things = new Set(letGo.length > 0 ? state.entities.map(({ objectId }) => objectId) : []);
+    // What was let go is recorded first, one event for each.
+    return events
+      .filter((_, index) => index >= letGo.length || things.has(letGo[index]!))
+      .reduce(recordVisitorFacts, state);
+  };
+  const made = changed ?? movement?.next;
+  const next = made && recorded(made);
   const mobility = (movement ?? hands ?? putDown)?.evidence;
-  const live = next ? locked.live?.move(next, remaining) : locked.live?.unchanged();
+  const live = next
+    ? locked.live?.move(next, remaining)
+    : events.some(({ type }) => recordsFacts(type))
+      ? locked.live?.record(recorded)
+      : locked.live?.unchanged();
   const after = live
     ? undefined
     : next
       ? { ...locked.document, state: next, ...(remaining && { schedules: remaining }) }
-      : locked.document;
+      : { ...locked.document, state: recorded(locked.document.state) };
   const state = live?.state ?? encodePartitionState(after!);
   return {
     outcome: "committed",
@@ -172,7 +188,10 @@ export function appendControl(
     ...(live && { rowChanges: live.rowChanges }),
     ...(dispatches && { dispatches }),
     ...(lifecycle.length && {
-      startingThings: thingsBefore(lifecycle, thingsOf(versionOf(locked.document.state))),
+      startingThings: thingsBefore(
+        lifecycle,
+        thingsOf(locked.live?.found ?? versionOf(locked.document.state)),
+      ),
     }),
     schedules:
       lifecycle.length || remaining

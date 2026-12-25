@@ -3,11 +3,8 @@
 // test-claim: Two visitors divide, give, trade and join what comes in amounts, and what each then
 //   holds, and every event of it, is alike on today's journal and on a place's memory
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import {
-  currentVisitorView,
-  PostgreSqlPlaceJournal,
-  PostgreSqlWorldOwnerReader,
-} from "@clockgrove/persistence";
+import { visitorsOf } from "@clockgrove/kernel";
+import { PostgreSqlPlaceJournal, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
@@ -113,31 +110,24 @@ async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSql
   );
 
   // Read back from the rows, by the visitor's own hands.
-  const through = BigInt(
-    await sql("SELECT covered_head_sequence FROM clockgrove.partition_states"),
-  );
   return withClient(fixture.environment, async (client) => {
     const owner = await new PostgreSqlWorldOwnerReader(client).hydrate(authorization, scope);
     const amounts = new Map(
       owner.document.state.entities.map(({ objectId, resource }) => [objectId, resource]),
     );
-    const held = async (who: typeof reader) => {
-      const by = { ...authorization, principalId: who.principalId };
-      const view = await currentVisitorView(client, by, { ...scope, ...who }, through);
-      return view.possessions
-        .flatMap(({ objectId, holder }) => {
+    const held = ({ personaId }: typeof reader) =>
+      visitorsOf(owner.document.state)
+        .heldBy([personaId])
+        .map(({ objectId }) => {
           const amount = amounts.get(objectId);
-          return holder.kind === "persona" && holder.personaId === who.personaId
-            ? [`${amount?.quantity} ${amount?.kind}`]
-            : [];
+          return `${amount?.quantity} ${amount?.kind}`;
         })
         .sort();
-    };
     const events = await sql(
       `SELECT jsonb_agg(jsonb_build_array(command_id,event_type,payload) ORDER BY partition_sequence)
         FROM clockgrove.events`,
     );
-    return { hands: { reader: await held(reader), alice: await held(alice) }, events };
+    return { hands: { reader: held(reader), alice: held(alice) }, events };
   });
 }
 

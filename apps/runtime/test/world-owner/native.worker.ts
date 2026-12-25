@@ -3,11 +3,11 @@ import type {
   ConversationParticipant,
   ConversationResponder,
   CrisisReferralPolicy,
-  EventlessContinuationCommit,
   IngestionPorts,
   JournalExecuteResult,
   ModerationShadowPolicy,
   ShadowDecider,
+  UnshownCommit,
   WakeTriagePolicy,
 } from "@clockgrove/application";
 import {
@@ -1460,14 +1460,11 @@ export class SpaceDO extends ProductionSpaceDO {
     await this.settledRules();
     return { settled: true };
   }
-  protected override async scheduleRulePass(
-    result: JournalExecuteResult,
-    eventlessContinuation?: EventlessContinuationCommit,
-  ) {
+  protected override async scheduleRulePass(result: JournalExecuteResult, unshown?: UnshownCommit) {
     if ((this.environment as NativeEnvironment).NATIVE_SKIP_RULE_PASS) return;
     const commandId = result.events[0]?.commandId;
     if (commandId !== undefined) this.ruleResults.set(commandId, result);
-    await super.scheduleRulePass(result, eventlessContinuation);
+    await super.scheduleRulePass(result, unshown);
   }
   protected override async rulePass() {
     if (this.rulePassGate) {
