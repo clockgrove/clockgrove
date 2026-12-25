@@ -9,9 +9,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { gitEnvironment } from "../../packages/create-clockgrove/src/git.mjs";
 
-const root = fileURLToPath(new URL("../../", import.meta.url));
+const root = fileURLToPath(new URL("../../../", import.meta.url));
 const COMMONS = "docs/protocols/mcp/guest-shared-play/commons.md";
 const GUEST = "apps/runtime/src/guest-tools";
 const RECORDED = "apps/runtime/test/goldens/guest-mcp-surface/tools/shared_commons";
@@ -43,24 +42,28 @@ it("merges two features that each add an act, its words and a sentence", async (
 }) => {
   const directory = await mkdtemp(path.join(tmpdir(), "clockgrove-features-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  const env = { ...gitEnvironment(), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
-  const run = (command, ...args) => {
+  // A caller's own GIT_DIR (a hook's, say) must never point this at its repository.
+  const own = Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"));
+  const env: NodeJS.ProcessEnv = Object.fromEntries(own);
+  Object.assign(env, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" });
+  const run = (command: string, ...args: string[]) => {
     const result = spawnSync(command, args, { cwd: directory, encoding: "utf8", env });
     expect(result.status, result.stdout + result.stderr).toBe(0);
     return result.stdout.trim();
   };
-  const git = (...args) =>
+  const git = (...args: string[]) =>
     run("git", "-c", "user.name=Feature", "-c", "user.email=feature@example.invalid", ...args);
   /** Writes what `change` makes of a file, or of nothing. */
-  const put = async (file, change) => {
+  const put = async (file: string, change: (text: string) => string) => {
     const at = path.join(directory, file);
     await mkdir(path.dirname(at), { recursive: true });
     await writeFile(at, change(await readFile(at, "utf8").catch(() => "")));
   };
   git("clone", "--quiet", "--shared", root, ".");
-  env.CONTRACT_BASE_COMMIT = git("rev-parse", "HEAD");
+  const base = git("rev-parse", "HEAD");
+  env.CONTRACT_BASE_COMMIT = base;
   for (const { id, act, beside, says } of features) {
-    git("checkout", "--quiet", "-b", id, env.CONTRACT_BASE_COMMIT);
+    git("checkout", "--quiet", "-b", id, base);
     await put(
       `apps/runtime/test/guest-shared-words/${id}.ts`,
       () => 'export const words = { unreached: "A made-up family." };\n',
@@ -82,13 +85,13 @@ it("merges two features that each add an act, its words and a sentence", async (
     // The sentence ends its paragraph, and the budget line below makes room for it.
     await put(COMMONS, (text) => {
       const end = text.indexOf("\n", text.indexOf(beside));
-      const room = (_, words) => `(${Number(words) + says.split(" ").length})`;
+      const room = (_: string, words: string) => `(${Number(words) + says.split(" ").length})`;
       return `${text.slice(0, end)} ${says}${text.slice(end).replace(/\((\d+)\)/u, room)}`;
     });
     git("add", "--all");
     git("commit", "--quiet", "-m", id);
   }
-  git("merge", "--quiet", "--no-ff", "-m", "merge", features[0].id);
+  git("merge", "--quiet", "--no-ff", "-m", "merge", features[0]!.id);
   run("node", "scripts/check-doc-budgets.mjs");
   for (const modules of ["node_modules", "apps/runtime/node_modules"])
     await symlink(path.join(root, modules), path.join(directory, modules));
