@@ -348,7 +348,7 @@ it("knows a visitor by its deeds in the light, and by their noise in the dark, l
   expect(await acts(true, [strike])).toEqual({ keeper: noise, porter: next, smith: noise });
 });
 
-it("sees another's loose thing put straight into the visitor's bag as taken, once", async () => {
+it("sees another's thing taken once, put into the visitor's bag or already in a bag it picks up", async () => {
   const bag = { objectId: "bag", spaceId: hall, archetypeId: "thing@1" };
   const start = createWorldState({
     ...birth,
@@ -361,24 +361,46 @@ it("sees another's loose thing put straight into the visitor's bag as taken, onc
       ...birth.entities,
     ],
   } as never);
-  const inBag = (kind: string) => move({ kind, ...jar, containerId: "bag" }, ["bag"]);
+  const inBag = (kind: string, held = ["bag"]) => move({ kind, ...jar, containerId: "bag" }, held);
   const { mobility, entities } = visitors(false);
   const allowed = { ...mobility.bindings[0]!.rules, placeInContainer: allow };
-  const beliefs = await acts(
-    false,
-    [inBag("placeInContainer"), inBag("removeFromContainer")],
-    start,
-    {
+  const believed = (steps: readonly Act[], from = start, open = true) =>
+    acts(false, steps, from, {
       carrying: true,
       entities: [...entities, named("bag")],
       mobility: {
         ...mobility,
         archetypes: [{ id: "thing", mobility: "world", container: { open: true } }],
         bindings: [{ ...mobility.bindings[0]!, rules: { ...allowed, removeFromContainer: allow } }],
+        lids: [{ objectId: "bag", open }],
       },
-    },
+    });
+  const taken = (deed: object) => ({
+    keeper: [["took", deed]],
+    porter: [],
+    smith: [["took", deed]],
+  });
+  expect(await believed([inBag("placeInContainer"), inBag("removeFromContainer")])).toEqual(
+    taken(what),
   );
-  expect(beliefs).toEqual({ keeper: [["took", what]], porter: [], smith: [["took", what]] });
+  // Left in a bag that is nobody's, the jar is taken with the bag, and not again out of it.
+  const bagged = [
+    inBag("placeInContainer", []),
+    move({ kind: "pickup", objectId: "bag" }, []),
+    inBag("removeFromContainer"),
+  ];
+  expect(await believed(bagged)).toEqual(taken({ ...what, atRevision: 9 }));
+  // Nobody sees what a shut bag holds.
+  const shut = createWorldState({
+    ...start,
+    entities: start.entities.map((entity) =>
+      entity.objectId === "jar"
+        ? { ...entity, containment: { ...entity.containment, containerId: "bag" } }
+        : entity,
+    ),
+  } as never);
+  expect(await believed([bagged[1]!], shut)).toEqual(taken(what));
+  expect(await believed([bagged[1]!], shut, false)).toEqual({ keeper: [], porter: [], smith: [] });
 });
 
 it("rebuilds a trade as agreed up to a cursor that stands between its two transfers", async () => {

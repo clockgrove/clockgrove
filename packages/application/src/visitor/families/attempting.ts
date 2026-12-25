@@ -33,7 +33,7 @@ import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { WORLD_COMMAND_ID_STREAM } from "../../world-command/types.js";
 import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
 import { confirmationOf, confirming } from "../confirming.js";
-import { deedOfUse, perceiveDeed, type RecordedDeed } from "../deeds.js";
+import { deedOfUse, perceiveDeeds, type RecordedDeed } from "../deeds.js";
 import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
 import { joined } from "../reading.js";
 
@@ -537,7 +537,7 @@ function perceived(event: Omit<RecordedVisitorEvent, "type">): PerceiveRecorded 
   const { transition } = effect;
   if (!transition) return () => undefined;
   const { targetId, spaceId } = transition;
-  if (deed) return perceiveDeed(event, deed, { targetId, spaceId });
+  if (deed) return perceiveDeeds(event, [deed], { targetId, spaceId });
   return (state, policy, options) =>
     perceiveVisitorUse(state, { commandId, eventId, targetId, spaceId }, policy, options);
 }

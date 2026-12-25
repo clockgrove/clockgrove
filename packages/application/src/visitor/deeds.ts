@@ -1,10 +1,12 @@
 import { DEFAULT_DEED_POLICY } from "@clockgrove/contracts";
 import {
+  containerOpen,
   type DoneDeed,
   isCharacter,
   type MobilityAction,
   ownerOfThing,
   perceiveVisitorDeed,
+  thingsInside,
   type VisitorUseTransition,
   visitorDark,
   visitorInventory,
@@ -67,14 +69,35 @@ export function deedOfUse(
     : recorded(act, { kind, ownerId, thingId: targetId });
 }
 
-/** What moving a thing did: took another's, gave one, or gave one back to whoever it belongs to. */
-export function deedOfMove(
+/**
+ * What moving a thing did, to it and then to each thing that went along in plain view inside it: a
+ * bag that is nobody's can hold what is another's. A gift is of the whole.
+ */
+export function deedsOfMove(
   act: VisitorAct,
   held: Held,
   action: Exclude<MobilityAction, { kind: "crossSpace" }>,
+): readonly RecordedDeed[] {
+  const inside = thingsInside(act.state, action.objectId, (container) =>
+    containerOpen(act.policy.mobility, container),
+  );
+  return [
+    deedOfMove(act, held, action, action.objectId) ?? [],
+    inside.flatMap((thingId) => {
+      const deed = deedOfMove(act, held, action, thingId);
+      return deed === undefined || deed.kind === "gave" ? [] : { ...deed, inside: true as const };
+    }),
+  ].flat();
+}
+
+/** What moving a thing did to `thingId`: took another's, gave it, or gave it back to its owner. */
+function deedOfMove(
+  act: VisitorAct,
+  held: Held,
+  action: Exclude<MobilityAction, { kind: "crossSpace" }>,
+  thingId: string,
 ): RecordedDeed | undefined {
   if (!act.perception) return undefined;
-  const { objectId: thingId } = action;
   const ownerId = ownerIn(act, thingId);
   // What the visitor already had on it, it took before, however it carries it now.
   const taken = () =>
@@ -106,14 +129,14 @@ export function deedOfMove(
   }
 }
 
-/** How a recorded act's deed is perceived; the act's `loud` uses are heard as well as seen. */
-export function perceiveDeed(
+/** How a recorded act's deeds are perceived; the act's `loud` uses are heard as well as seen. */
+export function perceiveDeeds(
   {
     eventId,
     commandId,
     attribution,
   }: Pick<RecordedVisitorEvent, "eventId" | "commandId" | "attribution">,
-  { lit, ...deed }: RecordedDeed,
+  deeds: readonly RecordedDeed[],
   where: {
     readonly type?: "visitor.mobility";
     readonly targetId: string;
@@ -129,8 +152,9 @@ export function perceiveDeed(
         ...where,
         eventId,
         commandId,
-        deed: { ...deed, doerId },
-        lit,
+        deeds: deeds.map(({ lit: _lit, ...deed }) => ({ ...deed, doerId })),
+        // One act is done in one light.
+        lit: deeds.some(({ lit }) => lit),
         audible: where.type === undefined,
       },
       policy,

@@ -21,6 +21,8 @@ characters: they have needs or a conversation mode. A visitor is a person too, n
 A thing is whose the pack says, else the character's that has it on it. A loose thing nobody owns
 makes no deed, nor does an act on one's own thing, either transfer of a settled trade, or moving or
 setting down what the doer already had on it. Putting a thing in what the doer carries is taking it.
+What goes along inside a moved thing is taken or returned too, each a deed of its own whose ID also
+hashes the thing's; one sees it only clearly, and not in a visitor's shut container.
 `part` marks some of a thing, with the rest still there. The doer forms no belief about its own
 deed.
 
@@ -55,7 +57,7 @@ room a visitor's act is only heard.
 
 What is learned later joins what is held. Surer evidence replaces the confidence and source. Of each
 fact the surer account stands and keeps its own source, and an owner goes with the thing it was said
-of; a person replaces a height, and a height nobody. Of two people, the surer wins. A deed believed
+of, and a sound counts only if surer than any place held; a person replaces a height, and a height nobody. Of two people, the surer wins. A deed believed
 is never undone by a doubt. What repairs it is another deed.
 
 ## Telling

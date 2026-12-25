@@ -26,7 +26,7 @@ import {
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct, withPerceptions } from "./act.js";
-import { deedOfMove, perceiveDeed, type RecordedDeed } from "./deeds.js";
+import { deedsOfMove, perceiveDeeds, type RecordedDeed } from "./deeds.js";
 import { VISITOR_TRANSITION } from "./events.js";
 import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
 
@@ -217,8 +217,8 @@ export function refusedMovement(
 export function moveThing(act: VisitorAct, held: Held, action: LocalAction): WorldCommandAppend {
   const moved = movePossessions(act, held, action);
   if (!moved.ok) return refusedMovement(moved);
-  const deed = deedOfMove(act, held, action);
-  const movement = deed ? { ...moved, payload: { ...moved.payload, deed } } : moved;
+  const deeds = deedsOfMove(act, held, action);
+  const movement = deeds.length ? { ...moved, payload: { ...moved.payload, deeds } } : moved;
   const append = act.append(VISITOR_TRANSITION, null, {
     movement,
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
@@ -239,11 +239,11 @@ export function moveThing(act: VisitorAct, held: Held, action: LocalAction): Wor
 export function recoverMobility(
   event: Omit<RecordedVisitorEvent, "type">,
 ): PerceiveRecorded | undefined {
-  const { action, spaceId, deed } = event.payload as Movement["payload"] & {
-    readonly deed?: RecordedDeed;
+  const { action, spaceId, deeds } = event.payload as Movement["payload"] & {
+    readonly deeds?: readonly RecordedDeed[];
   };
-  return deed && action.kind !== "crossSpace"
-    ? perceiveDeed(event, deed, { type: "visitor.mobility", targetId: action.objectId, spaceId })
+  return deeds && action.kind !== "crossSpace"
+    ? perceiveDeeds(event, deeds, { type: "visitor.mobility", targetId: action.objectId, spaceId })
     : undefined;
 }
 

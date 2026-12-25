@@ -9,7 +9,7 @@ import {
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling, withPerceptions } from "../act.js";
 import { confirmationOf, confirming } from "../confirming.js";
-import { deedOfUse, perceiveDeed, type RecordedDeed } from "../deeds.js";
+import { deedOfUse, perceiveDeeds, type RecordedDeed } from "../deeds.js";
 import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { joined, textsIn } from "../reading.js";
@@ -48,7 +48,7 @@ export function replayRecordedUse(state: WorldState, payload: unknown): WorldSta
 function perceived(event: Omit<RecordedVisitorEvent, "type">): PerceiveRecorded {
   const { eventId, commandId } = event;
   const { targetId, spaceId, deed } = event.payload as VisitorUsePayload;
-  if (deed) return perceiveDeed(event, deed, { targetId, spaceId });
+  if (deed) return perceiveDeeds(event, [deed], { targetId, spaceId });
   return (state, policy, options) =>
     perceiveVisitorUse(state, { commandId, eventId, targetId, spaceId }, policy, options);
 }

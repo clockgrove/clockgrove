@@ -33,7 +33,7 @@ import {
 import {
   agreedTransfers,
   type DoneDeed,
-  deedOfEvent,
+  deedsOfEvent,
   hearDeed,
   type ObservedDeed,
   reviseDeedBelief,
@@ -101,8 +101,8 @@ interface Testimony {
 export interface PerceivedCognition extends RecordedPerception {
   readonly sourceSequence?: number;
   readonly testimony?: Testimony;
-  /** What an episode's owner could tell of the deed it saw or heard done. */
-  readonly deed?: ObservedDeed;
+  /** What an episode's owner could tell of each deed it saw or heard done. */
+  readonly deeds?: readonly ObservedDeed[];
   readonly holder?: EvidenceHolder;
   readonly observedShelter?: string;
   readonly seekingFood?: string | null;
@@ -202,8 +202,8 @@ function perceive(
   const agreed = agreedTransfers([...events, ...following]);
   for (const source of events) {
     const done = agreed.has(source.eventId)
-      ? undefined
-      : deedOfEvent(state, source.kernelEvent, perception.deeds ?? DEFAULT_DEED_POLICY);
+      ? []
+      : deedsOfEvent(state, source.kernelEvent, perception.deeds ?? DEFAULT_DEED_POLICY);
     state = replayWorldEvents(state, [source.kernelEvent]);
     if (source.kernelEvent.type === "lifecycle.died")
       ownerDeaths.set(source.kernelEvent.payload.objectId, {
@@ -282,9 +282,9 @@ export function perceiveVisitorUse(
   ];
 }
 
-/** A visitor's act that did a deed. A visitor is a person of the world with no body in it. */
+/** A visitor's act that did one deed or more. A visitor is a person of the world with no body in it. */
 export interface VisitorDeedSource extends UseSource {
-  readonly deed: DoneDeed;
+  readonly deeds: readonly DoneDeed[];
   /** Whether the room was lit enough to see it done. */
   readonly lit: boolean;
   /** Whether it was loud enough to hear, as a use is; a hand closing on a thing is not. */
@@ -292,18 +292,18 @@ export interface VisitorDeedSource extends UseSource {
 }
 
 /**
- * A visitor's deed as those about it took it in: seen in the light, and heard by whoever did not
+ * A visitor's deeds as those about it took it in: seen in the light, and heard by whoever did not
  * see it. Each observer perceives the event once, by the better of the two senses.
  */
 export function perceiveVisitorDeed(
   state: WorldState,
-  { deed, lit, audible, ...source }: VisitorDeedSource,
+  { deeds, lit, audible, ...source }: VisitorDeedSource,
   policy: WorldPerceptionPolicy,
   options: PerceiveOptions = {},
 ): PerceivedCognition[] {
   const declared = new Set(policy.actors);
   const by = (modality: "sight" | "sound") =>
-    perceiveWorldEvent(state, { ...source, modality }, policy, declared, deed);
+    perceiveWorldEvent(state, { ...source, modality }, policy, declared, deeds);
   const heard = audible ? by("sound") : { perceptions: [], episodes: [] };
   const seen = lit ? by("sight") : { perceptions: [], episodes: [] };
   const eyes = new Set(
@@ -506,12 +506,8 @@ export function reviseWorldBeliefs(
       revisions.push(revision);
       histories.set(beliefId, [...(histories.get(beliefId) ?? []), revision]);
     };
-    const deed =
-      entry.deed ??
-      (testimony === undefined
-        ? undefined
-        : toldDeed(testimony, episode, owner, beliefs, histories, trust));
-    if (deed !== undefined) {
+    const told = testimony && toldDeed(testimony, episode, owner, beliefs, histories, trust);
+    for (const deed of entry.deeds ?? (told === undefined ? [] : [told])) {
       const beliefId = beliefIdOf(beliefs.scope.worldId, owner, {
         subject: deed.deedId,
         relation: deed.kind,

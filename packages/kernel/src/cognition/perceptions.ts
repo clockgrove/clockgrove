@@ -31,7 +31,7 @@ import { sha256Hex } from "../perception/sha256.js";
 import {
   agreedTransfers,
   type DoneDeed,
-  deedOfEvent,
+  deedsOfEvent,
   installedDeedPolicy,
   type ObservedDeed,
   observeDeed,
@@ -183,8 +183,8 @@ export function foldWorldPerceptions(
   let state = stateBefore;
   for (const source of events) {
     const done = agreed.has(source.eventId)
-      ? undefined
-      : deedOfEvent(state, source.kernelEvent, policy.deeds ?? DEFAULT_DEED_POLICY);
+      ? []
+      : deedsOfEvent(state, source.kernelEvent, policy.deeds ?? DEFAULT_DEED_POLICY);
     state = replayWorldEvents(state, [source.kernelEvent]);
     const perceived = perceiveWorldEvent(state, source, policy, declared, done);
     perceptions.push(
@@ -273,14 +273,14 @@ export interface UseSource {
   readonly modality?: "sound" | "sight";
 }
 
-/** An episode, with what its owner could tell of the deed it is about. */
+/** An episode, with what its owner could tell of each deed it is about. */
 export interface PerceivedEpisode extends RecordedPerception {
-  readonly deed?: ObservedDeed;
+  readonly deeds?: readonly ObservedDeed[];
 }
 
 /**
  * One event's perceptions, in observer order, and the episodes they form, in the same order,
- * resolved against `state`, the state after the event. `done` is the deed the event did, if any.
+ * resolved against `state`, the state after the event. `done` is the deeds the event did, if any.
  * Internal to the cognition folds.
  */
 export function perceiveWorldEvent(
@@ -288,7 +288,7 @@ export function perceiveWorldEvent(
   source: PerceptionSourceEvent | UseSource,
   policy: WorldPerceptionPolicy,
   declared: ReadonlySet<string>,
-  done?: DoneDeed,
+  done: readonly DoneDeed[] = [],
 ): {
   readonly perceptions: RecordedPerception[];
   readonly episodes: PerceivedEpisode[];
@@ -314,6 +314,7 @@ export function perceiveWorldEvent(
             regionIds: [],
           },
         };
+  const [first] = done;
   const { shelterVisit } = input;
   const result = {
     perceptions,
@@ -357,26 +358,27 @@ export function perceiveWorldEvent(
       perceived:
         reason.heardIn !== undefined
           ? { spaceId: reason.heardIn, regionIds: [], actorId: null, targetId: null }
-          : done === undefined
+          : first === undefined
             ? whole
-            : perceivedOfDeed(whole, done, sense, reason.observerId),
+            : perceivedOfDeed(whole, first, sense, reason.observerId),
     });
     perceptions.push({ commandId: source.commandId, draft });
-    const deed =
-      done &&
-      observeDeed(
-        done,
-        state.worldId,
-        spaceId,
-        decodePerceptionRecorded(draft.payload),
-        policy.deeds ?? DEFAULT_DEED_POLICY,
-      );
-    const episode = formEpisode(draft) ?? (deed && formDeedEpisode(draft));
+    const deeds = done.flatMap(
+      (deed) =>
+        observeDeed(
+          deed,
+          state.worldId,
+          spaceId,
+          decodePerceptionRecorded(draft.payload),
+          policy.deeds ?? DEFAULT_DEED_POLICY,
+        ) ?? [],
+    );
+    const episode = formEpisode(draft) ?? (deeds.length > 0 ? formDeedEpisode(draft) : undefined);
     if (episode !== undefined)
       formed.push({
         commandId: source.commandId,
         draft: episode,
-        ...(deed === undefined ? {} : { deed }),
+        ...(deeds.length === 0 ? {} : { deeds }),
       });
   }
   return result;

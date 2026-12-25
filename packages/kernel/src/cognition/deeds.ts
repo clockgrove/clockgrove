@@ -44,11 +44,13 @@ export function installedDeedPolicy(
 
 /**
  * The ID of the deed one committed event did: `deed:` and the SHA-256 of the canonical
- * `["deed", worldId, sourceEventId]`, so all who believe something of it mean the same deed. A
- * story of a deed that never was names any source of its own.
+ * `["deed", worldId, sourceEventId]`, so all who believe something of it mean the same deed. What
+ * the event did to a thing inside the one it moved is a deed apart, whose hash ends in that thing's
+ * ID. A story of a deed that never was names any source of its own.
  */
-export function deedIdOf(worldId: string, sourceEventId: string): string {
-  return `deed:${sha256Hex(canonicalBytes(["deed", worldId, sourceEventId]))}`;
+export function deedIdOf(worldId: string, sourceEventId: string, insideId?: string): string {
+  const named = ["deed", worldId, sourceEventId, ...(insideId === undefined ? [] : [insideId])];
+  return `deed:${sha256Hex(canonicalBytes(named))}`;
 }
 
 /** A deed as it was truly done. No character reads one: each observes it (`observeDeed`). */
@@ -60,6 +62,8 @@ export interface DoneDeed {
   /** Absent for a deed done to a person. */
   readonly thingId?: string;
   readonly part?: true;
+  /** The thing was inside the one the event moved, and went with it. */
+  readonly inside?: true;
 }
 
 /** Whether an entity is someone: it has needs of its own, or can be talked with. */
@@ -89,6 +93,23 @@ export function ownerOfThing(
   return Object.hasOwn(policy.owners, thingId) ? policy.owners[thingId] : keeperOf(state, thingId);
 }
 
+/** All that is inside `thingId`, however deep, through each container that `opens` lets one see in. */
+export function thingsInside(
+  state: WorldState,
+  thingId: string,
+  opens: (container: WorldEntity) => boolean = () => true,
+): string[] {
+  const within = new Set([thingId]);
+  for (const id of within) {
+    const holder = entityOf(state, id);
+    if (holder === undefined || !opens(holder)) continue;
+    for (const { objectId, containment } of state.entities)
+      if (containment?.containerId === id) within.add(objectId);
+  }
+  within.delete(thingId);
+  return [...within];
+}
+
 /**
  * The IDs of the transfers among `events` that settled a trade, which both sides agreed to: the two
  * its `trade.settled` follows in the same command (`packages/domain/src/trades.ts`).
@@ -111,15 +132,36 @@ export function agreedTransfers(
 }
 
 /**
- * The deed a committed event did, or undefined: a character ate of, took from, took away or did
- * away with what is another's, gave another something, or put another's thing back where that
- * other keeps things. `before` is the state the event met. The caller passes over a trade's
- * transfers (`agreedTransfers`).
+ * The deeds a committed event did: what it did to the thing it names, then to each thing that went
+ * along inside it, for a bag that is nobody's can hold what is another's. A gift is of the whole.
  */
-export function deedOfEvent(
+export function deedsOfEvent(
   before: WorldState,
   event: WorldEvent,
   policy: DeedPolicy,
+): readonly DoneDeed[] {
+  const whole = deedOfEvent(before, event, policy);
+  const deeds = whole === undefined ? [] : [whole];
+  if (!CARRIES.has(event.type)) return deeds;
+  const { objectId } = event.payload as { readonly objectId: string };
+  for (const id of thingsInside(before, objectId)) {
+    const deed = deedOfEvent(before, event, policy, id);
+    if (deed !== undefined && deed.kind !== "gave") deeds.push({ ...deed, inside: true });
+  }
+  return deeds;
+}
+
+/**
+ * The deed a committed event did, or undefined: a character ate of, took from, took away or did
+ * away with what is another's, gave another something, or put another's thing back where that
+ * other keeps things. `before` is the state the event met. The caller passes over a trade's
+ * transfers (`agreedTransfers`). With `insideId`, the deed done to that thing inside the one moved.
+ */
+function deedOfEvent(
+  before: WorldState,
+  event: WorldEvent,
+  policy: DeedPolicy,
+  insideId?: string,
 ): DoneDeed | undefined {
   let doerId: string | undefined = event.attribution.effectiveActorId;
   let thingId: string;
@@ -155,6 +197,7 @@ export function deedOfEvent(
     default:
       return undefined;
   }
+  thingId = insideId ?? thingId;
   if (doerId === undefined || !isCharacter(entityOf(before, doerId))) return undefined;
   if (thingId === doerId) return undefined;
   const ownerId = ownerOfThing(before, policy, thingId);
@@ -182,12 +225,13 @@ export function deedOfEvent(
   return { kind, doerId, ownerId, thingId, ...share };
 }
 
-const MOVES: ReadonlySet<string> = new Set([
+/** The events that move a thing with all that is inside it, and those that move a thing at all. */
+const CARRIES: ReadonlySet<string> = new Set([
   "containment.put",
   "containment.removed",
   "containment.transferred",
-  "resource.transferred",
 ]);
+const MOVES: ReadonlySet<string> = new Set([...CARRIES, "resource.transferred"]);
 
 function leavesSome(before: WorldState, thingId: string, quantity: number): boolean {
   return (entityOf(before, thingId)?.resource?.quantity ?? 0) > quantity;
@@ -229,7 +273,7 @@ export function perceivedOfDeed<T>(
  * senses cannot tell that a deed was done. In full sight it knows what was done, to what, whose it
  * was and who did it; in poor sight, only that it was done there. A sound tells the kind of a noisy
  * deed and, in the same room, the place; from another room, only where the hearer stood and which
- * way it came from. It never tells who. One who is shoved knows it was itself. No other sense tells
+ * way it came from. It never tells who. What went along inside a thing is told only by clear sight. One who is shoved knows it was itself. No other sense tells
  * a deed from an act on one's own things.
  */
 export function observeDeed(
@@ -241,11 +285,12 @@ export function observeDeed(
 ): ObservedDeed | undefined {
   const observerId = perception.provenance.ownerActorId;
   const { perceived, modality, detailLevel } = perception;
-  const { kind, doerId, ownerId, thingId, part } = done;
+  const { kind, doerId, ownerId, thingId, part, inside } = done;
   if (perceived === undefined || detailLevel === "none" || observerId === doerId) return undefined;
+  if (inside && (modality !== "sight" || detailLevel === "reduced")) return undefined;
   const at = perceived.simulationTime;
   const known = (source: DeedSource, confidence: number, rest: Partial<BelievedDeed>) => ({
-    deedId: deedIdOf(worldId, perception.sourceEventId),
+    deedId: deedIdOf(worldId, perception.sourceEventId, inside && thingId),
     kind,
     confidence,
     deed: { at, atRevision: perception.sourceRevision, ...rest, source, since: at },
@@ -421,13 +466,13 @@ function mergeDeeds(held: HeldDeed, next: ObservedDeed): HeldDeed | undefined {
   const taken = new Set<DeedFact>();
   for (const fact of DEED_FACTS) {
     const [mine, theirs] = [factOf(held, fact), factOf(next, fact)];
+    // Where a sound came from adds nothing to a place known as surely.
+    const rival = mine ?? (fact === "heard" ? factOf(held, "placeId") : undefined);
     if (
       fact === "ownerId" && otherThing(before, after)
         ? // Whose it was goes with the thing it was said of.
           taken.has("thingId")
-        : fact === "heard"
-          ? mine === undefined && theirs !== undefined && before.placeId === undefined
-          : theirs !== undefined && (mine === undefined || theirs.confidence > mine.confidence)
+        : theirs !== undefined && (rival === undefined || theirs.confidence > rival.confidence)
     )
       taken.add(fact);
     const takes = taken.has(fact);

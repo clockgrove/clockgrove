@@ -251,7 +251,13 @@ describe("perceiving", () => {
       await believed([trade[0]]),
       await believed(trade),
       await believed(trade, { following: 1 }),
-    ]).toEqual([["took jar"], [], ["took jar"], ["took crate"], [], []]);
+      // The shelf is nobody's, but the keeper's jar stands on it.
+      await believed([
+        put("shelf"),
+        ["containment.put", { objectId: "shelf", containerId: "bag" }],
+        ["containment.removed", { objectId: "jar", containerId: "shelf" }],
+      ]),
+    ]).toEqual([["took jar"], [], ["took jar"], ["took crate"], [], [], ["took jar"]]);
   });
 
   it("learns of a deed told only from the whole of what was said", async () => {
@@ -418,6 +424,23 @@ describe("telling", () => {
     porter.learn(word("baker", { thingId: "vase" }, 10000, 500));
     expect(porter.belief.deed).toMatchObject({ thingId: "vase", placeId: "hall" });
     expect(porter.belief.deed).not.toHaveProperty("ownerId");
+  });
+
+  it("credits a sound to the surer of two who tell of it, whoever told it first", () => {
+    const [porter, smith, cook] = [mind("porter"), mind("smith"), mind("cook")];
+    porter.learn(sensed({ ...theft, kind: "broke" }, "sound", "full", "yard", "porter")!);
+    smith.learn(hears("porter", "smith", porter.belief, 200));
+    cook.learn(hears("smith", "cook", smith.belief, 300));
+    cook.learn(hears("porter", "cook", porter.belief, 400));
+    expect(cook.belief).toMatchObject({
+      confidence: 3750,
+      deed: { heard: { at: "yard" }, source: "told", tellerId: "porter" },
+    });
+    expect(cook.belief.deed).not.toHaveProperty("details");
+    expect(hears("cook", "baker", cook.belief, 500)).toMatchObject({ confidence: 1875 });
+    expect(hears("cook", "baker", cook.belief, 500).deed).not.toHaveProperty("details");
+    // The weaker account, told again, takes nothing back.
+    expect(cook.learn(hears("smith", "cook", smith.belief, 600))).toBe(false);
   });
 
   it("refuses a telling that is no deed, and a lesson about one", () => {
