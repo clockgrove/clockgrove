@@ -11,6 +11,8 @@ export interface CarryingFact {
   readonly subject: string;
   readonly fact: string;
   readonly value?: unknown;
+  /** It is acted on but never told. */
+  readonly secret?: true;
 }
 
 /** A visitor map whose world may opt into carrying, with the pack's plain facts. */
@@ -114,24 +116,33 @@ export function ladenEffects(band: LoadBand): LadenEffects {
 /** The first value of each fact by subject, built once per list of facts. */
 const factIndexes = new WeakMap<
   readonly CarryingFact[],
-  ReadonlyMap<string, ReadonlyMap<string, unknown>>
+  ReadonlyMap<string, ReadonlyMap<string, CarryingFact>>
 >();
 
-/** What the pack plainly says of a thing or a kind of body, when it says it. */
-export function visitorFact(policy: CarryingMap, subject: string, fact: string) {
+/** The pack's own record of a fact, which says whether it may be told. */
+export function visitorFactRecord(
+  policy: CarryingMap,
+  subject: string,
+  fact: string,
+): CarryingFact | undefined {
   if (policy.facts === undefined) return undefined;
   let index = factIndexes.get(policy.facts);
   if (index === undefined) {
-    const built = new Map<string, Map<string, unknown>>();
-    for (const { subject: about, fact: name, value } of policy.facts) {
-      const known = built.get(about) ?? new Map<string, unknown>();
-      built.set(about, known);
-      if (!known.has(name)) known.set(name, value);
+    const built = new Map<string, Map<string, CarryingFact>>();
+    for (const record of policy.facts) {
+      const known = built.get(record.subject) ?? new Map<string, CarryingFact>();
+      built.set(record.subject, known);
+      if (!known.has(record.fact)) known.set(record.fact, record);
     }
     index = built;
     factIndexes.set(policy.facts, index);
   }
   return index.get(subject)?.get(fact);
+}
+
+/** What the pack plainly says of a thing or a kind of body, when it says it. */
+export function visitorFact(policy: CarryingMap, subject: string, fact: string) {
+  return visitorFactRecord(policy, subject, fact)?.value;
 }
 
 /** Builds the index of a pack's facts; `indexVisitorMap` calls it. */
