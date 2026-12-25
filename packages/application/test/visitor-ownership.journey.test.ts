@@ -4,7 +4,9 @@
 //   is refused with the reason unless its owner said yes, the pack opens the place, or nobody owns it;
 //   what is broken can be put back, and a body is harmed only as its author declared; a thing passes by
 //   claim, gift, trade and lapse, each recorded with its cause and replayed the same; and in a world of
-//   one player every act comes to what it does where nothing is owned
+//   one player every act comes to what it does where nothing is owned. A character asked to act needs
+//   the yes as its visitor does, keeps what it takes up, and lends a member that names it no say; a
+//   refusal names nothing the visitor cannot see
 
 import type { ObjectId } from "@clockgrove/contracts";
 import {
@@ -45,13 +47,15 @@ const policy = {
   ],
   entities: [
     ...["hammer", "jar", "stone", "bench"].map((id) => item(id, uses)),
-    ...["box", "coins", "logs", "bell"].map((id) => item(id)),
+    ...["box", "coins", "logs", "bell", "bag", "purse", "vase"].map((id) => item(id)),
     item(KEEPER, { ...uses, name: "Keeper", proper: true }),
     item("stranger", { targetUses: ["strike"] }),
+    item("porter", { manner: { heeds: ["take", "drop", "use"] } }),
   ],
   mobility: {
     archetypes: [{ id: "reference.weather", mobility: "world", container: { open: true } }],
-    acceptsGifts: [KEEPER],
+    acceptsGifts: [KEEPER, "porter"],
+    lids: [{ objectId: "bag", open: false }],
     bindings: [
       {
         policyId: "carry",
@@ -72,7 +76,10 @@ const keepers = { kind: "character", objectId: KEEPER as ObjectId } as const;
 const ownership: OwnershipPolicy = {
   schemaVersion: 1,
   belongings: [
-    ...["bench", "bell", "jar"].map((id) => ({ objectId: id as ObjectId, owner: keepers })),
+    ...["bench", "bell", "jar", "purse", "vase"].map((id) => ({
+      objectId: id as ObjectId,
+      owner: keepers,
+    })),
     { objectId: "hammer" as ObjectId, owner: null },
   ],
   open: ["square" as never],
@@ -119,6 +126,10 @@ const birth = createWorldState({
     ...["bell", "bench"].map((id) => thing(id, {}, 1)),
     thing("coins", { resource: { kind: "coin", quantity: 9 } }),
     thing("logs", { resource: { kind: "log", quantity: 9 } }),
+    thing("purse", { resource: { kind: "coin", quantity: 5 } }),
+    thing("bag"),
+    thing("porter", { conversationMode: "cognitive" }),
+    thing("vase", { containment: { kind: "object", capacity: 1, containerId: "bag" } }),
   ],
 } as never);
 const partition = {
@@ -151,17 +162,20 @@ class World {
     return this.live.document.state;
   }
 
-  /** What a visitor, a character by its id, or, for `null`, the world itself does: the refusal, or "". */
-  async act(by: VisitorIdentity | string | null, type: string, payload: object) {
+  /**
+   * What a visitor, a character by its id, or, for `null`, the world itself does: the refusal, or "".
+   * A visitor's plain command may name another as its actor.
+   */
+  async act(by: VisitorIdentity | string | null, type: string, payload: object, named?: string) {
     const who = by !== null && typeof by === "object" ? by : undefined;
     const { live, behavior, state } = this;
     const { revision } = live.head;
     const request = fixtureRequest(partition, `act-${this.journal.length}-${type}`, []);
     const person = { callerKind: "person", authentication: { method: "issuer-token" } };
-    const view = who && visitorView(state, who, []);
+    const view = who?.personaId ? visitorView(state, who, []) : undefined;
     const attribution = {
       ...request.command.attribution,
-      ...(by === null ? {} : { effectiveActorId: who?.personaId ?? by }),
+      ...(by === null ? {} : { effectiveActorId: named ?? who?.personaId ?? by }),
       ...who,
     };
     let append!: WorldCommandAppend;
@@ -235,6 +249,9 @@ class World {
   readonly say = (by: VisitorIdentity, kind: string, more: object) =>
     this.act(by, "visitor.commons", { action: { kind, ...more } });
 
+  readonly ask = (by: VisitorIdentity, action: object) =>
+    this.act(by, "visitor.ask", { characterId: "porter", action });
+
   thing(id: string) {
     return this.state.entities.find(({ objectId }) => objectId === id)!;
   }
@@ -306,6 +323,84 @@ it("refuses harm to another's thing, with the reason, until its owner says yes",
   expect(await world.act(KEEPER, "object.restore", { objectId: "jar" })).not.toBe("");
   expect(await world.act(null, "object.restore", { objectId: "jar" })).toBe("");
   expect(world.thing("jar").useCondition).toBeUndefined();
+  await world.replays();
+});
+
+it("asks the yes of a visitor and of the character they ask, whose is what it takes up", async () => {
+  const world = await town();
+  const yes = (to: object) =>
+    world.act(KEEPER, "object.allow", { actorId: KEEPER, objectId: "jar", to, allowed: true });
+  const strike = { kind: "use", toolId: "hammer", targetId: "jar", use: "strike" };
+  // The porter's leave is not Ada's.
+  expect(await yes({ kind: "character", objectId: "porter" })).toBe("");
+  expect(await world.ask(ada, strike)).toContain("not-yours: The jar belongs to Keeper");
+  expect(await yes(persona(ada))).toBe("");
+  expect(await world.ask(ada, strike)).toBe("");
+  // What it takes up is nobody's no longer, until it puts it down again.
+  expect(world.owner("stone")).toBeUndefined();
+  expect(await world.ask(ada, { kind: "take", objectId: "stone" })).toBe("");
+  expect(world.owner("stone")).toEqual(["porter", "kept"]);
+  expect(await world.ask(ada, { kind: "drop", objectId: "stone" })).toBe("");
+  expect(world.owner("stone")).toBeUndefined();
+  await world.replays();
+});
+
+it("names nothing a visitor cannot see in refusing them", async () => {
+  const world = await town();
+  const told = await world.hand(ada, "pickup", "bag");
+  expect(told).toContain("not-yours: Not all of that is yours");
+  expect(told).not.toMatch(/vase|Keeper/u);
+});
+
+it("gives a member no say by the character they name, nor by having no persona", async () => {
+  const world = await town();
+  const put = { objectId: "jar", containerId: "box" };
+  const refused = "precondition-failed: jar belongs to subject, who has not said you may.";
+  expect(await world.act(ada, "containment.put", put, KEEPER)).toBe(refused);
+  const { personaId: _none, ...nameless } = ada;
+  const nobody = nameless as VisitorIdentity;
+  const retire = { objectId: "jar", disposition: "discard" };
+  expect(await world.act(nobody, "object.retire", retire, "member")).toBe(refused);
+  expect(await world.act(nobody, "object.retire", { ...retire, objectId: "stone" }, "member")).toBe(
+    "",
+  );
+  // The character itself still may.
+  expect(await world.act(KEEPER, "containment.put", put)).toBe("");
+});
+
+it("settles no visitors' trade of a third's goods once the yes is taken back", async () => {
+  const world = await town();
+  const say = (allowed: boolean) => ({
+    actorId: KEEPER,
+    objectId: "purse",
+    to: persona(ada),
+    allowed,
+  });
+  expect(await world.act(KEEPER, "object.allow", say(true))).toBe("");
+  expect(await world.hand(ada, "pickup", "purse")).toBe("");
+  expect(await world.hand(bob, "pickup", "logs")).toBe("");
+  const offer = { to: "bob", give: "coin", giveQuantity: 2, want: "log", wantQuantity: 1 };
+  expect(await world.say(ada, "trade-offer", offer)).toBe("");
+  expect(await world.act(KEEPER, "object.allow", say(false))).toBe("");
+  const { tradeId } = world.state.trades![0]!;
+  expect(await world.say(bob, "trade-accept", { tradeId })).toContain("not-yours");
+  expect(await world.say(ada, "trade-offer", offer)).toContain("not-yours");
+});
+
+it("lapses a claimed amount and what was divided from it together", async () => {
+  const world = await town();
+  expect(await world.hand(ada, "pickup", "logs")).toBe("");
+  expect(await world.say(ada, "own-claim", { objectId: "logs" })).toBe("");
+  expect(await world.say(ada, "amount-divide", { objectId: "logs", quantity: 2 })).toBe("");
+  const part = world.state.entities.find(({ partOf }) => partOf === "logs")!.objectId;
+  expect(world.owner(part)).toEqual(["ada", "claim"]);
+  const targetTime = start.simulationTime + 6000n;
+  const until = { targetTime, maxInputs: 100, maxEvents: 1000 };
+  expect(await world.act(null, "world.advance", until)).toBe("");
+  expect(["logs", part].map((id) => world.owner(id))).toEqual([
+    [null, "lapse"],
+    [null, "lapse"],
+  ]);
   await world.replays();
 });
 

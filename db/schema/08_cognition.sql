@@ -568,6 +568,7 @@ CREATE FUNCTION clockgrove.deed_words(kind text, deed jsonb, confidence integer)
          CASE WHEN kind = 'shoved' THEN ' ' WHEN kind IN ('gave', 'returned') THEN ' to ' ELSE ' of ' END
            || (deed ->> 'ownerId')
          WHEN kind = 'shoved' THEN ' someone' ELSE '' END
+    || CASE WHEN deed ? 'allowed' THEN ' with leave' ELSE '' END
     || coalesce(' in ' || (deed ->> 'placeId'), '')
     || coalesce(' toward ' || (deed #>> '{heard,way}'), '')
     || ' ' || coalesce('told by ' || (deed ->> 'tellerId'), deed ->> 'source')

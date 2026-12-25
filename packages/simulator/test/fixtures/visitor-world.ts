@@ -142,6 +142,13 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
   }
   const type = "clockgrove.containment";
   manifest.components.push({ type, version: 1 });
+  if (perceptions && !recording) {
+    // A visitor works the keeper here, whose hands hold what is the keeper's: in the hall anyone may.
+    const path = "policies/behavior.json";
+    const behavior = read(path);
+    behavior.policy.ownership = { schemaVersion: 1, open: ["beacon.hall"] };
+    manifest.policies.find((item: Json) => item.path === path).sha256 = (await write(path, behavior)).sha256;
+  }
   if (perceptions) {
   const keeperPath = "archetypes/keeper.json";
   const keeper = read(keeperPath);

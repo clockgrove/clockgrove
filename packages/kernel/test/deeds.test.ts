@@ -629,6 +629,12 @@ describe("regard", () => {
     ];
     for (const [beliefs, expected] of cases) expect(regard(beliefs, 100)).toMatchObject(expected);
     expect(regard([believing("took")], 100, policy, "bert")).toMatchObject({ distrust: 0 });
+    // What the owner let them do is known and told, and is no wrong.
+    const smith = mind("smith");
+    smith.learn(sensed({ ...theft, allowed: true }, "sight")!);
+    expect(memorySearchText("belief", smith.belief)).toContain("of keeper with leave in hall");
+    expect(hears("smith", "porter", smith.belief, 200).deed.allowed).toBe(true);
+    expect(regard([smith.belief], 100)).toMatchObject({ distrust: 0, response: "welcome" });
   });
 
   it("fades by world time however often it is asked, or holds, as the pack says", () => {

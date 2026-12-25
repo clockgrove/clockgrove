@@ -163,8 +163,8 @@ export type OwnedWorld = Pick<WorldState, "entities" | "lifecycle">;
 
 /**
  * Whose a thing is: as its own record says, else as the pack says of it or of the amount it was
- * divided from; else its owner is that of what it is inside, and what a character has on it is that
- * character's, as the character is its own. Undefined when nothing says.
+ * divided from; else its owner is that of what it is inside, and what a character has on it or holds is
+ * that character's, as the character is its own. Undefined when nothing says.
  */
 export function ownerOf(
   { entities }: OwnedWorld,
@@ -183,6 +183,8 @@ export function ownerOf(
       if (owner !== undefined) return { owner, by: "pack", on };
     }
     if (hasCharacter(thing)) return { owner: { kind: "character", objectId: on }, by: "kept", on };
+    const { heldBy } = thing;
+    if (heldBy?.kind === "character") return { owner: heldBy, by: "kept", on: heldBy.objectId };
     const holder: string | undefined = thing.containment?.containerId;
     thing = holder === undefined ? undefined : findEntity(entities, holder);
   }
@@ -221,23 +223,27 @@ export function owns(
   );
 }
 
+/** Whether whoever owns a thing said yes to `who`. */
+export const isAllowed = ({ allows }: Pick<ThingOwner, "allows">, who: Holder): boolean =>
+  allows?.some((one) => holderKey(one) === holderKey(who)) === true;
+
 /**
  * Whose the thing is when `who` may not harm it: another's, who has not said yes, outside the rooms
- * the pack opens. A body is no thing a room opens, and one that is its own is under the pack's rules
+ * the pack opens. Null is someone the world knows by no name: nothing is theirs, and no one said yes
+ * to them. A body is no thing a room opens, and one that is its own is under the pack's rules
  * for bodies alone. Undefined when they may.
  */
 export function withheldFrom(
   state: OwnedWorld,
   policy: OwnershipPolicy | undefined,
   thingId: string,
-  who: Holder,
+  who: Holder | null,
 ): (ThingOwner & { readonly owner: Owner }) | undefined {
   const found = ownerOf(state, policy, thingId);
   if (found === undefined || found.owner === null) return undefined;
-  const { owner, allows, on } = found;
+  const { owner, on } = found;
   if (found.by === "kept" && on === thingId) return undefined;
-  if (owns(state, policy, owner, who)) return undefined;
-  if (allows?.some((one) => holderKey(one) === holderKey(who))) return undefined;
+  if (who !== null && (owns(state, policy, owner, who) || isAllowed(found, who))) return undefined;
   const thing = findEntity(state.entities, thingId)!;
   if (!hasCharacter(thing) && policy?.open?.includes(thing.spaceId)) return undefined;
   return { ...found, owner };
@@ -412,7 +418,7 @@ export function describeOwnershipRefusal(
   payload: unknown,
   refusal: Readonly<{ path: string; check?: string }>,
   state: OwnedWorld,
-  asker: Readonly<{ effectiveActorId?: string; personaId?: string }>,
+  asker: Readonly<{ effectiveActorId?: string | undefined; personaId?: string | undefined }>,
 ): string | undefined {
   if (refusal.check === "ownership.owner@1")
     return refusal.path === "payload.to"
@@ -442,8 +448,7 @@ export function hasSay(
   return (
     found !== undefined &&
     found.owner !== null &&
-    (owns(state, policy, found.owner, who) ||
-      found.allows?.some((one) => holderKey(one) === holderKey(who)) === true)
+    (owns(state, policy, found.owner, who) || isAllowed(found, who))
   );
 }
 

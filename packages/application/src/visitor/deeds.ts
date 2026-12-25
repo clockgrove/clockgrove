@@ -1,18 +1,12 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import {
-  type AmountChange,
-  type Holder,
-  hasSay,
-  type VisitorAmountFact,
-  type WorldState,
-} from "@clockgrove/domain";
+import type { AmountChange, VisitorAmountFact, WorldState } from "@clockgrove/domain";
 import {
   containerOpen,
   type DoneDeed,
   heldByCharacter,
   isSomeone,
   type MobilityAction,
-  ownerOfThing,
+  ownerToDoers,
   perceiveVisitorDeed,
   perceiveVisitorUse,
   type RecordedUse,
@@ -48,18 +42,14 @@ const recorded = (act: VisitorAct, done: Omit<DoneDeed, "doerId">): RecordedDeed
 const doerOf = ({ personaId }: VisitorAct, asked: Asked): string => asked ?? personaId;
 
 /**
- * Whose a thing is to whoever does the act: the doer's own, too, when its owner gives them or the
- * visitor who asked them the say over it.
+ * Whose a thing is to whoever does the act: the doer's own, too, when it is the visitor's who asked
+ * them. What its owner only lets them use is still that owner's, and `allowed`.
  */
-function ownerIn(act: VisitorAct, thingId: string, asked?: Asked): string | undefined {
-  const { state, personaId, behavior } = act;
-  const { ownership } = behavior.policy;
-  const say = (who: Holder) => hasSay(state, ownership, thingId, who);
-  return say({ kind: "persona", personaId }) ||
-    (asked !== undefined && say({ kind: "character", objectId: asked }))
-    ? doerOf(act, asked)
-    : ownerOfThing(state, ownership, thingId);
-}
+const ownerIn = (act: VisitorAct, thingId: string, asked?: Asked) =>
+  ownerToDoers(act.state, act.behavior.policy.ownership, thingId, doerOf(act, asked), [
+    { kind: "persona", personaId: act.personaId },
+    ...(asked === undefined ? [] : [{ kind: "character", objectId: asked } as const]),
+  ]);
 
 /** Whether the doer has `id` on it: it holds that, or something that is in the end inside. */
 function onDoer(act: VisitorAct, { holdings }: Held, id: string, asked: Asked): boolean {
@@ -85,7 +75,7 @@ export function deedOfUse(
 ): RecordedDeed | undefined {
   if (!act.perception || targetId === asked) return undefined;
   const target = at(act, targetId);
-  const ownerId = ownerIn(act, targetId, asked);
+  const { ownerId, ...leave } = ownerIn(act, targetId, asked);
   // One who falls in another's flock is a loss to whoever the flock belongs to.
   if (isSomeone(target) && (!lost || ownerId === targetId))
     return recorded(act, { kind: "shoved", ownerId: targetId });
@@ -103,7 +93,7 @@ export function deedOfUse(
           : undefined;
   return kind === undefined || ownerId === undefined || ownerId === doerOf(act, asked)
     ? undefined
-    : recorded(act, { kind, ownerId, thingId: targetId, ...someOf(act, targetId, lost) });
+    : recorded(act, { kind, ownerId, ...leave, thingId: targetId, ...someOf(act, targetId, lost) });
 }
 
 /** Marks a deed done to some of an amount, with the rest still there. */
@@ -147,9 +137,10 @@ export function deedsOfAmounts(
     return payload.used
       .flatMap((units) => {
         const { objectId: thingId } = units;
-        const ownerId = ownerIn(act, thingId);
+        const { ownerId, ...leave } = ownerIn(act, thingId);
         if (ownerId === undefined || ownerId === act.personaId) return [];
-        return recorded(act, { kind: "took", ownerId, thingId, ...someOf(act, thingId, units) });
+        const some = someOf(act, thingId, units);
+        return recorded(act, { kind: "took", ownerId, ...leave, thingId, ...some });
       })
       .map((deed, nth) => (nth === 0 ? deed : { ...deed, inside: true as const }));
   });
@@ -190,13 +181,13 @@ function deedOfMove(
 ): RecordedDeed | undefined {
   if (!act.perception) return undefined;
   const doerId = doerOf(act, asked);
-  const ownerId = ownerIn(act, thingId, asked);
+  const { ownerId, ...leave } = ownerIn(act, thingId, asked);
   const own = ownerId === undefined || ownerId === doerId;
   // What the doer already had on it, it took before, however it carries it now.
   const taken = () =>
     own || onDoer(act, held, thingId, asked)
       ? undefined
-      : recorded(act, { kind: "took", ownerId, thingId });
+      : recorded(act, { kind: "took", ownerId, ...leave, thingId });
   const handedTo = (to: string | undefined) =>
     to === undefined || to === doerId
       ? undefined
@@ -214,9 +205,9 @@ function deedOfMove(
       // What goes into anything the doer carries is with the doer, whosever the bag is.
       return onDoer(act, held, action.containerId, asked)
         ? taken()
-        : handedTo(ownerIn(act, action.containerId, asked));
+        : handedTo(ownerIn(act, action.containerId, asked).ownerId);
     case "amount.joined": {
-      const to = ownerIn(act, action.into, asked);
+      const { ownerId: to } = ownerIn(act, action.into, asked);
       if (to === undefined || onDoer(act, held, action.into, asked)) return taken();
       // What the doer has not on it is only put together where it lies, or taken to give away.
       const has = onDoer(act, held, thingId, asked);

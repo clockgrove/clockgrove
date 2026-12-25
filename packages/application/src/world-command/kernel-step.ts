@@ -226,6 +226,10 @@ export function runKernel(
       ? { ...command, expected: { partitionRevision: headOf(locked).revision } }
       : command);
   const kernelAttribution = open?.record.attribution ?? attribution;
+  // Only a server's own command, or a character's proven proposal, acts for the character it names.
+  const { callerKind } = request.authorization;
+  const asMember =
+    (callerKind === "person" || callerKind === "service") && request.byActor !== true;
   const { schedules, randomState } = locked.document;
   const inputOf = (
     kernelCommand: CommandEnvelope<string, unknown>,
@@ -280,6 +284,7 @@ export function runKernel(
       ...(learned === undefined ? {} : { learnedCognition: learned }),
       ...(locked.witnessedLead === undefined ? {} : { witnessedLead: locked.witnessedLead }),
       ...(firing?.perceivedEventId && { byCharacter: true }),
+      ...(asMember && { asMember: true }),
       ...(placementPolicy &&
         firing?.spaces && { rooms: characterRooms(placementPolicy, firing.spaces) }),
       ...outOfReach(
@@ -397,7 +402,7 @@ export function runKernel(
         kernelCommand.payload,
         refused,
         state,
-        kernelAttribution,
+        asMember ? { personaId: kernelAttribution.personaId } : kernelAttribution,
       ) ?? describeTendingRefusal(behavior.policy, kernelCommand, refused, state);
     return {
       outcome: "rejected",

@@ -586,7 +586,14 @@ export class WorldDO extends OwnerAdapter {
           const route = await runtimeRouteName("space", scope);
           const result = await callWorldOwner(() =>
             durableObject(this.environment, this.environment.SPACE_DO, route).submitWorldCommand(
-              { ...input, scope },
+              {
+                ...input,
+                scope,
+                ...(proposingActorId !== undefined &&
+                  proposingActorId === input.command.attribution.effectiveActorId && {
+                    byActor: true as const,
+                  }),
+              },
               context,
               traceId,
               currentTrace()?.spanId,

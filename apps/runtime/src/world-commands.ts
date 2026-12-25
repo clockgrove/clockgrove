@@ -189,6 +189,8 @@ export interface WorldCommandInput {
   /** Set by the captured observation workflow; the public transport decoder excludes it. */
   readonly capturedWeather?: true;
   readonly requireVisitorIdentity?: true;
+  /** Set by the world owner for the proposal of the conversation's own actor, never the decoder. */
+  readonly byActor?: true;
   readonly effect?: SceneCueKind;
   /** Verified credential client; set only by the trusted MCP composition, never the HTTP decoder. */
   readonly mcpClientId?: string;
@@ -1822,6 +1824,7 @@ export class PostgreSqlCommandOwner {
           : { clockCommand: input.clockCommand, trustedWallTime }),
         ...(run?.earned === undefined ? {} : { runAt: run.earned }),
         commandBytes: worldCommandBytes(input, context.principalId),
+        ...(input.byActor && { byActor: true }),
         ...(input.visitorSpaceId && { visitorSpaceId: input.visitorSpaceId }),
         ...(input.visitorInvited && { visitorInvited: input.visitorInvited }),
         route: {

@@ -19,7 +19,7 @@ ends when nobody tends it in time. Either way the place is open to the next clai
 
 Tending acts are `allow`, `clear`, `fill`, `harvest`, `plant` and `water` on a plot, by its holder or
 anyone they allow, and `access`, `build`, `describe`, `keep`, `make` and `share` in a commons space, by
-any of its owners. A thing's owner tends it by `keep`. Claiming always starts the clock. No rule means `stays` and no lapse.
+any of its owners. A thing's owner tends it by `keep`. Claiming always starts the clock, and a part divided from a claimed thing is on the same one. No rule means `stays` and no lapse.
 
 - `restarts`: the plant is settled, its food is removed as a recorded loss, and it grows again from its
   first stage. The can, basket and seed store keep what they hold. A dead or missing plant stays as is.

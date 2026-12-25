@@ -82,6 +82,8 @@ export interface JournalExecuteRequest<
   readonly dispatches: readonly JournalDispatchIntent[];
   readonly stableResult: TResult;
   readonly projectionDelta: unknown;
+  /** As `WorldCommandRequest.byActor`. */
+  readonly byActor?: true;
 }
 
 /** An AuthorityDecision before the journal assigns its `decidedAt`. */

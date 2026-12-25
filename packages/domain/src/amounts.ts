@@ -1,5 +1,6 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
+import { dividedClaims, withClaims } from "./claims.js";
 import {
   materialQuantitySchema,
   type PhysicsState,
@@ -416,7 +417,16 @@ export function changeAmounts(
     state.simulationTime,
     moved && arrivedAt != null ? { objectId: moved.toObjectId, arrivedAt } : undefined,
   );
-  return withoutSpent({ ...state, entities, ...(ecology && { ecology }) }, spent);
+  const next = { ...state, entities, ...(ecology && { ecology }) };
+  // A part of a claimed thing is held by the same claim, and lapses with it unless tended apart.
+  const claimed =
+    change.type === "amount.divided" && state.claims !== undefined
+      ? withClaims(
+          next,
+          dividedClaims(state.claims, change.payload.fromObjectId, change.payload.objectId),
+        )
+      : next;
+  return withoutSpent(claimed, spent);
 }
 
 /** The things after `change`, and those it may have emptied. */

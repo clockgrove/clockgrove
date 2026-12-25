@@ -11,6 +11,7 @@ import {
 import type { VisitorSenses } from "./knowledge.js";
 import { capital, thingName } from "./loads.js";
 import type { VisitorMap } from "./map.js";
+import { containerOpen } from "./possessions.js";
 import { visitorTargetDenial } from "./reach.js";
 
 /** The visitor who would do it, or the character `asked` who would do it for them. */
@@ -42,6 +43,31 @@ const doers = ({ personaId, asked }: Taker): readonly Holder[] =>
         { kind: "persona", personaId: asked.by },
       ];
 
+/** Whether the visitor cannot tell `id` is there: it is unfound, or something shut holds it. */
+function hidden(
+  policy: VisitorMap,
+  state: WorldState,
+  { personaId: self, spaceId, senses, asked }: Taker,
+  id: string,
+): boolean {
+  const personaId = asked?.by ?? self;
+  const seen = senses && { personaId, senses };
+  if (visitorTargetDenial(policy, state, spaceId, id as ObjectId, seen)) return true;
+  const holderOf = (thingId: string) => {
+    const at = state.entities.find(({ objectId }) => objectId === thingId)?.containment
+      ?.containerId;
+    return state.entities.find(({ objectId }) => objectId === at);
+  };
+  const passed = new Set([id]);
+  let holder = holderOf(id);
+  while (holder !== undefined && !passed.has(holder.objectId)) {
+    if (!containerOpen(policy.mobility, holder)) return true;
+    passed.add(holder.objectId);
+    holder = holderOf(holder.objectId);
+  }
+  return false;
+}
+
 /** Whose it is, told only as far as the visitor could know them. */
 export function ownerInWords(
   policy: VisitorMap,
@@ -51,22 +77,16 @@ export function ownerInWords(
 ): string {
   if (owner.kind === "persona") return "another player";
   if (owner.kind === "household") return "a household here";
-  const { spaceId, senses } = taker;
-  const personaId = taker.asked?.by ?? taker.personaId;
-  const unknown = visitorTargetDenial(
-    policy,
-    state,
-    spaceId,
-    owner.objectId,
-    senses && { personaId, senses },
-  );
-  return unknown ? "someone else" : thingName(policy, owner.objectId);
+  return hidden(policy, state, taker, owner.objectId)
+    ? "someone else"
+    : thingName(policy, owner.objectId);
 }
 
 /**
  * Refuses to harm any of `ids` that is another's without their yes: what every act that takes, locks
  * away, breaks, forces or uses up a thing asks first ([ownership](../../../domain/docs/ownership.md)).
- * What goes to its own owner is no harm.
+ * When a character does it for a visitor both need that yes, and either's being the owner is one.
+ * What goes to its own owner is no harm, and what the visitor cannot see is neither named nor placed.
  */
 export function consentDenial(
   policy: VisitorMap,
@@ -80,11 +100,12 @@ export function consentDenial(
   const { ownership } = policy;
   const receiver =
     typeof to === "string" ? (ownerOf(state, ownership, to)?.owner ?? undefined) : to;
+  const acting = doers(taker);
   for (const id of ids) {
-    const held = doers(taker).map((who) => withheldFrom(state, ownership, id, who));
-    const theirs = held[0];
-    if (held.includes(undefined) || theirs === undefined) continue;
+    const [theirs] = acting.flatMap((who) => withheldFrom(state, ownership, id, who) ?? []);
+    if (theirs === undefined) continue;
     const { owner } = theirs;
+    if (acting.some((who) => owns(state, ownership, owner, who))) continue;
     if (receiver !== undefined) {
       if (receiver.kind === "household") {
         if (owner.kind === "household" && owner.householdId === receiver.householdId) continue;
@@ -93,8 +114,23 @@ export function consentDenial(
     return {
       ok: false,
       code: "not-yours",
-      reason: `${capital(thingName(policy, id))} belongs to ${ownerInWords(policy, state, taker, owner)}, who has not said you may. You could ask them first.`,
+      reason: hidden(policy, state, taker, id)
+        ? "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may."
+        : `${capital(thingName(policy, id))} belongs to ${ownerInWords(policy, state, taker, owner)}, who has not said you may. You could ask them first.`,
     } as const;
   }
   return undefined;
+}
+
+/** Whether `from` may not trade the thing away to `to`: it is a third's, who has not said they may. */
+export function keptFromTrade(
+  policy: Pick<VisitorMap, "consent" | "ownership"> | undefined,
+  state: WorldState,
+  id: string,
+  from: Holder,
+  to: Holder,
+): boolean {
+  if (policy?.consent === undefined) return false;
+  const theirs = withheldFrom(state, policy.ownership, id, from);
+  return theirs !== undefined && !owns(state, policy.ownership, theirs.owner, to);
 }

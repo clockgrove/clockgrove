@@ -1,15 +1,17 @@
-import type { AttributionEnvelope, ObjectId } from "@clockgrove/contracts";
+import type { ObjectId } from "@clockgrove/contracts";
 import {
   type ContainmentPayload,
   type Holder,
   hasCharacter,
   isCharacter,
+  isVisitorTradeOffer,
   MAX_ALLOWED,
   ownerOf,
   owns,
   passedAlong,
   type ThingOwner,
   type WorldBehaviorPolicy,
+  type WorldEntity,
   type WorldState,
   withheldFrom,
   withInside,
@@ -17,6 +19,7 @@ import {
 import { thingsScope } from "../scopes.js";
 import type { ActRun, WorldActs } from "./acts.js";
 import { executing } from "./executing.js";
+import type { WorldKernelInput } from "./input.js";
 
 /** Whether two different players have ever been in the world: until then, no one's consent is asked. */
 export function sharedWorld({ visitors = [] }: Pick<WorldState, "visitors">): boolean {
@@ -56,6 +59,7 @@ export const harmsAnother = (
 const HARMS: Readonly<Record<string, readonly string[]>> = {
   "amount.join": ["fromObjectId"],
   "amount.make": ["fromObjectIds"],
+  "boundary.exchange": ["objectId"],
   "containment.put": ["objectId"],
   "containment.remove": ["objectId"],
   "containment.transfer": ["objectId"],
@@ -89,20 +93,92 @@ function goesBack(
   );
 }
 
+/** Who sent a command, as far as the world vouches for it. */
+type Sender = Partial<Pick<WorldKernelInput, "attribution" | "asMember">>;
+
 /**
- * Who a command acts for: the character it names, else the player who sent it. The world's own
- * authority and its processes act for neither, and are not asked.
+ * Who a command acts for. A member's own acts for their persona, whatever character it names, or for
+ * null when they have none: someone nothing here belongs to. Any other acts for the character it names,
+ * else for its persona; the world's own authority and its processes act for neither, and are not asked.
  */
-function actorOf(
-  state: WorldState,
-  { effectiveActorId, personaId }: Partial<AttributionEnvelope> = {},
-): Holder | undefined {
+function actorOf(state: WorldState, { attribution, asMember }: Sender): Holder | null | undefined {
+  const { effectiveActorId, personaId } = attribution ?? {};
+  if (asMember === true && personaId === undefined) return null;
   if (
+    asMember !== true &&
     effectiveActorId !== undefined &&
     isCharacter(state.entities.find(({ objectId }) => objectId === effectiveActorId))
   )
     return theCharacter(effectiveActorId);
   return personaId === undefined ? undefined : { kind: "persona", personaId };
+}
+
+/** One thing a command takes, uses up or does away with: whose act that is, and what it goes into. */
+interface Harm {
+  readonly path: string;
+  readonly id: string;
+  readonly who: Holder | null;
+  readonly into?: unknown;
+}
+
+/**
+ * What settling a trade takes from each side, each by its own leave. A visitor's goods are their
+ * plot's, which plots have rules of their own for.
+ */
+function tradeHarms(
+  { trades = [] }: WorldState,
+  { tradeId, actorId, receiveObjectId }: ContainmentPayload<"trade.accept">,
+): readonly Harm[] {
+  const open = trades.find((entry) => entry.tradeId === tradeId);
+  if (open === undefined) return [];
+  const path = "payload.tradeId";
+  const { give, want, receiveObjectId: into } = open;
+  return [
+    ...(isVisitorTradeOffer(open)
+      ? []
+      : [{ path, id: give.objectId, who: theCharacter(open.actorId), into: receiveObjectId }]),
+    { path, id: want.objectId, who: theCharacter(actorId), into },
+  ];
+}
+
+function harmsOf(
+  state: WorldState,
+  type: string,
+  payload: unknown,
+  who: Holder | null | undefined,
+): readonly Harm[] {
+  if (type === "trade.accept")
+    return tradeHarms(state, payload as ContainmentPayload<"trade.accept">);
+  const fields = HARMS[type];
+  if (fields === undefined || who === undefined) return [];
+  // A player's gift is one the pack declares: from whom, to whom and of what.
+  if (type === "object.give" && who?.kind !== "character") return [];
+  const given = payload as Readonly<Record<string, unknown>>;
+  // What comes in over a boundary is taken from nobody.
+  if (type === "boundary.exchange" && given.direction !== "export") return [];
+  const moves = type.startsWith("containment.");
+  // What is already on whoever moves it was taken before: it may put that down, or somewhere else.
+  const carried = (id: string) =>
+    moves && who?.kind === "character" && hasOnIt(state, who.objectId, id);
+  const into = given[INTO[type] ?? ""];
+  return fields.flatMap((field) =>
+    ([given[field]].flat() as readonly string[])
+      .flatMap((id) => (moves ? withInside(state, id) : [id]))
+      .filter((id) => !carried(id))
+      .map((id) => ({ path: `payload.${field}`, id, who, into })),
+  );
+}
+
+/** Whether a character has a thing on it: inside it, in its hands, or inside what is. */
+function hasOnIt(state: WorldState, characterId: string, thingId: string): boolean {
+  const passed = new Set<string>();
+  let id: string | undefined = thingId;
+  while (id !== undefined && id !== characterId && !passed.has(id)) {
+    passed.add(id);
+    const at: WorldEntity | undefined = state.entities.find(({ objectId }) => objectId === id);
+    id = at?.heldBy?.kind === "character" ? at.heldBy.objectId : at?.containment?.containerId;
+  }
+  return id === characterId;
 }
 
 /** The path at which a command harms what is another's without their yes. */
@@ -111,25 +187,14 @@ function harmPath(
   policy: WorldBehaviorPolicy,
   type: string,
   payload: unknown,
-  who: Holder | undefined,
+  sender: Sender,
 ): string | undefined {
-  const fields = HARMS[type];
-  if (fields === undefined || who === undefined || !sharedWorld(state)) return undefined;
-  // A player's gift is one the pack declares: from whom, to whom and of what.
-  if (type === "object.give" && who.kind === "persona") return undefined;
-  const given = payload as Readonly<Record<string, unknown>>;
-  const moves = type.startsWith("containment.");
-  // What is already on whoever moves it was taken before: it may put that down, or somewhere else.
-  const carried = new Set(moves && who.kind === "character" ? withInside(state, who.objectId) : []);
-  for (const field of fields)
-    for (const id of [given[field]].flat() as readonly string[])
-      for (const each of moves ? withInside(state, id) : [id]) {
-        if (carried.has(each)) continue;
-        const owner = withheldFrom(state, policy.ownership, each, who);
-        if (owner && !goesBack(state, policy, owner, given[INTO[type] ?? ""]))
-          return `payload.${field}`;
-      }
-  return undefined;
+  const harms = HARMS[type] !== undefined || type === "trade.accept";
+  if (!harms || !sharedWorld(state)) return undefined;
+  return harmsOf(state, type, payload, actorOf(state, sender)).find(({ id, who, into }) => {
+    const theirs = withheldFrom(state, policy.ownership, id, who);
+    return theirs !== undefined && !goesBack(state, policy, theirs, into);
+  })?.path;
 }
 
 /** What passes when a character puts its own thing on someone else: that is a gift. */
@@ -139,15 +204,16 @@ export function emitGift(
   intoId: string,
 ): void {
   const { ownership } = input.pack.pack.policy;
-  const giver = input.attribution.effectiveActorId;
   const receiver = state.entities.find((entity) => entity.objectId === intoId);
-  if (giver === undefined || giver === intoId || !receiver || !hasCharacter(receiver)) return;
-  if (!isCharacter(state.entities.find((entity) => entity.objectId === giver))) return;
+  if (!receiver || !hasCharacter(receiver)) return;
+  const giver = actorOf(state, input);
+  if (giver?.kind !== "character") return;
+  if (giver.objectId === receiver.objectId) return;
   for (const payload of passedAlong(
     state,
     ownership,
     objectId as ObjectId,
-    { kind: "character", objectId: giver as ObjectId },
+    giver,
     { kind: "character", objectId: receiver.objectId },
     "gift",
   ))
@@ -156,7 +222,9 @@ export function emitGift(
 
 export const ownershipActs: WorldActs = {
   refuses: (state, policy, type, payload, actorId) =>
-    harmPath(state, policy, type, payload, actorOf(state, { effectiveActorId: actorId })),
+    harmPath(state, policy, type, payload, {
+      attribution: { effectiveActorId: actorId } as WorldKernelInput["attribution"],
+    }),
   acts: {
     "object.allow": {
       scope: thingsScope("actorId", "objectId"),
@@ -176,13 +244,7 @@ export const ownershipActs: WorldActs = {
       order: 184,
       register: ({ registerPre }) =>
         registerPre("ownership.consent", ({ state, payload, input, command }) =>
-          harmPath(
-            state,
-            input.pack.pack.policy,
-            command.type,
-            payload,
-            actorOf(state, input.attribution),
-          ),
+          harmPath(state, input.pack.pack.policy, command.type, payload, input),
         ),
     },
     {
@@ -192,7 +254,8 @@ export const ownershipActs: WorldActs = {
           "ownership.owner",
           ({ state, payload, input }) => {
             const { actorId, objectId, allowed } = payload as ContainmentPayload<"object.allow">;
-            if (input.attribution.effectiveActorId !== actorId) return "payload.actorId";
+            if (input.asMember || input.attribution.effectiveActorId !== actorId)
+              return "payload.actorId";
             if (!isCharacter(state.entities.find((entity) => entity.objectId === actorId)))
               return "payload.actorId";
             const { ownership } = input.pack.pack.policy;

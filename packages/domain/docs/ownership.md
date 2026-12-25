@@ -9,7 +9,7 @@ what is another's needs their yes. Land is held as [claims](claims.md) on places
 
 1. the thing's own `ownership` record, `{owner, by, since, allows?}`, which an act wrote;
 2. the pack's `belongings`, for it or for the amount it was divided from;
-3. what it is inside, by the same steps; and what a character has on it is that character's (`kept`).
+3. what it is inside, by the same steps; and what a character has on it or holds is that character's (`kept`).
 
 `owner` is `{kind: "persona", personaId}`, `{kind: "character", objectId}`,
 `{kind: "household", householdId}` or null. A [look](../../../docs/protocols/mcp/guest-shared-play/commons.md)
@@ -33,7 +33,8 @@ The rule holds once two different players have ever been in the world (`sharedWo
 nobody is asked, and every act does what it always did.
 
 Taking, giving away, putting in something, leading, feeding from, breaking, tearing, forcing and using
-up what is another's are refused `not-yours`, naming the owner as far as the visitor knows them, unless:
+up or trading away what is another's are refused `not-yours`, naming the thing and its owner only as
+far as the visitor could know them, unless:
 
 - it is the doer's own, or their household's;
 - its owner said yes to them (`allows`, at most `MAX_ALLOWED`);
@@ -41,15 +42,17 @@ up what is another's are refused `not-yours`, naming the owner as far as the vis
 - it goes back to its owner.
 
 Setting a thing down and carrying it through a door are never refused. When a visitor asks a character
-to do it, both need the owner's yes.
+to do it, both need the owner's yes; when either is the owner, that is the yes.
 
 The other two consent rules hold beside this one. What use does to a thing is on record, and the
 world's owner puts it back with `object.restore {objectId}` (`runtime:world-repair`; refused to
 characters). Nobody's body is harmed but as its author declared in `visitorUses`; `open` opens no body.
 
 A character leaves another's food, water and wanted things alone (`anothers` among a decision's
-exclusions). Commands from a character or a player meet the same rule as `ownership.consent@1`; the
-world's own processes, which act for no one, do not.
+exclusions). Commands meet the same rule as `ownership.consent@1`, a `boundary.exchange` export and
+each side of a `trade.accept` too. A person's or a service's command acts for their persona, whatever
+character it names, and without a persona nobody has said yes to them. Only a character's own proposal
+or rule acts for the character; the world's own processes, which act for no one, are not asked.
 
 ## How it passes
 
@@ -74,9 +77,10 @@ Visitors act by `visitor.commons`: `own-claim`, `own-keep`, `own-release` with `
 `ownership.passed {objectId, from, owner, by, term?}`, `ownership.allowed {objectId, owner, to, allowed}`
 and `object.restored {objectId}` are world events. Visitors' acts are `visitor.commons` facts
 `own-pass`, `own-allow` and `own-keep`, or `passes` of the act that caused them. Replay
-needs no policy. A lapse is `claim.lapsed` with `place: "thing"`.
+needs no policy. A lapse is `claim.lapsed` with `place: "thing"`. A part divided from a claimed amount
+is under the same claim and deadline until it is tended itself.
 
 A witness who can sense a taking or harm learns of it as a [deed](../../kernel/docs/deeds.md) against the
-owner; one who cannot, learns nothing.
+owner; one who cannot, learns nothing. A taking the owner allowed is seen as one, marked `allowed`.
 
 [word-budget]: # (800)

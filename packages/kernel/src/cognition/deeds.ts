@@ -17,10 +17,12 @@ import {
   type PerceptionRecordedPayload,
 } from "@clockgrove/contracts";
 import {
-  hasSay,
+  type Holder,
   ownerId as idOfOwner,
+  isAllowed,
   type OwnershipPolicy,
   ownerOf,
+  owns,
   type WorldEntity,
   type WorldEvent,
   type WorldState,
@@ -68,6 +70,8 @@ export interface DoneDeed {
   readonly doerId: string;
   /** Whose thing or person it was; for a gift, who it was given to. */
   readonly ownerId: string;
+  /** Whoever owns the thing had said the doer may. */
+  readonly allowed?: true;
   /** Absent for a deed done to a person. */
   readonly thingId?: string;
   readonly part?: true;
@@ -97,13 +101,38 @@ export function ownerOfThing(
   return owner ? idOfOwner(owner) : undefined;
 }
 
+/**
+ * Whose a thing is to those who act on it together: `doerId`'s own when one of them or their household
+ * owns it, else its owner's, and `allowed` when that owner said yes to every one of them.
+ */
+export function ownerToDoers(
+  state: WorldState,
+  policy: OwnershipPolicy | undefined,
+  thingId: string,
+  doerId: string,
+  doers: readonly Holder[],
+): { readonly ownerId?: string; readonly allowed?: true } {
+  const found = ownerOf(state, policy, thingId);
+  if (!found?.owner) return {};
+  const { owner } = found;
+  if (doers.some((who) => owns(state, policy, owner, who))) return { ownerId: doerId };
+  return {
+    ownerId: idOfOwner(owner),
+    ...(doers.every((who) => isAllowed(found, who)) && { allowed: true as const }),
+  };
+}
+
 /** The character that has `id` on it, through whatever holds it; a character has itself. */
 function keeperOf(state: WorldState, id: string | undefined): string | undefined {
   const passed = new Set<string>();
   let entity = entityOf(state, id);
   while (entity !== undefined && !isSomeone(entity) && !passed.has(entity.objectId)) {
     passed.add(entity.objectId);
-    entity = entityOf(state, entity.containment?.containerId);
+    const { heldBy, containment } = entity;
+    entity = entityOf(
+      state,
+      heldBy?.kind === "character" ? heldBy.objectId : containment?.containerId,
+    );
   }
   return isSomeone(entity) ? entity?.objectId : undefined;
 }
@@ -241,10 +270,8 @@ function deedOfEvent(
   if (doerId === undefined || !isSomeone(entityOf(before, doerId))) return undefined;
   if (thingId === doerId) return undefined;
   const doer = { kind: "character", objectId: doerId as ObjectId } as const;
-  // What is its household's, or lent to it by its owner's yes, is its own to do as it likes with.
-  const ownerId = hasSay(before, policy, thingId, doer)
-    ? doerId
-    : ownerOfThing(before, policy, thingId);
+  // What is its household's is its own to do as it likes with; what it may only use is still another's.
+  const { ownerId, allowed } = ownerToDoers(before, policy, thingId, doerId, [doer]);
   // What goes into anything the doer carries is with the doer, whosever the bag is.
   const kept = into !== undefined && keeperOf(before, into) === doerId;
   const taker = into === undefined ? undefined : kept ? doerId : ownerOfThing(before, policy, into);
@@ -254,8 +281,14 @@ function deedOfEvent(
     if (taker === keeper) return undefined;
     // To put a neighbour's two heaps together where they lie gives nothing back.
     if (event.type === "amount.joined" && ownerId === taker && keeper !== doerId) return undefined;
-    // One who hands on a third's thing still took it, and that is the graver deed.
-    if (ownerId === undefined || ownerId === doerId || ownerId === taker)
+    // One who hands on a third's thing still took it, and that is the graver deed, unless they had it
+    // already by that third's yes.
+    if (
+      ownerId === undefined ||
+      ownerId === doerId ||
+      ownerId === taker ||
+      (allowed && keeper === doerId)
+    )
       return {
         kind: ownerId === taker ? "returned" : "gave",
         doerId,
@@ -270,7 +303,7 @@ function deedOfEvent(
   if (event.type === "containment.put" && taker !== doerId) return undefined;
   // Nor is moving or setting down what the doer already has on it: it took that before.
   if (MOVES.has(event.type) && keeperOf(before, thingId) === doerId) return undefined;
-  return { kind, doerId, ownerId, thingId, ...share };
+  return { kind, doerId, ownerId, thingId, ...share, ...(allowed && { allowed }) };
 }
 
 /** The events that move a thing with all that is inside it, and those that move a thing at all. */
@@ -339,7 +372,7 @@ export function observeDeed(
 ): ObservedDeed | undefined {
   const observerId = perception.provenance.ownerActorId;
   const { perceived, modality, detailLevel } = perception;
-  const { kind, doerId, ownerId, thingId, part, inside } = done;
+  const { kind, doerId, ownerId, allowed, thingId, part, inside } = done;
   if (perceived === undefined || detailLevel === "none" || observerId === doerId) return undefined;
   if (inside && (modality !== "sight" || detailLevel === "reduced")) return undefined;
   const at = perceived.simulationTime;
@@ -356,6 +389,7 @@ export function observeDeed(
       ...(thingId === undefined ? {} : { thingId }),
       ...(part === undefined ? {} : { part }),
       ownerId,
+      ...(allowed && { allowed }),
       ...(doerKnown && {
         doer: { personId: doerId, confidence: sure.seen, source: "seen", since: at },
       }),
@@ -435,7 +469,15 @@ export function hearDeed(
   const told = { source: "told", tellerId: speakerId, since: at } as const;
   const held = speakerBelief?.confidence;
   const confidence = worth(held);
-  const { placeId: _place, heard: _heard, thingId: _thing, part, ownerId: _owner, ...bare } = what;
+  const {
+    placeId: _place,
+    heard: _heard,
+    thingId: _thing,
+    part,
+    ownerId: _owner,
+    allowed,
+    ...bare
+  } = what;
   // A fact it repeats as it holds it is worth no more than how it came to know that one.
   const facts: Partial<Record<DeedFact, unknown>> = {};
   const details: Partial<Record<DeedFact, BelievedPart>> = {};
@@ -455,6 +497,7 @@ export function hearDeed(
       ...bare,
       ...(facts as Pick<DeedClaim, DeedFact>),
       ...(facts.thingId === undefined || part === undefined ? {} : { part }),
+      ...(facts.ownerId === undefined || allowed === undefined ? {} : { allowed }),
       ...(Object.keys(details).length === 0 ? {} : { details }),
       ...(doer === undefined || doerConfidence === 0
         ? {}
@@ -547,6 +590,7 @@ function mergeDeeds(held: HeldDeed, next: ObservedDeed): HeldDeed | undefined {
   }
   if (certain === held && !known && taken.size === 0) return undefined;
   const { part } = taken.has("thingId") ? after : before;
+  const { allowed } = taken.has("ownerId") ? after : before;
   const atRevision = before.atRevision ?? after.atRevision;
   const doer =
     known && after.doer !== undefined
@@ -565,6 +609,7 @@ function mergeDeeds(held: HeldDeed, next: ObservedDeed): HeldDeed | undefined {
       ...(atRevision === undefined ? {} : { atRevision }),
       ...(facts as Pick<DeedClaim, DeedFact>),
       ...(part === undefined ? {} : { part }),
+      ...(facts.ownerId === undefined || allowed === undefined ? {} : { allowed }),
       ...(doer === undefined ? {} : { doer }),
       ...(Object.keys(details).length === 0 ? {} : { details }),
       source: whole.source,

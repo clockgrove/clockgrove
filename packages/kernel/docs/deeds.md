@@ -26,7 +26,7 @@ setting down what the doer already had on it. Putting a thing in what the doer c
 What goes along inside a moved thing, or is used up with another to
 [make something](../../domain/docs/amounts.md), is a deed of its own whose ID also hashes the
 thing's, seen only clearly, and not in a visitor's shut container. Dividing an amount is no deed.
-`part` marks some of a thing, the rest still there. A doer believes nothing of its own deed.
+`part` marks some of a thing, the rest still there; `allowed`, that the owner had said yes, so regard does not move. A doer believes nothing of its own deed.
 
 ## The belief
 
@@ -34,7 +34,7 @@ The proposition is `{subject: deed ID, relation: kind, object: holder}`. The ID,
 of the world and the event that did it (`deedIdOf`), lets everyone mean the same deed. The `deed`
 member holds only what the holder knows:
 
-- `at`, `placeId`, `thingId`, `part`, `ownerId`, and `atRevision`, which orders deeds of one time;
+- `at`, `placeId`, `thingId`, `part`, `ownerId`, `allowed`, and `atRevision`, which orders deeds of one time;
 - `heard`: where the hearer stood, how many exits off it was, and which way it came from;
 - `source` (`seen`, `heard`, `told`, `trace`), `tellerId` exactly when told, and `since`;
 - `doer`: a `personId`, a `height` or both, with a confidence, source, teller and time of its own;

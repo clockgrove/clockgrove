@@ -427,6 +427,26 @@ it("knows a visitor who feeds or bandages someone by the kindness, even with wha
   }
 });
 
+it("lets an owner see what they allowed taken, as theirs still", async () => {
+  const allows = [{ kind: "persona", personaId: "ada" }];
+  const lent = createWorldState({
+    ...birth,
+    entities: birth.entities.map((entity) =>
+      entity.objectId === "jar"
+        ? {
+            ...entity,
+            ownership: {
+              ...{ owner: { kind: "character", objectId: "keeper" }, by: "pack", since: 0n },
+              allows,
+            },
+          }
+        : entity,
+    ),
+  } as never);
+  const { keeper } = await acts(false, [move({ kind: "pickup", ...jar }, [])], lent);
+  expect(keeper).toEqual([["took", { ...what, allowed: true }]]);
+});
+
 it("sees another's thing taken once, put into the visitor's bag or already in a bag it picks up", async () => {
   const bag = { objectId: "bag", spaceId: hall, archetypeId: "thing@1" };
   const start = createWorldState({

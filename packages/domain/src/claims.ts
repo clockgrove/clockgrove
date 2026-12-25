@@ -124,6 +124,19 @@ export function tendedClaims(
   );
 }
 
+/** `claims` with that on a thing held, on the same clock, on the part `partId` divided from it too. */
+export function dividedClaims(
+  claims: readonly WorldClaim[] | undefined,
+  id: string,
+  partId: string,
+): readonly WorldClaim[] {
+  const whole = claims?.find((claim) => claim.place === "thing" && claim.id === id);
+  if (whole === undefined) return claims ?? [];
+  return [...endedClaims(claims, "thing", partId), { ...whole, id: partId }].sort((left, right) =>
+    order(left) < order(right) ? -1 : 1,
+  );
+}
+
 /** `state` with these claims; the section is absent when no claim is under a lapse rule. */
 export function withClaims<S extends { readonly claims?: readonly WorldClaim[] }>(
   state: S,
