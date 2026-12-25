@@ -74,7 +74,7 @@ export interface VisitorPlace {
   readonly policy: VisitorMap;
   readonly anchor: SpaceId | undefined;
   readonly personaId: string;
-  readonly world: Pick<WorldState, "commons" | "plots" | "simulationTime" | "trades">;
+  readonly world: Pick<WorldState, "commons" | "lifts" | "plots" | "simulationTime" | "trades">;
   readonly behavior: WorldBehaviorPolicy;
 }
 
@@ -141,6 +141,8 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
         readonly named?: Iterable<string>;
         readonly things?: readonly string[];
         readonly spaces?: readonly SpaceId[];
+        /** The visitors it is about, by their personas, wherever they stand. */
+        readonly personas?: readonly string[];
         /** Whether it may stop someone's walk in the visitor's space (`visitorStops`). */
         readonly stops?: boolean;
       }

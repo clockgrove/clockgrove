@@ -92,12 +92,7 @@ const liftOf = (state: WorldState, person: Holder): Lift | undefined =>
   openLifts(state).find(({ bearers }) => bearers.some((one) => sameHolder(one, person)));
 
 /** Why someone cannot lift their share of a thing now, in words to them. */
-function unable(
-  policy: InstalledMap,
-  current: MobilityState,
-  lifter: Lifter,
-  objectId: ObjectId,
-) {
+function unable(policy: InstalledMap, current: MobilityState, lifter: Lifter, objectId: ObjectId) {
   const { state } = current;
   const other = liftOf(state, lifter.person);
   if (other !== undefined && other.objectId !== objectId)
@@ -123,7 +118,7 @@ function agreeing(
   const { person, spaceId } = lifter;
   const answered: PersonEventData = {
     type: "lift.answered",
-    payload: { objectId, person, agreed: true },
+    payload: { objectId, person, agreed: true, others: lift.bearers },
   };
   const bearers = [...lift.bearers, person];
   if (bearers.length < people) return accepted([answered]);
@@ -201,7 +196,9 @@ export function decideLiftAsk(
   const size = visitorFact(policy, objectId, "size");
   if (
     people < 2 ||
-    (visitorFact(policy, objectId, "people") === undefined && size !== "two-person" && aloneLifts(policy, current, lifter, objectId))
+    (visitorFact(policy, objectId, "people") === undefined &&
+      size !== "two-person" &&
+      aloneLifts(policy, current, lifter, objectId))
   )
     return refuse("one-is-enough", "You could lift that alone.");
   if (!standsIn(state, person, spaceId))
@@ -290,9 +287,15 @@ export function decideLiftDecline(
   objectId: ObjectId,
   by: Holder,
 ) {
-  return askedOf(state, person, objectId, by) === undefined
+  const lift = askedOf(state, person, objectId, by);
+  return lift === undefined
     ? refuse("not-asked", "They are not asking you to lift that now.")
-    : accepted([{ type: "lift.answered", payload: { objectId, person, agreed: false } }]);
+    : accepted([
+        {
+          type: "lift.answered",
+          payload: { objectId, person, agreed: false, others: lift.bearers },
+        },
+      ]);
 }
 
 /** Letting go: what is borne is set down for all of them, and what was only agreed to is off for one. */
@@ -304,7 +307,15 @@ export function decideLetGo(state: WorldState, person: Holder) {
   return accepted([
     up
       ? { type: "lift.set-down", payload: { objectId, bearers, by: person } }
-      : { type: "lift.answered", payload: { objectId, person, agreed: false } },
+      : {
+          type: "lift.answered",
+          payload: {
+            objectId,
+            person,
+            agreed: false,
+            others: bearers.filter((one) => !sameHolder(one, person)),
+          },
+        },
   ]);
 }
 
@@ -348,9 +359,7 @@ export function decideLiftCarried(
     }
     // What is borne counts as in the leader's hands, so what holds it here is asked once.
     const holding = own ? [...possessions, { objectId, holder: by }] : possessions;
-    const others = bearers
-      .filter((one) => one !== person)
-      .flatMap((one) => heldIn(current, one));
+    const others = bearers.filter((one) => one !== person).flatMap((one) => heldIn(current, one));
     const judged = judge(
       policy,
       { state, possessions: holding },
@@ -362,7 +371,9 @@ export function decideLiftCarried(
     if (!judged.ok)
       return refuse(
         judged.code,
-        own ? judged.reason : `${who} cannot take ${exit.name} with ${thingName(policy, objectId)}.`,
+        own
+          ? judged.reason
+          : `${who} cannot take ${exit.name} with ${thingName(policy, objectId)}.`,
       );
     for (const id of judged.objectIds) along.add(id);
   }

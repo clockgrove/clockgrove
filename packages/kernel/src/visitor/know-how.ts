@@ -22,7 +22,9 @@ const nameOf = ({ knowHow }: PeopleMap, id: string) =>
 /** What someone knows, by name, in the pack's order. */
 export function knownTo(policy: PeopleMap, state: People, person: Holder) {
   const known = personIn(state, person)?.knowHow ?? [];
-  return (policy.knowHow ?? []).flatMap(({ id, name }) => (known.includes(id) ? [{ id, name }] : []));
+  return (policy.knowHow ?? []).flatMap(({ id, name }) =>
+    known.includes(id) ? [{ id, name }] : [],
+  );
 }
 
 /** Why someone may not use a thing so: the pack says it takes know-how, and they lack it. */
@@ -33,15 +35,13 @@ export function knowHowDenial(
   use: string,
   targetId: string,
 ) {
-  const needed = (policy.knowHow ?? []).filter(({ opens }) =>
-    opens.some((one) => one.use === use && one.targetId === targetId),
-  );
-  if (needed.length === 0) return undefined;
   const known = personIn(state, person)?.knowHow ?? [];
-  // Whichever of several opens it is enough.
-  return needed.some(({ id }) => known.includes(id))
-    ? undefined
-    : refuse("know-how", `That takes know-how you lack: ${needed[0]!.name}.`);
+  // It takes every kind that opens it.
+  const lacking = (policy.knowHow ?? []).find(
+    ({ id, opens }) =>
+      !known.includes(id) && opens.some((one) => one.use === use && one.targetId === targetId),
+  );
+  return lacking && refuse("know-how", `That takes know-how you lack: ${lacking.name}.`);
 }
 
 type Learned = Extract<PersonEventData, { type: "person.learned" }>;

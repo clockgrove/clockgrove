@@ -798,8 +798,17 @@ export function visitorWitnessed(
       [...values, through.toString(), actorId],
     );
     const speech = remarks.length ? decodeVisitorSpeech(remarks[0]) : undefined;
+    const placing = decodeVisitorTransition(placed.rows[0]);
     return {
-      ...decodeVisitorTransition(placed.rows[0]),
+      // Whoever was borne along since came here with a load, which is no way of their own.
+      ...(placing.kind !== "left" && placing.spaceId === body.spaceId
+        ? placing
+        : {
+            kind: "joined" as const,
+            spaceId: body.spaceId!,
+            arrivals: [],
+            departures: [],
+          }),
       ...(event && { witnessed: event.payload.kind }),
       ...(speech &&
         speech.kind !== "whisper" && {

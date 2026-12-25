@@ -22,6 +22,7 @@ import {
 } from "../timeline-clock.js";
 import { RefereePrepared, withBrought } from "../visitor/families.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
+import { actsAmongPeople } from "./changes.js";
 import {
   GamesUnreadError,
   TrustedCommandIdRefusedError,
@@ -73,7 +74,7 @@ export async function runWorldCommand(
           timelineId: command.target.timelineId,
         })
       : undefined;
-  const goes = behavior !== undefined && command.type === "character.go";
+  const goes = behavior !== undefined && actsAmongPeople(command.type);
   const spaces = goes ? await ports.behavior.spacesFor?.() : undefined;
   const facts = goes ? await ports.behavior.visitorFactsFor?.() : undefined;
   const worldScope = {

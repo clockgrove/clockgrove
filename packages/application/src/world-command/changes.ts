@@ -1,4 +1,5 @@
 import {
+  carriedAlong,
   isBuiltInKind,
   isCharacter,
   type ThingWant,
@@ -57,6 +58,12 @@ export function goneTogether(
       for (const id of withContents(entities, bodies)) gone.add(id);
       for (const entity of entities)
         if (bodies.has(entity.objectId) && isCharacter(entity)) walkers.add(entity.objectId);
+    } else if (event.type === "lift.carried") {
+      // Whether the thing, its bearers and what they hold may go was judged of each of them.
+      for (const id of withContents(before().entities, carriedAlong(event.payload))) {
+        gone.add(id);
+        walkers.add(id);
+      }
     }
   }
   return { gone, walkers };
@@ -75,9 +82,14 @@ export function outOfReach(
   thing: ThingLookup,
   holdings: VisitorHoldings | undefined,
   policy: InstalledVisitorPolicy["policy"] | undefined,
+  lifts: WorldState["lifts"] = [],
 ): { readonly outOfReach?: OutOfReach } {
   if (wants === undefined) return {};
-  const carried = (holdings?.possessions ?? []).map(({ objectId }) => objectId);
+  const carried = [
+    ...(holdings?.possessions ?? []),
+    // What several bear is in nobody's own hands, and no more at anyone else's.
+    ...lifts.filter(({ up }) => up),
+  ].map(({ objectId }) => objectId);
   const ceilings = policy?.mobility === undefined ? undefined : mobilityCeilings(policy);
   const fixed =
     policy === undefined || ceilings === undefined
@@ -138,6 +150,10 @@ function exceedsCeiling(
   );
 }
 
+/** Whether a character's act reads the bodies, hands and rooms of people, as a visitor's does. */
+export const actsAmongPeople = (type: string) =>
+  ["character.go", "character.teach", "character.lift", "character.let-go"].includes(type);
+
 /**
  * Whether an act that is no visitor's own reads who holds what: it could change what is in a visitor's
  * hands, or it sends a character away with what it holds.
@@ -149,7 +165,7 @@ export function readsPossessions({
   const kind = (payload as { kind?: unknown } | null)?.kind;
   return (
     type.startsWith("containment.") ||
-    type === "character.go" ||
+    actsAmongPeople(type) ||
     type === "object.retire" ||
     type === "object.create" ||
     type === "world.space.move" ||

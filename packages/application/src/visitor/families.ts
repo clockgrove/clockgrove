@@ -5,6 +5,8 @@ export * from "./families/bringing.js";
 export * from "./families/carrying.js";
 export * from "./families/commons.js";
 export * from "./families/games.js";
+export * from "./families/knowing.js";
+export * from "./families/lifting.js";
 export * from "./families/marking.js";
 export * from "./families/moving.js";
 export * from "./families/playing.js";

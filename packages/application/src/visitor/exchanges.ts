@@ -5,8 +5,6 @@ import {
   isCharacter,
   movementCompletionTime,
   openExchanges,
-  replayWorldEvents,
-  type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
 import {
@@ -19,13 +17,10 @@ import {
 import type { ControlRecord } from "../world-command/record.js";
 import { WORLD_COMMAND_ID_STREAM } from "../world-command/types.js";
 import type { VisitorAct } from "./act.js";
-import { causedEvents } from "./causing.js";
+import { causedEvents, followed } from "./causing.js";
 
 /** How long an exchange stays open after its last word, in a player's own time. */
 export const EXCHANGE_LAPSE_MS = 5 * 60 * 1000;
-
-const followed = (state: WorldState, events: readonly WorldSemanticEvent[]) =>
-  replayWorldEvents(state, events as readonly WorldEvent[]);
 
 /** What an act's record adds for the events it caused. */
 type Caused = Required<Pick<ControlRecord, "lifecycle" | "changed" | "remaining">>;

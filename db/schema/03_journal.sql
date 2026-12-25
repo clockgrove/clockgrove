@@ -771,7 +771,9 @@ CREATE FUNCTION clockgrove.visitor_denial_known(p_denial text) RETURNS boolean
     'unknown-use','same-object','tool-unreachable','target-unreachable','tool-unsupported','target-unsupported',
     'missing-physics','unusable','already-opened','too-dark','not-light','state-condition',
     'not-media','unplayable','no-player',
-    'too-much','does-not-fit','too-laden','too-wide','no-footing','too-heavy-for-way','out-of-reach','unsteady'])
+    'too-much','does-not-fit','too-laden','too-wide','no-footing','too-heavy-for-way','out-of-reach','unsteady',
+    'know-how','tired','not-known','already-known','nothing-to-learn','same-person','not-present','not-asked',
+    'already-asked','enough-asked','one-is-enough','already-lifting','not-ready','not-together'])
 $$;
 
 -- Installs one act's caller for the statements after it, as `installAuthorization` does for a lone
@@ -2741,6 +2743,11 @@ BEGIN
         'lifecycle.gestation-milestone',
         'lifecycle.stage-changed',
         'lifecycle.successor-intended',
+        'lift.answered',
+        'lift.asked',
+        'lift.carried',
+        'lift.raised',
+        'lift.set-down',
         'location.changed',
         'movement.completed',
         'movement.interrupted',
@@ -2756,6 +2763,8 @@ BEGIN
         'object.created',
         'object.retired',
         'object.settled',
+        'person.learned',
+        'person.worked',
         'plot.claimed',
         'plot.cleared',
         'plot.granted',

@@ -7,6 +7,9 @@ command amount.single 1
 command boundary.exchange 1
 command character.call 1
 command character.go 1
+command character.let-go 1
+command character.lift 1
+command character.teach 1
 command character.turn 1
 command confrontation.act 1
 command confrontation.start 1
@@ -123,6 +126,11 @@ event lifecycle.died 1
 event lifecycle.gestation-milestone 1
 event lifecycle.stage-changed 1
 event lifecycle.successor-intended 1
+event lift.answered 1
+event lift.asked 1
+event lift.carried 1
+event lift.raised 1
+event lift.set-down 1
 event location.changed 1
 event movement.completed 1
 event movement.interrupted 1
@@ -138,6 +146,8 @@ event needs.threshold-crossed 1
 event object.created 1
 event object.retired 1
 event object.settled 1
+event person.learned 1
+event person.worked 1
 event plot.claimed 1
 event plot.cleared 1
 event plot.granted 1
@@ -227,6 +237,11 @@ reducer lifecycle.died 1
 reducer lifecycle.gestation-milestone 1
 reducer lifecycle.stage-changed 1
 reducer lifecycle.successor-intended 1
+reducer lift.answered 1
+reducer lift.asked 1
+reducer lift.carried 1
+reducer lift.raised 1
+reducer lift.set-down 1
 reducer location.changed 1
 reducer movement.completed 1
 reducer movement.interrupted 1
@@ -242,6 +257,8 @@ reducer needs.threshold-crossed 1
 reducer object.created 1
 reducer object.retired 1
 reducer object.settled 1
+reducer person.learned 1
+reducer person.worked 1
 reducer plot.claimed 1
 reducer plot.cleared 1
 reducer plot.granted 1

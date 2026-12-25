@@ -1,6 +1,12 @@
 import type { AttributionEnvelope, ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
-import { type PlaceSeeds, type VisitorSenses, visitorStops, withAmounts } from "@clockgrove/kernel";
+import {
+  liftingPersonas,
+  type PlaceSeeds,
+  type VisitorSenses,
+  visitorStops,
+  withAmounts,
+} from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { withdrawal } from "../visitor/families.js";
@@ -45,7 +51,7 @@ export function visitorPlace(
   request: JournalExecuteRequest,
   behavior: WorldBehaviorPack["policy"],
   locked: LockedPartitionState,
-  world: Pick<WorldState, "commons" | "plots" | "simulationTime" | "trades">,
+  world: Pick<WorldState, "commons" | "lifts" | "plots" | "simulationTime" | "trades">,
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
   const personaId = request.authorityDecision.inputs.personaId!;
@@ -60,6 +66,9 @@ export function visitorPlace(
   const named = new Set<string>(reads.named);
   const referenced = new Set<string>();
   const receivers = new Set(named).add(personaId);
+  // Whoever lifts with others bears a share of it beside what they hold.
+  const lifting = liftingPersonas(world);
+  for (const persona of lifting) receivers.add(persona);
   for (const { objectId, holder } of locked.holdings?.possessions ?? [])
     if (receivers.has(holder.kind === "persona" ? holder.personaId : holder.objectId))
       named.add(objectId);
@@ -75,7 +84,7 @@ export function visitorPlace(
     things: reads.things ?? [],
     named: [...named],
     referenced: [...referenced],
-    personas: [personaId],
+    personas: [personaId, ...(reads.personas ?? []), ...lifting],
   };
 }
 

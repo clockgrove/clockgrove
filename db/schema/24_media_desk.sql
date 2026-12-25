@@ -25,7 +25,7 @@ GRANT SELECT, INSERT, DELETE ON clockgrove.media_desk_items TO clockgrove_runtim
 
 -- The words of the brought photo or recording a visitor.media event showed (issue 1930), for a caller
 -- in that event's space who may read public scenes and stood in the room where it was played: the
--- room of the caller's own latest transition before the play (a branch inherits its parent's up to
+-- room of the caller's own latest transition, or of the last thing they bore there with others, before the play (a branch inherits its parent's up to
 -- the fork), else the space's own room, as the feed places a caller who never joined, or who left. The table's
 -- policy shows a row only to its sender, but everyone who perceives the thing learns its words.
 -- What players wrote on it by then comes first (issue 1932). NULL once they were erased.
@@ -39,20 +39,44 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
      AND clockgrove.runtime_can_access(t, 'public_scene')
      AND clockgrove.runtime_space_caller(t, w, tl, played.space_id)
      AND played.payload ->> 'spaceId' = coalesce((
-       SELECT CASE WHEN visit.payload ->> 'kind' = 'left' THEN NULL ELSE visit.payload ->> 'spaceId' END
-         FROM clockgrove.events AS visit
-         JOIN clockgrove.world_memberships AS m
-           ON (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id, m.membership_id, m.persona_id)
-            = (t, w, coalesce(cut.parent_timeline_id, tl), played.space_id, visit.principal_id,
-               visit.attribution ->> 'worldMembershipId', visit.attribution ->> 'personaId')
-          AND clockgrove.membership_in_force(m)
-        WHERE (visit.tenant_id, visit.world_id, visit.partition_id, visit.space_id, visit.principal_id)
-            = (t, w, played.partition_id, played.space_id, clockgrove.runtime_principal_id())
-          AND visit.event_type = 'VisitorTransition' AND visit.privacy_class = 'public_scene'
-          AND visit.partition_sequence < played.partition_sequence
-          AND (visit.timeline_id = tl
-            OR (visit.timeline_id = cut.parent_timeline_id AND visit.partition_sequence <= cut.head_sequence))
-        ORDER BY visit.partition_sequence DESC LIMIT 1), played.space_id)
+       SELECT stood.room FROM (
+         (SELECT visit.partition_sequence,
+                 CASE WHEN visit.payload ->> 'kind' = 'left' THEN NULL ELSE visit.payload ->> 'spaceId' END AS room
+            FROM clockgrove.events AS visit
+            JOIN clockgrove.world_memberships AS m
+              ON (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id, m.membership_id, m.persona_id)
+               = (t, w, coalesce(cut.parent_timeline_id, tl), played.space_id, visit.principal_id,
+                  visit.attribution ->> 'worldMembershipId', visit.attribution ->> 'personaId')
+             AND clockgrove.membership_in_force(m)
+           WHERE (visit.tenant_id, visit.world_id, visit.partition_id, visit.space_id, visit.principal_id)
+               = (t, w, played.partition_id, played.space_id, clockgrove.runtime_principal_id())
+             AND visit.event_type = 'VisitorTransition' AND visit.privacy_class = 'public_scene'
+             AND visit.partition_sequence < played.partition_sequence
+             AND (visit.timeline_id = tl
+               OR (visit.timeline_id = cut.parent_timeline_id AND visit.partition_sequence <= cut.head_sequence))
+           ORDER BY visit.partition_sequence DESC LIMIT 1)
+         UNION ALL
+         -- Whoever bears a thing with others goes with it, though another of them led the way.
+         (SELECT visit.partition_sequence,
+                 (SELECT field #>> '{1,1}'
+                    FROM jsonb_array_elements(visit.payload #> '{kernelEvent,1}') AS member
+                    CROSS JOIN LATERAL jsonb_array_elements(
+                      CASE WHEN member ->> 0 = 'payload' THEN member #> '{1,1}' END) AS field
+                   WHERE field ->> 0 = 'spaceId')
+            FROM clockgrove.events AS visit
+            JOIN clockgrove.world_memberships AS m
+              ON (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id)
+               = (t, w, coalesce(cut.parent_timeline_id, tl), played.space_id, clockgrove.runtime_principal_id())
+             AND clockgrove.membership_in_force(m)
+           WHERE (visit.tenant_id, visit.world_id, visit.partition_id, visit.space_id)
+               = (t, w, played.partition_id, played.space_id)
+             AND visit.event_type = 'lift.carried' AND visit.privacy_class = 'public_scene'
+             AND position(to_json(m.persona_id)::text IN visit.payload::text) > 0
+             AND visit.partition_sequence < played.partition_sequence
+             AND (visit.timeline_id = tl
+               OR (visit.timeline_id = cut.parent_timeline_id AND visit.partition_sequence <= cut.head_sequence))
+           ORDER BY visit.partition_sequence DESC LIMIT 1)) AS stood
+        ORDER BY stood.partition_sequence DESC LIMIT 1), played.space_id)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.brought_media_words(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.brought_media_words(text,text,text,text) TO clockgrove_runtime;

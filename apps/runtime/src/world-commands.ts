@@ -824,6 +824,13 @@ export class PostgreSqlCommandOwner {
       const standing = standingOf(installed.policy, visitorStanding(visitors, self), personaId);
       return {
         spaces: standing.anchor === null ? [] : [standing.anchor],
+        // Whoever is in the room, for what they lift together.
+        personas: [
+          personaId,
+          ...visitors
+            .all()
+            .flatMap((one) => (one.spaceId === standing.anchor ? [one.personaId] : [])),
+        ],
         referenced: [...named, ...glancedThings(standing)],
       };
     });

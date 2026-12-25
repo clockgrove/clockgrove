@@ -58,7 +58,13 @@ export type PersonEventData =
     }>
   | Readonly<{
       type: "lift.answered";
-      payload: Readonly<{ objectId: ObjectId; person: Holder; agreed: boolean }>;
+      payload: Readonly<{
+        objectId: ObjectId;
+        person: Holder;
+        agreed: boolean;
+        /** Whoever else had agreed to it, who are told. */
+        others: readonly Holder[];
+      }>;
     }>
   /** The moment as many have agreed as it takes: one act of them all. */
   | Readonly<{ type: "lift.raised"; payload: Readonly<Borne> }>

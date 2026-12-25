@@ -9,6 +9,7 @@ import {
   type AmountLoss,
   createWorldState,
   type LifecyclePolicy,
+  personaHolder,
   type WorldState,
 } from "@clockgrove/domain";
 import {
@@ -42,6 +43,7 @@ import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../f
 import { type Named, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
 import { takesApart, type VisitorOperands, withOperands } from "../operands.js";
 import { HELD_WORDS_ID, holdsOnly, joined } from "../reading.js";
+import { tooTired, worked } from "../working.js";
 
 export const VISITOR_REFEREE = "visitor.referee";
 
@@ -712,7 +714,13 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     const confirm = confirming(act, referee, confirmed);
     const decision = act.locked.refereeDecision;
     if (!confirm.matches() || (confirmed && !decision)) return confirm.mismatch();
-    if (!decision) return prepare(act, context, referee);
+    if (!decision) {
+      // Words alone may ask for what is no work, so only a strike at something named is one yet.
+      const tired =
+        (referee.toolId ?? referee.targetId) !== undefined &&
+        tooTired(act, personaHolder(act.personaId));
+      return tired || prepare(act, context, referee);
+    }
     const { answer } = decision;
     if (!answer.ok)
       return {
@@ -748,7 +756,10 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     }
     const settled = settleVisitorReferee(context, prepared, answer.reply, act.eventId);
     const { transition } = settled.effect;
+    const person = personaHolder(act.personaId);
     if (transition) {
+      const tired = tooTired(act, person);
+      if (tired) return { ...tired, referee: settled.evidence };
       const warned = confirm.warning(transition.targetId, transition.condition, {
         use: "strike",
         breaking: true,
@@ -773,8 +784,11 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       ? schedules.filter((item) => item.payload.objectId !== transition.targetId)
       : schedules;
     const settlement = settling(act);
+    const doing = transition
+      ? worked(act, person, { use: "strike", targetId: transition.targetId })
+      : act;
     const append = {
-      ...act.append(
+      ...doing.append(
         VISITOR_REFEREE,
         confirmed && transition
           ? { ...payload, outcome: { ...payload.outcome, confirmed: true } }
