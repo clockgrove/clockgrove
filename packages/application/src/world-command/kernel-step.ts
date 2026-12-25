@@ -10,6 +10,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   createWorldState,
+  describeOwnershipRefusal,
   describeTendingRefusal,
   type LearnedCognition,
   type WorldBehaviorPack,
@@ -34,6 +35,7 @@ import {
   thingsOf,
   type UtilityDecisionResolution,
   versionOf,
+  visitorsOf,
   WholeWorldRefused,
   type WorldKernelInput,
   withAmounts,
@@ -224,6 +226,10 @@ export function runKernel(
       ? { ...command, expected: { partitionRevision: headOf(locked).revision } }
       : command);
   const kernelAttribution = open?.record.attribution ?? attribution;
+  // Only a server's own command, or a character's proven proposal, acts for the character it names.
+  const { callerKind } = request.authorization;
+  const asMember =
+    (callerKind === "person" || callerKind === "service") && request.byActor !== true;
   const { schedules, randomState } = locked.document;
   const inputOf = (
     kernelCommand: CommandEnvelope<string, unknown>,
@@ -278,6 +284,7 @@ export function runKernel(
       ...(learned === undefined ? {} : { learnedCognition: learned }),
       ...(locked.witnessedLead === undefined ? {} : { witnessedLead: locked.witnessedLead }),
       ...(firing?.perceivedEventId && { byCharacter: true }),
+      ...(asMember && { asMember: true }),
       ...(placementPolicy &&
         firing?.spaces && { rooms: characterRooms(placementPolicy, firing.spaces) }),
       ...outOfReach(
@@ -332,7 +339,18 @@ export function runKernel(
       live && visitorPlace(visit, request, behavior.policy, locked, state, perception?.policy);
     state = live && seeds ? live.place(seeds) : basis.state();
     const senses = locked.visitorSenses ?? emptyVisitorSenses;
-    return runVisit(visit, request, locked, attribution, behavior, state, senses, perception);
+    const shared = (live?.visitors ?? visitorsOf(state)).shared();
+    return runVisit(
+      visit,
+      request,
+      locked,
+      attribution,
+      behavior,
+      state,
+      senses,
+      perception,
+      shared,
+    );
   }
   const readPlace = (seeds: PlaceSeeds) => live?.glance(seeds) ?? basis.state();
   const going =
@@ -374,12 +392,18 @@ export function runKernel(
       : run(committedInput);
   if (!outcome.ok) {
     const { code, path, check } = outcome.error;
-    const reason = describeTendingRefusal(
-      behavior.policy,
-      kernelCommand,
-      { path: String(path), ...(check === undefined ? {} : { check: String(check) }) },
-      state,
-    );
+    const refused = {
+      path: String(path),
+      ...(check === undefined ? {} : { check: String(check) }),
+    };
+    const reason =
+      describeOwnershipRefusal(
+        behavior.policy.ownership,
+        kernelCommand.payload,
+        refused,
+        state,
+        asMember ? { personaId: kernelAttribution.personaId } : kernelAttribution,
+      ) ?? describeTendingRefusal(behavior.policy, kernelCommand, refused, state);
     return {
       outcome: "rejected",
       events: [],

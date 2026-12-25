@@ -2,6 +2,7 @@ import type { ObjectId } from "@clockgrove/contracts";
 import {
   type ContainmentPayload,
   createWorldState,
+  isCharacter,
   planSettlement,
   type WorldEntity,
 } from "@clockgrove/domain";
@@ -93,6 +94,13 @@ export const objectActs: WorldActs = {
         reconcile(context.workingState(), object.objectId, true);
       },
     },
+    "object.restore": {
+      scope: thingsScope("objectId"),
+      emits: ["object.restored"],
+      run: ({ payload, emit }) => {
+        emit({ type: "object.restored", payload: withoutVersion(payload) });
+      },
+    },
     // Retiring a shelter integrates and evicts whatever is in it first.
     "object.retire": {
       scope: thingsScope("objectId"),
@@ -146,6 +154,28 @@ export const objectActs: WorldActs = {
           const plan = planSettlement(state, move, input.attribution);
           return plan.ok ? undefined : plan.path;
         }),
+    },
+    {
+      order: 188,
+      register: ({ registerPre }) =>
+        registerPre(
+          "object.restorable",
+          ({ state, payload, input }) => {
+            const { objectId } = payload as ContainmentPayload<"object.restore">;
+            const thing = state.entities.find((entity) => entity.objectId === objectId);
+            const { lead: _lead, ...harm } = thing?.useCondition ?? {};
+            if (Object.keys(harm).length === 0) return "payload.objectId";
+            // Only the world's owner puts things back; what a character does to them is an act of its own.
+            return isCharacter(
+              state.entities.find(
+                (entity) => entity.objectId === input.attribution.effectiveActorId,
+              ),
+            )
+              ? "attribution.effectiveActorId"
+              : undefined;
+          },
+          ["object.restore"],
+        ),
     },
     {
       order: 230,

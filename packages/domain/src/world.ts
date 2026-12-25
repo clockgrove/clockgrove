@@ -161,6 +161,16 @@ import {
 } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
 import {
+  applyOwnershipConsent,
+  applyOwnershipPass,
+  lapseOwnership,
+  type Ownership,
+  type OwnershipEventData,
+  type OwnershipPolicy,
+  ownershipSchema,
+  validateOwnershipPolicy,
+} from "./ownership.js";
+import {
   endPlotClaim,
   type PlotEventData,
   type PlotStanding,
@@ -283,6 +293,8 @@ export interface WorldBehaviorPolicy {
   readonly trading?: TradingPolicy;
   /** Optional kinds of stuff and creature that come in amounts ([amounts](../docs/amounts.md)). */
   readonly amounts?: AmountsPolicy;
+  /** Optional: whose things are whose before anyone acts ([ownership](../docs/ownership.md)). */
+  readonly ownership?: OwnershipPolicy;
   readonly previewSeedStock?: PreviewSeedStock;
   readonly schemaVersion: 1;
   readonly version: string;
@@ -375,6 +387,8 @@ export interface WorldEntity {
   readonly useCondition?: UseCondition;
   /** Who holds it. Only the outermost of what is carried has a holder; what is inside has none. */
   readonly heldBy?: Holder;
+  /** Whose it is, once an act said; before that the pack says ([ownership](../docs/ownership.md)). */
+  readonly ownership?: Ownership;
   /** It was lit and not put out since. */
   readonly burning?: true;
   /** This object is a shelter; `coverRadius` (fixed point) extends it from its own coordinates to everything within that distance. */
@@ -599,6 +613,7 @@ export type WorldEvent = WorldEventScope &
           | SurfaceEventData
           | ContainmentEventData
           | AmountEventData
+          | OwnershipEventData
           | MovementEventData
           | PortalEventData
           | EnvironmentEventData
@@ -634,6 +649,7 @@ const POLICY_SECTIONS: readonly string[] = [
   "plots",
   "trading",
   "amounts",
+  "ownership",
   "previewSeedStock",
   "confrontations",
   "resourceAccess",
@@ -751,6 +767,7 @@ export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
     });
   }
   if (Object.hasOwn(policy, "confrontations")) validateConfrontations(policy.confrontations);
+  if (Object.hasOwn(policy, "ownership")) validateOwnershipPolicy(policy.ownership);
   if (Object.hasOwn(policy, "previewSeedStock")) decodePreviewSeedStock(policy.previewSeedStock);
   if (Object.hasOwn(policy, "boundaryExchanges"))
     validateBoundaryExchanges(policy.boundaryExchanges);
@@ -1120,6 +1137,7 @@ function validateEntityShape(state: WorldState, entity: WorldEntity): SpatialFra
   if (entity.useCondition !== undefined)
     validateOwnedPart(entity.useCondition, useConditionSchema.parse);
   if (entity.heldBy !== undefined) validateOwnedPart(entity.heldBy, holderSchema.parse);
+  if (entity.ownership !== undefined) validateOwnedPart(entity.ownership, ownershipSchema.parse);
   if (entity.burning !== undefined && entity.burning !== true)
     throw new DomainValidationError("entity.burning", "must be true or absent");
   if (entity.physics !== undefined) validateOwnedPart(entity.physics, physicsSchema.parse);
@@ -1953,7 +1971,12 @@ export function reducePlaceEvent(
       const payload = event.payload;
       if (event.type === "claim.lapsed") {
         const lapsed = event.payload;
-        const id = lapsed.place === "plot" ? lapsed.plotId : lapsed.spaceId;
+        const id =
+          lapsed.place === "plot"
+            ? lapsed.plotId
+            : lapsed.place === "space"
+              ? lapsed.spaceId
+              : lapsed.objectId;
         const claim = claimOn(state, lapsed.place, id);
         if (
           claim === undefined ||
@@ -1963,6 +1986,8 @@ export function reducePlaceEvent(
           claim.act !== lapsed.act
         )
           throw new DomainValidationError("event.payload", "only an untended claim lapses");
+        if (lapsed.place === "thing")
+          return nextWorldState(state, lapseOwnership(advanced, id as ObjectId));
         if (lapsed.place === "space")
           return nextWorldState(state, {
             ...withClaims(advanced, endedClaims(state.claims, "space", id)),
@@ -2284,6 +2309,24 @@ export function reducePlaceEvent(
         ),
       });
     }
+    case "object.restored": {
+      const entity = requireEntity(state, event.payload.objectId);
+      if (entity.useCondition === undefined)
+        throw new DomainValidationError("event.objectId", "nothing to put back");
+      // Being on a lead is no harm, so it stays.
+      const { useCondition, ...rest } = entity;
+      const restored = useCondition.lead
+        ? { ...rest, useCondition: { lead: useCondition.lead } }
+        : rest;
+      return nextWorldState(state, {
+        ...advanced,
+        entities: withEntities(state.entities, [[entity.objectId, restored]]),
+      });
+    }
+    case "ownership.passed":
+      return nextWorldState(state, applyOwnershipPass(advanced, event.payload));
+    case "ownership.allowed":
+      return nextWorldState(state, applyOwnershipConsent(advanced, event.payload));
     case "belief.acted": {
       const wrong = beliefActDisagreement(state.entities, event.payload);
       if (wrong !== undefined)

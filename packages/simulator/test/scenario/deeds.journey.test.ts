@@ -34,12 +34,11 @@ beforeAll(async () => {
   const loaded = (await loadPack(join(WORLDS_ROOT, "fixture", "reference"))) as Rec;
   const resources = { ...loaded.source.resources };
   const manifest = structuredClone(loaded.source.manifest);
-  const put = (path: string, value: unknown, id?: string) => {
+  const put = (path: string, value: unknown) => {
     const bytes = new TextEncoder().encode(JSON.stringify(value));
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     resources[path] = bytes;
-    if (id !== undefined) manifest.policies.push({ id, version: 1, path, sha256 });
-    else manifest.policies.find((entry: Rec) => entry.path === path).sha256 = sha256;
+    manifest.policies.find((entry: Rec) => entry.path === path).sha256 = sha256;
   };
   const read = (path: string) => JSON.parse(new TextDecoder().decode(resources[path]));
   const relationship = read("policies/relationship.json");
@@ -48,15 +47,12 @@ beforeAll(async () => {
   const disclosure = read("policies/disclosure.json");
   disclosure.actors[0].withhold = [];
   put("policies/disclosure.json", disclosure);
-  put(
-    "policies/deeds.json",
-    {
-      type: "clockgrove.deed-policy",
-      schemaVersion: 1,
-      belongings: [{ objectId: DISH, ownerId: KEEPER }],
-    },
-    "fixture.deeds",
-  );
+  const behavior = read("policies/behavior.json");
+  behavior.policy.ownership = {
+    schemaVersion: 1,
+    belongings: [{ objectId: DISH, owner: { kind: "character", objectId: KEEPER } }],
+  };
+  put("policies/behavior.json", behavior);
   source = { ...loaded.source, manifest, resources };
   const built = await buildWorldPack(source as never, createSimulatorPackPorts(ports));
   if (!built.ok) throw new Error(JSON.stringify(built.error));

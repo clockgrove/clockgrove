@@ -140,6 +140,7 @@ export async function runWorldCommand(
         : { status: "denied", reasonCode: authorityDecision.reasonCode },
     projectionDelta: null,
     ...(request.writing && { writing: request.writing }),
+    ...(request.byActor && { byActor: true }),
   };
   const fields = command.payload;
   const recipientId = command.attribution.effectiveActorId;

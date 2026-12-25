@@ -1,5 +1,5 @@
 import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldEntity } from "@clockgrove/domain";
+import type { Holder, WorldEntity } from "@clockgrove/domain";
 import {
   bodyOf,
   type CarryingRefusal,
@@ -11,6 +11,7 @@ import {
   tooMuchWhy,
   VISITOR_BODY_KIND,
 } from "./loads.js";
+import { consentDenial } from "./owning.js";
 import {
   ceilingOf,
   containerOpen,
@@ -142,6 +143,26 @@ function begin(
       at = parent ? entities.get(parent) : undefined;
     }
     return;
+  }
+  const theirs = consentDenial(policy, state, visitor, ...harmed());
+  if (theirs) return refuse(theirs.code, theirs.reason);
+  /** What the act takes or locks away, and whoever or whatever it goes to: not what is on them already. */
+  function harmed(): readonly [ids: readonly ObjectId[], to?: Holder | string] {
+    const mine = (id: ObjectId) => carriedBy(id) === personaId;
+    switch (action.kind) {
+      case "pickup":
+      case "removeFromContainer":
+        return [[...moving].filter((id) => !mine(id))];
+      case "placeInContainer":
+        return mine(action.objectId) && mine(action.containerId)
+          ? [[]]
+          : [[...moving], action.containerId];
+      case "give":
+        // What they only hold for the giver stays the giver's to answer for.
+        return action.hold ? [[]] : [[...moving], action.recipient];
+      default:
+        return [[]];
+    }
   }
   /** The entities after the acting thing moves into `containerId`, or out of any container. */
   function placed(containerId: ObjectId | undefined) {
@@ -327,6 +348,7 @@ export type PossessionAnswer =
   | Refused<"gift-refused">
   | Refused<"will-not-climb">
   | Refused<"policy-denied" | "unavailable" | "anchored" | "space-only">
+  | Refused<"not-yours">
   | Refused<"absent">;
 
 /** One rule per kind of act, given by the family the act belongs to. */

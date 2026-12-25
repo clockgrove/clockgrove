@@ -73,6 +73,17 @@ const visitors = (dark: boolean) => ({
     acceptsGifts: ["keeper", "smith"],
   },
 });
+const theirs = (objectId: string, keeper: string) => ({
+  objectId,
+  owner: { kind: "character", objectId: keeper },
+});
+const ownership = {
+  schemaVersion: 1,
+  belongings: [
+    ...["flock", "jar", "logs"].map((id) => theirs(id, "keeper")),
+    theirs("mallet", "smith"),
+  ],
+};
 const senses = (dark: boolean, access: readonly object[] = []) =>
   perceptionPolicyOf([
     {
@@ -101,18 +112,9 @@ const senses = (dark: boolean, access: readonly object[] = []) =>
     },
     { id: "ways", version: 1, value: visitors(dark) },
     {
-      id: "deeds",
+      id: "rules",
       version: 1,
-      value: {
-        type: "clockgrove.deed-policy",
-        schemaVersion: 1,
-        belongings: [
-          { objectId: "flock", ownerId: "keeper" },
-          { objectId: "jar", ownerId: "keeper" },
-          { objectId: "logs", ownerId: "keeper" },
-          { objectId: "mallet", ownerId: "smith" },
-        ],
-      },
+      value: { type: "clockgrove.world-behavior-policy", policy: { ownership } },
     },
   ])!;
 const spaceDefinitions = ["hall", "yard"].map((id) => ({
@@ -224,7 +226,7 @@ async function lived(
         visitors: { policy: { ...visitors(dark), ...more }, contentHash: "pack", spaceDefinitions },
         behavior: {
           behaviorFor: async () =>
-            ({ contentHash: "pack", policy: { ...rates, ...rules } }) as never,
+            ({ contentHash: "pack", policy: { ...rates, ownership, ...rules } }) as never,
         },
         perception: { policyFor: async () => perception },
         journal: {
@@ -464,6 +466,26 @@ it("knows a visitor who feeds or bandages someone by the kindness, even with wha
     const all = { keeper: known, porter: [], smith: known };
     expect(await acts(false, [pickup, tend], start, { facts })).toEqual(all);
   }
+});
+
+it("lets an owner see what they allowed taken, as theirs still", async () => {
+  const allows = [{ kind: "persona", personaId: "ada" }];
+  const lent = createWorldState({
+    ...birth,
+    entities: birth.entities.map((entity) =>
+      entity.objectId === "jar"
+        ? {
+            ...entity,
+            ownership: {
+              ...{ owner: { kind: "character", objectId: "keeper" }, by: "pack", since: 0n },
+              allows,
+            },
+          }
+        : entity,
+    ),
+  } as never);
+  const { keeper } = await acts(false, [move({ kind: "pickup", ...jar }, [])], lent);
+  expect(keeper).toEqual([["took", { ...what, allowed: true }]]);
 });
 
 it("sees another's thing taken once, put into the visitor's bag or already in a bag it picks up", async () => {
@@ -844,7 +866,7 @@ it("rebuilds a trade as agreed up to a cursor that stands between its two transf
     const drafts = await rebuild(
       {
         ...perception,
-        deeds: { ...perception.deeds!, owners: { crate: "keeper" } },
+        ownership: { schemaVersion: 1, belongings: [theirs("crate", "keeper")] } as never,
       },
       "smith",
       [start, start],

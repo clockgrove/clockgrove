@@ -138,6 +138,7 @@ import type {
 } from "./input.js";
 import { MAX_TIME } from "./limits.js";
 import { executeWorldKernel } from "./nested.js";
+import { withheldFromCharacter } from "./ownership.js";
 import { commandRefusal, processCommandId, processWorldIdentity } from "./processes.js";
 import { chooseRoutine, sameAction } from "./routine.js";
 import { decisionSchedule, decisionsOf, dispatchWorldDecision } from "./schedules.js";
@@ -814,6 +815,8 @@ export function runWorld(
       const available = held.get(target.objectId) ?? resource.quantity;
       const quantity = Math.min(utilityPolicy.biteQuantity, available, allocation ?? available);
       if (quantity <= 0) return located;
+      // It may have become another's while the actor walked to it.
+      if (withheldFromCharacter(state, policy, target.objectId, actor.objectId)) return located;
       const food = resource.kind === "food";
       const current = food ? needs.hunger : entry.thirst;
       const drop =
@@ -1004,7 +1007,13 @@ export function runWorld(
         event(
           "belief.acted",
           at,
-          beliefActAt(current(), currentActorOf(objectId as ObjectId), planId, input.outOfReach),
+          beliefActAt(
+            current(),
+            currentActorOf(objectId as ObjectId),
+            planId,
+            input.outOfReach,
+            policy,
+          ),
         ),
       );
     if (plan.consume !== undefined && plan.relieve !== undefined) {

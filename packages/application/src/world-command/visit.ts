@@ -6,6 +6,7 @@ import {
   visitorDark,
   visitorStops,
   withAmounts,
+  withOwners,
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
@@ -109,6 +110,8 @@ export function runVisit(
   state: WorldState,
   senses: VisitorSenses,
   perception: ActPerception | undefined,
+  /** Whether more than one player has been in the world: then whose a thing is, is asked. */
+  shared: boolean,
 ): WorldCommandAppend {
   const { family } = admitted;
   if (from !== undefined && locked.visitorAnchor && locked.visitorAnchor !== from)
@@ -141,7 +144,8 @@ export function runVisit(
   // What acts divided off or made is named and handled like the pack's own things.
   const actAt = (spaceId: SpaceId): VisitorAct => {
     const lit = !visitorDark(installed.policy, spaceId, state, senses);
-    const policy = withAmounts(installed.policy, behavior.policy.amounts, state, lit);
+    const named = withAmounts(installed.policy, behavior.policy.amounts, state, lit);
+    const policy = withOwners(named, behavior.policy.ownership, shared);
     return {
       request,
       locked,

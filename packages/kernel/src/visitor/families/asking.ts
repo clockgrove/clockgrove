@@ -154,7 +154,7 @@ export function decideAskedAct(
     asked: { by: personaId, body: bodyKind(character) },
   };
   const cannot = ({ code, reason }: { readonly code: string; readonly reason: string }) =>
-    code === "policy-denied"
+    code === "policy-denied" || code === "not-yours"
       ? refuse(code, reason)
       : unable(`${who} ${CANNOT[code] ?? "cannot do that here"}.`);
   const back = (list: MobilityState["possessions"]): MobilityState["possessions"] =>
@@ -233,7 +233,12 @@ export function decideAskedAct(
     const limit = visitorUseLimit(
       policy,
       theirs,
-      { personaId: self, spaceId, ...(senses && { senses: knownTo(senses, personaId, self) }) },
+      {
+        personaId: self,
+        spaceId,
+        asked: { by: personaId },
+        ...(senses && { senses: knownTo(senses, personaId, self) }),
+      },
       { toolId, targetId, use },
       eventId,
     );

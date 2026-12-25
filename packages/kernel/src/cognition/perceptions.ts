@@ -12,6 +12,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   entityIsActive,
+  type OwnershipPolicy,
   replayWorldEvents,
   sameCoordinates,
   shelterMatches,
@@ -81,8 +82,10 @@ export interface WorldPerceptionPolicy {
   readonly modalities: Readonly<Record<string, string>>;
   /** The kernel audience resolver's policy (version 3). */
   readonly policy: Readonly<Record<string, unknown>>;
-  /** Whose things are whose and what deeds weigh; absent, `DEFAULT_DEED_POLICY`. */
+  /** What deeds weigh; absent, `DEFAULT_DEED_POLICY`. */
   readonly deeds?: DeedPolicy;
+  /** Whose things are whose, as the pack's behavior policy says. */
+  readonly ownership?: OwnershipPolicy;
 }
 
 /**
@@ -137,8 +140,13 @@ export function perceptionPolicyOf(
   const open = visitors?.spaces.filter((space) => space.denyEntry === undefined) ?? [];
   const accessible = new Set(open.map((space) => space.id));
   const deeds = installedDeedPolicy(installed);
+  const behavior = installed.find(
+    ({ value }) =>
+      (value as { type?: unknown } | null)?.type === "clockgrove.world-behavior-policy",
+  )?.value as { readonly policy: { readonly ownership?: OwnershipPolicy } } | undefined;
   return {
     ...(deeds === undefined ? {} : { deeds }),
+    ...(behavior?.policy.ownership && { ownership: behavior.policy.ownership }),
     ...(visitors === undefined
       ? {}
       : {
@@ -210,7 +218,7 @@ export function foldWorldPerceptions(
   for (const source of events) {
     const done = agreed.has(source.eventId)
       ? []
-      : deedsOfEvent(state, source.kernelEvent, policy.deeds ?? DEFAULT_DEED_POLICY);
+      : deedsOfEvent(state, source.kernelEvent, policy.ownership);
     const before = state;
     state = replayWorldEvents(state, [source.kernelEvent]);
     const perceived = perceiveWorldEvent(state, source, policy, declared, done, before);

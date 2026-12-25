@@ -1150,13 +1150,13 @@ export async function readScenePerceptions(
       continue;
     }
     if (kernelEvent?.type === "claim.lapsed") {
-      // Seen by whoever is there: at the plot, or in the room itself, as a visitor would be.
+      // Seen by whoever is there: at the plot or thing, or in the room itself, as a visitor would be.
       const { payload } = kernelEvent;
       const plant =
-        payload.place === "plot"
-          ? at.entities.find(({ objectId }) => objectId === payload.objectId)
-          : undefined;
-      const place = payload.place === "plot" ? plant?.spaceId : payload.spaceId;
+        payload.place === "space"
+          ? undefined
+          : at.entities.find(({ objectId }) => objectId === payload.objectId);
+      const place = payload.place === "space" ? payload.spaceId : plant?.spaceId;
       if (
         dark ||
         place !== spaceId ||

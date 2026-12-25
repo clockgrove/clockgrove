@@ -1,6 +1,6 @@
 import { AuthorizationRefusedError, type InstalledVisitorPolicy } from "@clockgrove/application";
 import type { BringingPolicy, MediaKind } from "@clockgrove/contracts";
-import type { AmountsPolicy, WorldBehaviorPolicy } from "@clockgrove/domain";
+import type { WorldBehaviorPolicy } from "@clockgrove/domain";
 import {
   type CarryingFact,
   FACT_SENSES,
@@ -65,14 +65,18 @@ export function installedSpaces({ resources }: Pick<InstalledWorldResources, "re
     });
 }
 
-/** The kinds the world's behavior policy says come in amounts. */
-function declaredAmounts({ resources }: InstalledWorldResources): AmountsPolicy | undefined {
+/** What the world's behavior policy says of things: which come in amounts, and whose they are. */
+function declaredThings({
+  resources,
+}: InstalledWorldResources): Pick<WorldBehaviorPolicy, "amounts" | "ownership"> {
   for (const { kind, content, path } of resources) {
     if (kind !== "policies") continue;
     const value = decodeResource(content, path) as { type?: unknown; policy?: unknown };
-    if (value?.type === BEHAVIOR_POLICY_TYPE) return (value.policy as WorldBehaviorPolicy).amounts;
+    if (value?.type !== BEHAVIOR_POLICY_TYPE) continue;
+    const { amounts, ownership } = value.policy as WorldBehaviorPolicy;
+    return { ...(amounts && { amounts }), ...(ownership && { ownership }) };
   }
-  return undefined;
+  return {};
 }
 
 /** The installed pack's visitors; given its plain `facts`, a look knows what their bodies sense. */
@@ -84,11 +88,10 @@ export function installedVisitors(
     if (resource.kind !== "policies") continue;
     const declared = visitorPolicyOf([decodeResource(resource.content, resource.path)]);
     if (declared) {
-      const amounts = declaredAmounts(installed);
       const bodySenses = facts ? visitorBodySenses({ facts }) : FACT_SENSES;
       const policy = {
         ...declared,
-        ...(amounts && { amounts }),
+        ...declaredThings(installed),
         ...(bodySenses.length < FACT_SENSES.length && { bodySenses }),
       };
       // The pack is indexed as it is loaded, so not even the first act on a kept world walks it.

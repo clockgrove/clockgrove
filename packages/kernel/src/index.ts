@@ -102,6 +102,7 @@ export { burningSpaces, visitorDark } from "./visitor/light.js";
 export * from "./visitor/loads.js";
 export type { AskedActKind, ObjectUse, VisitorMap } from "./visitor/map.js";
 export * from "./visitor/mobility.js";
+export { consentDenial, ownerInWords, withOwners } from "./visitor/owning.js";
 export * from "./visitor/plain-facts.js";
 export {
   containerOpen,

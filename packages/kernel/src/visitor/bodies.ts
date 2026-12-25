@@ -30,6 +30,8 @@ export interface WorldVisitors {
   readonly standing: (spaceId: string) => readonly VisitorBody[];
   /** Every body, those of visitors who left the world among them, in key order. */
   readonly all: () => readonly VisitorBody[];
+  /** Whether two different players have ever been here: until then no one's consent is asked. */
+  readonly shared: () => boolean;
   /** Everything held, in ID order. */
   readonly held: () => readonly Possession[];
   /** What the personas and characters `holders` name hold, in ID order. */
@@ -66,6 +68,7 @@ function walk({ visitors: bodies = [], entities }: WorldState): WorldVisitors {
     using: (personaId) => bodies.filter((body) => body.personaId === personaId),
     standing: (spaceId) => bodies.filter((body) => body.spaceId === spaceId),
     all: () => bodies,
+    shared: () => bodies.some(({ principalId }) => principalId !== bodies[0]!.principalId),
     held: () => held,
     heldBy: (holders) => {
       const wanted = new Set(holders);

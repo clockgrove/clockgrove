@@ -2,11 +2,11 @@
 // test-seconds: 5
 // test-claim: A character looks for, takes and puts a thing because of a belief it was told, true or
 //   false, never without one, and the record leads from the act back to the telling; on a live world
-//   each step and each replayed event gives the same without the whole world being read
+//   each step and each replayed event gives the same without the whole world being read. It treats
+//   what it owns as its own and, in a world players share, leaves another's alone without their yes
 
 import {
   type BeliefRevisedPayload,
-  DEFAULT_DEED_POLICY,
   type EpisodeRecordedPayload,
   type ObjectId,
   type SimTimeMs,
@@ -15,6 +15,7 @@ import {
   applyBeliefAct,
   createWorldState,
   type DecisionTrace,
+  type OwnershipPolicy,
   reduceWorldEvent,
   replayWorldEvents,
   type WorldEntity,
@@ -36,7 +37,7 @@ import {
   worldLearnedCognition,
 } from "../src/index.js";
 import { beliefActAt } from "../src/world/belief-acts.js";
-import { shelter, utilityWorld, WITH } from "./decisions.scenario.js";
+import { food, needs, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
 import { advanceInput, type EnvironmentWorld, routineTracesOf } from "./environment.scenario.js";
 import {
   lifeChain,
@@ -80,7 +81,12 @@ const FAR_FOOD = "z-food";
 type Bag = Readonly<{ at: readonly [string, string]; in?: string }>;
 
 /** Two people at a crossing, a shed and a porch, and a lantern really on the porch. */
-async function village(want: Want, lanternIn = "porch", bag?: Bag): Promise<EnvironmentWorld> {
+async function village(
+  want: Want,
+  lanternIn = "porch",
+  bag?: Bag,
+  ownership?: Omit<OwnershipPolicy, "schemaVersion">,
+): Promise<EnvironmentWorld> {
   const at = { porch: ["0", "4000"], shed: ["4000", "0"], bag: bag?.at }[lanternIn]!;
   return utilityWorld(
     WITH({
@@ -90,6 +96,7 @@ async function village(want: Want, lanternIn = "porch", bag?: Bag): Promise<Envi
       ],
       items: [shelter("crossing", [0, 0]), shelter("porch", [0, 4000]), shelter("shed", [4000, 0])],
       wants: [{ actorId: seeker, thingId: thing, weight: 10000, ...want }],
+      ...(ownership && { ownership: { schemaVersion: 1, ...ownership } }),
       holds: {
         [seeker]: { kind: "object", capacity: 1 },
         [teller]: { kind: "object", capacity: 1 },
@@ -135,6 +142,39 @@ async function village(want: Want, lanternIn = "porch", bag?: Bag): Promise<Envi
       ],
     }),
   );
+}
+
+type Whose = Readonly<{
+  owner: object | null;
+  by?: string;
+  allows?: readonly object[];
+}>;
+const TELLERS = { kind: "character", objectId: teller } as const;
+
+/** The world with this on record of whose its things are, and as many players in it as asked. */
+function owned(
+  world: EnvironmentWorld,
+  things: Readonly<Record<string, Whose>>,
+  players = 2,
+): EnvironmentWorld {
+  const visitors = Array.from({ length: players }, (_, at) => ({
+    principalId: `player-${at}`,
+    worldMembershipId: `membership-${at}`,
+    personaId: `persona-${at}`,
+    spaceId: "attic",
+    placedBy: `event-${at}`,
+    turn: 1,
+    discoveries: [],
+    crossings: [],
+  }));
+  const entities = world.state.entities.map((entity) => {
+    const whose = things[entity.objectId];
+    return whose ? { ...entity, ownership: { by: "pack", since: 0n, ...whose } } : entity;
+  });
+  return {
+    ...world,
+    state: createWorldState({ ...world.state, entities, visitors } as never),
+  };
 }
 
 /** The same call on a live world runs on a part of it, as do its events replayed one by one. */
@@ -395,7 +435,7 @@ describe("acting on a belief", () => {
           beliefRef: "learned:belief:told@1",
         },
       };
-      const payload = beliefActAt({ ...state, entities }, actor, "plan", undefined);
+      const payload = beliefActAt({ ...state, entities }, actor, "plan", undefined, {});
       const after = applyBeliefAct(entities, payload).find(({ objectId }) => objectId === thing)!;
       return [payload.outcome, after.containment!.containerId, after.resource?.quantity];
     };
@@ -503,7 +543,7 @@ describe("acting on a belief", () => {
           beliefRef: "learned:belief:told@1",
         },
       };
-      return beliefActAt({ ...state, entities }, actor, "plan", undefined).outcome;
+      return beliefActAt({ ...state, entities }, actor, "plan", undefined, {}).outcome;
     };
     expect([await outcome("take-thing"), await outcome("put-thing")]).toEqual(["taken", "put"]);
     for (const carriedTo of [teller, "shed"]) {
@@ -551,7 +591,15 @@ describe("acting on a belief", () => {
       ...perception,
       modalities: { "belief.acted": "sight" },
       policy: { ...perception.policy, modalities },
-      deeds: { ...DEFAULT_DEED_POLICY, owners: { [thing]: teller } },
+      ownership: {
+        schemaVersion: 1,
+        belongings: [
+          {
+            objectId: thing as ObjectId,
+            owner: { kind: "character", objectId: teller as ObjectId },
+          },
+        ],
+      },
     });
     const held = life.tell("shed").live(12).held();
     const owners = held.filter(({ provenance }) => provenance.ownerActorId === teller);
@@ -560,6 +608,158 @@ describe("acting on a belief", () => {
     expect(held.filter(({ deed }) => deed)).toHaveLength(1);
     const { whereabouts } = learnedCognition(teller, held, [], DEFAULT_BELIEF_POLICY);
     expect(whereabouts).toMatchObject([{ thingId: thing, placeId: seeker }]);
+  });
+
+  it("leaves another's things alone once two players share the world, unless they are open to it", async () => {
+    const shed = await village({ want: "take" }, "shed");
+    const takes = (world: EnvironmentWorld) => {
+      const life = new Life(world).tell("shed").live(12);
+      const refused = life.decisions.flatMap(({ candidates }) =>
+        candidates.filter(({ excludedReason }) => excludedReason === "anothers"),
+      );
+      const took = life.where().containment?.containerId === seeker;
+      // It leaves the thing for that reason, and for no other.
+      expect(refused.length > 0).toBe(!took);
+      return took;
+    };
+    const its = { kind: "character", objectId: seeker };
+    const home = { kind: "household", householdId: "crossing-house" };
+    const housed = (members: string[]) =>
+      village({ want: "take" }, "shed", undefined, {
+        households: [{ id: home.householdId, members }],
+      });
+    expect(takes(owned(shed, { [thing]: { owner: TELLERS } }))).toBe(false);
+    expect(takes(owned(await housed([teller]), { [thing]: { owner: home } }))).toBe(false);
+    const persona = { kind: "persona", personaId: "persona-1" };
+    expect(takes(owned(shed, { [thing]: { owner: persona } }))).toBe(false);
+    // Its own, its household's, nobody's, what it was allowed, and what lies in an open room.
+    expect(takes(owned(shed, { [thing]: { owner: its } }))).toBe(true);
+    const both = await housed([seeker, teller]);
+    expect(takes(owned(both, { [thing]: { owner: home } }))).toBe(true);
+    expect(takes(owned(shed, { [thing]: { owner: null, by: "lapse" } }))).toBe(true);
+    expect(takes(owned(shed, { [thing]: { owner: TELLERS, allows: [its] } }))).toBe(true);
+    const open = await village({ want: "take" }, "shed", undefined, { open: ["zone"] });
+    expect(takes(owned(open, { [thing]: { owner: TELLERS } }))).toBe(true);
+    // The pack's word alone says whose a thing is, until an act does.
+    const belongings = [{ objectId: thing, owner: TELLERS as never }];
+    const declared = await village({ want: "take" }, "shed", undefined, { belongings });
+    expect(takes(owned(declared, {}))).toBe(false);
+    // With one player in it the world goes as it always did.
+    expect(takes(owned(shed, { [thing]: { owner: TELLERS } }, 1))).toBe(true);
+  });
+
+  it("goes hungry past another's food, and eats its own", async () => {
+    const pantry = await utilityWorld(
+      WITH({
+        actors: [
+          [seeker, null],
+          [teller, null],
+        ],
+        initial: [needs(9000, 0, 0), needs(0, 0, 0)],
+        items: [food("loaf", [1000, 0])],
+      }),
+    );
+    const left = (world: EnvironmentWorld) =>
+      new Life(world).live(12).where("loaf").resource!.quantity;
+    const full = pantry.state.entities.find(({ objectId }) => objectId === "loaf")!.resource!;
+    expect(left(owned(pantry, { loaf: { owner: TELLERS } }))).toBe(full.quantity);
+    const eaten = left(pantry);
+    expect(eaten).toBeLessThan(full.quantity);
+    expect(left(owned(pantry, { loaf: { owner: TELLERS } }, 1))).toBe(eaten);
+    const its = { kind: "character", objectId: seeker };
+    expect(left(owned(pantry, { loaf: { owner: its } }))).toBe(eaten);
+  });
+
+  it("is refused another's thing by command too, puts down what it already has, and gives its own", async () => {
+    const shed = await village({ want: "look" }, "shed");
+    const asks = (world: EnvironmentWorld, type: string, payload: object, actor = seeker) => {
+      const base = advanceInput(world, "ask", world.state.simulationTime + 1n);
+      if (base.input.kind !== "command") throw new Error("command fixture required");
+      const attribution = { ...base.input.command.attribution, effectiveActorId: actor };
+      const command = { ...base.input.command, attribution };
+      const input = movementInput(
+        {
+          ...base,
+          attribution: { ...base.attribution, effectiveActorId: actor },
+          input: { kind: "command", command },
+        } as never,
+        type,
+        { ...SCHEMA, ...payload },
+        "ask",
+      ) as unknown as WorldKernelInput;
+      return { input, outcome: executeWorldKernel(input, { mode: "test" }) };
+    };
+    const move = (fromContainerId: string, toContainerId: string) =>
+      ({ objectId: thing, fromContainerId, toContainerId }) as const;
+    const tellers = owned(shed, { [thing]: { owner: TELLERS } });
+    const grab = asks(tellers, "containment.transfer", move("shed", seeker)).outcome;
+    expect(grab).toMatchObject({
+      ok: false,
+      error: { check: "ownership.consent@1", path: "payload.objectId" },
+    });
+    // The owner says yes, on record, and only the owner can.
+    const allow = { objectId: thing, to: { kind: "character", objectId: seeker }, allowed: true };
+    const meddling = asks(tellers, "object.allow", { ...allow, actorId: seeker }).outcome;
+    expect(meddling).toMatchObject({ ok: false, error: { check: "ownership.owner@1" } });
+    const yes = asks(tellers, "object.allow", { ...allow, actorId: teller }, teller);
+    agreesLive(yes.input, yes.outcome);
+    if (!yes.outcome.ok) throw new Error("allowed");
+    const lent = { ...tellers, state: yes.outcome.result.state };
+    const took = asks(lent, "containment.transfer", move("shed", seeker));
+    agreesLive(took.input, took.outcome);
+
+    const inHand = (world: EnvironmentWorld, holder: string) => ({
+      ...world,
+      state: createWorldState({
+        ...world.state,
+        entities: world.state.entities.map((entity) =>
+          entity.objectId === thing
+            ? { ...entity, containment: { ...entity.containment!, containerId: holder } }
+            : entity,
+        ),
+      } as never),
+    });
+    // What it carries it may put down, though another owns it, and that passes nothing.
+    const down = asks(inHand(tellers, seeker), "containment.transfer", move(seeker, "shed"));
+    agreesLive(down.input, down.outcome);
+    if (!down.outcome.ok) throw new Error("put down");
+    expect(down.outcome.result.events.map(({ type }) => type)).not.toContain("ownership.passed");
+    // What the owner puts in another's hands is a gift.
+    const given = asks(
+      inHand(tellers, teller),
+      "containment.transfer",
+      move(teller, seeker),
+      teller,
+    );
+    agreesLive(given.input, given.outcome);
+    if (!given.outcome.ok) throw new Error("given");
+    expect(
+      given.outcome.result.state.entities.find(({ objectId }) => objectId === thing)!.ownership,
+    ).toMatchObject({ owner: { kind: "character", objectId: seeker }, by: "gift" });
+  });
+
+  it("knows its own by what the world records, and learns of a taking only where it could see it", async () => {
+    const seen = async (range: number) => {
+      const modalities = ["sight", "social"].map((modality) => ({ modality, range }));
+      const world = owned(
+        await village({ want: "take" }, "shed"),
+        { [thing]: { owner: TELLERS } },
+        1,
+      );
+      const life = new Life(world, undefined, {
+        ...perception,
+        modalities: { "belief.acted": "sight" },
+        policy: { ...perception.policy, modalities },
+      });
+      const held = life.tell("shed").live(12).held();
+      expect(life.where().containment?.containerId).toBe(seeker);
+      return held.filter(({ provenance }) => provenance.ownerActorId === teller);
+    };
+    expect((await seen(5000))[0]!.deed).toMatchObject({
+      thingId: thing,
+      doer: { personId: seeker },
+    });
+    expect(await seen(2000)).toEqual([]);
   });
 
   it("does not say in the public trace how sure it was", async () => {

@@ -11,6 +11,7 @@ import {
   decodeBeliefRevised,
   decodeDeedPolicy,
   memorySearchText,
+  type ObjectId,
 } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
@@ -202,9 +203,14 @@ describe("perceiving", () => {
           ...{ version: 3, modalities: [{ modality, range: 1000 }], access, attention: [] },
           ...{ occlusions: [], subscribers: [], viewers: [] },
         },
-        deeds: policyOf({
-          belongings: ["crate", "jar"].map((objectId) => ({ objectId, ownerId: "keeper" })),
-        }),
+        deeds: policy,
+        ownership: {
+          schemaVersion: 1,
+          belongings: ["crate", "jar"].map((objectId) => ({
+            objectId: objectId as ObjectId,
+            owner: { kind: "character", objectId: "keeper" as ObjectId },
+          })),
+        },
       },
       { following: events.slice(events.length - following) },
     );
@@ -623,6 +629,12 @@ describe("regard", () => {
     ];
     for (const [beliefs, expected] of cases) expect(regard(beliefs, 100)).toMatchObject(expected);
     expect(regard([believing("took")], 100, policy, "bert")).toMatchObject({ distrust: 0 });
+    // What the owner let them do is known and told, and is no wrong.
+    const smith = mind("smith");
+    smith.learn(sensed({ ...theft, allowed: true }, "sight")!);
+    expect(memorySearchText("belief", smith.belief)).toContain("of keeper with leave in hall");
+    expect(hears("smith", "porter", smith.belief, 200).deed.allowed).toBe(true);
+    expect(regard([smith.belief], 100)).toMatchObject({ distrust: 0, response: "welcome" });
   });
 
   it("fades by world time however often it is asked, or holds, as the pack says", () => {

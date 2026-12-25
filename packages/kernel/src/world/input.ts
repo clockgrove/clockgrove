@@ -121,6 +121,11 @@ export interface WorldKernelInput
   readonly witnessedLead?: WitnessedLead;
   /** The act of a character by its own rule: refused unless whoever it is attributed to can act. */
   readonly byCharacter?: true;
+  /**
+   * A person's or a service's own command: the character it names in its attribution gives it no
+   * say over that character's things. Absent for a character's proven proposal and the world's own.
+   */
+  readonly asMember?: true;
   /** The installed rooms and their open exits, given to a `character.go`. */
   readonly rooms?: readonly CharacterRoom[];
   /** Who and what goes along with a `character.go` beside what is inside them (`goingAlong`). */

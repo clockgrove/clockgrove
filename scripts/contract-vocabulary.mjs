@@ -328,6 +328,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       "not-perceived",
       "believed-unavailable",
       "unavailable",
+      "anothers",
       "unreachable",
     ],
     WorldFeedCategory: [

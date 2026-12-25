@@ -337,6 +337,23 @@ const inviting = (friend: unknown) =>
     },
   }) satisfies Readonly<Record<string, Case>>;
 
+/** Whose a thing is matters once someone else has been in the world. */
+const shared = {
+  owning: {
+    words: "This bundle is mine, and nobody else's.",
+    picks: act("own-claim", { objectId: "*" }),
+    became: { kind: "own-claim", objectId: expect.any(String) },
+    records: [
+      {
+        type: "visitor.commons",
+        payload: {
+          fact: { action: "own-pass", by: "claim", from: null, owner: { kind: "persona" } },
+        },
+      },
+    ],
+  },
+} satisfies Partial<Record<VisitorFamilyId, Case>>;
+
 /** Two of the four things a helper may be let do, and no more. */
 const help = {
   allow: {
@@ -375,6 +392,7 @@ const script = Object.fromEntries(
     ...farm,
     ...building,
     ...inviting(""),
+    ...shared,
     ...help,
   }).map(({ words, picks }) => [words, picks]),
 );
@@ -427,9 +445,9 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
 it("turns a guest's own words into one act of every family, or none", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
-  expect([...Object.keys({ ...lighthouse, ...town, ...farm }), ...WORDLESS].sort()).toEqual(
-    visitorFamilies.map(({ id }) => id).sort(),
-  );
+  expect(
+    [...Object.keys({ ...lighthouse, ...town, ...farm, ...shared }), ...WORDLESS].sort(),
+  ).toEqual(visitorFamilies.map(({ id }) => id).sort());
   for (const family of visitorFamilies.filter(({ id }) => WORDLESS.includes(id)))
     expect(family.offers({} as never), family.id).toEqual([]);
   const start = await guestWorlds(onTestFinished);
@@ -533,6 +551,10 @@ it("turns a guest's own words into one act of every family, or none", {
   const tear = await call("shared_tear", { ...print, confirm: warned.confirm });
   expect(tear.value.outcome.status).toBe("committed");
   expect((await call("shared_play", print)).value.outcome.code).toBe("unplayable");
+
+  // With someone else in the world, the part they divided off can be claimed as their own.
+  await call("shared_join");
+  await sayEach(world, token, shared);
 
   // The same attempt sent again answers from its receipts: the model is not asked a second time.
   const scope = await guestScope(world.world.origin, token);

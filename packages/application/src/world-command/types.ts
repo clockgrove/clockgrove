@@ -383,6 +383,11 @@ export interface WorldCommandRequest {
   /** The partition and stream that hold the world's kernel state. */
   readonly route: WorldRoute;
   readonly authorityDecision: JournalAuthorityDecision;
+  /**
+   * The character the attribution names proposed the command itself, in a conversation the server ran.
+   * Without it a person's or a service's command acts for their own persona alone.
+   */
+  readonly byActor?: true;
   /** The room a visitor's act belongs to: refused under the lock when they stand in another. */
   readonly visitorSpaceId?: SpaceId;
   /** The invitations a visitor's act rewrites: refused under the lock when they have changed. */
