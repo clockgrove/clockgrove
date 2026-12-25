@@ -125,7 +125,7 @@ read. A character never answers what it missed.
 | `character.go` | `toSpaceId`, `reason` | no open exit of its room leads there; it is on a lead or has promised to go; it, or whoever it leads, cannot take the way ([leading](#leading)), or the mobility policy keeps something they take in the room |
 | `portal.open`, `portal.close` | `portalId` | the door is not in the character's room |
 
-A rule may name any catalogued command. Each runs as the character; a gone, dead or carried one is refused. `character.go` crosses one room by the visitor policy's ways, without closed rooms and ways that take two people. It ends its walk and records `character.left` and `character.arrived`. What it holds and whoever it leads go too
+A rule may name any catalogued command. Each runs as the character; a gone, dead or carried one is refused. `character.go` crosses one room by the visitor policy's ways, without closed rooms and ways that take two people. Its walk ends; it records `character.left`, then `character.arrived` or [`place.departed`](../../../docs/protocols/places.md). What it holds and whoever it leads go too
 (`along`); whoever was heading there stops. Others perceive all four `character` events.
 Clients cannot submit `character` commands.
 

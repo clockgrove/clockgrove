@@ -201,7 +201,7 @@ Grant these in the member's `clockgrove.world_memberships.grants`.
 caller authority fields cannot substitute. Tenant members get `409 world_not_ready` before readiness;
 unauthenticated callers and outsiders learn nothing about readiness.
 
-- WorldDO routes to the world's single partition SpaceDO. Owner route names survive runtime
+- The Worker calls the [place's](../protocols/places.md) SpaceDO. Owner route names survive runtime
   replacement.
 - A success follows the PostgreSQL commit of receipt, authority decision, events, partition state and
   schedules. Each persistence invocation owns one connection and always cleans it up.
@@ -517,7 +517,7 @@ The tuples live only in `runtimeRouteName` (same file); `owners.ts`, `worker.ts`
   migrated ([route names and epochs](../protocols/runtime-world-commands.md#route-names-and-epochs)).
   The unchanged routing epoch does not fence old names.
 - **Old names refuse.** Every entry point that can claim or commit recomputes its own name and throws
-  `RuntimeRouteKeyMismatchError` on mismatch: SpaceDO and WorldDO commands, inspection, alarm
+  `RuntimeRouteKeyMismatchError` on mismatch: SpaceDO commands, inspection, alarm
   reconciliation, the native alarm, catch-up and owner initialization.
 - **Overlapping code is serialized, not stopped.** During a gradual deployment, old- and new-name
   SpaceDOs can both reach a partition; owner generations let one commit at a time. Deploy a version

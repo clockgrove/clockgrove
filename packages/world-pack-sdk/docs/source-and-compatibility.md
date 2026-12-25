@@ -67,7 +67,7 @@ At most one of each: a second is `DUPLICATE_POLICY` (clock aside); an unknown ty
 | --- | --- |
 | `clockgrove.materiality-policy` | optional, exact `{ type, weights }`; see below |
 | clock policy | exactly one: `MISSING_CLOCK_POLICY`, `DUPLICATE_CLOCK_POLICY`, `INVALID_CLOCK_POLICY` |
-| `clockgrove.world-behavior-policy` | [collections](collections.md) |
+| `clockgrove.world-behavior-policy` | [collections](collections.md), [places](../../../docs/protocols/places.md) |
 | `clockgrove.actor-command-policy` | [collections](collections.md) |
 | `clockgrove.visitor-policy` | optional [visitor spaces, exits and descriptions](visitors.md) |
 | `clockgrove.crisis-referral-policy` | `version`, `text`, `resource`, `steering`: the operator's wording |
