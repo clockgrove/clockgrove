@@ -1,0 +1,43 @@
+{
+  "name": "shared_carry",
+  "description": "Pick up a thing, drop one you hold, or give it to the person, character or animal `toId`, who may decline. Ids are those a look listed. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "act": {
+        "type": "string",
+        "enum": [
+          "pickup",
+          "drop",
+          "give"
+        ]
+      },
+      "thingId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "toId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "token",
+      "act",
+      "thingId"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

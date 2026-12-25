@@ -215,7 +215,7 @@ import {
   wireValue,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
-import type { WorldState } from "@clockgrove/domain";
+import type { UseCondition, WorldState } from "@clockgrove/domain";
 import {
   ActorMuteRefusedError,
   currentTrace,
@@ -4911,12 +4911,25 @@ function decodeRefereeBudget(value: unknown) {
   return { scope: decodeBrowserScope(scope), enabled, limitMicrousd };
 }
 
+/** A recorded condition without its lead, which may be a thing this visitor has not discovered. */
+function withoutLead<Transition extends { readonly condition?: UseCondition }>({
+  condition,
+  ...transition
+}: Transition) {
+  if (!condition) return transition;
+  const { lead: _lead, ...seen } = condition;
+  return { ...transition, ...(Object.keys(seen).length > 0 && { condition: seen }) };
+}
+
 function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["command"]) {
   if (result.value.status === "denied")
     return { ...result, value: { ...result.value, reason: VISITOR_DENIED } };
   const events = result.events.map((event) => {
     // Secondary drafts carry canonical actor IDs even when the visitor used a protected handle.
-    if (command.type === VISITOR_REFEREE && event.type !== VISITOR_REFEREE) {
+    if (
+      (command.type === VISITOR_REFEREE && event.type !== VISITOR_REFEREE) ||
+      ("kernelEvent" in (event.payload as object) && isVisitorCommand(command.type))
+    ) {
       const payload = {};
       return { ...event, policyVersions: {}, payload, payloadHash: computePayloadHash(payload) };
     }
@@ -4930,8 +4943,11 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     // A successful use records resolved object IDs. Return the visitor's public operands.
     if (event.type === VISITOR_USE || event.type === VISITOR_REFEREE) {
       if (event.type === VISITOR_USE) {
-        const { toolId, targetId } = command.payload as VisitorUsePayload;
-        const payload = { ...(event.payload as VisitorUsePayload), toolId, targetId };
+        // An asked act names its operands within what was asked.
+        const { action = command.payload } = command.payload as { action?: unknown };
+        const { toolId, targetId } = action as VisitorUsePayload;
+        const { asked: _character, ...used } = event.payload as VisitorUsePayload;
+        const payload = withoutLead({ ...used, toolId, targetId });
         return { ...event, payload, payloadHash: computePayloadHash(payload) };
       }
       const { effect, outcome } = event.payload as VisitorRefereePayload;
@@ -4942,7 +4958,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
       if (!targetId) throw new TypeError("Missing visitor referee target handle.");
       const payload = {
         outcome,
-        effect: { ...effect, transition: { ...effect.transition, targetId } },
+        effect: { ...effect, transition: withoutLead({ ...effect.transition, targetId }) },
       };
       return { ...event, payload, payloadHash: computePayloadHash(payload) };
     }
