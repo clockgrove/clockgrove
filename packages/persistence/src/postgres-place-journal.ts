@@ -72,7 +72,7 @@ import {
   readWitnessedLead,
   WORLD_COMMAND_TIMEOUTS,
 } from "./postgres-world-command.js";
-import { currentTrace } from "./trace-context.js";
+import { currentTrace, type TraceContext, withTrace } from "./trace-context.js";
 
 /**
  * Where a place owner's partition stands in its memory: what `begin_command` and the reads under its
@@ -173,8 +173,9 @@ interface QueuedAct {
   readonly incarnation: number;
   /** Waits for the act that follows it: no write takes it while nothing is queued behind it. */
   awaited: boolean;
-  /** The trace the act arrived in, which its rows carry as a lone command's would. */
-  readonly traceId: string | undefined;
+  /** The trace the act arrived in, which its rows and what follows its commit carry as a lone command's
+   * would: the write that answers it runs in the trace of whichever act opened the connection. */
+  readonly trace: TraceContext | undefined;
   readonly eventlessContinuation: EventlessContinuationCommit | undefined;
   readonly notifier: JournalPostCommitNotifier | undefined;
   readonly act: PlaceActOptions;
@@ -703,7 +704,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           after,
           incarnation: memory.incarnation,
           awaited: act.followed === true && group !== undefined,
-          traceId: currentTrace()?.traceId,
+          trace: currentTrace(),
           eventlessContinuation:
             locked.continuation !== undefined &&
             append.outcome === "committed" &&
@@ -1411,50 +1412,60 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     results: readonly JournalExecuteResult[],
     took: number,
   ): Promise<void> {
-    for (const act of live) {
-      const point = {
-        tenantId: act.request.authorization.tenantId,
-        worldId: act.request.command.target.worldId,
-        label: commandFamily(act.request.command),
-      };
-      recordMetric(this.#metrics, {
-        ...point,
-        name: "journal_latency_ms",
-        value: took,
-      });
-      // The rows each act wrote, as today's journal counts them; a batch has no lock wait of its own.
-      const { append } = act;
-      const { done, put } = append.schedules ?? { done: [], put: [] };
-      const inputs = append.inputs === undefined ? {} : { count: append.inputs };
-      for (const [name, value] of [
-        ["command_events_written", append.events.length],
-        ["command_projection_rows_written", append.state === undefined ? 0 : 1],
-        ["command_schedules_written", done.length + put.length],
-        ["command_dispatches_written", append.dispatches?.length ?? 0],
-      ] as const)
-        recordMetric(this.#metrics, {
-          ...point,
-          name,
-          value,
-          ...(name === "command_events_written" ? inputs : {}),
-        });
-      if (append.learnedReadFailure !== undefined)
-        recordMetric(this.#metrics, {
-          ...point,
-          name: "learned_read_failures",
-          label: append.learnedReadFailure,
-          value: 1,
-        });
-    }
+    for (const act of live) withTrace(act.trace, () => this.#measure(act, took));
     await this.options.testHooks?.afterCommit?.(live.map((act) => act.request.command.commandId));
     for (const [index, act] of live.entries()) {
       const result = answerOf(act, results[index]!);
-      if (act.notifier)
-        await act.notifier
-          .notify(result, act.eventlessContinuation, "live", true, act.append.startingThings)
-          .catch(() => undefined);
+      const { notifier } = act;
+      if (notifier)
+        await withTrace(act.trace, () =>
+          notifier.notify(
+            result,
+            act.eventlessContinuation,
+            "live",
+            true,
+            act.append.startingThings,
+          ),
+        ).catch(() => undefined);
       act.resolve(result);
     }
+  }
+
+  /** The rows a committed act wrote and how long its batch took. */
+  #measure(act: QueuedAct, took: number): void {
+    const point = {
+      tenantId: act.request.authorization.tenantId,
+      worldId: act.request.command.target.worldId,
+      label: commandFamily(act.request.command),
+    };
+    recordMetric(this.#metrics, {
+      ...point,
+      name: "journal_latency_ms",
+      value: took,
+    });
+    // The rows each act wrote, as today's journal counts them; a batch has no lock wait of its own.
+    const { append } = act;
+    const { done, put } = append.schedules ?? { done: [], put: [] };
+    const inputs = append.inputs === undefined ? {} : { count: append.inputs };
+    for (const [name, value] of [
+      ["command_events_written", append.events.length],
+      ["command_projection_rows_written", append.state === undefined ? 0 : 1],
+      ["command_schedules_written", done.length + put.length],
+      ["command_dispatches_written", append.dispatches?.length ?? 0],
+    ] as const)
+      recordMetric(this.#metrics, {
+        ...point,
+        name,
+        value,
+        ...(name === "command_events_written" ? inputs : {}),
+      });
+    if (append.learnedReadFailure !== undefined)
+      recordMetric(this.#metrics, {
+        ...point,
+        name: "learned_read_failures",
+        label: append.learnedReadFailure,
+        value: 1,
+      });
   }
 
   async #runAlone(
@@ -1766,7 +1777,7 @@ function encodeAct(act: QueuedAct, by: number, reached: readonly ReachedVisitor[
     attribution: command.attribution,
     correlationId: command.context.correlationId,
     causationId: command.attribution.immediateCauseId,
-    traceId: act.traceId,
+    traceId: act.trace?.traceId,
     decision: authorityDecision,
     outcome: append.outcome,
     visitorDenial: append.visitorDenial,

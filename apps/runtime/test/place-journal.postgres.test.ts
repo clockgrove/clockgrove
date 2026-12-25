@@ -23,11 +23,13 @@ import type { CommandEnvelope } from "@clockgrove/contracts";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { executeWorldKernel } from "@clockgrove/kernel";
 import {
+  currentTrace,
   type PostgreSqlClient,
   PostgreSqlDueWorkReader,
   PostgreSqlPlaceJournal,
   type PostgreSqlPlaceJournalTestHooks,
   PostgreSqlWorldCommandJournal,
+  withTrace,
 } from "@clockgrove/persistence";
 import { describe, expect, it } from "vitest";
 import {
@@ -414,10 +416,10 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
       const generation = await claim(fixture, provisioned, "owner-a");
       const truth = truthOf(fixture);
       const born = BigInt(await truth("SELECT revision FROM clockgrove.partition_states"));
-      const notified: string[] = [];
+      const notified: (string | undefined)[] = [];
       const notifier: JournalPostCommitNotifier = {
-        notify: async (result) => {
-          notified.push(String((result.value as { commandId?: string }).commandId ?? "act"));
+        notify: async () => {
+          notified.push(currentTrace()?.traceId);
         },
       };
       let release = () => {};
@@ -435,8 +437,12 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
           release = resolve;
         });
         const answered: string[] = [];
+        const traceOf = (command: Act) =>
+          String([first, second, third].indexOf(command) + 1).repeat(32);
         const pending = [first!, second!, third!].map((command) =>
-          submit(provisioned, journal, command).then((answer) => {
+          withTrace({ traceId: traceOf(command) }, () =>
+            submit(provisioned, journal, command),
+          ).then((answer) => {
             answered.push(command.commandId);
             return answer;
           }),
@@ -449,7 +455,8 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         release();
         await Promise.all(pending);
         expect(answered).toEqual([first!.commandId, second!.commandId, third!.commandId]);
-        expect(notified).toHaveLength(3);
+        // Each in its own act's trace, though one write answers them all.
+        expect(notified).toEqual([first!, second!, third!].map(traceOf));
         const before = await canonicalRows(truth);
         // The write fails inside the batch function: no act is answered, notified or stored.
         fail = true;
