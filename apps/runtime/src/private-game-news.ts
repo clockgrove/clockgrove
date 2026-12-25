@@ -34,7 +34,7 @@ export const MAX_NEWS_LIMIT = 256;
 /** What a visitor agreed to, kept beside their game and never in its journal. */
 export interface NewsAgreement {
   readonly on: boolean;
-  readonly kinds: readonly NewsKind[];
+  readonly kinds: readonly string[];
   readonly timeZone: string | null;
   readonly quietHours: DeliveryConsent["quietHours"];
   /** The most signals this game ever sends this visitor. */
@@ -55,7 +55,7 @@ export const NO_NEWS: NewsAgreement = {
 /** The agreement as the engine's delivery policy reads it, for a signal of `kind`. */
 export function newsConsent(
   agreement: NewsAgreement,
-  kind: NewsKind,
+  kind: string,
   version: number,
   reservedUnits: number,
 ): DeliveryConsent {
@@ -94,27 +94,33 @@ export function parseNewsChange(text: string): NewsChange | undefined {
   }
 }
 
-/** `agreement` with `change` made, or the plain reason it cannot be; `used` signals are spent or held. */
+/**
+ * `agreement` with `change` made, or the plain reason it cannot be; `used` signals are spent or held
+ * `here`, a private game or a world.
+ */
 export function changedNews(
   agreement: NewsAgreement,
   change: NewsChange,
-  offered: readonly NewsKind[],
+  offered: readonly string[],
   used: number,
+  here: "game" | "world" = "game",
 ): NewsAgreement | string {
   const next = {
     ...agreement,
     ...Object.fromEntries(Object.entries(change).filter(([, value]) => value !== undefined)),
   } as NewsAgreement;
   if (next.on && offered.length === 0)
-    return "Nothing happens in this game while you are away, so it has no news to send.";
+    return here === "game"
+      ? "Nothing happens in this game while you are away, so it has no news to send."
+      : "This world has no news to send you while you are away.";
   if (next.kinds.some((kind) => !offered.includes(kind)))
     return `This world offers these kinds of news: ${offered.join(", ") || "none"}.`;
   if (next.on && next.kinds.length === 0) return "Choose at least one kind of news.";
   if (next.limit < used)
-    return `This game has already sent or is holding ${used} signals, so the limit cannot be lower.`;
+    return `This ${here} has already sent or is holding ${used} signals, so the limit cannot be lower.`;
   if (next.quietHours && next.timeZone === null) return "Quiet hours need your time zone.";
   try {
-    validateDeliveryConsent(newsConsent(next, "turn", 0, 0));
+    validateDeliveryConsent(newsConsent(next, "", 0, 0));
   } catch (error) {
     if (!(error instanceof DeliveryRefusedError)) throw error;
     return "That is not a time zone this world knows. Use a name such as Europe/Paris.";

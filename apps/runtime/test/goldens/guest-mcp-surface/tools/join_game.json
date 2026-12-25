@@ -1,0 +1,26 @@
+{
+  "name": "join_game",
+  "description": "Join another visitor's private game with the invitation they passed on, instead of start_game. Returns what start_game returns: that game's gameId, your own token, its opening and goal when it has them, your first answer, howTo and suggestions.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "invitation": {
+        "type": "string",
+        "minLength": 1
+      },
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "The name other visitors and refusals call you by."
+      }
+    },
+    "required": [
+      "invitation"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

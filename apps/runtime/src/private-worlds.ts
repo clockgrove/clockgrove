@@ -37,11 +37,6 @@ export const PRIVATE_WORLD_ROUTES = {
 } as const;
 export type PrivateWorldAction = (typeof PRIVATE_WORLD_ROUTES)[keyof typeof PRIVATE_WORLD_ROUTES];
 
-export const privateWorldAction = (path: string): PrivateWorldAction | undefined =>
-  Object.hasOwn(PRIVATE_WORLD_ROUTES, path)
-    ? PRIVATE_WORLD_ROUTES[path as keyof typeof PRIVATE_WORLD_ROUTES]
-    : undefined;
-
 type Way = { readonly invitation: string } | { readonly worldId: string };
 
 export interface PrivateWorldsPort {

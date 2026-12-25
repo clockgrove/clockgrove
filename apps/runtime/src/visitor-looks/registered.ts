@@ -1,0 +1,71 @@
+import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import type { VisitorMap } from "@clockgrove/kernel";
+import type { RuntimeScope } from "../types.js";
+import * as list from "./families.js";
+import type {
+  Look,
+  LookFamilies,
+  LookFamily,
+  LookFields,
+  LookReads,
+  MapSight,
+  Ordered,
+  SightedRead,
+  Standing,
+} from "./family.js";
+
+// A family that declares its id and is missing from the list does not compile here.
+const listed: {
+  readonly [K in keyof LookFamilies as `${K}LookFamily`]: LookFamily<K>;
+} = list;
+
+const lookFamilies: readonly LookFamily[] = Object.values<LookFamily>(listed).sort((a, b) =>
+  a.id < b.id ? -1 : 1,
+);
+
+/** Every family's parts of one sort, by order; those with the same order go by family id. */
+const inOrder = <Part extends Ordered>(partsOf: (family: LookFamily) => readonly Part[]) =>
+  lookFamilies.flatMap(partsOf).sort((a, b) => a.order - b.order);
+
+const mapParts = inOrder(({ map }) => (map ? [map] : []));
+const lookParts = inOrder(({ looks }) => looks ?? []);
+
+/** The pack's map as one persona sees it. */
+export const seenMap = (installed: VisitorMap, sight: MapSight): VisitorMap =>
+  mapParts.reduce((map, part) => part.see(map, sight), installed);
+
+/** The things a look must be able to name wherever they are, besides those in view. */
+export const glancedThings = (standing: Standing): readonly string[] =>
+  lookFamilies.flatMap(({ glanced }) => glanced?.(standing) ?? []);
+
+/** Everything the families add to a look, in the order clients see it. */
+export async function lookFields(look: Look): Promise<Partial<LookFields>> {
+  const fields: Partial<LookFields> = {};
+  for (const part of lookParts) Object.assign(fields, await part.show(look));
+  return fields;
+}
+
+/** The families' own reads, as a place's owner answers them. */
+export type OwnerReads = {
+  readonly [Name in keyof LookReads]: LookReads[Name] extends (...asked: infer Asked) => infer A
+    ? (scope: RuntimeScope, context: TrustedExecutionContext, ...asked: Asked) => A
+    : never;
+};
+
+/** Each family's reads by name, from the world as `sighted` reads it for one visitor. */
+export function ownerReads(
+  sighted: (scope: RuntimeScope, context: TrustedExecutionContext) => Promise<SightedRead>,
+): OwnerReads {
+  const reads: Record<string, unknown> = {};
+  for (const { reads: given = {} } of lookFamilies)
+    for (const [name, answer] of Object.entries(given)) {
+      if (name in reads) throw new Error(`Two families of a look give ${name}`);
+      const answered = answer as (read: SightedRead, ...asked: unknown[]) => unknown;
+      reads[name] = async (
+        scope: RuntimeScope,
+        context: TrustedExecutionContext,
+        ...asked: unknown[]
+      ) => answered(await sighted(scope, context), ...asked);
+    }
+  return reads as OwnerReads;
+}

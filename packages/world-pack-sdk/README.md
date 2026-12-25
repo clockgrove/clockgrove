@@ -18,18 +18,7 @@ hostile data too, returns `{ ok: false, error: { code, path, message } }`.
 
 ## Subsystem contracts
 
-- [Source and compatibility](docs/source-and-compatibility.md): source shape, resource encoding, compatibility and the manifest schema version.
-- [Ecology envelopes](docs/ecology-envelopes.md): pack bounds for the eight ecology measures.
-- [Visitor policy](docs/visitors.md)
-- [Game subjects](docs/game-subjects.md)
-- [Plain facts](docs/facts.md): facts vocabulary, `manifest.facts`, build proposals.
-- [World generators](docs/world-generators.md): parts, joins and requirements a pack makes worlds from.
-- [Collections](docs/collections.md): spaces, rules, capabilities and seed commands.
-- [Migrations](docs/migrations.md): migration documents, chain rules and planning.
-- [Hashing and output](docs/hashing-and-output.md): hash inputs and the immutable build output.
-- [Refusal codes](docs/refusal-codes.md): stable refusal codes.
-- [Fixtures](docs/fixtures.md): pack fixtures and the Node/workerd differential.
-- [Decision points](docs/decision-points.md)
+Each subsystem's contract is a file in [docs](docs/), named by subject.
 
 ## Not done here
 
@@ -38,4 +27,4 @@ This package does not install packs, create worlds or apply migrations. Genesis 
 and records the installation
 ([Durable world provisioning and readiness](../../docs/runbooks/runtime.md#durable-world-provisioning-and-readiness)).
 
-[word-budget]: # (225)
+[word-budget]: # (142)

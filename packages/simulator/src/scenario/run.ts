@@ -7,7 +7,6 @@ import {
   RANDOM_ALGORITHM,
   RANDOM_CONTRACT_VERSION,
   RESOLVER_VERSION,
-  worldRegistryIdentity,
 } from "@clockgrove/kernel";
 import {
   validateWorldPack,
@@ -22,6 +21,7 @@ import {
   seedGenesis,
 } from "../genesis.js";
 import {
+  engineRegistry,
   SCENARIO_BUNDLE_KIND,
   SCENARIO_BUNDLE_VERSION,
   type ScenarioBundle,
@@ -266,9 +266,6 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
       evaluateAssertion(assertion, runs, byId),
     );
 
-    const registry = worldRegistryIdentity();
-    const pairs = (list: readonly (readonly [string, number])[]) =>
-      list.map(([type, version]) => ({ type, version }));
     const scenarioHash = await sha256(canonicalBytes(scenario));
     const runList = plans.map((plan) => {
       const run = runs.get(plan.name);
@@ -296,11 +293,7 @@ export async function runScenario(input: unknown, ports: ScenarioPorts): Promise
         },
         pack: { id: pack.id, version: pack.version },
         artifact: { ...artifact },
-        kernel: {
-          commands: pairs(registry.commands),
-          events: pairs(registry.events),
-          reducers: pairs(registry.reducers),
-        },
+        kernel: engineRegistry(),
         prng: {
           contract: RANDOM_CONTRACT_VERSION,
           algorithm: RANDOM_ALGORITHM,

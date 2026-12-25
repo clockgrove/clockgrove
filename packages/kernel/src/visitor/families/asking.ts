@@ -1,0 +1,285 @@
+import type {
+  EventId,
+  ObjectId,
+  SimTimeMs,
+  SpaceId,
+  SpatialFrameId,
+  WorldPersonaId,
+} from "@clockgrove/contracts";
+import {
+  movementCompletionTime,
+  relocated,
+  type WorldEntity,
+  withContents,
+} from "@clockgrove/domain";
+import {
+  climbDenial,
+  giftDenial,
+  heldByCharacter,
+  isCharacter,
+  mannerOf,
+  namesThing,
+  onLead,
+  personName,
+  promisedDenial,
+  staysInRoom,
+} from "../characters.js";
+import { replayVisitorUse, visitorUseDenial, visitorUseLimit } from "../effects.js";
+import type { VisitorFamily } from "../family.js";
+import type { VisitorSenses } from "../knowledge.js";
+import { bodyKind, thingName } from "../loads.js";
+import type { AskedActKind, ObjectUse } from "../map.js";
+import { decideVisitorMobility } from "../mobility.js";
+import type { InstalledMap, MobilityAction, MobilityState, Visitor } from "../possessions.js";
+import { visitorTargetDenial } from "../reach.js";
+import { visitorItemById } from "../things.js";
+
+type Recipient = Extract<MobilityAction, { kind: "give" }>["recipient"];
+
+/** What a visitor asks a character to do. */
+export type AskedAct =
+  | { readonly kind: "go"; readonly exit: string }
+  | { readonly kind: "take" | "drop"; readonly objectId: ObjectId }
+  | { readonly kind: "give"; readonly objectId: ObjectId; readonly recipient: Recipient }
+  | {
+      readonly kind: "use";
+      readonly toolId: ObjectId;
+      readonly targetId: ObjectId;
+      readonly use: ObjectUse;
+    };
+
+/** Decision: who rests, or looks for food or water, goes five world minutes later. */
+export const LATER_MS = 300_000n;
+
+/** What a character is about that it finishes before it goes anywhere. */
+function busyWith({ movement, selectedAction }: WorldEntity): string | undefined {
+  if (movement?.status === "active") return "walking somewhere";
+  switch (selectedAction?.kind) {
+    case "rest":
+      return "resting";
+    case "seek-food":
+      return "looking for food";
+    case "seek-water":
+      return "looking for water";
+    default:
+      return undefined;
+  }
+}
+
+/** `senses` with what `from` has found out known to `to`. */
+const knownTo = (senses: VisitorSenses, from: WorldPersonaId, to: WorldPersonaId) => ({
+  ...senses,
+  discoveries: senses.discoveries.flatMap((found) =>
+    found.personaId === from ? [{ ...found, personaId: to }] : [],
+  ),
+});
+
+/** Why a character could not do an act the world's rules refused it, in words about them. */
+const CANNOT: Readonly<Record<string, string>> = {
+  "too-much": "cannot carry that as well",
+  "not-held": "is not carrying that",
+  "wrong-placement": "cannot find that lying here",
+  absent: "does not see them here",
+  "tool-unreachable": "has no such thing at hand",
+  "target-unreachable": "cannot reach that",
+};
+
+/**
+ * Decides what a character does with what a visitor asks. The pack's `manner` says which acts it
+ * heeds, what it keeps and what it wants; what it then does is judged as if the asker did it with
+ * the character's own body, so a character is never a way round the world's rules for its visitors.
+ */
+export function decideAskedAct(
+  policy: InstalledMap,
+  current: MobilityState,
+  visitor: Visitor,
+  characterId: ObjectId,
+  asked: AskedAct,
+  /** The act's own event, which a mark it leaves names as its cause. */
+  eventId: EventId,
+  /** The space the asked exit leads to, and its frame. */
+  crossing?: { readonly spaceId: SpaceId; readonly frameId: SpatialFrameId },
+) {
+  const { state, possessions } = current;
+  const { personaId, spaceId, senses } = visitor;
+  const refuse = <C extends string>(code: C, reason: string) =>
+    ({ ok: false, code, reason }) as const;
+  const unseen = visitorTargetDenial(
+    policy,
+    state,
+    spaceId,
+    characterId,
+    senses && { personaId, senses },
+  );
+  if (unseen) return unseen;
+  const character = state.entities.find(({ objectId }) => objectId === characterId);
+  if (
+    !character ||
+    character.spaceId !== spaceId ||
+    !visitorItemById(policy, characterId) ||
+    !isCharacter(character)
+  )
+    return refuse("target-unreachable", "Choose a character or an animal here.");
+  const who = personName(policy, characterId);
+  const manner = mannerOf(policy, characterId);
+  const declined = (reason: string) => refuse("declined", reason);
+  /** Declined because they could not, whatever they would like. */
+  const unable = (reason: string) => ({ ...declined(reason), unable: true }) as const;
+  const kind: AskedActKind = asked.kind;
+  if (!manner?.heeds?.includes(kind)) return declined(`${who} will not do that when asked.`);
+  const promised = promisedDenial(policy, state, characterId);
+  if (promised) return declined(promised);
+  const busy = busyWith(character);
+  if (busy && kind !== "go") return declined(`${who} is ${busy}, and will not do that now.`);
+
+  // The character acts as a persona of its own that holds what it holds, under the asker's rules.
+  const self = characterId as string as WorldPersonaId;
+  const theirs: MobilityState = {
+    state,
+    possessions: possessions.map((held) =>
+      held.holder.kind === "character" && held.holder.objectId === characterId
+        ? { ...held, holder: { kind: "persona", personaId: self } }
+        : held,
+    ),
+  };
+  const mover: Visitor = {
+    ...visitor,
+    personaId: self,
+    presentPersonas: [...visitor.presentPersonas, personaId],
+    asked: { by: personaId, body: bodyKind(character) },
+  };
+  const cannot = ({ code, reason }: { readonly code: string; readonly reason: string }) =>
+    code === "policy-denied"
+      ? refuse(code, reason)
+      : unable(`${who} ${CANNOT[code] ?? "cannot do that here"}.`);
+  const back = (list: MobilityState["possessions"]): MobilityState["possessions"] =>
+    list.map((held) =>
+      held.holder.kind === "persona" && held.holder.personaId === self
+        ? { ...held, holder: { kind: "character", objectId: characterId } }
+        : held,
+    );
+
+  if (asked.kind === "go") {
+    const exit = policy.spaces
+      .find(({ id }) => id === spaceId)
+      ?.exits.find(({ name }) => name === asked.exit);
+    if (!exit || !crossing) return refuse("no-exit", "There is no such exit here.");
+    if (character.useCondition?.lead) return declined(`${who} is on a lead.`);
+    if (staysInRoom(policy, character)) return declined(`${who} never leaves this room.`);
+    const climb = climbDenial(policy, character, exit);
+    if (climb) return unable(climb);
+    const action = { kind: "crossSpace", ...crossing, exit: exit.name } as const;
+    const carried = heldByCharacter(possessions, characterId);
+    const laden = withContents(state.entities, [characterId, ...carried]).size > 1;
+    const taken = laden
+      ? decideVisitorMobility(policy, theirs, mover, action)
+      : { ok: true as const, objectIds: [characterId], versions: [] };
+    if (!taken.ok)
+      return taken.code === "policy-denied"
+        ? cannot(taken)
+        : unable(`${who} cannot take that way with what they carry.`);
+    const entities = relocated(state, taken.objectIds, crossing);
+    if (!entities) return unable(`${who} cannot go there now.`);
+    if (busy) {
+      const { movement } = character;
+      const walked =
+        movement?.status === "active" ? movementCompletionTime(movement.segment) : undefined;
+      const led = onLead(state, spaceId, carried).map(({ objectId }) => ({
+        objectId,
+        carried: heldByCharacter(possessions, objectId),
+      }));
+      const bodies = [
+        characterId,
+        ...carried,
+        ...led.flatMap((each) => [each.objectId, ...each.carried]),
+      ];
+      const inside = new Set(withContents(state.entities, bodies) as ReadonlySet<ObjectId>);
+      for (const id of bodies) inside.delete(id);
+      const now = state.simulationTime;
+      const deadline = walked !== undefined && walked > now ? walked : now + LATER_MS;
+      return {
+        ok: true,
+        outcome: "later",
+        reason: `${who} is ${busy}, and will go after that.`,
+        deadline: deadline as SimTimeMs,
+        carried,
+        inside: [...inside].sort(),
+        led,
+      } as const;
+    }
+    return {
+      ok: true,
+      outcome: "moved",
+      action,
+      objectIds: taken.objectIds,
+      versions: taken.versions,
+      state: { ...state, entities },
+      possessions,
+    } as const;
+  }
+
+  if (asked.kind === "use") {
+    const { toolId, targetId, use } = asked;
+    const target = visitorItemById(policy, targetId);
+    if (target?.irreversible || target?.irreversibleUses?.includes(use))
+      return declined(`${who} will not do what cannot be undone.`);
+    const limit = visitorUseLimit(
+      policy,
+      theirs,
+      { personaId: self, spaceId, ...(senses && { senses: knownTo(senses, personaId, self) }) },
+      { toolId, targetId, use },
+      eventId,
+    );
+    if (!limit.ok) return cannot(limit);
+    const denied = visitorUseDenial(policy, state, senses, limit.previous, limit.transition);
+    if (denied) return denied;
+    const { personaId: _self, ...transition } = limit.transition;
+    return {
+      ok: true,
+      outcome: "used",
+      transition,
+      state: replayVisitorUse(state, transition),
+    } as const;
+  }
+
+  const thing = state.entities.find(({ objectId }) => objectId === asked.objectId);
+  if (!thing) return unable(`${who} cannot find that here.`);
+  if (asked.kind === "take") {
+    const unwanted = giftDenial(policy, state, character, thing);
+    if (unwanted) return declined(unwanted);
+  } else if (manner.keeps && namesThing(manner.keeps, thing))
+    return declined(`${who} will not part with ${thingName(policy, asked.objectId)}.`);
+  const { objectId } = asked;
+  const moved = decideVisitorMobility(
+    policy,
+    theirs,
+    mover,
+    asked.kind === "take" ? { kind: "pickup", objectId } : (asked as MobilityAction),
+  );
+  if (!moved.ok) return moved.code === "gift-refused" ? declined(moved.reason) : cannot(moved);
+  return {
+    ok: true,
+    outcome: "moved",
+    // Taking something up is recorded as being given it: from then on the character holds it.
+    action:
+      asked.kind === "take"
+        ? ({
+            kind: "give",
+            objectId,
+            recipient: { kind: "character", objectId: characterId },
+          } as const)
+        : (asked as Extract<MobilityAction, { kind: "drop" | "give" }>),
+    objectIds: moved.objectIds,
+    versions: moved.versions,
+    state: moved.state,
+    possessions: back(moved.possessions),
+  } as const;
+}
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    asking: true;
+  }
+}
+
+export const askingFamily: VisitorFamily<"asking"> = { id: "asking", lengths: { ask: 0 } };

@@ -132,6 +132,14 @@ export const PINNED = new Map([
     "ad67569c57cf7b1cb0f43076072d62e9",
     "clockgrove.invalidate_retrieval_cache(): evicts the written row's world from the retrieval cache; it reads only tenant_id and world_id of OLD and NEW, and returns NULL.",
   ],
+  [
+    "a689f055c6a973b7c7e822c1951fac1e",
+    "The deferred constraint trigger membership_ends_news: AFTER DELETE OR UPDATE, executing forget_member_news at commit.",
+  ],
+  [
+    "8acc3abea1b8dedaa13a2e2412a196fc",
+    "clockgrove.forget_member_news(): deletes the news agreement of a member with no membership left in force, by the rule (issue 2210); it reads only the scope and principal of OLD, and returns NULL.",
+  ],
 ]);
 
 // The functions a read's own WHERE, JOIN … ON or policy expression may call beside the rule.

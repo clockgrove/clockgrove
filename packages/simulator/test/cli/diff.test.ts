@@ -3,9 +3,11 @@ import { join } from "node:path";
 import { canonicalBytes, executeWorldKernel, type WorldKernelInput } from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ENGINE_LIST_FILE, engineListChanges, engineListText } from "../../cli/engine-list.js";
 import {
   compareWithReference,
   KernelEventStream,
+  outputHash,
   parseReference,
   referenceBytes,
   referenceSteps,
@@ -13,7 +15,7 @@ import {
   valueHash,
 } from "../../cli/reference.js";
 import { runNamedScenario } from "../../cli/scenario.js";
-import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
+import { createSimulatorPackPorts, referencedBundle, runScenario } from "../../src/index.js";
 import {
   FIXTURE_SCENARIO,
   type FixturePackOptions,
@@ -197,14 +199,65 @@ it("records the parity hashes a pure run's kernel outcomes give", async () => {
   }
 
   // A different outcome of one step changes that step's hash, so the reference no longer matches.
-  const changed = structuredClone(bundle);
-  changed.runs[0].commands[0].outcome = { ...changed.runs[0].commands[0].outcome, extra: 1 };
+  const edited = (edit: (copy: Rec) => void): Uint8Array => {
+    const { bundleHash: _bundleHash, ...copy } = structuredClone(bundle);
+    edit(copy);
+    return canonicalBytes({ ...copy, bundleHash: valueHash(copy) });
+  };
   const before = scenarioReference(canonicalBytes(bundle));
-  const after = scenarioReference(canonicalBytes(changed));
+  const after = scenarioReference(
+    edited((copy) => {
+      copy.runs[0].commands[0].outcome = { ...copy.runs[0].commands[0].outcome, extra: 1 };
+    }),
+  );
   expect(after.runs[0]!.parity!.steps[0]!.outcome).not.toBe(
     before.runs[0]!.parity!.steps[0]!.outcome,
   );
   expect(after.runs[0]!.parity!.steps.slice(1)).toEqual(before.runs[0]!.parity!.steps.slice(1));
+
+  // The engine's list is committed once and is the one a run records.
+  const list = await readFile(ENGINE_LIST_FILE, "utf8");
+  const changes = engineListChanges(list, engineListText(bundle.kernel));
+  expect(
+    changes,
+    `the engine's list differs from packages/simulator/engine-list.txt:\n${changes.join("\n")}\nTo accept it, run \`pnpm run goldens:regenerate --engine-list\` and commit the file.`,
+  ).toEqual([]);
+  expect(
+    engineListChanges(
+      "command a.go 1\nevent a.went 1\nevent b.went 1\n",
+      "command a.go 1\nevent a.went 2\nevent c.went 1\n",
+    ),
+  ).toEqual([
+    "event a.went changed version from 1 to 2",
+    "removed event b.went 1",
+    "added event c.went 1",
+  ]);
+
+  // An output that differs only in that list has the same reference; a change to any other field,
+  // or to anything in a run, gives another. The runtime hashes the same part of the bundle.
+  expect(before.sha256).toBe(valueHash(referencedBundle(ran.value.bundle)));
+  const listed = edited((copy) => copy.kernel.commands.push({ type: "unused.act", version: 1 }));
+  expect(listed).not.toEqual(canonicalBytes(bundle));
+  expect(scenarioReference(listed)).toEqual(before);
+  expect(compareWithReference(referenceBytes(before), listed)).toEqual({ match: true });
+  for (const field of Object.keys(bundle)) {
+    if (field === "kernel" || field === "bundleHash") continue;
+    const other = edited((copy) => {
+      if (field === "runs") copy.runs[0].eventCounts.extra = 1;
+      else copy[field] = [copy[field]];
+    });
+    expect(outputHash(other), field).not.toBe(before.sha256);
+    if (field === "runs" || field === "artifact" || field === "pack") continue;
+    expect(compareWithReference(referenceBytes(before), other)).toMatchObject({
+      match: false,
+      parts: [field],
+    });
+  }
+  // A field no reference knows, and a bundleHash that is not the bundle's, do not pass either.
+  expect(outputHash(edited((copy) => (copy.extra = 1)))).not.toBe(before.sha256);
+  expect(() =>
+    scenarioReference(canonicalBytes({ ...bundle, bundleHash: "0".repeat(64) })),
+  ).toThrow("bundleHash is not the hash of its contents");
 
   // A reference whose parity hashes are malformed is not a reference file.
   const malformed = JSON.parse(new TextDecoder().decode(referenceBytes(before)));

@@ -1,6 +1,7 @@
 import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import {
   firstRousing,
+  VISITOR_ACT_KINDS,
   type VisitorMap,
   visitorActLength,
   type WorldSemanticEvent,
@@ -59,10 +60,12 @@ function withClock(
 
 /** The kind of a visitor's act, as its length is declared (`VisitorFamily.lengths`). */
 export function visitorActKind(type: string, payload: unknown): string {
-  const action = isRecord(payload) ? payload.action : undefined;
-  return isRecord(action) && typeof action.kind === "string"
-    ? action.kind
-    : type.slice("visitor.".length);
+  const { action, use } = isRecord(payload) ? payload : {};
+  const named = type.slice("visitor.".length);
+  // A use with a length of its own, such as feeding; then the command's, since an asked act is talk.
+  for (const kind of [use, named])
+    if (typeof kind === "string" && VISITOR_ACT_KINDS.includes(kind)) return kind;
+  return isRecord(action) && typeof action.kind === "string" ? action.kind : named;
 }
 
 /**

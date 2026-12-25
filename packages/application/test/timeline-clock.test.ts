@@ -18,6 +18,7 @@ import {
   rousedClockPolicy,
   transitionTimelineClockPolicy,
 } from "../src/index.js";
+import { visitorActKind } from "../src/world-command/play-time.js";
 
 const genesis = {
   epoch: 100n,
@@ -146,6 +147,14 @@ describe("committed timeline clock policy", () => {
       running: false,
     });
     expect(() => decodeClockCommand("MoveTimeWithPlay", { schemaVersion: 1 })).toThrow();
+  });
+
+  it("takes an act by the kind its length is given for", () => {
+    const ask = { characterId: "keeper", action: { kind: "take", objectId: "lamp" } };
+    expect(visitorActKind("visitor.ask", ask)).toBe("ask");
+    expect(visitorActKind("visitor.use", { use: "feed" })).toBe("feed");
+    expect(visitorActKind("visitor.use", { use: "strike" })).toBe("use");
+    expect(visitorActKind("visitor.mobility", { action: { kind: "pickup" } })).toBe("pickup");
   });
 
   it("stops earned time at the end of the simulation time range", () => {

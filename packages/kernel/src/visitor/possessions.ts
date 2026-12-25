@@ -107,6 +107,11 @@ export interface Visitor {
   readonly steadying?: number;
   /** What others carry through a way at once with this visitor: the way bears it too. */
   readonly alongside?: readonly ObjectId[];
+  /**
+   * It is a character doing what the persona `by` asked, with its own kind of `body`: `personaId`
+   * stands for the character, and what it may do is what the asker may do.
+   */
+  readonly asked?: { readonly by: WorldPersonaId; readonly body: string };
 }
 
 const verbs = {
@@ -206,7 +211,7 @@ export function resolve(
       [...rooms].map((room) => room.id),
     ),
     ...matching("role", visitor.roles),
-    ...matching("persona", [visitor.personaId]),
+    ...matching("persona", [visitor.asked?.by ?? visitor.personaId]),
     ...matching("archetype", objects.map(archetype)),
     ...matching(
       "object",
