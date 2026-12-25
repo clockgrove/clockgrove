@@ -150,6 +150,15 @@ export const gestureScope: Scope = (payload, input) => ({
   referenced: [...sender(input), ...strings([payload.towardId])],
 });
 
+/** The personas in the world's lifts: whether each lift holds is asked of where they stand. */
+export const liftingPersonas = ({ lifts = [] }: Partial<Pick<WorldState, "lifts">>) => [
+  ...new Set(
+    lifts.flatMap(({ bearers, asked }) =>
+      [...bearers, ...asked].flatMap((one) => (one.kind === "persona" ? [one.personaId] : [])),
+    ),
+  ),
+];
+
 /**
  * A character going to another room: the room it leaves, and what goes along, wherever that is kept.
  * The walks this ends are settled as a walk is. Only its frame is read of the room it goes to.
@@ -157,8 +166,19 @@ export const gestureScope: Scope = (payload, input) => ({
 export const goingScope: Scope = (_payload, input) => ({
   things: sender(input),
   named: strings(Array.isArray(input.along) ? input.along : []),
+  personas: liftingPersonas(headerOf(input)),
   timed: true,
 });
+
+/** What a character does with others: its room, whoever is asked or taught, and all who lift. */
+export const togetherScope: Scope = (payload, input) => {
+  const asked = strings([payload.toId, payload.personId]);
+  return {
+    things: sender(input),
+    referenced: strings([...asked, payload.objectId]),
+    personas: [...asked, ...liftingPersonas(headerOf(input))],
+  };
+};
 
 /** What time alone changes, wherever it is, for a command that settles it now and passes no time. */
 export const timedScope: Scope = () => ({ timed: true });

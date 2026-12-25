@@ -13,8 +13,18 @@ export const THING_FACTS = [
 ] as const;
 export const BODY_FACTS = ["hands", "reach", "strength", "senses", "height", "mends"] as const;
 export const PLACE_FACTS = ["light", "weather", "ground", "grip", "passages", "footing"] as const;
-/** What a thing starts as and holds; the author declares these, a build never proposes them. */
-export const THING_STATE_FACTS = ["wetness", "heat", "holds", "amount", "capacity"] as const;
+/**
+ * What a thing starts as and holds, and how many `people` it takes to lift; the author declares these,
+ * a build never proposes them.
+ */
+export const THING_STATE_FACTS = [
+  "wetness",
+  "heat",
+  "holds",
+  "amount",
+  "capacity",
+  "people",
+] as const;
 /**
  * What a thing does when it is used on a character: the kind of food it is, how much hunger it takes
  * away, and whether it serves as a lead or a bandage. Declared by the author, never proposed.
@@ -155,6 +165,10 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return has(FACT_SIZES, value) ? value : undefined;
     case "hands":
       return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 16
+        ? value
+        : undefined;
+    case "people":
+      return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 16
         ? value
         : undefined;
     case "reach":

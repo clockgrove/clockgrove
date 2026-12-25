@@ -8,6 +8,7 @@ import {
   visitorKey,
   type WorldEntity,
   type WorldState,
+  withoutLiftsOf,
 } from "@clockgrove/domain";
 import { isBroughtArchetype } from "../brought.js";
 import {
@@ -170,8 +171,13 @@ export function placeBody(
       (one) =>
         one.fromSpaceId === way.fromSpaceId && one.spaceId === way.spaceId && one.exit === way.exit,
     );
-  return withBody(state, {
+  // Whoever goes through a way alone, or leaves the world, lifts nothing any more.
+  const person: Holder = { kind: "persona", personaId: visitor.personaId };
+  const { knowHow, tiredUntil } = body ?? {};
+  return withBody(withoutLiftsOf(state, { person }), {
     ...identityOf(visitor),
+    ...(knowHow && { knowHow }),
+    ...(tiredUntil !== undefined && { tiredUntil }),
     spaceId: placeAfter(transition),
     placedBy,
     turn: turn > last ? turn : last + 1,

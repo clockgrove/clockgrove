@@ -1,6 +1,7 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import {
   advanceWorldClock,
+  carriedAlong,
   createWorldState,
   type Elsewhere,
   physicalWorldState,
@@ -840,6 +841,13 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "character.arrived",
   "exchange.opened",
   "exchange.ended",
+  "person.learned",
+  "person.worked",
+  "lift.asked",
+  "lift.answered",
+  "lift.raised",
+  "lift.carried",
+  "lift.set-down",
   "social.promised",
   "social.promise-kept",
   "social.promise-broken",
@@ -906,7 +914,9 @@ const HEADER_ONLY: ReadonlySet<string> = new Set([
 
 /** Whether an event changes the header alone, so every thing it names is only asked about. */
 const asksOnly = (type: string): boolean =>
-  type.startsWith("social.") || type.startsWith("exchange.") || HEADER_ONLY.has(type);
+  type.startsWith("social.") ||
+  type.startsWith("lift.") ||
+  type.startsWith("exchange.") || HEADER_ONLY.has(type);
 
 /** What a replayed event reads: its things with their place, and what it only asks about. */
 function replaySeeds(event: WorldEvent): PlaceSeeds {
@@ -942,6 +952,20 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
   // So does a character that goes by its own rule, with whoever it leads.
   if (event.type === "character.arrived")
     return { named: [event.payload.objectId, ...(event.payload.along ?? [])] };
+  // Those who bear something go with it, and all they hold; a visitor among them by their persona.
+  if (event.type === "lift.carried")
+    return {
+      named: carriedAlong(event.payload),
+      personas: event.payload.bearers.flatMap((one) =>
+        one.kind === "persona" ? [one.personaId] : [],
+      ),
+    };
+  if (event.type === "person.learned" || event.type === "person.worked") {
+    const { person } = event.payload;
+    return person.kind === "persona"
+      ? { personas: [person.personaId] }
+      : { named: [person.objectId] };
+  }
   return asksOnly(event.type) ? { referenced: [...things, ...referenced] } : { things, referenced };
 }
 

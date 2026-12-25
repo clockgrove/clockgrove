@@ -1,6 +1,9 @@
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type AmountLoss,
+  type Holder,
+  isBorne,
+  personaHolder,
   type PhysicsState,
   type UseCondition,
   validateWorldState,
@@ -8,6 +11,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { takesLast, useTakes } from "./amounts.js";
+import { knowHowDenial } from "./know-how.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { ObjectUse, VisitorMap } from "./map.js";
 import type { MobilityState } from "./possessions.js";
@@ -130,6 +134,8 @@ export function visitorUseLimit(
     readonly personaId: WorldPersonaId;
     readonly spaceId: SpaceId | null;
     readonly senses?: VisitorSenses;
+    /** Whoever does it, when that is a character acting as a persona of its own. */
+    readonly person?: Holder;
   },
   action: { readonly toolId: ObjectId; readonly targetId: ObjectId; readonly use: string },
   eventId?: EventId,
@@ -161,6 +167,7 @@ export function visitorUseLimit(
     !tool ||
     !toolPolicy ||
     !local(tool) ||
+    isBorne(state, toolId) ||
     (held && (held.kind !== "persona" || held.personaId !== personaId))
   )
     return refuse("tool-unreachable", "You need to carry the tool or have it within reach.");
@@ -170,6 +177,7 @@ export function visitorUseLimit(
     !target ||
     !targetPolicy ||
     !local(target) ||
+    isBorne(state, targetId) ||
     possessions.some(({ objectId }) => objectId === targetId)
   )
     return refuse("target-unreachable", "Choose a loose target in this space.");
@@ -185,6 +193,14 @@ export function visitorUseLimit(
     return refuse("unusable", "Broken or consumed objects cannot be used.");
   if (use === "open" && target.useCondition?.opened)
     return refuse("already-opened", "The target has already been opened.");
+  const lacking = knowHowDenial(
+    policy,
+    state,
+    visitor.person ?? personaHolder(personaId),
+    use,
+    targetId,
+  );
+  if (lacking) return lacking;
   const settled = settle(use, tool.physics, target.physics, target.useCondition, eventId);
   const lost = useTakes(policy, use, target);
   const { condition, grade } = settled;

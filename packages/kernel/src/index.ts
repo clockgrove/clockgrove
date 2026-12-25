@@ -98,6 +98,8 @@ export {
   type VisitorTransition,
 } from "./visitor/knowledge.js";
 export { burningSpaces, visitorDark } from "./visitor/light.js";
+export * from "./visitor/know-how.js";
+export * from "./visitor/lifts.js";
 export * from "./visitor/loads.js";
 export type { AskedActKind, ObjectUse, VisitorMap } from "./visitor/map.js";
 export * from "./visitor/mobility.js";

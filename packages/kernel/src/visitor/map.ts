@@ -26,6 +26,17 @@ export interface VisitorMap {
   readonly commons?: CommonsPolicy;
   /** The games the pack declares ([games](../../../domain/docs/games.md)). */
   readonly games?: readonly GameDeclaration[];
+  /** What people here can know how to do ([people](../../../domain/docs/people.md)). */
+  readonly knowHow?: readonly {
+    readonly id: string;
+    readonly name: string;
+    /** The uses only those who know it may do. */
+    readonly opens: readonly { readonly use: ObjectUse; readonly targetId: string }[];
+    readonly readIn?: readonly string[];
+    readonly workedOutBy?: { readonly use: ObjectUse; readonly targetId: string };
+  }[];
+  /** Each act of work takes `restMs` of world time to rest from, and `limit` of them wear one out. */
+  readonly tiredness?: { readonly limit: number; readonly restMs: number };
   /** The world opts into carrying ([carrying](../../docs/carrying.md)). */
   readonly carrying?: true;
   readonly entrySpaceId: string;
@@ -98,4 +109,4 @@ export interface VisitorMap {
 export type ObjectUse = "strike" | "pry" | "open" | "consume";
 
 /** What a visitor may ask a character to do. */
-export type AskedActKind = "go" | "take" | "drop" | "give" | "use";
+export type AskedActKind = "go" | "take" | "drop" | "give" | "use" | "teach" | "lift";

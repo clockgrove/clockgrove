@@ -30,6 +30,7 @@ import type {
   WorldEvent,
   WorldState,
 } from "@clockgrove/domain";
+import type { InstalledMap, MobilityState } from "../visitor/possessions.js";
 import type { Refusal } from "../execute/refusal.js";
 import type { CommandRegistry, HandlerContext } from "../execute/registry.js";
 import type { RowAccessReport } from "../live-world/rows.js";
@@ -125,6 +126,11 @@ export interface WorldKernelInput
   readonly rooms?: readonly CharacterRoom[];
   /** Who and what goes along with a `character.go` beside what is inside them (`goingAlong`). */
   readonly along?: readonly ObjectId[];
+  /** What the acts of people read of the installed visitor policy, given to a character's that need it. */
+  readonly people?: {
+    readonly policy: InstalledMap;
+    readonly possessions: MobilityState["possessions"];
+  };
   /** What the kernel's containment does not say about things; absent means nothing to say. */
   readonly outOfReach?: OutOfReach;
 }

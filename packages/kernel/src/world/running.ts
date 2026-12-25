@@ -933,8 +933,17 @@ export function runWorld(
       }),
     };
   }
-  /** Until when `objectId` is held at `at` by an exchange with a player; undefined when by none. */
+  /**
+   * Until when `objectId` is held at `at` by an exchange with a player, or by what it bears with
+   * others, which it stays with; undefined when by neither.
+   */
   function exchangeUntil(objectId: string, at: SimTimeMs): SimTimeMs | undefined {
+    // As the header says it: who else bears it may stand where this work reads nothing.
+    const bears = current().lifts?.some(
+      ({ up, bearers }) =>
+        up && bearers.some((one) => one.kind === "character" && one.objectId === objectId),
+    );
+    if (bears) return (at + policy.decisionIntervalMs) as SimTimeMs;
     let until: SimTimeMs | undefined;
     for (const exchange of openExchanges(current(), at))
       if (exchange.actorId === objectId && (until === undefined || exchange.until > until))

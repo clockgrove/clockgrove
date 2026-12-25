@@ -1,5 +1,6 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { entitiesInside, findEntity, withEntities } from "./entity-list.js";
+import { withoutLiftsOf } from "./people.js";
 import type { WorldState } from "./world.js";
 
 /**
@@ -16,7 +17,7 @@ export function withoutThing(state: WorldState, objectId: ObjectId): WorldState 
   });
   const entities = withEntities(state.entities, [...held, [objectId, undefined]]);
   return {
-    ...state,
+    ...withoutLiftsOf(state, { objectId }),
     entities,
     ...(state.assetBindings && {
       assetBindings: state.assetBindings.filter(({ subjectId }) => subjectId !== objectId),

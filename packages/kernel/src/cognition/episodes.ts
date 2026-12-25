@@ -303,7 +303,7 @@ function episodeDraft(
   const seen = perceived.perceived!;
   const actorId = perception.actorId;
   const episodeId = episodeIdOf(perceived.sourceEventId, actorId);
-  const participants = [seen.actorId, seen.targetId].filter(
+  const participants = [seen.actorId, ...(seen.actorIds ?? []), seen.targetId].filter(
     (id, index, all): id is string => id !== undefined && all.indexOf(id) === index,
   );
   const testimony =

@@ -170,6 +170,7 @@ import {
   validatePlots,
 } from "./plots.js";
 import {
+  taskBodies,
   type PromiseEventData,
   samePromise,
   taskDone,
@@ -232,7 +233,17 @@ import {
   type VisitorBody,
   validateVisitorBody,
   validateVisitorOrder,
+  knowHowSchema,
+  tiredUntilSchema,
 } from "./visitor-body.js";
+import {
+  characterHolder,
+  type Lift,
+  type PersonEventData,
+  reducePersonEvent,
+  validateLifts,
+  withoutLiftsOf,
+} from "./people.js";
 import {
   validateWellbeingPolicy,
   validateWellbeingState,
@@ -375,6 +386,9 @@ export interface WorldEntity {
   readonly useCondition?: UseCondition;
   /** Who holds it. Only the outermost of what is carried has a holder; what is inside has none. */
   readonly heldBy?: Holder;
+  /** What a character knows and how tired it is: `PersonFacts`. */
+  readonly knowHow?: readonly string[];
+  readonly tiredUntil?: SimTimeMs;
   /** It was lit and not put out since. */
   readonly burning?: true;
   /** This object is a shelter; `coverRadius` (fixed point) extends it from its own coordinates to everything within that distance. */
@@ -415,6 +429,8 @@ export interface WorldState {
   readonly confrontations?: readonly ConfrontationProgress[];
   /** Characters and players talking with each other; absent while nobody is. */
   readonly exchanges?: readonly Exchange[];
+  /** Things several people lift together, by the thing's id; absent while there are none. */
+  readonly lifts?: readonly Lift[];
   /** Resident-owned result text; excluded from physical hashes and public projection. */
   readonly confrontationMemories?: readonly ConfrontationMemory[];
   readonly structuralRelationships?: readonly StructuralRelationship[];
@@ -585,6 +601,7 @@ export type WorldEvent = WorldEventScope &
           | PromiseEventData
           | ConfrontationEventData
           | CharacterEventData
+          | PersonEventData
           | Readonly<{ type: "social.waited"; payload: Readonly<Record<string, never>> }>
           | Readonly<{
               type: "social.refused";
@@ -910,6 +927,7 @@ export function validateWorldState(state: WorldState): void {
     validatePromisesAt(state.promises!, state.simulationTime);
   }
   if (Object.hasOwn(state, "exchanges")) validateOwnedPart(state.exchanges, validateExchanges);
+  if (Object.hasOwn(state, "lifts")) validateOwnedPart(state.lifts, validateLifts);
   if (Object.hasOwn(state, "confrontations")) validateConfrontationState(state.confrontations);
   if (Object.hasOwn(state, "confrontationMemories"))
     validateConfrontationMemories(state.confrontationMemories);
@@ -1120,6 +1138,8 @@ function validateEntityShape(state: WorldState, entity: WorldEntity): SpatialFra
   if (entity.useCondition !== undefined)
     validateOwnedPart(entity.useCondition, useConditionSchema.parse);
   if (entity.heldBy !== undefined) validateOwnedPart(entity.heldBy, holderSchema.parse);
+  if (entity.knowHow !== undefined) validateOwnedPart(entity.knowHow, knowHowSchema.parse);
+  if (entity.tiredUntil !== undefined) tiredUntilSchema.parse(entity.tiredUntil);
   if (entity.burning !== undefined && entity.burning !== true)
     throw new DomainValidationError("entity.burning", "must be true or absent");
   if (entity.physics !== undefined) validateOwnedPart(entity.physics, physicsSchema.parse);
@@ -1268,6 +1288,13 @@ const STATE_PARTS: Partial<Record<keyof WorldState, StatePart>> = {
   ecology: statePart(validateEcologyState, byObjectId, MAX_ECOLOGY_ENTRIES),
   wellbeing: statePart(validateWellbeingState, byObjectId, LIFECYCLE_MAX_ENTRIES),
   lifecycle: statePart(validateLifecycleState, byObjectId, LIFECYCLE_MAX_ENTRIES),
+  lifts: statePart(
+    (changed) => {
+      if (Array.isArray(changed) ? changed.length > 0 : changed !== undefined) validateLifts(changed);
+    },
+    (r: Lift) => r.objectId,
+    Number.POSITIVE_INFINITY,
+  ),
   exchanges: statePart(
     // When one ends, none of those left has changed.
     (changed) => {
@@ -1499,9 +1526,13 @@ function nextWorldState(before: WorldState, candidate: WorldState): WorldState {
         !CHANGED_KEYS.has(key) &&
         copied[key as keyof WorldState] !== before[key as keyof WorldState],
     ) ||
-    // The last exchange to end, and the last claim, take their field with them.
+    // The last exchange to end, claim and lift take their field with them.
     Object.keys(before).some(
-      (key) => key !== "exchanges" && key !== "claims" && !Object.hasOwn(copied, key),
+      (key) =>
+        key !== "exchanges" &&
+        key !== "claims" &&
+        key !== "lifts" &&
+        !Object.hasOwn(copied, key),
     )
   )
     return createWorldState(copied);
@@ -1611,6 +1642,35 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
   return reducePlaceEvent(state, event, NOTHING_ELSEWHERE);
 }
 
+/** `state` without the lifts of what `event` takes elsewhere or puts away: nobody lifts it there. */
+function liftsAfter(state: WorldState, event: WorldEvent): WorldState {
+  if (state.lifts === undefined) return state;
+  switch (event.type) {
+    case "entity.relocated":
+    case "containment.put":
+    case "movement.portal-crossed":
+      return withoutLiftsBy(state, [event.payload.objectId]);
+    case "character.arrived":
+      return withoutLiftsBy(state, [event.payload.objectId, ...(event.payload.along ?? [])]);
+    case "social.promise-kept":
+      return event.payload.task === undefined
+        ? state
+        : withoutLiftsBy(state, taskBodies(event.payload, state.entities));
+    default:
+      return state;
+  }
+}
+
+/** `state` without the lifts of any of `ids`, whether they are lifted or lift. */
+const withoutLiftsBy = (state: WorldState, ids: Iterable<string>): WorldState =>
+  [...ids].reduce(
+    (left, id) =>
+      withoutLiftsOf(withoutLiftsOf(left, { person: characterHolder(id as ObjectId) }), {
+        objectId: id,
+      }),
+    state,
+  );
+
 /**
  * `reduceWorldEvent` when `state` is only a place of a larger world: `elsewhere` is what that world
  * holds outside it, which a birth counts and asks.
@@ -1621,7 +1681,7 @@ export function reducePlaceEvent(
   elsewhere: Elsewhere,
 ): WorldState {
   validateWorldState(state);
-  const advanced = { ...state, ...advancedBy(state, event) };
+  const advanced = liftsAfter({ ...state, ...advancedBy(state, event) }, event);
   switch (event.type) {
     case "confrontation.started":
     case "confrontation.opened":
@@ -1636,6 +1696,14 @@ export function reducePlaceEvent(
       const { exchanges: _exchanges, ...rest } = advanced;
       return nextWorldState(state, { ...rest, ...reduceCharacterEvent(state, event) });
     }
+    case "person.learned":
+    case "person.worked":
+    case "lift.asked":
+    case "lift.answered":
+    case "lift.raised":
+    case "lift.carried":
+    case "lift.set-down":
+      return nextWorldState(state, reducePersonEvent(advanced, event));
     case "asset.unbound": {
       const existing = state.assetBindings ?? [];
       const bindings = existing.filter((item) => item.bindingId !== event.payload.bindingId);
@@ -2277,7 +2345,9 @@ export function reducePlaceEvent(
         ],
       ]);
       return nextWorldState(state, {
-        ...withoutExchangesOf(advanced, entity.objectId),
+        ...withoutLiftsOf(withoutExchangesOf(advanced, entity.objectId), {
+          objectId: entity.objectId,
+        }),
         entities: retired,
         ...withEcology(
           settleArrivals(state.ecology, state.entities, retired, event.simulationTime),
@@ -3046,7 +3116,9 @@ export function applyLifecycleDeath(
   if (lost && (entity.resource?.kind !== lost.kind || entity.resource.quantity !== lost.quantity))
     throw new DomainValidationError("event.lost", "a group dies whole");
   return nextWorldState(checked, {
-    ...withoutExchangesOf(state, payload.objectId),
+    ...withoutLiftsOf(withoutExchangesOf(state, payload.objectId), {
+      person: characterHolder(payload.objectId),
+    }),
     entities: withEntities(releaseHeld(state.entities, entity), [
       [
         entity.objectId,
