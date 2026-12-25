@@ -264,20 +264,18 @@ describe("perceiving", () => {
   });
 
   it("tells a part taken, put back or used up from one only divided off where it lies", async () => {
-    const some = { kind: "food", quantity: 2 };
-    const divided = { ...some, fromObjectId: "crate", objectId: "part", archetypeId: "thing@1" };
+    const some = { kind: "food", quantity: 2, archetypeId: "thing@1" };
+    const divided = { ...some, fromObjectId: "crate", objectId: "part" };
     const divide = ["amount.divided", divided];
+    const all = { ...some, quantity: 5, fromObjectId: "crate", toObjectId: "purse" };
     const back = ["amount.joined", { ...some, fromObjectId: "part", toObjectId: "crate" }];
     const used = ["purse", "crate"].map((objectId) => ({ ...some, objectId }));
-    const made = { ...some, objectId: "pie", archetypeId: "thing@1" };
+    const made = { ...some, objectId: "pie" };
     const believed = async (...acts: unknown[]) => (await watching(acts as never)).believed;
     expect([
       await believed(divide, back),
       await believed(divide, ["containment.put", { objectId: "part", containerId: "bag" }], back),
-      await believed([
-        "amount.joined",
-        { ...some, quantity: 5, fromObjectId: "crate", toObjectId: "purse" },
-      ]),
+      await believed(["amount.joined", all]),
       await believed(["amount.made", { actorId: "ada", recipeId: "pie", times: 1, used, made }]),
     ]).toEqual([[], ["took part", "returned part"], ["took crate"], ["took crate"]]);
   });

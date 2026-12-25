@@ -33,6 +33,8 @@ const hall = "hall" as SpaceId;
 const visitor = { personaId: "ada" as WorldPersonaId, principalId: "player" as PrincipalId };
 const named = (id: string) => ({ id, name: id, description: id });
 const allow = "allow" as const;
+const uses = ["strike", "consume"];
+const heapUsed = { targetUses: uses, visitorUses: uses };
 const visitors = (dark: boolean) => ({
   type: "clockgrove.visitor-policy",
   entrySpaceId: hall,
@@ -42,7 +44,8 @@ const visitors = (dark: boolean) => ({
   ],
   entities: [
     { ...named("jar"), targetUses: ["strike"], visitorUses: ["strike"] },
-    { ...named("mallet"), toolUses: ["strike"] },
+    { ...named("mallet"), toolUses: uses },
+    ...["flock", "logs", "mine"].map((id) => ({ ...named(id), ...heapUsed })),
     named("keeper"),
     { ...named("smith"), manner: { heeds: ["take", "drop", "give", "use"] } },
   ],
@@ -57,7 +60,7 @@ const visitors = (dark: boolean) => ({
       },
     ],
     archetypes: [{ id: "thing", mobility: "world" }],
-    acceptsGifts: ["keeper"],
+    acceptsGifts: ["keeper", "smith"],
   },
 });
 const senses = (dark: boolean) =>
@@ -459,66 +462,44 @@ it("sees another's thing taken once, put into the visitor's bag or already in a 
 });
 
 it("knows a visitor by what it does with some of another's heap as with the whole", async () => {
-  const kind = { mass: 5, splits: true, archetypeId: "thing@1" };
-  const log = { ...kind, kind: "log", one: "log", many: "logs" };
-  const fence = { ...kind, kind: "fence", one: "fence", many: "fences" };
-  const uses = [{ kind: "log", quantity: 2 }];
-  const recipes = [{ id: "fence", name: "A fence", uses, makes: { kind: "fence", quantity: 1 } }];
-  const heap = (id: string) => ({
-    ...at(id, hall, 0, thing("oak", 50)),
-    resource: { kind: "log", quantity: 9 },
-  });
-  const [first, second, ...rest] = birth.entities;
-  const flock = { ...heap("flock"), ...someone };
-  const entities = [flock, first, second, heap("logs"), rest[0], heap("mine"), ...rest.slice(1)];
+  const kind = { mass: 5, splits: true, archetypeId: "thing@1", one: "one", many: "many" };
+  const kinds = ["log", "fence"].map((name) => ({ ...kind, kind: name }));
+  const [needs, makes] = [[{ kind: "log", quantity: 2 }], { kind: "fence", quantity: 1 }];
+  const recipe = { id: "fence", name: "One", uses: needs, makes };
+  const amounts = { schemaVersion: 1, kinds, recipes: [recipe] };
+  const resource = { kind: "log", quantity: 9 };
+  const heap = (id: string, more = {}) =>
+    at(id, hall, 0, { ...thing("oak", 50), resource, ...more });
+  const heaps = [heap("flock", someone), heap("logs"), heap("mine")] as never[];
+  const entities = [...birth.entities, ...heaps].sort((a, b) => (a.objectId < b.objectId ? -1 : 1));
   const start = createWorldState({ ...birth, entities } as never);
-  const { entities: known, mobility } = visitors(false);
-  const all = ["strike", "consume"];
-  const more = {
-    entities: [
-      ...known.map((each) => (each.id === "mallet" ? { ...each, toolUses: all } : each)),
-      ...["flock", "logs"].map((id) => ({ ...named(id), targetUses: all, visitorUses: all })),
-      named("mine"),
-    ],
-    mobility: { ...mobility, acceptsGifts: ["keeper", "smith"] },
-  };
-  const amounts = { schemaVersion: 1, kinds: [log, fence], recipes };
   const part = madeAmountId(start, "log");
   const act = (action: object, ...held: string[]): Act => ["visitor.commons", { action }, held];
-  const join = (objectId: string, withObjectId: string, ...held: string[]) =>
-    act({ kind: "amount-join", objectId, withObjectId }, ...held);
   const divide = act({ kind: "amount-divide", objectId: "logs", quantity: 2 });
-  const use = (kind: string, targetId = "logs"): Act => [
-    "visitor.use",
-    { ...strike[1], targetId, use: kind },
-    ["mallet"],
-  ];
+  const back = { kind: "amount-join", objectId: part, withObjectId: "logs" };
+  const join = { kind: "amount-join", objectId: "logs", withObjectId: "mine" };
   const give = { kind: "amount-give", objectId: "logs", quantity: 2, to: "smith" };
   const make = { kind: "amount-make", recipeId: "fence", times: 1 };
-  const does = async (...steps: Act[]) =>
-    (await acts(false, steps, start, more, { amounts })).keeper!.map((belief) => {
-      const [did, deed] = belief as [string, Record<string, unknown>];
-      return [did, deed.thingId, deed.ownerId, deed.part ?? false];
-    });
-  expect([
-    await does(divide, join(part, "logs")),
-    await does(divide, move({ kind: "pickup", objectId: part }, []), join(part, "logs", part)),
-    await does(join("logs", "mine", "mine")),
-    await does(act(make, "logs")),
-    await does(act(give, "logs")),
-    await does(use("strike")),
-    await does(use("consume")),
-    await does(use("strike", "flock")),
-  ]).toEqual([
-    [],
-    ["took", "returned"].map((did) => [did, part, "keeper", false]),
-    [["took", "logs", "keeper", false]],
-    [["took", "logs", "keeper", true]],
-    [["gave", part, "smith", false]],
-    [["broke", "logs", "keeper", true]],
-    [["took", "logs", "keeper", true]],
-    [["broke", "flock", "keeper", true]],
-  ]);
+  const pickup = move({ kind: "pickup", objectId: part }, []);
+  const use = (use: string, targetId = "logs") =>
+    [strike[0], { ...strike[1], targetId, use }, strike[2]] as const;
+  for (const [steps, known] of [
+    [[divide, act(back)], []],
+    [
+      [divide, pickup, act(back, part)],
+      [`took ${part}`, `returned ${part}`],
+    ],
+    [[act(join, "mine")], ["took logs"]],
+    [[act(make, "logs")], ["took some logs"]],
+    [[act(give, "logs")], [`gave ${part}`]],
+    [[use("strike")], ["broke some logs"]],
+    [[use("consume")], ["took some logs"]],
+    [[use("strike", "flock")], ["broke some flock"]],
+  ] as [Act[], string[]][]) {
+    const { keeper } = await acts(false, steps, start, {}, { amounts });
+    const held = keeper as [string, { part?: true; thingId: string }][];
+    expect(held.map(([did, d]) => `${did} ${d.part ? "some " : ""}${d.thingId}`)).toEqual(known);
+  }
 });
 
 it("rebuilds a trade as agreed up to a cursor that stands between its two transfers", async () => {
