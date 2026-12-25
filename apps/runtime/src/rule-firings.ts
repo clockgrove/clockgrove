@@ -14,6 +14,7 @@ import {
   replayToSequence,
   replayVisitorEvent,
   ruleCommandId,
+  VISITOR_MOBILITY,
   VISITOR_SENSE,
   VISITOR_SOUND,
   WORLD_KERNEL_EVENT_TYPES,
@@ -110,8 +111,25 @@ export interface RulePassOwner {
 interface DeclaredRule {
   readonly id: string;
   readonly version: number;
-  readonly trigger: { readonly kind: string };
+  readonly trigger: { readonly kind: string; readonly quantity?: string };
   readonly intents: readonly { readonly commandType: string; readonly commandVersion: number }[];
+}
+
+/** Whether a rule watches who holds a thing or whether it burns: what only a visitor's act changes. */
+const watchesThing = ({ trigger }: DeclaredRule) =>
+  trigger.kind === "threshold" && trigger.quantity?.startsWith("thing.") === true;
+
+/** `state` with each thing held and burning as it was in `earlier`, before a visitor's act. */
+function thingsAsIn(state: WorldState, earlier: WorldState): WorldState {
+  const were = new Map(earlier.entities.map((thing) => [thing.objectId, thing]));
+  return {
+    ...state,
+    entities: state.entities.map((entity) => {
+      const { heldBy: _held, burning: _lit, ...thing } = entity;
+      const { heldBy, burning } = were.get(entity.objectId) ?? entity;
+      return { ...thing, ...(heldBy && { heldBy }), ...(burning && { burning }) };
+    }),
+  };
 }
 
 interface HeldTransition {
@@ -383,13 +401,16 @@ export async function recordCommittedRuleFirings(
   const visitorChanges = command.filter(
     (event) => event.payload !== undefined && changesWorld(event.type),
   );
-  // A rule may watch what burns, so an act that lit a thing or put one out is evaluated.
-  const lit = visitorChanges.some(({ type }) => type === VISITOR_SENSE);
+  // A rule may watch who holds a thing or whether it burns, so an act that may have changed either is
+  // evaluated where one does.
+  const handled = visitorChanges.some(
+    ({ type }) => type === VISITOR_MOBILITY || type === VISITOR_SENSE,
+  );
   const visiting = !command.some((event) => KERNEL_EVENT_TYPES.has(event.type));
   const afterVisitor = (state: WorldState) => visitorChanges.reduce(replayVisitorEvent, state);
   const afterCommand = (state: WorldState): WorldState =>
     replayWorldEvents(afterVisitor(state), kernelEvents.map(({ event }) => event) as never);
-  // Rules read the acts of visitors only as what a character perceived of them, or by what they lit.
+  // Rules read the acts of visitors only as what a character perceived of them, or by what became of a thing.
   const passOver = async (
     kept: Pick<RulePassState, "packHash" | "state" | "perception"> | undefined = reached(
       covered,
@@ -400,7 +421,8 @@ export async function recordCommittedRuleFirings(
     if (moved === "recorded" && kept) reach({ ...kept, state: afterCommand(kept.state) });
     return { continue: moved === "recorded" && through < to };
   };
-  if (visiting && visitorChanges.length > 0 && (held !== undefined || !(answers || lit)))
+  const evaluable = answers || (handled && packRules.some(watchesThing));
+  if (visiting && visitorChanges.length > 0 && (held !== undefined || !evaluable))
     return passOver();
   if (held !== undefined && commandId !== held.nextCommandId) {
     if (command.some((event) => KERNEL_EVENT_TYPES.has(event.type)))
@@ -433,6 +455,7 @@ export async function recordCommittedRuleFirings(
     ...packRules.filter((rule) => !effective.has(rule.id)),
     ...Array.from(effective.values()).flatMap((rule) => (rule ? [rule] : [])),
   ];
+  const watched = handled && rules.some(watchesThing);
   const packHash = installed?.contentHash ?? branch?.packHash;
   const policies =
     rules.some(answersPerception) && reached(covered, packHash)?.perception === undefined
@@ -444,7 +467,7 @@ export async function recordCommittedRuleFirings(
   if (
     packHash === undefined ||
     rules.length === 0 ||
-    (kernelEvents.length === 0 && held === undefined && perception === undefined && !lit)
+    (kernelEvents.length === 0 && held === undefined && perception === undefined && !watched)
   )
     return passOver();
 
@@ -467,7 +490,7 @@ export async function recordCommittedRuleFirings(
     perception === undefined
       ? []
       : perceivedEvents(atCursor.state, command, perception, visiting ? undefined : after);
-  if (visiting && held === undefined && perceived.length === 0 && !lit)
+  if (visiting && held === undefined && perceived.length === 0 && !watched)
     return passOver({ packHash, state: atCursor.state, ...(perception && { perception }) });
   const ruleEvents: readonly SourcedRuleEvent[] = [
     ...kernelEvents.map(({ source, event }) => ({
@@ -479,12 +502,10 @@ export async function recordCommittedRuleFirings(
     ...perceived,
   ];
   // A visitor's act leaves the world's own clock alone, so nothing fires at its time but a perception, or a
-  // threshold on what it lit or put out.
+  // threshold on who holds a thing or whether it burns.
   const acted = visiting && held === undefined;
   const evaluated = acted
-    ? rules.filter(
-        ({ trigger }) => trigger.kind === "perception" || (lit && trigger.kind === "threshold"),
-      )
+    ? rules.filter((rule) => answersPerception(rule) || (watched && watchesThing(rule)))
     : rules;
   // Scheduled work can inherit depth at the time a rule made it due. Later groups in the same
   // advance have only the command's own causal depth.
@@ -567,7 +588,8 @@ export async function recordCommittedRuleFirings(
       transition: {
         from,
         to: toTime,
-        before,
+        // What the visitor did to a thing is still to be seen, also beside the world's own events.
+        before: watched && !visiting ? thingsAsIn(before, atCursor.state) : before,
         after,
         events: ruleEvents,
       },
@@ -590,6 +612,9 @@ export async function recordCommittedRuleFirings(
       if (rule === undefined) throw new Error("a trace entry names no installed rule");
       const emitted = entry.outcome === "emitted";
       const reason = SUPPRESSED.get(entry.outcome);
+      // Acts of visitors can share one world time, so what became of a thing is keyed by its act too.
+      const triggerKey =
+        handled && watchesThing(rule) ? `${entry.triggerKey}/${commandId}` : entry.triggerKey;
       if (!emitted && reason === undefined) continue;
       rule.intents.forEach((intentDeclared, index) => {
         const intent = emitted ? result.intents[next++] : undefined;
@@ -601,7 +626,7 @@ export async function recordCommittedRuleFirings(
             timelineId,
             ruleId: entry.ruleId,
             ruleVersion: entry.ruleVersion,
-            triggerKey: entry.triggerKey,
+            triggerKey,
             intentKey,
           }),
         );
@@ -627,7 +652,7 @@ export async function recordCommittedRuleFirings(
           depth: (entry.firedAt === from ? startDepth : depth) + 1,
           trigger: {
             kind: rule.trigger.kind,
-            key: entry.triggerKey,
+            key: triggerKey,
             firedAt: `${entry.firedAt}`,
             ...(perceivedCause && { perceived: { ...perceivedCause } }),
           },

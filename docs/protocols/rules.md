@@ -29,7 +29,9 @@ A pass:
    independent commands use their own causal depth, including when a continuation advances [time](../world-and-play.md#time).
    A perception rule reads what the pack's characters perceived of that command, a visitor's act
    included ([characters](../../packages/kernel/docs/characters.md)). A visitor's act that moves no world
-   time evaluates only perception rules and, when it lit a thing or put one out, threshold rules.
+   time evaluates only perception rules and, when it moved, lit or put out a thing, threshold rules on
+   `thing.held` and `thing.burning`. Such a firing's trigger key ends with the act's command ID, as
+   several acts can share one world time.
 4. In one transaction, records each firing and moves the cursor past the command, carrying the new
    cooldowns and any unfinished group. A pass writes only if the cursor's sequence and carry still
    match what it read.

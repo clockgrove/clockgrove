@@ -324,3 +324,27 @@ export async function buildBellWorldSource(): Promise<FixtureSource> {
   manifest.expectedSeedProjectionHash = "bc7d798fcac4bb8aab6471afe6351fca9c914c5543102ce77d7a2795d26ec755";
   return source;
 }
+
+/** The visitor world whose only rules watch who holds the hammer: rain when it is taken up, less when it is put down. */
+export async function buildHeldWorldSource(): Promise<FixtureSource> {
+  const source = await buildVisitorWorldSource();
+  for (const { path } of source.manifest.rules) delete source.resources[path];
+  source.manifest.rules = [];
+  for (const [direction, value, rain] of [["rising", 1n, 2000n], ["falling", 0n, 1000n]] as const) {
+    const id = `beacon.held-${direction}`;
+    const bytes = encodeResource({
+      schemaVersion: 1,
+      id,
+      version: 1,
+      trigger: { kind: "threshold", objectId: "beacon.hammer", quantity: "thing.held", direction, value },
+      bindings: [],
+      condition: null,
+      intents: [{ commandType: "world.weather.set", commandVersion: 2, payload: { rainIntensity: { op: "literal", type: "integer", value: rain } } }],
+      budget: { maxDepth: 4, maxFanout: 1, cooldownMs: 0n },
+    });
+    const path = `rules/${id}.json`;
+    source.resources[path] = bytes;
+    source.manifest.rules.push({ id, version: 1, path, sha256: await sha256Hex(bytes) });
+  }
+  return source;
+}
