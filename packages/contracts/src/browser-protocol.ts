@@ -1631,6 +1631,7 @@ const refereeRefusalCodes = [
 
 const discoveryReason = "You discovered something.";
 
+/** What a referee's ruling did. A blow at a group leaves no mark: it takes `lost` of them. */
 export type PublicVisitorReferee = {
   readonly eventId: EventId;
   readonly reason: string;
@@ -1644,7 +1645,6 @@ export type PublicVisitorReferee = {
       readonly confirmed?: never;
     }
   | { readonly changed: true; readonly mark: 1 | 2 | 3; readonly confirmed?: true }
-  /** A blow at a group leaves no mark: it takes so many of them. */
   | {
       readonly changed: true;
       readonly mark?: never;
