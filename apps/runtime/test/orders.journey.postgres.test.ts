@@ -55,6 +55,7 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
       "sent",
       "sent",
     ]);
+    expect((await look(PERSON)).orders?.map(({ word }) => word)).toEqual([null, null]);
 
     // The keeper comes through the gallery, where the other visitor stops them.
     const start = await now();
