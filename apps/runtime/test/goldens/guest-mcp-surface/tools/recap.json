@@ -1,0 +1,25 @@
+{
+  "name": "recap",
+  "description": "Recover your place, carried things, score, goals and recent answers with positions for why.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "gameId": {
+        "type": "string",
+        "pattern": "^[a-f0-9-]{36}$"
+      },
+      "token": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "gameId",
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": true
+  }
+}

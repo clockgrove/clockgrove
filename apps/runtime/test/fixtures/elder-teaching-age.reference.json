@@ -1,9 +1,8 @@
 {
   "kind": "clockgrove.scenario-reference",
-  "version": 1,
-  "size": 495279,
-  "sha256": "87be4d204f7d5ad316009edfd41937e8b77e22d295702862daac5d86e8198a1a",
-  "bundleHash": "982e5e5aa3e7d93960650bb3a262c3a40ac0c25ac6131c4c7fe8be85ea81b795",
+  "version": 2,
+  "size": 479144,
+  "sha256": "2a48c8d5034832037095fe20a827ec8e0e42d700e8259bab7854de19d83ab81a",
   "pack": {
     "id": "clockgrove.fixture-hall",
     "version": "1.8.0"
@@ -21,10 +20,8 @@
   "fields": {
     "artifact": "5b3829490829a5284db0dad33f32d89a9b1695e23ee6b960f66ab0077263d46c",
     "assertions": "da3c643e16a9aaa2f329019312b586c3eff074544a5d1c0169ab0a4a44148e11",
-    "bundleHash": "951abd72c15fc54b89e4c4e15f191f09b70b20a527018a833e2293f2fe3b1c08",
     "equivalences": "377a0f672f66d9c1f778275404da357c06dc59f7c06c3f31d82b864cd366bdb8",
-    "genesis": "3e529b248b123874703370174fb4dbe921e2c6b248d8d86f37a00abae03f9f4d",
-    "kernel": "2c7fcb832549360bccdddf8ea84d3060f323193e096b4bd54e7af7df0ec02737",
+    "genesis": "dbbc3bb25616497b43cc5c0b549099571239b0820743f35a39849a34158dd090",
     "kind": "368de4b2874c2e3b99acf87d23ae7731e8f02a473b15fa050450467a95a50d56",
     "pack": "6a5eb7015fd32e0bc4063a2dc5120362a70e80d702f5d0959ff6681e4718751c",
     "prng": "8af2bb8c1e733d319b173dcbff2e321f782152ddcd73abb2d0bddcebc5a99c07",
