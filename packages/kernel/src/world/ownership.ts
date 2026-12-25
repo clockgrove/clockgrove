@@ -1,6 +1,7 @@
-import type { ObjectId } from "@clockgrove/contracts";
+import type { AttributionEnvelope, ObjectId } from "@clockgrove/contracts";
 import {
   type ContainmentPayload,
+  type Holder,
   hasCharacter,
   isCharacter,
   MAX_ALLOWED,
@@ -24,6 +25,9 @@ export function sharedWorld({ visitors = [] }: Pick<WorldState, "visitors">): bo
   );
 }
 
+const theCharacter = (objectId: string) =>
+  ({ kind: "character", objectId: objectId as ObjectId }) as const;
+
 /** Whose a thing is when the character may not harm it; undefined when it may, as in a world of one player. */
 export function withheldFromCharacter(
   state: WorldState,
@@ -31,9 +35,9 @@ export function withheldFromCharacter(
   thingId: string,
   characterId: string,
 ): ThingOwner | undefined {
-  if (!sharedWorld(state)) return undefined;
-  const who = { kind: "character", objectId: characterId as ObjectId } as const;
-  return withheldFrom(state, policy.ownership, thingId, who);
+  return sharedWorld(state)
+    ? withheldFrom(state, policy.ownership, thingId, theCharacter(characterId))
+    : undefined;
 }
 
 /** The thing itself and all inside it, however deep. */
@@ -93,27 +97,43 @@ function goesBack(
   );
 }
 
-/** The path at which a character's command harms what is another's without their yes. */
+/**
+ * Who a command acts for: the character it names, else the player who sent it. The world's own
+ * authority and its processes act for neither, and are not asked.
+ */
+function actorOf(
+  state: WorldState,
+  { effectiveActorId, personaId }: Partial<AttributionEnvelope> = {},
+): Holder | undefined {
+  if (
+    effectiveActorId !== undefined &&
+    isCharacter(state.entities.find(({ objectId }) => objectId === effectiveActorId))
+  )
+    return theCharacter(effectiveActorId);
+  return personaId === undefined ? undefined : { kind: "persona", personaId };
+}
+
+/** The path at which a command harms what is another's without their yes. */
 function harmPath(
   state: WorldState,
   policy: WorldBehaviorPolicy,
   type: string,
   payload: unknown,
-  actorId: string | undefined,
+  who: Holder | undefined,
 ): string | undefined {
   const fields = HARMS[type];
-  if (fields === undefined || actorId === undefined || !sharedWorld(state)) return undefined;
-  // The world's own authority and its processes act for no character, and are not asked.
-  if (!isCharacter(state.entities.find(({ objectId }) => objectId === actorId))) return undefined;
+  if (fields === undefined || who === undefined || !sharedWorld(state)) return undefined;
+  // A player's gift is one the pack declares: from whom, to whom and of what.
+  if (type === "object.give" && who.kind === "persona") return undefined;
   const given = payload as Readonly<Record<string, unknown>>;
   const moves = type.startsWith("containment.");
   // What is already on whoever moves it was taken before: it may put that down, or somewhere else.
-  const carried = new Set(moves ? withInside(state, actorId) : []);
+  const carried = new Set(moves && who.kind === "character" ? withInside(state, who.objectId) : []);
   for (const field of fields)
     for (const id of [given[field]].flat() as readonly string[])
       for (const each of moves ? withInside(state, id) : [id]) {
         if (carried.has(each)) continue;
-        const owner = withheldFromCharacter(state, policy, each, actorId);
+        const owner = withheldFrom(state, policy.ownership, each, who);
         if (owner && !goesBack(state, policy, owner, given[INTO[type] ?? ""]))
           return `payload.${field}`;
       }
@@ -143,7 +163,8 @@ export function emitGift(
 }
 
 export const ownershipActs: WorldActs = {
-  refuses: harmPath,
+  refuses: (state, policy, type, payload, actorId) =>
+    harmPath(state, policy, type, payload, actorOf(state, { effectiveActorId: actorId })),
   acts: {
     "object.allow": {
       scope: thingsScope("actorId", "objectId"),
@@ -168,7 +189,7 @@ export const ownershipActs: WorldActs = {
             input.pack.pack.policy,
             command.type,
             payload,
-            (input.attribution as { effectiveActorId?: string } | undefined)?.effectiveActorId,
+            actorOf(state, input.attribution),
           ),
         ),
     },

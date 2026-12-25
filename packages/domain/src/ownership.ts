@@ -406,6 +406,31 @@ export function ownershipDisagreement(
   return unknown < 0 ? undefined : `open[${unknown}]`;
 }
 
+/** The plain reason a command refused for whose a thing is records; undefined for any other refusal. */
+export function describeOwnershipRefusal(
+  policy: OwnershipPolicy | undefined,
+  payload: unknown,
+  refusal: Readonly<{ path: string; check?: string }>,
+  state: OwnedWorld,
+  asker: Readonly<{ effectiveActorId?: string; personaId?: string }>,
+): string | undefined {
+  if (refusal.check === "ownership.owner@1")
+    return refusal.path === "payload.to"
+      ? "You have said yes to as many as you may."
+      : "Only whoever owns a thing says who else may do as they like with it.";
+  if (refusal.check !== "ownership.consent@1") return undefined;
+  const named = (payload as Readonly<Record<string, unknown>>)[refusal.path.slice(8)];
+  const { owner } = (typeof named === "string" && ownerOf(state, policy, named)) || {};
+  const askers = [
+    { kind: "character", objectId: asker.effectiveActorId as ObjectId },
+    { kind: "persona", personaId: asker.personaId as WorldPersonaId },
+  ] as const;
+  // One of many things, or something inside it, is another's.
+  if (!owner || askers.some((who) => owns(state, policy, owner, who)))
+    return "Something of it belongs to another, who has not said you may.";
+  return `${named} belongs to ${owner.kind === "persona" ? "a visitor" : ownerId(owner)}, who has not said you may.`;
+}
+
 /** Whether `who` has the say over a thing: it is theirs, or whoever it belongs to said yes to them. */
 export function hasSay(
   state: OwnedWorld,

@@ -280,6 +280,10 @@ it("refuses harm to another's thing, with the reason, until its owner says yes",
   expect(await world.hand(ada, "placeInContainer", "jar", { containerId: "box" })).toContain(
     theirs,
   );
+  // The same rule meets a player's plain command.
+  const put = { objectId: "jar", containerId: "box" };
+  const plainly = `precondition-failed: jar belongs to ${KEEPER}, who has not said you may.`;
+  expect(await world.act(ada, "containment.put", put)).toBe(plainly);
   // Nobody's, or everyone's by the pack's word: anyone may.
   expect(await world.hand(ada, "pickup", "stone")).toBe("");
   expect(await world.say(ada, "own-claim", { objectId: "hammer" })).toContain("policy-denied");
@@ -288,7 +292,9 @@ it("refuses harm to another's thing, with the reason, until its owner says yes",
   const say = (to: VisitorIdentity, allowed: boolean) => ({
     ...{ actorId: KEEPER, objectId: "jar", to: persona(to), allowed },
   });
-  expect(await world.act("stranger", "object.allow", say(bob, true))).not.toBe("");
+  expect(await world.act("stranger", "object.allow", say(bob, true))).toContain(
+    "precondition-failed: Only",
+  );
   expect(await world.act(KEEPER, "object.allow", say(ada, true))).toBe("");
   expect(await world.strike(bob, "jar")).toContain(theirs);
   expect(await world.strike(ada, "jar")).toBe("");

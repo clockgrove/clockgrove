@@ -1082,7 +1082,7 @@ export function actorCommandId(
 /** An accepted `world.command` proposal: a type the world declared and its object fields. */
 export interface ActorWorldCommand {
   readonly type: string;
-  readonly fields: Readonly<Record<string, string | readonly string[]>>;
+  readonly fields: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -1133,6 +1133,7 @@ export function actorWorldCommand(
             call.type === "trade.accept" ||
             call.type === "trade.decline" ||
             call.type === "trade.withdraw" ||
+            call.type === "object.allow" ||
             call.type === "plot.grant" ||
             call.type === "plot.claim" ||
             call.type === "plot.release" ||

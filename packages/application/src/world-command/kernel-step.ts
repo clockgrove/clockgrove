@@ -10,6 +10,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   createWorldState,
+  describeOwnershipRefusal,
   describeTendingRefusal,
   type LearnedCognition,
   type WorldBehaviorPack,
@@ -386,12 +387,18 @@ export function runKernel(
       : run(committedInput);
   if (!outcome.ok) {
     const { code, path, check } = outcome.error;
-    const reason = describeTendingRefusal(
-      behavior.policy,
-      kernelCommand,
-      { path: String(path), ...(check === undefined ? {} : { check: String(check) }) },
-      state,
-    );
+    const refused = {
+      path: String(path),
+      ...(check === undefined ? {} : { check: String(check) }),
+    };
+    const reason =
+      describeOwnershipRefusal(
+        behavior.policy.ownership,
+        kernelCommand.payload,
+        refused,
+        state,
+        kernelAttribution,
+      ) ?? describeTendingRefusal(behavior.policy, kernelCommand, refused, state);
     return {
       outcome: "rejected",
       events: [],
