@@ -107,12 +107,12 @@ function mayTake(
 ) {
   if (!policy.mobility || things.length === 0) return true;
   const ceilings = new Map(policy.mobility.archetypes.map(({ id, mobility }) => [id, mobility]));
+  // With no ceiling of its own, a contained thing the pack shows visitors is fixed in place.
+  const fixed = ({ objectId, containment }: WorldEntity) =>
+    containment?.kind === "object" && visitorItemById(policy, objectId) !== undefined;
   const held = things.some((thing) => {
-    const fixed = thing.containment?.kind === "object" ? "anchored" : "world";
-    return (
-      visitorItemById(policy, thing.objectId) !== undefined &&
-      (ceilings.get(bodyKind(thing)) ?? fixed) !== "world"
-    );
+    const ceiling = ceilings.get(bodyKind(thing));
+    return ceiling === undefined ? fixed(thing) : ceiling !== "world";
   });
   if (held) return false;
   const { objectId, spaceId } = character;

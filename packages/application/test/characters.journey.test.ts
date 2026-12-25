@@ -790,6 +790,27 @@ it("sends a character by its own rule with what it holds and leads, unless it is
     ]);
   }
   expect((await goes("yard", state, "keeper", deny("object", "ham"))).refusal).toBeUndefined();
+  // A ceiling holds what is inside it too, though the pack tells visitors of no such thing.
+  const inside = with_("rag", {
+    containment: { kind: "object", capacity: 1, containerId: "keeper" },
+  });
+  const ragged = (ceiling?: string) => ({
+    ...policy,
+    entities: policy.entities.filter(({ id }) => id !== "rag"),
+    mobility: {
+      ...mobility,
+      archetypes: [
+        ...mobility.archetypes.filter(({ id }) => id !== "rag-kind"),
+        ...(ceiling ? [{ id: "rag-kind", mobility: ceiling }] : []),
+      ],
+    },
+  });
+  for (const ceiling of ["space", "anchored"])
+    expect((await goes("yard", inside, "keeper", ragged(ceiling))).refusal?.[0]).toBe(
+      "precondition-failed",
+    );
+  for (const ceiling of ["world", undefined])
+    expect((await goes("yard", inside, "keeper", ragged(ceiling))).of("rag")?.spaceId).toBe("yard");
 
   expect((await goes("yard", onLead, "dog")).refusal?.[0]).toBe("precondition-failed");
   const promised = await ask({ kind: "go", exit: "north" }, "keeper", state);
