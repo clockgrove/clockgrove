@@ -4,13 +4,13 @@ Start from the Documentation map and read only the contract for the package or s
 
 ## Documentation map
 
-- A package's own contracts are `packages/<package>/docs/<subsystem>.md`, listed in its README's `Subsystem contracts`. The lines below name documents kept elsewhere.
+- A package's own contracts are the files in `packages/<package>/docs/`, one per subsystem: pick by file name and first lines. The lines below name documents kept elsewhere.
 - `packages/client`: [README](packages/client/README.md), [scene protocol](docs/protocols/scene-protocol.md), [realtime projection](docs/protocols/realtime-projection.md), [release](docs/runbooks/release.md).
 - `packages/contracts`: [shared contracts](docs/protocols/shared-contracts.md), [private cognitive events](docs/protocols/cognitive-events.md), [consolidation](docs/protocols/consolidation.md), [compiled skills](docs/protocols/learning.md), [world changesets](docs/protocols/changesets.md), [world graph](docs/protocols/world-graph.md).
 - `packages/application`: [capabilities and grants](docs/protocols/capabilities.md), [remote MCP installation](docs/protocols/mcp.md), [decision shadow](docs/protocols/decision-shadow.md), [personal-details](docs/protocols/personal-details.md).
 - `packages/persistence`: [database runbook](docs/runbooks/database.md).
 - `apps/runtime`: [README](apps/runtime/README.md), [runtime runbook](docs/runbooks/runtime.md), [private games](docs/protocols/private-games.md), [kept worlds](docs/protocols/kept-worlds.md), [runtime world commands](docs/protocols/runtime-world-commands.md), [sensitive text](docs/protocols/sensitive-text.md), [world observation](docs/protocols/living-yard-observation.md), [gazette](docs/protocols/gazette.md), [journal and replay](docs/runbooks/journal-replay.md), [infrastructure](docs/runbooks/infrastructure.md), [rules on a live world](docs/protocols/rules.md).
-- `apps/media-desk`: [desk](apps/media-desk/docs/media-desk.md), [world side](docs/protocols/media-desk.md), [deploy](docs/runbooks/media-desk-deploy.md).
+- `apps/media-desk`: [world side](docs/protocols/media-desk.md), [deploy](docs/runbooks/media-desk-deploy.md).
 - Conversations and runs: [conversations](docs/protocols/conversations.md), [turn fibers](docs/protocols/conversation-fibers.md), [runs](docs/protocols/runs.md), [context assembly](docs/protocols/context-assembly.md), [channels](docs/protocols/channels.md).
 - Game targets: [engine-neutral contract](docs/protocols/game-target.md), [web template](templates/game-target/README.md).
 - World inputs: [world inputs and asset ids](docs/protocols/world-presentation.md).
@@ -21,7 +21,7 @@ Start from the Documentation map and read only the contract for the package or s
 ## Documentation conventions
 
 - A new or extended subsystem contract goes in `packages/<package>/docs/<subsystem>.md`, not the package README.
-- Link a new subsystem document from the package README's `Subsystem contracts` list.
+- A new subsystem document is listed nowhere else; its first lines say what it covers.
 - Package READMEs are short human overviews of at most about 150 lines. They change only for user-facing usage.
 - Cross-package protocol contracts live under `docs/protocols/`.
 

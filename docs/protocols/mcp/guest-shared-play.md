@@ -6,7 +6,7 @@ Otherwise `guests-not-shared`.
 Acts return `{outcome,look,perceived,speech,items}`. Outcomes:
 `committed` (journaled text), `refused` (code/reason; [`sensitive-text`](../sensitive-text.md) adds `category`) and `pending` (signed retry after three 5xxs).
 
-People match private play. Calls deliver unread [descriptions](../scene-protocol.md) (`perceived`)
+[People](../../world-and-play.md#player) match private play. Calls deliver unread [descriptions](../scene-protocol.md) (`perceived`)
 and `speech` (`kind`: `say`, `emote`, `whisper`). Pending/refused consume neither.
 `items` preserves engine order (`{category,text|speech,eventIds}`; joins/moves add
 `personId`,`placeId`; text names). Rejoining storytellers cite eventIds, prioritizing player interests; no ranking/model calls.
