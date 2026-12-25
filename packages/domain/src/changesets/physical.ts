@@ -1,3 +1,4 @@
+import { isBuiltInKind } from "../amounts.js";
 import { findEntity } from "../entity-list.js";
 import { exactRecord, fail, literal, text } from "../spatial/parse.js";
 import { parseSpatialRegion, type SpatialRegion } from "../spatial/region.js";
@@ -103,7 +104,7 @@ export function authoredSeedTransfer(
   if (!target?.resource)
     return fail("payload.entityId", "target has no installed resource component");
   const kind = target.resource.kind;
-  const source = findEntity(state.entities, stock?.[kind] ?? "");
+  const source = isBuiltInKind(kind) ? findEntity(state.entities, stock?.[kind] ?? "") : undefined;
   if (!source)
     return fail(
       "policy.previewSeedStock",

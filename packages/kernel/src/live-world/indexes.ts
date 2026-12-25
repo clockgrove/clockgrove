@@ -62,6 +62,10 @@ const PLACE_INDEXES = Object.freeze({
         ? undefined
         : "region",
   },
+  /** Things an act made, under the one value `"made"`: a world bounds how many it holds. */
+  made: { table: "thing", field: (item) => (item.made === true ? "made" : undefined) },
+  /** Those who left a group, by name: the next to leave is given a name nobody has. */
+  individual: { table: "thing", field: (item) => record(item.individual)?.name },
   /** The food, water and shelters of the world, under the one value `"sought"`. */
   sought: {
     table: "thing",
@@ -202,6 +206,12 @@ export class PlaceIndexes {
   has(name: PlaceIndexName, value: string): boolean {
     this.#lookups += 1;
     return this.#entries.get(name)!.has(value);
+  }
+
+  /** How many rows' indexed field is `value`. */
+  count(name: PlaceIndexName, value: string): number {
+    this.#lookups += 1;
+    return this.#entries.get(name)!.get(value)?.size ?? 0;
   }
 
   /** Whether a row whose indexed field is `value` passes `test`; stops at the first that does. */

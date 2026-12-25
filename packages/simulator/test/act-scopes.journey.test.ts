@@ -1,6 +1,6 @@
 // test-tier: 0
-// test-seconds: 11
-// test-claim: every command in the kernel's registry says what it reads, and in a village with weather, plants, plots and trades each one runs on that place, as the whole world runs it, in the same counted steps with 128 things as with 12,800; so does a step of time with nothing due, one with work due costs by its events, and one event reduced checks only what it changed; a word that is also some distant thing's id brings in no room, what is elsewhere still decides what the whole world would, and whoever promised to go goes with what they carry, read only by a command that passes their time and never with who else shelters where they do
+// test-seconds: 12
+// test-claim: every command in the kernel's registry says what it reads, and in a village with weather, plants, plots and trades each one runs on that place, as the whole world runs it, in the same counted steps with 128 things as with 12,800; so does a step of time with nothing due, one with work due costs by its events, and one event reduced checks only what it changed; a word that is also some distant thing's id brings in no room, what is elsewhere still decides what the whole world would, and whoever promised to go goes with what they carry, read only by a command that passes their time and never with who else shelters where they do; what acts made is counted, and what a used-up heap held is put down, wherever it is
 
 import { join } from "node:path";
 import type { CommandId } from "@clockgrove/contracts";
@@ -46,7 +46,34 @@ const seeded = await seedGenesis({ artifact, source }, { sha256: sha256Hex });
 if (!seeded.ok) throw new Error(seeded.error.code);
 const born: WorldState = seeded.value.bundle.state;
 const villagePack = behaviorPackOf(validated.value, artifact)!;
-const pack = { ...villagePack, archetypes: [...villagePack.archetypes, "loose.thing@1"] };
+const comesInAmounts = (one: string, more: object = {}) => ({
+  kind: one,
+  one,
+  many: `${one}s`,
+  mass: 1_000,
+  splits: true,
+  archetypeId: "loose.thing@1",
+  ...more,
+});
+const pack = {
+  ...villagePack,
+  archetypes: [...villagePack.archetypes, "loose.thing@1"],
+  policy: {
+    ...villagePack.policy,
+    amounts: {
+      schemaVersion: 1 as const,
+      kinds: [comesInAmounts("log", { names: ["Bramble", "Clover"] }), comesInAmounts("fence")],
+      recipes: [
+        {
+          id: "fence",
+          name: "A fence",
+          uses: [{ kind: "log", quantity: 3 }],
+          makes: { kind: "fence", quantity: 1 },
+        },
+      ],
+    },
+  },
+};
 
 const { resource: _resource, ...bare } = born.entities.find(
   ({ objectId }) => objectId === "wick.can-green-1",
@@ -91,6 +118,8 @@ function village(size: number, change: Change = {}): WorldState {
     thing("ball"),
     thing("loaf", home, { pose: beside, resource: { kind: "food", quantity: 2 } }),
     thing("crust", home, { resource: { kind: "food", quantity: 1 } }),
+    thing("woodpile", home, { resource: { kind: "log", quantity: 20 } }),
+    thing("stack", home, { resource: { kind: "log", quantity: 4 } }),
     thing("bag", "wick.village", { containment: { kind: "object", capacity: 4 } }),
     thing("purse", "wick.village", { containment: { kind: "object", capacity: 4 } }),
     thing("coin", "wick.village", {
@@ -205,6 +234,10 @@ const plot = { ...corwin, plotId: "wick.plot-corwin" };
 const other = { ...corwin, recipientId: "wick.bettany" };
 /** What a command is asked here; one not listed is asked something that names people and things. */
 const PAYLOADS: Readonly<Record<string, object>> = {
+  "amount.divide": { objectId: "woodpile", quantity: 8 },
+  "amount.join": { fromObjectId: "stack", toObjectId: "woodpile" },
+  "amount.make": { ...corwin, recipeId: "fence", times: 1, fromObjectIds: ["woodpile"] },
+  "amount.single": { objectId: "woodpile" },
   "boundary.exchange": {
     ...corwin,
     boundaryId: "wick.lowwater-exchange",
@@ -629,7 +662,10 @@ it("records every food, water and shelter in the world with a decision", () => {
   expect(sorted[1]).toBe(sorted[0]);
   const world = opened(256, { far });
   const sought = world.live.state.entities
-    .filter(({ resource, shelter }) => resource !== undefined || shelter !== undefined)
+    .filter(
+      ({ resource, shelter }) =>
+        resource?.kind === "food" || resource?.kind === "water" || shelter !== undefined,
+    )
     .map(({ objectId }) => objectId);
   expect(sought.length).toBeGreaterThan(128);
   const { outcome } = run(world, "one", "world.advance", 1, step, true);
@@ -648,4 +684,73 @@ it("refuses a new thing while anything in the world has an asset bound to it", (
     const { outcome } = run(world, "new", "object.create", 1, PAYLOADS["object.create"]!, test);
     expect(outcome).toMatchObject({ ok: false, error: { path: "payload.object.spatial.pose" } });
   }
+});
+
+it("counts what acts made, and the names given, in the whole world, and replays amounts on a place", () => {
+  // As many as acts may have made but one, and a name already taken, in rooms no act here reads.
+  const far = (made: WorldEntity, index: number) =>
+    index >= 1_023
+      ? made
+      : ({
+          ...made,
+          resource: { kind: "log", quantity: 1 },
+          made: true,
+          ...(index === 0 && { individual: { name: "Bramble" } }),
+        } as WorldEntity);
+  const world = opened(1_500, { far });
+  const single = (id: string) =>
+    run(world, id, "amount.single", 1, PAYLOADS["amount.single"]!, true).outcome;
+  const first = single("first");
+  if (!first.ok) throw new Error(first.error.path);
+  expect(first.result.events[0]!.payload).toMatchObject({ name: "Clover" });
+  expect(single("second")).toMatchObject({ ok: false, error: { path: "payload.objectId" } });
+
+  for (const type of ["amount.divide", "amount.join", "amount.make", "amount.single"]) {
+    let state = village(SIZES[0]);
+    const live = LiveWorld.from(state);
+    for (const event of kept({}, type, PAYLOADS[type]!).events) {
+      live.replay(event);
+      state = reduceWorldEvent(state, event);
+    }
+    expect([type, live.steps().materialized]).toEqual([type, 0]);
+    expect(live.stateHash).toBe(worldStateFingerprint(state));
+  }
+});
+
+it("puts down what a heap held when a rule uses up the last of it, wherever it is", () => {
+  const nextAt = born.simulationTime + 1_000n;
+  const settle = { objectId: "heap", kind: "log", change: "use", quantity: 1 };
+  const change = {
+    things: (near: Things) => [
+      ...near,
+      thing("heap", "far-0", {
+        containment: { kind: "object", capacity: 1 },
+        resource: { kind: "log", quantity: 1 },
+        made: true,
+      }),
+      thing("nest", "far-0", {
+        containment: { kind: "object", capacity: 1, containerId: "heap" },
+      }),
+    ],
+    state: { processes: [{ processId: "fire", nextAt }] },
+    policy: {
+      processes: [
+        {
+          id: "fire",
+          principalId: "fire-principal",
+          firstAtMs: nextAt,
+          periodMs: HOUR,
+          command: { type: "amount.settle", payload: { schemaVersion: 1, ...settle } },
+        },
+      ],
+    },
+    idle: HOUR,
+  };
+  const world = opened(SIZES[0], change);
+  const step = { targetTime: nextAt, maxInputs: 64, maxEvents: 4_096 };
+  const { outcome } = run(world, "one", "world.advance", 1, step, true);
+  if (!outcome.ok) throw new Error(outcome.error.path);
+  expect(outcome.result.events.map(({ type }) => type)).toContain("amount.settled");
+  expect(world.live.thing("heap")).toBeUndefined();
+  expect(world.live.thing("nest")!.containment).toEqual({ kind: "object", capacity: 1 });
 });

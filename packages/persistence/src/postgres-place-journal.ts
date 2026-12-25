@@ -34,6 +34,7 @@ import {
   JournalRouteNotFoundError,
   LivePartition,
   NO_METRICS,
+  readsPossessions,
   recordMetric,
   VISITOR_WITHDRAW,
   WorldTimeWorkPendingError,
@@ -634,7 +635,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         append = step({
           ...locked,
           ...visiting?.locked,
-          ...(readsPossessions(request.command.type) || learning?.possessions
+          ...(readsPossessions(request.command) || learning?.possessions
             ? { holdings: { possessions: memory.visitors.possessions, presentPersonas: [] } }
             : {}),
           ...(evidence.bringing === undefined ? {} : { bringing: evidence.bringing }),
@@ -1857,18 +1858,6 @@ function batchableRequest(request: JournalExecuteRequest): boolean {
       (request.command.payload as { confirmCommandId?: unknown } | null)?.confirmCommandId !==
         undefined
     )
-  );
-}
-
-/** The acts that read the place's possessions, as today's journal hands them over. */
-function readsPossessions(type: string): boolean {
-  return (
-    type.startsWith("containment.") ||
-    type === "object.retire" ||
-    type === "object.create" ||
-    type === "world.space.move" ||
-    type.startsWith("world.component.") ||
-    type.startsWith("world.entity.")
   );
 }
 

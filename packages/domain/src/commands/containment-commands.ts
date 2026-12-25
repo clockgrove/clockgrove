@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   containmentSchema,
   materialQuantitySchema,
+  resourceKindSchema,
   resourceSchema,
   shelterSchema,
   spatialTransformSchema,
@@ -39,7 +40,7 @@ const transfer = z.strictObject({
   schemaVersion: version,
   fromObjectId: objectId,
   toObjectId: objectId,
-  kind: z.enum(["food", "water"]),
+  kind: resourceKindSchema,
   quantity: positive,
 });
 /** A purchase the developer's checkout completed (issue 329); a refund repeats its fields. */
@@ -49,7 +50,7 @@ const purchasePayload = z
     purchaseId: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/u),
     principalId: objectId,
     objectId,
-    kind: z.enum(["food", "water"]),
+    kind: resourceKindSchema,
     quantity: positive.refine((value) => value <= 1_000_000),
   })
   .readonly();
@@ -72,7 +73,7 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
       boundaryId: objectId,
       actorId: objectId,
       objectId,
-      kind: z.enum(["food", "water"]),
+      kind: resourceKindSchema,
       direction: z.enum(["import", "export"]),
       quantity: positive,
       // Where a paying boundary's payment lands; required exactly on a paying boundary's export.
@@ -124,7 +125,7 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
     .strictObject({
       schemaVersion: version,
       objectId,
-      kind: z.enum(["food", "water"]),
+      kind: resourceKindSchema,
       quantity: positive,
     })
     .readonly(),
@@ -132,7 +133,7 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
     .strictObject({
       schemaVersion: version,
       objectId,
-      kind: z.enum(["food", "water"]),
+      kind: resourceKindSchema,
       quantity: positive,
       /**
        * The eater, optional and additive: a command without it names none, as before. Evidence of
@@ -140,6 +141,52 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
        * name only itself (`resource.consumer@1`).
        */
       consumerId: objectId.optional(),
+    })
+    .readonly(),
+  /** Part of an amount becomes a thing of its own ([amounts](../../docs/amounts.md)). */
+  "amount.divide": z
+    .strictObject({ schemaVersion: version, objectId, quantity: positive })
+    .readonly(),
+  /** All of one amount goes into another of its kind. */
+  "amount.join": z
+    .strictObject({ schemaVersion: version, fromObjectId: objectId, toObjectId: objectId })
+    .readonly(),
+  /** One leaves its group and becomes an individual. */
+  "amount.single": z.strictObject({ schemaVersion: version, objectId }).readonly(),
+  "amount.make": z
+    .strictObject({
+      schemaVersion: version,
+      actorId: objectId,
+      recipeId: objectId,
+      times: positive,
+      // Decision: as many heaps as a recipe may use kinds.
+      fromObjectIds: z
+        .array(objectId)
+        .min(1)
+        .max(16)
+        .refine((ids) => new Set(ids).size === ids.length),
+      /** What is made goes in here; absent, it becomes a thing of its own. */
+      intoObjectId: objectId.optional(),
+    })
+    .readonly(),
+  /** One turn of a declared rule, which only the world's clock may take. */
+  "amount.settle": z
+    .strictObject({
+      schemaVersion: version,
+      objectId,
+      kind: resourceKindSchema,
+      change: z.enum(["make", "use"]),
+      quantity: positive,
+      /** `quantity` is for each unit this amount has. */
+      perObjectId: objectId.optional(),
+      /** The rule has a turn only in these parts of the day and temperatures. */
+      when: z
+        .strictObject({
+          phases: z.array(objectId).min(1).max(16).optional(),
+          temperatures: z.array(objectId).min(1).max(16).optional(),
+        })
+        .refine((when) => Object.keys(when).length > 0)
+        .optional(),
     })
     .readonly(),
   "plot.grant": z

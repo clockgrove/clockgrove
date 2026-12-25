@@ -784,6 +784,10 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "belief.acted",
   "resource.consumed",
   "resource.transferred",
+  "amount.divided",
+  "amount.joined",
+  "amount.made",
+  "amount.settled",
   "resource.spoiled",
   "resource.appeared",
   "resource.weather-integrated",
@@ -878,6 +882,9 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
   const ids = (values: readonly unknown[]): string[] =>
     values.filter((id): id is string => typeof id === "string");
   const things = ids([
+    ...(event.type === "amount.made"
+      ? [...event.payload.used, event.payload.made].map(({ objectId }) => objectId)
+      : []),
     ...REPLAYED_THINGS.map((name) => (name === "portalId" && crosses ? undefined : payload[name])),
     ...(isRecord(object)
       ? [
@@ -1430,6 +1437,7 @@ export class LiveWorld implements LiveRows<WorldState> {
         keys.map((key) => rows.get(key)),
       );
     }
+    const indexes = this.#indexes;
     return {
       state: createWorldState(state as unknown as WorldState),
       header,
@@ -1441,6 +1449,13 @@ export class LiveWorld implements LiveRows<WorldState> {
           this.#rows.count("asset-binding") -
           itemsAt(state, WORLD_ROW_COLLECTIONS.find(({ table }) => table === "asset-binding")!)
             .length,
+        get made(): number {
+          let here = 0;
+          for (const { made } of things.values()) if (made === true) here += 1;
+          return indexes.count("made", "made") - here;
+        },
+        individual: (name: string): boolean =>
+          indexes.some("individual", name, (key) => !things.has(key)),
         holds: (id: string): boolean =>
           !things.has(id) && this.#rows.value("thing", id) !== undefined,
         names: (id: string): boolean =>

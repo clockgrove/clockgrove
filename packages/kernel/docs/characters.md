@@ -10,7 +10,9 @@ written for one creature.
 
 `give` in a `visitor.mobility` command reaches the characters `acceptsGifts` lists. One whose
 `manner` has `wants` takes only those things, and says of another that it does not want it
-(`gift-refused`). What it takes is its own: it holds it, and takes it along when it leaves.
+(`gift-refused`). What it takes is its own: it holds it, and takes it along when it leaves. Part of an
+[amount](../../domain/docs/amounts.md) is asked of it in the same way: a no divides nothing. The part is a
+new thing, so `wants` admits it by its archetype.
 
 ## Tending
 
@@ -23,6 +25,10 @@ written for one creature.
 | `lead` | a thing that `serves` as `lead`, a body that is `led: comes` | Puts them on it. |
 | `unlead` | that lead, held or not | Lets them go. |
 | `bind` | a thing that `serves` as `bandage`, a wound | Uses the thing up and binds the wound. A deeper one opens it. |
+
+Of a thing that comes in an [amount](../../domain/docs/amounts.md), feeding and binding use up one and
+record it as `toolLost`, the last one with a `toolCondition` too. Where no fact of the thing says, its kind's `food`, `feeds` or `serves` does,
+so a part divided off is still food. An amount never serves as a lead.
 
 A body with no needs can be fed, and only the food changes. Binding heals nothing by itself.
 A pack's condition on the food or bandage being `consumed` is asked first. A receipt leaves out which
@@ -53,7 +59,7 @@ lists, and never does what the world marks irreversible. The act is then judged 
 it with the character's body and hands, under the asker's own permissions, so asking is no way round
 a rule. The receipt's `answer` is one of:
 
-- `done`: it is recorded as a `visitor.mobility` or `visitor.use` event whose `asked` names the
+- `done`: an amount goes whole, and a blow at a group says what it `lost`. It is recorded as a `visitor.mobility` or `visitor.use` event whose `asked` names the
   character.
 - `later`, with `reason` and the simulation time `at`: it was walking, resting, or looking for food
   or water, and was asked to go. It goes when its walk ends, else five world minutes later.

@@ -1,6 +1,5 @@
 import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldEntity } from "@clockgrove/domain";
-import { isBroughtArchetype } from "../brought.js";
 import {
   bodyOf,
   type CarryingRefusal,
@@ -13,7 +12,7 @@ import {
   VISITOR_BODY_KIND,
 } from "./loads.js";
 import {
-  archetype,
+  ceilingOf,
   containerOpen,
   type InstalledMap,
   type MobilityAction,
@@ -82,8 +81,6 @@ function begin(
     entity.spaceId === spaceId &&
     (!entity.lifecycle || entity.lifecycle.status === "active") &&
     visitorItemById(policy, entity.objectId) !== undefined;
-  const profile = (entity: WorldEntity) =>
-    mobility?.archetypes.find(({ id }) => id === archetype(entity));
   /** Everything in `ids` moving at once, against the bindings and ceilings on each of it. */
   function examine(ids: ReadonlySet<ObjectId>) {
     const objects = state.entities.filter((entity) => ids.has(entity.objectId));
@@ -119,9 +116,7 @@ function begin(
     )
       return ["unavailable", "That object is unavailable here."];
     for (const entity of objects) {
-      const ceiling =
-        profile(entity)?.mobility ??
-        (isBroughtArchetype(entity.archetypeId) ? "world" : "anchored");
+      const ceiling = ceilingOf(policy, entity.archetypeId);
       if (ceiling === "anchored") return ["anchored", "That object is fixed in place."];
       if (action.kind === "crossSpace" && ceiling === "space")
         return ["space-only", "That object must stay in this room."];
