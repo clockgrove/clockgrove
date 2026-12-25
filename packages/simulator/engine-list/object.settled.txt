@@ -1,0 +1,2 @@
+event object.settled 1
+reducer object.settled 1

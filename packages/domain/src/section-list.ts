@@ -89,6 +89,7 @@ export const POLICY_CHECKS: readonly PolicyField["check"][] = Object.freeze(
 );
 
 /** The fields of a state that are private cognition, outside its physical state and its hash. */
+// package-export
 export const PRIVATE_STATE_FIELDS: readonly SectionStateField[] = Object.freeze(
   STATE_FIELDS.filter(([, field]) => field.private).map(([key]) => key),
 );

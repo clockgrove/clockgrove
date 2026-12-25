@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { SimTimeMs } from "@clockgrove/contracts";
 
 export interface InjectedSimulationTime {

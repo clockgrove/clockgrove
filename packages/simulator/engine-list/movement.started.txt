@@ -1,0 +1,2 @@
+event movement.started 1
+reducer movement.started 1

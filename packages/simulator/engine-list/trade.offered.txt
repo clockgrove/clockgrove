@@ -1,0 +1,2 @@
+event trade.offered 1
+reducer trade.offered 1

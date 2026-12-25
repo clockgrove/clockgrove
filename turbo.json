@@ -348,6 +348,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/.claude/**",
+        "$TURBO_ROOT$/.pnpmfile.mjs",
         "$TURBO_ROOT$/.gitattributes",
         "$TURBO_ROOT$/.github/workflows/deploy.yml",
         "$TURBO_ROOT$/.github/workflows/pendulum.yml",
@@ -378,6 +379,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/.claude/**",
+        "$TURBO_ROOT$/.pnpmfile.mjs",
         "$TURBO_ROOT$/.gitattributes",
         "$TURBO_ROOT$/.github/workflows/deploy.yml",
         "$TURBO_ROOT$/.github/workflows/pendulum.yml",
@@ -424,6 +426,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/.claude/**",
+        "$TURBO_ROOT$/.pnpmfile.mjs",
         "$TURBO_ROOT$/.gitattributes",
         "$TURBO_ROOT$/.github/workflows/deploy.yml",
         "$TURBO_ROOT$/.github/workflows/pendulum.yml",
@@ -454,6 +457,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/.claude/**",
+        "$TURBO_ROOT$/.pnpmfile.mjs",
         "$TURBO_ROOT$/.gitattributes",
         "$TURBO_ROOT$/.github/workflows/deploy.yml",
         "$TURBO_ROOT$/.github/workflows/pendulum.yml",

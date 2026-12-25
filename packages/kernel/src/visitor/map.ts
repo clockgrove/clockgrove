@@ -36,6 +36,7 @@ export interface VisitorSpace extends Description {
 export interface VisitorEntity extends Description {}
 
 /** Public fields of a validated pack visitor policy. */
+// package-export
 export interface VisitorMap {
   readonly entrySpaceId: string;
   readonly spaces: readonly VisitorSpace[];

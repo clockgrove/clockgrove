@@ -1,0 +1,2 @@
+event confrontation.resolved 1
+reducer confrontation.resolved 1

@@ -8,6 +8,7 @@ declare module "../map.js" {
 }
 
 /** An event of the world that rouses someone who waits, and what they are told of it. */
+// package-export
 export interface RousingEvent {
   readonly event: string;
   readonly text: string;

@@ -1,0 +1,1 @@
+command character.go 1

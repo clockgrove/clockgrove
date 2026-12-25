@@ -1,3 +1,5 @@
+// package-export: *
+
 import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import {
   containmentSchema,

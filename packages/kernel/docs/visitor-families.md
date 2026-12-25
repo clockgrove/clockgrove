@@ -11,7 +11,7 @@ merge side by side.
 | --- | --- |
 | `packages/kernel/src/visitor/families/<id>.ts` | Its pure rules and refusals |
 | `packages/application/src/visitor/families/<id>.ts` | Its commands, reads, records and replay |
-| `families.ts` beside each | One line per family, sorted by the formatter |
+| `families.list.ts` beside each | Every file there: made by `scripts/source-lists.mjs`, never committed |
 | `family.ts` and the rest beside them | What a family is, and shares |
 | `apps/runtime/src/guest-tools/families/<id>.ts` | What guest tools show, say and ask, if anything |
 | `apps/runtime/src/visitor-looks/families/<id>.ts` | What it adds to a look, if anything |
@@ -31,18 +31,18 @@ scenes. `world.ts`, `world-command.ts`, `visitor-command.ts` and
    `sensing.ts` is a short pair. `offers` lists its open acts for a
    player's [own words](../../../docs/protocols/visitor-anchors.md), with `asks` for operands.
    The kernel's gives [`lengths`](../../../docs/protocols/time-with-play.md).
-2. Add its line to both lists. The compiler refuses an unlisted family.
-3. Run `pnpm format`, which sorts them.
+2. Give each event type its row, in
+   [a schema file of its own](../../domain/docs/sections.md#event-types).
 
 Families that share a command or event type, as commons, plots and trades do, are asked by `order`,
-then by id, never by place in the list.
+then by id.
 
-[word-budget]: # (91)
+[word-budget]: # (78)
 
 ## What the check refuses
 
-`scripts/check-visitor-families.mjs`, part of `pnpm check`, names the file when a list and its
-directory differ, families share an id, a family is in one package only, a family reaches another
+`scripts/check-visitor-families.mjs`, part of `pnpm check`, names the file when it exports
+no family of its name, families share an id, a family is in one package only, a family reaches another
 or an entry file, or a rule goes into an entry file or a look's builder.
 
-[word-budget]: # (51)
+[word-budget]: # (52)

@@ -1,0 +1,2 @@
+event movement.replanned 1
+reducer movement.replanned 1

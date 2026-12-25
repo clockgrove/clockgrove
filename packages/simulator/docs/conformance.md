@@ -96,8 +96,8 @@ A reference (`packages/simulator/cli/reference.ts`) is JSON with sorted keys and
 ```
 
 `kernel` lists the engine's commands, events and reducers, and `bundleHash` covers it, so both stay out: a
-new act changes no reference. `packages/simulator/engine-list.txt` holds that list, one sorted
-`<kind> <name> <version>` line each. `test/cli/diff.test.ts` names any changed entry;
+new act changes no reference. `packages/simulator/engine-list/` holds it, a file per name:
+`<kind> <name> <version>` lines. `test/cli/diff.test.ts` names any changed entry;
 `pnpm run goldens:regenerate --engine-list` accepts it in seconds.
 
 A part's hash is the SHA-256 of that field's canonical node as JSON text. A run matches only when the

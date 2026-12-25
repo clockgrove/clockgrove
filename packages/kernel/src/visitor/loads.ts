@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import { amountKind, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import type { VisitorMap } from "./map.js";

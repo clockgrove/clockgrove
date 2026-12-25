@@ -25,6 +25,7 @@ import {
   runbookDescriptions,
 } from "./check-env-examples.mjs";
 import { checkFaultMatrix } from "./check-fault-matrix.mjs";
+import { checkFeatureLists } from "./check-feature-lists.mjs";
 import { checkFeatureMerges } from "./check-feature-merges.mjs";
 import { checkFeatureModules } from "./check-feature-modules.mjs";
 import { checkGameSubjects } from "./check-game-subjects.mjs";
@@ -1271,6 +1272,7 @@ await checkWorldBoundaries(repositoryRoot);
 await checkWorldKinds(repositoryRoot);
 await checkGameSubjects(repositoryRoot);
 await checkVisitorFamilies(repositoryRoot);
+await checkFeatureLists(repositoryRoot);
 await checkFeatureModules(repositoryRoot);
 await checkFeatureMerges(repositoryRoot);
 await checkRouteGroups(repositoryRoot);

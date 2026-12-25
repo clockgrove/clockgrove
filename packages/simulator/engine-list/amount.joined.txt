@@ -1,0 +1,2 @@
+event amount.joined 1
+reducer amount.joined 1

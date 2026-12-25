@@ -1,3 +1,5 @@
+// package-export: *
+
 import { REGISTERED, type RegistrationResult, registrationRefusal } from "../execute/refusal.js";
 
 export type Reducer<TState, TEvent> = (state: TState, event: TEvent) => TState;

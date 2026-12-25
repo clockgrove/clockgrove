@@ -7,6 +7,8 @@
 !package.json
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
+!.pnpmfile.mjs
+!scripts/source-lists.mjs
 !apps
 !packages
 !scripts/feature-lists.mjs

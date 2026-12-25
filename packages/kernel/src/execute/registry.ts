@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { CommandEnvelope, SimTimeMs } from "@clockgrove/contracts";
 import type { NamedRandomState } from "@clockgrove/domain";
 import type { PlaceSeeds } from "../live-world/world-rows.js";

@@ -16,7 +16,8 @@ import type {
  * state that a command reads before it loads its place.
  */
 // biome-ignore lint/suspicious/noEmptyInterface: every section's own file adds its member.
-export interface WorldSections {}
+// package-export
+export type WorldSections = {};
 
 export type WorldSectionId = keyof WorldSections;
 
@@ -34,6 +35,7 @@ export type SectionPolicyField = Part<WorldSectionId, "policy"> & keyof WorldBeh
 export type SectionEventData<Id extends WorldSectionId = WorldSectionId> = Part<Id, "events">;
 
 /** What a command reads of the state before it loads its place. */
+// package-export
 export type CommandWorld = Pick<
   WorldState,
   "simulationTime" | (Part<WorldSectionId, "command"> & keyof WorldState)
@@ -103,6 +105,7 @@ type Declares<Name extends string, Keys, Value> = [Keys] extends [never]
   : { readonly [Key in Name]: Value };
 
 /** A section as its file exports it: it does not compile while a field or event it adds is left out. */
+// package-export
 export type WorldSection<Id extends WorldSectionId> = {
   readonly id: Id;
   /** Checks fields of the policy against each other, at a place among their own checks. */

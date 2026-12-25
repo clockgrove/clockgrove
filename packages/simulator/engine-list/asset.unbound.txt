@@ -1,0 +1,2 @@
+event asset.unbound 1
+reducer asset.unbound 1

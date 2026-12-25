@@ -7,6 +7,9 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 import { transformSync } from "esbuild";
+import { writeSourceLists } from "../../../scripts/source-lists.mjs";
+
+writeSourceLists();
 
 // Node 26 strips types only; esbuild also compiles the parameter properties the sources use.
 /** @type {import("esbuild").TransformOptions} */

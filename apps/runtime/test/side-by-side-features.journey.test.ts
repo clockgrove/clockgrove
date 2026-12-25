@@ -69,10 +69,6 @@ it("merges two features that each add an act, its words and a sentence", async (
     const commons = { ...part, actions: { [act]: { fields: [`${id}Id`] } } };
     const family = `export const ${id}GuestFamily = ${JSON.stringify({ id, commons })};\n`;
     await put(`${GUEST}/families/${id}.ts`, () => family);
-    await put(`${GUEST}/families.ts`, (text) => {
-      const lines = [...text.trimEnd().split("\n"), `export * from "./families/${id}.js";`];
-      return `${lines.sort().join("\n")}\n`;
-    });
     const needed = { [`${id}Id`]: { type: "string", minLength: 1 } };
     const recorded = { ...part, kinds: [act], needed, optional: {} };
     await put(`${RECORDED}/${id}.json`, () => `${JSON.stringify(recorded, null, 2)}\n`);

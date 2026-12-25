@@ -1,0 +1,2 @@
+event time.advanced 1
+reducer time.advanced 1

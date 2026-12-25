@@ -204,6 +204,7 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
   id: "sounding",
   commands: [VISITOR_SOUND],
   events: [VISITOR_SOUND],
+  perceivedEvents: [VISITOR_SOUND],
   perceived: true,
   decode({ payload }) {
     const sound = holdsOnly(payload, "action") ? decodeSound(payload.action) : undefined;

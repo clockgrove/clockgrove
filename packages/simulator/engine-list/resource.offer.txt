@@ -1,0 +1,1 @@
+command resource.offer 1

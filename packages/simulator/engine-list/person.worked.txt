@@ -1,0 +1,2 @@
+event person.worked 1
+reducer person.worked 1

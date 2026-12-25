@@ -1,3 +1,5 @@
+// package-export: *
+
 import { shapeBounds } from "@clockgrove/domain";
 import {
   classifyCell,

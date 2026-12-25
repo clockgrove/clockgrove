@@ -9,6 +9,6 @@ docs/design/reference/*.jpeg filter=lfs diff=lfs merge=lfs -text
 docs/design/reference/*.webp filter=lfs diff=lfs merge=lfs -text
 worlds/**/goldens/*.json pendulum-generated
 packages/simulator/test/fixtures/**/goldens/*.json pendulum-generated
-packages/simulator/engine-list.txt pendulum-generated
+packages/simulator/engine-list/*.txt pendulum-generated
 docs/protocols/scene-connection.schema.json pendulum-generated
 packages/contracts/src/scene-wire.generated.ts pendulum-generated

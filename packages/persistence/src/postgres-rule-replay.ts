@@ -8,18 +8,11 @@ import {
   type PhysicalReplayReader,
   type RuntimeAuthorizationContext,
   type SequenceRange,
-  VISITOR_BROUGHT,
-  VISITOR_COMMONS,
-  VISITOR_EXAMINED,
-  VISITOR_MEDIA,
-  VISITOR_MOBILITY,
-  VISITOR_REFEREE,
+  VISITOR_FACT_TYPES,
+  VISITOR_PERCEIVED_TYPES,
+  VISITOR_REPLAYED_TYPES,
   VISITOR_SENSE,
-  VISITOR_SOUND,
   VISITOR_SPEECH,
-  VISITOR_TRANSITION,
-  VISITOR_USE,
-  VISITOR_WITHDRAWN,
   WORLD_KERNEL_EVENT_TYPES,
 } from "@clockgrove/application";
 import {
@@ -30,23 +23,13 @@ import {
 } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
-const physicalTypes = new Set([
-  ...WORLD_KERNEL_EVENT_TYPES,
-  VISITOR_BROUGHT,
-  VISITOR_COMMONS,
-  VISITOR_MOBILITY,
-  VISITOR_REFEREE,
-  VISITOR_TRANSITION,
-  VISITOR_USE,
-  VISITOR_WITHDRAWN,
-]);
-const perceivedTypes = new Set([
-  ...physicalTypes,
-  VISITOR_EXAMINED,
-  VISITOR_MEDIA,
-  VISITOR_SOUND,
-  VISITOR_SPEECH,
-]);
+// What a visitor senses is their own evidence: `senseCrosses` says which of it is given.
+const physicalTypes = new Set(
+  [...WORLD_KERNEL_EVENT_TYPES, ...VISITOR_REPLAYED_TYPES, ...VISITOR_FACT_TYPES].filter(
+    (type) => type !== VISITOR_SENSE,
+  ),
+);
+const perceivedTypes = new Set([...physicalTypes, ...VISITOR_PERCEIVED_TYPES]);
 
 /** Lighting a thing is a fact of the thing. What a visitor found is theirs alone: only recovery reads it. */
 const senseCrosses = (type: string, payload: unknown, recovery: boolean) => {

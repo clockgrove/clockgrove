@@ -1,3 +1,5 @@
+// package-export: *
+
 import { decodeOpaqueId, type ObjectId, type SimTimeMs } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
 import type { ContainmentPayload } from "./commands/containment-commands.js";

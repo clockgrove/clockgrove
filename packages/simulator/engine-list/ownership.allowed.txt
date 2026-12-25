@@ -1,0 +1,2 @@
+event ownership.allowed 1
+reducer ownership.allowed 1

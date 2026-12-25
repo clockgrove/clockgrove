@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type AmountLoss,

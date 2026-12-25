@@ -1,3 +1,5 @@
+// package-export: *
+
 import { z } from "zod";
 
 /** What use has done to a thing or a body. */

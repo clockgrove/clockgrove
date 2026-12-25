@@ -6,6 +6,7 @@ import { FACT_SENSES, type FactSense } from "./plain-facts.js";
 export const COUNTED_BY: readonly FactSense[] = ["sight", "touch"];
 
 /** The senses every visitor's body has: all of them unless the pack's facts list fewer. */
+// package-export
 export function visitorBodySenses(
   policy: Pick<CarryingMap, "bodySenses" | "facts">,
 ): readonly FactSense[] {
@@ -28,6 +29,7 @@ export function sensesReaching(
 }
 
 /** Whether a visitor's body can count an amount in its hands, as looking closely at it would. */
+// package-export
 export function canCount(
   policy: Pick<CarryingMap, "bodySenses" | "facts">,
   thing: WorldEntity,

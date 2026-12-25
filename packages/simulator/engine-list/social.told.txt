@@ -1,0 +1,2 @@
+event social.told 1
+reducer social.told 1

@@ -8,4 +8,5 @@ declare module "../map.js" {
   }
 }
 
+// package-export
 export type ObjectUse = "strike" | "pry" | "open" | "consume";

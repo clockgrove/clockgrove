@@ -1,0 +1,2 @@
+event exchange.opened 1
+reducer exchange.opened 1

@@ -1,0 +1,2 @@
+event plot.planted 1
+reducer plot.planted 1

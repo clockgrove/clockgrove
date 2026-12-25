@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { SimTimeMs } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";

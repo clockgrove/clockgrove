@@ -10,4 +10,5 @@ declare module "../map.js" {
 }
 
 /** What a visitor may ask a character to do. */
+// package-export
 export type AskedActKind = "go" | "take" | "drop" | "give" | "use" | "teach" | "lift";

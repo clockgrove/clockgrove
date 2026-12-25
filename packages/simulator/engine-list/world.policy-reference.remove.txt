@@ -1,0 +1,1 @@
+command world.policy-reference.remove 1

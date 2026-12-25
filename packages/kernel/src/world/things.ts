@@ -122,6 +122,7 @@ export function removedEntityDisagreement(initial: WorldState, state: WorldState
   );
 }
 /** The holder `objectId` when it is `actorId` itself or carried, through containment, by it. */
+// package-export
 export function heldBy(
   state: WorldState,
   objectId: string,

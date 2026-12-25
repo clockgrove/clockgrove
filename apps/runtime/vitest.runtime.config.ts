@@ -1,9 +1,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { configDefaults, defineConfig } from "vitest/config";
+import { writeSourceLists } from "../../scripts/source-lists.mjs";
 import { outsideTier, readTierList, selectedTiers } from "../../scripts/test-tiers.mjs";
 import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 import { worldOwnerWorker } from "./test/world-owner/worker-bundle.js";
+
+writeSourceLists();
 
 // `pnpm test:db` runs the PostgreSQL files that scripts/database/test.mjs names, through this
 // config. A bare `pnpm test:runtime` leaves exactly those files to it, so no file runs twice and a

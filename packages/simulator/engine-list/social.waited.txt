@@ -1,0 +1,2 @@
+event social.waited 1
+reducer social.waited 1

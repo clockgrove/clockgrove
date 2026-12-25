@@ -1,0 +1,2 @@
+event portal.opened 1
+reducer portal.opened 1

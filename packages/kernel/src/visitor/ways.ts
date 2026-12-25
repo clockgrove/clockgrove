@@ -1,3 +1,5 @@
+// package-export: *
+
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import type { VisitorObserver, VisitorTransition } from "./knowledge.js";

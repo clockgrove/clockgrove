@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId } from "@clockgrove/contracts";
 import { claimOn, endedClaims, withClaims } from "./claims.js";
 import { entitiesInside, findEntity, withEntities } from "./entity-list.js";

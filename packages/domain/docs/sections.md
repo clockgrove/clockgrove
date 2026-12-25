@@ -46,6 +46,25 @@ or bundles the sources runs that first. An editor that misses a new file needs
 
 [word-budget]: # (48)
 
+## Package exports
+
+- `packages/domain` and `packages/kernel` export what their modules mark: `// package-export: *` as a module's first line exports all of it; `// package-export` (or `// package-export as Name`) directly above a declaration exports that name.
+- `scripts/source-lists.mjs` makes those exports and the lists of visitor families, as git-ignored `*.list.ts`. Installs, `pnpm` scripts, tests and builds run it. In an editor, a new file shows after the next `pnpm` command.
+- `scripts/check-feature-lists.mjs` refuses a hand-kept list there, and an event type whose schema file is missing or misspelled.
+
+[word-budget]: # (90)
+
+## Event types
+
+An event type the database must know has a schema file of its own, which only adds rows:
+
+- `03_journal_event_<type>.sql`, in `clockgrove.event_type_uses`: replay gives `replayed` types, perception also `perceived` ones, and recall may quote `recalled` ones.
+- `08_cognition_event_<Type>.sql`, in `clockgrove.cognitive_event_types`, which the trigger `cognitive_events_type` holds each cognitive event to.
+
+A new type also needs a [named upgrade](../../../docs/runbooks/database.md#schema-upgrades) that inserts its rows. No runtime role reads either table.
+
+[word-budget]: # (70)
+
 ## What is refused
 
 The compiler names a field, event or reducer that a section adds and leaves out.

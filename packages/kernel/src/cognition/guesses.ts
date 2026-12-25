@@ -29,6 +29,7 @@ import {
 } from "./beliefs.js";
 
 /** The rules `actorId` guesses by: none when it does not learn. */
+// package-export
 export function guessRulesOf(policy: BeliefPolicy, actorId: string): readonly GuessRule[] {
   if (policy.guesses === undefined || !learningOn(policy, actorId)) return [];
   return policy.guesses.filter(({ actorIds }) => actorIds.includes(actorId));

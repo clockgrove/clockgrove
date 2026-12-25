@@ -1,3 +1,5 @@
+// package-export: *
+
 /** The senses a plain fact is learned by, in the order they are told. */
 export const FACT_SENSES = ["sight", "touch", "smell", "hearing"] as const;
 export type FactSense = (typeof FACT_SENSES)[number];

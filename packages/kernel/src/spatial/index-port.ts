@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId } from "@clockgrove/contracts";
 import type { SemanticPose, SpatialRegion } from "@clockgrove/domain";
 

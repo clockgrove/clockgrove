@@ -9,6 +9,7 @@ for (const { id, lengths } of visitorFamilies())
   }
 
 /** Every kind of visitor act that has a length. */
+// package-export
 export const VISITOR_ACT_KINDS: readonly string[] = Object.freeze([...defaults.keys()].sort());
 
 /** Talk, sending a character on an errand and what is said of it, answering one thing with another, sounds, showing, looking closely and a game's acts, which take no time in any world. */
@@ -36,11 +37,13 @@ const TIMELESS: ReadonlySet<string> = new Set([
 ]);
 
 /** The kinds whose length a pack may change. */
+// package-export
 export const TIMED_ACT_KINDS: readonly string[] = Object.freeze(
   VISITOR_ACT_KINDS.filter((kind) => !TIMELESS.has(kind)),
 );
 
 /** How long an act of this kind takes in the world, in milliseconds of its time. */
+// package-export
 export function visitorActLength(policy: Pick<VisitorMap, "actLengths">, kind: string): number {
   const own = TIMELESS.has(kind) ? undefined : policy.actLengths?.[kind];
   const length = own ?? defaults.get(kind);
