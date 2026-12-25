@@ -149,7 +149,7 @@ export const forbidden = [
     name: "cli-depends-only-inward",
     severity: "error",
     comment:
-      "The simulator CLI may import itself, shared contracts, domain, kernel, the world-pack SDK, the simulator sources, Node built-ins and the pinned root Wrangler, Ajv, YAML, file-type and music-metadata libraries; never testkit, application, persistence or apps.",
+      "The simulator CLI may import itself, shared contracts, domain, kernel, the world-pack SDK, the simulator sources, the maker of the source lists, Node built-ins and the pinned root Wrangler, Ajv, YAML, file-type and music-metadata libraries; never testkit, application, persistence or apps.",
     from: { path: cliSource },
     to: {
       dependencyTypesNot: ["core"],
@@ -161,6 +161,7 @@ export const forbidden = [
         simulatorSource,
         "^packages/simulator/cli(?:/|$)",
         "^packages/simulator/schemas/world-brief\\.schema\\.json$",
+        "^scripts/source-lists\\.mjs$",
         "node_modules/(?:\\.pnpm/(?:ajv@8\\.20\\.0|file-type@22\\.4\\.0|music-metadata@13\\.3\\.0|yaml@2\\.9\\.1)/node_modules/)?(?:ajv|file-type|music-metadata|yaml)(?:/|$)",
         "node_modules/wrangler(?:/|$)",
         "node_modules/\\.pnpm/wrangler@",
