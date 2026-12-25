@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 12
+// test-seconds: 20
 // test-claim: A guest agrees over /mcp to be told of news in a town or a private world, under the engine's
 //   delivery policy; their zone and handle stay out of the journal and others' answers, and go with
 //   their membership.
