@@ -7,6 +7,8 @@ Pass `token` thereafter. Suggestions include `placeId`.
 
 `shared_retry {retry}` resends that [guest’s](../../../world-and-play.md#player) command within five minutes (else `invalid-retry`).
 
-`shared_leave` leaves, putting down what you hold.
+[`news`](../../world-news.md).
+
+`shared_leave` leaves, dropping what you hold.
 
 [word-budget]: # (39)
