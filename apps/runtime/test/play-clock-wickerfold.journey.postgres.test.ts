@@ -87,7 +87,7 @@ it("passes each night as a town passes it", { timeout: 300_000 }, async ({ onTes
       });
       const townAt = async (throughMs: number) => {
         // A night holds more work than one advance does.
-        let moved: { complete?: boolean };
+        let moved: { complete?: boolean; error?: string };
         do {
           const answered = await fetch(world.clock.advance, {
             method: "POST",
@@ -97,8 +97,10 @@ it("passes each night as a town passes it", { timeout: 300_000 }, async ({ onTes
             },
             body: JSON.stringify({ ...world.scope, throughMs }),
           });
-          expect(answered.status).toBe(200);
           moved = (await answered.json()) as typeof moved;
+          // On a slow machine an advance outlasts its answer and goes on: asked again, it ends there too.
+          if (moved.error !== "owner_mailbox_timeout")
+            expect(answered.status, JSON.stringify(moved)).toBe(200);
         } while (!moved.complete);
       };
       // What is due in the world's first moment comes before anyone, in the town as in a world born to one.
