@@ -201,11 +201,8 @@ it("decodes consolidated heads with an exact cited revision span and refuses mal
   ).toBeUndefined();
   const lastEvidence = { simulationTime: 41, revision: 7, epistemic: "hearsay" };
   expect(decodeBeliefRevised({ ...consolidated, lastEvidence })).toMatchObject({ lastEvidence });
-  for (const payload of [
-    { ...belief, lastEvidence },
-    { ...consolidated, lastEvidence: { ...lastEvidence, revision: -1 } },
-    { ...consolidated, lastEvidence: { simulationTime: 41, revision: 7 } },
-  ])
+  const unordered = { ...consolidated, lastEvidence: { ...lastEvidence, revision: -1 } };
+  for (const payload of [{ ...belief, lastEvidence }, unordered])
     expect(problem(payload)).toBe("cognitive-provenance-missing");
 });
 

@@ -513,73 +513,45 @@ describe("things believed gone", () => {
     )!.payload as unknown as BeliefRevisedPayload;
   };
 
-  it("is undone by meeting the thing again, not by word of what it is good for", () => {
+  /** Where smith may look for the jar, and whether it counts the jar as gone. */
+  const looks = (...beliefs: BeliefRevisedPayload[]) => {
+    const { whereabouts = [] } = learnedCognition("smith", beliefs, [], DEFAULT_BELIEF_POLICY);
+    return [whereabouts.map(({ placeId }) => placeId).sort(), gone(...beliefs)];
+  };
+  const told = (placeId: string, at: number, revision: number) =>
+    learns({ relation: "is-at", placeId, testimonyConfidence: 6000 }, at, revision);
+
+  /** The belief after two days of upkeep. */
+  const kept = (belief: BeliefRevisedPayload) => {
+    const revisions = [{ eventId: beliefRevisionId(belief.beliefId, "live", 1), payload: belief }];
+    for (const day of [1, 2])
+      for (const { eventId, payload } of consolidationMaintenanceDrafts({
+        ...{ consolidationId: `consolidation:${`${day}`.repeat(64)}`, timelineId: "live" },
+        ...{ actorId: "smith", policy: DEFAULT_CONSOLIDATION_POLICY, revisions },
+        simulationTime: 200 + day * DEFAULT_CONSOLIDATION_POLICY.decayIntervalMs,
+        ...{ episodes: [], inaccessibleEpisodeIds: [] },
+      }))
+        revisions.push({ eventId, payload: decodeBeliefRevised(payload) });
+    return revisions.at(-1)!.payload;
+  };
+
+  it("tells what was known before the deed from what was learned since, after upkeep or a meeting", () => {
     const smith = mind("smith");
     smith.learn(sensed(theft, "sight")!);
-    const told = learns({ testimonyConfidence: 3750 });
-    expect([gone(smith.belief, told), gone(smith.belief, learns({}))]).toEqual([1, 0]);
-  });
-
-  it("keeps only what was learned of where the thing is by the deed itself or since", () => {
-    const smith = mind("smith");
-    smith.learn(sensed(theft, "sight")!);
-    const known = (placeId: string, at: number, revision: number, more: object = {}) => {
-      const placed = { ...learns({ relation: "is-at", placeId }, at, revision), ...more };
-      const beliefs = [smith.belief, placed];
-      const learned = learnedCognition("smith", beliefs, [], DEFAULT_BELIEF_POLICY);
-      return [learned.whereabouts?.[0]?.placeId, gone(...beliefs)];
-    };
-    // The deed was the seventh event, at 100. To look and find nothing is not to meet the jar again.
-    expect(known("shelf", 100, 6)).toEqual([undefined, 1]);
-    expect(known("ada", 100, 7)).toEqual(["ada", 1]);
-    expect(known("cellar", 200, 9)).toEqual(["cellar", 0]);
-    expect(known("cellar", 200, 9, { status: "contradicted" })).toEqual([undefined, 1]);
-  });
-
-  const whereabouts = (...beliefs: BeliefRevisedPayload[]) =>
-    learnedCognition("smith", beliefs, [], DEFAULT_BELIEF_POLICY).whereabouts?.map(
-      ({ placeId }) => placeId,
-    );
-
-  it("does not go back to where it knew the thing before, once it has met it since", () => {
-    const smith = mind("smith");
-    smith.learn(sensed(theft, "sight")!);
-    const shelf = learns({ relation: "is-at", placeId: "shelf", testimonyConfidence: 7500 }, 50, 3);
-    const beliefs = [shelf, smith.belief, learns({ relation: "is-at", placeId: "cellar" })];
-    expect([whereabouts(...beliefs), gone(...beliefs)]).toEqual([["cellar"], 0]);
-  });
-
-  it("keeps when each belief was learned through upkeep, and whether it was seen", () => {
-    const smith = mind("smith");
-    smith.learn(sensed(theft, "sight")!);
-    const day = DEFAULT_CONSOLIDATION_POLICY.decayIntervalMs;
-    /** The belief after `times` days of upkeep, each reading its whole history. */
-    const kept = (belief: BeliefRevisedPayload, times = 2) => {
-      const revisions = [
-        { eventId: beliefRevisionId(belief.beliefId, "live", 1), payload: belief },
-      ];
-      for (let time = 1; time <= times; time += 1)
-        for (const { eventId, payload } of consolidationMaintenanceDrafts({
-          consolidationId: `consolidation:${String(time).repeat(64)}`,
-          timelineId: "live",
-          actorId: "smith",
-          simulationTime: 200 + time * day,
-          policy: DEFAULT_CONSOLIDATION_POLICY,
-          revisions,
-          episodes: [],
-          inaccessibleEpisodeIds: [],
-        }))
-          revisions.push({ eventId, payload: decodeBeliefRevised(payload) });
-      return revisions.at(-1)!.payload;
-    };
-    const at = (placeId: string, time: number, revision: number) =>
-      kept(learns({ relation: "is-at", placeId, testimonyConfidence: 6000 }, time, revision));
-    expect(at("cellar", 200, 9)).toMatchObject({ status: "weakened", confidence: 4000 });
     // The deed was the seventh event, at 100.
-    const beliefs = [at("shelf", 100, 6), at("ada", 100, 7), at("cellar", 200, 9), smith.belief];
-    expect([whereabouts(...beliefs)?.sort(), gone(...beliefs)]).toEqual([["ada", "cellar"], 1]);
-    const [told, met] = [kept(learns({ testimonyConfidence: 6000 })), kept(learns({}))];
-    expect([gone(smith.belief, told), gone(smith.belief, met)]).toEqual([1, 0]);
+    const places = [told("shelf", 100, 6), told("ada", 100, 7), told("cellar", 200, 9)];
+    expect(looks(smith.belief, ...places)).toEqual([["ada", "cellar"], 1]);
+    const upheld = places.map(kept);
+    expect(upheld[2]).toMatchObject({ status: "weakened", confidence: 4000 });
+    expect(looks(smith.belief, ...upheld)).toEqual([["ada", "cellar"], 1]);
+    const met = learns({ relation: "is-at", placeId: "cellar" });
+    expect(looks(places[0]!, smith.belief, met)).toEqual([["cellar"], 0]);
+    // To look and find nothing is not to meet the jar again.
+    expect(looks(smith.belief, { ...met, status: "contradicted" })).toEqual([[], 1]);
+    // Nor is word of what the jar is good for; to eat from it is.
+    const useful = [learns({ testimonyConfidence: 3750 }), learns({})];
+    for (const beliefs of [useful, useful.map(kept)])
+      expect(beliefs.map((belief) => gone(smith.belief, belief))).toEqual([1, 0]);
   });
 });
 

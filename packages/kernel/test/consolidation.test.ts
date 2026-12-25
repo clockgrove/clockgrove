@@ -110,26 +110,27 @@ describe("consolidation", () => {
   });
 
   it("says when the evidence it judged was learned, except for a job frozen before it did", () => {
-    const judged = (relation: "relieves-thirst" | "is-at", label: "supports" | "contradicts") => {
-      const placed = { ...belief, proposition: { ...PROPOSITION, relation } };
-      return [{ keepsEvidence: true as const }, {}].map((kept) => {
-        return consolidationProposals({
-          manifest: {
-            ...manifest,
-            maintenance: { policy: DEFAULT_CONSOLIDATION_POLICY, sources: [], ...kept },
-          },
-          payloads: new Map([...payloads, [BELIEF_EVENT, placed]]),
-          decisions: [decision("episode-3", label), decision("episode-2", label)],
-          beliefPolicy: DEFAULT_BELIEF_POLICY,
-          simulationTime: 400,
-        }).map(({ payload }) => decodeBeliefRevised(payload).lastEvidence?.simulationTime);
-      });
-    };
-    const never = [undefined, undefined];
-    expect(judged("relieves-thirst", "contradicts")).toEqual([[300, 300], never]);
-    expect(judged("is-at", "supports")).toEqual([[300, 300], never]);
+    const placed = (relation: "shelters" | "is-at") => ({
+      ...belief,
+      proposition: { ...PROPOSITION, relation },
+    });
+    const judged = (relation: "shelters" | "is-at", label: "supports" | "contradicts", kept = {}) =>
+      consolidationProposals({
+        manifest: {
+          ...manifest,
+          maintenance: { policy: DEFAULT_CONSOLIDATION_POLICY, sources: [], ...kept },
+        },
+        payloads: new Map([...payloads, [BELIEF_EVENT, placed(relation)]]),
+        decisions: [decision("episode-3", label), decision("episode-2", label)],
+        beliefPolicy: DEFAULT_BELIEF_POLICY,
+        simulationTime: 400,
+      }).map(({ payload }) => decodeBeliefRevised(payload).lastEvidence?.simulationTime);
+    const kept = { keepsEvidence: true };
+    expect(judged("shelters", "contradicts", kept)).toEqual([300, 300]);
+    expect(judged("is-at", "supports", kept)).toEqual([300, 300]);
     // What speaks against a place shows no other: the belief is as old as it was.
-    expect(judged("is-at", "contradicts")).toEqual([[100, 100], never]);
+    expect(judged("is-at", "contradicts", kept)).toEqual([100, 100]);
+    expect(judged("is-at", "supports")).toEqual([undefined, undefined]);
   });
 
   it("refuses a proposal citing a source outside the manifest", () => {

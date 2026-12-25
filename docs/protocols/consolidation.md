@@ -178,13 +178,12 @@ The original episode and revision rows remain readable under their existing acce
 ## Belief maintenance revisions
 
 Maintenance uses the [BeliefRevised body](cognitive-events.md#beliefrevised-body-version-2)
-and retains the previous head’s `episodeId` and `evidence`. Its `lastEvidence` says when the belief's last
-evidence was learned, since `simulationTime` is when it was maintained. A manifest whose `maintenance`
-has no `keepsEvidence` was frozen before that member, and replays without it. It adds these members.
+and retains the previous head’s `episodeId` and `evidence`. It adds these members.
 
 | Member | Meaning |
 |---|---|
 | `consolidationId` | Optional for maintenance, required for a `consolidated` revision; names its consolidation event |
+| `lastEvidence` | `{simulationTime, revision, epistemic}`: when, by which journal event and how the holder last learned what the belief rests on. A judged proposal carries it too. Absent when the manifest's `maintenance` lacks `keepsEvidence`: an older job, which replays as it was. |
 | `evidenceStatus` | `contradicted` when decay or summary inherits a contradicted belief. The decision reads it as contradicted until new evidence changes it. |
 | `revisionSummary` | Present exactly for `consolidated`: `{count, firstRevisionId, lastRevisionId, netConfidenceChange, revisionIds}` |
 

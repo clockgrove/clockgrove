@@ -140,7 +140,7 @@ export function freezeConsolidationManifest(
       ? {}
       : {
           maintenance: {
-            keepsEvidence: true,
+            keepsEvidence: true as const,
             sources: maintenance.sources,
             policy: maintenancePolicyOf(maintenance.policy),
           },

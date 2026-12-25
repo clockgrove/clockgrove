@@ -152,10 +152,10 @@ appends them by replay page.
 | `status` | `active`, `weakened`, `contradicted`, `superseded` or `consolidated` |
 | `revision` | Integer from 1 |
 | `previousRevisionId` | `null` at revision 1, else the previous revision's event ID. A branch's first revision points at the parent's row it inherits. |
-| `episodeId` | The one episode that caused this revision |
+| `episodeId` | The episode that caused it |
 | `evidence` | `supports` or `contradicts` |
-| `simulationTime` | When it was revised |
-| `lastEvidence` | Only when `provenance.acquisition` is `consolidation`: `{simulationTime, revision, epistemic}`, when, by which event of the journal and how the holder last learned what the belief rests on. Absent from older revisions. |
+| `simulationTime` | Revision time |
+| `lastEvidence` | [Consolidation](consolidation.md#belief-maintenance-revisions) |
 
 A revision's event ID is `belief-revision:` and the SHA-256 of canonical
 `[beliefId, timelineId, revision]`. Folding the same evidence twice on one timeline gives the same
