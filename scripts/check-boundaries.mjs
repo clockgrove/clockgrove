@@ -1115,6 +1115,12 @@ function assertDocumentationPageFixturesAreRejected() {
     refused,
     "the page list check must refuse a list without its ## Pages heading",
   );
+  const linksIn = (file, link) =>
+    documentationPageProblems(new Set([file]), () => `[Rules](${link})`).length;
+  assert.equal(linksIn("AGENTS.md", "packages/kernel/docs/rules.md"), 1);
+  assert.equal(linksIn("packages/kernel/README.md", "./docs/rules.md#limits"), 1);
+  assert.equal(linksIn("packages/kernel/README.md", "docs/"), 0);
+  assert.equal(linksIn("packages/kernel/README.md", "../domain/docs/rules.md"), 0);
 }
 
 function assertEnvironmentExampleFixturesAreRejected() {

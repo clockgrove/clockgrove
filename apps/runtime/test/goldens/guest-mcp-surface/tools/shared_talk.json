@@ -1,0 +1,39 @@
+{
+  "name": "shared_talk",
+  "description": "Talk aloud to one resident here, by the id a look listed in residents; whoever is near hears both of you. They answer from what they know and may do what you ask, or decline: outcome.reply is their words and outcome.act what became of it. After a pending answer, send the same words with its talkId. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "personId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1
+      },
+      "talkId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "ticket": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Only to send the same text again after a personal-details refusal: its confirmation, to share the detail anyway, or its correction, when the refusal was wrong."
+      }
+    },
+    "required": [
+      "token",
+      "personId",
+      "text"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}
