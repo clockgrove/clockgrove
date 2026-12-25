@@ -10,6 +10,7 @@ import type { AdmittedVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { WorldContinuationPendingError } from "./errors.js";
 import { commandPerceptions } from "./perceive.js";
+import { takingTime } from "./play-time.js";
 import { appendControl, controlEventId } from "./record.js";
 import type { LockedPartitionState, WorldCommandAppend, WorldCommandPorts } from "./types.js";
 
@@ -115,7 +116,13 @@ export function runVisit(
             perceptions: commandPerceptions(perception, state, after, append.events, commandId),
           },
   };
-  return family.run(act, decided);
+  return takingTime(
+    request,
+    locked,
+    installed.policy,
+    state.simulationTime,
+    family.run(act, decided),
+  );
 }
 
 /** The world's own `visitor.withdrawn`: the journal's check says whether it may. */

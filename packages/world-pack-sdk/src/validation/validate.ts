@@ -46,6 +46,7 @@ import {
   type CapabilityDefinition,
   CLOCK_POLICY_TYPE,
   type ClockPolicy,
+  type ClockTime,
   CRISIS_REFERRAL_POLICY_TYPE,
   type CueBinding,
   MATERIALITY_POLICY_TYPE,
@@ -633,7 +634,7 @@ function parseClockPolicy(value: unknown, loc: string): ClockPolicy {
       "simulationMillisecondsPerWallMillisecond",
       "decisionIntervalMs",
     ],
-    [],
+    ["time"],
     loc,
     "MALFORMED_RESOURCE",
   );
@@ -650,7 +651,11 @@ function parseClockPolicy(value: unknown, loc: string): ClockPolicy {
   const interval = record.decisionIntervalMs;
   if (typeof interval !== "bigint" || interval < 1n || interval > MAX_SIM_TIME)
     bad("decisionIntervalMs", "expected a positive bigint interval");
+  const time = record.time;
+  if (time !== undefined && time !== "own" && time !== "play" && time !== "either")
+    bad("time", 'expected "own", "play" or "either"');
   return {
+    ...(time === undefined ? {} : { time: time as ClockTime }),
     epoch: epoch as bigint,
     wallEpoch: record.wallEpoch as string,
     simulationMillisecondsPerWallMillisecond: ratio as number,
@@ -1034,6 +1039,13 @@ export async function validateWorldPackSource(
       visitorPolicySeen = true;
       const visitor = parseVisitorPolicy(decoded, policy.loc);
       visitorPolicy = visitor;
+      for (const kind of Object.keys(visitor.actLengths ?? {}))
+        if (ports.visitorActs?.includes(kind) === false)
+          fail("INVALID_POLICY", `${policy.loc}.actLengths.${kind}`, "no such kind of act");
+      visitor.rousing?.forEach(({ event }, i) => {
+        if (ports.eventCatalog?.includes(event) === false)
+          fail("INVALID_POLICY", `${policy.loc}.rousing[${i}].event`, "no such world event");
+      });
       const holdings = visitor.game?.holdings;
       if (holdings && !randomStreams.some((stream) => stream.name === holdings.stream))
         fail(

@@ -22,4 +22,4 @@ declare module "../family.js" {
   }
 }
 
-export const usingFamily: VisitorFamily<"using"> = { id: "using" };
+export const usingFamily: VisitorFamily<"using"> = { id: "using", lengths: { use: 60_000 } };

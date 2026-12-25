@@ -26,6 +26,7 @@ import { decodeClockCommand, isClockCommand } from "./timeline-clock.js";
 import {
   TrustedCommandIdRefusedError,
   WorldContinuationPendingError,
+  WorldRousedEarlierError,
 } from "./world-command/errors.js";
 import { runWorldCommand } from "./world-command/run.js";
 import { type RuleFiringCommand, ruleCommandId } from "./world-command/trusted.js";
@@ -46,6 +47,7 @@ export {
   UtilityPrepared,
   WorldBehaviorMismatchError,
   WorldContinuationPendingError,
+  WorldRousedEarlierError,
   WorldTimeWorkPendingError,
 } from "./world-command/errors.js";
 export { eventSubject } from "./world-command/record.js";
@@ -610,7 +612,15 @@ export async function advanceDueWork(
       return { status: commands.length === 0 ? "idle" : "advanced", commands };
     }
     try {
-      const result = await runWorldCommand(trustedRequest(request, command), ports);
+      const result = await runWorldCommand(trustedRequest(request, command), ports).catch(
+        (error: unknown) => {
+          // Something ends the player's wait on the way: the world steps to that moment instead.
+          if (!(error instanceof WorldRousedEarlierError)) throw error;
+          const lazy = pending.nextDueAt === null || pending.nextDueAt > error.at;
+          const sooner = dueWorkAdvanceCommand(request, pending.revision, error.at, budget, lazy);
+          return runWorldCommand(trustedRequest(request, sooner), ports);
+        },
+      );
       commands.push(result);
       if (result.outcome === "rejected") return { status: "refused", commands };
     } catch (error) {

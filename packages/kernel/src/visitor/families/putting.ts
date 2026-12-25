@@ -116,5 +116,6 @@ declare module "../family.js" {
 
 export const puttingFamily: VisitorFamily<"putting"> = {
   id: "putting",
+  lengths: { placeInContainer: 10_000, removeFromContainer: 10_000 },
   possessions: { placeInContainer, removeFromContainer },
 };

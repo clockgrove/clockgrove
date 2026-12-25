@@ -27,6 +27,8 @@ export interface BirthPartition {
 }
 
 export interface GenesisClockPolicy {
+  /** How the pack lets time run; absent means "own" (`clockgrove.clock-policy`). */
+  readonly time?: "own" | "play" | "either";
   readonly epoch: bigint;
   readonly wallEpoch: string;
   readonly simulationMillisecondsPerWallMillisecond: number;

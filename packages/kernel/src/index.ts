@@ -77,9 +77,10 @@ export {
   type VisitorSenses,
   type VisitorTransition,
 } from "./visitor/knowledge.js";
+export { VISITOR_ACT_KINDS, visitorActLength } from "./visitor/lengths.js";
 export { burningSpaces, visitorDark } from "./visitor/light.js";
 export * from "./visitor/loads.js";
-export type { ObjectUse, VisitorMap } from "./visitor/map.js";
+export type { ObjectUse, RousingEvent, VisitorMap } from "./visitor/map.js";
 export * from "./visitor/mobility.js";
 export {
   containerOpen,

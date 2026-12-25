@@ -11,6 +11,14 @@ export interface Description {
   readonly article?: string;
 }
 
+/** An event of the world that rouses someone who waits, and what they are told of it. */
+export interface RousingEvent {
+  readonly event: string;
+  readonly text: string;
+  /** Fields of the event's payload, each with the value it must have. */
+  readonly when?: Readonly<Record<string, string | number | boolean>>;
+}
+
 /** Public fields of a validated pack visitor policy. */
 export interface VisitorMap {
   readonly stateConditions?: readonly {
@@ -29,6 +37,10 @@ export interface VisitorMap {
   readonly entrySpaceId: string;
   /** How many visitors may have a place at once; absent, any number. */
   readonly maximumPlayers?: number;
+  /** How long kinds of act take here, in milliseconds, instead of what their families say. */
+  readonly actLengths?: Readonly<Record<string, number>>;
+  /** What ends a wait early, where time moves with play. */
+  readonly rousing?: readonly RousingEvent[];
   readonly spaces: readonly (Description & {
     readonly exits: readonly {
       readonly name: string;

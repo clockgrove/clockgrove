@@ -1,0 +1,19 @@
+import type { VisitorMap } from "./map.js";
+import { visitorFamilies } from "./registered.js";
+
+const defaults = new Map<string, number>();
+for (const { id, lengths } of visitorFamilies())
+  for (const [kind, length] of Object.entries(lengths)) {
+    if (defaults.has(kind)) throw new TypeError(`${id} gives ${kind} a second length`);
+    defaults.set(kind, length);
+  }
+
+/** Every kind of visitor act that has a length, which a pack may change. */
+export const VISITOR_ACT_KINDS: readonly string[] = Object.freeze([...defaults.keys()].sort());
+
+/** How long an act of this kind takes in the world, in milliseconds of its time. */
+export function visitorActLength(policy: Pick<VisitorMap, "actLengths">, kind: string): number {
+  const length = policy.actLengths?.[kind] ?? defaults.get(kind);
+  if (length === undefined) throw new TypeError(`no length for the visitor act ${kind}`);
+  return length;
+}

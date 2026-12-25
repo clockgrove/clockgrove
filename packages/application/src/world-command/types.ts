@@ -168,6 +168,8 @@ export interface StoredLearnedCognition {
 /** What the one kernel call decided: append its events and new state, or commit a rejected receipt. */
 export interface WorldCommandAppend {
   readonly clockPolicy?: TimelineClockPolicy;
+  /** The referee gave no ruling, so the attempt was not a try and takes no time. */
+  readonly undecided?: true;
   readonly outcome: "committed" | "rejected";
   readonly visitorDenial?: string;
   readonly referee?: ReturnType<typeof settleVisitorReferee>["evidence"];

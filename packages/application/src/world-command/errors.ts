@@ -17,6 +17,17 @@ export class WorldTimeWorkPendingError extends Error {
   }
 }
 
+/**
+ * Something roused the player who waits at `at`, before this step ends. Nothing is written: the world
+ * steps to `at` instead, and the wait ends there.
+ */
+export class WorldRousedEarlierError extends Error {
+  constructor(readonly at: bigint) {
+    super(`a wait ends at ${at}`);
+    this.name = "WorldRousedEarlierError";
+  }
+}
+
 /** The behavior source names a different pack than the one the world has installed. Nothing is written. */
 export class WorldBehaviorMismatchError extends Error {
   constructor(

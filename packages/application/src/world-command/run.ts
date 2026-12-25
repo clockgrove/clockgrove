@@ -7,15 +7,17 @@ import {
   perceptionIdOf,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
-import { CanonicalNodeError, decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
-import { CLOCK_POLICY_CHANGED, RULE_CONTROL_CHANGED } from "../event-registry.js";
+import { CanonicalNodeError, decodeCanonicalNode } from "../canonical-node.js";
+import { RULE_CONTROL_CHANGED } from "../event-registry.js";
 import type { JournalExecuteRequest } from "../journal.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import { encodeUtilityDecisions } from "../replay.js";
 import type { RuleControl } from "../rule-controls.js";
 import { BranchRefusedError } from "../timeline-branches.js";
 import {
+  CLOCK_POLICY_CHANGED,
   type ClockCommand,
+  clockChange,
   decodeTimelineClockPolicy,
   transitionTimelineClockPolicy,
 } from "../timeline-clock.js";
@@ -298,6 +300,22 @@ function runClock(
 ): WorldCommandAppend {
   if (locked.clockPolicy === undefined)
     throw new PartitionStateIntegrityError("malformed-document");
+  // Only what a player does moves such a world's time.
+  if (locked.clockPolicy.time === "play")
+    return {
+      outcome: "rejected",
+      events: [],
+      projectionDelta: null,
+      stableResult: {
+        status: "refused",
+        refusal: {
+          code: "precondition-failed",
+          path: "type",
+          check: "clock.moves-with-play",
+          reason: "Time here moves only with what the player does.",
+        },
+      },
+    };
   const clockPolicy = transitionTimelineClockPolicy(
     locked.clockPolicy,
     control,
@@ -308,11 +326,7 @@ function runClock(
     request,
     locked,
     CLOCK_POLICY_CHANGED,
-    {
-      reason: request.command.type,
-      previousVersion: locked.clockPolicy.version.toString(),
-      clockPolicy: encodeCanonicalNode(clockPolicy),
-    },
+    clockChange(request.command.type, locked.clockPolicy, clockPolicy),
     { clockPolicy },
   );
 }

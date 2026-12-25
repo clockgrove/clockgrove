@@ -91,4 +91,4 @@ declare module "../family.js" {
   }
 }
 
-export const playingFamily: VisitorFamily<"playing"> = { id: "playing" };
+export const playingFamily: VisitorFamily<"playing"> = { id: "playing", lengths: { play: 60_000 } };

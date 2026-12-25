@@ -261,10 +261,11 @@ export function settleVisitorReferee(
 
   const evidence = { action: request.action, ...(pair && { pair }), receipt: record };
   const disclosure = { voiceMode: "interpreted", text: "AI decision" } as const;
-  const unchanged = (reason: string, code?: string) =>
+  const unchanged = (reason: string, code?: string, undecided?: true) =>
     ({
       state,
       evidence,
+      ...(undecided && { undecided }),
       outcome: { changed: false, reason, disclosure, ...(code && { code }) },
       effect: {
         transition: null,
@@ -273,8 +274,9 @@ export function settleVisitorReferee(
       },
     }) as const;
   if (state.revision !== prepared.revision || visitor.spaceId !== request.spaceId)
-    return unchanged("The scene changed before the action could take effect.");
-  const notOffered = () => unchanged("That change was not offered to the referee.", "not-offered");
+    return unchanged("The scene changed before the action could take effect.", undefined, true);
+  const notOffered = () =>
+    unchanged("That change was not offered to the referee.", "not-offered", true);
   if (reply.status === "failed") {
     const proposal = reply.rejectedProposal;
     if (pair && reply.code === "invalid_output" && request.conditions && proposal) {
@@ -283,7 +285,7 @@ export function settleVisitorReferee(
         decideVisitorReferee(policy, current, visitor, pair, eventId, proposal, lifecycle);
       return ruling.changed ? notOffered() : unchanged(ruling.reason, ruling.code);
     }
-    return unchanged("The referee could not decide this action.", reply.code);
+    return unchanged("The referee could not decide this action.", reply.code, true);
   }
 
   let { proposal } = reply.value;
@@ -624,6 +626,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
         },
       ),
       referee: settled.evidence,
+      ...("undecided" in settled && settled.undecided && { undecided: true as const }),
     };
     if (!transition || append.outcome === "rejected") return append;
     if (lifecycle.length && act.perception) return act.perceiveEvents(next, append);

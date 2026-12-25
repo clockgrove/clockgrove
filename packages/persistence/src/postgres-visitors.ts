@@ -11,6 +11,7 @@ import {
   type RuntimeAuthorizationContext,
   replayVisitorSenses,
   usesVisitorSenses,
+  VISITOR_WAIT,
   VISITOR_WITHDRAW,
   type VisitorHoldings,
   visitorCommandGrant,
@@ -693,7 +694,7 @@ export async function lockedPhysicalSounds(
 
 /**
  * Whether an act under `policy` reads where every visitor is: to tell who hears it, or, for a join,
- * whether the world has room.
+ * whether the world has room, or, for a wait, whether they are alone.
  */
 export function readsEveryone(
   policy: InstalledVisitorPolicy["policy"] | undefined,
@@ -701,6 +702,7 @@ export function readsEveryone(
 ): boolean {
   return Boolean(
     policy?.standingSounds?.length ||
+      type === VISITOR_WAIT ||
       (type === "visitor.join" && policy?.maximumPlayers !== undefined),
   );
 }

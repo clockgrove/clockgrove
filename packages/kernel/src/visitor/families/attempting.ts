@@ -307,4 +307,7 @@ declare module "../family.js" {
   }
 }
 
-export const attemptingFamily: VisitorFamily<"attempting"> = { id: "attempting" };
+export const attemptingFamily: VisitorFamily<"attempting"> = {
+  id: "attempting",
+  lengths: { referee: 60_000 },
+};
