@@ -244,6 +244,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
     const appTools = tools.filter(({ _meta }) => _meta?.ui !== undefined);
     expect(appTools.map(({ name }) => name).sort()).toEqual([
       "game_media_send",
+      "play_media_send",
       "shared_media_send",
       "view_act",
       "view_perceptions",
@@ -680,7 +681,7 @@ it("wins a sealed cave over /mcp by the ids look lists, banking its treasure wit
   const otherBefore = (await other.look()).value;
   expect(otherBefore.things.length).toBeGreaterThan(0);
   expect(other.client.getInstructions()).toContain(
-    "In your first reply, pass on the howTo and suggestions to the player.",
+    "pass on the howTo and any suggestions to the player.",
   );
   const { howTo, suggestions } = other.started;
   expect(howTo.trim()).not.toBe("");

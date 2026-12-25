@@ -17,9 +17,13 @@ export interface GuestToolContext extends PrivateAnswers {
     | {
         readonly start: (body: string) => Promise<Response>;
         readonly resume: (gameId: string) => Promise<Response>;
+        /** A token of the guest this program calls `name`, the same guest every time. */
+        readonly guest: (name: string) => Promise<Response>;
       }
     | undefined;
   readonly shared: SharedPlay;
+  /** The caller's key for a keyed action. */
+  readonly key?: string;
   /** The world's answer to the file this exchange carried, for the tool that sends one. */
   readonly sent: Response | undefined;
   /** The world's edition for a finished in-world day; undefined where the world serves no paper. */

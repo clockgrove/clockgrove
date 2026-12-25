@@ -55,6 +55,7 @@ import {
   relationshipPolicyOf,
   restoreWorldCommandValue,
   runtimeLogRecord,
+  type TimelineClockPolicy,
   VISITOR_ANSWER,
   VISITOR_REFEREE,
   type VisitorSurroundings,
@@ -135,6 +136,7 @@ import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
   passedAtDesk,
+  readTimelineClockPolicy,
   requireVisitor,
   withAtomicWorldCommands,
   withClientTransaction,
@@ -169,6 +171,7 @@ import {
   glancedThings,
   lookFields,
   type OwnerReads,
+  openActs,
   ownerReads,
   seenMap,
 } from "./visitor-looks/registered.js";
@@ -614,6 +617,34 @@ export function publicVisitor(personaId: string) {
   return { id: personaId, name: guest ? `Guest ${guest}` : "A visitor", kind: "visitor" } as const;
 }
 
+/** The parts of a clock policy that change nothing a player should be told. */
+type UntoldClock =
+  | "schemaVersion"
+  | "version"
+  | "simulationAnchor"
+  | "wallAnchor"
+  | "catchUpCapMs"
+  | "forkPauseBoundMs";
+
+/**
+ * How a world's time moves, as its players are told. Every field of the policy is told or listed as
+ * untold, so a new way for time to move does not compile until it is said here.
+ */
+function timeOf({
+  running,
+  simulationMillisecondsPerWallMillisecond: speed,
+  ...untold
+}: TimelineClockPolicy) {
+  untold satisfies Record<Exclude<keyof typeof untold, UntoldClock>, never>;
+  return {
+    /** `own`: by itself, whether or not anyone acts. */
+    moves: "own" as const,
+    running,
+    /** The world's milliseconds in each real one. */
+    speed,
+  };
+}
+
 /** Where the visitor stands, and what they know. */
 function standingOf(
   installed: InstalledVisitorPolicy["policy"],
@@ -738,6 +769,27 @@ export class PostgreSqlCommandOwner {
       routingEpoch: route.routingEpoch.toString(),
       authorityEpoch: route.routingEpoch.toString(),
       partitionRevision: revision.toString(),
+    };
+  }
+
+  /**
+   * What every player is told of the world they are in: how its time moves, and the acts it has for
+   * them beside those a look lists. Someone who left is told too, and may do nothing.
+   */
+  async visitorWorld(scope: RuntimeScope, context: TrustedExecutionContext) {
+    const { authorization, state, installed, visitor, watching } = await this.visitorRead(
+      scope,
+      context,
+    );
+    const policy = await withClientTransaction(this.client, { authorization }, () =>
+      readTimelineClockPolicy(this.client, visitor),
+    );
+    const world = { authorization, installed, state: state.document.state, visitor };
+    return {
+      version: 1,
+      ...scope,
+      time: timeOf(policy),
+      acts: watching ? [] : openActs(world),
     };
   }
 

@@ -21,6 +21,11 @@ declare module "../visitor-read.js" {
       scope: RuntimeScope,
       context: TrustedContext,
     ): ReturnType<PostgreSqlCommandOwner["visitorMap"]>;
+    /** How time moves in the world a visitor or a watcher is in, and the acts it has for them. */
+    visitorWorld?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+    ): ReturnType<PostgreSqlCommandOwner["visitorWorld"]>;
   }
 }
 
@@ -60,6 +65,16 @@ export const lookingRoutes: RouteGroup<"looking"> = {
       handle: (server, request, note, right) =>
         visitorRead(server, request, note, right, {
           name: "visitorMap",
+          ask: async (read, scope, context) => ({ answer: await read(scope, context), ok: true }),
+        }),
+    }),
+    route({
+      path: "/v1/runtime/visitors/world",
+      logs: "scene_observation_answered",
+      right: { ...COMMAND, watchers: true },
+      handle: (server, request, note, right) =>
+        visitorRead(server, request, note, right, {
+          name: "visitorWorld",
           ask: async (read, scope, context) => ({ answer: await read(scope, context), ok: true }),
         }),
     }),

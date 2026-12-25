@@ -1,0 +1,20 @@
+{
+  "name": "play_leave",
+  "description": "Leave the world the player is in. What they hold stays behind as the world's own rule says, and everyone near sees them go. play_join with the same token brings them back.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

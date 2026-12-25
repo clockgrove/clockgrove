@@ -1,7 +1,13 @@
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import { guestFamilies, inOrder, namedParts } from "./listed-families.js";
 import { type Fields, kind, message, text, ticket } from "./schema.js";
-import { after, defineSharedTool, SharedRefusal } from "./shared-play.js";
+import {
+  after,
+  definePlayedAct,
+  defineSharedTool,
+  SharedRefusal,
+  sharedRun,
+} from "./shared-play.js";
 
 const actions = new Map(inOrder(namedParts((family) => family.commons?.actions)));
 const schemas = namedParts<JsonSchemaType>((family) => family.commons?.schemas);
@@ -15,15 +21,19 @@ const fields = [...new Set([...needed, ...optional])];
 
 type Args = Record<string, unknown> & { token?: string; kind?: string; ticket?: string };
 
+const schemaOf = (field: string): JsonSchemaType => schemas.get(field) ?? text;
+/** What all these acts are for, as one sentence. */
+export const COMMONS = `Change the town's commons:${descriptions.map(([, { text }]) => text).join("")}.`;
+
 defineSharedTool<Args>({
   name: "shared_commons",
   commands: ["visitor.commons"],
-  description: `Change the town's commons:${descriptions.map(([, { text }]) => text).join("")}.${after}`,
+  description: `${COMMONS}${after}`,
   properties: {
     token: text,
     kind: kind(...actions.keys()),
     ...Object.fromEntries(
-      fields.map((field): [string, JsonSchemaType] => [field, schemas.get(field) ?? text]),
+      fields.map((field): [string, JsonSchemaType] => [field, schemaOf(field)]),
     ),
     ticket,
   },
@@ -60,3 +70,14 @@ defineSharedTool<Args>({
       : result;
   },
 });
+
+for (const [act, { fields, optional = [] }] of actions)
+  definePlayedAct(act, {
+    properties: {
+      ...Object.fromEntries([...fields, ...optional].map((field) => [field, schemaOf(field)])),
+      ticket,
+    },
+    optional: [...optional, "ticket"],
+    run: (shared, args, context) =>
+      sharedRun("shared_commons")(shared, { ...args, kind: act }, context),
+  });

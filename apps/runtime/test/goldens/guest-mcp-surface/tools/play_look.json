@@ -1,0 +1,40 @@
+{
+  "name": "play_look",
+  "description": "Look around, which takes no time. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "placeId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "plot": {
+        "type": "object",
+        "properties": {
+          "plotId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "since": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "description": "`{}` for the plot the player holds, or, holding none, the open plots here to claim; plotId for one they hold, help on or stand by. Answers its crop, what its can, basket and store hold, the wells it can be filled from, its trade offers, and `report.lines`: what happened to it after `since` (simulation milliseconds)."
+      }
+    },
+    "required": [
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": true
+  }
+}

@@ -108,7 +108,7 @@ function journey(owner: NativeWorldOwner) {
         undefined,
         owner.scope as never,
         context,
-        eventIds,
+        eventIds && { eventIds },
       ),
     );
   };

@@ -1,0 +1,153 @@
+// test-tier: 1
+// test-seconds: 45
+// test-claim: The play_* tools alone play one pack the same way as a town and as a private world:
+//   enter, look, act in words and as data, recap, hint, why, games, undo and leave, each answer
+//   saying how time moves and what the player may do; a trusted program finds its guest by name.
+// test-reason: What a player is told comes from the pack through the database to the tool's answer.
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { expect, it, onTestFinished } from "vitest";
+import { guestWorlds, scratch, type World } from "./guest-shared-world.js";
+
+const HALL = "beacon.hall";
+const GALLERY = "beacon.gallery";
+const at = (space: string) => ({ is: "player-in", space });
+const hint = (what: string) => ({
+  nudge: `${what}: a nudge.`,
+  pointer: `${what}: a pointer.`,
+  answer: `${what}: the answer.`,
+});
+const RAMBLE = {
+  id: "ramble",
+  name: "Ramble",
+  about: "See the lighthouse.",
+  players: { min: 1, max: 2 },
+  start: { on: "players" },
+  atOnce: 2,
+  score: { name: "Sights", points: [{ id: "up", worth: 2, when: at(GALLERY) }] },
+  hints: [{ point: "up", ...hint("Up") }, hint("Home")],
+  endings: [
+    {
+      id: "dark",
+      name: "Dark",
+      how: "The oil runs out.",
+      says: "It is dark.",
+      when: { is: "elapsed", ms: 3_600_000_000 },
+      result: "neither",
+    },
+  ],
+};
+
+type Call = World["call"];
+/** Every answer says how time moves here and what this player may do now. */
+async function answered(call: Call, tool: string, args: Record<string, unknown>) {
+  const { error, value, text } = await call(tool, args);
+  expect(error, `${tool}: ${text}`).toBe(false);
+  expect(value.time, tool).toEqual({ moves: "own", running: expect.any(Boolean), speed: 1 });
+  expect(value.may, tool).toEqual({ act: expect.any(Array), undo: false });
+  return value;
+}
+
+/** One visit by two players, whichever kind of world they are in. */
+async function visit(call: Call, ada: string, ben: string) {
+  const play = (tool: string, args: Record<string, unknown> = {}, token = ada) =>
+    answered(call, tool, { token, ...args });
+  const seen = await play("play_look");
+  expect(seen.look).toMatchObject({ place: { id: HALL }, people: [{ kind: "visitor" }] });
+  expect(seen.look.actions).toBeUndefined();
+  expect(seen.may.act).toContainEqual({ kind: "say" });
+  const go = seen.may.act.find(({ kind }: { kind: string }) => kind === "go");
+
+  const marked = await play("play_act", { words: scratch });
+  expect(marked.outcome).toMatchObject({ status: "committed" });
+
+  // The same key is the same act, once; and a player hears the other.
+  const say = { action: { kind: "say", text: "Up we go." }, key: "once" };
+  const said = await play("play_act", say);
+  expect((await play("play_act", say)).outcome).toEqual(said.outcome);
+  const heard = await play("play_look", {}, ben);
+  expect(heard.speech).toMatchObject([{ text: "Up we go." }]);
+  const { eventIds } = heard.items.at(-1);
+  const why = await play("play_why", { eventIds }, ben);
+  expect(why.events).toMatchObject([{ eventId: eventIds[0] }]);
+  expect((await play("play_why", {}, ben)).events).toEqual(why.events);
+
+  const none = await play("play_hint");
+  expect(none.outcome).toMatchObject({ status: "refused", code: "not-playing" });
+  const start = { kind: "game-start", game: "ramble" };
+  expect(seen.may.act).toContainEqual(start);
+  const began = await play("play_act", { action: start });
+  expect(began.outcome).toMatchObject({ status: "committed" });
+  expect((await play("play_hint")).hint).toMatchObject({ level: "nudge", text: "Up: a nudge." });
+
+  // An act `may` lists is an act play_act takes.
+  const went = await play("play_act", { action: go });
+  expect(went.look.place.id).toBe(GALLERY);
+  const home = await play("play_hint", { level: "answer" });
+  expect(home.hint).toMatchObject({ game: "Ramble", text: "Home: the answer." });
+  const { playing } = await play("play_games");
+  expect(playing).toMatchObject([{ game: { id: "ramble" }, players: [{ score: 2 }] }]);
+
+  const recap = await play("play_recap");
+  expect(recap).toMatchObject({ look: { place: { id: GALLERY } }, games: playing });
+  const { latest } = await play("play_recap", {}, ben);
+  expect(latest).toContainEqual(expect.objectContaining({ eventIds }));
+
+  const undone = await play("play_undo");
+  expect(undone.outcome).toMatchObject({ status: "refused", code: "undo-not-allowed" });
+  const left = await play("play_leave");
+  expect(left).toMatchObject({ outcome: { status: "committed" }, may: { act: [] } });
+  const mine = (await play("play_look", {}, ben)).may.act;
+  return [seen.may.act, went.may.act, mine].map((acts) =>
+    acts.map(({ kind }: { kind: string }) => kind),
+  );
+}
+
+it("plays one pack as a town and as a private world with the same tools", {
+  timeout: 240_000,
+}, async () => {
+  const start = await guestWorlds(onTestFinished);
+  const { world, call } = await start("town", true, undefined, { policy: { games: [RAMBLE] } });
+
+  const [ada, ben] = [await answered(call, "play_join", {}), await answered(call, "play_join", {})];
+  const town = await visit(call, ada.token, ben.token);
+
+  const own = await answered(call, "play_start", { token: ben.token, key: "own" });
+  expect(own.world.worldId).not.toBe(world.scope.worldId);
+  const friend = await answered(call, "play_join", { invitation: own.invitation });
+  expect(friend).toMatchObject({ as: "play", world: own.world });
+  expect(await visit(call, own.token, friend.token)).toEqual(town);
+
+  const { invitation } = await answered(call, "play_invite", { token: own.token, kind: "watch" });
+  const watcher = await answered(call, "play_join", { invitation });
+  expect(watcher.as).toBe("watch");
+  expect((await answered(call, "play_recap", { token: watcher.token })).games).toEqual([]);
+  expect(await call("play_act", { token: watcher.token, words: "Hi.", retry: "x" })).toMatchObject({
+    error: true,
+    value: { error: "invalid_tool_input" },
+  });
+
+  // A trusted program keeps its own name for a guest and no token.
+  const program = async (credential: string, args: Record<string, unknown>) => {
+    const client = new Client({ name: "program", version: "1.0.0" });
+    onTestFinished(() => client.close());
+    const requestInit = { headers: { "Clockgrove-Program": credential } };
+    const url = new URL("/mcp", world.origin);
+    await client.connect(new StreamableHTTPClientTransport(url, { requestInit }));
+    const result = await client.callTool({ name: "play_join", arguments: args });
+    return JSON.parse((result.content as { text: string }[])[0]!.text);
+  };
+  const { owner, player } = world;
+  const first = await program(owner.credential, { guest: "cleo" });
+  const same = await program(owner.credential, { guest: "cleo" });
+  const others = [
+    await program(owner.credential, { guest: "dana" }),
+    await program(player.credential, { guest: "cleo" }),
+  ];
+  expect(first.personaId).toMatch(/^persona-guest-/u);
+  expect(same.personaId).toBe(first.personaId);
+  expect(new Set([first, ...others].map(({ personaId }) => personaId)).size).toBe(3);
+  expect(await program(ada.token, { guest: "cleo" })).toMatchObject({
+    status: 401,
+    error: "untrusted-host",
+  });
+});

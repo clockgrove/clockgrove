@@ -2,10 +2,12 @@ import {
   ABANDONED,
   AGREED,
   eventRefersToThings,
+  GAME_HINT_LEVELS,
   GAVE_UP,
   type GameCondition,
   type GameDeclaration,
   type GameEnding,
+  type GameHint,
   type GameOutcome,
   type GameResult,
   MAX_GAME_CONDITIONS,
@@ -177,7 +179,7 @@ export function parseGames(
       item,
       at,
       ["id", "name", "about", "players", "start", "endings"],
-      ["atOnce", "space", "score", "givingUp", "agreeing"],
+      ["atOnce", "space", "score", "hints", "givingUp", "agreeing"],
     );
     const name = told(raw.name, `${at}.name`);
     const people = record(raw.players, `${at}.players`, ["min", "max"], ["roles"]);
@@ -278,6 +280,21 @@ export function parseGames(
       endings.map(({ id }) => id),
       `${at}.endings`,
     );
+    const hints =
+      raw.hints === undefined
+        ? undefined
+        : each(raw.hints, `${at}.hints`, MAX_GAME_POINTS, (one, inner): GameHint => {
+            const input = record(one, inner, [...GAME_HINT_LEVELS], ["point"]);
+            const point = input.point;
+            if (point !== undefined && !score?.points.some(({ id }) => id === point))
+              fail(CODE, `${inner}.point`, "expected one of the score's points");
+            return {
+              ...(point !== undefined && { point: point as string }),
+              nudge: told(input.nudge, `${inner}.nudge`),
+              pointer: told(input.pointer, `${inner}.pointer`),
+              answer: told(input.answer, `${inner}.answer`),
+            };
+          });
     return {
       id: text(raw.id, `${at}.id`, CODE),
       name,
@@ -288,6 +305,7 @@ export function parseGames(
       ...(raw.space !== undefined && { space: space(raw.space, `${at}.space`) }),
       ...(score && { score }),
       endings,
+      ...(hints && { hints }),
       givingUp: outcome(raw, "givingUp", at, {
         name: "Given up",
         says: `${name} was given up.`,

@@ -1,5 +1,5 @@
 import { publicVisitorInventory } from "@clockgrove/application";
-import type { LookFamily } from "../family.js";
+import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -12,6 +12,8 @@ declare module "../family.js" {
 
 export const carryingLookFamily: LookFamily<"carrying"> = {
   id: "carrying",
+  // Whom to ask, and to do what, is told by the same rules as doing it oneself.
+  acts: ({ installed: { policy } }) => (policy.mobility ? actsOf("carry", "use", "ask") : []),
   looks: [
     {
       order: 70,

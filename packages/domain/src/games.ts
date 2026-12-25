@@ -48,6 +48,15 @@ export interface GameEnding extends GameOutcome {
   readonly points?: number;
 }
 
+/** Help a player may ask for, from least to most told. */
+export const GAME_HINT_LEVELS = ["nudge", "pointer", "answer"] as const;
+export type GameHintLevel = (typeof GAME_HINT_LEVELS)[number];
+
+/** Help toward one of the score's points, given until the player has earned it; with none, always. */
+export interface GameHint extends Readonly<Record<GameHintLevel, string>> {
+  readonly point?: string;
+}
+
 export interface GameDeclaration {
   readonly id: string;
   readonly name: string;
@@ -78,6 +87,8 @@ export interface GameDeclaration {
     readonly carry?: { readonly points: number } | { readonly games: number };
   };
   readonly endings: readonly GameEnding[];
+  /** In the order they help. */
+  readonly hints?: readonly GameHint[];
   readonly givingUp: GameOutcome;
   readonly agreeing: GameOutcome;
 }

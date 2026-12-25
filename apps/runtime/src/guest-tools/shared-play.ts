@@ -335,7 +335,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       status: "pending",
       code,
       reason:
-        "The world has not answered whether this happened. Pass retry to shared_retry to ask again; repeating the action could do it twice.",
+        "The world has not answered whether this happened. Pass this retry back to ask again; repeating the action could do it twice.",
       // Every retry follows an attempt that may have committed; the token says so.
       retry: await new SignJWT({ bytes, listener, uncertain: true })
         .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
@@ -728,6 +728,32 @@ function request(tool: string, args: Fields) {
 
 const retryable = new Set<string>();
 
+type Run = (shared: SharedPlay, args: Fields, context: GuestToolContext) => Promise<Fields>;
+
+/** An act a player may send as data: the fields it takes beside its `kind`, and what does it. */
+export interface PlayedAct {
+  readonly description?: string;
+  readonly properties: Record<string, JsonSchemaType>;
+  readonly optional: readonly string[];
+  readonly run: Run;
+}
+
+const acts = new Map<string, PlayedAct>();
+/** Every act `play_act` takes, by its `kind`. */
+export const playedActs: ReadonlyMap<string, PlayedAct> = acts;
+export function definePlayedAct(kind: string, act: PlayedAct) {
+  if (acts.has(kind)) throw new Error(`Two acts are called ${kind}`);
+  acts.set(kind, act);
+}
+
+const runs = new Map<string, Run>();
+/** What the tool `name` does, for another that does the same: it answers as that tool would. */
+export function sharedRun(name: string): Run {
+  const run = runs.get(name);
+  if (run === undefined) throw new Error(`No tool is called ${name}`);
+  return run;
+}
+
 /** The command types the defined `shared_*` tools build, and so the only ones `shared_retry` resubmits. */
 export const retryableCommands: ReadonlySet<string> = retryable;
 
@@ -768,6 +794,12 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly keyed?: boolean;
   /** Only the player's app is offered the tool, never the model. */
   readonly appOnly?: boolean;
+  /** `play_act` takes it as the act of its name; by default each `keyed` `shared_*` tool. */
+  readonly act?: boolean;
+  /** Adds what every answer of the tool says, once it is known; asked anew on every repeat. */
+  readonly tell?: (shared: SharedPlay, token: string, result: Fields) => Promise<Fields>;
+  /** Optional fields only a program that plays for guests is offered. */
+  readonly programProperties?: Record<string, JsonSchemaType>;
 }): GuestTool {
   const { name, run, readOnly = false, commands = [], keyed = false, opens = false } = spec;
   const description = keyed ? `${spec.description}${KEYED}` : spec.description;
@@ -775,6 +807,14 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   const properties = { ...spec.properties, ...extra };
   const optional = [...(spec.optional ?? []), ...Object.keys(extra)];
   for (const type of commands) retryable.add(type);
+  runs.set(name, run as Run);
+  if (spec.act ?? (keyed && name.startsWith("shared_")))
+    definePlayedAct(name.slice("shared_".length), {
+      description: spec.description.replace(after, ""),
+      properties: spec.properties,
+      optional: spec.optional ?? [],
+      run: run as Run,
+    });
   return defineGuestTool({
     names: [name],
     register: (context) =>
@@ -783,7 +823,10 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         {
           description,
           inputSchema: fromJsonSchema({
-            ...(object(properties) as object),
+            ...(object({
+              ...properties,
+              ...(context.program && spec.programProperties),
+            }) as object),
             required: Object.keys(properties).filter((key) => !optional.includes(key)),
           } as JsonSchemaType),
           annotations: { readOnlyHint: readOnly },
@@ -824,14 +867,17 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                             ),
                         },
                         rest as Args,
-                        context,
+                        { ...context, key: chosen },
                       ),
                   )
                 : // A tool that is not `keyed` may take a `key` of its own.
                   await run(context.shared, given as Args, context);
-            const { result, shown } = opens
+            const { result: opened, shown } = opens
               ? await withOpened(context.shared, String(rest.token), answered, presents)
               : { result: answered, shown: undefined };
+            const result = spec.tell
+              ? await spec.tell(context.shared, String(opened.token ?? rest.token), opened)
+              : opened;
             return {
               content: [
                 { type: "text" as const, text: JSON.stringify(result) },
