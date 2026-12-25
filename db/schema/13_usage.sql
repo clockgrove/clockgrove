@@ -119,10 +119,11 @@ BEGIN
     END IF;
     held := 0;
     IF b.quantity = 'calls' THEN
-      SELECT count(*) INTO held FROM clockgrove.usage_reservations v
+      -- A new admission replaces its own source's hold, but each fallback route adds to its step's.
+      SELECT coalesce(sum(v.calls), 0) INTO held FROM clockgrove.usage_reservations v
        WHERE v.tenant_id = t AND clockgrove.governing_world(t, v.world_id) = town.world_id AND v.category = cat
          AND v.expires_at > statement_timestamp()
-         AND NOT (v.session_id IS NOT DISTINCT FROM sess AND v.source = src)
+         AND (src = 'run_fallback' OR NOT (v.session_id IS NOT DISTINCT FROM sess AND v.source = src))
          AND CASE b.scope WHEN 'world' THEN true
            WHEN 'player' THEN v.principal_id = f.principal_id ELSE v.session_id = sess END;
     END IF;
@@ -246,6 +247,11 @@ BEGIN
   ) AND why IS NULL AND NOT clockgrove.admit_preview_activity(t,f.world_id,f.timeline_id) THEN
     why := 'branch_stopped';
   END IF;
+  -- A step starts with no fallback route tried, whatever an attempt before it left held.
+  IF cat = 'model_call' AND src = 'run_step' THEN
+    DELETE FROM clockgrove.usage_reservations r
+     WHERE r.tenant_id = t AND r.session_id = sess AND r.category = cat AND r.source = 'run_fallback';
+  END IF;
   budget_snapshots := CASE WHEN why IS NULL
     THEN clockgrove.usage_budget_snapshots(t, f.world_id, cat) ELSE '[]'::jsonb END;
   IF why IS NULL THEN
@@ -281,7 +287,9 @@ BEGIN
     ON CONFLICT (tenant_id, session_id, category, source)
     DO UPDATE SET world_id = EXCLUDED.world_id, timeline_id = EXCLUDED.timeline_id,
       space_id = EXCLUDED.space_id, principal_id = EXCLUDED.principal_id,
-      expires_at = EXCLUDED.expires_at;
+      expires_at = EXCLUDED.expires_at,
+      calls = CASE WHEN src = 'run_fallback' AND v.expires_at > statement_timestamp()
+        THEN v.calls + 1 ELSE 1 END;
   END IF;
   IF why IS NOT NULL THEN hook := NULL; END IF;
   RETURN QUERY SELECT CASE WHEN why IS NULL THEN 'admitted' ELSE 'refused' END, why,
@@ -911,6 +919,7 @@ CREATE TABLE clockgrove.usage_reservations (
     space_id text NOT NULL,
     principal_id text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    calls integer DEFAULT 1 NOT NULL,
     CONSTRAINT usage_reservations_category_check CHECK ((category = ANY (ARRAY['model_call'::text, 'tool_call'::text]))),
     CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'run_fallback'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'scene_reference'::text, 'reply_judge'::text, 'personal_details'::text, 'private_character'::text, 'private_referee'::text])))
 );
