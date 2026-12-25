@@ -86,7 +86,7 @@ function afterTransfer(
  * The first trade check a `trade.*` command fails ([trades](../../../../domain/docs/trades.md)). Every
  * holder is the trader's own or carried by it and never a plant, so a plot's harvest gate holds.
  */
-export function tradeRefusal(
+function tradeRefusal(
   state: WorldState,
   policy: WorldBehaviorPolicy,
   type: string,
@@ -616,6 +616,7 @@ export function applyVisitorTradeFact(state: WorldState, fact: VisitorTradeFact)
 }
 
 const tradeActs: WorldActs = {
+  refuses: (...asked) => tradeRefusal(...asked)?.path,
   acts: {
     "trade.offer": {
       emits: ["trade.offered"],

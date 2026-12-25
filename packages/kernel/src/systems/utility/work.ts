@@ -20,10 +20,10 @@ import {
   workResident,
 } from "@clockgrove/domain";
 import { sha256Hex } from "../../perception/sha256.js";
-import { vesselCapacity } from "../../visitor/families/plots.js";
+import { ordinaryRefusal } from "../../world/containment.js";
 import { worldContinuousAt } from "../../world/continuous.js";
+import { vesselCapacity } from "../../world/resources.js";
 import { carriedHolder } from "../../world/things.js";
-import { ordinaryRefusal } from "../../world/work.js";
 
 /** An ordinary actor command a resident's work comes to. */
 export interface WorkCommand {

@@ -33,6 +33,7 @@ import { worldContinuousAt } from "../../world/continuous.js";
 import { executing } from "../../world/executing.js";
 import type { WorldSemanticEvent } from "../../world/input.js";
 import { clamp } from "../../world/limits.js";
+import { vesselCapacity } from "../../world/resources.js";
 import { heldBy, active as stillThere } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
 import type { VisitorFamily } from "../family.js";
@@ -57,14 +58,6 @@ function plotGrowthAt(state: WorldState, policy: WorldBehaviorPolicy, plantId: s
   );
   return growth === undefined ? undefined : { ...growth, integratedAt: state.simulationTime };
 }
-/** A vessel's draw capacity: its declared one, or less when it is also a smaller ecology water holder. */
-export function vesselCapacity(policy: WorldBehaviorPolicy, vesselObjectId: string): number {
-  const declared = policy.plots!.water!.vessels.find(
-    (vessel) => vessel.objectId === vesselObjectId,
-  )!.capacity;
-  const holder = policy.ecology?.waterHolders?.find((entry) => entry.objectId === vesselObjectId);
-  return holder === undefined ? declared : Math.min(declared, holder.capacity);
-}
 /** A draw fills the vessel as far as the source and the vessel's capacity allow. */
 function drawTransfer(state: WorldState, policy: WorldBehaviorPolicy, payload: WaterDrawPayload) {
   const held = (id: string) =>
@@ -82,7 +75,7 @@ function drawTransfer(state: WorldState, policy: WorldBehaviorPolicy, payload: W
  * a declared source and a declared vessel the actor carries, the actor beside the source, water in
  * the source and room in the vessel.
  */
-export function waterRefusal(
+function waterRefusal(
   state: WorldState,
   policy: WorldBehaviorPolicy,
   type: string,
@@ -153,7 +146,7 @@ function openHolder(
  * The first plot check a command fails ([plots](../../../../domain/docs/plots.md)): a `plot.*` command,
  * or a transfer out of a plot's plant by an actor that is neither its owner nor granted `harvest`.
  */
-export function plotRefusal(
+function plotRefusal(
   state: WorldState,
   policy: WorldBehaviorPolicy,
   type: string,
@@ -911,6 +904,7 @@ function restartPlot({ state, input, type, payload, emit }: ActRun): void {
 }
 
 const plotActs: WorldActs = {
+  refuses: (...asked) => (plotRefusal(...asked) ?? waterRefusal(...asked))?.path,
   acts: {
     "plot.grant": {
       emits: ["plot.granted"],

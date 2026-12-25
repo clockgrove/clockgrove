@@ -1,38 +1,5 @@
-import {
-  type ContainmentPayload,
-  isWorkAction,
-  type WorkActionKind,
-  type WorldBehaviorPolicy,
-  type WorldEvent,
-  type WorldState,
-} from "@clockgrove/domain";
-import { plotRefusal, waterRefusal } from "../visitor/families/plots.js";
-import { tradeRefusal } from "../visitor/families/trades.js";
-import { transferAvailablePath, transferBatchPath, transferReferencePath } from "./transfers.js";
+import { isWorkAction, type WorkActionKind, type WorldEvent } from "@clockgrove/domain";
 
-/**
- * The first plot, water, trade or transfer check an actor's own command fails. The scorer asks it
- * of each task; the act itself passes every precondition of its command (`commandRefusal`).
- */
-export function ordinaryRefusal(
-  policy: WorldBehaviorPolicy,
-  state: WorldState,
-  type: string,
-  payload: unknown,
-  actorId: string,
-): string | undefined {
-  const refused =
-    plotRefusal(state, policy, type, payload, actorId) ??
-    waterRefusal(state, policy, type, payload, actorId) ??
-    tradeRefusal(state, policy, type, payload, actorId);
-  if (refused !== undefined || type !== "resource.transfer") return refused?.path;
-  const transfer = payload as ContainmentPayload<"resource.transfer">;
-  return (
-    transferReferencePath(state, transfer) ??
-    transferBatchPath(state, transfer) ??
-    transferAvailablePath(state, transfer)
-  );
-}
 /** The ordinary events each kind of work may journal, after its `routine.selected`. */
 const WORK_EVENT_TYPES: Readonly<Record<WorkActionKind, readonly string[]>> = Object.freeze({
   "clear-plot": ["growth.integrated", "plot.cleared"],

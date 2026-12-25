@@ -3,6 +3,7 @@ import {
   CONTAINMENT_COMMAND_TYPES,
   type ContainmentPayload,
   closedWorldRefusal,
+  type WorldBehaviorPolicy,
 } from "@clockgrove/domain";
 import type { WorldActs } from "./acts.js";
 import {
@@ -199,3 +200,12 @@ export const resourceActs: WorldActs = {
     },
   ],
 };
+
+/** A vessel's draw capacity: its declared one, or less when it is also a smaller ecology water holder. */
+export function vesselCapacity(policy: WorldBehaviorPolicy, vesselObjectId: string): number {
+  const declared = policy.plots!.water!.vessels.find(
+    (vessel) => vessel.objectId === vesselObjectId,
+  )!.capacity;
+  const holder = policy.ecology?.waterHolders?.find((entry) => entry.objectId === vesselObjectId);
+  return holder === undefined ? declared : Math.min(declared, holder.capacity);
+}
