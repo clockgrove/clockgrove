@@ -64,6 +64,7 @@ import {
   WORLD_INGEST_GRANT,
   type WorldCommandResult,
   WorldContinuationPendingError,
+  withoutActBelief,
 } from "@clockgrove/application";
 import {
   type ActorHouseholdRequest,
@@ -321,7 +322,12 @@ import {
   deskBudgetSpent,
   MEDIA_ROUTES,
   type MediaDeskPort,
-  type MediaRoute,
+  type MediaPath,
+  mediaFile,
+  mediaOpening,
+  NOT_OPENED,
+  type Openable,
+  ownMedia,
 } from "./media-desk.js";
 import { decodeModelCallSearch, type ModelCallPage, type ModelCallSearch } from "./model-calls.js";
 import { decodeModelCostQuery, type ModelCostQuery } from "./model-costs.js";
@@ -474,6 +480,12 @@ export interface RuntimeOwnerBindings {
   ) => Promise<BringingPolicy | undefined>;
   /** The deployment's bringing cap (`BRING_MEDIA`); `invalid` reports level off. */
   readonly bringingCap?: BringingCap | "invalid" | undefined;
+  /** What the caller's own play of the last few minutes opened (`openedMedia`). */
+  readonly openedMedia?: (
+    scope: RuntimeScope,
+    context: TrustedContext,
+    event: string,
+  ) => Promise<Openable | undefined>;
   /** The optional media desk (`MEDIA_DESK`); absent or `invalid`, every media route answers off. */
   readonly mediaDesk?: MediaDeskPort | "invalid" | undefined;
   readonly observation?: {
@@ -550,6 +562,12 @@ export interface RuntimeOwnerBindings {
       context: TrustedContext,
       query: import("./visitor-plot.js").VisitorPlotQuery,
     ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["visitorPlot"]>;
+    /** Who left a photo or recording the visitor can reach, and when (`shared_who_left`). */
+    visitorLeft?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+      target: string,
+    ): ReturnType<import("./world-commands.js").PostgreSqlCommandOwner["visitorLeft"]>;
     /** A shared guest's perceptions since its last read (issue 1761). */
     guestPerceptions?(
       scope: RuntimeScope,
@@ -1192,6 +1210,10 @@ export class RuntimeWorker {
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "visitorPlot"),
       );
+    if (request.method === "POST" && url.pathname === "/v1/runtime/visitors/left")
+      return this.answer("scene_observation_answered", (note) =>
+        this.visitorRead(request, note, "visitorLeft"),
+      );
     if (request.method === "POST" && url.pathname === GUEST_PERCEPTIONS_ROUTE)
       return this.answer("scene_observation_answered", (note) =>
         this.visitorRead(request, note, "guestPerceptions"),
@@ -1251,7 +1273,7 @@ export class RuntimeWorker {
       );
     if (request.method === "POST" && Object.hasOwn(MEDIA_ROUTES, url.pathname))
       return this.answer("scene_observation_answered", (note) =>
-        this.media(request, note, MEDIA_ROUTES[url.pathname] as MediaRoute),
+        this.media(request, note, MEDIA_ROUTES[url.pathname] as MediaPath),
       );
     if (request.method === "POST" && isConversationRoute(url.pathname))
       return this.answer("scene_observation_answered", (note) =>
@@ -1763,13 +1785,14 @@ export class RuntimeWorker {
       | "visitorContext"
       | "guestPerceptions"
       | "visitorEvents"
-      | "visitorPlot",
+      | "visitorPlot"
+      | "visitorLeft",
   ): Promise<Response> {
-    // Event and plot reads carry their scope apart from their query.
-    const scoped = kind === "visitorEvents" || kind === "visitorPlot";
+    // These reads carry their scope apart from their query.
+    const scoped = kind === "visitorEvents" || kind === "visitorPlot" || kind === "visitorLeft";
     try {
       let input!: import("./guest-perceptions.js").VisitorEventQuery &
-        import("./visitor-plot.js").VisitorPlotQuery & { scope: unknown };
+        import("./visitor-plot.js").VisitorPlotQuery & { scope: unknown; target?: unknown };
       const identified = await this.authenticator.identifyWith(request, async () => {
         input = (await request.json()) as typeof input;
         return scoped ? input?.scope : input;
@@ -1812,6 +1835,15 @@ export class RuntimeWorker {
         const read = this.bindings.worldCommands?.visitorPlot;
         if (!read) throw new WorldOwnerUnavailableError();
         const result = await read(scope, context, { plotId: input.plotId, since: input.since });
+        note.outcome = result.ok ? "read" : "refused";
+        return jsonResponse(result, result.ok ? 200 : 409);
+      }
+      if (kind === "visitorLeft") {
+        const read = this.bindings.worldCommands?.visitorLeft;
+        if (!read) throw new WorldOwnerUnavailableError();
+        if (typeof input.target !== "string" || !input.target || input.target.length > 256)
+          throw new ContractDecodeError("target", "expected a thing's id or name");
+        const result = await read(scope, context, input.target);
         note.outcome = result.ok ? "read" : "refused";
         return jsonResponse(result, result.ok ? 200 : 409);
       }
@@ -2678,11 +2710,7 @@ export class RuntimeWorker {
     presents: ClientPresents,
     context: TrustedContext,
   ): Promise<{ media: MediaEntitlements; mediaPass?: string }> {
-    const allowed = (await this.bindings.allowedMedia?.(scope, context)) ?? [];
-    // No issuer grants a guest anything: the world's owner does, in the pack.
-    const granted = isGuestPrincipal(context.principalId)
-      ? await this.bindings.guestMedia?.(scope, context)
-      : context.facts.media;
+    const { allowed, granted } = await this.mediaGrant(scope, context);
     const before = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
     const open = MEDIA_KINDS.filter((kind) => before[kind].allowed);
     const desk = this.bindings.mediaDesk;
@@ -2690,6 +2718,16 @@ export class RuntimeWorker {
     if (await deskBudgetSpent(desk, scope, context.principalId))
       return { media: mediaEntitlements(allowed, granted, { presents, budgetSpent: true }) };
     return { media: before, mediaPass: await desk.signer.pass(scope, context.principalId, open) };
+  }
+
+  /** The media kinds the installed pack allows, and those the caller was granted. */
+  private async mediaGrant(scope: RuntimeScope, context: TrustedContext) {
+    const allowed = (await this.bindings.allowedMedia?.(scope, context)) ?? [];
+    // No issuer grants a guest anything: the world's owner does, in the pack.
+    const granted = isGuestPrincipal(context.principalId)
+      ? await this.bindings.guestMedia?.(scope, context)
+      : context.facts.media;
+    return { allowed, granted };
   }
 
   private async settings(request: Request, note: RequestNote, path: string): Promise<Response> {
@@ -3085,9 +3123,10 @@ export class RuntimeWorker {
    * never stored in a session.
    */
   /** The media desk's world routes (docs/protocols/media-desk.md); the world keeps no file. */
-  private async media(request: Request, note: RequestNote, route: MediaRoute): Promise<Response> {
-    const desk = this.bindings.mediaDesk;
-    if (desk === undefined || desk === "invalid") {
+  private async media(request: Request, note: RequestNote, route: MediaPath): Promise<Response> {
+    const desk = this.bindings.mediaDesk === "invalid" ? undefined : this.bindings.mediaDesk;
+    // What the pack's author put there opens without a desk.
+    if (desk === undefined && route !== "open") {
       note.outcome = "unavailable";
       return jsonResponse(
         {
@@ -3114,6 +3153,22 @@ export class RuntimeWorker {
       refuseWatcher(context);
       if (context.personaId === undefined) throw new AuthorizationRefusedError("media refused");
       note.authorization = "authorized";
+      if (desk === undefined || route === "open" || route === "file") {
+        const { scope, event, item, presents = "text" } = input;
+        // Asked anew each time: the play or the item, whose it is, and whether it may be opened.
+        const opened = event
+          ? await this.bindings.openedMedia?.(scope, context, event)
+          : desk && item && (await ownMedia(desk, worldAuthorization(context), scope, item));
+        note.outcome = opened ? "read" : "refused";
+        if (!opened) return jsonResponse(NOT_OPENED, 404);
+        const { allowed, granted } = await this.mediaGrant(scope, context);
+        const gates = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
+        if (desk === undefined || route === "open")
+          return jsonResponse(mediaOpening(opened, gates, desk), 200);
+        const file = await mediaFile(opened, gates, desk, scope, context.principalId);
+        if (!file.ok) note.outcome = "refused";
+        return file;
+      }
       const answer = await answerMedia(desk, route, input, context, worldAuthorization(context));
       note.outcome = answer.status < 400 ? "read" : "refused";
       if (answer.withdraw !== undefined) {
@@ -4793,7 +4848,9 @@ function worldResult(
   if (result.value.status === "committed") note.revision = result.value.revision;
   const visible = {
     ...result,
-    events: result.events.filter(({ type }) => type !== VISITOR_HEARING && type !== VISITOR_SENSE),
+    events: result.events
+      .filter(({ type }) => type !== VISITOR_HEARING && type !== VISITOR_SENSE)
+      .map(withoutActBelief),
   };
   const receipt = visitor ? visitorReceipt(visible, visitor) : visible;
   return jsonResponse(encodeCanonicalNode(receipt), worldResultStatus(result));

@@ -32,6 +32,7 @@ Import from `@clockgrove/kernel` (`src/index.ts`):
 - [Commons](docs/commons.md): building, making, votes.
 - [Salience](docs/salience.md): model-scored episodes.
 - [Belief update policy](docs/beliefs.md): beliefs learned from episodes.
+- [Belief acts](docs/belief-acts.md): seeking, taking, putting.
 - [Compiled skill policies](../../docs/protocols/learning.md): governed skills without a model call.
 - [Relationship update policy](docs/relationships.md): one-way relationships revised from perception.
 - [Scheduler and offline aggregation](docs/scheduler.md): bounded catch-up of schedules.
@@ -43,7 +44,5 @@ Import from `@clockgrove/kernel` (`src/index.ts`):
 - [Rule evaluation](docs/rules.md): rule firing, cooldowns and intents.
 - [Graded surface state](docs/surfaces.md): surface marks, closed-form healing and repair.
 - [Live rows](docs/live-world.md): rows and running fingerprint.
-
-New subsystem contracts go in `docs/`, linked here.
 
 [word-budget]: # (324)

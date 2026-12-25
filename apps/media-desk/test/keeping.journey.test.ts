@@ -54,7 +54,7 @@ function faulted(faults: RecordFault[], op: RecordFault["op"], key: string) {
   throw new Error("The bucket is briefly out");
 }
 
-/** A `file` store that can share (as a bucket store can) and whose gated writes never answer. */
+/** A `file` store whose gated writes never answer. */
 async function folderStore(
   gates: Gate[] = [],
   failDelete: Set<string> = new Set(),
@@ -86,13 +86,6 @@ async function folderStore(
       const records = inner.records;
       return new Proxy(inner, {
         get(target, property) {
-          if (property === "shareResponseHeaders") return true;
-          if (property === "share")
-            return async (hash: string, options: { expiresInS: number }) => ({
-              url: `https://bucket.example/sha256/${hash}?expires-in=${options.expiresInS}`,
-              expiresInS: options.expiresInS,
-              expiresAt: new Date(Date.now() + options.expiresInS * 1000),
-            });
           if (beforeRead && ["get", "getStream", "getRange"].includes(property as string)) {
             const read = Reflect.get(target, property, target) as (...a: unknown[]) => unknown;
             return async (...args: unknown[]) => (await beforeRead(), read.apply(target, args));
@@ -159,7 +152,7 @@ async function stores(
 }
 
 describe("a passed item is kept in the owner's store and erased from it", () => {
-  it("keeps a passed recording, links it only on the world's word and erases every copy", async () => {
+  it("keeps a passed recording, sends it only on its world's word and erases every copy", async () => {
     const place = await stores();
     const set = await recordedDeps("clear", {
       keeper: place.keeper,
@@ -177,19 +170,26 @@ describe("a passed item is kept in the owner's store and erased from it", () => 
     expect(await place.keeper.list()).toEqual([]);
     expect(await scan(place.kept.dir)).not.toEqual([]);
 
-    expect(await desk.link(await set.worldRequest("link", passed.item))).toEqual({
-      url: expect.stringMatching(
-        /^https:\/\/bucket\.example\/sha256\/[0-9a-f]{64}\?expires-in=300$/,
-      ),
-      expiresInS: 300,
-    });
-    // A request the world didn't sign, or one for another id, gets no link.
-    await expect(desk.link("not-a-token")).resolves.toBeUndefined();
-    expect(await desk.link(await set.worldRequest("link", randomUUID()))).toBeUndefined();
+    const asked = await set.worldRequest("file", passed.item);
+    const file = await desk.file(asked);
+    if (typeof file !== "object") throw new Error("the desk sends the file");
+    const bytes = new Uint8Array(await new Response(file.bytes).arrayBuffer());
+    expect(file).toMatchObject({ contentType: "audio/mp4", size: bytes.length });
+    // The kept copy: the recording's own bytes, cleaned.
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe(
+      (await openFiles(place.kept.store).latest(`items/${passed.item}`))?.hash,
+    );
+    // The same request again, one the world didn't sign, or one for another id or world gets none.
+    expect(await desk.file(asked)).toBeUndefined();
+    expect(await desk.file(await set.worldRequest("file", passed.item, "elsewhere"))).toBe(
+      "not-found",
+    );
+    await expect(desk.file("not-a-token")).resolves.toBeUndefined();
+    expect(await desk.file(await set.worldRequest("file", randomUUID()))).toBe("not-found");
 
     expect(await desk.erase(await set.worldRequest("erase", passed.item))).toBe(true);
     expect(await place.scanItems()).toEqual([]);
-    expect(await place.keeper.link(passed.item)).toBeUndefined();
+    expect(await place.keeper.read(passed.item)).toBeUndefined();
     await desk.close();
   });
 
@@ -226,6 +226,19 @@ describe("a passed item is kept in the owner's store and erased from it", () => 
     const missing = async (forged = false) =>
       ask("/items/missing", await set.compareRequest(forged), "POST", { items });
     expect(await missing()).toEqual([200, { missing: [] }]);
+
+    // Over HTTP the file goes only to the world's own request, once, and to nobody without one.
+    const authorization = `Bearer ${await set.worldRequest("file", first)}`;
+    const getFile = (headers = {}) => fetch(`${set.url}/file`, { method: "POST", headers });
+    const sent = await getFile({ authorization });
+    expect([sent.status, sent.headers.get("content-type")]).toEqual([200, "audio/mp4"]);
+    expect(sent.headers.get("cache-control")).toBe("private, no-store");
+    const size = (await sent.arrayBuffer()).byteLength;
+    expect(size).toBeGreaterThan(1_000);
+    expect(sent.headers.get("content-length")).toBe(String(size));
+    expect((await getFile({ authorization })).status).toBe(401);
+    expect((await getFile()).status).toBe(401);
+    expect((await fetch(`${set.url}/links`, { method: "POST" })).status).toBe(404);
 
     const remove = (item: string, token = OWNER_TOKEN) =>
       ask(`/owner/items/${item}`, token, "DELETE");
@@ -279,7 +292,7 @@ describe("a passed item is kept in the owner's store and erased from it", () => 
       if (!("status" in passed)) throw new Error(`the ${kind} passes`);
       expect(passed).toMatchObject({ keep: "words", words: expect.any(String) });
       expect(decodeJwt(passed.receipt)).toMatchObject({ item: passed.item, keep: "words" });
-      expect(await desk.link(await set.worldRequest("link", passed.item))).toBeUndefined();
+      expect(await desk.file(await set.worldRequest("file", passed.item))).toBe("not-found");
     }
     // No receipt was registered and nobody came back: both stores hold nothing of either file.
     expect(await place.scanItems()).toEqual([]);
@@ -308,13 +321,13 @@ describe("a passed item is kept in the owner's store and erased from it", () => 
     await desk.close();
   });
 
-  it("gives no link for an unfinished item, and the id isn't made from the file", async () => {
+  it("sends no unfinished item, and the id isn't made from the file", async () => {
     const place = await stores();
     const first = randomUUID();
     const second = randomUUID();
     await place.keeper.keep(first, "sound", sound);
     await place.keeper.keep(second, "sound", sound);
-    expect(await place.keeper.link(first)).toBeUndefined();
+    expect(await place.keeper.read(first)).toBeUndefined();
     expect((await place.keeper.list()).map((item) => item.id).sort()).toEqual(
       [first, second].sort(),
     );
@@ -333,7 +346,7 @@ describe("the hold token decides between finishing and erasing", () => {
     await place.keeper.keep(id, "photo", sound);
     await place.keeper.eraseHeld(id);
     await expect(place.keeper.finish(id)).rejects.toThrow();
-    expect(await place.keeper.link(id)).toBeUndefined();
+    expect(await place.keeper.read(id)).toBeUndefined();
     expect(await place.scanItems()).toEqual([]);
   });
 
@@ -343,21 +356,21 @@ describe("the hold token decides between finishing and erasing", () => {
     await place.keeper.keep(id, "photo", sound);
     await place.keeper.finish(id);
     await place.keeper.eraseHeld(id);
-    expect(await place.keeper.link(id)).toMatchObject({ expiresInS: 300 });
+    expect(await place.keeper.read(id)).toMatchObject({ contentType: "image/jpeg" });
     await place.keeper.erase(id);
     expect(await place.scanItems()).toEqual([]);
   });
 
-  it("a finish that copied and stopped before deciding is never linked, even after the holding store is swept", async () => {
+  it("a finish that copied and stopped before deciding is never sent, even after the holding store is swept", async () => {
     const place = await stores();
     const id = randomUUID();
     await place.keeper.keep(id, "sound", sound);
     // The copy a finish makes before it removes the hold token, and then nothing more.
     await openFiles(place.kept.store).put(sound, { name: `items/${id}`, contentType: "audio/mp4" });
     await place.keeper.tidy?.(0);
-    expect(await place.keeper.link(id)).toBeUndefined();
+    expect(await place.keeper.read(id)).toBeUndefined();
     await place.keeper.eraseHeld(id);
-    expect(await place.keeper.link(id)).toBeUndefined();
+    expect(await place.keeper.read(id)).toBeUndefined();
     expect(await place.scanItems()).toEqual([]);
   });
 
@@ -366,7 +379,7 @@ describe("the hold token decides between finishing and erasing", () => {
     expect(() => groveKeeper({ hold: store, kept: store })).toThrow("must be different stores");
   });
 
-  it("a finish whose copy lands after the erase confirmed the id gone is never linked", async () => {
+  it("a finish whose copy lands after the erase confirmed the id gone is never sent", async () => {
     const id = randomUUID();
     const copy = gate((key) => key.includes(`items/${id}`));
     const place = await stores({ kept: [copy] });
@@ -380,7 +393,7 @@ describe("the hold token decides between finishing and erasing", () => {
     await place.keeper.erase(id);
     copy.open();
     await copy.landed;
-    expect(await place.keeper.link(id)).toBeUndefined();
+    expect(await place.keeper.read(id)).toBeUndefined();
     expect(settled).toBe(false);
   });
 });
@@ -417,7 +430,7 @@ describe("a write that lands after everyone gave up is found by looking", () => 
     late.open();
     const id = /held\/([0-9a-f-]{36})/.exec(await late.landed)?.[1] ?? "";
     expect(await scan(place.hold.dir)).not.toEqual([]);
-    expect(await desk.link(await set.worldRequest("link", id))).toBeUndefined();
+    expect(await desk.file(await set.worldRequest("file", id))).toBe("not-found");
 
     // Past the deadline by the desk's clock and by the store's.
     shift = 60_000;
@@ -446,8 +459,8 @@ describe("a write that lands after everyone gave up is found by looking", () => 
     await restarted.sweep();
     await restarted.settled();
     expect(await scan(place.hold.dir)).toEqual([]);
-    expect(await place.keeper.link(unfinished)).toBeUndefined();
-    expect(await place.keeper.link(finished)).toMatchObject({ expiresInS: 300 });
+    expect(await place.keeper.read(unfinished)).toBeUndefined();
+    expect(await place.keeper.read(finished)).toMatchObject({ contentType: "image/jpeg" });
     await restarted.close();
   });
 });
@@ -465,11 +478,11 @@ describe("what the desk remembers survives a restart and a second desk", () => {
     // A restarted desk and a second desk on the same store both refuse it.
     await expect(book(groveUsedTokens(store)).verifyUpload(ticket)).rejects.toThrow(/used/);
     await expect(book(groveUsedTokens(store)).verifyUpload(ticket)).rejects.toThrow(/used/);
-    const link = await set.worldRequest("link", randomUUID());
+    const link = await set.worldRequest("file", randomUUID());
     await expect(
-      book(groveUsedTokens(store)).verifyWorldRequest(link, "link"),
+      book(groveUsedTokens(store)).verifyWorldRequest(link, "file"),
     ).resolves.toBeDefined();
-    await expect(book(groveUsedTokens(store)).verifyWorldRequest(link, "link")).rejects.toThrow(
+    await expect(book(groveUsedTokens(store)).verifyWorldRequest(link, "file")).rejects.toThrow(
       /used/,
     );
 
@@ -617,7 +630,7 @@ describe("what the review found the store can leave behind", () => {
       .digest("hex");
     await place.kept.store.removeIf?.(token, { notWrittenAfter: Number.MAX_SAFE_INTEGER });
     await place.keeper.eraseHeld(id);
-    expect(await place.keeper.link(id)).toBeUndefined();
+    expect(await place.keeper.read(id)).toBeUndefined();
     expect(await place.scanItems()).toEqual([]);
   });
 
@@ -648,7 +661,7 @@ describe("what the review found the store can leave behind", () => {
     expect((await scan(place.kept.dir)).length).toBeGreaterThan(before);
     await place.keeper.tidy?.(0);
     expect((await scan(place.kept.dir)).length).toBe(before);
-    expect(await place.keeper.link(finished)).toMatchObject({ expiresInS: 300 });
+    expect(await place.keeper.read(finished)).toMatchObject({ contentType: "image/jpeg" });
   });
 
   it("two identical uploads get different blobs, and erasing one while the other finishes leaves the other whole", async () => {
@@ -664,7 +677,9 @@ describe("what the review found the store can leave behind", () => {
       desk.intake(await set.worldTicket({ kind: "sound", mode: "invited" }), sound.slice());
     const first = await send();
     if (!("status" in first)) throw new Error("the recording passes");
-    const firstLink = await place.keeper.link(first.item);
+    const hashOf = async (id: string) =>
+      (await openFiles(place.kept.store).latest(`items/${id}`))?.hash ?? "";
+    const firstHash = await hashOf(first.item);
     // The second copy's bytes are written; its name isn't yet when the first is erased.
     const naming = gate((key) => key.startsWith("names/items/"), true);
     keptGates.push(naming);
@@ -674,11 +689,10 @@ describe("what the review found the store can leave behind", () => {
     naming.open();
     const second = await finishing;
     if (!("status" in second)) throw new Error("the second recording passes");
-    const secondLink = await place.keeper.link(second.item);
-    const hashOf = (url = "") => /sha256\/([0-9a-f]{64})/.exec(url)?.[1] ?? "";
-    expect(hashOf(secondLink?.url)).not.toBe("");
-    expect(hashOf(secondLink?.url)).not.toBe(hashOf(firstLink?.url));
-    expect(await place.kept.store.has(hashOf(secondLink?.url))).toBe(true);
+    const secondHash = await hashOf(second.item);
+    expect(secondHash).not.toBe("");
+    expect(secondHash).not.toBe(firstHash);
+    expect(await place.kept.store.has(secondHash)).toBe(true);
     await desk.erase(await set.worldRequest("erase", second.item));
     await desk.close();
     expect(await place.scanItems()).toEqual([]);

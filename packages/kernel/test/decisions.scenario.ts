@@ -138,6 +138,10 @@ export interface UtilitySpec extends WellbeingSpec {
     shelfLifeMs: number,
     arrivedAt: number,
   ])[];
+  /** The pack's `wants`, what holds things, and the small things there are to want. */
+  readonly wants?: readonly Loose[];
+  readonly holds?: Readonly<Record<string, Loose>>;
+  readonly things?: readonly Loose[];
 }
 
 export const DEFAULT_UTILITY: UtilityValues = {
@@ -254,9 +258,13 @@ export function utilitySample(spec: UtilitySpec): Loose {
       ? { shelter: { rainProtection: item.protection ?? 0 } }
       : { resource: { kind: item.kind, quantity: item.quantity ?? 0 } }),
   }));
-  sample.initialState.entities = [...items, ...actors].sort((left, right) =>
-    compare(left.objectId, right.objectId),
-  );
+  if (spec.wants !== undefined) sample.pack.policy.utility.wants = spec.wants;
+  sample.initialState.entities = [...items, ...actors, ...(spec.things ?? [])]
+    .map((entity) => {
+      const containment = spec.holds?.[entity.objectId];
+      return containment === undefined ? entity : { ...entity, containment };
+    })
+    .sort((left, right) => compare(left.objectId, right.objectId));
   if (spec.perishables !== undefined) {
     sample.pack.policy.ecology = {
       schemaVersion: 1,
