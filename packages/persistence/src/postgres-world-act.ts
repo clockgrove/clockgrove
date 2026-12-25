@@ -1,13 +1,23 @@
-import type {
-  RuntimeAuthorizationContext,
-  RuntimeAuthorizationScope,
-  StoredJournalOutcome,
+import {
+  NO_PRIVACY_CEILING,
+  type RuntimeAuthorizationContext,
+  type RuntimeAuthorizationScope,
+  type StoredJournalOutcome,
 } from "@clockgrove/application";
 import type { CommandId, PrincipalId, WorldModeState } from "@clockgrove/contracts";
-import { decodeStoredOutcome } from "./postgres-journal.js";
-import { type PostgreSqlClient, withClientStatement } from "./postgres-transaction.js";
+import { decodeStoredOutcome, PostgreSqlJournal } from "./postgres-journal.js";
+import {
+  type PostgreSqlClient,
+  withClientStatement,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 import { record, text } from "./postgres-world-command.js";
-import { routeOf, type WorldOwnerRoute } from "./postgres-world-owner.js";
+import { worldMode } from "./postgres-world-modes.js";
+import {
+  PostgreSqlWorldOwnerReader,
+  routeOf,
+  type WorldOwnerRoute,
+} from "./postgres-world-owner.js";
 
 /** Who asks what for one world act. */
 export interface WorldActQuestion {
@@ -48,14 +58,15 @@ export type WorldActAnswer<TResult> =
 /**
  * Everything an act asks before it reaches its place (issue 2051), in one statement and so one round
  * trip: `clockgrove.prepare_world_act` installs the caller for its own transaction, as
- * `withClientTransaction` would, and reads under the same row security. A call that fails refuses the act.
+ * `withClientTransaction` would, and reads under the same row security. A call that fails refuses
+ * the act, except on a database not yet upgraded to have the function (`beforeUpgrade`).
  */
 export async function askForWorldAct<TResult>(
   client: PostgreSqlClient,
   question: WorldActQuestion,
 ): Promise<WorldActAnswer<TResult>> {
   const { scope, principalId, commandId } = question;
-  const { rows } = await withClientStatement(
+  const asked = withClientStatement(
     client,
     "SELECT * FROM clockgrove.prepare_world_act($1, $2, $3, $4, $5, $6, $7, $8::bytea, $9, $10)",
     [
@@ -71,6 +82,13 @@ export async function askForWorldAct<TResult>(
       question.correlationId ?? null,
     ],
   );
+  let rows: readonly unknown[];
+  try {
+    ({ rows } = await asked);
+  } catch (error) {
+    if (!(await beforeUpgrade(client, error))) throw error;
+    return askApart(client, question);
+  }
   const row = record(rows[0], "world act preparation");
   if (row.tenant_member !== true) return { tenantMember: false };
   return {
@@ -109,4 +127,69 @@ function bytesOf(value: unknown): Uint8Array {
   if (!(value instanceof Uint8Array))
     throw new TypeError("PostgreSQL returned malformed command bytes");
   return new Uint8Array(value);
+}
+
+/**
+ * Whether `error` is the missing function of a database that has not run this change's upgrade: the
+ * Worker may serve one (`schema-upgrade.journey.postgres.test.ts`). The upgrade also leaves
+ * `answers_world_acts`, so once it has run a missing function is a failure like any other.
+ */
+async function beforeUpgrade(client: PostgreSqlClient, error: unknown): Promise<boolean> {
+  if ((error as { readonly code?: unknown } | null)?.code !== "42883") return false;
+  const { rows } = await withClientStatement(
+    client,
+    "SELECT to_regprocedure('clockgrove.answers_world_acts()') IS NULL AS before",
+    [],
+  );
+  return record(rows[0], "world act upgrade").before === true;
+}
+
+/** The same questions one by one, without the place: whoever needs it then asks for it. */
+async function askApart<TResult>(
+  client: PostgreSqlClient,
+  question: WorldActQuestion,
+): Promise<WorldActAnswer<TResult>> {
+  const { scope, principalId, commandId, neededCommandId, correlationId } = question;
+  const authorization = {
+    tenantId: scope.tenantId,
+    principalId,
+    ...(correlationId === undefined ? {} : { correlationId }),
+    privacyCeiling: NO_PRIVACY_CEILING,
+  };
+  const reader = new PostgreSqlWorldOwnerReader(client);
+  const { tenantMember, standing } = await reader.callerStanding(
+    authorization,
+    scope,
+    question.externalIdentityId,
+  );
+  if (!tenantMember) return { tenantMember: false };
+  const journal = new PostgreSqlJournal(client);
+  const receiptOfCommand = async (id: CommandId, accepted?: Uint8Array) => {
+    const commandBytes = accepted ?? (await journal.storedCommandBytes(authorization, id));
+    if (commandBytes === undefined) return undefined;
+    const outcome = await journal.storedOutcome<TResult>(authorization, id, commandBytes);
+    if (outcome === undefined) return accepted === undefined ? { commandBytes } : undefined;
+    return { commandBytes, outcome };
+  };
+  const needed =
+    neededCommandId === undefined ? undefined : await receiptOfCommand(neededCommandId);
+  const receipt = await receiptOfCommand(commandId, question.commandBytes);
+  const decided = receipt !== undefined && "outcome" in receipt;
+  return {
+    tenantMember,
+    ...(standing === undefined ? {} : { standing }),
+    ...(receipt === undefined ? {} : { receipt }),
+    ...(needed === undefined
+      ? {}
+      : {
+          needed: {
+            commandBytes: needed.commandBytes,
+            committed: "outcome" in needed && needed.outcome?.status === "committed",
+          },
+        }),
+    ready: !decided && (await reader.isReady(authorization, scope)),
+    mode: decided
+      ? { mode: "active", reason: null }
+      : await withClientTransaction(client, { authorization }, () => worldMode(client, scope)),
+  };
 }

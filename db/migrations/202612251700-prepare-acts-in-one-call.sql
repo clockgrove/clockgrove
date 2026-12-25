@@ -97,3 +97,9 @@ END;
 $$;
 REVOKE ALL ON FUNCTION clockgrove.prepare_world_act(text, text, text, text, text, text, text, bytea, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.prepare_world_act(text, text, text, text, text, text, text, bytea, text, text) TO clockgrove_runtime;
+-- Says that this database can answer: a Worker that meets one without the function above asks its
+-- questions apart only where this one is absent too (`beforeUpgrade`, postgres-world-act.ts), which
+-- looks its name up in the catalog. Nobody runs it.
+CREATE FUNCTION clockgrove.answers_world_acts() RETURNS boolean
+    LANGUAGE sql IMMUTABLE SET search_path TO pg_catalog AS $$ SELECT true $$;
+REVOKE ALL ON FUNCTION clockgrove.answers_world_acts() FROM PUBLIC;
