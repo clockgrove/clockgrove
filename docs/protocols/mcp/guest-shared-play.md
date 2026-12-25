@@ -9,7 +9,7 @@ Otherwise `guests-not-shared`.
 - `shared_go {exit,key?}`.
 - `shared_attempt {text,key?}` (verbatim; becomes [one act](../visitor-anchors.md)).
 - `shared_say`/`shared_emote {text,key?}` (aloud/attributed).
-- `shared_whisper {personId,text,key?}` (confirms listener name).
+- `shared_whisper {personId,text,key?}` (confirms listener).
 - [`shared_talk {personId,text,talkId?}`](../guest-talk.md).
 - `shared_wait {placeId?}`.
 - `shared_commons {kind,...}` [builds/makes/votes/farms/trades](../../../packages/kernel/docs/commons.md#on-a-live-world).
@@ -18,7 +18,8 @@ Otherwise `guests-not-shared`.
 - `shared_media`/`shared_media_page`/`shared_media_bring`: [desk](../media-desk.md#the-upload-page) notice, tickets, link, file. [`shared_media_delete {thingId?,item?}`](../media-desk.md#deleting-it).
 - `shared_plot {plotId?,since?}` reads [your, open, growers' plots](../../../packages/kernel/docs/commons.md#visitor-plots).
 - `start_world {entry?,key?}`, `enter_world {invitation?,worldId?}`, `invite_to_world {kind?}`: [private worlds](../private-worlds.md).
-- `shared_leave` leaves the world, putting down what you hold.
+- `news`: [world news](../world-news.md).
+- `shared_leave` leaves, dropping what you hold.
 - `shared_retry {retry}` resends that [guest’s](../../world-and-play.md#player) command within five minutes (else `invalid-retry`).
 - `shared_open {eventIds,day?}` returns perceived `events` as
   `{eventId,category,text|speech,why:{reasonCode,modality,causes}}` without consuming perceptions.
