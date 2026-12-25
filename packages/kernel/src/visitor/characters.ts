@@ -1,8 +1,14 @@
-import type { ObjectId, SpaceId } from "@clockgrove/contracts";
-import { isCharacter, pendingTaskOf, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  isCharacter,
+  pendingTaskOf,
+  type WorldEntity,
+  type WorldState,
+  withContents,
+} from "@clockgrove/domain";
 import { bodyKind, bodyOf, type CarryingMap, capital, thingName, wayDenial } from "./loads.js";
 import type { VisitorMap } from "./map.js";
-import type { MobilityState } from "./possessions.js";
+import { type InstalledMap, type MobilityState, resolve } from "./possessions.js";
 import { visitorItemById } from "./things.js";
 
 type Exit = VisitorMap["spaces"][number]["exits"][number];
@@ -90,12 +96,37 @@ export function climbDenial(
 }
 
 /**
+ * Whether the pack's mobility lets a character take `things` to `to`: every binding on them and on
+ * the rooms, and each one's ceiling, as when a visitor carries them. A pack without it says nothing.
+ */
+function mayTake(
+  policy: InstalledMap,
+  character: WorldEntity,
+  things: readonly WorldEntity[],
+  to: SpaceId,
+) {
+  if (!policy.mobility || things.length === 0) return true;
+  const ceilings = new Map(policy.mobility.archetypes.map(({ id, mobility }) => [id, mobility]));
+  const held = things.some((thing) => {
+    const fixed = thing.containment?.kind === "object" ? "anchored" : "world";
+    return (
+      visitorItemById(policy, thing.objectId) !== undefined &&
+      (ceilings.get(bodyKind(thing)) ?? fixed) !== "world"
+    );
+  });
+  if (held) return false;
+  const { objectId, spaceId } = character;
+  const bearer = { spaceId, personaId: objectId as string as WorldPersonaId, roles: [] };
+  return resolve(policy, bearer, { kind: "crossSpace", spaceId: to }, things).denial === null;
+}
+
+/**
  * Who and what goes along when a character's own rule sends it to `to`: what it holds, and whoever
  * it leads with what they hold. Undefined when one of them stays in the room or cannot take any way
- * there, as when a visitor leads or asks them.
+ * there, or something with them may not leave, as when a visitor leads or asks them.
  */
 export function goingAlong(
-  policy: CarryingMap,
+  policy: InstalledMap,
   { state, possessions }: MobilityState,
   character: WorldEntity,
   to: SpaceId,
@@ -112,6 +143,9 @@ export function goingAlong(
   });
   if (walkers.some(({ body }) => staysInRoom(policy, body))) return undefined;
   const all = walkers.flatMap(({ cargo }) => cargo);
+  const crossing = withContents(state.entities, all);
+  const things = state.entities.filter(({ objectId }) => crossing.has(objectId));
+  if (!mayTake(policy, character, things, to)) return undefined;
   const takes = (exit: Exit) =>
     walkers.every(({ body, cargo }) => {
       if (climbDenial(policy, body, exit)) return false;

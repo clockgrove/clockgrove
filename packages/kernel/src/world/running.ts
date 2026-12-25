@@ -421,7 +421,12 @@ export function runWorld(
         : [];
       const reason = PROMISED_REASON;
       const brokenOff = goes
-        ? exchangesBrokenOff(current(), moving, { objectId: promise.promisorId, reason })
+        ? exchangesBrokenOff(
+            current(),
+            moving,
+            { objectId: promise.promisorId, reason },
+            promise.deadline,
+          )
         : [];
       const size = leaving.reduce(
         (sum, actor) => sum + integrationEvents(actor, at),

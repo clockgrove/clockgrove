@@ -7,7 +7,12 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import { createWorldState, openExchanges, type WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
-import { executeWorldKernel, type WorldKernelInput, worldPerceptions } from "../src/index.js";
+import {
+  createWorldSchedules,
+  executeWorldKernel,
+  type WorldKernelInput,
+  worldPerceptions,
+} from "../src/index.js";
 import { FOUNDERS_SPEC, lifeChain, lifeWorld } from "./lifecycle.scenario.js";
 import { movementInput, mover, spatialFixture, startPayload, toPose } from "./spatial.scenario.js";
 
@@ -160,4 +165,87 @@ it("shows a walk's stop and start to whoever is near by then, not to who has wal
     );
   expect(observers("movement.interrupted")).toEqual(new Set(["idler"]));
   expect(observers("movement.started")).toEqual(new Set(["idler"]));
+});
+
+it("shows a walk cut short by a thing carried away only to whoever is near where it stops", async () => {
+  const needs = {
+    hunger: 0,
+    wetness: 0,
+    integratedAt: 0n,
+    hungerRemainder: 0n,
+    wetnessRemainder: 0n,
+  };
+  const chasing = { kind: "investigate", targetObjectId: "bag" };
+  const base = await spatialFixture([
+    mover("bag", [0n, 0n]),
+    mover("carrier", [0n, 0n], talker),
+    mover("idler", [0n, 0n], talker),
+    mover("seeker", [0n, 0n], talker),
+    mover("walker", [0n, 0n], talker),
+  ]);
+  const { simulationTime } = base.partition.state;
+  const run = (state: WorldState, type: string, payload: object, more: object = {}) => {
+    const partition = { ...base.partition, revision: state.revision, state };
+    const outcome = executeWorldKernel(
+      movementInput({ ...base, ...more, partition }, type, { schemaVersion: 1, ...payload }, type),
+      { mode: "test" },
+    );
+    if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+    return outcome.result;
+  };
+  const walk = (
+    state: WorldState,
+    objectId: string,
+    x: bigint,
+    y: bigint,
+    unitsPerSecond: bigint,
+  ) =>
+    run(state, "movement.start", {
+      ...startPayload(objectId, toPose(x, y), { observeUntil: simulationTime }),
+      unitsPerSecond,
+    }).state;
+  const seeking = walk(base.partition.state, "seeker", 8000n, 0n, 800n);
+  const walking = walk(seeking, "walker", 0n, 6000n, 1500n);
+  // A second on, the seeker is at (800, 0) and the walker at (0, 1500): 1.7 metres apart.
+  const before = createWorldState({
+    ...walking,
+    simulationTime: (simulationTime + 1000n) as SimTimeMs,
+    entities: walking.entities.map((entity) =>
+      entity.objectId === "seeker" ? { ...entity, needs, selectedAction: chasing } : entity,
+    ),
+  } as never);
+  if (base.input.kind !== "command") throw new Error("command fixture required");
+  const by = { effectiveActorId: "carrier" };
+  const { command } = base.input;
+  const { frameId } = before.spatialFrames[0]!;
+  const gone = run(
+    before,
+    "character.go",
+    { toSpaceId: "yard", reason: "The bell." },
+    {
+      attribution: { ...base.attribution, ...by },
+      input: {
+        kind: "command",
+        command: { ...command, attribution: { ...command.attribution, ...by } },
+      },
+      schedules: createWorldSchedules(before, base.pack.pack, base.ids),
+      byCharacter: true,
+      along: ["bag"],
+      rooms: [
+        { id: "zone", frameId, exits: ["yard"] },
+        { id: "yard", frameId, exits: [] },
+      ],
+    },
+  );
+  const [stopped] = gone.events;
+  expect(stopped).toMatchObject({
+    type: "movement.interrupted",
+    payload: { objectId: "seeker" },
+  });
+  const seen = worldPerceptions(
+    before,
+    [{ eventId: "stopped", commandId: "goes", kernelEvent: stopped! }],
+    within("sight"),
+  );
+  expect(new Set(seen.map(({ draft }) => draft.actorId))).toEqual(new Set(["idler"]));
 });

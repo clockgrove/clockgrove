@@ -2,7 +2,6 @@ import { DISCLOSURE_POLICY_TYPE, decodeDisclosurePolicy } from "@clockgrove/cont
 import {
   BeliefPolicyError,
   beliefPolicyOf,
-  characterRooms,
   consolidationPolicyOf,
   perceptionPolicyOf,
   RelationshipPolicyError,
@@ -88,7 +87,13 @@ export function scenarioContext(
     cognition,
     ...(visitors === undefined
       ? {}
-      : { rooms: characterRooms(parseVisitorPolicy(visitors), pack.spaces) }),
+      : {
+          visitorMap: {
+            ...parseVisitorPolicy(visitors),
+            ...(pack.facts && { facts: pack.facts }),
+            spaceDefinitions: pack.spaces,
+          },
+        }),
     ...(disclosure === undefined ? {} : { disclosure: decodeDisclosurePolicy(disclosure.value) }),
   };
 }

@@ -19,7 +19,6 @@ import {
 import { MAX_SCRIPTED_ENTRIES, type WorldBehaviorPack, type WorldEntity } from "@clockgrove/domain";
 import type {
   BeliefPolicy,
-  CharacterRoom,
   RelationshipPolicy,
   UtilityDecisionResolution,
   WorldKernelInput,
@@ -254,8 +253,8 @@ export interface WorldCommandJournal {
 export interface WorldBehaviorSource {
   /** Read from the same installed resources as behaviorFor. */
   visitorPolicyFor?(): Promise<InstalledVisitorPolicy["policy"] | undefined>;
-  /** The rooms a character's own rule may send it between, from the same resources. */
-  roomsFor?(): Promise<readonly CharacterRoom[] | undefined>;
+  /** The pack's rooms, which a character's own rule may send it between, from the same resources. */
+  spacesFor?(): Promise<InstalledVisitorPolicy["spaceDefinitions"]>;
   /** The pack's plain facts, which say what a body can climb and what it bears. */
   visitorFactsFor?(): Promise<InstalledVisitorPolicy["facts"]>;
   behaviorFor(scope: {

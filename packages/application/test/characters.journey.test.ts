@@ -20,7 +20,6 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
-  characterRooms,
   createDeterministicIdSource,
   createWorldSchedules,
   emptyVisitorSenses,
@@ -217,7 +216,7 @@ async function live(
       visitors: { policy: map, contentHash: pack.contentHash, spaceDefinitions, facts: says },
       behavior: {
         behaviorFor: async () => ({ ...pack, policy: rules }) as never,
-        roomsFor: async () => characterRooms(map as never, spaceDefinitions),
+        spacesFor: async () => spaceDefinitions,
         visitorFactsFor: async () => says,
       },
       journal: {
@@ -728,6 +727,12 @@ it("finishes a talk before it goes as asked or promised, or tells its player why
   const left = await live("world.advance", budget, still, [], { schedules: idleSchedules(still) });
   expect(left.of("keeper")?.spaceId).toBe("yard");
   expect(left.ended).toEqual([["keeper", "bo", "character", "I promised to go."]]);
+  // Nobody said another word: the talk has lapsed by then, and there is no one to tell.
+  const quiet = await live("world.advance", budget, later.state, [], {
+    schedules: idleSchedules(later.state),
+  });
+  expect(quiet.refusal).toBeUndefined();
+  expect([quiet.of("keeper")?.spaceId, quiet.ended]).toEqual(["yard", []]);
 });
 
 it("tells whoever talks with a led animal that it is led away", async () => {
@@ -765,6 +770,26 @@ it("sends a character by its own rule with what it holds and leads, unless it is
   const kinds = [...policy.mobility.archetypes, { id: "dog-kind", mobility: "space" }];
   const kept = { ...policy, mobility: { ...policy.mobility, archetypes: kinds } };
   expect((await goes("yard", state, "keeper", kept)).refusal?.[0]).toBe("precondition-failed");
+  // Nor does it go with what the pack lets nobody take out: held by it or by the dog, or from the room.
+  const { mobility } = policy;
+  const deny = (scopeType: string, scopeId: string) => {
+    const stay = { policyId: "stay", policyVersion: "1", rules: { crossSpace: "deny" } };
+    const bindings = [...mobility.bindings, { ...stay, scopeType, scopeId }];
+    return { ...policy, mobility: { ...mobility, bindings } };
+  };
+  for (const map of [
+    deny("object", "lamp"),
+    deny("object", "stone"),
+    deny("archetype", "lamp-kind"),
+    deny("space", hall),
+  ]) {
+    const stayed = await goes("yard", state, "keeper", map);
+    expect([stayed.refusal?.[0], stayed.of("keeper")?.spaceId]).toEqual([
+      "precondition-failed",
+      undefined,
+    ]);
+  }
+  expect((await goes("yard", state, "keeper", deny("object", "ham"))).refusal).toBeUndefined();
 
   expect((await goes("yard", onLead, "dog")).refusal?.[0]).toBe("precondition-failed");
   const promised = await ask({ kind: "go", exit: "north" }, "keeper", state);

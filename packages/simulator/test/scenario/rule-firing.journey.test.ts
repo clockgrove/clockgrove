@@ -12,6 +12,7 @@ import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
 import { evaluateEquivalence } from "../../src/scenario/compare.js";
 import { SCENARIO_RULE_TREE_BUDGET } from "../../src/scenario/engine.js";
 import { loadPack, WORLDS_ROOT } from "../conformance/pack-source.js";
+import { BELL_REASON, buildBellWorldSource } from "../fixtures/visitor-world.js";
 import { ports, runOk } from "./harness.js";
 
 type Rec = Record<string, any>;
@@ -452,5 +453,96 @@ describe("a character's rule on what it perceives", () => {
     });
     expect(new Set(shut.flat().map(([ruleId]: [string]) => ruleId)).size).toBe(1);
     expect(shut[1]).toEqual(shut[0]);
+  }, 120_000);
+
+  it("sends a character only where the pack's visitor policy lets it leave, as the world does", async () => {
+    // The pilot sees itself set out, and goes up to the tower: unless a binding keeps it in its room.
+    const goes = async (kept: boolean) => {
+      const source = await buildBellWorldSource();
+      const { manifest, resources } = source;
+      const put = (path: string, value: unknown) => {
+        const bytes = encodeResource(value);
+        resources[path] = bytes;
+        return sha256Hex(bytes);
+      };
+      const id = "beacon.pilot-climbs";
+      const text = (value: string) => ({ op: "literal", type: "string", value });
+      const path = `rules/${id}.json`;
+      const rule = {
+        schemaVersion: 1,
+        id,
+        version: 1,
+        trigger: {
+          kind: "perception",
+          characterId: "beacon.pilot",
+          sense: "sight",
+          eventType: "movement.started",
+          aboutId: "beacon.pilot",
+        },
+        bindings: [],
+        condition: null,
+        intents: [
+          {
+            commandType: "character.go",
+            commandVersion: 1,
+            payload: { toSpaceId: text("beacon.tower"), reason: text(BELL_REASON) },
+          },
+        ],
+        budget: { maxDepth: 2, maxFanout: 1, cooldownMs: 0n },
+      };
+      manifest.rules.push({ id, version: 1, path, sha256: put(path, rule) });
+      const visitors = decodeResource(resources["policies/visitors.json"]!, "visitors") as Rec;
+      if (kept)
+        visitors.mobility.bindings.push({
+          policyId: "stay",
+          policyVersion: "1",
+          scopeType: "object",
+          scopeId: "beacon.pilot",
+          rules: { crossSpace: "deny" },
+        });
+      const entry = manifest.policies.find((item: Rec) => item.path === "policies/visitors.json");
+      entry.sha256 = put("policies/visitors.json", visitors);
+      const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
+      if (!built.ok) throw new Error(`bell build failed: ${JSON.stringify(built.error)}`);
+      const pilot = decodeResource(resources["actors/pilot.json"]!, "pilot") as Rec;
+      const { space } = pilot.placement;
+      const room = manifest.spaces.find((item: Rec) => item.id === space.id);
+      const { frame } = decodeResource(resources[room.path]!, room.path) as Rec;
+      const pose = {
+        frameId: frame.frameId,
+        frameVersion: frame.version,
+        coordinates: [500n, 500n],
+      };
+      const { bundle } = await runOk({
+        artifact: built.value.artifact,
+        source,
+        scenario: {
+          kind: "clockgrove.scenario",
+          schemaVersion: 1,
+          name: "pilot-climbs",
+          pack: { id: manifest.id, version: manifest.version },
+          steps: [
+            {
+              kind: "command",
+              key: "sets-out",
+              type: "movement.start",
+              version: 1,
+              payload: {
+                objectId: "beacon.pilot",
+                destination: { kind: "pose", pose },
+                unitsPerSecond: 100n,
+              },
+            },
+          ],
+        },
+      });
+      const run = (bundle as Rec).runs[0];
+      expect(run.replay.matches).toBe(true);
+      const [firing] = run.rules.firings.filter(({ ruleId }: Rec) => ruleId === id);
+      const left = run.events.some(({ type }: Rec) => type === "character.left");
+      return [firing.disposition, firing.path, left];
+    };
+    expect(await goes(false)).toEqual(["committed", undefined, true]);
+    expect(await goes(true)).toEqual(["refused", "payload.toSpaceId", false]);
   }, 120_000);
 });

@@ -94,8 +94,6 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
-  type CharacterRoom,
-  characterRooms,
   commonsVisitorMap,
   emptyVisitorSenses,
   executeWorldKernel,
@@ -2919,7 +2917,7 @@ export class PostgreSqlCommandOwner {
       | Promise<{
           pack: WorldBehaviorPack;
           visitorPolicy: ReturnType<typeof visitorPolicyOf>;
-          rooms: readonly CharacterRoom[] | undefined;
+          spaces: ReturnType<typeof installedSpaces> | undefined;
           perception: WorldPerceptionPolicy | undefined;
           beliefs: BeliefPolicy | undefined;
           relationships: RelationshipPolicy | undefined;
@@ -2948,7 +2946,7 @@ export class PostgreSqlCommandOwner {
       behavior: {
         behaviorFor: async () => (await read()).pack,
         visitorPolicyFor: async () => (await read()).visitorPolicy,
-        roomsFor: async () => (await read()).rooms,
+        spacesFor: async () => (await read()).spaces,
         visitorFactsFor: async () =>
           this.reader.installedFacts(authorization, scope, (await read()).pack),
       },
@@ -3101,7 +3099,7 @@ export class PostgreSqlCommandOwner {
     return {
       pack,
       visitorPolicy,
-      rooms: visitorPolicy && characterRooms(visitorPolicy, installedSpaces(installed)),
+      spaces: visitorPolicy && installedSpaces(installed),
       perception,
       beliefs: worldBeliefPolicy(perception, resources),
       relationships: worldRelationshipPolicy(perception, resources),

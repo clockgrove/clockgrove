@@ -17,8 +17,8 @@ import {
 } from "@clockgrove/domain";
 import {
   type BeliefPolicy,
-  type CharacterRoom,
   canonicalBytes,
+  characterRooms,
   createDeterministicIdSource,
   emptyVisitorSenses,
   executeWorldKernel,
@@ -137,7 +137,7 @@ export function runKernel(
   firing?: {
     readonly id: RuleFiringId;
     readonly perceivedEventId: EventId | undefined;
-    readonly rooms: readonly CharacterRoom[] | undefined;
+    readonly spaces: InstalledVisitorPolicy["spaceDefinitions"];
     readonly facts: InstalledVisitorPolicy["facts"];
   },
   authoringDefinitions?: WorldKernelInput["branchAuthoringDefinitions"],
@@ -269,7 +269,8 @@ export function runKernel(
       ...(learned === undefined ? {} : { learnedCognition: learned }),
       ...(locked.witnessedLead === undefined ? {} : { witnessedLead: locked.witnessedLead }),
       ...(firing?.perceivedEventId && { byCharacter: true }),
-      ...(firing?.rooms && { rooms: firing.rooms }),
+      ...(placementPolicy &&
+        firing?.spaces && { rooms: characterRooms(placementPolicy, firing.spaces) }),
       ...outOfReach(
         behavior.policy.utility?.wants,
         (id) =>
@@ -335,6 +336,7 @@ export function runKernel(
       ? alongWith(command, thingsOf(basis), readPlace, locked.holdings?.possessions ?? [], {
           ...placementPolicy,
           ...(firing?.facts && { facts: firing.facts }),
+          spaceDefinitions: firing?.spaces ?? [],
         })
       : [];
   if (going === undefined)

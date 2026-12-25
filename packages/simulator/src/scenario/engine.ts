@@ -12,6 +12,7 @@ import {
   decodeRuleFiringId,
   type EpisodeRecordedPayload,
   isAuthoringCommandType,
+  type SpaceId,
 } from "@clockgrove/contracts";
 import {
   type AuthoringDefinitions,
@@ -32,8 +33,8 @@ import {
   addResourceQuantityChanges,
   type BeliefHistoryRevision,
   type BeliefPolicy,
-  type CharacterRoom,
   canonicalBytes,
+  characterRooms,
   checkResourceQuantityConservation,
   checkWorldTransitionInvariants,
   createDeterministicIdSource,
@@ -42,6 +43,7 @@ import {
   evaluateRules,
   executeWorldKernel,
   foldWorldCognition,
+  goingAlong,
   kernelEventAbout,
   LiveWorld,
   learnedCognition,
@@ -178,8 +180,10 @@ export interface PlanContext {
   /** Internal, for tests at the bound: a lower reaction-tree budget; absent for the default. */
   readonly ruleTreeBudget?: number;
   readonly disclosure?: DisclosurePolicy;
-  /** The rooms a character's own rule may send it between, from the pack's visitor policy. */
-  readonly rooms?: readonly CharacterRoom[];
+  /** The pack's visitor policy with its facts and rooms: where a character may go, and with what. */
+  readonly visitorMap?: Parameters<typeof goingAlong>[0] & {
+    readonly spaceDefinitions: Parameters<typeof characterRooms>[1];
+  };
   /**
    * The pack's cognitive actors (its perception policy), belief policy and relationship policy, or
    * null for a pack that declares none: then no cognition is settled and the run records none.
@@ -1290,6 +1294,27 @@ export function createPlanExecution(
     return heldLearned === null ? learned : heldLearned.value;
   }
 
+  /**
+   * The rooms a character may walk between and what goes along, as the world's own commands judge
+   * them; no rooms, so that the kernel refuses it, when it may not go. A scenario has no visitors, so
+   * nobody holds anything: what goes along is inside whoever goes.
+   */
+  function goingFrom(state: WorldState, command: WorldCommand, by: AttributionEnvelope) {
+    const map = ctx.visitorMap;
+    if (map === undefined) return {};
+    const { toSpaceId } = command.payload as { readonly toSpaceId?: SpaceId };
+    const character = state.entities.find(({ objectId }) => objectId === by.effectiveActorId);
+    const along =
+      character === undefined || toSpaceId === undefined
+        ? []
+        : goingAlong(map, { state, possessions: [] }, character, toSpaceId);
+    if (along === undefined) return { rooms: [] };
+    return {
+      rooms: characterRooms(map, map.spaceDefinitions),
+      ...(along.length > 0 && { along }),
+    };
+  }
+
   function kernelInput(
     command: WorldCommand,
     continuation: unknown,
@@ -1356,9 +1381,7 @@ export function createPlanExecution(
       ...(reads === undefined ? {} : { learnedCognition: reads }),
       ...(witnessed ? { witnessedLead: witnessed } : {}),
       ...(characterCommands.has(command) ? { byCharacter: true } : {}),
-      ...(ctx.rooms !== undefined && String(command.type) === "character.go"
-        ? { rooms: ctx.rooms }
-        : {}),
+      ...(String(command.type) === "character.go" ? goingFrom(state, command, by) : {}),
     } as unknown as WorldKernelInput;
   }
 

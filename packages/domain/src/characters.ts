@@ -114,14 +114,16 @@ const LED_AWAY = "I am being led away.";
 
 /**
  * The ends of every exchange of those in `gone`, who leave the room: `goer` for its own `reason`,
- * and the rest because it leads them.
+ * and the rest because it leads them. `time` is when they go, where the state is of before then: an
+ * exchange that has lapsed by then has no end to tell.
  */
 export function exchangesBrokenOff(
   state: Pick<WorldState, "exchanges" | "simulationTime">,
   gone: ReadonlySet<string>,
   goer?: { readonly objectId: ObjectId; readonly reason: string },
+  time: bigint = state.simulationTime,
 ): readonly Extract<CharacterEventData, { type: "exchange.ended" }>[] {
-  return openExchanges(state).flatMap(({ actorId, personaId }) => {
+  return openExchanges(state, time).flatMap(({ actorId, personaId }) => {
     if (!gone.has(actorId)) return [];
     const reason = actorId === goer?.objectId ? goer.reason : LED_AWAY;
     return [

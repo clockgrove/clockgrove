@@ -67,7 +67,7 @@ export async function runWorldCommand(
         })
       : undefined;
   const goes = behavior !== undefined && command.type === "character.go";
-  const rooms = goes ? await ports.behavior.roomsFor?.() : undefined;
+  const spaces = goes ? await ports.behavior.spacesFor?.() : undefined;
   const facts = goes ? await ports.behavior.visitorFactsFor?.() : undefined;
   const worldScope = {
     tenantId: command.target.tenantId,
@@ -195,7 +195,7 @@ export async function runWorldCommand(
           request.ruleFiringId && {
             id: request.ruleFiringId,
             perceivedEventId: request.perceivedEventId,
-            rooms,
+            spaces,
             facts,
           },
           ports.branchAuthoringDefinitions,

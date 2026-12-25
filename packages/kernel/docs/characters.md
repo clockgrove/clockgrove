@@ -116,7 +116,7 @@ of attention.
 | --- | --- | --- |
 | `character.turn` | `towardId` | the thing is not in the character's room |
 | `character.call` | `text`, at most 512 characters | |
-| `character.go` | `toSpaceId`, `reason` | no open exit of its room leads there; it is on a lead or has promised to go; it, or whoever it leads, cannot take the way ([leading](#leading)) |
+| `character.go` | `toSpaceId`, `reason` | no open exit of its room leads there; it is on a lead or has promised to go; it, or whoever it leads, cannot take the way ([leading](#leading)), or something they take may not leave the room under the mobility policy |
 | `portal.open`, `portal.close` | `portalId` | the door is not in the character's room |
 
 A rule may name any other catalogued command. Each runs as the character. A gone, dead or carried character is refused them all. `character.go` crosses one room by the ways of the
@@ -140,4 +140,4 @@ A character stays while a [player](../../../docs/world-and-play.md#player) talks
 
 Whispers, emotes and a member's private Talk open none.
 
-[word-budget]: # (1223)
+[word-budget]: # (1236)
