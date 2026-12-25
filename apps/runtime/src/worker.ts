@@ -45,6 +45,8 @@ import {
   runtimeLogRecord,
   type SafetyRuleName,
   safeMcpNetworkRefusal,
+  soundCue,
+  soundReceipt,
   speechReceipt,
   TokenRefusedError,
   VISITOR_ANSWER,
@@ -54,6 +56,7 @@ import {
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_SENSE,
+  VISITOR_SOUND,
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
@@ -1999,6 +2002,8 @@ export class RuntimeWorker {
         encodeCanonicalNode({ ...result, value: { ...result.value, ruling, ...extra } }),
         worldResultStatus(result),
       );
+    // A sound aimed at a resident is answered as words to it are, but it holds no words of theirs.
+    const sound = type === VISITOR_SOUND ? soundTo(payload) : undefined;
     if (resident) {
       const headers = new Headers(request.headers);
       headers.delete("content-length");
@@ -2010,22 +2015,28 @@ export class RuntimeWorker {
           ...scope,
           actorId: resident.id,
           messageId: attemptId,
-          text: payload.text,
+          text: sound ? sound.cue : payload.text,
         }),
       });
-      const answered = await this.guestTalk(talk, note, spaceId);
-      if (!answered.ok) return answered;
-      const value = { status: "committed", visitorSpaceId: spaceId, ruling };
-      const talked = { resident, answer: await answered.json() };
-      return jsonResponse(
-        encodeCanonicalNode({
-          commandId: attemptId,
-          outcome: "committed",
-          value: { ...value, talked },
-          events: [],
-        }),
-        200,
-      );
+      const answered = await this.guestTalk(talk, note, spaceId, sound);
+      if (answered?.ok) {
+        const value = { status: "committed", visitorSpaceId: spaceId, ruling };
+        const talked = { resident, answer: await answered.json() };
+        return jsonResponse(
+          encodeCanonicalNode({
+            commandId: attemptId,
+            outcome: "committed",
+            value: { ...value, talked },
+            events: [],
+          }),
+          200,
+        );
+      }
+      if (answered) return answered;
+      // No one there can take a turn: the sound is made, and heard, all the same.
+      delete note.code;
+      delete note.failureClass;
+      delete note.outcome;
     }
     const speech = typeof payload.text === "string" ? [payload.text] : undefined;
     const heard = speech ?? composed;
@@ -3299,12 +3310,22 @@ export class RuntimeWorker {
    * the author's plain line and no cause, unless moderation refused it: then no one speaks, and the
    * guest is told. Words a spent budget left unjudged are not kept: they get the plain line alone.
    */
+  private guestTalk(request: Request, note: RequestNote): Promise<Response>;
+  /** With a sound in place of a line, undefined when no turn could begin and nothing was done. */
+  private guestTalk(
+    request: Request,
+    note: RequestNote,
+    spaceId: SpaceId,
+    sound: SoundTo | undefined,
+  ): Promise<Response | undefined>;
   private async guestTalk(
     request: Request,
     note: RequestNote,
     /** The room the guest's words were said in, when they were chosen as talk there. */
     spaceId?: SpaceId,
-  ): Promise<Response> {
+    /** The sound the guest makes at the resident, which has no words. */
+    sound?: SoundTo,
+  ): Promise<Response | undefined> {
     try {
       const identified = await this.authenticator.identify(request.clone());
       const talk = decodeGuestTalkRequest(await request.clone().json());
@@ -3329,6 +3350,7 @@ export class RuntimeWorker {
       if (unsafe !== undefined) return unsafe;
       const talkId = guestTalkId(context.principalId, talk);
       const who = { ...context, personaId, worldMembershipId };
+      const first = sound ?? { type: "visitor.say", fields: { text: talk.text } };
       // A talk whose first line is recorded is answered as it was, though the resident died since.
       const begun = async () => {
         const said = await this.prepareVisitorCommand(
@@ -3337,19 +3359,24 @@ export class RuntimeWorker {
             who,
             correlationId: metadata.correlationId,
             id: `${talkId}:said`,
-            type: "visitor.say",
-            payload: { schemaVersion: 1, text: talk.text },
+            type: first.type,
+            payload: { schemaVersion: 1, ...first.fields },
           },
           context.principalId,
           identified.identity.externalIdentityId,
         );
         return said.stored?.value.status === "committed";
       };
-      const voice = await this.addressed(scope, actorId, context, note, begun);
-      if (voice instanceof Response) return voice;
+      const voice = await this.addressed(scope, actorId, context, note, begun).catch((error) => {
+        if (sound === undefined || !(error instanceof EntitySelectionUnavailableError)) throw error;
+        return this.observationRefusal(note, error);
+      });
+      // A sound already made at them is never made again.
+      if (voice instanceof Response) return sound && !(await begun()) ? undefined : voice;
       const { conversations: stores, turns: owners } = this.bindings;
       const plainLine = this.bindings.worldCommands?.plainLine;
       if (stores === undefined || owners === undefined || plainLine === undefined) {
+        if (sound && !(await begun())) return undefined;
         note.outcome = "unavailable";
         return jsonResponse({ error: "conversation_unavailable" }, 503);
       }
@@ -3374,7 +3401,8 @@ export class RuntimeWorker {
           suffix === "said" || suffix === "plain" ? spaceId : undefined,
         );
       const sayNote: RequestNote = { ids: {}, authorization: "not_evaluated" };
-      const say = await line("said", "visitor.say", { text: talk.text }, [talk.text], sayNote);
+      const heardWords = sound ? undefined : [talk.text];
+      const say = await line("said", first.type, first.fields, heardWords, sayNote);
       if (say instanceof Response && sayNote.spent !== true) return say;
       const said = say instanceof Response ? undefined : say;
       note.outcome = "committed";
@@ -4792,6 +4820,18 @@ function conversationTexts(route: ConversationRoute, body: unknown): string[] {
   return [text, title].filter((value): value is string => typeof value === "string");
 }
 
+/** A sound made at a resident: the command it is, and the server's words that tell the resident. */
+interface SoundTo {
+  readonly type: typeof VISITOR_SOUND;
+  readonly fields: { readonly action: unknown };
+  readonly cue: string;
+}
+
+function soundTo({ action }: VisitorOffer["payload"]): SoundTo {
+  const { kind } = action as { kind: Parameters<typeof soundCue>[0] };
+  return { type: VISITOR_SOUND, fields: { action }, cue: soundCue(kind) };
+}
+
 /** A command context's own field names, which its string leaves include. */
 const CONTEXT_KEYS: ReadonlySet<string> = new Set(["version", "correlationId", "requestId"]);
 
@@ -4922,6 +4962,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     }
     if (event.type === VISITOR_SPEECH) return speechReceipt(event);
     if (event.type === VISITOR_MEDIA) return mediaReceipt(event);
+    if (event.type === VISITOR_SOUND) return soundReceipt(event);
     if (event.type === VISITOR_MOBILITY) {
       // Witnesses, nested contents and policy scopes belong to the journal.
       const payload = { kind: (event.payload as { kind: string }).kind };
