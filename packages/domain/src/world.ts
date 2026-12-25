@@ -136,6 +136,8 @@ import {
 } from "./plots.js";
 import {
   type PromiseEventData,
+  samePromise,
+  taskDone,
   validateWorldPromise,
   validateWorldPromises,
   type WorldPromise,
@@ -288,9 +290,16 @@ export const useConditionSchema = z
     broken: z.literal(true).optional(),
     opened: z.literal(true).optional(),
     consumed: z.literal(true).optional(),
+    /** The lead this body is on, held by whoever holds that thing. */
+    lead: z.string().min(1).optional(),
+    /** Its wound is bound; a deeper one undoes it. */
+    bound: z.literal(true).optional(),
   })
-  .refine(({ mark, broken, opened, consumed, damageEventId }) =>
-    Boolean(mark || broken || ((opened || consumed) && damageEventId === undefined)),
+  .refine(({ mark, broken, opened, consumed, lead, bound, damageEventId }) =>
+    Boolean(
+      (!bound || mark) &&
+        (mark || broken || ((opened || consumed || lead) && damageEventId === undefined)),
+    ),
   )
   .readonly();
 
@@ -1586,12 +1595,14 @@ export function reducePlaceEvent(
       validateWorldPromises([event.payload]);
       if (
         event.payload.createdAt !== event.simulationTime ||
-        event.attribution.effectiveActorId !== event.payload.promisorId ||
+        // A visitor's own act records what a character promised to do for them.
+        (event.payload.task === undefined &&
+          event.attribution.effectiveActorId !== event.payload.promisorId) ||
         state.promises?.some((p) => p.promiseId === event.payload.promiseId)
       )
         throw new DomainValidationError("event.payload", "invalid promise creation");
       requireEntity(state, event.payload.promisorId);
-      requireEntity(state, event.payload.recipientId);
+      if (event.payload.task === undefined) requireEntity(state, event.payload.recipientId);
       return nextWorldState(state, {
         ...advanced,
         promises: [...(state.promises ?? []), event.payload].sort((a, b) =>
@@ -1605,10 +1616,9 @@ export function reducePlaceEvent(
       const promise = state.promises?.find((p) => p.promiseId === event.payload.promiseId);
       if (
         promise === undefined ||
-        Object.keys(promise).some(
-          (key) => promise[key as keyof WorldPromise] !== event.payload[key as keyof WorldPromise],
-        ) ||
-        (event.type === "social.promise-expired"
+        !samePromise(promise, event.payload) ||
+        (event.type === "social.promise-expired" ||
+        (event.type === "social.promise-kept" && promise.task !== undefined)
           ? event.simulationTime !== promise.deadline
           : event.simulationTime >= promise.deadline ||
             event.attribution.effectiveActorId !== promise.promisorId)
@@ -1617,8 +1627,14 @@ export function reducePlaceEvent(
           "event.payload",
           "promise outcome requires its pending commitment",
         );
+      const { task } = promise;
+      const gone =
+        task && event.type === "social.promise-kept" ? taskDone(state, promise) : state.entities;
+      if (gone === undefined)
+        throw new DomainValidationError("event.payload.task", "the promised act is not possible");
       return nextWorldState(state, {
         ...advanced,
+        entities: gone,
         promises: state.promises!.filter((p) => p !== promise),
       });
     }

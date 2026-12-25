@@ -62,6 +62,21 @@ export interface VisitorAct {
   perceiveEvents(after: WorldState, append: WorldCommandAppend): WorldCommandAppend;
 }
 
+/**
+ * What an allowed act was answered: a character's or an animal's own no, or how things are with
+ * them. The command is refused, and the visitor's authority decision stays an `allow`.
+ */
+const ANSWERS: ReadonlySet<string> = new Set([
+  "declined",
+  "will-not-climb",
+  "not-led",
+  "already-led",
+  "no-wound",
+  "already-bound",
+  "no-exit",
+  "unknown-space",
+]);
+
 /** An act that changed nothing, with the visitor's own reason. */
 export function refused({
   code,
@@ -77,7 +92,7 @@ export function refused({
 export function refusedAt(path: string, code: string, reason?: string): WorldCommandAppend {
   return {
     outcome: "rejected",
-    visitorDenial: code,
+    ...(!ANSWERS.has(code) && { visitorDenial: code }),
     events: [],
     projectionDelta: null,
     stableResult: {

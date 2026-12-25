@@ -1,5 +1,5 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
+import { taskThings, type WorldBehaviorPolicy, type WorldState } from "@clockgrove/domain";
 import type { PlaceSeeds } from "./live-world/world-rows.js";
 import { compareSchedules, type ScheduledItem } from "./scheduler.js";
 import type { WorldKernelInput } from "./world/input.js";
@@ -320,5 +320,9 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
   }
   const refuge = policy.utility?.familySafety?.refugeObjectId;
   if (refuge !== undefined) referenced.push(refuge);
-  return { ...seeds, referenced };
+  // Whoever has promised to go somewhere goes at their time, with what they hold and what is in it.
+  const named = [...(seeds.named ?? [])];
+  for (const promise of headerOf(input).promises ?? [])
+    if (promise.task !== undefined) named.push(...taskThings(promise));
+  return { ...seeds, referenced, named };
 }

@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 8
-// test-claim: every command in the kernel's registry says what it reads, and in a village with weather, plants, plots and trades each one runs on that place, as the whole world runs it, in the same counted steps with 128 things as with 12,800; so does a step of time with nothing due, one with work due costs by its events, and one event reduced checks only what it changed; a word that is also some distant thing's id brings in no room, and what is elsewhere still decides what the whole world would
+// test-claim: every command in the kernel's registry says what it reads, and in a village with weather, plants, plots and trades each one runs on that place, as the whole world runs it, in the same counted steps with 128 things as with 12,800; so does a step of time with nothing due, one with work due costs by its events, and one event reduced checks only what it changed; a word that is also some distant thing's id brings in no room, what is elsewhere still decides what the whole world would, and whoever promised to go goes with what they carry
 
 import { join } from "node:path";
 import type { CommandId } from "@clockgrove/contracts";
@@ -451,6 +451,47 @@ it("reads the room of no one a step stops before", () => {
   );
   expect(given!.access!.reads).not.toContainEqual(["thing", "zz-00000"]);
   expect(reversed).toEqual(given);
+});
+
+it("keeps a promise to go on the place of whoever goes and what they carry", () => {
+  const createdAt = born.simulationTime;
+  const task = {
+    kind: "go",
+    spaceId: "wick.lane",
+    frameId: pose.frameId,
+    carried: ["purse"],
+    inside: ["coin", basket, can],
+    led: [],
+  };
+  const promise = {
+    promiseId: "errand",
+    promisorId: "wick.corwin",
+    recipientId: "ada",
+    text: "Corwin will go after that.",
+    createdAt,
+    deadline: createdAt + 1_000n,
+    task,
+  };
+  const change = { state: { promises: [promise] } };
+  const step = { targetTime: createdAt + 2_000n, maxInputs: 64, maxEvents: 4_096 };
+  const { events, steps } = kept(change, "world.advance", step);
+  expect(steps).toContainEqual(["materialized", 0]);
+  expect(events.map(({ type }) => type)).toContain("social.promise-kept");
+  // The recorded events lead there too, none of them walking the world's things.
+  let state = village(SIZES[1], change);
+  const replayed = LiveWorld.from(state);
+  const walks = events.map((event) => {
+    replayed.replay(event);
+    return listWalks(SIZES[1], () => {
+      state = reduceWorldEvent(state, event);
+    });
+  });
+  expect(walks.slice(1).flat()).toEqual([]);
+  expect(replayed.steps().materialized).toBe(0);
+  for (const id of ["wick.corwin", basket, can, "purse", "coin"]) {
+    expect(replayed.thing(id)?.spaceId).toBe("wick.lane");
+    expect(state.entities.find(({ objectId }) => objectId === id)?.spaceId).toBe("wick.lane");
+  }
 });
 
 it("settles an encounter under the shelter that covers where it sends someone", () => {
