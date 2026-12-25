@@ -7,11 +7,7 @@
 //   tried; and every step is the same on a live world, on a replay and on the whole state
 
 import { decodeCanonicalNode, type PrincipalId, type WorldPersonaId } from "@clockgrove/contracts";
-import {
-  createWorldState,
-  reduceWorldEvent,
-  type WorldEvent,
-} from "@clockgrove/domain";
+import { createWorldState, reduceWorldEvent, type WorldEvent } from "@clockgrove/domain";
 import {
   createDeterministicIdSource,
   createWorldSchedules,
