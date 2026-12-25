@@ -15,6 +15,7 @@ import {
   type EpisodeRecordedPayload,
   isAuthoringCommandType,
   type ReplySource,
+  type SpaceId,
 } from "@clockgrove/contracts";
 import {
   type AuthoringDefinitions,
@@ -36,6 +37,7 @@ import {
   type BeliefHistoryRevision,
   type BeliefPolicy,
   canonicalBytes,
+  characterRooms,
   checkResourceQuantityConservation,
   checkWorldTransitionInvariants,
   createDeterministicIdSource,
@@ -44,11 +46,15 @@ import {
   evaluateRules,
   executeWorldKernel,
   foldWorldCognition,
+  goingAlong,
+  kernelEventAbout,
   LiveWorld,
   learnedCognition,
   learningOn,
   openLiveWorld,
   PERCEIVABLE_EVENT_TYPES,
+  type PerceivedRuleEvent,
+  perceivedRuleEvents,
   perceptionStateAtEvent,
   RESOURCE_CONSERVATION_INVARIANT,
   RESOURCE_CONSERVATION_VERSION,
@@ -71,7 +77,9 @@ import {
   type WorldKernelResult,
   type WorldPerceptionPolicy,
   type WorldScheduledPayload,
+  withAmounts,
   worldLearnedCognition,
+  worldPerceptions,
   worldRegistryIdentity,
   worldStateFingerprint,
 } from "@clockgrove/kernel";
@@ -178,6 +186,10 @@ export interface PlanContext {
   /** Internal, for tests at the bound: a lower reaction-tree budget; absent for the default. */
   readonly ruleTreeBudget?: number;
   readonly disclosure?: DisclosurePolicy;
+  /** The pack's visitor policy with its facts and rooms: where a character may go, and with what. */
+  readonly visitorMap?: Parameters<typeof goingAlong>[0] & {
+    readonly spaceDefinitions: Parameters<typeof characterRooms>[1];
+  };
   /**
    * The pack's cognitive actors (its perception policy), belief policy and relationship policy, or
    * null for a pack that declares none: then no cognition is settled and the run records none.
@@ -307,11 +319,15 @@ interface PendingFiring {
   readonly commandType: string;
   readonly commandVersion: number;
   readonly suppressed: string | null;
+  /** For a character's rule: whose it is, and the event it perceived. */
+  readonly perceived?: { readonly characterId: string; readonly eventId: string };
 }
 
-/** Event and schedule rules fire at their trigger's own time; threshold and geofence rules at an endpoint. */
+/** Event, perception and schedule rules fire at their trigger's own time; threshold and geofence rules at an endpoint. */
 const isFlowRule = (rule: RuleDefinition): boolean =>
-  rule.trigger.kind === "event" || rule.trigger.kind === "schedule";
+  rule.trigger.kind === "event" ||
+  rule.trigger.kind === "perception" ||
+  rule.trigger.kind === "schedule";
 
 const sortedCounts = (counts: ReadonlyMap<string, number>): Record<string, number> =>
   Object.fromEntries([...counts].sort(([left], [right]) => compareText(left, right)));
@@ -719,6 +735,8 @@ export function createPlanExecution(
   };
 
   const authoredCommands = new Set<WorldCommand>();
+  /** Commands a character's own rule gave. */
+  const characterCommands = new Set<WorldCommand>();
 
   // The type and payload are author-supplied data; the kernel validates them when it executes the command.
   const makeCommand = (
@@ -760,6 +778,25 @@ export function createPlanExecution(
     if (authored) authoredCommands.add(command);
     return command;
   };
+
+  /** A kernel call's events, and what the pack's characters perceived of them when a rule waits on it. */
+  function withPerceived(
+    before: WorldState,
+    events: readonly (WorldEvent & { readonly eventId: string })[],
+  ): readonly unknown[] {
+    if (cognitive === null || !rules.some(({ trigger }) => trigger.kind === "perception"))
+      return events;
+    const byId = new Map(events.map((event) => [event.eventId, event]));
+    const perceived = worldPerceptions(
+      before,
+      events.map((event) => ({ eventId: event.eventId, commandId: "", kernelEvent: event })),
+      cognitive.perception,
+    ).map(({ draft }) => draft);
+    return [
+      ...events,
+      ...perceivedRuleEvents(perceived, (eventId, as) => kernelEventAbout(byId.get(eventId)!, as)),
+    ];
+  }
 
   /**
    * Evaluates `subset` of the pack's rules over one transition, records each pass, and returns the
@@ -842,6 +879,14 @@ export function createPlanExecution(
         const emitted = entry.outcome === "emitted";
         const reason = SUPPRESSED.get(entry.outcome) ?? null;
         if (!emitted && reason === null) continue;
+        const trigger = rule.trigger;
+        const held = (heldGroup as { events?: readonly unknown[] } | undefined)?.events ?? [];
+        const source =
+          trigger.kind === "perception"
+            ? ([...held, ...transition.events] as PerceivedRuleEvent[]).find(
+                ({ eventId }) => eventId === entry.triggerKey,
+              )
+            : undefined;
         rule.intents.forEach((declared, index) => {
           const intent = emitted ? result.intents[next++] : undefined;
           if (emitted && intent === undefined) throw new Error("an emitting firing lost an intent");
@@ -858,6 +903,14 @@ export function createPlanExecution(
             commandType: declared.commandType,
             commandVersion: declared.commandVersion,
             suppressed: reason,
+            ...(trigger.kind === "perception" && source !== undefined
+              ? {
+                  perceived: {
+                    characterId: trigger.characterId,
+                    eventId: source.sourceEventId,
+                  },
+                }
+              : {}),
           });
         });
       }
@@ -882,10 +935,11 @@ export function createPlanExecution(
     call: number,
     before: WorldState,
     after: WorldState,
-    events: readonly unknown[],
+    committed: readonly (WorldEvent & { readonly eventId: string })[],
     complete: boolean,
   ): void {
     if (rules.length === 0) return;
+    const events = withPerceived(before, committed);
     const transition = {
       from: before.simulationTime,
       to: after.simulationTime,
@@ -973,7 +1027,7 @@ export function createPlanExecution(
             to: result.state.simulationTime,
             before: at.state,
             after: result.state,
-            events: result.events,
+            events: withPerceived(at.state, result.events),
           },
           cooldowns: ahead.cooldowns,
           depth,
@@ -1048,7 +1102,7 @@ export function createPlanExecution(
         targetId,
         regionIds: typeof regionId === "string" ? [regionId] : [],
       },
-      perceptionStateAtEvent(after, event.type),
+      perceptionStateAtEvent(after),
       perception.policy,
     );
     if (!outcome.ok) {
@@ -1286,6 +1340,32 @@ export function createPlanExecution(
     return heldLearned === null ? learned : heldLearned.value;
   }
 
+  /**
+   * The rooms a character may walk between and what goes along, as the world's own commands judge
+   * them; no rooms, so that the kernel refuses it, when it may not go. A scenario has no visitors, so
+   * nobody holds anything: what goes along is inside whoever goes.
+   */
+  function goingFrom(state: WorldState, command: WorldCommand, by: AttributionEnvelope) {
+    const map = ctx.visitorMap;
+    if (map === undefined) return {};
+    const { toSpaceId } = command.payload as { readonly toSpaceId?: SpaceId };
+    const character = state.entities.find(({ objectId }) => objectId === by.effectiveActorId);
+    const along =
+      character === undefined || toSpaceId === undefined
+        ? []
+        : goingAlong(
+            { ...map, ...withAmounts(map, ctx.behaviorPack?.policy.amounts, state) },
+            { state, possessions: [] },
+            character,
+            toSpaceId,
+          );
+    if (along === undefined) return { rooms: [] };
+    return {
+      rooms: characterRooms(map, map.spaceDefinitions),
+      ...(along.length > 0 && { along }),
+    };
+  }
+
   function kernelInput(
     command: WorldCommand,
     continuation: unknown,
@@ -1351,6 +1431,8 @@ export function createPlanExecution(
       ...(continuation === undefined ? {} : { continuation }),
       ...(reads === undefined ? {} : { learnedCognition: reads }),
       ...(witnessed ? { witnessedLead: witnessed } : {}),
+      ...(characterCommands.has(command) ? { byCharacter: true } : {}),
+      ...(String(command.type) === "character.go" ? goingFrom(state, command, by) : {}),
     } as unknown as WorldKernelInput;
   }
 
@@ -1654,6 +1736,7 @@ export function createPlanExecution(
           kind: rule?.trigger.kind ?? null,
           key: firing.triggerKey,
           firedAt: firing.firedAt,
+          ...(firing.perceived === undefined ? {} : { perceived: firing.perceived }),
         },
         intent: {
           intentKey: firing.intentKey,
@@ -1690,13 +1773,22 @@ export function createPlanExecution(
       treeCommands += 1;
       ranFirings.set(firingId, state.simulationTime);
       const payload = ruleCommandPayload(intent) as Rec;
-      const command = makeCommand(idFor(`rule:${firingId}`), intent.commandType, payload);
+      // A character's rule acts as the character, held to what the kernel lets it do.
+      const by =
+        firing.perceived === undefined
+          ? attribution
+          : decodeAttributionEnvelope({
+              ...attribution,
+              effectiveActorId: firing.perceived.characterId,
+            });
+      const command = makeCommand(idFor(`rule:${firingId}`), intent.commandType, payload, by);
+      if (firing.perceived !== undefined) characterCommands.add(command);
       const outer = { depth, runningFiring };
       depth = firing.depth;
       runningFiring = firingId;
       let outcome: Rec;
       try {
-        outcome = await runChain(command, at);
+        outcome = await runChain(command, at, by);
       } finally {
         depth = outer.depth;
         runningFiring = outer.runningFiring;

@@ -151,6 +151,16 @@ const lighthouse = {
       { type: "VisitorSpeech", payload: { kind: "say", text: "Evening, all. Is the kettle on?" } },
     ],
   },
+  games: {
+    words: "Right, who can sit still the longest?",
+    picks: act("game-start", { game: "vigil" }),
+    records: [
+      {
+        type: "visitor.commons",
+        payload: { fact: { action: "game-start", gameId: "game-1", game: "vigil", begins: true } },
+      },
+    ],
+  },
   moving: {
     words: "Off to see the charts.",
     picks: act("move", { exit: "north" }),
@@ -419,6 +429,25 @@ it("turns a guest's own words into one act of every family, or none", {
     refereeScript,
     stacks: { "axe-01": ["log", 20] },
     policy: (policy) => ({
+      games: [
+        {
+          id: "vigil",
+          name: "Vigil",
+          about: "Sit out the night.",
+          players: { min: 1, max: 1 },
+          start: { on: "players" },
+          endings: [
+            {
+              id: "dawn",
+              name: "Dawn",
+              how: "A year goes by.",
+              says: "The vigil is over.",
+              when: { is: "elapsed", ms: 31_536_000_000 },
+              result: "win",
+            },
+          ],
+        },
+      ],
       bringing: {
         level: "words",
         photograph: { becomes: "a print", needsLight: false, perVisitor: 3, worldTotal: 9 },

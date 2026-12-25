@@ -32,6 +32,7 @@ import {
   type DocumentRefusalCode,
   type DocumentVersionRef,
   type DocumentVersionView,
+  guessGround,
   type HowKnown,
   type KnownFrom,
   MAX_CHANGE_SET_OPERATIONS,
@@ -1171,37 +1172,30 @@ export class PostgreSqlActorDocuments {
     const [beliefs, episodes] = [ofKind("belief"), ofKind("episode")];
     const known = new Map<string, KnownFrom | undefined>();
     if (beliefs.length > 0) {
-      const found = await this.client.query(
-        "SELECT * FROM clockgrove.actor_memory_grounds($1,$2,$3::text[],$4::integer[],$5)",
-        [
-          tenantId,
-          sessionId,
-          beliefs.map(({ sourceId }) => sourceId),
-          beliefs.map(({ revision }) => revision),
-          historical,
-        ],
+      const read = (wanted: readonly { readonly beliefId: string; readonly revision: number }[]) =>
+        this.beliefGrounds(tenantId, sessionId, wanted, historical, disclosure);
+      const held = await read(
+        beliefs.map(({ sourceId, revision }) => ({ beliefId: sourceId, revision })),
       );
-      for (const row of found.rows as Row[])
-        known.set(
-          `belief:${row.source_id}@${row.revision}`,
-          // The database accepts only decoded cognition, and drops a missing perception as null.
-          beliefHow(
-            row.belief as BeliefRevisedPayload,
-            (row.grounds as { episode: BeliefGround["episode"]; perception: unknown }[])
-              .filter(
-                ({ episode }) =>
-                  disclosure === undefined ||
-                  withholdingRule(disclosure, "episode", memorySearchText("episode", episode)) ===
-                    undefined,
-              )
-              .map(({ episode, perception }) => ({
-                episode,
-                ...(perception === null
-                  ? {}
-                  : { perception: perception as NonNullable<BeliefGround["perception"]> }),
-              })),
-          ),
-        );
+      const named = new Map(
+        [...held.values()].flatMap(({ belief }) =>
+          (belief.guess?.from ?? []).map((one) => [`${one.beliefId}@${one.revision}`, one]),
+        ),
+      );
+      // A guess is no ground for another, so what these came from is read once.
+      const cameFrom = named.size === 0 ? held : await read([...named.values()]);
+      for (const [key, { belief, cause }] of held) {
+        const from = (belief.guess?.from ?? []).flatMap(({ beliefId, revision }) => {
+          const ground = cameFrom.get(`${beliefId}@${revision}`);
+          return ground === undefined ||
+            (disclosure !== undefined &&
+              withholdingRule(disclosure, "belief", memorySearchText("belief", ground.belief)) !==
+                undefined)
+            ? []
+            : [guessGround(ground.belief, beliefHow(ground.belief, ground.cause))];
+        });
+        known.set(`belief:${key}`, beliefHow(belief, cause, from));
+      }
     }
     if (episodes.length > 0) {
       const found = await this.client.query(
@@ -1236,6 +1230,59 @@ export class PostgreSqlActorDocuments {
                 },
               ] as const,
             ];
+      }),
+    );
+  }
+
+  /**
+   * The newest revision its evidence made of each belief revision asked for, by ID and revision, with
+   * the episode that caused it unless `disclosure` withholds that.
+   */
+  private async beliefGrounds(
+    tenantId: string,
+    sessionId: string,
+    wanted: readonly { readonly beliefId: string; readonly revision: number }[],
+    historical: boolean,
+    disclosure: ActorDisclosure | undefined,
+  ): Promise<
+    ReadonlyMap<
+      string,
+      { readonly belief: BeliefRevisedPayload; readonly cause: BeliefGround | undefined }
+    >
+  > {
+    const found = await this.client.query(
+      "SELECT * FROM clockgrove.actor_memory_grounds($1,$2,$3::text[],$4::integer[],$5)",
+      [
+        tenantId,
+        sessionId,
+        wanted.map(({ beliefId }) => beliefId),
+        wanted.map(({ revision }) => revision),
+        historical,
+      ],
+    );
+    return new Map(
+      (found.rows as Row[]).map((row) => {
+        // The database accepts only decoded cognition, and drops a missing perception as null.
+        const [cause] = (
+          row.grounds as { episode: BeliefGround["episode"]; perception: unknown }[]
+        ).filter(
+          ({ episode }) =>
+            disclosure === undefined ||
+            withholdingRule(disclosure, "episode", memorySearchText("episode", episode)) ===
+              undefined,
+        );
+        return [
+          `${row.source_id}@${row.revision}`,
+          {
+            belief: row.belief as BeliefRevisedPayload,
+            cause: cause && {
+              episode: cause.episode,
+              ...(cause.perception === null
+                ? {}
+                : { perception: cause.perception as NonNullable<BeliefGround["perception"]> }),
+            },
+          },
+        ];
       }),
     );
   }

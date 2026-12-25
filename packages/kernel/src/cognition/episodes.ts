@@ -66,6 +66,16 @@ export function episodeSaliencePolicy(
         "visitor.media": SALIENCE_POLICY.threshold,
       },
     };
+  // A game's ending, the only commons event told aloud (`perceptionSalience`).
+  if (sourceEventType === "visitor.commons")
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-game-ending-salience@1",
+      eventWeights: {
+        ...SALIENCE_POLICY.eventWeights,
+        "visitor.commons": SALIENCE_POLICY.threshold,
+      },
+    };
   if (sourceEventType === "VisitorSpeech")
     return {
       ...SALIENCE_POLICY,
@@ -127,7 +137,10 @@ export function perceptionSalience(perception: PerceptionRecordedPayload): {
     perception.sourceEventType === "movement.completed" &&
     perception.perceived?.targetId !== undefined
       ? policy.emptyArrivalWeight
-      : (policy.eventWeights[perception.sourceEventType] ?? 0);
+      : // A change of amounts is only seen, and remembered for its deeds alone (`DEED_SALIENCE_POLICY`).
+        perception.sourceEventType === "visitor.commons" && perception.modality !== "sound"
+        ? 0
+        : (policy.eventWeights[perception.sourceEventType] ?? 0);
   const score =
     weight +
     (participant ? policy.participantBonus : 0) -

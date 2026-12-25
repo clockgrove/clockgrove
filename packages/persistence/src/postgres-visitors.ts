@@ -2,9 +2,11 @@ import {
   AuthorizationRefusedError,
   type BringingItem,
   type BroughtThing,
+  decodeGameTable,
   decodeVisitorSpeech,
   decodeVisitorTransition,
   foldVisitorTransition,
+  type GameTable,
   type InstalledVisitorPolicy,
   MEDIA_ITEM_ID,
   placeAfter,
@@ -769,12 +771,16 @@ export async function placeLights(
   });
 }
 
-/** An open physical command needs only shared flames and authorized hearing recipients. */
+/**
+ * An open physical command needs only shared flames and authorized hearing recipients, and in a world
+ * with games what each visitor holds.
+ */
 export async function lockedPhysicalSounds(
   client: PostgreSqlClient,
   scope: Route,
   authorization: RuntimeAuthorizationContext,
   physicalBranch: boolean,
+  policy: InstalledVisitorPolicy["policy"],
 ) {
   const cut = physicalBranch ? await parentCut(client, scope) : undefined;
   const values = [
@@ -791,12 +797,33 @@ export async function lockedPhysicalSounds(
   return {
     visitorSenses: (await readSenses(client, authorization, undefined, values)).senses,
     visitorListeners: await readListeners(client, values, []),
+    ...(policy.games?.length ? { hands: await readPossessions(client, scope, cut) } : {}),
   };
 }
 
 /**
- * Whether an act under `policy` reads where every visitor is: to tell who hears it, or, for a join,
- * whether the world has room.
+ * The carried table of a game with this key, as the latest ending of a game between its players left
+ * it: for one the world's state no longer keeps. `null` when nobody has added to it.
+ */
+export async function readGameTable(
+  client: PostgreSqlClient,
+  scope: Pick<Route, "tenantId" | "timelineId" | "partitionId">,
+  key: string,
+): Promise<GameTable | null> {
+  const { rows } = await client.query(
+    `SELECT payload #> '{fact,table}' AS game_table FROM clockgrove.events
+      WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
+        AND event_type = 'visitor.commons' AND payload #>> '{fact,table,key}' = $4
+      ORDER BY partition_sequence DESC LIMIT 1`,
+    [scope.tenantId, scope.timelineId, scope.partitionId, key],
+  );
+  const found = (rows[0] as { game_table: unknown } | undefined)?.game_table;
+  return found === undefined ? null : decodeGameTable(found);
+}
+
+/**
+ * Whether an act under `policy` reads where every visitor is: to tell who hears it, to judge the
+ * world's games, or, for a join, whether the world has room.
  */
 export function readsEveryone(
   policy: InstalledVisitorPolicy["policy"] | undefined,
@@ -804,6 +831,7 @@ export function readsEveryone(
 ): boolean {
   return Boolean(
     policy?.standingSounds?.length ||
+      policy?.games?.length ||
       (type === "visitor.join" && policy?.maximumPlayers !== undefined),
   );
 }

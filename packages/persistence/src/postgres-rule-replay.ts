@@ -159,6 +159,7 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           payloadHash: event.payloadHash,
           privacyClass: event.privacyClass,
           simulationTime: event.simulationTime,
+          attribution: event.attribution,
           ...(event.ruleFiringId === undefined
             ? {}
             : { ruleFiringId: decodeRuleFiringId(event.ruleFiringId) }),

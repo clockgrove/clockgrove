@@ -795,6 +795,7 @@ function ruleCycle(rules: readonly Parsed[], effects: readonly ChangesetCommandE
         return effect.emits.some(
           (e) => e.eventType === t.eventType && e.eventVersion === t.eventVersion,
         );
+      if (t.kind === "perception") return effect.emits.some((e) => e.eventType === t.eventType);
       if (t.kind === "geofence") return effect.moves;
       if (t.kind === "threshold") return effect.quantities.includes(t.quantity);
       return false;
@@ -1205,6 +1206,14 @@ export function validateWorldChangeset(
             refuse("unknown_reference", `${rp}.objectId`, `no entity ${trigger.objectId}`);
           notRemoved("entity", trigger.objectId, `${rp}.objectId`);
         }
+        if (trigger.kind === "perception")
+          for (const key of ["characterId", "aboutId"] as const) {
+            const named = trigger[key];
+            if (named === null) continue;
+            if (!knows("entity", named))
+              refuse("unknown_reference", `${rp}.${key}`, `no entity ${named}`);
+            notRemoved("entity", named, `${rp}.${key}`);
+          }
       }
       return op;
     });

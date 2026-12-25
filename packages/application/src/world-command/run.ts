@@ -3,6 +3,7 @@ import type { LearnedCognition } from "@clockgrove/domain";
 import {
   type BeliefPolicy,
   executeWorldKernel,
+  gamesMayStop,
   learningOn,
   perceptionIdOf,
   worldLearnedCognition,
@@ -22,10 +23,12 @@ import {
 import { RefereePrepared, withBrought } from "../visitor/families.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import {
+  GamesUnreadError,
   TrustedCommandIdRefusedError,
   UtilityPrepared,
   WorldBehaviorMismatchError,
 } from "./errors.js";
+import { refusedAfterTheEnd, withGames } from "./games.js";
 import { runKernel } from "./kernel-step.js";
 import { appendControl, headOf } from "./record.js";
 import type {
@@ -40,6 +43,8 @@ import type {
 } from "./types.js";
 import { withdrawGone } from "./visit.js";
 
+type InstalledPolicy = NonNullable<WorldCommandPorts["visitors"]>["policy"] | undefined;
+
 /** Runs a client or trusted world command. Callers decide which command IDs they may use. */
 export async function runWorldCommand(
   request: WorldCommandRequest,
@@ -48,6 +53,8 @@ export async function runWorldCommand(
   changesetId?: string,
   /** The brought thing the world itself takes out, its desk item gone. */
   goneThing?: ObjectId,
+  /** The installed policy, once a control's step asked for it (`GamesUnreadError`). */
+  asked?: Readonly<{ policy: InstalledPolicy }>,
 ): Promise<WorldCommandResult> {
   const { authorization, command, commandBytes, route, authorityDecision } = request;
   const visit =
@@ -66,29 +73,54 @@ export async function runWorldCommand(
           timelineId: command.target.timelineId,
         })
       : undefined;
+  const goes = behavior !== undefined && command.type === "character.go";
+  const spaces = goes ? await ports.behavior.spacesFor?.() : undefined;
+  const facts = goes ? await ports.behavior.visitorFactsFor?.() : undefined;
   const worldScope = {
     tenantId: command.target.tenantId,
     worldId: command.target.worldId,
     timelineId: command.target.timelineId,
   };
-  const placementPolicy =
-    visit === undefined && behavior !== undefined
-      ? (ports.visitors?.policy ?? (await ports.behavior.visitorPolicyFor?.()))
+  const installed =
+    asked?.policy ??
+    ports.visitors?.policy ??
+    (behavior !== undefined && visit === undefined
+      ? await ports.behavior.visitorPolicyFor?.()
+      : undefined);
+  const placementPolicy = visit === undefined && behavior !== undefined ? installed : undefined;
+  const games = visit || behavior || installed?.games?.length ? installed : undefined;
+  // A control of the clock or the rules is an event of the world too, and may start a game or end
+  // one. It reads no pack, so its step asks for the games of a world that has any.
+  const unread =
+    behavior === undefined && installed === undefined && asked === undefined
+      ? ports.behavior.visitorPolicyFor
       : undefined;
-  const perception =
-    (visit === undefined || visit.family.perceived) && behavior !== undefined
-      ? await ports.perception?.policyFor(worldScope)
-      : undefined;
+  const perceives =
+    behavior === undefined
+      ? games
+      : visit === undefined || visit.family.perceived || games?.games?.length;
+  const perception = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
+  const mayStop = gamesMayStop(games?.games) && (await ports.mayStop?.()) === true;
   const beliefs =
     perception !== undefined ? await ports.perception?.beliefPolicyFor?.(worldScope) : undefined;
   const relationships =
     perception !== undefined
       ? await ports.perception?.relationshipPolicyFor?.(worldScope)
       : undefined;
+  const perceived =
+    perception === undefined
+      ? undefined
+      : {
+          policy: perception,
+          ...(beliefs === undefined ? {} : { beliefs }),
+          ...(relationships === undefined ? {} : { relationships }),
+        };
   // A decision reads its actor's learned cognition only in a world whose declared actors learn: one
   // that declares perception and does not opt out of learning. The playground declares no perception.
   const learners =
-    beliefs === undefined ? [] : (perception?.actors ?? []).filter((id) => learningOn(beliefs, id));
+    behavior === undefined || beliefs === undefined || (visit && !visit.family.perceived)
+      ? []
+      : (perception?.actors ?? []).filter((id) => learningOn(beliefs, id));
   const journalRequest: JournalExecuteRequest = {
     authorization,
     command,
@@ -151,6 +183,11 @@ export async function runWorldCommand(
           (!locked.physicalBranch || locked.clockPolicy?.running !== false)
         )
           throw new BranchRefusedError("branch_clock_running");
+        if (unread && locked.declaresGames !== false && !locked.physicalBranch)
+          throw new GamesUnreadError();
+        const began = headOf(locked).simulationTime;
+        const settled = (step: WorldCommandAppend) =>
+          withGames(journalRequest, locked, step, games, mayStop, perceived, began);
         const anchor = locked.visitorAnchor;
         if (visit) {
           if (anchor === undefined || !ports.visitors)
@@ -164,32 +201,36 @@ export async function runWorldCommand(
         if (request.clockCommand !== undefined) {
           if (request.trustedWallTime === undefined)
             throw new TypeError("trusted clock wall time required");
-          return runClock(journalRequest, request.clockCommand, request.trustedWallTime(), locked);
+          return settled(
+            runClock(journalRequest, request.clockCommand, request.trustedWallTime(), locked),
+          );
         }
         if (ruleControl !== undefined) {
-          return appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl);
+          return settled(appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl));
         }
-        if (goneThing !== undefined) return withdrawGone(journalRequest, locked, goneThing);
+        if (goneThing !== undefined)
+          return settled(withdrawGone(journalRequest, locked, goneThing));
         if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");
         const folded: FoldedLearned =
           learning === undefined || beliefs === undefined || locked.learned === undefined
             ? {}
             : foldLearned(learning.actorIds, locked.learned, beliefs);
-        const append = runKernel(
+        const over = refusedAfterTheEnd(journalRequest, locked);
+        if (over) return over;
+        const step = runKernel(
           journalRequest,
           behavior,
           kernel,
           locked,
           request.runAt,
-          perception === undefined
-            ? undefined
-            : {
-                policy: perception,
-                ...(beliefs === undefined ? {} : { beliefs }),
-                ...(relationships === undefined ? {} : { relationships }),
-              },
+          visit === undefined || visit.family.perceived ? perceived : undefined,
           folded.cognition,
-          request.ruleFiringId,
+          request.ruleFiringId && {
+            id: request.ruleFiringId,
+            perceivedEventId: request.perceivedEventId,
+            spaces,
+            facts,
+          },
           ports.branchAuthoringDefinitions,
           request.previewStep !== undefined || request.previewAccounting === true,
           request.previewPrefix,
@@ -212,6 +253,7 @@ export async function runWorldCommand(
           placementPolicy,
           pick,
         );
+        const append = settled(step);
         if (request.previewStep && append.continuation) {
           return {
             outcome: "rejected",
@@ -233,9 +275,10 @@ export async function runWorldCommand(
       learning,
       changesetId,
       request.previewStep,
-      visit ? ports.visitors?.policy : placementPolicy,
+      games,
     );
   const result = await execute().catch(async (error: unknown) => {
+    if (error instanceof GamesUnreadError) return error;
     if (error instanceof UtilityPrepared && ports.journal.recordUtilityAnswer) {
       const decisions = await error.resolve();
       await ports.journal.recordUtilityAnswer(journalRequest, encodeUtilityDecisions(decisions));
@@ -252,6 +295,10 @@ export async function runWorldCommand(
     await ports.journal.recordRefereeAnswer(journalRequest, answer);
     return execute();
   });
+  if (result instanceof GamesUnreadError)
+    return runWorldCommand(request, ports, ruleControl, changesetId, goneThing, {
+      policy: await ports.behavior.visitorPolicyFor?.(),
+    });
   return {
     commandId: command.commandId,
     outcome: result.outcome === "rejected" ? "rejected" : "committed",

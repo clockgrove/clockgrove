@@ -7,6 +7,7 @@ import {
   formEpisode,
   JOURNAL_EVENT_REGISTRY,
   type PerceivedCognition,
+  type RecordedMaintenance,
   verifyCognitiveEvents,
 } from "@clockgrove/application";
 import type {
@@ -214,22 +215,60 @@ export class PostgreSqlPerceptionStore {
   }
 
   /**
-   * The latest stored revision of each named belief on the scope's timeline, as the belief fold takes
-   * its history (`BeliefHistoryRevision`): one row per belief, however many revisions it has, so the
-   * read does not grow with the world's age. One statement, one index probe per belief
-   * (`cognitive_events_belief_history`, migration 0095).
+   * The latest stored revision of each belief asked for on the scope's timeline, as the belief fold
+   * takes its history (`BeliefHistoryRevision`): one row per belief, however many revisions it has, so
+   * the read does not grow with the world's age. One statement, one index probe per named belief
+   * (`cognitive_events_belief_history`, migration 0095); a second, only for an actor asked for whole,
+   * reads its current beliefs and those it inherits.
    */
   async beliefHistory(
     authorization: RuntimeAuthorizationContext,
     scope: PerceptionCursorScope,
-    beliefs: readonly { readonly actorId: string; readonly beliefId: string }[],
+    beliefs: readonly { readonly actorId: string; readonly beliefId?: string }[],
     inheritedOnly = false,
   ): Promise<readonly { readonly timelineId: string; readonly payload: BeliefRevisedPayload }[]> {
     if (beliefs.length === 0) return [];
+    const named = beliefs.filter(({ beliefId }) => beliefId !== undefined);
+    const whole = beliefs.filter(({ beliefId }) => beliefId === undefined);
     return withClientTransaction(this.client, { authorization }, async () =>
       asWorldOwner(this.client, authorization, scope, async () => {
-        const result = await this.client.query(
-          `WITH ${COGNITIVE_OVERLAY_CTE}
+        const rows: unknown[] = [];
+        if (whole.length > 0)
+          rows.push(
+            ...(
+              await this.client.query(
+                `WITH ${COGNITIVE_OVERLAY_CTE}
+           SELECT DISTINCT ON (belief_id) timeline_id, payload
+             FROM (
+               SELECT belief.belief_id, belief.timeline_id, belief.payload, 0 AS priority
+                 FROM clockgrove.actor_beliefs belief
+                WHERE belief.tenant_id = $1 AND belief.world_id = $2 AND belief.timeline_id = $3
+                  AND NOT $5::boolean AND belief.actor_id = ANY ($4::text[])
+               UNION ALL
+               SELECT revision.payload->>'beliefId', revision.timeline_id, revision.payload, 1
+                 FROM cognitive_cut cut
+                 JOIN cognitive_heads head ON head.actor_id = ANY ($4::text[])
+                 JOIN clockgrove.cognitive_events revision
+                   ON revision.timeline_id = cut.parent_timeline_id
+                  AND revision.actor_id = head.actor_id
+                WHERE revision.tenant_id = $1 AND revision.world_id = $2
+                  AND revision.actor_sequence <= head.actor_sequence
+                  AND revision.event_type = 'BeliefRevised' AND revision.schema_version = 2
+             ) known
+            ORDER BY belief_id, priority, (payload->>'revision')::integer DESC`,
+                [
+                  scope.tenantId,
+                  scope.worldId,
+                  scope.timelineId,
+                  whole.map((belief) => belief.actorId),
+                  inheritedOnly,
+                ],
+              )
+            ).rows,
+          );
+        if (named.length > 0) {
+          const result = await this.client.query(
+            `WITH ${COGNITIVE_OVERLAY_CTE}
            SELECT latest.timeline_id, latest.payload
              FROM unnest($4::text[], $5::text[]) AS belief (actor_id, belief_id)
              CROSS JOIN LATERAL (
@@ -259,18 +298,75 @@ export class PostgreSqlPerceptionStore {
                 LIMIT 1
              ) AS latest
             ORDER BY belief.belief_id`,
-          [
-            scope.tenantId,
-            scope.worldId,
-            scope.timelineId,
-            beliefs.map((belief) => belief.actorId),
-            beliefs.map((belief) => belief.beliefId),
-            inheritedOnly,
-          ],
+            [
+              scope.tenantId,
+              scope.worldId,
+              scope.timelineId,
+              named.map((belief) => belief.actorId),
+              named.map((belief) => belief.beliefId),
+              inheritedOnly,
+            ],
+          );
+          rows.push(...result.rows);
+        }
+        return (rows as { timeline_id: string; payload: BeliefRevisedPayload }[]).map((row) => ({
+          timelineId: row.timeline_id,
+          payload: row.payload,
+        }));
+      }),
+    );
+  }
+
+  /**
+   * The belief revisions consolidation recorded on the scope's timeline, in each actor's stream order,
+   * each with the last perception its actor had recorded before it (`RecordedMaintenance`).
+   */
+  async beliefMaintenance(
+    authorization: RuntimeAuthorizationContext,
+    scope: PerceptionCursorScope,
+  ): Promise<readonly RecordedMaintenance[]> {
+    return withClientTransaction(this.client, { authorization }, async () =>
+      asWorldOwner(this.client, authorization, scope, async () => {
+        const result = await this.client.query(
+          `SELECT revision.event_id, revision.actor_id, revision.schema_version,
+                  revision.simulation_time::text AS simulation_time, revision.payload,
+                  revision.payload_hash,
+                  (SELECT perception.event_id FROM clockgrove.cognitive_events perception
+                    WHERE perception.tenant_id = $1 AND perception.world_id = $2
+                      AND perception.timeline_id = $3 AND perception.actor_id = revision.actor_id
+                      AND perception.actor_sequence < revision.actor_sequence
+                      AND perception.event_type = 'PerceptionRecorded'
+                    ORDER BY perception.actor_sequence DESC LIMIT 1) AS after
+             FROM clockgrove.cognitive_events revision
+            WHERE revision.tenant_id = $1 AND revision.world_id = $2 AND revision.timeline_id = $3
+              AND revision.event_type = 'BeliefRevised' AND revision.schema_version = 2
+              AND revision.payload->'provenance'->>'acquisition' = 'consolidation'
+            ORDER BY revision.actor_id, revision.actor_sequence`,
+          [scope.tenantId, scope.worldId, scope.timelineId],
         );
-        return (result.rows as { timeline_id: string; payload: BeliefRevisedPayload }[]).map(
-          (row) => ({ timelineId: row.timeline_id, payload: row.payload }),
-        );
+        return (
+          result.rows as {
+            event_id: string;
+            actor_id: string;
+            schema_version: number;
+            simulation_time: string;
+            payload: CognitiveEventDraft["payload"];
+            payload_hash: CognitiveEventDraft["payloadHash"];
+            after: string | null;
+          }[]
+        ).map((row) => ({
+          after: row.after,
+          draft: {
+            type: "BeliefRevised",
+            eventId: decodeOpaqueId(row.event_id, "EventId"),
+            actorId: row.actor_id,
+            schemaVersion: row.schema_version,
+            simulationTime: BigInt(row.simulation_time),
+            privacyClass: "private_cognition",
+            payload: row.payload,
+            payloadHash: row.payload_hash,
+          },
+        }));
       }),
     );
   }

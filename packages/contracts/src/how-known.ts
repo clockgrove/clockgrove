@@ -5,7 +5,7 @@ import type {
   PerceptionRecordedPayload,
 } from "./cognitive-events.js";
 import { type BelievedPart, DEED_FACTS, type DeedFact } from "./deeds.js";
-import { memorySearchText } from "./disclosure.js";
+import { beliefWords } from "./disclosure.js";
 import type {
   GuessGround,
   HowKnown,
@@ -67,7 +67,7 @@ export function perceivedHow({
   return { way, ...(unknownWho && { unknownWho }) };
 }
 
-/** One episode of a belief's evidence, with the perception it rests on. */
+/** The episode a belief's evidence is, with the perception it rests on. */
 export interface BeliefGround {
   readonly episode: EpisodeRecordedPayload;
   readonly perception?: PerceivedGround["perception"];
@@ -88,34 +88,33 @@ const FACT_PARTS: Readonly<Record<DeedFact, KnownPart>> = {
   heard: "sound",
 };
 
+/** One belief a guess came from, at the revision the guess names, for the guess to say. */
+export function guessGround(
+  belief: Pick<BeliefRevisedPayload, "proposition" | "deed" | "confidence">,
+  known: KnownFrom | undefined,
+): GuessGround {
+  const how = known?.how;
+  return { text: beliefWords(belief), ...(how && how.way !== "guessed" && { how }) };
+}
+
 /**
  * How a character knows what it believes. `belief` is a revision its evidence made, never one that
- * consolidation or upkeep did, and `grounds` are the episodes its provenance names.
+ * consolidation or upkeep did; `cause` is the episode that made it, and `from` holds what a guess
+ * came from (`guessGround`).
  */
 export function beliefHow(
-  belief: Pick<BeliefRevisedPayload, "deed" | "provenance">,
-  grounds: readonly BeliefGround[],
+  belief: Pick<BeliefRevisedPayload, "deed" | "guess" | "provenance">,
+  cause: BeliefGround | undefined,
+  from: readonly GuessGround[] = [],
 ): KnownFrom | undefined {
-  const { deed, provenance } = belief;
-  const from = grounds.map((ground): GuessGround => {
-    const how = groundHow(ground);
-    return {
-      text: memorySearchText("episode", ground.episode).replace(/^episode /u, ""),
-      ...(how && { how }),
-    };
-  });
-  const guessed = (rest: readonly GuessGround[]): HowKnown | undefined =>
-    rest.length === 0 ? undefined : { way: "guessed", from: rest };
+  const { deed, guess, provenance } = belief;
+  if (guess !== undefined) return from.length === 0 ? undefined : { how: { way: "guessed", from } };
   if (deed !== undefined) {
-    const marks = `marks left on ${deed.thingId ?? "something"}`;
     const known = ({ source, tellerId }: Pick<BelievedPart, "source" | "tellerId">): HowKnown =>
       source === "told"
         ? { way: "told", tellerId: tellerId! }
         : source === "trace"
-          ? ((provenance.acquisition === "inference" ? guessed(from) : undefined) ?? {
-              way: "guessed",
-              from: [{ text: marks }],
-            })
+          ? { way: "guessed", from: [{ text: `marks left on ${deed.thingId ?? "something"}` }] }
           : { way: source === "seen" ? "saw" : "heard" };
     const apart = (part: KnownPart, held: BelievedPart | undefined) =>
       held === undefined || (held.source === deed.source && held.tellerId === deed.tellerId)
@@ -125,19 +124,16 @@ export function beliefHow(
       ...(deed.doer?.personId === undefined ? [] : apart("who", deed.doer)),
       ...DEED_FACTS.flatMap((fact) => apart(FACT_PARTS[fact], deed.details?.[fact])),
     ];
-    const how = provenance.acquisition === "inference" ? guessed(from) : known(deed);
-    if (how === undefined) return undefined;
     return {
-      how: { ...how, ...(deed.doer?.personId === undefined && { unknownWho: true as const }) },
+      how: {
+        ...known(deed),
+        ...(deed.doer?.personId === undefined && { unknownWho: true as const }),
+      },
       ...(parts.length > 0 && { parts }),
     };
   }
-  if (provenance.acquisition === "inference") {
-    const how = guessed(from);
-    return how && { how };
-  }
   if (provenance.acquisition === "consolidation") return undefined;
-  const [how] = from.flatMap((ground) => ground.how ?? []);
+  const how = cause && groundHow(cause);
   // Such a belief is of a thing, so whoever was there does not matter.
   if (how === undefined) return undefined;
   return { how: how.way === "told" ? how : { way: how.way } };

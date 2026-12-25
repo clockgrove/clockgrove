@@ -142,7 +142,14 @@ export function advanceNamedRandomStream(
   });
 }
 
+/** The bytes of states this module froze, which cannot change. */
+const serialized = new WeakMap<NamedRandomState, string>();
+/** The last state restored: a place's acts restore the same bytes one after another. */
+let restored: { readonly bytes: string; readonly state: NamedRandomState } | undefined;
+
 export function serializeNamedRandomState(state: NamedRandomState): string {
+  const known = serialized.get(state);
+  if (known !== undefined) return known;
   validate(state);
   return canonicalSerialize([
     RANDOM_CONTRACT_VERSION,
@@ -162,6 +169,7 @@ export function serializeNamedRandomState(state: NamedRandomState): string {
 }
 
 export function restoreNamedRandomState(bytes: string): NamedRandomState {
+  if (restored?.bytes === bytes) return restored.state;
   const parsed: unknown = JSON.parse(bytes);
   if (!Array.isArray(parsed) || parsed.length !== 2 || parsed[0] !== CANONICAL_ENCODING_VERSION)
     throw new TypeError("unsupported canonical encoding");
@@ -205,7 +213,10 @@ export function restoreNamedRandomState(bytes: string): NamedRandomState {
   const state = Object.fromEntries(entries);
   if (serializeNamedRandomState(state) !== bytes)
     throw new TypeError("noncanonical random encoding");
-  return freezeState(state);
+  const frozen = freezeState(state);
+  serialized.set(frozen, bytes);
+  restored = { bytes, state: frozen };
+  return frozen;
 }
 
 export function forkNamedRandomStream(): never {

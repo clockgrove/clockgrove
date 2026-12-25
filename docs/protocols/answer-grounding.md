@@ -73,6 +73,8 @@ The source is read from the speaker's own records (`packages/contracts/src/how-k
 - An episode gives the sense of its perception. Words said to the speaker, or that it caught from a
   visitor, are told by whoever said them. Words said to another character are only heard.
 - A belief about a [deed](../../packages/kernel/docs/deeds.md) gives the source it holds. Marks are a guess.
+- A [guess](../../packages/kernel/docs/guesses.md) names each belief it came from, at the revision it
+  came from, and how the speaker knows that. A ground its disclosure policy withholds is left out.
 - Any other belief gives the episode of its newest evidence. A revision that consolidation or upkeep
   made is no evidence, because a model may have decided it.
 - What the speaker perceives during the turn is seen, at the revision the reply is grounded on. A tool

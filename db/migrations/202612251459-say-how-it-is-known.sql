@@ -3,8 +3,8 @@ SET check_function_bodies = false;
 
 -- What the asked beliefs of the session's actor rest on, so a reply can say how it knows them (#1987).
 -- Consolidation's own revisions are no evidence: each belief answers with the newest one below them that
--- its evidence made. Its grounds are the episode that caused it or, for one it inferred, every episode
--- its provenance names, each with the perception it formed from.
+-- its evidence made. Its ground is the episode that caused it, with the perception it formed from; what a
+-- guess came from is in its payload, to be asked for in turn.
 -- Gated by actor_memory_scope, and for a dead actor as actor_memory_recall is.
 CREATE FUNCTION clockgrove.actor_memory_grounds(row_tenant_id text, row_session_id text, requested_belief_ids text[], requested_revisions integer[], historical boolean DEFAULT false) RETURNS TABLE(source_id text, revision integer, belief jsonb, grounds jsonb)
     LANGUAGE sql STABLE SECURITY DEFINER
@@ -45,11 +45,7 @@ CREATE FUNCTION clockgrove.actor_memory_grounds(row_tenant_id text, row_session_
          AND p.timeline_id = e.timeline_id AND p.actor_id = e.actor_id AND p.event_type = 'PerceptionRecorded'
          AND p.event_id = e.payload -> 'perceptionIds' ->> 0
          AND p.payload ->> 'sourceEventId' = e.payload ->> 'sourceEventId'
-       WHERE e.event_id = evidence.payload ->> 'episodeId'
-          OR evidence.payload -> 'provenance' ->> 'acquisition' = 'inference'
-             AND EXISTS (SELECT 1 FROM jsonb_array_elements(evidence.payload -> 'provenance' -> 'sources') AS source
-                          WHERE source ->> 'id' IN (e.event_id, e.payload ->> 'sourceEventId', e.payload -> 'perceptionIds' ->> 0))
-      ) AS rests_on
+       WHERE e.event_id = evidence.payload ->> 'episodeId') AS rests_on
    WHERE NOT historical OR clockgrove.runtime_can_access(row_tenant_id, 'private_cognition')
       OR NOT EXISTS (SELECT 1 FROM clockgrove.conversation_sessions AS session
         WHERE session.tenant_id = row_tenant_id AND session.session_id = row_session_id

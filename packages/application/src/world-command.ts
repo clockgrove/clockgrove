@@ -43,15 +43,22 @@ import { continuationCommandId, type WorldContinuationRecord } from "./world-con
 export { installedWorldBehaviorPack } from "./world-command/behavior.js";
 export { readsPossessions } from "./world-command/changes.js";
 export {
+  GamesUnreadError,
+  GameTableForgottenError,
   TrustedCommandIdRefusedError,
   UtilityPrepared,
   WorldBehaviorMismatchError,
   WorldContinuationPendingError,
   WorldTimeWorkPendingError,
 } from "./world-command/errors.js";
+export { withoutGames } from "./world-command/games.js";
 export { eventSubject } from "./world-command/record.js";
 export { restoreWorldCommandValue } from "./world-command/run.js";
-export { type RuleFiringCommand, ruleCommandId } from "./world-command/trusted.js";
+export {
+  type PerceivedCause,
+  type RuleFiringCommand,
+  ruleCommandId,
+} from "./world-command/trusted.js";
 export {
   DUE_WORK_ADVANCE_BUDGET,
   KERNEL_EVENT_PRIVACY_CLASS,
@@ -528,7 +535,7 @@ export function ruleFiringCommand(
       requestId: commandId,
     },
     attribution: {
-      effectiveActorId: "clockgrove:rule",
+      effectiveActorId: firing.perceived?.characterId ?? "clockgrove:rule",
       causalRootActionId: decodeOpaqueId(`action:${commandId}`, "ActionId"),
       immediateCauseId: firing.triggerCommandId,
     },
@@ -550,6 +557,7 @@ export function executeRuleCommand(
     {
       ...trustedRequest(request, ruleFiringCommand(request, firing)),
       ruleFiringId: firing.firingId,
+      ...(firing.perceived && { perceivedEventId: firing.perceived.eventId }),
     },
     ports,
   );

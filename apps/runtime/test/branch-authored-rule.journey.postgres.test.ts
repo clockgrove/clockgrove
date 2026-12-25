@@ -51,6 +51,22 @@ it("activates a creator's rule only for later committed branch events", async ()
           },
         ],
       };
+      // Another of the creator's rules: the keeper looks to the gate when the herb goes (issue 2178).
+      const literal = { op: "literal", type: "string", value: "fixture.fence-gate" };
+      const looks = {
+        ...rule,
+        id: "fixture.authored-look",
+        trigger: {
+          kind: "perception",
+          characterId: "fixture.keeper",
+          sense: "sight",
+          eventType: "object.retired",
+          aboutId: "fixture.herb",
+        },
+        intents: [
+          { commandType: "character.turn", commandVersion: 1, payload: { towardId: literal } },
+        ],
+      };
       const space = (id: string) => ({
         opId: id,
         action: "create",
@@ -68,7 +84,7 @@ it("activates a creator's rule only for later committed branch events", async ()
       const weather = { type: "world.weather.set", version: 2 };
       const authoringCatalog = {
         ...catalog,
-        commands: [weather],
+        commands: [weather, { type: "character.turn", version: 1 }],
         commandEffects: worldRuleCommandEffects(),
       };
       await withClient(owner.fixture.environment, async (runtime) => {
@@ -94,12 +110,20 @@ it("activates a creator's rule only for later committed branch events", async ()
           changesetId: "introduce-rule",
           intentSummary: "Set rain after a new space is authored.",
           requiredGrants: [{ grant: "world.author.spaces" }, { grant: "world.author.rules" }],
-          operations: [space("earlier-space"), create],
+          operations: [
+            space("earlier-space"),
+            create,
+            { ...create, opId: "look-rule", id: looks.id, rule: looks },
+          ],
         };
         const introduced = await apply(introduce);
         expect(introduced).toMatchObject({
           status: "ready",
-          commands: [{ type: "world.space.create" }, { type: "world.rule.put" }],
+          commands: [
+            { type: "world.space.create" },
+            { type: "world.rule.put" },
+            { type: "world.rule.put" },
+          ],
         });
         const later = await applyBranchChangeset(
           runtime,
@@ -110,8 +134,11 @@ it("activates a creator's rule only for later committed branch events", async ()
             ...common,
             changesetId: "later-space",
             intentSummary: "Create another space on the branch.",
-            requiredGrants: [{ grant: "world.author.spaces" }],
-            operations: [space("later-space")],
+            requiredGrants: [{ grant: "world.author.spaces" }, { grant: "world.author.entities" }],
+            operations: [
+              space("later-space"),
+              { opId: "herb", action: "remove", target: "entity", id: { id: "fixture.herb" } },
+            ],
           },
           authoringCatalog,
         );
@@ -138,6 +165,19 @@ it("activates a creator's rule only for later committed branch events", async ()
             type: "weather.changed",
             payload: { rainIntensity: 6700 },
           });
+          const looked = await db.query(
+            `SELECT f.disposition,f.trigger->'perceived'->>'characterId' AS who,s.event_type,s.command_id
+             FROM clockgrove.rule_firings f JOIN clockgrove.events s ON s.event_id=f.trigger->'perceived'->>'eventId'
+             WHERE f.rule_id='fixture.authored-look'`,
+          );
+          expect(looked.rows).toEqual([
+            {
+              disposition: "committed",
+              who: "fixture.keeper",
+              event_type: "object.retired",
+              command_id: later.commands[1]!.commandId,
+            },
+          ]);
           const firing = rows.rows[0] as {
             event_id: string;
             trigger_event_id: string;

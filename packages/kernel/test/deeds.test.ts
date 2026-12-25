@@ -156,6 +156,8 @@ describe("perceiving", () => {
     }) as object;
   const crate = { objectId: "crate", kind: "food", quantity: 2 };
   const purse = { objectId: "purse", kind: "food", quantity: 1 };
+  const breaking = { objectId: "jar", disposition: "discard", kind: null, quantityRemoved: 0 };
+  const eating = { objectId: "crate", kind: "food", quantity: 1, consumerId: "ada" };
   const offer = {
     ...{ tradeId: "offer", actorId: "keeper", receiveObjectId: "crate", toActorId: "ada" },
     ...{ give: crate, want: purse },
@@ -163,7 +165,7 @@ describe("perceiving", () => {
   /** What the smith perceives and believes of Ada's `acts` among the keeper's things. */
   async function watching(
     acts: [type: string, payload: object][],
-    { modality = "sight", access = [] as object[], following = 0 } = {},
+    { modality = "sight", access = [] as object[], following = 0, away = [] as string[] } = {},
   ) {
     const { partition, attribution: by } = await spatialFixture([
       mover("ada", [0n, 0n], { conversationMode: "cognitive", ...inside() } as never),
@@ -175,7 +177,11 @@ describe("perceiving", () => {
       mover("shelf", [0n, 0n], inside()),
       mover("smith", [0n, 0n]),
     ]);
-    const state = createWorldState({ ...partition.state, trades: [offer] } as never);
+    const entities = partition.state.entities.map((entity) => ({
+      ...entity,
+      spaceId: away.includes(entity.objectId) ? "yard" : "hall",
+    }));
+    const state = createWorldState({ ...partition.state, entities, trades: [offer] } as never);
     const attribution = { ...by, effectiveActorId: "ada" };
     const events = acts.map(([type, payload], index) => ({
       eventId: `event-${index}`,
@@ -205,7 +211,9 @@ describe("perceiving", () => {
     const { revisions } = reviseWorldBeliefs(perceptions, {
       ...{ policy: DEFAULT_BELIEF_POLICY, scope, history: [] },
     });
+    const doers = revisions.map(({ payload: { deed } }) => deed?.doer?.personId);
     return {
+      doers,
       named:
         JSON.stringify(perceptions.map(({ draft }) => draft.payload)).match(
           /"(ada|jar|crate|keeper)"/gu,
@@ -217,17 +225,30 @@ describe("perceiving", () => {
   }
 
   it("names nobody and nothing a sound or a smell cannot tell, in what it remembers too", async () => {
-    const breaking = {
-      ...{ objectId: "jar", disposition: "discard", kind: null, quantityRemoved: 0 },
-    };
-    const eating = { objectId: "crate", kind: "food", quantity: 1, consumerId: "ada" };
     expect([
       await watching([["object.retired", breaking]], { modality: "sound" }),
       await watching([["resource.consumed", eating]], { modality: "smell" }),
-    ]).toEqual([
+    ]).toMatchObject([
       { named: [], believed: ["broke "] },
       { named: [], believed: [] },
     ]);
+  });
+
+  it("believes nothing of whoever and whatever is in another room", async () => {
+    const giving = { kind: "food", quantity: 1, fromObjectId: "purse", toObjectId: "crate" };
+    const saw = async (type: string, payload: object, ...away: string[]) => {
+      const { believed, doers } = await watching([[type, payload]], { away });
+      return [...believed, ...doers].join(" ");
+    };
+    expect([
+      await saw("object.retired", breaking, "ada"),
+      // Whose a thing is does not hang on where its owner is.
+      await saw("object.retired", breaking, "keeper"),
+      await saw("resource.consumed", eating, "crate"),
+      await saw("resource.transferred", giving),
+      await saw("resource.transferred", giving, "ada"),
+      await saw("resource.transferred", giving, "crate"),
+    ]).toEqual(["broke jar ", "broke jar ada", "", "gave purse ada", "gave purse ", ""]);
   });
 
   it("tells a taking from setting down, and a trade from helping oneself to what was offered", async () => {
@@ -285,9 +306,8 @@ describe("perceiving", () => {
     const told = { recipientId: "smith", subjectId: deedId, relation: "took", deed };
     const access = [{ observerId: "smith", effect: "reduce" }];
     expect((await watching([["social.told", told]])).believed).toEqual(["took jar"]);
-    expect(await watching([["social.told", told]], { access })).toEqual({
-      named: [],
-      believed: [],
+    expect(await watching([["social.told", told]], { access })).toMatchObject({
+      ...{ named: [], believed: [] },
     });
   });
 });

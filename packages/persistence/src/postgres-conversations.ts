@@ -2511,7 +2511,13 @@ export class PostgreSqlConversationStore implements ConversationStore {
         : [];
     const { memories, known } = await this.transaction(reader, async () => ({
       memories: await this.documents.memories(scope.tenantId, manifest.sessionId, cited, true),
-      known: await this.documents.howKnown(scope.tenantId, manifest.sessionId, cited, true),
+      known: await this.documents.howKnown(
+        scope.tenantId,
+        manifest.sessionId,
+        cited,
+        true,
+        disclosure,
+      ),
     }));
     // The manifest does not name the rule it was decided under, so each rule is tried, newest
     // first: a manifest recorded before the shares (issue 359) reproduces under `whole_budget`.

@@ -243,10 +243,14 @@ export class PlaceVisitors {
     };
   }
 
-  /** What a physical act among standing sounds reads: the flames and who may hear. */
+  /** What a physical act among standing sounds or games reads: the flames, who is where, who holds what. */
   physicalFacts() {
     return {
-      locked: { visitorSenses: this.#sensesOf(undefined), visitorListeners: this.#listeners() },
+      locked: {
+        visitorSenses: this.#sensesOf(undefined),
+        visitorListeners: this.#listeners(),
+        hands: this.possessions,
+      },
       reached: this.#everyone().map(reachedOf),
     };
   }
@@ -429,5 +433,9 @@ function reachedOf(anchor: PlaceAnchor): ReachedVisitor {
 
 /** Whether an act appends what a visitor sensed or heard, which is private evidence. */
 export function writesVisitorEvidence(events: readonly JournalEventDraft[]): boolean {
-  return events.some(({ type }) => type === VISITOR_SENSE || type === VISITOR_HEARING);
+  return events.some(isVisitorEvidence);
+}
+
+export function isVisitorEvidence({ type }: Pick<JournalEventDraft, "type">): boolean {
+  return type === VISITOR_SENSE || type === VISITOR_HEARING;
 }

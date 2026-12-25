@@ -425,6 +425,8 @@ export interface LiveRows<TState> {
   readonly stage: (next: TState) => StagedRows;
   /** The place an act on `seeds` runs on, or `undefined` (or a `whole` place) for the whole state. */
   readonly place?: (seeds: PlaceSeeds) => LivePlace<TState> | undefined;
+  /** The live state as it stands, to read whole after it has moved on; without it, `state` is read. */
+  readonly version?: () => { readonly state: () => TState };
   /** The report of an act that read the whole state and was refused before it wrote anything. */
   readonly wholeRead?: () => RowAccessReport;
 }
@@ -817,6 +819,12 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "confrontation.started",
   "confrontation.opened",
   "confrontation.resolved",
+  "character.turned",
+  "character.called",
+  "character.left",
+  "character.arrived",
+  "exchange.opened",
+  "exchange.ended",
   "social.promised",
   "social.promise-kept",
   "social.promise-broken",
@@ -870,11 +878,20 @@ const REPLAYED_REFERENCES = [
   "granteeActorId",
   "promisorId",
   "recipientId",
+  "towardId",
 ] as const;
+
+const HEADER_ONLY: ReadonlySet<string> = new Set([
+  "confrontation.started",
+  "confrontation.opened",
+  "character.turned",
+  "character.called",
+  "character.left",
+]);
 
 /** Whether an event changes the header alone, so every thing it names is only asked about. */
 const asksOnly = (type: string): boolean =>
-  type.startsWith("social.") || type === "confrontation.started" || type === "confrontation.opened";
+  type.startsWith("social.") || type.startsWith("exchange.") || HEADER_ONLY.has(type);
 
 /** What a replayed event reads: its things with their place, and what it only asks about. */
 function replaySeeds(event: WorldEvent): PlaceSeeds {
@@ -907,6 +924,9 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
   // Someone who does what they promised goes with all they carry, to a bare spot in another room.
   if (event.type === "social.promise-kept" && event.payload.task !== undefined)
     return { named: taskThings(event.payload) };
+  // So does a character that goes by its own rule, with whoever it leads.
+  if (event.type === "character.arrived")
+    return { named: [event.payload.objectId, ...(event.payload.along ?? [])] };
   return asksOnly(event.type) ? { referenced: [...things, ...referenced] } : { things, referenced };
 }
 
@@ -1102,6 +1122,14 @@ export class LiveWorld implements LiveRows<WorldState> {
         throw new RowStoreError("a world's clock never moves back");
       return { simulationTime };
     });
+  }
+
+  /**
+   * Changes fields of the state that belong to no thing, which their owner has validated, after an act
+   * and beside it. Writes the header row alone.
+   */
+  amend(fields: Pick<WorldState, "games" | "revision" | "simulationTime">): void {
+    this.#onHeader(() => fields);
   }
 
   /** Changes the header row's own fields, reading and writing that row alone. */

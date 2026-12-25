@@ -8,8 +8,10 @@ import {
   decodeDeedPolicy,
   decodeDisclosurePolicy,
   decodeExternalObservationPolicy,
+  decodeGuessRules,
   decodeOpaqueId,
   EXTERNAL_OBSERVATION_POLICY_TYPE,
+  GUESS_PARTS,
   MAX_DOCUMENT_OCTETS,
   type SimTimeMs,
 } from "@clockgrove/contracts";
@@ -401,7 +403,7 @@ function checkPerceptionPolicy(value: unknown, actorIds: ReadonlySet<string>, lo
   const record = exact(
     value,
     ["type", "schemaVersion", "actors", "modality", "modalities", "policy"],
-    ["resourceModalities"],
+    ["knownSounds", "resourceModalities"],
     loc,
     "INVALID_POLICY",
   );
@@ -420,6 +422,20 @@ function checkPerceptionPolicy(value: unknown, actorIds: ReadonlySet<string>, lo
     if (seen.has(actor)) bad(at, "duplicate actor id");
     seen.add(actor);
   });
+  if (Object.hasOwn(record, "knownSounds")) {
+    const known = record.knownSounds;
+    if (!isRecord(known)) return bad("knownSounds", "expected an object of actor id to actor ids");
+    for (const [actor, sounds] of Object.entries(known)) {
+      const at = `knownSounds[${JSON.stringify(actor)}]`;
+      if (!seen.has(actor)) bad(at, "expected one of the policy's actors");
+      if (
+        !Array.isArray(sounds) ||
+        !sounds.every((id) => typeof id === "string" && actorIds.has(id)) ||
+        new Set(sounds).size !== sounds.length
+      )
+        bad(at, "expected a list of unique actors declared by the pack");
+    }
+  }
   if (Object.hasOwn(record, "resourceModalities")) {
     const list = record.resourceModalities;
     if (
@@ -480,6 +496,30 @@ const BELIEF_POLICY_BASIS_POINTS = [
   "assumedFreshness",
 ];
 
+/** Everyone and everything a rule names must be the pack's. */
+function checkGuesses(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
+  try {
+    decodeGuessRules(value, loc).forEach((rule, index) => {
+      const known = (id: unknown, path: string) => {
+        if (typeof id === "string" && !actorIds.has(id))
+          fail("INVALID_POLICY", `${loc}[${index}].${path}`, "unknown object");
+      };
+      rule.actorIds.forEach((id, at) => {
+        known(id, `actorIds[${at}]`);
+      });
+      for (const part of GUESS_PARTS)
+        rule.when.forEach((premise, at) => {
+          known(premise[part], `when[${at}].${part}`);
+        });
+      known(rule.conclude.subjectId, "conclude.subjectId");
+      known(rule.conclude.placeId, "conclude.placeId");
+    });
+  } catch (error) {
+    if (!(error instanceof ContractDecodeError)) throw error;
+    fail("INVALID_POLICY", error.path, error.message);
+  }
+}
+
 /** Validation only: structural. The kernel's `decodeBeliefPolicy` decodes it at use. */
 function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
   const record = exact(
@@ -492,12 +532,13 @@ function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: s
       "bindingLifetime",
       ...BELIEF_POLICY_BASIS_POINTS,
     ],
-    ["policyShadowSampleBp"],
+    ["policyShadowSampleBp", "guesses"],
     loc,
     "INVALID_POLICY",
   );
   const bad = (field: string, message: string) =>
     fail("INVALID_POLICY", `${loc}.${field}`, message);
+  if (record.guesses !== undefined) checkGuesses(record.guesses, actorIds, `${loc}.guesses`);
   if (record.schemaVersion !== 1) bad("schemaVersion", "expected schema version 1");
   if (record.learning !== "on" && record.learning !== "off")
     bad("learning", 'expected "on" or "off"');
@@ -1252,11 +1293,21 @@ export async function validateWorldPackSource(
     .map((item) => ({
       rule: parseRule(decode(item), item.entry, item.loc, ports.commandCatalog),
       entry: item.entry,
+      loc: item.loc,
     }))
     .sort(
       (left, right) =>
         compareText(left.rule.id, right.rule.id) || left.rule.version - right.rule.version,
     );
+  // A character perceives only as the perception policy's actor, so another's rule would never fire.
+  const perceivers = (perceptionPolicy?.actors ?? []) as readonly unknown[];
+  for (const { rule, loc } of ruleList)
+    if (rule.trigger.kind === "perception" && !perceivers.includes(rule.trigger.characterId))
+      fail(
+        "INVALID_RULE",
+        `${loc}#rule.trigger.characterId`,
+        "expected an actor of the pack's perception policy",
+      );
 
   const migrations = checkMigrationChains(
     migrationRefs.map((item) =>

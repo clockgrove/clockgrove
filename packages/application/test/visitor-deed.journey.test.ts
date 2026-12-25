@@ -74,6 +74,7 @@ const senses = (dark: boolean) =>
         type: "clockgrove.perception-policy",
         schemaVersion: 1,
         actors: ["keeper", "porter", "smith"],
+        knownSounds: { porter: ["jar"] },
         modality: "sight",
         modalities: {},
         policy: {
@@ -246,8 +247,14 @@ async function acts(
     );
     live.push(...(append.perceptions?.perceptions ?? []));
     const types = new Map<unknown, string>(append.events.map((each) => [each.eventId, each.type]));
-    for (const { draft } of append.perceptions?.perceptions ?? [])
+    for (const { draft } of append.perceptions?.perceptions ?? []) {
       expect(draft.payload.sourceEventType).toBe(types.get(draft.payload.sourceEventId));
+      // An act on amounts is remembered for its deed, never as the ending of a game.
+      if (draft.type === "EpisodeRecorded" && type === "visitor.commons")
+        expect(draft.payload).toMatchObject({
+          salience: { policyVersion: "clockgrove-deed-salience@1" },
+        });
+    }
     const told = append.events.map((event) => commonsReceipt(event as never));
     expect(told.filter(({ payload }) => "deeds" in (payload as object))).toEqual([]);
     for (const it of told) expect(it.payloadHash).toBe(computePayloadHash(it.payload));
@@ -256,6 +263,10 @@ async function acts(
     const named = heard.map(({ draft: { payload } }) => payload.perceived as { targetId?: string });
     expect(named.filter((what) => what?.targetId === "jar")).toEqual([]);
   }
+  // One next door who knows the jar by its sound is told no more by the sound of a deed.
+  for (const { draft } of live)
+    if (draft.actorId === "porter")
+      expect(draft.payload.perceived ?? {}).not.toHaveProperty("recognizedId");
   const history: BeliefHistoryRevision[] = [];
   const revised = reviseWorldBeliefs(live, {
     policy: DEFAULT_BELIEF_POLICY,

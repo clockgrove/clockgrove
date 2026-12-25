@@ -51,6 +51,7 @@ import {
   WorldContinuationPendingError,
   WRITING_LENGTH,
   withoutActBelief,
+  withoutGames,
 } from "@clockgrove/application";
 import {
   type ActorHouseholdRequest,
@@ -1337,7 +1338,7 @@ export class RuntimeWorker {
       if (unsafe !== undefined) return unsafe;
       const talkId = guestTalkId(context.principalId, talk);
       const who = { ...context, personaId, worldMembershipId };
-      const first = sound ?? { type: "visitor.say", fields: { text: talk.text } };
+      const first = sound ?? { type: "visitor.say", fields: { text: talk.text, actorId } };
       // A talk whose first line is recorded is answered as it was, though the resident died since.
       const begun = async () => {
         const said = await this.prepareVisitorCommand(
@@ -1981,7 +1982,7 @@ function worldResult(
   if (result.value.status === "committed") note.revision = result.value.revision;
   const visible = {
     ...result,
-    events: result.events
+    events: withoutGames(result.events, visitor?.type)
       .filter(({ type }) => type !== VISITOR_HEARING && type !== VISITOR_SENSE)
       .map(withoutActBelief),
   };

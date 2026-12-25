@@ -10,9 +10,10 @@ import {
   type WorldHold,
   type WorldVersion,
 } from "@clockgrove/kernel";
-import { encodeCanonicalNode } from "./canonical-node.js";
+import { type CanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import {
   type EncodedPartitionState,
+  type EncodedStateRow,
   encodePartitionRows,
   encodePartitionState,
   encodeStateDocument,
@@ -29,6 +30,19 @@ export interface LivePartitionCommit {
 
 type Beside = Omit<PartitionStateDocument, "state">;
 
+/** A changed row, encoded when first read: a batch stores only the last of a row's changes. */
+function putRow(table: string, key: string, row: unknown): EncodedStateRow {
+  let value: CanonicalNode | undefined;
+  return {
+    table,
+    key,
+    get value() {
+      value ??= encodeCanonicalNode(row);
+      return value;
+    },
+  };
+}
+
 /**
  * One partition its owner keeps in memory between acts, with its world live (issue 1964): the kernel
  * runs each act on the world's own rows, so no act decodes the state, puts it together or encodes it
@@ -42,6 +56,8 @@ export class LivePartition {
   /** The world as the open act found it. */
   #found: WorldVersion | undefined;
   #next: Beside | undefined;
+  /** The document an act left of a world that is not live. */
+  #amended: PartitionStateDocument | undefined;
   /** The place the open act was given, until its rows are written or put back. */
   #place: LivePlace<WorldState> | undefined;
 
@@ -121,7 +137,7 @@ export class LivePartition {
 
   /**
    * The partition as stored after the act: with `unmoved`, its world as the act found it. Encodes the
-   * header and the changed rows, and hashes the header.
+   * changed rows, and the header when its document is first read.
    */
   encode(beside: Beside, unmoved = false): LivePartitionCommit {
     const world = this.#world;
@@ -134,21 +150,29 @@ export class LivePartition {
     const changed = this.changes().filter(({ table }) => table !== WORLD_HEADER_TABLE);
     const version = world.version();
     const { revision, simulationTime } = world.current;
+    const stored = encodeStateDocument(world.physicalHeader, beside);
     let rows: EncodedPartitionState["rows"] | undefined;
     return {
       state: {
         revision,
         simulationTime,
-        ...encodeStateDocument(world.physicalHeader, beside),
+        documentVersion: stored.documentVersion,
+        get document() {
+          return stored.document;
+        },
+        get documentHash() {
+          return stored.documentHash;
+        },
         stateHash: world.stateHash,
         get rows() {
           rows ??= encodePartitionRows(version.state()).rows;
           return rows;
         },
+        schedules: stored.schedules,
       },
       rowChanges: {
         put: changed.flatMap(({ table, key, after }) =>
-          after === undefined ? [] : [{ table, key, value: encodeCanonicalNode(after) }],
+          after === undefined ? [] : [putRow(table, key, after)],
         ),
         removed: changed.flatMap(({ table, key, after }) =>
           after === undefined ? [{ table, key }] : [],
@@ -171,6 +195,37 @@ export class LivePartition {
     return this.encode({ schedules, randomState: this.#document.randomState });
   }
 
+  /** The thing with this id as the world stands, read alone where the world is live. */
+  thing(objectId: string): WorldState["entities"][number] | undefined {
+    return this.#world === undefined
+      ? this.#document.state.entities.find((entity) => entity.objectId === objectId)
+      : this.#world.thing(objectId);
+  }
+
+  /**
+   * The partition as stored after `encode` or `unchanged`, with what the act did to the world's own
+   * `fields`. A world that is not live stays so.
+   */
+  amend(fields: Parameters<LiveWorld["amend"]>[0]): LivePartitionCommit {
+    const world = this.#world;
+    if (world === undefined) {
+      const { state, schedules, randomState } = this.#document;
+      this.#amended = { state: { ...state, ...fields }, schedules, randomState };
+      return {
+        state: encodePartitionState(this.#amended),
+        rowChanges: { put: [], removed: [] },
+      };
+    }
+    if (this.#next === undefined) throw new TypeError("no act on a live world to amend");
+    // A control changes nothing of its own, so nothing holds the world yet.
+    if (this.#hold === undefined) {
+      this.#found = world.version();
+      this.#hold = world.hold();
+    }
+    world.amend(fields);
+    return this.encode(this.#next);
+  }
+
   /**
    * The partition as stored after an act that changes none of it: a clock the act only passed is put
    * back. Its world need not be live, so a control of the clock or the rules leaves that, and the
@@ -189,12 +244,15 @@ export class LivePartition {
     const hold = this.#hold;
     const next = this.#next;
     const found = this.#found;
+    const amended = this.#amended;
+    this.#amended = undefined;
     this.#hold = undefined;
     this.#found = undefined;
     this.#next = undefined;
     if (kept) {
       hold?.keep();
       if (next !== undefined) this.#document = this.#beside(next);
+      if (amended !== undefined) this.#document = amended;
       return;
     }
     try {

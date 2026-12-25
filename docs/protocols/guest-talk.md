@@ -4,7 +4,8 @@
 talk with a resident aloud. Its words are an ordinary `visitor.say`, under the same moderation and
 personal-details checks. The resident then takes one Talk turn in a session it shares with that
 guest alone. Its answer is journaled as `VisitorSpeech` with `speakerActorId`, so whoever could hear
-either line perceives it, and residents remember it. Only this route submits that `visitor.answer`.
+either line perceives it, and residents remember it. The resident
+[stays](../../packages/kernel/docs/characters.md#exchanges) until the talk is done. Only this route submits that `visitor.answer`.
 
 The resident is told that anyone near can hear. An `x-correlation-id` not in the
 [generated form](personal-details.md#the-doors) is replaced.
@@ -13,7 +14,7 @@ The turn holds `world.command` alone, under the pack's actor-command policy. The
 `{version,said,reply,code?,act?,reason?,disclosure?}`:
 
 - `reply` is `{actorId,text,sources?}`, or null with a `reason` when the resident did not hear or answer.
-- `sources` is [how the resident knows](answer-grounding.md#how-a-speaker-knows) each thing it said, without the `record`.
+- `sources` is [how the resident knows](answer-grounding.md#how-a-speaker-knows) what it said, without the `record`.
 - When an operator [muted](context-assembly.md#operator-mute) the resident or the conversation, or
   [sanctioned](conversation-fibers.md#sanctions) the guest, no line is spoken for the resident: `reply` is null, with the refusal's `code` and a
   `reason`. A warning is told this way.
@@ -25,8 +26,8 @@ Past a usage budget, with models off or on any other refusal, `reply.text` is th
 [`unavailable`](../../packages/world-pack-sdk/docs/visitors.md) line and the guest is told no cause.
 A `503` `turn_interrupted` is retriable: the same `messageId` resumes the talk and says neither line twice.
 
-A memory of heard speech is found by the words heard, among the resident's newest 512 heard lines, as
-well as by where it was heard. This holds for a member's Talk too.
+A memory of heard speech is found by the words heard, among the resident's newest 512 heard lines,
+and by where it was heard. This holds for a member's Talk too.
 
 A [sound](visitor-anchors.md#sounds) aimed at a resident is answered the same way: the first line is
 the sound, and the turn gets the server's words for it.

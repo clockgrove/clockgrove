@@ -212,9 +212,12 @@ function delta(before: LiveWorldSteps, after: LiveWorldSteps): LiveWorldSteps {
   ) as unknown as LiveWorldSteps;
 }
 
+/** What `run` takes, with the fingerprint it leaves: rows are hashed when that is read. */
 function measure<T>(live: LiveWorld, run: () => T): { result: T; steps: LiveWorldSteps } {
+  void live.fingerprint;
   const before = live.steps();
   const result = run();
+  void live.fingerprint;
   return { result, steps: delta(before, live.steps()) };
 }
 
@@ -334,7 +337,7 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
     undo: {
       reads: 4,
       writes: 2,
-      hashed: 2,
+      hashed: 0,
       restored: 2,
       lookups: 9,
       updates: 0,

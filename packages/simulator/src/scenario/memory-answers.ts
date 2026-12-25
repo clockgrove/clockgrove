@@ -8,6 +8,7 @@ import {
   beliefWords,
   type DisclosureMemoryKind,
   type EpisodeRecordedPayload,
+  guessGround,
   howKnownAnswer,
   type KnownFrom,
   knownWords,
@@ -41,7 +42,8 @@ const MET_WITH: Readonly<Record<Exclude<RegardResponse, "welcome">, (from: strin
 export class RecordedSources {
   readonly #perceptions = new Map<string, PerceptionRecordedPayload>();
   readonly #grounds = new Map<string, BeliefGround>();
-  readonly #beliefs = new Map<string, KnownFrom | undefined>();
+  /** The revisions evidence made of each belief, oldest first. */
+  readonly #beliefs = new Map<string, BeliefRevisedPayload[]>();
 
   constructor(readonly actors: ReadonlySet<string>) {}
 
@@ -57,23 +59,31 @@ export class RecordedSources {
   }
 
   believed(belief: BeliefRevisedPayload): void {
-    const { ownerActorId, acquisition, sources } = belief.provenance;
+    const { ownerActorId, acquisition } = belief.provenance;
     if (!this.actors.has(ownerActorId) || acquisition === "consolidation") return;
-    const ids = new Set(sources.map(({ id }) => id));
-    const cause = this.#grounds.get(belief.episodeId);
-    const grounds =
-      acquisition === "inference"
-        ? [...this.#grounds.values()].filter(
-            ({ episode }) =>
-              episode.provenance.ownerActorId === ownerActorId &&
-              [episode.episodeId, episode.sourceEventId, ...episode.perceptionIds].some((id) =>
-                ids.has(id),
-              ),
-          )
-        : cause === undefined
-          ? []
-          : [cause];
-    this.#beliefs.set(belief.beliefId, beliefHow(belief, grounds));
+    const revisions = this.#beliefs.get(belief.beliefId);
+    if (revisions === undefined) this.#beliefs.set(belief.beliefId, [belief]);
+    else revisions.push(belief);
+  }
+
+  /** How it knows a belief, less the grounds of a guess that its disclosure policy withholds. */
+  #beliefHow(id: string, revision: number, disclosure?: ActorDisclosure): KnownFrom | undefined {
+    const belief = this.#evidence(id, revision);
+    if (belief === undefined) return undefined;
+    const from = (belief.guess?.from ?? []).flatMap((named) => {
+      const ground = this.#evidence(named.beliefId, named.revision);
+      return ground === undefined ||
+        (disclosure !== undefined &&
+          withholdingRule(disclosure, "belief", memorySearchText("belief", ground)) !== undefined)
+        ? []
+        : [guessGround(ground, beliefHow(ground, this.#grounds.get(ground.episodeId)))];
+    });
+    return beliefHow(belief, this.#grounds.get(belief.episodeId), from);
+  }
+
+  /** The newest revision that evidence made of a belief, up to `revision`. */
+  #evidence(id: string, revision: number): BeliefRevisedPayload | undefined {
+    return this.#beliefs.get(id)?.findLast((belief) => belief.revision <= revision);
   }
 
   /** The perceptions of one kernel call have formed whatever they form. */
@@ -81,8 +91,11 @@ export class RecordedSources {
     this.#perceptions.clear();
   }
 
-  of(kind: DisclosureMemoryKind, id: string): KnownFrom | undefined {
-    if (kind === "belief") return this.#beliefs.get(id);
+  of(
+    { kind, id, revision }: ScenarioMemoryCitation,
+    disclosure?: ActorDisclosure,
+  ): KnownFrom | undefined {
+    if (kind === "belief") return this.#beliefHow(id, revision, disclosure);
     const ground = this.#grounds.get(id);
     const how =
       ground?.perception &&
@@ -339,7 +352,7 @@ export class MemoryQuestion {
     }
     const nameOf = (id: string) => (id === this.step.from ? "you" : id);
     const sourceOf = (claim: string, record: ScenarioMemoryCitation): ReplySource | undefined => {
-      const known = recorded.of(record.kind, record.id);
+      const known = recorded.of(record, disclosure);
       return known && { claim, words: knownWords(known, nameOf), ...known, record };
     };
     const sources: ReplySource[] = [];

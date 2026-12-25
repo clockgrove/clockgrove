@@ -1,6 +1,7 @@
 import {
   type AttributionEnvelope,
   decodeOpaqueId,
+  type EventId,
   type ObjectId,
   type RuleFiringId,
   type SimTimeMs,
@@ -21,7 +22,11 @@ import type {
   JournalEventDraft,
   JournalExecuteRequest,
 } from "../journal.js";
-import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
+import {
+  computePayloadHash,
+  sealKernelPayload,
+  verifyJournalRequest,
+} from "../journal-verification.js";
 import { encodePartitionState, scheduleChanges } from "../partition-state.js";
 import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
@@ -69,7 +74,7 @@ export interface ControlRecord {
   readonly settlement?: Omit<Settlement, "firstEventIndex">;
   /** World events the act caused, such as a death. */
   readonly lifecycle?: readonly WorldSemanticEvent[];
-  /** The state the act made, when it changed the world otherwise than by `movement`. */
+  /** The state the act left, when more than `movement` changed the world. */
   readonly changed?: WorldState;
   /** The schedules the act left, when it ended some. */
   readonly remaining?: LockedPartitionState["document"]["schedules"];
@@ -143,21 +148,21 @@ export function appendControl(
     for (const draft of sensory.events) events.push({ ...envelope, ...draft });
   }
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
-  const next = movement?.next ?? changed;
+  const next = changed ?? movement?.next;
   const mobility = (movement ?? hands ?? putDown)?.evidence;
   const live = next ? locked.live?.move(next, remaining) : locked.live?.unchanged();
-  const state =
-    live?.state ??
-    encodePartitionState(
-      next
-        ? { ...locked.document, state: next, ...(remaining && { schedules: remaining }) }
-        : locked.document,
-    );
+  const after = live
+    ? undefined
+    : next
+      ? { ...locked.document, state: next, ...(remaining && { schedules: remaining }) }
+      : locked.document;
+  const state = live?.state ?? encodePartitionState(after!);
   return {
     outcome: "committed",
     events,
     ...(clockPolicy === undefined ? {} : { clockPolicy }),
     state,
+    ...(after && { after }),
     ...(live && { rowChanges: live.rowChanges }),
     ...(dispatches && { dispatches }),
     ...(lifecycle.length && {
@@ -273,16 +278,16 @@ export function draftOf(
   event: WorldSemanticEvent,
   index: number,
   batch: readonly WorldSemanticEvent[],
-  ruleFiringId?: RuleFiringId,
+  firing?: { readonly id: RuleFiringId; readonly perceivedEventId: EventId | undefined },
 ): JournalEventDraft {
   const { command, route } = request;
   if (route === undefined) throw new TypeError("a world command always has a route");
-  const payload = {
-    kernelEvent: encodeCanonicalNode(event),
+  const { payload, hash } = sealKernelPayload(event, {
     ...(event.type === "lifecycle.died" ? { lifecycleActorId: event.payload.objectId } : {}),
     ...(event.type === "rule.authored" ? { ruleId: event.payload.ruleId } : {}),
-  };
-  let causationId: JournalEventDraft["causationId"];
+  });
+  let causationId: JournalEventDraft["causationId"] =
+    firing?.perceivedEventId && decodeOpaqueId(firing.perceivedEventId, "CausationId");
   if (event.type === "social.demonstrated") {
     const physicalIndex = batch.findIndex(
       (source) =>
@@ -318,10 +323,10 @@ export function draftOf(
     ...(command.attribution.principalId === undefined
       ? {}
       : { principalId: command.attribution.principalId }),
-    ...(ruleFiringId === undefined ? {} : { ruleFiringId }),
+    ...(firing && { ruleFiringId: firing.id }),
     policyVersions: event.policyVersions,
     privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
-    payloadHash: computePayloadHash(payload),
+    payloadHash: hash,
     payload,
   };
 }

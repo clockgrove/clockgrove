@@ -8,6 +8,7 @@ import {
   type BeliefRevisedPayload,
   beliefHow,
   decodeReplySources,
+  guessGround,
   type PerceivedGround,
   perceivedHow,
 } from "../src/index.js";
@@ -67,8 +68,12 @@ const part = { confidence: 5000, since: 1 };
 
 it("reads a belief's source from its own evidence, part by part", () => {
   const seen = ground("movement.completed", perception("sight", wren));
-  const believed = (held: BeliefRevisedPayload, grounds: readonly BeliefGround[] = [seen]) => {
-    const known = beliefHow(held, grounds);
+  const believed = (
+    held: BeliefRevisedPayload,
+    cause: BeliefGround | undefined = seen,
+    from?: Parameters<typeof beliefHow>[2],
+  ) => {
+    const known = beliefHow(held, cause, from);
     return known && knownWords(known);
   };
   const byWren = { ...part, personId: "wren", source: "seen" };
@@ -88,13 +93,22 @@ it("reads a belief's source from its own evidence, part by part", () => {
       }),
     ),
   ).toBe("I guessed it from marks left on chest, and ash told me who it was");
-  expect(believed(belief("inference"))).toBe(
-    "I guessed it from movement.completed wren in hall (I saw it)",
-  );
+  const guess = { ...belief("inference"), guess: { source: "guessed", ruleId: "r", from: [] } };
+  const place = (subject: string) => ({
+    proposition: { subject, relation: "is-at", object: "hall" } as const,
+    confidence: 5000,
+  });
+  // What it came from is what it believed, and not whatever set it off.
+  expect(
+    believed(guess as BeliefRevisedPayload, seen, [
+      guessGround(place("pear"), { how: { way: "told", tellerId: "ash" } }),
+      guessGround(place("wren"), { how: { way: "saw" } }),
+    ]),
+  ).toBe("I guessed it from pear is-at hall (ash told me); wren is-at hall (I saw it)");
   // No model's or upkeep's word is a source, and neither is a guess from nothing.
   expect(believed(belief("consolidation"))).toBeUndefined();
-  expect(believed(belief("inference"), [])).toBeUndefined();
-  expect(believed(belief("direct-perception"), [])).toBeUndefined();
+  expect(believed(guess as BeliefRevisedPayload)).toBeUndefined();
+  expect(beliefHow(belief("direct-perception"), undefined)).toBeUndefined();
 });
 
 it("answers how it knows with what it last said, and decodes only whole sources", () => {

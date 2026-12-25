@@ -2481,6 +2481,7 @@ export class SpaceDO extends OwnerAdapter {
             },
             true,
           );
+        // A preview or a branch's act: neither lives in the place's memory.
         const result = await this.admit(entry, input.scope, async () => {
           const generation = await this.claimAlarmGeneration(input.scope);
           await this.retainAlarm(input.scope, generation);

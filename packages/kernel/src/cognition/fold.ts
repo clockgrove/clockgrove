@@ -40,6 +40,7 @@ import {
   type ObservedDeed,
   reviseDeedBelief,
 } from "./deeds.js";
+import { guessRulesOf, reviseGuesses } from "./guesses.js";
 import {
   cognitionTime,
   type PerceptionSourceEvent,
@@ -210,6 +211,7 @@ function perceive(
     const done = agreed.has(source.eventId)
       ? []
       : deedsOfEvent(state, source.kernelEvent, perception.deeds ?? DEFAULT_DEED_POLICY);
+    const before = state;
     state = replayWorldEvents(state, [source.kernelEvent]);
     if (source.kernelEvent.type === "lifecycle.died")
       ownerDeaths.set(source.kernelEvent.payload.objectId, {
@@ -218,7 +220,7 @@ function perceive(
         sourceRevision: Number(state.revision),
         commandId: source.commandId,
       });
-    const perceived = perceiveWorldEvent(state, source, perception, declared, done);
+    const perceived = perceiveWorldEvent(state, source, perception, declared, done, before);
     for (const entry of perceived.perceptions) {
       perceptions.push(withSeekingFood(state, entry, seeking));
     }
@@ -475,9 +477,10 @@ export function reviseWorldRelationships(
 
 /**
  * The belief revisions the episodes in `perceived` cause, against `beliefs.history` and the revisions
- * made earlier in this call. Uses the supplied relationship history to weight testimony at the time
- * of each statement. Needs no world state. `perceptions` gives each event's revisions after its
- * episodes. Pure.
+ * made earlier in this call, then what each owner guesses from them by the pack's rules. For an actor
+ * with rules (`guessRulesOf`), `beliefs.history` must hold the latest revision of its every belief.
+ * Uses the supplied relationship history to weight testimony at the time of each statement. Needs no
+ * world state. `perceptions` gives each event's revisions after its episodes. Pure.
  */
 export function reviseWorldBeliefs(
   perceived: readonly PerceivedCognition[],
@@ -492,6 +495,16 @@ export function reviseWorldBeliefs(
     if (history === undefined) histories.set(revision.payload.beliefId, [revision]);
     else history.push(revision);
   }
+  // The beliefs of each actor that guesses, which its rules read.
+  const guessing = new Map<string, Set<string>>();
+  if (beliefs.policy.guesses !== undefined)
+    for (const [beliefId, history] of histories) {
+      const owner = history[0]!.payload.provenance.ownerActorId;
+      if (guessRulesOf(beliefs.policy, owner).length === 0) continue;
+      const own = guessing.get(owner);
+      if (own === undefined) guessing.set(owner, new Set([beliefId]));
+      else own.add(beliefId);
+    }
   const perceptions: RecordedPerception[] = [];
   const revisions: BeliefHistoryRevision[] = [];
   // Episodes are formed from their event's perceptions, so an event's episodes form one run that
@@ -511,6 +524,7 @@ export function reviseWorldBeliefs(
     perceptions.push({ commandId, draft });
     const episode = decodeEpisodeRecorded(draft.payload);
     const owner = draft.actorId;
+    let learned = false;
     const commit = (beliefId: string, revised: CognitiveEventDraft | undefined): void => {
       if (revised === undefined) return;
       const revision: BeliefHistoryRevision = {
@@ -520,6 +534,9 @@ export function reviseWorldBeliefs(
       pending.push({ commandId, draft: revised });
       revisions.push(revision);
       histories.set(beliefId, [...(histories.get(beliefId) ?? []), revision]);
+      learned = true;
+      if (guessRulesOf(beliefs.policy, owner).length > 0)
+        guessing.set(owner, (guessing.get(owner) ?? new Set()).add(beliefId));
     };
     const told = testimony && toldDeed(testimony, episode, owner, beliefs, histories, trust);
     for (const deed of entry.deeds ?? (told === undefined ? [] : [told])) {
@@ -558,6 +575,10 @@ export function reviseWorldBeliefs(
         ),
       );
     }
+    if (!learned) continue;
+    const own = [...(guessing.get(owner) ?? [])].map((id) => histories.get(id)!.at(-1)!);
+    for (const guess of reviseGuesses(own, episode, owner, beliefs.policy, beliefs.scope))
+      commit((guess.payload as unknown as BeliefRevisedPayload).beliefId, guess);
   }
   flush();
   return { perceptions, revisions };
@@ -652,7 +673,8 @@ function testimonyEvidence(
   const speakerBeliefId = beliefIdOf(scope.worldId, speakerId, propositionOf(claim, speakerId));
   const speakerBelief = histories.get(speakerBeliefId)?.at(-1)?.payload;
   const base =
-    speakerBelief?.provenance.epistemic === "hearsay"
+    speakerBelief !== undefined &&
+    (speakerBelief.provenance.epistemic === "hearsay" || speakerBelief.guess !== undefined)
       ? Math.min(beliefs.policy.testimonyConfidence, speakerBelief.confidence)
       : beliefs.policy.testimonyConfidence;
   return {
