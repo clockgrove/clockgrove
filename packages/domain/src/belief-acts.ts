@@ -27,7 +27,7 @@ export interface ThingWant {
   readonly want: (typeof THING_WANTS)[number];
   /** Exactly with `put`. */
   readonly placeId?: ObjectId;
-  /** 1..10000: the score per basis point of the belief's confidence. */
+  /** 1..10000 basis points: how much it is wanted, against the walk and the actor's needs. */
   readonly weight: number;
 }
 

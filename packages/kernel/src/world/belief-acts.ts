@@ -3,13 +3,19 @@ import {
   type BeliefActEventData,
   type BeliefActOutcome,
   isBeliefAct,
-  sameCoordinates,
   shelterMatches,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
 import type { OutOfReach } from "./input.js";
-import { active, children, entitiesById } from "./things.js";
+import {
+  active,
+  children,
+  containmentPath,
+  entitiesById,
+  samePose,
+  standsAtItsPose,
+} from "./things.js";
 
 /**
  * What comes of the act an actor has just arrived to do on its belief: here, and only here, the
@@ -27,33 +33,26 @@ export function beliefActAt(
   if (!isBeliefAct(kind) || place === undefined || thingId === undefined || beliefRef === undefined)
     throw new RangeError("arrival without the act on a belief it was for");
   const carried = new Set(outOfReach?.carried);
-  /** The object and everything it is inside, innermost first. */
-  const within = (id: string): readonly string[] => {
-    const chain: string[] = [];
-    let at: string | undefined = id;
-    while (at !== undefined && !chain.includes(at)) {
-      chain.push(at);
-      at = byId.get(at)?.containment?.containerId;
-    }
-    return chain;
-  };
-  const visitorHas = (id: string): boolean => within(id).some((at) => carried.has(at));
+  const visitorHas = (id: string): boolean =>
+    containmentPath(byId, id).some((at) => carried.has(at));
   const accepts = (holder: WorldEntity, thing: WorldEntity): boolean =>
     active(holder) &&
     holder.containment !== undefined &&
     holder.spaceId === thing.spaceId &&
     children(state, holder.objectId).length < holder.containment.capacity &&
-    !within(holder.objectId).includes(thing.objectId) &&
+    !containmentPath(byId, holder.objectId).includes(thing.objectId) &&
     !visitorHas(holder.objectId);
 
+  // Someone may have carried the place itself off while the actor walked to it.
+  const placeIsHere = standsAtItsPose(byId, place);
   const thing = byId.get(thingId);
   const outcome = ((): BeliefActOutcome => {
     if (thing === undefined || !active(thing) || visitorHas(thingId)) return "missing";
     if (kind === "put-thing") {
       if (thing.containment?.containerId !== actor.objectId) return "missing";
-      return accepts(place, thing) ? "put" : "refused";
+      return placeIsHere && accepts(place, thing) ? "put" : "refused";
     }
-    if (!isAt(thing, place)) return "missing";
+    if (!placeIsHere || !isAt(thing, place)) return "missing";
     if (kind === "look-for") return "found";
     return movable(state, thing) &&
       outOfReach?.fixed.includes(thingId) !== true &&
@@ -78,11 +77,7 @@ function isAt(thing: WorldEntity, place: WorldEntity): boolean {
   const container = thing.containment?.containerId;
   if (container !== undefined) return container === place.objectId;
   return (
-    thing.locationId === place.objectId ||
-    (thing.pose.frameId === place.pose.frameId &&
-      thing.pose.frameVersion === place.pose.frameVersion &&
-      sameCoordinates(thing.pose.coordinates, place.pose.coordinates)) ||
-    shelterMatches(thing, place)
+    thing.locationId === place.objectId || samePose(thing, place) || shelterMatches(thing, place)
   );
 }
 

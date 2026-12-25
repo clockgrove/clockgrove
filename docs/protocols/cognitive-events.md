@@ -388,7 +388,7 @@ The physical replay reads no decision record and no cognition row. A principal w
 
 `POST /v1/runtime/decision-cognition` follows one routine decision back to what its actor perceived.
 `/v1/runtime/why`, `/v1/runtime/causal-chain` and their MCP tools never name a belief, episode or
-perception.
+perception, nor an act's `beliefRef`.
 
 | Part | Contract |
 |---|---|

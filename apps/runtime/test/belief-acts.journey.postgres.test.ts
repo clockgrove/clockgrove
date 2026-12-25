@@ -52,6 +52,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
             const command = advanceCommand(owner.world, `advance-${at}`, at, null);
             const answer = await owner.submit(command);
             expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+            expect(JSON.stringify(answer.body)).not.toContain('"beliefRef"');
             await settle();
             const act = await json(
               "SELECT json_build_object('eventId', event_id, 'payload', payload) FROM clockgrove.events WHERE event_type = 'belief.acted' ORDER BY partition_sequence LIMIT 1",
@@ -104,6 +105,17 @@ it.skipIf(!isNativeWorldOwnerChild())(
             },
           ],
         });
+        // The public inspectors show the act and its choice, and name neither the belief nor its worth.
+        const chain = await post("/v1/runtime/causal-chain", {
+          version: undefined,
+          schemaVersion: 1,
+          eventId: act.eventId,
+        });
+        expect(chain.status, JSON.stringify(chain.body)).toBe(200);
+        const shown = JSON.stringify(chain.body);
+        expect(shown).toContain('"look-for"');
+        expect(shown).not.toContain('"beliefRef"');
+        expect(shown).not.toContain(act.payload.beliefRef);
         // The seen place undid the belief, and the telling itself is no act to explain.
         expect(
           await json(

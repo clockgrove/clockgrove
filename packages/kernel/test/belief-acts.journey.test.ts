@@ -22,6 +22,7 @@ import {
   type WorldSemanticEvent,
   worldLearnedCognition,
 } from "../src/index.js";
+import { beliefActAt } from "../src/world/belief-acts.js";
 import { shelter, utilityWorld, WITH } from "./decisions.scenario.js";
 import { advanceInput, type EnvironmentWorld, routineTracesOf } from "./environment.scenario.js";
 import {
@@ -55,9 +56,12 @@ const perception: WorldPerceptionPolicy = {
 
 type Want = Readonly<{ want: "look" | "take" | "put"; placeId?: string }>;
 
+/** Something to keep a thing in that can itself be carried off, and what it is really inside. */
+type Bag = Readonly<{ at: readonly [string, string]; in?: string }>;
+
 /** Two people at a crossing, a shed and a porch, and a lantern really on the porch. */
-async function village(want: Want, lanternIn = "porch"): Promise<EnvironmentWorld> {
-  const at = { porch: ["0", "4000"], shed: ["4000", "0"] }[lanternIn]!;
+async function village(want: Want, lanternIn = "porch", bag?: Bag): Promise<EnvironmentWorld> {
+  const at = { porch: ["0", "4000"], shed: ["4000", "0"], bag: bag?.at }[lanternIn]!;
   return utilityWorld(
     WITH({
       actors: [
@@ -68,10 +72,26 @@ async function village(want: Want, lanternIn = "porch"): Promise<EnvironmentWorl
       wants: [{ actorId: seeker, thingId: thing, weight: 10000, ...want }],
       holds: {
         [seeker]: { kind: "object", capacity: 1 },
+        [teller]: { kind: "object", capacity: 1 },
         porch: { kind: "object", capacity: 2 },
         shed: { kind: "object", capacity: 2 },
       },
       things: [
+        ...(bag === undefined
+          ? []
+          : [
+              {
+                objectId: "bag",
+                archetypeId: "reference.bowl@1",
+                pose: { frameId: "zone-ground", frameVersion: 1, coordinates: bag.at },
+                spaceId: "zone",
+                containment: {
+                  kind: "object",
+                  capacity: 1,
+                  ...(bag.in === undefined ? {} : { containerId: bag.in }),
+                },
+              },
+            ]),
         {
           objectId: thing,
           archetypeId: "reference.bowl@1",
@@ -94,6 +114,7 @@ class Life {
   constructor(
     public world: EnvironmentWorld,
     readonly outOfReach?: OutOfReach,
+    readonly senses: WorldPerceptionPolicy = perception,
   ) {
     this.start = world.state;
   }
@@ -124,7 +145,7 @@ class Life {
         eventId: kernelEvent.eventId,
         commandId: kernelEvent.commandId,
       })),
-      perception,
+      this.senses,
       {
         scope: { worldId: before.worldId, timelineId: before.timelineId },
         policy: DEFAULT_BELIEF_POLICY,
@@ -283,6 +304,74 @@ describe("acting on a belief", () => {
         life.decisions.flatMap(({ candidates }) => candidates.filter((c) => c.action.thingId)),
       ).toEqual([]);
     }
+  });
+
+  it("goes to a bag only while it sees it standing there, never to where it was carried", async () => {
+    const seen = new Life(await village({ want: "take" }, "bag", { at: ["2000", "0"] }));
+    seen.tell("bag").live(12);
+    expect(seen.acts().map(({ payload }) => [payload.placeId, payload.outcome])).toEqual([
+      ["bag", "taken"],
+    ]);
+    for (const bag of [
+      { at: ["0", "4000"], in: "porch" },
+      { at: ["4000", "0"] },
+      { at: ["2000", "0"], in: teller },
+    ] as const) {
+      const life = new Life(await village({ want: "take" }, "bag", bag)).tell("bag").live(12);
+      expect(life.held()).toHaveLength(1);
+      expect(life.acts()).toEqual([]);
+      expect(life.where(seeker).pose.coordinates).toEqual([0n, 0n]);
+    }
+  });
+
+  it("takes nothing from, and puts nothing in, a bag carried off while it walked there", async () => {
+    const outcome = async (kind: "take-thing" | "put-thing", bagIn?: string) => {
+      const bag = { at: ["2000", "0"], ...(bagIn === undefined ? {} : { in: bagIn }) } as const;
+      const { state } = await village({ want: "take" }, "bag", bag);
+      const entities = state.entities.map((entity) =>
+        entity.objectId === thing && kind === "put-thing"
+          ? { ...entity, containment: { ...entity.containment!, containerId: seeker as never } }
+          : entity,
+      );
+      const actor = {
+        ...entities.find(({ objectId }) => objectId === seeker)!,
+        selectedAction: {
+          kind,
+          targetObjectId: "bag" as never,
+          thingId: thing as never,
+          beliefRef: "learned:belief:told@1",
+        },
+      };
+      return beliefActAt({ ...state, entities }, actor, "plan", undefined).outcome;
+    };
+    expect([await outcome("take-thing"), await outcome("put-thing")]).toEqual(["taken", "put"]);
+    for (const carriedTo of [teller, "shed"]) {
+      expect(await outcome("take-thing", carriedTo)).toBe("missing");
+      expect(await outcome("put-thing", carriedTo)).toBe("refused");
+    }
+  });
+
+  it("learns nothing from a telling it only half caught", async () => {
+    const life = new Life(await village({ want: "look" }), undefined, {
+      ...perception,
+      policy: { ...perception.policy, access: [{ observerId: seeker, effect: "reduce" }] },
+    });
+    life.tell("shed").live(12);
+    expect(life.episodes.map(({ payload }) => payload.participants)).toContainEqual([]);
+    expect(life.revisions).toEqual([]);
+    expect(life.acts()).toEqual([]);
+  });
+
+  it("does not say in the public trace how sure it was", async () => {
+    const life = new Life(await village({ want: "look" })).tell("shed").live(3);
+    const { confidence } = life.revisions[0]!.payload;
+    expect(confidence).toBeLessThan(10000);
+    const candidate = life.decisions
+      .flatMap(({ candidates }) => candidates)
+      .find(({ action }) => action.kind === "look-for")!;
+    expect(candidate.features).not.toHaveProperty("expectation");
+    // The want's weight at full, less two seconds' walk at the travel weight.
+    expect(candidate.score).toBe(10000n * 10000n - 2000n * 100n * 10n);
   });
 
   it("replays exactly, with no model anywhere", async () => {

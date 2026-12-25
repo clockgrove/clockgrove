@@ -35,9 +35,10 @@ is: 1 to 64 entries sorted by unique `actorId` and `thingId`.
 
 ## The choice
 
-Each want offers one candidate per place believed, scored
-`confidence * weight - travelMs*travelWeight*10000/decisionIntervalMs` among the other
-[routine candidates](utility-decisions.md#candidates-features-and-score).
+Each want goes by the surest belief the actor can walk to, and scores
+`10000*weight - travelMs*travelWeight*10000/decisionIntervalMs` among the other
+[routine candidates](utility-decisions.md#candidates-features-and-score). Traces are public, so a
+candidate never shows the confidence.
 
 | Action | Offered when |
 | --- | --- |
@@ -47,7 +48,9 @@ Each want offers one candidate per place believed, scored
 
 The choice reads beliefs, places and the actor's own hands. It never reads where a thing it does not
 hold really is, so a false belief is chosen exactly as a true one is, and without a belief there is no
-candidate. `RoutineAction` carries the `thingId` and `beliefRef`; the target is the place.
+candidate. A place that can itself be carried (it has `containment` and no shelter, portal or
+`blockingRadius`) is `not-perceived` unless the actor sees it standing there. `RoutineAction` carries
+the `thingId` and `beliefRef`; the target is the place.
 
 ## The act
 
@@ -61,6 +64,7 @@ placeId, outcome, beliefRef, planId}`, where `objectId` is the thing.
 | `put-thing` | `put`, `missing`, `refused` |
 
 - `taken` changes only the container. `put` also stands the thing where its place stands.
+- Nothing is taken from, found in or put in a place that is in someone's hands or was carried off.
 - `refused` means the thing is there and cannot be had: no room, or not a thing to carry (people,
   food and water holders, shelters, portals, anything that blocks the way or holds up another).
 - The same act on the same belief revision is not repeated while the actor stands at the place.
@@ -77,6 +81,7 @@ a witness learns of a take or a put.
 `beliefRef` names the belief revision that led to the act. [Following a decision
 back](../../../docs/protocols/cognitive-events.md#following-a-decision-back) with the act's `eventId`
 gives that revision, its episode, its perceptions and the world event it came from. Scenes and the
-public Why show the action's kind and place only.
+public Why show the action's kind and place only. Command results and the causal chain leave out
+`beliefRef`, and a choice's `thingId`; the journal keeps both.
 
-[word-budget]: # (620)
+[word-budget]: # (720)

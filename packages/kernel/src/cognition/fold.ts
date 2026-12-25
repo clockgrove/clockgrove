@@ -204,6 +204,11 @@ function perceive(
         (event.type === "social.told" || event.type === "social.taught") &&
         speakerId !== undefined
       ) {
+        // Only full detail names the speaker: a recipient that caught less heard no claim.
+        if (!decodeEpisodeRecorded(entry.draft.payload).participants.includes(speakerId)) {
+          perceptions.push(entry);
+          continue;
+        }
         const { subjectId, relation, placeId } = event.payload;
         perceptions.push({
           ...entry,

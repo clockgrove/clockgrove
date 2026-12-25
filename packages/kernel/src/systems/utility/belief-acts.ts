@@ -8,6 +8,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { canBeCarried, entitiesById, standsAtItsPose } from "../../world/things.js";
 
 /** What a decision knows of its actor and its walks, from the scorer. */
 interface BeliefActScoring {
@@ -32,14 +33,15 @@ export interface BeliefActCandidate {
 }
 
 /**
- * The acts the world's `wants` give this actor, one per place it believes the thing to be: it looks
- * where it was told and has not seen for itself, takes the thing where it believes it is, and puts
- * what it holds where it is wanted. Each scores the belief's confidence by the want's weight, less
- * the walk.
+ * The acts the world's `wants` give this actor: it looks where it was told and has not seen for
+ * itself, takes the thing where it believes it is, and puts what it holds where it is wanted. Of the
+ * places it believes the thing to be it goes by the surest it can walk to. The score is the want's
+ * weight less the walk: decision traces are public, so nothing in a candidate says how sure it is.
  *
  * Only the actor's beliefs say where the thing is. Of the world this reads the places themselves and
  * what the actor's own hands hold, never where a thing it does not hold really is: a false belief
- * scores exactly as a true one does, and without a belief there is no act.
+ * scores exactly as a true one does, and without a belief there is no act. A place that can itself
+ * be carried is known only while the actor sees it standing there.
  */
 export function beliefActCandidates(input: BeliefActScoring): readonly BeliefActCandidate[] {
   const { state, actor, time, utility, base } = input;
@@ -54,26 +56,32 @@ export function beliefActCandidates(input: BeliefActScoring): readonly BeliefAct
       .map((entity) => entity.objectId),
   );
   const handsFull = held.size >= (actor.containment?.capacity ?? 0);
+  const byId = entitiesById(state.entities);
   const made: BeliefActCandidate[] = [];
   for (const want of wants) {
     const believed = mine.filter((belief) => belief.thingId === want.thingId);
-    const offer = (kind: BeliefActKind, placeId: string, belief: LearnedWhereabouts): void => {
-      const target = state.entities.find((entity) => entity.objectId === placeId);
-      if (target === undefined || target.objectId === want.thingId) return;
+    /** Whether the actor could do it. */
+    const offer = (kind: BeliefActKind, placeId: string, belief: LearnedWhereabouts): boolean => {
+      const target = byId.get(placeId);
+      if (target === undefined || target.objectId === want.thingId) return false;
       const sameFrame = input.sameFrame(target);
       const usable =
         entityIsActive(target) &&
         target.needs === undefined &&
         target.movement?.status !== "active" &&
         !(kind === "take-thing" && handsFull);
-      const travelMs = sameFrame && usable ? input.travelTo(target) : 0n;
+      const perceived = input.perceived(target);
+      const located = !canBeCarried(target) || (perceived && standsAtItsPose(byId, target));
+      const travelMs = sameFrame && located && usable ? input.travelTo(target) : 0n;
       const excludedReason = !sameFrame
         ? "outside-current-space-or-frame"
-        : !usable
-          ? "unavailable"
-          : travelMs === undefined
-            ? "unreachable"
-            : undefined;
+        : !located
+          ? "not-perceived"
+          : !usable
+            ? "unavailable"
+            : travelMs === undefined
+              ? "unreachable"
+              : undefined;
       const walk = travelMs ?? 0n;
       made.push({
         ref: belief.ref,
@@ -88,15 +96,15 @@ export function beliefActCandidates(input: BeliefActScoring): readonly BeliefAct
           features: Object.freeze({
             ...base,
             travelMs: walk,
-            perceived: input.perceived(target) ? 10000n : 0n,
-            expectation: BigInt(belief.value),
+            perceived: perceived ? 10000n : 0n,
           }),
           score:
-            BigInt(belief.value) * BigInt(want.weight) -
+            10000n * BigInt(want.weight) -
             (walk * BigInt(utility.travelWeight) * 10000n) / input.decisionIntervalMs,
           ...(excludedReason === undefined ? {} : { excludedReason }),
         }),
       });
+      return excludedReason === undefined;
     };
     if (held.has(want.thingId)) {
       const holding = believed.find((belief) => belief.placeId === actor.objectId);
@@ -105,12 +113,20 @@ export function beliefActCandidates(input: BeliefActScoring): readonly BeliefAct
       continue;
     }
     const settled = believed.find((belief) => belief.placeId === want.placeId);
-    for (const belief of believed) {
-      if (belief.placeId === actor.objectId) continue;
-      if (want.want === "look") {
-        if (!belief.seen) offer("look-for", belief.placeId, belief);
-      } else if (settled === undefined || settled.value < belief.value)
-        offer("take-thing", belief.placeId, belief);
+    const kind = want.want === "look" ? "look-for" : "take-thing";
+    const surestFirst = believed
+      .filter(
+        (belief) =>
+          belief.placeId !== actor.objectId &&
+          (want.want === "look"
+            ? !belief.seen
+            : settled === undefined || settled.value < belief.value),
+      )
+      .sort((left, right) => right.value - left.value);
+    let surest: number | undefined;
+    for (const belief of surestFirst) {
+      if (surest !== undefined && belief.value < surest) break;
+      if (offer(kind, belief.placeId, belief)) surest = belief.value;
     }
   }
   return made;

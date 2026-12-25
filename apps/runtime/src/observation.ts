@@ -539,11 +539,11 @@ export function feedSentence(
           ? undefined
           : `${named("childId")} was born to ${named("gestatingParentId")}.`;
       case "belief.acted": {
-        const thing = named("objectId");
+        const doer = named("actorId");
         const did = BELIEF_ACT_OUTCOMES[`${str("act")}:${str("outcome")}`];
-        return who === undefined || thing === undefined || did === undefined
+        return doer === undefined || who === undefined || did === undefined
           ? undefined
-          : `${who} ${did} ${thing}${named("placeId") === undefined ? "" : ` at ${named("placeId")}`}.`;
+          : `${doer} ${did} ${who}${named("placeId") === undefined ? "" : ` at ${named("placeId")}`}.`;
       }
       case "lifecycle.died":
         return who === undefined ? undefined : `${who} died.`;
