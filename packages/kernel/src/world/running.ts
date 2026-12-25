@@ -138,7 +138,7 @@ import type {
 } from "./input.js";
 import { MAX_TIME } from "./limits.js";
 import { executeWorldKernel } from "./nested.js";
-import { hearsWord, nextOrder, orderStep } from "./orders.js";
+import { hearsWord, nextOrder, orderStep, orderWords } from "./orders.js";
 import { commandRefusal, processCommandId, processWorldIdentity } from "./processes.js";
 import { chooseRoutine, sameAction } from "./routine.js";
 import { decisionSchedule, decisionsOf, dispatchWorldDecision } from "./schedules.js";
@@ -480,7 +480,9 @@ export function runWorld(
   /** Every step of an order due at `at`, one that follows another at once too. */
   function fireOrders(at: SimTimeMs): boolean {
     for (let due = nextOrder(current(), at); due !== undefined; due = nextOrder(current(), at)) {
-      const { type, payload: step } = orderStep(current(), due, input.orderFacts, mover);
+      const next = orderStep(current(), due, input.orderFacts, mover);
+      const { type, payload: step } = next;
+      const words = orderWords(due, next);
       const leaving =
         type === "order.moved"
           ? livingActorsOf(current()).filter(({ objectId }) =>
@@ -496,7 +498,7 @@ export function runWorld(
               at,
             )
           : [];
-      // An arrival is heard at once by a giver who waits there, in the same step.
+      // An arrival is heard at once by a giver who waits there, and words are said, in the same step.
       const size = leaving.reduce(
         (sum, actor) => sum + integrationEvents(actor, at),
         2 + brokenOff.length,
@@ -507,6 +509,7 @@ export function runWorld(
       }
       for (const actor of leaving) integrateActor(actor, at);
       for (const { type, payload } of brokenOff) emit(event(type, at, payload));
+      if (words) emit(event(words.type, at, words.payload));
       emit(event(type, at, step));
       shelterChanged = true;
       const { orderId, objectId, spaceId } = step;

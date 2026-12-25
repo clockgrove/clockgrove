@@ -1787,6 +1787,7 @@ export function reducePlaceEvent(
     }
     case "order.given":
     case "order.moved":
+    case "order.told":
     case "order.tried":
     case "order.held":
     case "order.stopped":

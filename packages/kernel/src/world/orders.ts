@@ -15,6 +15,8 @@ import {
   type WorldEntity,
   type WorldOrder,
   type WorldState,
+  withContents,
+  withinLife,
 } from "@clockgrove/domain";
 import { movable } from "./belief-acts.js";
 import { needRoom } from "./executing.js";
@@ -78,7 +80,7 @@ export function orderStep(
     const wait =
       passed < FIRST_RETRY_MS ? FIRST_RETRY_MS : passed > LAST_RETRY_MS ? LAST_RETRY_MS : passed;
     const next = at + wait < since + HELD_LIMIT_MS ? at + wait : since + HELD_LIMIT_MS;
-    return { type: "order.held", payload: { ...here, cause, nextAt: next as SimTimeMs } };
+    return { type: "order.held", payload: { ...here, cause, nextAt: withinLife(order, next) } };
   };
   if (carrier === undefined || !active(carrier)) return stopped("died");
   if (at - order.givenAt >= ORDER_LIFE_MS) return stopped("too-long");
@@ -96,7 +98,7 @@ export function orderStep(
     const gone = orderMoved(state, order, stop);
     if (gone === undefined) return held("busy");
     const { moved } = gone;
-    const nextAt = after(at, way[order.reached + 1]);
+    const nextAt = after(order, at, way[order.reached + 1]);
     return {
       type: "order.moved",
       payload: { ...here, spaceId: stop.spaceId, moved, nextAt },
@@ -106,10 +108,7 @@ export function orderStep(
 
   needRoom(room);
   const result = tried(state, order, carrier, facts);
-  const fetched =
-    order.task.kind === "take" && result === "done"
-      ? { fetched: order.task.objectId as ObjectId }
-      : {};
+  const targetId = order.task.objectId;
   const runner =
     order.word === "return"
       ? undefined
@@ -118,17 +117,46 @@ export function orderStep(
     type: "order.tried",
     payload: {
       ...here,
-      targetId: order.task.objectId,
+      ...(targetId !== undefined && { targetId }),
       result,
-      ...fetched,
+      ...(order.task.kind === "take" && result === "done" && { fetched: targetId! }),
       carrierId: runner ?? carrierId,
-      nextAt: after(at, order.back[0]),
+      nextAt: after(order, at, order.back[0]),
     },
   };
 }
 
-const after = (at: bigint, stop: OrderStop | undefined) =>
-  (at + (stop?.takesMs ?? 0n)) as SimTimeMs;
+const after = (order: WorldOrder, at: bigint, stop: OrderStop | undefined) =>
+  withinLife(order, at + (stop?.takesMs ?? 0n));
+
+/** What a carrier says to whom a `tell` is for, as the step that did it. */
+export function orderWords(
+  { task }: WorldOrder,
+  { type, payload }: OrderEventData,
+): Extract<OrderEventData, { type: "order.told" }> | undefined {
+  if (type !== "order.tried" || payload.result !== "done" || task.kind !== "tell") return undefined;
+  const { orderId, objectId, spaceId } = payload;
+  const { objectId: recipientId, text } = task;
+  return {
+    type: "order.told",
+    payload: { orderId, objectId, spaceId, recipientId: recipientId!, text },
+  };
+}
+
+/** Whether nobody can see in the place, by the flames there are when someone looks. */
+function isDark({ entities }: WorldState, place: string, facts: OrderFacts | undefined): boolean {
+  const litFrom = facts?.dark.find(({ spaceId }) => spaceId === place)?.litFrom;
+  return (
+    litFrom !== undefined &&
+    !entities.some(
+      (entity) =>
+        facts!.burning.includes(entity.objectId) &&
+        active(entity) &&
+        entity.containment?.containerId === undefined &&
+        litFrom.includes(entity.spaceId),
+    )
+  );
+}
 
 /** Whether the giver of an order is where its word now waits, and so hears it. */
 export const hearsWord = (order: WorldOrder, facts: OrderFacts | undefined): boolean =>
@@ -140,31 +168,28 @@ export const hearsWord = (order: WorldOrder, facts: OrderFacts | undefined): boo
 /** What comes of the task where the character stands, by the world as it is there. */
 function tried(
   state: WorldState,
-  { task, carried, out }: WorldOrder,
+  { task, out }: WorldOrder,
   character: WorldEntity,
   facts: OrderFacts | undefined,
 ): OrderResult {
   const place = out.at(-1)!.spaceId;
-  const target = entityOf(state, task.objectId);
-  // Whoever carries a light sees by it.
-  if (
-    task.kind !== "tell" &&
-    facts?.dark.includes(place) &&
-    !carried.some((id) => facts.burning.includes(id))
-  )
-    return "too-dark";
+  const target = task.objectId === undefined ? undefined : entityOf(state, task.objectId);
+  if (task.kind !== "tell" && isDark(state, place, facts)) return "too-dark";
   // In someone's hands or inside something, it is not lying there to be found.
   if (
     target === undefined ||
     !active(target) ||
     target.spaceId !== place ||
     target.containment?.containerId !== undefined ||
-    facts?.carried.includes(task.objectId) ||
+    facts?.carried.includes(target.objectId) ||
     (task.kind === "tell" && !isSomeone(target))
   )
     return "missing";
   if (task.kind !== "take") return "done";
   if (task.barred || isSomeone(target) || !movable(state, target)) return "refused";
+  // Nobody judged whether they may carry what was put in it since.
+  for (const id of withContents(state.entities, [target.objectId]))
+    if (id !== target.objectId && !task.holding?.includes(id as ObjectId)) return "refused";
   const holds = children(state, character.objectId).length;
   return holds < (character.containment?.capacity ?? 0) ? "done" : "hands-full";
 }
@@ -196,7 +221,10 @@ function canRun(
 }
 
 /** Everyone and everything an order due by `through` may ask about, for the place its step reads. */
-export const orderReads = (order: WorldOrder): readonly string[] =>
-  underWay(order)
-    ? [order.carrierId, order.task.objectId, ...order.carried, ...order.inside, ...order.runners]
-    : [];
+export const orderReads = (order: WorldOrder, facts: OrderFacts | undefined): readonly string[] => {
+  if (!underWay(order)) return [];
+  const { carrierId, task, carried, inside, runners } = order;
+  const named = task.objectId === undefined ? [] : [task.objectId];
+  // What burns may be brought to a dark place by then, from wherever it is now.
+  return [carrierId, ...named, ...carried, ...inside, ...runners, ...(facts?.burning ?? [])];
+};

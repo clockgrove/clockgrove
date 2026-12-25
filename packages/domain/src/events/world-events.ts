@@ -101,6 +101,7 @@ const WORLD_EVENT_VOCABULARY: Readonly<
   "social.promise-expired": declare(1, null, ["payload", "promisorId"], null),
   "order.given": declare(1, BY_ATTRIBUTION, ["payload", "objectId"], null),
   "order.moved": declare(1, ["payload", "objectId"], null, null),
+  "order.told": declare(1, ["payload", "objectId"], ["payload", "recipientId"], null),
   "order.tried": declare(1, ["payload", "objectId"], ["payload", "targetId"], null),
   "order.held": declare(1, null, ["payload", "objectId"], null),
   "order.stopped": declare(1, null, ["payload", "objectId"], null),
@@ -264,6 +265,7 @@ const WORLD_EVENT_FEED: Readonly<Record<WorldEvent["type"], WorldFeedCategory | 
   // Never told to observers of the world: the player learns of an order only from what comes back.
   "order.given": null,
   "order.moved": null,
+  "order.told": null,
   "order.tried": null,
   "order.held": null,
   "order.stopped": null,

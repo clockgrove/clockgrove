@@ -9,6 +9,7 @@ import type {
 /** What the carriers of orders do as time passes. */
 const ORDER_STEP_TYPES: readonly string[] = Object.freeze([
   "order.moved",
+  "order.told",
   "order.tried",
   "order.held",
   "order.stopped",

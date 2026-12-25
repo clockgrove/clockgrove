@@ -151,6 +151,9 @@ class Play {
   at: Record<string, string> = { ada: "hall", ben: "road" };
   holds: Record<string, string> = {};
   burning: string[] = [];
+  found: { personaId: string; objectId: string }[] = [];
+  pack: object = policy;
+  facts: object[] = facts;
   #commands = 0;
   readonly steps: { readonly type: string; readonly payload: Payload; readonly time: bigint }[] =
     [];
@@ -194,7 +197,12 @@ class Play {
         },
       } as never,
       {
-        visitors: { policy, contentHash: pack.contentHash, spaceDefinitions, facts },
+        visitors: {
+          policy: this.pack as never,
+          contentHash: pack.contentHash,
+          spaceDefinitions,
+          facts: this.facts as never,
+        },
         behavior: { behaviorFor: async () => pack as never },
         journal: {
           executeWorldCommand: async (_: unknown, step: (locked: never) => WorldCommandAppend) => {
@@ -215,7 +223,11 @@ class Play {
               revision: state.revision,
               packContentHash: pack.contentHash,
               visitorAnchor: this.at[who],
-              visitorSenses: { ...emptyVisitorSenses, burning: this.burning },
+              visitorSenses: {
+                ...emptyVisitorSenses,
+                burning: this.burning,
+                discoveries: this.found,
+              },
               visitorListeners: Object.entries(this.at).map(([personaId, spaceId]) => ({
                 principalId: `p-${personaId}`,
                 worldMembershipId: `m-${personaId}`,
@@ -289,7 +301,7 @@ class Play {
 
   /** What Ada knows of her orders, where she stands. */
   words = () =>
-    knownOrders(policy as never, this.state, "ada", this.at.ada!).map(
+    knownOrders(this.pack as never, this.state, "ada", this.at.ada!).map(
       ({ word, waiting }) => word?.says ?? (waiting ? "waiting" : null),
     );
 
@@ -380,6 +392,94 @@ it("judges the task by how things are there, not by what the giver believed", as
     "the miller was told in the mill.",
     "the axe was not to be found in the mill.",
     "the axe was not to be found in the mill.",
+  ]);
+});
+
+/** The pack with some of its rooms' exits and some of its entities otherwise. */
+const packWith = (ways: Record<string, object>, entities: Record<string, object> = {}) => ({
+  ...policy,
+  spaces: policy.spaces.map((space) => ({
+    ...space,
+    exits: (space as unknown as { exits: { name: string; way?: object }[] }).exits.map((exit) => ({
+      ...exit,
+      ...(ways[exit.name] && { way: { ...exit.way, ...ways[exit.name] } }),
+    })),
+  })),
+  entities: policy.entities.map((entity) => ({ ...entity, ...entities[entity.id] })),
+});
+
+it("lets a character fetch only what the giver's own hands could take up and carry back", async () => {
+  const fetching = async (more: Partial<Play>) => {
+    const play = Object.assign(new Play(), more);
+    expect((await play.send("keeper", "mill", { kind: "take", objectId: "axe" }))[0]).toBe("sent");
+    await play.until(200);
+    return [play.where("axe"), ...play.words()];
+  };
+  const refused = ["mill", "The keeper says: the axe could not be brought from the mill."];
+  const { bindings } = policy.mobility;
+  const [world] = bindings;
+  const leave = { ...world, policyId: "leave", scopeType: "object", scopeId: "axe" };
+  const denied = {
+    ...policy,
+    mobility: {
+      ...policy.mobility,
+      bindings: [...bindings, { ...leave, rules: { pickup: "deny" } }],
+    },
+  };
+  const heavy = [...facts, { subject: "axe", fact: "mass", value: 4_000 }];
+  expect(
+    await Promise.all([
+      fetching({ pack: denied }),
+      // They could go there and back with empty hands, and not come back with it.
+      fetching({ pack: packWith({ west: { bears: 3_000 } }), facts: heavy }),
+      fetching({ pack: packWith({ west: { bears: 5_000 } }), facts: heavy }),
+    ]),
+  ).toEqual([refused, refused, ["hall", "The keeper says: they brought the axe from the mill."]]);
+});
+
+it("sends no runner through an exit their body cannot take", async () => {
+  const play = new Play();
+  play.pack = packWith({ west: { climb: true } });
+  play.facts = [...facts, { subject: "boy-kind", fact: "hands", value: 0 }];
+  await play.send("keeper", "mill", { kind: "find", objectId: "axe" }, "runner");
+  await play.until(130);
+  expect([play.where("boy"), play.words()]).toEqual([
+    "mill",
+    ["The keeper says: the axe is in the mill."],
+  ]);
+});
+
+it("tells nobody of a hidden thing they have not found, by its name or its id", async () => {
+  const pack = packWith({}, { coin: { name: "Silver Coin", discoverBy: "touch" } });
+  const errand = { kind: "find", objectId: "coin" };
+  const play = new Play();
+  Object.assign(play, { pack, holds: { lamp: "keeper" }, burning: ["lamp"] });
+  await play.send("keeper", "cellar", errand);
+  await play.until(200);
+  expect(play.words()).toEqual(["The keeper says: “coin” was not to be found in the cellar."]);
+  // Who has found it may ask after it, and whoever stops the carrier learns nothing of it.
+  const knows = new Play();
+  const found = [{ personaId: "ada", objectId: "coin" }];
+  Object.assign(knows, { pack, found, holds: { lamp: "keeper" }, burning: ["lamp"] });
+  await knows.send("keeper", "cellar", errand);
+  await knows.until(5);
+  expect(await knows.command("visitor.question", { characterId: "keeper" }, "ben")).toEqual([
+    "answered",
+    "The keeper says they were sent from the hall to see whether something is in the cellar.",
+  ]);
+  await knows.until(200);
+  expect(knows.words()).toEqual(["The keeper says: the silver coin is in the cellar."]);
+});
+
+it("sees by the light there is when they look, though it was brought while they were on the way", async () => {
+  const play = new Play();
+  Object.assign(play, { holds: { lamp: "cook" }, burning: ["lamp"] });
+  await play.send("cook", "cellar", { kind: "find", objectId: "coin" });
+  await play.send("keeper", "cellar", { kind: "find", objectId: "coin" });
+  await play.until(200);
+  expect(play.words()).toEqual([
+    "The cook says: the coin is in the cellar.",
+    "The keeper says: the coin is in the cellar.",
   ]);
 });
 
@@ -486,6 +586,19 @@ it("lets others meet, question and delay a carrier, and lose the order with them
   play.at.ben = "cellar";
   await play.until(500);
   expect(play.words()).toEqual(["The keeper says: the miller was told in the mill."]);
+  // The miller is given the words themselves, before it counts as done.
+  const said = play.steps.findIndex(({ type }) => type === "order.told");
+  expect(play.steps[said]?.payload).toMatchObject({
+    objectId: "keeper",
+    recipientId: "miller",
+    spaceId: "mill",
+    text,
+  });
+  expect(play.steps[said + 1]).toMatchObject({
+    type: "order.tried",
+    payload: { result: "done" },
+    time: play.steps[said]!.time,
+  });
   expect(play.steps.at(-1)!.time / MINUTE).toBeGreaterThan(300n);
 
   const lost = new Play();
@@ -529,6 +642,87 @@ it("loses the word, and puts down what was fetched, when its carrier is stopped 
   ]);
   await met.until(400);
   expect([met.where("keeper"), met.words().length]).toEqual(["road", 1]);
+});
+
+it("puts down what an order fetched once, and no more when its word is heard later", async () => {
+  const play = new Play();
+  const fetch = { kind: "take", objectId: "axe" };
+  await play.send("keeper", "mill", fetch);
+  play.at = { ada: "road", ben: "hall" };
+  await play.until(130);
+  expect(play.where("axe")).toBe("hall");
+  // The axe is taken back to the mill, and Ben has the keeper fetch it again.
+  play.state = {
+    ...play.state,
+    entities: play.state.entities.map((entity) =>
+      entity.objectId === "axe" ? (thing("axe", "mill") as never) : entity,
+    ),
+  };
+  expect(
+    (
+      await play.command(
+        "visitor.order",
+        { characterId: "keeper", place: "mill", task: fetch, word: "return" },
+        "ben",
+      )
+    )[0],
+  ).toBe("sent");
+  await play.until(256);
+  // The keeper has it, and still has Ada's word: they meet on the road.
+  expect(play.where("axe")).toBe("road");
+  expect(await play.command("visitor.hear", {})).toEqual([
+    "heard",
+    "The keeper says: they brought the axe from the mill.",
+  ]);
+  await play.until(400);
+  expect(play.where("axe")).toBe("hall");
+});
+
+it("loses a carrier wherever they are kept, and any who are out for thirty days", async () => {
+  const errand = { kind: "find", objectId: "axe" };
+  // Two rooms on their way to the cellar, whose hatch leads straight home.
+  const short = new Play();
+  short.pack = {
+    ...policy,
+    spaces: policy.spaces.map((space) =>
+      space.id === "cellar" ? { ...space, exits: [{ name: "hatch", to: "hall" }] } : space,
+    ),
+  };
+  short.at.ben = "mill";
+  await short.send("keeper", "cellar", errand);
+  expect(short.state.orders?.map(({ out, back }) => [out.length, back.length])).toEqual([[3, 1]]);
+  await short.until(65);
+  await short.command("visitor.detain", { characterId: "keeper" }, "ben");
+  await short.until(2 * 24 * 60);
+  expect(short.state.orders).toMatchObject([{ stage: "lost", reached: 2 }]);
+  expect(short.steps.at(-1)).toMatchObject({
+    type: "order.stopped",
+    payload: { spaceId: "mill", stage: "out", cause: "kept" },
+  });
+
+  // Fourteen and a half days each way, and most of a day lost as each of them ends.
+  const late = new Play();
+  const way = 14.5 * 24 * 60;
+  late.pack = packWith({ east: { minutes: way }, west: { minutes: way } });
+  await late.send("keeper", "mill", errand);
+  for (const [room, minute] of [
+    ["road", way],
+    ["mill", 2 * way + 1100],
+  ] as const) {
+    await late.until(minute);
+    late.at.ben = room;
+    expect((await late.command("visitor.detain", { characterId: "keeper" }, "ben"))[0]).toBe(
+      "kept",
+    );
+    await late.until(minute + 1200);
+    late.at.ben = "vault";
+  }
+  await late.until(31 * 24 * 60);
+  expect(late.steps.at(-1)).toMatchObject({
+    type: "order.stopped",
+    payload: { spaceId: "mill", stage: "back", cause: "too-long" },
+    time: BigInt(30 * 24 * 60) * MINUTE,
+  });
 });
 
 it("keeps at most eight orders a player, letting go of those already heard of first", async () => {

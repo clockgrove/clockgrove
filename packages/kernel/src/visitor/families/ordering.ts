@@ -12,6 +12,7 @@ import {
   movementCompletionTime,
   ORDER_LIFE_MS,
   type OrderStop,
+  type OrderTarget,
   type OrderTask,
   type OrderWord,
   openExchanges,
@@ -40,17 +41,22 @@ import {
 } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
 import { seenHidden } from "../knowledge.js";
-import { bodyKind, bodyOf, carriedLoad, thingName, wayDenial } from "../loads.js";
+import { bodyKind, bodyOf, thingName, wayDenial } from "../loads.js";
 import type { VisitorMap } from "../map.js";
 import { decideVisitorMobility } from "../mobility.js";
 import type { InstalledMap, MobilityState, Visitor } from "../possessions.js";
 import { visitorHandle, visitorItemById } from "../things.js";
 
+/** What a visitor asks to have done; `objectId` is their word for the thing or person, id or name. */
+export type AskedTask =
+  | { readonly kind: "find" | "take"; readonly objectId: string }
+  | { readonly kind: "tell"; readonly objectId: string; readonly text: string };
+
 /** An order as a visitor gives it: where to, what to do there, and how word is to come back. */
 export interface AskedOrder {
   /** The place by its id or its name. */
   readonly place: string;
-  readonly task: OrderTask;
+  readonly task: AskedTask;
   readonly word: OrderWord;
 }
 
@@ -64,29 +70,31 @@ const orderedPlace = ({ spaces }: VisitorMap, place: string) =>
 
 /** Everything a word for a far thing or person could mean, in pack order. */
 const calledSo = (policy: VisitorMap, named: string) =>
-  policy.entities.filter(
-    (item) =>
-      item.id === named ||
-      visitorHandle(policy, item) === named ||
-      item.name.toLowerCase() === named.toLowerCase(),
+  [policy.entities, policy.brought ?? [], policy.heaps ?? []].flatMap((items) =>
+    items.filter(
+      (item) =>
+        item.id === named ||
+        visitorHandle(policy, item) === named ||
+        item.name.toLowerCase() === named.toLowerCase(),
+    ),
   );
+
+type Knower = Pick<Visitor, "personaId" | "senses">;
+
+/** Whether a visitor may know of a far thing or person: one hidden from them they must have found. */
+const knowsOf = (
+  { personaId, senses }: Knower,
+  { id, discoverBy, group }: VisitorMap["entities"][number],
+) => (!discoverBy && !group) || seenHidden(senses && { personaId, senses }, id, false);
 
 /**
  * What a visitor's word for a far thing or person may mean. One hidden from them, which they have not
- * found, is not among them: a character is no way to try out its name.
+ * found, is not among them: a character is no way to try out its name, nor its id.
  */
-const meantBy = (
-  policy: VisitorMap,
-  { personaId, senses }: Pick<Visitor, "personaId" | "senses">,
-  named: string,
-): readonly string[] =>
+const meantBy = (policy: VisitorMap, visitor: Knower, named: string): readonly ObjectId[] =>
   calledSo(policy, named)
-    .filter(
-      (item) =>
-        (!item.discoverBy && !item.group) ||
-        seenHidden(senses && { personaId, senses }, item.id, false),
-    )
-    .map(({ id }) => id);
+    .filter((item) => knowsOf(visitor, item))
+    .map(({ id }) => id as ObjectId);
 
 /** What deciding an order for `named` may read, wherever it is. */
 export const orderNames = (policy: VisitorMap, named: string): readonly string[] => [
@@ -98,6 +106,30 @@ export const orderNames = (policy: VisitorMap, named: string): readonly string[]
 const orderRunners = ({ entities }: VisitorMap): readonly string[] =>
   entities.flatMap(({ id, manner }) => (manner?.heeds?.includes("go") ? [id] : []));
 
+/** A stop, and the exit that leads there from the one before. */
+type Leg = OrderStop & { readonly exit: Exit };
+type Exit = VisitorMap["spaces"][number]["exits"][number];
+
+const stopsOf = (way: readonly Leg[]): readonly OrderStop[] =>
+  way.map(({ exit: _exit, ...stop }) => stop);
+const lasts = (way: readonly OrderStop[]) => way.reduce((sum, { takesMs }) => sum + takesMs, 0n);
+
+/** Whether a body with what it holds can take `exit` out of `from`, alone. */
+function takesExit(
+  policy: InstalledMap,
+  state: WorldState,
+  body: WorldEntity,
+  held: readonly ObjectId[],
+  from: string,
+  exit: Exit,
+): boolean {
+  // Nobody is there to give a carrier a leg up or a steady hand.
+  if (exit.way?.high || exit.way?.steady || climbDenial(policy, body, exit)) return false;
+  const ways = { from: from as SpaceId, to: exit.to as SpaceId };
+  const kind = bodyOf(policy, bodyKind(body));
+  return !policy.carrying || !wayDenial(policy, state, kind, held, exit, ways, () => false);
+}
+
 /** The shortest way a body with what it holds can take; ties go to the exit the pack lists first. */
 function wayBetween(
   policy: InstalledMap,
@@ -106,10 +138,9 @@ function wayBetween(
   held: readonly ObjectId[],
   from: string,
   to: string,
-): readonly OrderStop[] | undefined {
+): readonly Leg[] | undefined {
   const spaces = new Map(policy.spaces.map((space) => [space.id, space]));
-  const kind = bodyOf(policy, bodyKind(body));
-  const open = new Map<string, { readonly at: bigint; readonly way: readonly OrderStop[] }>([
+  const open = new Map<string, { readonly at: bigint; readonly way: readonly Leg[] }>([
     [from, { at: 0n, way: [] }],
   ]);
   const done = new Set<string>();
@@ -126,55 +157,64 @@ function wayBetween(
       const into = spaces.get(exit.to);
       const [room, ...others] = policy.spaceDefinitions.filter(({ id }) => id === exit.to);
       if (!into || into.denyEntry !== undefined || !room || others.length) continue;
-      // Nobody is there to give a carrier a leg up or a steady hand.
-      if (exit.way?.high || exit.way?.steady || climbDenial(policy, body, exit)) continue;
-      const ways = { from: next as SpaceId, to: exit.to as SpaceId };
-      if (policy.carrying && wayDenial(policy, state, kind, held, exit, ways, () => false))
-        continue;
+      if (!takesExit(policy, state, body, held, next, exit)) continue;
       const takesMs =
         exit.way?.minutes === undefined ? LATER_MS : BigInt(exit.way.minutes) * 60_000n;
       const known = open.get(exit.to);
       if (known !== undefined && known.at <= at + takesMs) continue;
-      const stop = {
+      const leg = {
         spaceId: exit.to as SpaceId,
         frameId: (room.frame?.frameId ?? room.id) as SpatialFrameId,
         takesMs,
+        exit,
       };
-      open.set(exit.to, { at: at + takesMs, way: [...way, stop] });
+      open.set(exit.to, { at: at + takesMs, way: [...way, leg] });
     }
   }
 }
 
-/** Whether `self` could take `held` along the whole of `way`, by the rules of a visitor's own hands. */
+/** Possessions with `held` in the hands of a character that acts as a persona of its own. */
+const inOwnHands = (
+  possessions: MobilityState["possessions"],
+  held: readonly ObjectId[],
+  personaId: WorldPersonaId,
+): MobilityState["possessions"] => [
+  ...possessions.filter(({ objectId }) => !held.includes(objectId)),
+  ...held.map((objectId) => ({ objectId, holder: { kind: "persona", personaId } as const })),
+];
+
+/** A character doing in `spaceId` what `visitor` asked, by the rules of the visitor's own hands. */
+const askedOf = (character: WorldEntity, visitor: Visitor, spaceId: SpaceId): Visitor => ({
+  ...visitor,
+  spaceId,
+  personaId: character.objectId as string as WorldPersonaId,
+  asked: { by: visitor.personaId, body: bodyKind(character) },
+});
+
+/** Whether a character could take `held` through every exit of `way`, as when it is asked to go. */
 function takesAlong(
   policy: InstalledMap,
   current: MobilityState,
   visitor: Visitor,
   character: WorldEntity,
   held: readonly ObjectId[],
-  way: readonly OrderStop[],
+  way: readonly Leg[],
 ): boolean {
   const self = character.objectId as string as WorldPersonaId;
-  const possessions = [
-    ...current.possessions.filter(({ objectId }) => !held.includes(objectId)),
-    ...held.map((objectId) => ({
-      objectId,
-      holder: { kind: "persona", personaId: self } as const,
-    })),
-  ];
+  const possessions = inOwnHands(current.possessions, held, self);
   let { state } = current;
   let spaceId = state.entities.find(({ objectId }) => objectId === character.objectId)!.spaceId;
   for (const stop of way) {
     const { ok } = decideVisitorMobility(
       policy,
       { state, possessions },
+      askedOf(character, visitor, spaceId),
       {
-        ...visitor,
-        spaceId,
-        personaId: self,
-        asked: { by: visitor.personaId, body: bodyKind(character) },
+        kind: "crossSpace",
+        spaceId: stop.spaceId,
+        frameId: stop.frameId,
+        exit: stop.exit.name,
       },
-      { kind: "crossSpace", spaceId: stop.spaceId, frameId: stop.frameId },
     );
     const entities = ok && relocated(state, [character.objectId, ...held], stop);
     if (!entities) return false;
@@ -182,6 +222,49 @@ function takesAlong(
     ({ spaceId } = stop);
   }
   return true;
+}
+
+/**
+ * The way a character would bring `objectId` home from `place`, if it lay there for them to take up:
+ * undefined when the pack's rules, or the giver's, would not let them take it up or carry it back.
+ */
+function wayWith(
+  policy: InstalledMap,
+  { state, possessions }: MobilityState,
+  visitor: Visitor,
+  character: WorldEntity,
+  carried: readonly ObjectId[],
+  objectId: ObjectId,
+  place: OrderStop,
+): readonly Leg[] | undefined {
+  const thing = state.entities.find((entity) => entity.objectId === objectId);
+  const wants = mannerOf(policy, character.objectId)?.wants;
+  if (!thing || (wants && !namesThing(wants, thing))) return undefined;
+  const { spaceId } = place;
+  const there = relocated(state, [character.objectId, ...carried], place);
+  if (!there) return undefined;
+  const whole = withContents(state.entities, [objectId]);
+  const { movement: _walk, ...still } = thing;
+  const { containerId: _in, ...containment } = thing.containment ?? { kind: "object", capacity: 0 };
+  const lying = there.map((entity) =>
+    whole.has(entity.objectId)
+      ? ({ ...(entity === thing ? { ...still, containment } : entity), spaceId } as WorldEntity)
+      : entity,
+  );
+  const others = possessions.filter((held) => held.objectId !== objectId);
+  const picked = decideVisitorMobility(
+    policy,
+    {
+      state: { ...state, entities: lying },
+      possessions: inOwnHands(others, carried, character.objectId as string as WorldPersonaId),
+    },
+    askedOf(character, visitor, spaceId),
+    { kind: "pickup", objectId },
+  );
+  if (!picked.ok) return undefined;
+  const held = [...carried, objectId];
+  const way = wayBetween(policy, picked.state, character, held, spaceId, visitor.spaceId);
+  return way && takesAlong(policy, picked, visitor, character, held, way) ? way : undefined;
 }
 
 /**
@@ -220,13 +303,13 @@ export function decideOrder(
   const place = orderedPlace(policy, asked.place);
   if (place?.id === spaceId) return refuse("same-space", "That is here.");
   const out = place && wayBetween(policy, state, character, carried, spaceId, place.id);
-  const back = place && out && wayBetween(policy, state, character, carried, place.id, spaceId);
+  const light = place && out && wayBetween(policy, state, character, carried, place.id, spaceId);
   const inside = [...withContents(state.entities, [characterId, ...carried])].filter(
     (id) => id !== characterId && !carried.includes(id as ObjectId),
   ) as ObjectId[];
-  if (!out || !back) return refuse("unknown-space", `${who} knows no way there and back.`);
+  if (!out || !light) return refuse("unknown-space", `${who} knows no way there and back.`);
   const laden = carried.length + inside.length > 0;
-  if (laden && !takesAlong(policy, current, visitor, character, carried, [...out, ...back]))
+  if (laden && !takesAlong(policy, current, visitor, character, carried, [...out, ...light]))
     return declined(`${who} cannot take that way with what they carry.`);
   const busy = busyWith(character);
   const walked =
@@ -241,47 +324,36 @@ export function decideOrder(
       actorId === characterId && other !== personaId && until > at ? until : at,
     free as bigint,
   );
-  const total = [...out, ...back].reduce((sum, { takesMs }) => sum + takesMs, start - now);
-  if (total >= ORDER_LIFE_MS) return declined(`${who} will not go so far.`);
+  const fits = (back: readonly OrderStop[]) =>
+    start - now + lasts(out) + lasts(back) < ORDER_LIFE_MS;
+  if (!fits(light)) return declined(`${who} will not go so far.`);
   if (!roomForOrder(state.orders ?? [], personaId, now))
     return refuse("too-many-orders", "Too many orders are still out. Wait for word of one.");
 
   const placeId = place!.id as SpaceId;
   const spaceOf = (id: string) => state.entities.find(({ objectId }) => objectId === id)?.spaceId;
-  const meant = meantBy(policy, visitor, asked.task.objectId);
-  // Of several of a name, the one that is there; nothing about it is said before word comes.
-  const objectId = meant.find((id) => spaceOf(id) === placeId) ?? meant[0] ?? asked.task.objectId;
-  const barred = () => {
-    const thing = state.entities.find((entity) => entity.objectId === objectId);
-    // One there is no such thing as is simply missing when they get there.
-    if (!thing) return false;
-    if (manner.wants && !namesThing(manner.wants, thing)) return true;
-    const { containerId: _in, ...containment } = thing.containment ?? {
-      kind: "object",
-      capacity: 0,
-    };
-    const there = relocated(state, [characterId, ...carried], out.at(-1)!);
-    if (!there) return true;
-    const { movement: _walk, ...still } = thing;
-    const at = {
-      ...state,
-      entities: there.map((entity) =>
-        entity.objectId === objectId
-          ? ({ ...still, containment, spaceId: placeId } as WorldEntity)
-          : entity,
-      ),
-    };
-    const held = [...carried, objectId as ObjectId];
-    return (
-      (policy.carrying === true &&
-        carriedLoad(policy, at, bodyOf(policy, bodyKind(character)), held).band === "too-much") ||
-      !takesAlong(policy, { state: at, possessions }, visitor, character, held, back)
-    );
+  const { objectId: named, ...asks } = asked.task;
+  const meant = meantBy(policy, visitor, named);
+  // Of several of a name, the one that is there; nothing about it is said before word comes. Words
+  // that mean nothing to the visitor stay words, though they be the id of something hidden from them.
+  const objectId = meant.find((id) => spaceOf(id) === placeId) ?? meant[0];
+  const target: OrderTarget = objectId === undefined ? { named } : { objectId };
+  const fetching = asks.kind === "take" && objectId !== undefined;
+  // Laden, they may have to come back another way. One that is too long is as good as none.
+  const bringing = fetching
+    ? wayWith(policy, current, visitor, character, carried, objectId, out.at(-1)!)
+    : undefined;
+  const brings = bringing !== undefined && fits(bringing);
+  const back = brings ? bringing : light;
+  const holding = fetching
+    ? ([...withContents(state.entities, [objectId])].filter((id) => id !== objectId) as ObjectId[])
+    : [];
+  const task: OrderTask = {
+    ...asks,
+    ...target,
+    ...(fetching && !brings && { barred: true as const }),
+    ...(brings && holding.length > 0 && { holding: holding.sort() }),
   };
-  const task: OrderTask =
-    asked.task.kind === "take"
-      ? { kind: "take", objectId, ...(barred() && { barred: true }) }
-      : { ...asked.task, objectId };
   const runners =
     asked.word === "return"
       ? []
@@ -292,7 +364,10 @@ export function decideOrder(
             body !== undefined &&
             isCharacter(body) &&
             !staysInRoom(policy, body) &&
-            wayBetween(policy, state, body, [], placeId, spaceId)?.length === back.length
+            // They take the very way the character would, by every exit of it.
+            back.every(({ exit }, at) =>
+              takesExit(policy, state, body, [], back[at - 1]?.spaceId ?? placeId, exit),
+            )
           );
         });
   const order: WorldOrder = {
@@ -303,8 +378,8 @@ export function decideOrder(
     task,
     word: asked.word,
     givenAt: now,
-    out,
-    back,
+    out: stopsOf(out),
+    back: stopsOf(back),
     runners: [
       ...runners.filter((id) => spaceOf(id) === placeId),
       ...runners.filter((id) => spaceOf(id) !== placeId),
@@ -326,13 +401,19 @@ const placeName = ({ spaces }: VisitorMap, id: string) => {
   return place.proper ? place.name : `${place.article ?? "the"} ${place.name.toLowerCase()}`;
 };
 
-/** What a thing or person of an order is called; a word that names nothing is said as it was given. */
-const calledIn = (policy: VisitorMap, id: string) =>
-  visitorItemById(policy, id) ? thingName(policy, id) : `“${id}”`;
+/**
+ * What the thing or person of an order is called; words that named nothing are said as they were given.
+ * To `asker`, who has not found it, a hidden one is only something.
+ */
+function calledIn(policy: VisitorMap, { objectId, named }: OrderTarget, asker?: Knower): string {
+  if (objectId === undefined) return `“${named}”`;
+  const item = visitorItemById(policy, objectId);
+  return item && (!asker || knowsOf(asker, item)) ? thingName(policy, objectId) : "something";
+}
 
 /** The task as whoever carries it would say it; what is to be said to someone they keep back. */
-function taskWords(policy: VisitorMap, order: WorldOrder): string {
-  const what = calledIn(policy, order.task.objectId);
+function taskWords(policy: VisitorMap, order: WorldOrder, asker?: Knower): string {
+  const what = calledIn(policy, order.task, asker);
   const at = placeName(policy, orderPlace(order));
   switch (order.task.kind) {
     case "find":
@@ -358,7 +439,7 @@ export function orderReport(policy: VisitorMap, order: WorldOrder): string {
       ? `${runner} brings word that ${thingName(policy, order.characterId)} did as you asked.`
       : `${runner} brings word that ${thingName(policy, order.characterId)} did not do as you asked, and does not know why.`;
   }
-  const what = calledIn(policy, order.task.objectId);
+  const what = calledIn(policy, order.task);
   const at = placeName(policy, orderPlace(order));
   const says = order.word === "letter" ? "writes" : "says";
   const told = (): string => {
@@ -412,9 +493,9 @@ export function decideQuestion(
   const order = orderCarriedBy(state, characterId);
   if (!order) return refuse("declined", `${who} is on no errand.`);
   const from = placeName(policy, orderHome(order));
-  const errand = `to ${taskWords(policy, order)}`;
-  const sent =
-    order.personaId === visitor.personaId ? "you sent them" : `they were sent from ${from}`;
+  const own = order.personaId === visitor.personaId;
+  const errand = `to ${taskWords(policy, order, own ? undefined : visitor)}`;
+  const sent = own ? "you sent them" : `they were sent from ${from}`;
   const says = ((): string => {
     if (order.stage === "out") return `${who} says ${sent} ${errand}.`;
     if (order.word === "letter")

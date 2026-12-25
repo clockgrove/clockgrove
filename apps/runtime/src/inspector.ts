@@ -452,7 +452,9 @@ export class PostgreSqlCausalInspector {
    * Public Why under `runtime:world-observe`, with an author's own recorded comparison only
    * when the request selects that preview and the source and preview are still authorized.
    * An event entry answers its command's Why; a scheduled action the Why of the command that
-   * consumed it, else (pending) of the one that scheduled it.
+   * consumed it, else (pending) of the one that scheduled it. The steps of an order are told only
+   * under the inspector's own authority: a player who observes the world learns of an order they gave
+   * only from the word that reaches them.
    */
   async recordedWhy(
     input: CausalEntryInput,
@@ -610,6 +612,8 @@ export class PostgreSqlCausalInspector {
           command,
           linked,
           input.includeResourceCauses === true,
+          context.grants.some((grant) => grant === INSPECT_GRANT) &&
+            context.privacyCeiling.allowedCategories.includes("operator_evidence"),
         )),
         entry,
       },
@@ -876,6 +880,8 @@ export async function publicRecordedWhy(
   view: CausalCommandView,
   inspectLinked: (input: CausalChainInput) => Promise<CausalCommandView>,
   includeResourceCauses = false,
+  /** Whether the reader may follow the order the command gave. */
+  includeOrderSteps = false,
 ): Promise<RecordedWhy> {
   const traces = recordedWhyTraces(input.commandId, view.decisionTraces);
   const useEvent = view.events.find(
@@ -947,7 +953,7 @@ export async function publicRecordedWhy(
       scheduledBy: row.scheduledBy,
       completedBy: row.completedBy ?? null,
     }));
-  const orderSteps = publicOrderSteps(view);
+  const orderSteps = includeOrderSteps ? publicOrderSteps(view) : [];
   const channel =
     view.receipt.attribution?.channel ??
     (view.receipt.target.timelineId !== input.scope.timelineId
@@ -967,7 +973,8 @@ export async function publicRecordedWhy(
           eventId,
           privacyClass,
         })),
-        ...(view.orderSteps ?? []).map(({ eventId }) => ({
+        // The giving, the first, is one of the command's own events.
+        ...orderSteps.slice(1).map(({ eventId }) => ({
           kind: "journal_event" as const,
           eventId,
           privacyClass: "public_scene" as const,

@@ -11,10 +11,10 @@ import {
 } from "@clockgrove/domain";
 import {
   type LiveWorld,
+  litFrom,
   type OrderFacts,
   type OutOfReach,
   type ThingLookup,
-  visitorDark,
   visitorItemById,
   type WorldSemanticEvent,
 } from "@clockgrove/kernel";
@@ -117,7 +117,6 @@ export function outOfReach(
 /** What a step reads beside the world for the orders under way; nothing in a world without any. */
 export function orderFacts(
   { orders }: Pick<WorldState, "orders">,
-  thing: ThingLookup,
   {
     holdings,
     visitorSenses,
@@ -131,16 +130,18 @@ export function orderFacts(
   const places = new Set(
     going.flatMap((order) => (order.stage === "out" ? orderPlace(order) : [])),
   );
+  const dark = [...places].flatMap((spaceId) => {
+    const lit = policy && litFrom(policy, spaceId);
+    return lit === undefined ? [] : [{ spaceId, litFrom: lit }];
+  });
   return {
     orderFacts: {
       carried: possessions.map(({ objectId }) => objectId),
       holding: possessions.flatMap(({ holder }) =>
         holder.kind === "character" ? [holder.objectId] : [],
       ),
-      dark: [...places].filter(
-        (id) => policy !== undefined && visitorDark(policy, id, thing, visitorSenses),
-      ),
-      burning: visitorSenses?.burning ?? [],
+      dark,
+      burning: dark.length > 0 ? (visitorSenses?.burning ?? []) : [],
       present: (visitorListeners ?? []).map(({ personaId, spaceId }) => ({ personaId, spaceId })),
     },
   };

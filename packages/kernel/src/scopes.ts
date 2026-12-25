@@ -97,7 +97,7 @@ const goingBy = (input: WorldKernelInput, through: unknown, most?: number): read
   const { promises = [], orders = [] } = headerOf(input);
   return [
     ...orders.flatMap((order) =>
-      order.nextAt !== null && order.nextAt <= through ? orderReads(order) : [],
+      order.nextAt !== null && order.nextAt <= through ? orderReads(order, input.orderFacts) : [],
     ),
     ...promises
       .filter(({ task, deadline }) => task !== undefined && deadline <= through)

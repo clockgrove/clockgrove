@@ -2762,6 +2762,7 @@ BEGIN
         'order.moved',
         'order.reported',
         'order.stopped',
+        'order.told',
         'order.tried',
         'plot.claimed',
         'plot.cleared',

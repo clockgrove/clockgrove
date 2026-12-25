@@ -1,8 +1,8 @@
 // test-tier: 0
 // test-seconds: 20
 // test-claim: In a hosted world a player sends two characters off with an order each, another visitor
-//   stops one of them on the way, and the player's account shows one report and one silence; Why shows
-//   where the other stopped, before it was ever carried out; and replaying the journal changes nothing
+//   stops one of them on the way, and the player's account shows one report and one silence, as does
+//   Why to them; an inspector's Why shows where the other stopped, before it was ever carried out; and replaying the journal changes nothing
 
 import { decodeRecordedWhy } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
@@ -79,11 +79,15 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
     // Nothing in the account tells a lost order from one that is late.
     expect(JSON.stringify(orders)).not.toMatch(/stopped|lost|kept/u);
 
-    const why = async (commandId: string) => {
-      const answer = await post("why", { commandId });
+    const asked = async (commandId: string, who?: string) => {
+      const answer = await post("why", { commandId }, who);
       expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-      return decodeRecordedWhy(answer.body).orderSteps!;
+      return {
+        orderSteps: decodeRecordedWhy(answer.body).orderSteps,
+        text: JSON.stringify(answer.body),
+      };
     };
+    const why = async (commandId: string) => (await asked(commandId)).orderSteps!;
     const lost = await why(stopped.commandId);
     expect(lost.map(({ step }) => step)).not.toContain("tried");
     expect(lost.at(-1)).toMatchObject({
@@ -92,6 +96,13 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
       objectId: KEEPER,
       spaceId: "beacon.gallery",
     });
+    // Who gave them has only an observer's Why, which says no more of an order than the word that came.
+    for (const { commandId } of [stopped, heard]) {
+      const steps = await why(commandId);
+      const told = await asked(commandId, PERSON);
+      expect(told.orderSteps).toBeUndefined();
+      for (const { eventId } of steps.slice(1)) expect(told.text).not.toContain(eventId);
+    }
     expect((await why(heard.commandId)).map(({ step }) => step)).toEqual([
       "given",
       "moved",

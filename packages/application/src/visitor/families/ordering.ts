@@ -1,14 +1,15 @@
-import { decodeOpaqueId, type ObjectId, type SimTimeMs } from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import {
   ORDER_WORDS,
   type OrderEventData,
-  type OrderTask,
   orderThings,
   reduceWorldEvent,
   type WorldState,
+  withinLife,
 } from "@clockgrove/domain";
 import {
   type AskedOrder,
+  type AskedTask,
   decideDetention,
   decideOrder,
   decideQuestion,
@@ -49,7 +50,7 @@ declare module "../family.js" {
 const called = (value: unknown): value is string =>
   validSpeechText(value) && value.trim() === value;
 
-function decodeTask(value: unknown): OrderTask | undefined {
+function decodeTask(value: unknown): AskedTask | undefined {
   if (!isRecord(value) || !called(value.objectId)) return undefined;
   const { kind, objectId, text } = value;
   const fields = Object.keys(value).length;
@@ -213,7 +214,7 @@ export const orderingFamily: VisitorFamily<"ordering"> = {
           type: "order.held",
           payload:
             ordering.kind === "question"
-              ? { ...about, cause: "questioned", nextAt: (nextAt + LATER_MS) as SimTimeMs }
+              ? { ...about, cause: "questioned", nextAt: withinLife(order, nextAt + LATER_MS) }
               : { ...about, cause: "kept", personaId, nextAt },
         },
       ],

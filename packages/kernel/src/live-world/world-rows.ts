@@ -836,6 +836,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "confrontation.resolved",
   "order.given",
   "order.moved",
+  "order.told",
   "order.tried",
   "order.held",
   "order.stopped",

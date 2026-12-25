@@ -24,12 +24,27 @@ export interface OrderStop {
   readonly takesMs: bigint;
 }
 
-/** What a character is sent to do. `objectId` may name nothing: it is looked for at the place. */
-export type OrderTask =
-  | { readonly kind: "find"; readonly objectId: string }
-  /** `barred`: the pack's rules never let them carry this thing back. */
-  | { readonly kind: "take"; readonly objectId: string; readonly barred?: true }
-  | { readonly kind: "tell"; readonly objectId: string; readonly text: string };
+/**
+ * What an order is about: a thing or person its giver could mean, or, as `named`, words of theirs that
+ * mean nothing they know. Those are never matched with anything, though they may be a hidden thing's id.
+ */
+export type OrderTarget =
+  | { readonly objectId: ObjectId; readonly named?: undefined }
+  | { readonly named: string; readonly objectId?: undefined };
+
+/** What a character is sent to do. */
+export type OrderTask = OrderTarget &
+  (
+    | { readonly kind: "find" }
+    /** `barred`: the pack's rules never let them take this up and carry it back. */
+    | {
+        readonly kind: "take";
+        readonly barred?: true;
+        /** All that was inside the thing when that was judged: with more in it, they leave it. */
+        readonly holding?: readonly ObjectId[];
+      }
+    | { readonly kind: "tell"; readonly text: string }
+  );
 
 /** How word is to come back: with the character, by a runner's mouth, or written. */
 export const ORDER_WORDS = Object.freeze(["return", "runner", "letter"] as const);
@@ -92,7 +107,7 @@ export interface WorldOrder {
   readonly carried: readonly ObjectId[];
   /** All that was inside the carrier or those things when it set out: no more may go. */
   readonly inside: readonly ObjectId[];
-  /** The thing taken at the place, on its way back. */
+  /** The thing taken at the place, while it is on its way back. */
   readonly fetched?: ObjectId;
   readonly outcome?: { readonly result: OrderResult; readonly at: SimTimeMs };
   /** When it was told, or lost, and why it was lost. */
@@ -112,12 +127,18 @@ export type OrderEventData =
       type: "order.moved";
       payload: OrderEventAt & Readonly<{ moved: readonly ObjectId[]; nextAt: SimTimeMs }>;
     }>
+  /** The carrier says the words of a `tell` to whom they are for, who alone hears them. */
+  | Readonly<{
+      type: "order.told";
+      payload: OrderEventAt & Readonly<{ recipientId: ObjectId; text: string }>;
+    }>
   /** The character tried the task; `carrierId` sets out with word of it. */
   | Readonly<{
       type: "order.tried";
       payload: OrderEventAt &
         Readonly<{
-          targetId: string;
+          /** Absent when the order's words named nothing its giver knew. */
+          targetId?: ObjectId;
           result: OrderResult;
           fetched?: ObjectId;
           carrierId: ObjectId;
@@ -156,19 +177,27 @@ const way = z
   )
   .min(1)
   .max(MAX_ORDER_STOPS);
-const task = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("find"), objectId: name }),
-  z.strictObject({ kind: z.literal("take"), objectId: name, barred: z.literal(true).optional() }),
-  z.strictObject({
-    kind: z.literal("tell"),
-    objectId: name,
-    text: z
-      .string()
-      .min(1)
-      .max(512)
-      .refine((value) => value.isWellFormed() && !value.includes("\u0000")),
-  }),
-]);
+const target = { objectId: name.optional(), named: name.optional() };
+const task = z
+  .discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("find"), ...target }),
+    z.strictObject({
+      kind: z.literal("take"),
+      ...target,
+      barred: z.literal(true).optional(),
+      holding: names.optional(),
+    }),
+    z.strictObject({
+      kind: z.literal("tell"),
+      ...target,
+      text: z
+        .string()
+        .min(1)
+        .max(512)
+        .refine((value) => value.isWellFormed() && !value.includes("\u0000")),
+    }),
+  ])
+  .refine(({ objectId, named }) => (objectId === undefined) !== (named === undefined));
 const orderSchema = z
   .strictObject({
     orderId: name,
@@ -199,7 +228,9 @@ const orderSchema = z
   })
   .refine(
     ({ stage, reached, nextAt, out, back, outcome, ended, ...order }) =>
-      reached <= (stage === "out" ? out : back).length &&
+      // One lost before the task was tried stopped on the way out.
+      reached <= (outcome === undefined ? out : back).length &&
+      (nextAt === null || nextAt <= order.givenAt + ORDER_LIFE_MS) &&
       (nextAt !== null) === (stage === "out" || stage === "back") &&
       (stage === "lost" || (outcome !== undefined) === (stage !== "out")) &&
       (ended !== undefined) === (stage === "told" || stage === "lost") &&
@@ -236,6 +267,10 @@ export const orderHome = ({ back }: WorldOrder): SpaceId => back.at(-1)!.spaceId
 
 /** Whether someone is on the way with an order or its word. */
 export const underWay = ({ stage }: WorldOrder): boolean => stage === "out" || stage === "back";
+
+/** `at`, or when the order's life ends if that is sooner: its carrier stops then, wherever they are. */
+export const withinLife = ({ givenAt }: Pick<WorldOrder, "givenAt">, at: bigint): SimTimeMs =>
+  (at < givenAt + ORDER_LIFE_MS ? at : givenAt + ORDER_LIFE_MS) as SimTimeMs;
 
 /** The room an order's carrier is in while under way, as far as the order knows. */
 export function orderRoom(order: WorldOrder): SpaceId {
@@ -275,7 +310,8 @@ export function orderMoved(
 
 /**
  * `orders` with room for one more of `personaId`'s, or undefined when there is none. The player's
- * oldest order that is over for them goes first: one they heard of, else one past its life.
+ * oldest order that is over for them goes first: one they heard of, else one past its life. One still
+ * under way stays until it stops, which its life's end makes it do.
  */
 export function roomForOrder(
   orders: readonly WorldOrder[],
@@ -283,7 +319,7 @@ export function roomForOrder(
   now: bigint,
 ): readonly WorldOrder[] | undefined {
   const over = (order: WorldOrder) =>
-    order.stage === "told" ? 0 : order.givenAt + ORDER_LIFE_MS <= now ? 1 : 2;
+    order.stage === "told" ? 0 : !underWay(order) && order.givenAt + ORDER_LIFE_MS <= now ? 1 : 2;
   const oldest = (those: readonly WorldOrder[]) =>
     those
       .filter((order) => over(order) < 2)
@@ -308,6 +344,11 @@ const refuse = (path: string): never => {
 /** `order` with nobody and nothing holding its carrier up. */
 function free({ keptBy: _keptBy, heldSince: _since, ...order }: WorldOrder): WorldOrder {
   return order;
+}
+
+/** `order` once nobody goes on with it: a thing fetched was put down, and is no longer part of it. */
+function settled({ fetched: _fetched, ...order }: WorldOrder): WorldOrder {
+  return { ...free(order), nextAt: null };
 }
 
 /** The orders and entities after an order's event. */
@@ -353,7 +394,7 @@ export function reduceOrderEvent(
       // Heard where it was awaited, or from its carrier, met on the way back.
       if (order.stage !== "home" && order.stage !== "back") refuse("orderId");
       putDown();
-      return { ...free(order), stage: "told", nextAt: null, ended: { at: now } };
+      return { ...settled(order), stage: "told", ended: { at: now } };
     }
     if (!underWay(order)) refuse("orderId");
     switch (event.type) {
@@ -365,6 +406,18 @@ export function reduceOrderEvent(
         if (gone.moved.join("\0") !== event.payload.moved.join("\0")) refuse("moved");
         entities = gone.entities;
         return { ...free(order), reached: order.reached + 1, nextAt: event.payload.nextAt };
+      }
+      case "order.told": {
+        const { recipientId, text } = event.payload;
+        if (
+          order.stage !== "out" ||
+          order.reached !== order.out.length ||
+          order.task.kind !== "tell" ||
+          order.task.objectId !== recipientId ||
+          order.task.text !== text
+        )
+          refuse("recipientId");
+        return order;
       }
       case "order.tried": {
         const { result, fetched, carrierId, nextAt } = event.payload;
@@ -419,15 +472,14 @@ export function reduceOrderEvent(
         if (event.payload.stage !== order.stage) refuse("stage");
         putDown();
         return {
-          ...free(order),
+          ...settled(order),
           stage: "lost",
-          nextAt: null,
           ended: { at: now, cause: event.payload.cause },
         };
       case "order.arrived":
         if (order.stage !== "back" || order.reached !== order.back.length) refuse("orderId");
         putDown();
-        return { ...free(order), stage: "home", nextAt: null };
+        return { ...settled(order), stage: "home" };
     }
   })();
   return { entities, orders: orders.map((one) => (one === order ? next : one)) };

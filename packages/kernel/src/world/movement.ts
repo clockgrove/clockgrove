@@ -342,8 +342,10 @@ export function registerMovementChecks(
           }
           // A carrier goes with all they hold; a thing fetched is taken up, and later put down.
           if (event.type.startsWith("order.")) {
-            const { orderId, moved } = event.payload as { orderId: string; moved?: string[] };
-            const { fetched } = state.orders?.find((order) => order.orderId === orderId) ?? {};
+            const step = event.payload as { orderId: string; moved?: string[]; fetched?: string };
+            const { orderId, moved } = step;
+            const fetched =
+              step.fetched ?? initial.orders?.find((order) => order.orderId === orderId)?.fetched;
             for (const id of [...(moved ?? []), ...(fetched === undefined ? [] : [fetched])])
               released.set(
                 id,

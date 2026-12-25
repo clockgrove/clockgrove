@@ -1713,7 +1713,16 @@ export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee
   return { ...outcome, changed: true, mark: v.mark, ...decodeConfirmation(v, path) };
 }
 
-const orderSteps = ["given", "moved", "tried", "held", "stopped", "arrived", "reported"] as const;
+const orderSteps = [
+  "given",
+  "moved",
+  "told",
+  "tried",
+  "held",
+  "stopped",
+  "arrived",
+  "reported",
+] as const;
 
 /** One step of an order a visitor gave a character, as the journal recorded it. */
 export interface PublicOrderStep {

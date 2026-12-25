@@ -137,9 +137,9 @@ export interface OrderFacts {
   readonly carried: readonly string[];
   /** The characters whose hands hold any of those. */
   readonly holding: readonly string[];
-  /** Places sent to where nobody can see without a light of their own. */
-  readonly dark: readonly string[];
-  /** What burns. */
+  /** Places sent to that are dark, and the rooms where a flame lights each. */
+  readonly dark: readonly { readonly spaceId: string; readonly litFrom: readonly string[] }[];
+  /** What burns, wherever it is; nothing when no place sent to is dark. */
   readonly burning: readonly string[];
   /** Where each visitor is. */
   readonly present: readonly { readonly personaId: string; readonly spaceId: string }[];

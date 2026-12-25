@@ -240,6 +240,17 @@ CREATE FUNCTION clockgrove.actor_memory_accessible_episodes(row_tenant_id text, 
          AND accessibility.payload ->> 'accessibility' = 'inaccessible')
 $$;
 
+-- One field of the words a carrier said, from its journaled canonical node.
+CREATE FUNCTION clockgrove.order_told_field(payload jsonb, field text) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT told.value #>> '{1,1}'
+    FROM jsonb_array_elements(payload #> '{kernelEvent,1}') AS member
+    CROSS JOIN LATERAL jsonb_array_elements(member.value #> '{1,1}') AS told
+   WHERE member.value ->> 0 = 'payload' AND told.value ->> 0 = field
+$$;
+
 -- Recalled episodes' owner, source type, own perception, public visitor.media fields and visitor policy (#1894).
 -- VisitorSpeech gives its kind and speaker persona, with the words only for a say or emote the actor witnessed
 -- or a whisper the actor itself heard: a recipient that could not hear it is recorded recipientUnheard.
@@ -275,6 +286,11 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
                               AND NOT e.payload ? 'recipientUnheard')
                         THEN e.payload -> 'text' END)
               WHEN e.event_type = 'visitor.commons' THEN jsonb_build_object('text', e.payload #> '{fact,says}')
+              -- Words a carrier was sent to say, for whom they were alone (#2196).
+              WHEN e.event_type = 'order.told' THEN jsonb_build_object(
+                'speakerActorId', clockgrove.order_told_field(e.payload, 'objectId'),
+                'text', CASE WHEN clockgrove.order_told_field(e.payload, 'recipientId') = c.actor_id
+                        THEN clockgrove.order_told_field(e.payload, 'text') END)
               WHEN e.event_type = 'visitor.sound' THEN jsonb_build_object('kind', e.payload -> 'kind')
                 || CASE WHEN e.payload -> 'saw' ? c.actor_id THEN jsonb_strip_nulls(jsonb_build_object(
                   'speakerPersonaId', e.attribution ->> 'personaId', 'at', e.payload -> 'at')) ELSE '{}'::jsonb END
@@ -302,7 +318,7 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
     LEFT JOIN clockgrove.events AS e
       ON e.tenant_id = c.tenant_id AND e.world_id = c.world_id AND e.timeline_id = c.timeline_id
      AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type = c.payload ->> 'sourceEventType'
-     AND e.privacy_class = 'public_scene' AND e.event_type IN ('visitor.commons', 'visitor.media', 'visitor.sound', 'VisitorSpeech')
+     AND e.privacy_class = 'public_scene' AND e.event_type IN ('order.told', 'visitor.commons', 'visitor.media', 'visitor.sound', 'VisitorSpeech')
    WHERE item.source_kind = 'episode' AND item.source_id = ANY(requested_episode_ids)
      AND (historical OR NOT EXISTS (
        SELECT 1 FROM clockgrove.cognitive_events AS accessibility
@@ -395,9 +411,9 @@ CREATE FUNCTION clockgrove.actor_heard_words(row_tenant_id text, row_session_id 
        AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
        AND item.actor_sequence <= scope.through_sequence
      WHERE item.source_kind = 'episode' AND item.epistemic = 'direct'
-       AND item.search_vector @@ 'visitorspeech | visitor & common'::tsquery
+       AND item.search_vector @@ 'visitorspeech | visitor & common | order & told'::tsquery
        -- Of the commons' events only an ending has words: a change of amounts is no heard line.
-       AND (item.search_vector @@ 'visitorspeech'::tsquery OR (
+       AND (item.search_vector @@ 'visitorspeech | order & told'::tsquery OR (
          SELECT ending.payload #>> '{fact,says}'
            FROM clockgrove.cognitive_events AS c
            JOIN clockgrove.events AS ending
@@ -406,16 +422,17 @@ CREATE FUNCTION clockgrove.actor_heard_words(row_tenant_id text, row_session_id 
           WHERE c.tenant_id = row_tenant_id AND c.event_id = item.event_id) IS NOT NULL)
      ORDER BY item.actor_sequence DESC LIMIT 512
   )
-  SELECT heard.event_id, round(ts_rank(to_tsvector('pg_catalog.english'::regconfig, coalesce(e.payload ->> 'text', e.payload #>> '{fact,says}')),
+  SELECT heard.event_id, round(ts_rank(to_tsvector('pg_catalog.english'::regconfig, coalesce(e.payload ->> 'text', e.payload #>> '{fact,says}', clockgrove.order_told_field(e.payload, 'text'))),
            clockgrove.actor_memory_query(row_query)) * 1000000)::integer
     FROM heard
     JOIN clockgrove.cognitive_events AS c ON c.tenant_id = row_tenant_id AND c.event_id = heard.event_id
     JOIN clockgrove.events AS e
       ON e.tenant_id = row_tenant_id AND e.world_id = heard.world_id AND e.timeline_id = heard.timeline_id
-     AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type IN ('visitor.commons', 'VisitorSpeech')
+     AND e.event_id = c.payload ->> 'sourceEventId' AND e.event_type IN ('order.told', 'visitor.commons', 'VisitorSpeech')
      AND e.privacy_class = 'public_scene'
-   WHERE to_tsvector('pg_catalog.english'::regconfig, coalesce(e.payload ->> 'text', e.payload #>> '{fact,says}')) @@ clockgrove.actor_memory_query(row_query)
+   WHERE to_tsvector('pg_catalog.english'::regconfig, coalesce(e.payload ->> 'text', e.payload #>> '{fact,says}', clockgrove.order_told_field(e.payload, 'text'))) @@ clockgrove.actor_memory_query(row_query)
      AND (e.event_type = 'visitor.commons'
+       OR e.event_type = 'order.told' AND clockgrove.order_told_field(e.payload, 'recipientId') = heard.actor_id
        OR e.payload ->> 'kind' IN ('say', 'emote') AND e.payload -> 'witnesses' ? heard.actor_id
        OR e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = heard.actor_id
           AND NOT e.payload ? 'recipientUnheard')
@@ -2061,6 +2078,7 @@ GRANT ALL ON FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row
 REVOKE ALL ON FUNCTION clockgrove.actor_memory_accessible_episodes(row_tenant_id text, row_session_id text, requested_episode_ids text[]) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.actor_memory_accessible_episodes(row_tenant_id text, row_session_id text, requested_episode_ids text[]) TO clockgrove_runtime;
 
+REVOKE ALL ON FUNCTION clockgrove.order_told_field(jsonb, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_id text, requested_episode_ids text[], historical boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_id text, requested_episode_ids text[], historical boolean) TO clockgrove_runtime;
 

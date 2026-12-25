@@ -85,6 +85,16 @@ export function episodeSaliencePolicy(
         VisitorSpeech: SALIENCE_POLICY.threshold,
       },
     };
+  // What a carrier was sent to say, to whom it is for.
+  if (sourceEventType === "order.told")
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-order-words-salience@1",
+      eventWeights: {
+        ...SALIENCE_POLICY.eventWeights,
+        "order.told": SALIENCE_POLICY.threshold,
+      },
+    };
   if (sourceEventType === "visitor.sound")
     return {
       ...SALIENCE_POLICY,
