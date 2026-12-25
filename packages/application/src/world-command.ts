@@ -27,6 +27,7 @@ import {
   TrustedCommandIdRefusedError,
   WorldContinuationPendingError,
 } from "./world-command/errors.js";
+import { type PlaceMessage, placeMessageCommand } from "./world-command/place-message.js";
 import { runWorldCommand } from "./world-command/run.js";
 import { type RuleFiringCommand, ruleCommandId } from "./world-command/trusted.js";
 import {
@@ -52,6 +53,16 @@ export {
   WorldTimeWorkPendingError,
 } from "./world-command/errors.js";
 export { withoutGames } from "./world-command/games.js";
+export {
+  answersAnotherPlace,
+  crossingAnswer,
+  PLACE_MESSAGE_EVENTS,
+  type PlaceMessage,
+  placeMessageCommandId,
+  placeMessages,
+  type RecordedPlaceEvent,
+  refusedDeparture,
+} from "./world-command/place-message.js";
 export { eventSubject } from "./world-command/record.js";
 export { restoreWorldCommandValue } from "./world-command/run.js";
 export {
@@ -558,6 +569,33 @@ export function executeRuleCommand(
       ...trustedRequest(request, ruleFiringCommand(request, firing)),
       ruleFiringId: firing.firingId,
       ...(firing.perceived && { perceivedEventId: firing.perceived.eventId }),
+    },
+    ports,
+  );
+}
+
+/**
+ * Host-only: records in one place what an event of another means for it, once: a traveller's arrival
+ * or refusal, a return, or the world's clock or weather. `earned` is the place's own time by now; what
+ * is recorded comes no earlier than that or the event.
+ */
+export function executePlaceMessage(
+  request: WorldPartitionRequest,
+  message: PlaceMessage,
+  ports: WorldCommandPorts,
+  earned?: bigint,
+): Promise<WorldCommandResult> {
+  const { authorization, target } = request;
+  if (
+    authorization.tenantId !== target.tenantId ||
+    authorization.principalId !== `system:world:${target.worldId}`
+  )
+    throw new TypeError("a place message requires the world system principal");
+  return runWorldCommand(
+    {
+      ...trustedRequest(request, placeMessageCommand(request, message)),
+      placeMessage: message,
+      runAt: earned !== undefined && earned > message.at ? earned : message.at,
     },
     ports,
   );

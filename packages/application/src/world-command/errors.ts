@@ -17,6 +17,11 @@ export class WorldTimeWorkPendingError extends Error {
   }
 }
 
+/** A traveller another place turned away could not be put back; the message is delivered again. */
+export class PlaceReturnRefusedError extends Error {
+  override readonly name = "PlaceReturnRefusedError";
+}
+
 /** The behavior source names a different pack than the one the world has installed. Nothing is written. */
 export class WorldBehaviorMismatchError extends Error {
   constructor(

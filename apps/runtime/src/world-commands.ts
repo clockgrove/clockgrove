@@ -23,6 +23,7 @@ import {
   encodeCanonicalNode,
   executeEcologyControl,
   executeMediaWithdrawal,
+  executePlaceMessage,
   executeRuleCommand,
   executeWorldCommand,
   type InstalledVisitorPolicy,
@@ -40,6 +41,7 @@ import {
   NO_PRIVACY_CEILING,
   PartitionStateIntegrityError,
   type PartitionStateIntegrityReason,
+  type PlaceMessage,
   perceptionPolicyOf,
   plainValue,
   type RelationshipPolicy,
@@ -2414,6 +2416,60 @@ export class PostgreSqlCommandOwner {
   }
 
   /**
+   * Records what another place's event means for this one (issue 1969), once: a second delivery finds
+   * the receipt. Work due here before that event runs first, so nothing is recorded ahead of its
+   * cause. As `submitRule`, under the system principal and fenced by the generation.
+   */
+  async answerPlace(
+    scope: RuntimeScope,
+    message: PlaceMessage,
+    wallTime: () => bigint,
+    ownerGeneration?: bigint,
+  ): Promise<WorldCommandResult> {
+    for (let attempt = 1; ; attempt += 1) {
+      const owner = await this.reader.clockOwner(scope, ownerGeneration);
+      if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+      const { authorization, policy, partitionId, streamId, routingEpoch } = owner;
+      const reach = async (throughMs: bigint) => {
+        const { complete } = await this.advanceBy(scope, { throughMs }, ownerGeneration);
+        if (!complete) throw new WorldCatchingUpError();
+      };
+      // A clock stops, starts or turns here at the world time it did in the first place.
+      if (message.kind === "clock" && owner.simulationTime < message.at) await reach(message.at);
+      try {
+        return await executePlaceMessage(
+          {
+            authorization,
+            target: scope,
+            route: { partitionId, spaceId: scope.spaceId, streamId },
+          },
+          message,
+          {
+            journal: new PostgreSqlWorldCommandJournal(
+              this.client,
+              this.notifier,
+              {},
+              undefined,
+              { routingEpoch, authorityEpoch: routingEpoch },
+              undefined,
+              ownerGeneration,
+              this.metrics,
+            ),
+            ...this.behaviorPorts(authorization, scope),
+          },
+          policy.running ? clockEarnedSimulationTime(policy, wallTime()) : undefined,
+        );
+      } catch (error) {
+        const raced = error instanceof JournalRevisionConflictError && error.kind === "partition";
+        const pending = error instanceof WorldTimeWorkPendingError;
+        if (attempt >= OVERDUE_DEADLINE_LIMIT || !(raced || pending)) throw error;
+        this.retried(scope);
+        if (pending) await reach(error.runAt);
+      }
+    }
+  }
+
+  /**
    * Takes a brought thing the media desk no longer keeps out of the world (issue 1930), as
    * `submitRule` runs a firing's command: under the system principal, fenced by the generation.
    */
@@ -3124,7 +3180,8 @@ export class PostgreSqlCommandOwner {
     return {
       pack,
       visitorPolicy,
-      spaces: visitorPolicy && installedSpaces(installed),
+      spaces:
+        visitorPolicy || pack.policy.places !== undefined ? installedSpaces(installed) : undefined,
       perception,
       beliefs: worldBeliefPolicy(perception, resources),
       relationships: worldRelationshipPolicy(perception, resources),
@@ -3187,7 +3244,8 @@ export function worldCommandGrant(input: WorldCommandInput): string {
   if (isClockCommand(input.command.type)) return "runtime:world-clock";
   if (isRuleControlCommand(input.command.type)) return "runtime:world-operate";
   if (PURCHASE_COMMAND_TYPES.includes(input.command.type)) return PURCHASE_GRANT;
-  if (input.command.type === "object.move_within_space") return "runtime:world-move-object";
+  if (input.command.type === "object.move_within_space" || input.command.type === "place.depart")
+    return "runtime:world-move-object";
   if (isVisitorCommand(input.command.type)) return visitorCommandGrant(input.command.type);
   return input.command.type === "surface.repair" ? "runtime:world-repair" : "runtime:world-command";
 }

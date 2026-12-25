@@ -76,6 +76,10 @@ export interface ControlRecord {
   readonly lifecycle?: readonly WorldSemanticEvent[];
   /** The state the act left, when more than `movement` changed the world. */
   readonly changed?: WorldState;
+  /** The event of another place that this one records. */
+  readonly causationId?: JournalEventDraft["causationId"];
+  /** Whether the world's other places are to record this too. */
+  readonly announced?: boolean;
   /** The schedules the act left, when it ended some. */
   readonly remaining?: LockedPartitionState["document"]["schedules"];
   /** What the caller's own answer says besides the receipt's usual fields. */
@@ -107,6 +111,7 @@ export function appendControl(
       ? {}
       : { principalId: request.command.attribution.principalId }),
     policyVersions: clockPolicy === undefined ? {} : { clock: clockPolicy.version.toString() },
+    ...(record.causationId && { causationId: record.causationId }),
   };
   const events: JournalEventDraft[] = [];
   const nextEventId = () =>
@@ -141,7 +146,8 @@ export function appendControl(
     events.push(draftOf(request, event.attribution, event, events.length, lifecycle));
   // The public receipt must not reveal how many other visitors heard the act.
   const eventCount = events.length;
-  const dispatches = lifecycle.length ? worldReactionDispatches(request, events) : undefined;
+  const dispatches =
+    lifecycle.length || record.announced ? worldReactionDispatches(request, events) : undefined;
   const sensory = settlement && settleVisitorSenses({ ...settlement, firstEventIndex: eventCount });
   if (sensory) {
     if (!sensory.ok) return refused(sensory);
@@ -279,6 +285,8 @@ export function draftOf(
   index: number,
   batch: readonly WorldSemanticEvent[],
   firing?: { readonly id: RuleFiringId; readonly perceivedEventId: EventId | undefined },
+  /** The event of another place the whole command answers. */
+  answered?: EventId,
 ): JournalEventDraft {
   const { command, route } = request;
   if (route === undefined) throw new TypeError("a world command always has a route");
@@ -287,7 +295,8 @@ export function draftOf(
     ...(event.type === "rule.authored" ? { ruleId: event.payload.ruleId } : {}),
   });
   let causationId: JournalEventDraft["causationId"] =
-    firing?.perceivedEventId && decodeOpaqueId(firing.perceivedEventId, "CausationId");
+    (firing?.perceivedEventId ?? answered) &&
+    decodeOpaqueId((firing?.perceivedEventId ?? answered)!, "CausationId");
   if (event.type === "social.demonstrated") {
     const physicalIndex = batch.findIndex(
       (source) =>
@@ -305,6 +314,10 @@ export function draftOf(
     causationId = decodeOpaqueId(`${event.payload.promiseId}:event:0`, "CausationId");
   } else if (event.type === "social.lead-followed" || event.type === "social.refused") {
     causationId = decodeOpaqueId(`${event.payload.invitationId}:event:0`, "CausationId");
+  } else if (event.type === "place.arrived" || event.type === "place.refused") {
+    causationId = decodeOpaqueId(event.payload.departureEventId, "CausationId");
+  } else if (event.type === "place.returned") {
+    causationId = decodeOpaqueId(event.payload.refusalEventId, "CausationId");
   } else if (
     event.type === "movement.started" &&
     (batch[0]?.type === "social.lead-offered" || batch[0]?.type === "social.lead-followed")

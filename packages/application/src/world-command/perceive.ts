@@ -13,6 +13,8 @@ import {
 } from "../world-perception.js";
 
 export function holdsAll(state: WorldState, ids: readonly string[]): boolean {
+  // Whoever is in this place of the world is there; the rest are in others and perceive nothing here.
+  if (state.place !== undefined) return true;
   const held = new Set<string>(state.entities.map(({ objectId }) => objectId));
   return ids.every((id) => held.has(id));
 }

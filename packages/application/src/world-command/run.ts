@@ -1,4 +1,4 @@
-import type { ObjectId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import type { LearnedCognition } from "@clockgrove/domain";
 import {
   type BeliefPolicy,
@@ -29,7 +29,8 @@ import {
   WorldBehaviorMismatchError,
 } from "./errors.js";
 import { refusedAfterTheEnd, withGames } from "./games.js";
-import { runKernel } from "./kernel-step.js";
+import { runKernel, WORLD_INPUT_ELSEWHERE } from "./kernel-step.js";
+import type { PlaceMessage } from "./place-message.js";
 import { appendControl, headOf } from "./record.js";
 import type {
   LearnedReadFailure,
@@ -66,6 +67,7 @@ export async function runWorldCommand(
     authorityDecision.outcome === "allow" &&
     request.clockCommand === undefined &&
     ruleControl === undefined &&
+    request.placeMessage?.kind !== "clock" &&
     goneThing === undefined
       ? await ports.behavior.behaviorFor({
           tenantId: command.target.tenantId,
@@ -73,8 +75,11 @@ export async function runWorldCommand(
           timelineId: command.target.timelineId,
         })
       : undefined;
+  const { placeMessage } = request;
   const goes = behavior !== undefined && command.type === "character.go";
-  const spaces = goes ? await ports.behavior.spacesFor?.() : undefined;
+  const leaves =
+    behavior?.policy?.places !== undefined && (goes || command.type === "place.depart");
+  const spaces = goes || leaves ? await ports.behavior.spacesFor?.() : undefined;
   const facts = goes ? await ports.behavior.visitorFactsFor?.() : undefined;
   const worldScope = {
     tenantId: command.target.tenantId,
@@ -198,7 +203,11 @@ export async function runWorldCommand(
               ports.visitors.contentHash,
             );
         }
+        const { place } = headOf(locked);
+        if (placeMessage?.kind === "clock")
+          return settled(followClock(journalRequest, placeMessage, locked));
         if (request.clockCommand !== undefined) {
+          if (place && !place.first) return WORLD_INPUT_ELSEWHERE;
           if (request.trustedWallTime === undefined)
             throw new TypeError("trusted clock wall time required");
           return settled(
@@ -252,6 +261,7 @@ export async function runWorldCommand(
             : undefined,
           placementPolicy,
           pick,
+          { spaces: leaves ? spaces : undefined, message: placeMessage },
         );
         const append = settled(step);
         if (request.previewStep && append.continuation) {
@@ -368,6 +378,29 @@ function runClock(
       previousVersion: locked.clockPolicy.version.toString(),
       clockPolicy: encodeCanonicalNode(clockPolicy),
     },
-    { clockPolicy },
+    { clockPolicy, announced: headOf(locked).place?.first === true },
+  );
+}
+
+/** Records the first place's clock in another: the same policy, unless a later one is here already. */
+function followClock(
+  request: JournalExecuteRequest,
+  { clockPolicy, eventId }: Extract<PlaceMessage, { kind: "clock" }>,
+  locked: LockedPartitionState,
+): WorldCommandAppend {
+  if (locked.clockPolicy === undefined)
+    throw new PartitionStateIntegrityError("malformed-document");
+  if (locked.clockPolicy.version >= clockPolicy.version)
+    return appendControl(request, locked, CLOCK_POLICY_CHANGED, null);
+  return appendControl(
+    request,
+    locked,
+    CLOCK_POLICY_CHANGED,
+    {
+      reason: request.command.type,
+      previousVersion: locked.clockPolicy.version.toString(),
+      clockPolicy: encodeCanonicalNode(clockPolicy),
+    },
+    { clockPolicy, causationId: decodeOpaqueId(eventId, "CausationId") },
   );
 }
