@@ -215,11 +215,11 @@ call may exceed. Unknown quantities block their budget until reset.
 
 It answers `{ "hookId": "…", "url": "…", "signingSecret": "whsec_…" }`. Authority, URL rules,
 secret and the 503 are as for [webhooks](#webhooks); audit subject `usage-admission-hook`. While
-the registrar lacks authority, every call of the space is refused `usage_admission_unavailable`.
+the registrar lacks authority, the space's every call is refused `usage_admission_unavailable`.
 
-A preview registration also returns a null signing secret. The branch uses its own model call budget and recorded admission decision.
+A preview registration returns a null signing secret. The branch uses its own model call budget and recorded admission decision.
 
-Each live admission the budgets pass is posted, signed per Standard Webhooks:
+Each live admission the budgets pass is posted, signed like webhooks:
 
 ```json
 { "type": "usage.admission",
@@ -233,7 +233,7 @@ Each live admission the budgets pass is posted, signed per Standard Webhooks:
 `scene_reference` (a crowded turn's reference decision, reserved apart; unreserved
 usage refused), `reply_judge` (a reply's judge, settled with its step) or `personal_details`/`private_character`/`private_referee` (`actorId`, `sessionId`, `runId` `null`). The hook answers
 2xx `{ "admit": true }` or `{ "admit": false, "reason": "subscription_lapsed" }` (1 to 64 of
-`a-z0-9_`). Anything else, or no answer within 2 s, refuses.
+`a-z0-9_`). Anything else, or none within 2 s, refuses.
 
 [word-budget]: # (187)
 

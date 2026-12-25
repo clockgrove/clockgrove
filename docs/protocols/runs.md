@@ -137,7 +137,7 @@ The same search covers `wake-triage`, `moderation-shadow`, `reply-judge`, `belie
 one immutable `clockgrove.feature_model_calls` row per invocation. Moderation rows expire
 with their session, others with their world. Missing actor/session/run IDs are null. Autonomous calls
 carry traces and null commands. Only Talk resolves proposals. Decisions add `label`,
-`confidence` and `providerCalled`, with outcome in `decision` and usage/latency on one route.
+`confidence` and `providerCalled`, outcome in `decision` and usage/latency on one route.
 Unavailable measurements and decision output hashes are null.
 
 Participants read/write their sessions’ runs. `operator_evidence` permits tenant-wide database

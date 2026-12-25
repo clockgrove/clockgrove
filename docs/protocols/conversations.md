@@ -62,9 +62,9 @@ requested timeline. Archived branches refuse conversation requests.
 - A turn's answer may carry one **command proposal**, decided by the actor's grants
   ([capabilities](capabilities.md)). The Talk receipt's optional `command` (`TalkCommandOutcome`:
   `capability`, `commandId` or null, `status` `committed` or `refused`, `code`, `summary`) reports
-  the outcome. The proposal text is a `private_cognition` artifact and is never returned.
-- Every Talk attempt that reaches the model is one **run**, including retried and abandoned
-  attempts ([runs](runs.md)).
+  the outcome. The proposal text is a `private_cognition` artifact, never returned.
+- Every Talk attempt that reaches the model, retried or abandoned, is one **run**
+  ([runs](runs.md)).
 
 Committed `clockgrove.conversation-mode.scriptedLines` overrides providers: return matching input,
 otherwise the first line, preserving voice mode without model calls, admission or tool proposals.
@@ -73,7 +73,7 @@ Paired `greeting-v1` fixtures retain their preparation, responder, admission and
 
 Cognitive actors covered by their pack's [memory disclosure policy](context-assembly.md#context-assembly)
 answer from admitted memories. The scripted route answers questions ending in `?` with fixed wording,
-or `I don't know.` without any, each with [its source](answer-grounding.md#how-a-speaker-knows). It marks withheld memories; other inputs retain
+or `I don't know.` without any, each with [its source](answer-grounding.md#how-a-speaker-knows). It marks withheld memories; other inputs keep
 the count reply and fixture directives.
 
 [word-budget]: # (371)
