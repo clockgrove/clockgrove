@@ -64,7 +64,7 @@ export const commonsLookFamily: LookFamily<"commons"> = {
                 .map(({ objectId, name, description }) => ({
                   id: objectId,
                   name,
-                  description: observer.sightless ? UNSEEN : description,
+                  description: policy.sightless ? UNSEEN : description,
                 }))
                 .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
             : [];

@@ -89,7 +89,7 @@ function look(
     spaceId: anchor,
     name: current.name,
     ...nameReading(current),
-    description: visitor?.sightless ? "You cannot see." : current.description,
+    description: policy.sightless ? "You cannot see." : current.description,
     exits: current.exits.map(({ name, to }) => {
       const destination = visitorSpace(policy, to)!;
       const { proper, article } = nameReading(destination);
@@ -109,10 +109,10 @@ function look(
       if (item.group) {
         if (groups.has(item.group)) return [];
         groups.add(item.group);
-        if (!visitor?.sightless) return [view];
+        if (!policy.sightless) return [view];
       }
       // Its article may count an amount, and its condition is told by sight.
-      if (visitor?.sightless)
+      if (policy.sightless)
         return [
           {
             id: view.id,

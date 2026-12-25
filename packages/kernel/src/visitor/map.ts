@@ -89,6 +89,8 @@ export interface VisitorMap {
    * a list of its own so that a new one never copies the pack's; the index of a map's items covers both.
    */
   readonly brought?: VisitorMap["entities"];
+  /** Its visitors' bodies have no sight: a look names what is there and describes none of it. */
+  readonly sightless?: true;
   /** The kinds of the world's behaviour policy that come in amounts (`withAmounts`). */
   readonly amounts?: AmountsPolicy;
   /** What acts divided off or made, as if it followed `brought`; read from the state each time. */

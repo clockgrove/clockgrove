@@ -60,8 +60,6 @@ export const emptyVisitorSenses: VisitorSenses = { burning: [], discoveries: [],
 export interface VisitorObserver {
   readonly personaId: WorldPersonaId;
   readonly senses: VisitorSenses;
-  /** Their body has no sight: a look names what is there and describes none of it. */
-  readonly sightless?: true;
 }
 
 export function remembersPassage(

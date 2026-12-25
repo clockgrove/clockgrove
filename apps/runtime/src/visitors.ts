@@ -1,7 +1,7 @@
 import { AuthorizationRefusedError, type InstalledVisitorPolicy } from "@clockgrove/application";
 import type { BringingPolicy, MediaKind } from "@clockgrove/contracts";
 import type { AmountsPolicy, WorldBehaviorPolicy } from "@clockgrove/domain";
-import { indexVisitorMap } from "@clockgrove/kernel";
+import { type CarryingFact, indexVisitorMap, visitorBodySenses } from "@clockgrove/kernel";
 import type { InstalledWorldResources } from "@clockgrove/persistence";
 import {
   BEHAVIOR_POLICY_TYPE,
@@ -70,13 +70,22 @@ function declaredAmounts({ resources }: InstalledWorldResources): AmountsPolicy 
   return undefined;
 }
 
-export function installedVisitors(installed: InstalledWorldResources): InstalledVisitorPolicy {
+/** The installed pack's visitors; given its plain `facts`, a look knows whether their bodies see. */
+export function installedVisitors(
+  installed: InstalledWorldResources,
+  facts?: readonly CarryingFact[],
+): InstalledVisitorPolicy {
   for (const resource of installed.resources) {
     if (resource.kind !== "policies") continue;
     const declared = visitorPolicyOf([decodeResource(resource.content, resource.path)]);
     if (declared) {
       const amounts = declaredAmounts(installed);
-      const policy = amounts === undefined ? declared : { ...declared, amounts };
+      const sightless = facts !== undefined && !visitorBodySenses({ facts }).includes("sight");
+      const policy = {
+        ...declared,
+        ...(amounts && { amounts }),
+        ...(sightless && { sightless }),
+      };
       // The pack is indexed as it is loaded, so not even the first act on a kept world walks it.
       indexVisitorMap(policy);
       return {

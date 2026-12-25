@@ -106,7 +106,6 @@ import {
   sha256Hex,
   usesVisitorSenses,
   type VisitorMap,
-  visitorBodySenses,
   visitorDark,
   visitorRoute,
   visitorsOf,
@@ -617,30 +616,26 @@ export function publicVisitor(personaId: string) {
 
 /** Where the visitor stands, and what they know. */
 function standingOf(
-  { policy, facts }: InstalledVisitorPolicy,
+  installed: InstalledVisitorPolicy["policy"],
   { anchor, senses }: Pick<VisitorView, "anchor" | "senses">,
   personaId: WorldPersonaId,
 ): Standing {
   return {
     anchor,
-    observer: {
-      personaId,
-      senses: usesVisitorSenses(policy) ? senses : emptyVisitorSenses,
-      ...(facts && !visitorBodySenses({ facts }).includes("sight") && { sightless: true }),
-    },
+    observer: { personaId, senses: usesVisitorSenses(installed) ? senses : emptyVisitorSenses },
   };
 }
 
 /** The pack's map as this persona sees it, with what they know. */
 function sightOf(
-  installed: InstalledVisitorPolicy,
+  installed: InstalledVisitorPolicy["policy"],
   state: WorldState,
   view: VisitorView,
   personaId: WorldPersonaId,
   brought: PlaceGlance["brought"],
 ) {
   const standing = standingOf(installed, view, personaId);
-  const policy = seenMap(installed.policy, { state, personaId, anchor: standing.anchor, brought });
+  const policy = seenMap(installed, { state, personaId, anchor: standing.anchor, brought });
   const { possessions, beside } = view;
   return { policy, ...standing, possessions, beside, brought };
 }
@@ -686,7 +681,8 @@ export class PostgreSqlCommandOwner {
     const authorization = worldAuthorization(context);
     const state = await this.reader.hydrate(authorization, scope);
     const resources = await this.reader.installedResources(authorization, scope, "policies");
-    const installed = await this.factualVisitors(authorization, scope, resources);
+    const facts = await this.reader.installedFacts(authorization, scope, resources);
+    const installed = installedVisitors(resources, facts);
     if (installed.contentHash !== state.packContentHash)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     return {
@@ -813,7 +809,8 @@ export class PostgreSqlCommandOwner {
     if (head === undefined) return undefined;
     const { installed, resources, named } = await kept.pack(head.packContentHash, async () => {
       const resources = await this.reader.installedResources(authorization, scope, "policies");
-      return { resources, installed: await this.factualVisitors(authorization, scope, resources) };
+      const facts = await this.reader.installedFacts(authorization, scope, resources);
+      return { resources, facts };
     });
     const { partitionId } = head;
     const visitor = {
@@ -826,7 +823,7 @@ export class PostgreSqlCommandOwner {
     await requireVisitor(this.client, authorization, visitor);
     const self = { ...visitor, principalId: authorization.principalId };
     const glance = kept.glance(scope, self, (visitors) => {
-      const standing = standingOf(installed, visitorStanding(visitors, self), personaId);
+      const standing = standingOf(installed.policy, visitorStanding(visitors, self), personaId);
       return {
         spaces: standing.anchor === null ? [] : [standing.anchor],
         referenced: [...named, ...glancedThings(standing)],
@@ -851,7 +848,7 @@ export class PostgreSqlCommandOwner {
         visitor,
         watching,
       },
-      sight: sightOf(installed, state, glance.view, personaId, brought),
+      sight: sightOf(installed.policy, state, glance.view, personaId, brought),
     };
   }
 
@@ -898,7 +895,7 @@ export class PostgreSqlCommandOwner {
     const { authorization, state, installed, visitor } = read;
     const view = await this.reader.visitorView(authorization, visitor, state);
     const { personaId } = visitor;
-    return sightOf(installed, state.document.state, view, personaId, view.brought);
+    return sightOf(installed.policy, state.document.state, view, personaId, view.brought);
   }
 
   private async projectLook(

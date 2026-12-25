@@ -14,6 +14,7 @@ import {
   type PlaceGlance,
 } from "@clockgrove/persistence";
 import { installedPerceptionPolicy } from "./scene-perceptions.js";
+import { installedVisitors } from "./visitors.js";
 
 /** An installed pack as looks read it. */
 export interface LookedPack {
@@ -71,11 +72,15 @@ export class KeptLooks implements GlancedPlace {
 
   async pack(
     contentHash: string,
-    read: () => Promise<Pick<LookedPack, "resources" | "installed">>,
+    read: () => Promise<{
+      readonly resources: InstalledWorldResources;
+      readonly facts: Parameters<typeof installedVisitors>[1];
+    }>,
   ): Promise<LookedPack> {
     const kept = this.#pack;
     if (kept?.resources.contentHash === contentHash) return kept;
-    const { resources, installed } = await read();
+    const { resources, facts } = await read();
+    const installed = installedVisitors(resources, facts);
     const perception = installedPerceptionPolicy(resources);
     const named = [
       ...(installed.policy.standingSounds ?? []).flatMap(({ entityId }) => entityId ?? []),

@@ -90,8 +90,9 @@ it("tells a body without sight nothing by sight, in the look beside the answer t
     text: "You notice nothing more about it.",
     facts: [],
   });
-  const observer = { personaId: me, senses: emptyVisitorSenses, sightless: true } as const;
-  const look = lookAsVisitor(map(false), zone, state, [], observer);
+  const observer = { personaId: me, senses: emptyVisitorSenses };
+  const blind = Object.assign(map(false), { sightless: true } as const);
+  const look = lookAsVisitor(blind, zone, state, [], observer);
   expect(look).toMatchObject({ name: "Zone", description: "You cannot see." });
   expect(look.ok && look.entities).toContainEqual({
     id: "desk",
