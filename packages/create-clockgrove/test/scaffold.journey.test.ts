@@ -218,9 +218,16 @@ if (process.argv[1] === ${JSON.stringify(path.join(world, ".clockgrove/check.mjs
       },
     );
     let output = "";
+    const started = performance.now();
+    let progress = "";
     creation.child.stdout?.on("data", (chunk) => {
       output += chunk;
+      progress += `\n[${Math.round(performance.now() - started)} ms] ${chunk}`;
       if (output.includes("scaffold inputs ready")) ready.resolve();
+    });
+    // A creator killed at its time limit names no step itself: say how far it came, and when.
+    creation.catch((error) => {
+      error.message += `\nSignal ${error.signal}; its output until then:${progress}`;
     });
     void creation.then(() => ready.reject(new Error("Checker did not start")), ready.reject);
     const cleanReplay = async () => {
