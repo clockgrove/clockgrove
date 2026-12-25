@@ -1,9 +1,10 @@
 -- A decision's captured input is written as its difference from the one before it. Rows already here
--- hold their whole input and name no prior capture, which is what the new columns say of them.
+-- hold their whole input, name no prior capture and are no links from it, as the new columns say.
 ALTER TABLE clockgrove.decision_utility_inputs
   ADD COLUMN prior_command_id text,
   ADD COLUMN prior_draft_index integer,
-  ADD CONSTRAINT decision_utility_inputs_prior_check CHECK ((prior_command_id IS NULL) = (prior_draft_index IS NULL));
+  ADD COLUMN links integer NOT NULL DEFAULT 0,
+  ADD CONSTRAINT decision_utility_inputs_prior_check CHECK ((prior_command_id IS NULL) = (prior_draft_index IS NULL) AND (prior_command_id IS NULL) = (links = 0));
 
 CREATE OR REPLACE FUNCTION clockgrove.commit_place_batch(p_place jsonb, p_acts jsonb, p_writes jsonb, p_captures json, p_failure_stage text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql
@@ -507,26 +508,28 @@ BEGIN
     -- A capture is written as its difference from an earlier one, which must be here as it was then.
     IF EXISTS (
       SELECT 1 FROM json_to_recordset(p_captures) AS item(by integer, prior_command_id text,
-             prior_draft_index integer, prior_hash text)
+             prior_draft_index integer, prior_hash text, links integer)
        WHERE item.by = (v_caller#>>'{}')::integer AND item.prior_hash IS NOT NULL
          AND NOT EXISTS (
            SELECT 1 FROM clockgrove.decision_utility_inputs AS prior
             WHERE prior.tenant_id = v_tenant AND prior.command_id = item.prior_command_id
               AND prior.draft_index = item.prior_draft_index AND prior.timeline_id = v_timeline
-              AND prior.partition_id = v_partition AND prior.input_hash = item.prior_hash)
+              AND prior.partition_id = v_partition AND prior.input_hash = item.prior_hash
+              AND prior.links = item.links - 1)
     ) THEN
       RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
         DETAIL = jsonb_build_object('revision', v_state.revision::text)::text;
     END IF;
     INSERT INTO clockgrove.decision_utility_inputs
       (tenant_id, timeline_id, partition_id, command_id, draft_index, principal_id,
-       authority_decision_id, document, input_hash, prior_command_id, prior_draft_index)
+       authority_decision_id, document, input_hash, prior_command_id, prior_draft_index,
+       links)
     SELECT v_tenant, v_timeline, v_partition, item.command_id, item.draft_index,
            clockgrove.runtime_principal_id(), item.decision_id, item.document, item.hash,
-           item.prior_command_id, item.prior_draft_index
+           item.prior_command_id, item.prior_draft_index, item.links
       FROM json_to_recordset(p_captures) AS item(by integer, command_id text,
            decision_id text, draft_index integer, document json, hash text,
-           prior_command_id text, prior_draft_index integer)
+           prior_command_id text, prior_draft_index integer, links integer)
      WHERE item.by = (v_caller#>>'{}')::integer;
     INSERT INTO clockgrove.decision_cognition_reads
       (tenant_id, timeline_id, partition_id, command_id, draft_index, object_id, simulation_time,

@@ -107,19 +107,19 @@ export async function insertDecisionCognitionReads(
     client,
     `WITH capture AS MATERIALIZED (
        SELECT * FROM json_to_recordset($8::json) AS item(draft_index integer, hash text, document json,
-              prior_command_id text, prior_draft_index integer, prior_hash text)
+              prior_command_id text, prior_draft_index integer, prior_hash text, links integer)
      ), held AS MATERIALIZED (
        SELECT NOT EXISTS (
          SELECT 1 FROM capture WHERE prior_hash IS NOT NULL AND NOT EXISTS (
            SELECT 1 FROM clockgrove.decision_utility_inputs prior
             WHERE (prior.tenant_id,prior.timeline_id,prior.partition_id,prior.command_id,prior.draft_index)
                 =($1,$2,$3,capture.prior_command_id,capture.prior_draft_index)
-              AND prior.input_hash=capture.prior_hash)) AS prior
+              AND prior.input_hash=capture.prior_hash AND prior.links=capture.links-1)) AS prior
      ), retained_inputs AS (
        INSERT INTO clockgrove.decision_utility_inputs
          (tenant_id,timeline_id,partition_id,command_id,draft_index,principal_id,authority_decision_id,
-          document,input_hash,prior_command_id,prior_draft_index)
-       SELECT $1,$2,$3,$4,draft_index,$6,$7,document,hash,prior_command_id,prior_draft_index
+          document,input_hash,prior_command_id,prior_draft_index,links)
+       SELECT $1,$2,$3,$4,draft_index,$6,$7,document,hash,prior_command_id,prior_draft_index,links
          FROM capture WHERE (SELECT prior FROM held)
      ), retained_reads AS (
        INSERT INTO clockgrove.decision_cognition_reads

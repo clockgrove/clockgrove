@@ -45,11 +45,16 @@ export interface CaptureRow {
   /** JSON text: the whole node, or a `NodeDelta` from the prior capture's. */
   readonly document: string;
   readonly prior?: CaptureAddress;
+  /** Differences back to a whole capture: 0 for one. The prior capture must be there with one less. */
+  readonly links: number;
   /** Of a prior capture written by an earlier statement: what it must still be there as. */
   readonly priorHash?: string;
 }
 
-/** By place. A row is written against one only where the database still holds it, by its hash. */
+/**
+ * By place. A row is written against one only where the database holds it with this hash and these
+ * links: another database may hold the same capture further along a chain.
+ */
 const remembered = new Map<string, LastCapture>();
 
 const placeOf = ({ tenantId, timelineId, partitionId }: PartitionCognitionKey): string =>
@@ -85,17 +90,18 @@ export function chainCaptures(
       // Once its differences outweigh the whole capture they follow, another costs no more.
       if (last === undefined || delta === undefined || last.linked + delta.length > last.whole) {
         const text = JSON.stringify(document);
-        rows.push({ ...row, document: text });
+        rows.push({ ...row, document: text, links: 0 });
         last = { commandId, draftIndex, hash, text, links: 0, linked: 0, whole: text.length };
       } else {
         const prior = { commandId: last.commandId, draftIndex: last.draftIndex };
+        const [links, linked] = [last.links + 1, last.linked + delta.length];
         rows.push({
           ...row,
           document: delta,
           prior,
+          links,
           ...(rows.length === 0 ? { priorHash: last.hash } : {}),
         });
-        const [links, linked] = [last.links + 1, last.linked + delta.length];
         last = { ...last, commandId, draftIndex, hash, links, linked };
       }
       node = document;
