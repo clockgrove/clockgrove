@@ -3,7 +3,11 @@
 // test-claim: A character looks for, takes and puts a thing because of a belief it was told, true or
 //   false, never without one, and the record leads from the act back to the telling
 
-import type { BeliefRevisedPayload, EpisodeRecordedPayload } from "@clockgrove/contracts";
+import {
+  type BeliefRevisedPayload,
+  decodeDeedPolicy,
+  type EpisodeRecordedPayload,
+} from "@clockgrove/contracts";
 import {
   type DecisionTrace,
   replayWorldEvents,
@@ -16,6 +20,7 @@ import {
   DEFAULT_BELIEF_POLICY,
   executeWorldKernel,
   foldWorldCognition,
+  learnedCognition,
   type OutOfReach,
   type WorldKernelInput,
   type WorldPerceptionPolicy,
@@ -360,6 +365,38 @@ describe("acting on a belief", () => {
     expect(life.episodes.map(({ payload }) => payload.participants)).toContainEqual([]);
     expect(life.revisions).toEqual([]);
     expect(life.acts()).toEqual([]);
+  });
+
+  it("does a deed when it takes what is another's, which the owner who sees it holds against it", async () => {
+    const life = new Life(await village({ want: "take" }, "shed"), undefined, {
+      ...perception,
+      modalities: { "belief.acted": "sight" },
+      policy: {
+        ...perception.policy,
+        modalities: [
+          { modality: "sight", range: 5000 },
+          { modality: "social", range: 2000 },
+        ],
+      },
+      deeds: decodeDeedPolicy({
+        type: "clockgrove.deed-policy",
+        schemaVersion: 1,
+        belongings: [{ objectId: thing, ownerId: teller }],
+      }),
+    });
+    life.tell("shed").live(12);
+    expect(life.acts().map(({ payload }) => payload.outcome)).toEqual(["taken"]);
+    const owners = life.held().filter(({ provenance }) => provenance.ownerActorId === teller);
+    expect(owners.map(({ proposition }) => [proposition.relation, proposition.object])).toEqual([
+      ["took", teller],
+      ["is-at", seeker],
+    ]);
+    expect(owners[0]!.deed).toMatchObject({ thingId: thing, doer: { personId: seeker } });
+    expect(life.held().filter(({ deed }) => deed)).toHaveLength(1);
+    // The owner still knows who has it: it learned that from the very act.
+    expect(
+      learnedCognition(teller, life.held(), [], DEFAULT_BELIEF_POLICY).whereabouts,
+    ).toMatchObject([{ thingId: thing, placeId: seeker }]);
   });
 
   it("does not say in the public trace how sure it was", async () => {

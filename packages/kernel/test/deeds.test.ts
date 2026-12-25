@@ -15,6 +15,7 @@ import {
 import { createWorldState } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import {
+  type BeliefEvidenceInput,
   type BeliefHistoryRevision,
   DEFAULT_BELIEF_POLICY,
   DEFAULT_RELATIONSHIP_POLICY,
@@ -513,6 +514,46 @@ describe("things believed gone", () => {
         scope,
       )!.payload as unknown as BeliefRevisedPayload;
     expect([gone(smith.belief, later(3750)), gone(smith.belief, later())]).toEqual([1, 0]);
+  });
+
+  it("keeps only what was learned of where the thing is by the deed itself or since", () => {
+    const smith = mind("smith");
+    smith.learn(sensed(theft, "sight")!);
+    /** Its belief that the jar is at `placeId`, told or, with no such confidence, seen there. */
+    const placed = (
+      placeId: string,
+      [simulationTime, revision]: readonly [number, number],
+      evidence: Partial<BeliefEvidenceInput> = {},
+      history: readonly BeliefRevisedPayload[] = [],
+    ) =>
+      reviseBelief(
+        history.map((payload) => ({ timelineId: "live", payload })),
+        {
+          episodeId: `episode:${simulationTime}-${revision}`,
+          simulationTime,
+          provenance: { sources: [{ kind: "event", id: "event", revision }] },
+        },
+        "smith",
+        { relation: "is-at", subject: "jar", placeId, evidence: "supports", ...evidence },
+        DEFAULT_BELIEF_POLICY,
+        scope,
+      )!.payload as unknown as BeliefRevisedPayload;
+    const told = { testimonyConfidence: 3750 };
+    const known = (...beliefs: BeliefRevisedPayload[]) =>
+      learnedCognition(
+        "smith",
+        [smith.belief, ...beliefs],
+        [],
+        DEFAULT_BELIEF_POLICY,
+      ).whereabouts?.map(({ placeId }) => placeId);
+    // The deed was the seventh event, at 100.
+    expect(known(placed("shelf", [50, 3]), placed("ada", [100, 7]))).toEqual(["ada"]);
+    expect(known(placed("shelf", [100, 6], told))).toBeUndefined();
+    const cellar = placed("cellar", [200, 9], told);
+    expect(known(placed("shelf", [50, 3]), cellar)).toEqual(["cellar"]);
+    // To look there and find nothing is not to have met the thing again.
+    const missing = placed("cellar", [300, 11], { evidence: "contradicts" }, [cellar]);
+    expect(known(placed("shelf", [50, 3]), missing)).toBeUndefined();
   });
 });
 
