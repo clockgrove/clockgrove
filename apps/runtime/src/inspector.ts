@@ -58,11 +58,14 @@ import {
 import { isBuiltInKind } from "@clockgrove/domain";
 import {
   type InspectorAccess,
+  type OwnerPlacementRow,
+  type OwnerReplacementPlan,
   type PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlInspectorAudit,
   PostgreSqlJournalRangeSource,
   PostgreSqlObjectHistoryReader,
+  PostgreSqlOwnerPlacements,
   PostgreSqlPersistenceTransactionPort,
   PostgreSqlRuntimeOperatorActions,
   PostgreSqlRuntimeStateReader,
@@ -76,6 +79,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { now } from "./clock.js";
+import { type DatabaseDistance, databaseDistance } from "./database-distance.js";
 import type { OwnerMailboxEntryKind, OwnerMailboxState } from "./mailbox.js";
 import { ROUTE_NAME_PREFIX, ROUTE_VERSION } from "./routing.js";
 import type { RuntimeInitializationDisposition, RuntimeLocalState, RuntimeScope } from "./types.js";
@@ -142,6 +146,7 @@ const OPERATOR_ACTIONS: readonly RuntimeOperatorAction[] = [
   "repair-publication",
   "replay-message",
   "reconcile-publication",
+  "replace-owner",
 ];
 
 /** A strict version-1 envelope of exactly the scope keys plus `extra`; IDs 1 to 1024 octets. */
@@ -217,7 +222,8 @@ export function decodeRuntimeStateInput(value: unknown): RuntimeStateInput {
 /**
  * Strict `{ schemaVersion: 1, tenantId, worldId, timelineId, spaceId, action, messageId }`, where
  * `action` is `repair-publication`, `replay-message` or `reconcile-publication` and `messageId` a
- * world-reactions message's semantic ID (its dispatch ID).
+ * world-reactions message's semantic ID (its dispatch ID); or `action` is `replace-owner` and
+ * `messageId` the route name of one of the world's owners, as the runtime state lists it.
  */
 export function decodeRuntimeActionInput(value: unknown): RuntimeActionInput {
   const { scope, input } = decodeScopedRequest(value, ["action", "messageId"]);
@@ -1059,6 +1065,14 @@ export interface RuntimeStateView {
     readonly routeNamePrefix: string;
   }>;
   readonly owner: OperationalValue<Omit<OwnerRuntimeState, "observedAt">>;
+  /**
+   * Where the timeline's owners run and how far each last found itself from the database (issue
+   * 2072), farthest first, at most `OWNER_PLACEMENT_PAGE`. `distance` is `far` from
+   * `NEAR_DATABASE_MS` up, and null for an owner not measured yet.
+   */
+  readonly owners: OperationalValue<
+    readonly (OwnerPlacementRow & { readonly distance: DatabaseDistance | null })[]
+  >;
   /** The native catch-up Workflow instance of the open operation, as the provider answered. */
   readonly catchUpWorkflow: OperationalValue<{
     readonly instanceId: string;
@@ -1086,7 +1100,7 @@ export interface RuntimeStatePorts {
 export class PostgreSqlRuntimeStateInspector {
   private readonly audit: PostgreSqlInspectorAudit;
   constructor(
-    client: PostgreSqlClient,
+    private readonly client: PostgreSqlClient,
     private readonly ports: RuntimeStatePorts,
     private readonly stateReader = new PostgreSqlRuntimeStateReader(client),
   ) {
@@ -1111,6 +1125,10 @@ export class PostgreSqlRuntimeStateInspector {
     try {
       const canonical = await this.stateReader.read(authorization, input.scope);
       const { observedAt, ...owner } = await this.ports.owner(input.scope, context);
+      const placements = await new PostgreSqlOwnerPlacements(this.client).list(
+        authorization,
+        input.scope,
+      );
       const workflow =
         canonical.catchUp === null
           ? undefined
@@ -1144,6 +1162,14 @@ export class PostgreSqlRuntimeStateInspector {
           routeNamePrefix: ROUTE_NAME_PREFIX,
         }),
         owner: operational(observedAt, owner),
+        owners: operational(
+          now(),
+          placements.map((placement) => ({
+            ...placement,
+            distance:
+              placement.roundTripMs === null ? null : databaseDistance(placement.roundTripMs),
+          })),
+        ),
         catchUpWorkflow:
           workflow === undefined
             ? operational(now(), null)
@@ -1208,6 +1234,12 @@ export class PostgreSqlRuntimeOperator {
     private readonly reconcileWorld: (
       world: Pick<RuntimeScope, "tenantId" | "worldId">,
     ) => Promise<void>,
+    /** Measures an owner and a few new ones, and answers with the move to a nearer one. */
+    private readonly planReplacement: (
+      scope: RuntimeScope,
+      context: TrustedExecutionContext,
+      route: string,
+    ) => Promise<OwnerReplacementPlan>,
   ) {
     this.actions = new PostgreSqlRuntimeOperatorActions(client);
   }
@@ -1222,6 +1254,10 @@ export class PostgreSqlRuntimeOperator {
     if (input.action === "repair-publication") return this.actions.repair(authorization, input);
     if (input.action === "replay-message")
       return this.actions.replay(authorization, input, this.publish);
+    if (input.action === "replace-owner")
+      return this.actions.replace(authorization, input, () =>
+        this.planReplacement(input.scope, context, input.messageId),
+      );
     const { tenantId, worldId } = input.scope;
     return this.actions.reconcile(authorization, input, () =>
       this.reconcileWorld({ tenantId, worldId }),

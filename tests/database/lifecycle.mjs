@@ -194,8 +194,8 @@ export async function testSharedDatabaseServer() {
 /**
  * The native bridge with `reuseSessions` (native-transport.mjs): a client that ends cleanly leaves
  * its session, reset, to the next client with the same startup packet; one inside a transaction
- * or another role's does not; none outlives the bridge. In loopback mode PostgreSQL itself
- * listens and there is no bridge.
+ * or another role's does not; a large message is joined once; none outlives the bridge. In
+ * loopback mode PostgreSQL itself listens and there is no bridge.
  */
 async function testSessionReuse() {
   if ((await databaseTransport()) !== "socket") return;
@@ -230,6 +230,26 @@ async function testSessionReuse() {
         assert((await sql(pid)) !== inTransaction, "a session left in a transaction was reused");
         const reader = { ...bridged, PGUSER: "clockgrove_world_reader" };
         assert((await sql(pid, reader)) !== (await sql(pid)), "another role's session was reused");
+        // A place's write is one message of tens of megabytes (issue 2291): joining what had arrived
+        // again for each chunk outlasted its statement timeout.
+        const size = 8 * 1024 * 1024;
+        const { concat } = Buffer;
+        let joined = 0;
+        Buffer.concat = (list, length) => {
+          const bytes = concat(list, length);
+          joined += bytes.length;
+          return bytes;
+        };
+        try {
+          const text = `SELECT length('${"x".repeat(size)}')`;
+          assertStrict.equal(
+            (await psqlQuery(tools, bridged, text, { viaStdin: true })).trim(),
+            String(size),
+          );
+        } finally {
+          Buffer.concat = concat;
+        }
+        assert(joined < 3 * size, `the bridge copied ${joined} bytes to pass on ${size}`);
       },
       { reuseSessions: true },
     );

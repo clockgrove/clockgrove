@@ -944,6 +944,14 @@ export class SceneDelivery<A extends SceneAuthority = SceneAuthority> {
     socket.close(1013, "backpressure");
   }
 
+  /** The place has a new owner: the client reconnects, as after a restart, and finds it. */
+  moved(socket: SceneSocket): void {
+    this.notify(socket, "runtime_restarted");
+    this.forget(socket);
+    // 1012: service restart.
+    socket.close(1012, "runtime_restarted");
+  }
+
   disconnect(socket: SceneSocket, reason: SceneDisconnectReason): void {
     this.forget(socket);
     socket.send(encodeSceneConnectionControl({ protocolVersion: 1, type: "disconnect", reason }));

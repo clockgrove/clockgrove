@@ -29,7 +29,6 @@ import {
   decodeCatchUpWorkflowEnvelope,
   decodeIngestionWorkflowEnvelope,
   decodeLifecycleWorkflowEnvelope,
-  type EventlessContinuationCommit,
   emitModerationJudgement,
   ForkRefusedError,
   INGESTION_STEP_RETRIES,
@@ -70,6 +69,7 @@ import {
   type StoredCommandProposal,
   type TurnCommandRecord,
   type TurnFiber,
+  type UnshownCommit,
   VISITOR_TRANSITION,
   type WakeTriagePolicy,
   type WorldCommandResult,
@@ -112,6 +112,8 @@ import {
   type ClockOwnerState,
   currentTrace,
   freshTraceId,
+  type OwnerMeasurement,
+  OwnerSeatTakenError,
   PostgreSqlActorDocuments,
   PostgreSqlActorReplyShadow,
   PostgreSqlAuthoringWorkflowStore,
@@ -175,6 +177,7 @@ import {
   durableObject,
   hintPerceivers,
   type IngestionWorkflowParams,
+  ownerObject,
   perceiveListing,
   perceiveScene,
   physicalCommandRoute,
@@ -224,6 +227,7 @@ import {
   readCrisisReferralWorldPolicy,
   type TurnCrisisReferral,
 } from "./crisis-referral.js";
+import { databaseRoundTrip } from "./database-distance.js";
 import { storeDecisionEvidence } from "./decision-evidence.js";
 import { type DecisionRecorder, recordDecisionEvidence, utilityDriver } from "./decision-shadow.js";
 import { engineSpan } from "./engine-telemetry.js";
@@ -271,6 +275,9 @@ import {
   OwnerActivation,
   type OwnerActivationBudget,
 } from "./owner-activation.js";
+import { OWNER_SEAT_HEADER, OwnerMovedError } from "./owner-object.js";
+import type { ReplaceableOwner } from "./owner-replacement.js";
+import { measuresOwners, moveTo, OwnerSeat } from "./owner-seat.js";
 import * as owners from "./owners.js";
 import { PlacePacer } from "./place-pace.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
@@ -291,7 +298,7 @@ import {
   serviceVersion,
 } from "./qualification-services.js";
 import { runningTalkStep, storeTalkSource } from "./rerun-source.js";
-import { runtimeRouteName } from "./routing.js";
+import { ownerObjectName, runtimeRouteName } from "./routing.js";
 import type { RulePassState, RulePassTarget } from "./rule-firings.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
 import { SCENE_JOIN_HEADER, verifySceneJoin } from "./scene-connections.js";
@@ -365,6 +372,7 @@ export interface DurableObjectState {
   readonly storage: {
     get<T>(key: string): Promise<T | undefined>;
     put<T>(key: string, value: T): Promise<void>;
+    delete(key: string): Promise<boolean>;
     getAlarm(): Promise<number | null>;
     setAlarm(scheduledTime: number): Promise<void>;
     deleteAlarm(): Promise<void>;
@@ -378,7 +386,9 @@ export interface DurableObjectState {
   getWebSockets?(): WebSocket[];
 }
 
-abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> {
+abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> implements ReplaceableOwner {
+  /** Whether this object still is its route's owner, and how far it is from the database. */
+  protected readonly seat: OwnerSeat;
   protected readonly local: RuntimeLocalStorage;
   protected readonly instanceId: RuntimeInstanceId;
   constructor(
@@ -391,6 +401,51 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> {
       read: () => state.storage.get<RuntimeLocalState>("runtime-local-state"),
       replace: (value) => state.storage.put("runtime-local-state", value),
     };
+    this.seat = new OwnerSeat({
+      kind: this.ownerKind(),
+      name: state.id.name,
+      storage: state.storage,
+      connect: (work) => runtimeConnection(environment)(work),
+      metrics: () => this.metrics,
+      logger: () => this.logger,
+      keepAlive: (work) => state.waitUntil(work),
+      measures: () => this.measuresItself(),
+      colo: () => this.dataCenter(),
+      roundTrip: () => this.roundTrip(),
+      passOn: (scope, seat) => this.passOn(scope, seat),
+    });
+  }
+  protected abstract ownerKind(): "world" | "space";
+  /** What this object still holds for its route goes to the route's owner in `seat`. */
+  protected abstract passOn(
+    scope: Pick<RuntimeScope, "tenantId" | "worldId" | "timelineId">,
+    seat: string,
+  ): Promise<void>;
+  /** A local run has no data center and no distance; a native test owner says it does. */
+  protected measuresItself(): boolean {
+    return measuresOwners(this.environment);
+  }
+  protected dataCenter(): Promise<string> {
+    return observePlacement();
+  }
+  protected roundTrip(): Promise<number> {
+    return runtimeConnection(this.environment)((client) => databaseRoundTrip(client));
+  }
+  /** For `replace-owner`: where this object runs, whether it is the owner or a new one is tried out. */
+  async measureOwner(scope: RuntimeScope, context: TrustedExecutionContext) {
+    await this.assertCommandRoute(this.ownerKind(), scope, context, OPERATE_GRANT);
+    return this.seat.measure();
+  }
+  abstract handOver(
+    ...asked: Parameters<ReplaceableOwner["handOver"]>
+  ): ReturnType<ReplaceableOwner["handOver"]>;
+  /** Does nothing: the Worker beside the database asks it first, so that the object is created there. */
+  async present(): Promise<void> {}
+  /** The route is this object's, and the object still its owner. */
+  protected async assertOwner(kind: "world" | "space", scope: RuntimeScope): Promise<void> {
+    if (this.seat.route !== (await runtimeRouteName(kind, scope)))
+      throw new RuntimeRouteKeyMismatchError();
+    await this.seat.held();
   }
   protected async assertCommandRoute(
     kind: "world" | "space",
@@ -399,8 +454,7 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> {
     grant?: string,
   ): Promise<void> {
     assertWorldCommandContext(context, scope, grant);
-    const route = await runtimeRouteName(kind, scope);
-    if (this.state.id.name !== route) throw new RuntimeRouteKeyMismatchError();
+    await this.assertOwner(kind, scope);
   }
   protected get metrics() {
     return analyticsEngineMetrics(this.environment.METRICS);
@@ -443,12 +497,12 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> {
     return this.#logger;
   }
   protected options(scope: RuntimeScope) {
-    if (this.state.id.name === undefined) throw new Error("named runtime route required");
+    if (this.seat.route === undefined) throw new Error("named runtime route required");
     const dependencies = composeRuntime(this.environment);
     return {
       journal: dependencies.journal,
       scope,
-      routeName: this.state.id.name,
+      routeName: this.seat.route,
       runtimeInstanceId: this.instanceId,
       storage: this.local,
       canonical: dependencies.canonical,
@@ -524,6 +578,26 @@ async function tracedPass<T>(
 }
 
 export class WorldDO extends OwnerAdapter {
+  protected ownerKind() {
+    return "world" as const;
+  }
+  /** A world's owner holds nothing for its route: it passes commands to their place's owner. */
+  protected async passOn(): Promise<void> {}
+  async handOver(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    from: string | null,
+    next: string,
+    measurement: OwnerMeasurement,
+  ): Promise<"replaced" | "busy"> {
+    await this.assertCommandRoute("world", scope, context, OPERATE_GRANT);
+    if (this.seat.seat !== from) return "busy";
+    const to = moveTo(scope, context, next, measurement);
+    return this.seat.give(scope, to, (placements, authorization) =>
+      placements.replace(authorization, this.seat.owner(scope, null), to),
+    );
+  }
+
   // A dedicated object per SDK subscription id serializes all isolates. Keep secrets
   // only in memory: losing the object invalidates every outstanding sender.
   #visitorLease: VisitorLease | undefined;
@@ -555,6 +629,8 @@ export class WorldDO extends OwnerAdapter {
     proposingActorId?: string,
     traceId = currentTrace()?.traceId ?? freshTraceId(),
     spanId = currentTrace()?.spanId,
+    /** The act's own question found its live place, under this caller (issue 2051). */
+    placed = false,
   ) {
     return tracedCommand(
       traceId,
@@ -574,23 +650,27 @@ export class WorldDO extends OwnerAdapter {
         return worldCommandRpc(this.logger, ids, async (at) => {
           at("route_check");
           await this.assertCommandRoute("world", input.scope, context, worldCommandGrant(input));
+          this.seat.watch(input.scope, null);
           at("placement");
-          const canonical = await physicalCommandRoute(
-            this.environment,
-            context,
-            input.scope,
-            worldCommandGrant(input),
-            input.mcpClientId === undefined &&
-              (isBranchPhysicalCommand(input.command.type) ||
-                (proposingActorId !== undefined &&
-                  proposingActorId === input.command.attribution.effectiveActorId &&
-                  (input.command.type === "social.tell" || input.command.type === "social.teach"))),
-          );
-          const scope = { ...input.scope, spaceId: canonical.spaceId };
+          const { spaceId } = placed
+            ? input.scope
+            : await physicalCommandRoute(
+                this.environment,
+                context,
+                input.scope,
+                worldCommandGrant(input),
+                input.mcpClientId === undefined &&
+                  (isBranchPhysicalCommand(input.command.type) ||
+                    (proposingActorId !== undefined &&
+                      proposingActorId === input.command.attribution.effectiveActorId &&
+                      (input.command.type === "social.tell" ||
+                        input.command.type === "social.teach"))),
+              );
+          const scope = { ...input.scope, spaceId };
           at("space_owner");
           const route = await runtimeRouteName("space", scope);
           const result = await callWorldOwner(() =>
-            durableObject(this.environment, this.environment.SPACE_DO, route).submitWorldCommand(
+            ownerObject(this.environment, this.environment.SPACE_DO, route).submitWorldCommand(
               { ...input, scope },
               context,
               traceId,
@@ -607,6 +687,7 @@ export class WorldDO extends OwnerAdapter {
     return worldCommandRpc(this.logger, ids, async (at) => {
       at("route_check");
       await this.assertCommandRoute("world", scope, context);
+      this.seat.watch(scope, null);
       at("placement");
       const canonical = await withCommandOwner(
         this.environment.HYPERDRIVE?.connectionString ?? "",
@@ -616,7 +697,7 @@ export class WorldDO extends OwnerAdapter {
       at("space_owner");
       const route = await runtimeRouteName("space", canonicalScope);
       const result = await callWorldOwner(() =>
-        durableObject(this.environment, this.environment.SPACE_DO, route).resumeWorldCommand(
+        ownerObject(this.environment, this.environment.SPACE_DO, route).resumeWorldCommand(
           canonicalScope,
           context,
         ),
@@ -626,6 +707,8 @@ export class WorldDO extends OwnerAdapter {
   }
 
   async initialize(scope: RuntimeScope, context: TrustedExecutionContext) {
+    // Before the block: an error thrown out of it resets the object.
+    await this.seat.held();
     return this.state.blockConcurrencyWhile(() =>
       this.initializeShell(new owners.WorldDO(this.options(scope)), scope, context),
     );
@@ -635,6 +718,7 @@ export class WorldDO extends OwnerAdapter {
     context: TrustedExecutionContext,
     epochs: RuntimeEpochs,
   ) {
+    await this.seat.held();
     return this.state.blockConcurrencyWhile(async () => {
       const shell = new owners.WorldDO(this.options(scope));
       await this.initializeShell(shell, scope, context);
@@ -705,7 +789,106 @@ type LoadWake = { owner: QualificationOwner; due: number; commands?: number };
 // The most bounded activations the Wave 3 catch-up storm probe runs before it fails.
 const STORM_STEPS = 20;
 
+/** Decision: well over a pass's usual second; a slower one is finished by the new owner's passes. */
+const SETTLE_PASSES_MS = 5_000;
+
 export class SpaceDO extends OwnerAdapter {
+  protected ownerKind() {
+    return "space" as const;
+  }
+
+  /**
+   * Gives this place to the new owner in `next` (issue 2072), as one entry of this owner's lane: every
+   * act before it is written and answered here, and every act behind it is refused undecided and goes
+   * to the new owner, so none is lost and none is decided twice. The recovery alarm is set first: should
+   * this object die at any moment from here on, that alarm finds the seat given and passes the rest on.
+   */
+  async handOver(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    from: string | null,
+    next: string,
+    measurement: OwnerMeasurement,
+  ): Promise<"replaced" | "busy"> {
+    await this.assertCommandRoute("space", scope, context, OPERATE_GRANT);
+    if (this.seat.seat !== from) return "busy";
+    const to = moveTo(scope, context, next, measurement);
+    // A rule's command re-enters this lane, so its pass is let finish before the hand-over joins it.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.all([this.settledRules(), this.settledPerceptions()]),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, SETTLE_PASSES_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    const entry = {
+      kind: "reconcile-alarm",
+      clockKey: clockKey(scope, "hand-over", next),
+      inTurn: true,
+    } as const;
+    return this.admit(entry, scope, async () => {
+      const generation = await this.claimAlarmGeneration(scope);
+      await this.retainAlarm(scope, generation);
+      return this.seat.give(scope, to, async (placements, authorization) => {
+        await placements.handOver(
+          authorization,
+          this.seat.owner(scope, scope.spaceId),
+          { ownerId: this.instanceId, generation },
+          to,
+        );
+        await this.handedOver();
+      });
+    });
+  }
+  /** Runs once the seat is given and before anything else; a test owner crashes here. */
+  protected async handedOver(): Promise<void> {}
+
+  /** The new owner's first work: the clock's alarm, and the rules of what was last committed. */
+  async takeOver(scope: RuntimeScope): Promise<void> {
+    await this.reconcileAlarm(scope);
+    const generation = await this.claimAlarmGeneration(scope);
+    const head = await this.withOwner((owner) =>
+      owner.reader.clockOwner(scope, generation, {
+        executionEnabled: ruleExecutionEnabled(this.environment),
+      }),
+    );
+    if (head?.unsettledRuleHead !== undefined)
+      this.queueRulePass({
+        scope: { ...scope, partitionId: head.partitionId },
+        partitionSequence: head.unsettledRuleHead,
+      });
+  }
+
+  /**
+   * The clock first: this object's alarm goes only once the new owner has set its own. Then the
+   * scene's sockets, which can't move: each is told to reconnect, and finds the new owner.
+   */
+  protected async passOn(_scope: unknown, seat: string): Promise<void> {
+    this.place = undefined;
+    const scope = await this.state.storage.get<RuntimeScope>("clock-alarm-scope");
+    if (scope !== undefined) {
+      // A failure below leaves an alarm that tries again.
+      await this.state.storage.setAlarm(toPlatform(clockNow() + RECOVERY_ALARM_MS));
+      const name = ownerObjectName(await runtimeRouteName("space", scope), seat);
+      const next = durableObject(this.environment, this.environment.SPACE_DO, name);
+      if (next.takeOver === undefined) throw new Error("space owner hand-over unavailable");
+      await next.takeOver(scope);
+    }
+    await this.writeAlarm(async (transaction) => {
+      // An act that was still settling here finds no generation of its own, and sets no alarm.
+      await transaction.put("clock-alarm-generation", null);
+      await transaction.deleteAlarm();
+      return undefined;
+    });
+    for (const socket of this.state.getWebSockets?.() ?? [])
+      try {
+        this.sceneDelivery.moved(socket);
+      } catch {
+        /* A socket that is already gone has nothing to be told. */
+      }
+  }
+
   // The waiting RPC owns the wake. Eviction loses the request, never a durable authorization.
   private loadWake: LoadWake | undefined;
 
@@ -839,7 +1022,13 @@ export class SpaceDO extends OwnerAdapter {
     )
       throw new Error("Placement qualification unavailable");
     await this.assertCommandRoute("space", scope, context, "runtime:world-operate");
-    return { route: this.state.id.name, colo: local ? "hosted only" : await observePlacement() };
+    const { colo, roundTripMs } = await this.seat.measure();
+    if (!local && colo === null) throw new Error("Placement observation failed");
+    return {
+      route: this.seat.route,
+      colo: local ? "hosted only" : colo,
+      databaseRoundTripMs: roundTripMs,
+    };
   }
 
   async qualificationRoute(
@@ -886,7 +1075,7 @@ export class SpaceDO extends OwnerAdapter {
       nonce === null && guard === "current"
         ? { colo: local ? "hosted only" : await observePlacement() }
         : {};
-    return { route: this.state.id.name, guard, checkpoint, instance, version, ...placement };
+    return { route: this.seat.route, guard, checkpoint, instance, version, ...placement };
   }
 
   protected readonly sceneDelivery = new SceneDelivery<SceneReadAuthority>(
@@ -1088,8 +1277,7 @@ export class SpaceDO extends OwnerAdapter {
       );
       const { privacyClass: _privacyClass, interest: _interest, ...scope } = claims.audience;
       known = { tenantId: scope.tenantId, worldId: scope.worldId };
-      const route = await runtimeRouteName("space", scope);
-      if (this.state.id.name !== route) throw new RuntimeRouteKeyMismatchError();
+      await this.assertOwner("space", scope);
       return await this.admit(
         { kind: "inspect", scope, routeEpoch: claims.authorityEpoch },
         scope,
@@ -1170,6 +1358,8 @@ export class SpaceDO extends OwnerAdapter {
         },
       );
     } catch (error) {
+      if (error instanceof OwnerMovedError)
+        return new Response(null, { status: 421, headers: { [OWNER_SEAT_HEADER]: error.seat } });
       if (error instanceof AuthenticationRefusedError || error instanceof AuthorizationRefusedError)
         this.sceneAdmission(known, "refused");
       if (error instanceof AuthenticationRefusedError)
@@ -1331,9 +1521,8 @@ export class SpaceDO extends OwnerAdapter {
     }
     return "continued";
   }
-  private async assertAlarmRoute(scope: RuntimeScope): Promise<void> {
-    const route = await runtimeRouteName("space", scope);
-    if (this.state.id.name !== route) throw new RuntimeRouteKeyMismatchError();
+  private assertAlarmRoute(scope: RuntimeScope): Promise<void> {
+    return this.assertOwner("space", scope);
   }
   private ownerClaim: Promise<bigint> | undefined;
   private observedGeneration: bigint | undefined;
@@ -1345,22 +1534,35 @@ export class SpaceDO extends OwnerAdapter {
    * The local generation tells how the incarnation found its local storage: none or one from a
    * recreated database (`rehydrated`, a new owner or lost storage), an older generation
    * (`reconciled`) or its own (`unchanged`).
+   *
+   * An object that was replaced is refused by its seat, and then passes on what it still holds.
    */
   private async claimAlarmGeneration(scope: RuntimeScope): Promise<bigint> {
     if (this.ownerClaim === undefined) {
       this.ownerClaim = this.withOwner(async (owner) => {
         this.observedGeneration ??= await owner.clockOwnerGeneration(scope);
-        return owner.claimClockOwner(scope, this.instanceId, this.observedGeneration);
+        const { route, seat } = this.seat;
+        return owner.claimClockOwner(
+          scope,
+          this.instanceId,
+          this.observedGeneration,
+          route === undefined ? undefined : { route, seat },
+        );
       }).catch((error: unknown) => {
         this.ownerClaim = undefined;
         throw error;
       });
     }
-    const generation = await this.ownerClaim;
+    const generation = await this.ownerClaim.catch(async (error: unknown) => {
+      if (error instanceof OwnerSeatTakenError) await this.seat.lost(scope, error);
+      throw error;
+    });
+    this.seat.watch(scope, scope.spaceId);
     // A local generation above this claim was written by a newer incarnation, which fences this
     // one, unless PostgreSQL still holds this claim: then the local one belongs to a database since
     // recreated (a generation only grows within one), and the canonical claim replaces it.
-    const local = await this.state.storage.get<bigint>("clock-alarm-generation");
+    const local =
+      (await this.state.storage.get<bigint | null>("clock-alarm-generation")) ?? undefined;
     // Every act claims: one that finds its own generation writes nothing.
     if (local === generation) {
       this.initialized(scope, "unchanged");
@@ -1371,7 +1573,7 @@ export class SpaceDO extends OwnerAdapter {
       local > generation &&
       (await this.withOwner((owner) => owner.clockOwnerGeneration(scope))) === generation;
     const disposition = await this.state.storage.transaction(async (transaction) => {
-      const current = await transaction.get<bigint>("clock-alarm-generation");
+      const current = (await transaction.get<bigint | null>("clock-alarm-generation")) ?? undefined;
       const lost = current === undefined || (recreated && current === local);
       if (!lost && current > generation)
         throw new JournalRevisionConflictError("owner-generation", generation, current);
@@ -1806,7 +2008,18 @@ export class SpaceDO extends OwnerAdapter {
         () => this.placeActsInFlight > 1,
       );
     };
-    return this.admit({ kind: "alarm" }, undefined, (measured) => work(measured), false, quiet);
+    try {
+      return await this.admit(
+        { kind: "alarm" },
+        undefined,
+        (measured) => work(measured),
+        false,
+        quiet,
+      );
+    } catch (error) {
+      // The place has a new owner, which has the clock too. Until it has, this alarm is tried again.
+      if (!(error instanceof OwnerMovedError) || !this.seat.retired) throw error;
+    }
   }
   private async catchUpOwner(envelope: CatchUpWorkflowEnvelope) {
     await this.assertAlarmRoute(envelope);
@@ -2009,6 +2222,8 @@ export class SpaceDO extends OwnerAdapter {
           }
         };
         try {
+          // Behind a hand-over nothing is decided here any more.
+          await this.seat.held();
           const traced = <R>(operation: () => Promise<R>) =>
             withTrace(
               request.commandId ? { ...trace, commandId: request.commandId } : trace,
@@ -2103,13 +2318,7 @@ export class SpaceDO extends OwnerAdapter {
   /** Each hint only schedules its work; one failing never skips the other. */
   private committed(input?: WorldCommandInput): JournalPostCommitNotifier {
     return {
-      notify: async (
-        result,
-        eventlessContinuation,
-        timelineKind,
-        newlyCommitted,
-        startingThings,
-      ) => {
+      notify: async (result, unshown, timelineKind, newlyCommitted, startingThings) => {
         // Only a visitor action ends an idle interval. A clock advance or other command a
         // person's principal submits is not the persona acting in the room.
         if (
@@ -2131,7 +2340,7 @@ export class SpaceDO extends OwnerAdapter {
         const waitUntil = (work: Promise<unknown>) => this.state.waitUntil(work);
         await Promise.allSettled([
           worldReactionNotifier(this.environment, waitUntil).notify(result),
-          this.scheduleRulePass(result, eventlessContinuation),
+          this.scheduleRulePass(result, unshown),
           ...(timelineKind === "branch"
             ? [this.schedulePerceptionPass(result, true)]
             : [
@@ -2353,20 +2562,18 @@ export class SpaceDO extends OwnerAdapter {
    * awaited by the command. Each pass resumes pending firings and evaluates one committed command; a
    * pass that moved the cursor short of the delivered command's events runs again at once. A failed or
    * timed-out pass is logged by class; its gap and pending firings are left for the next pass. Each
-   * rule command is an owner entry of its own, so its commit schedules the pass its events need.
+   * rule command is an owner entry of its own, so its commit schedules the pass its events need. The
+   * pass goes to where the command's events end, though its answer may withhold them (`unshown`).
    */
   protected async scheduleRulePass(
     result: JournalExecuteResult,
-    eventlessContinuation?: EventlessContinuationCommit,
+    unshown?: UnshownCommit,
   ): Promise<void> {
     if (result.outcome === "rejected") return;
     const last = result.events.at(-1);
-    const target =
-      last === undefined
-        ? eventlessContinuation
-        : { scope: last, partitionSequence: last.partitionSequence };
+    const target = unshown ?? (last && { scope: last, partitionSequence: last.partitionSequence });
     if (target !== undefined)
-      this.queueRulePass(target, undefined, last?.commandId ?? eventlessContinuation?.commandId);
+      this.queueRulePass(target, undefined, last?.commandId ?? unshown?.commandId);
   }
   /** The state this owner's last rule pass reached, so its next pass need not replay to it. */
   readonly #ruleReached: { state?: RulePassState } = {};
@@ -2472,7 +2679,11 @@ export class SpaceDO extends OwnerAdapter {
     bounds: () => this.mailboxBounds(),
     failed: (error, entry, abandoned) => {
       // A timed-out entry's caller was already answered, so its later failure is logged here.
-      if (abandoned && !(error instanceof WorldOwnerFailedError))
+      if (
+        abandoned &&
+        !(error instanceof WorldOwnerFailedError) &&
+        !(error instanceof OwnerMovedError)
+      )
         this.logger.log(
           runtimeLogRecord(
             "error",
@@ -2492,6 +2703,15 @@ export class SpaceDO extends OwnerAdapter {
   /** Runtime state for tests and the runtime inspector: in memory only, never canonical (§7.2). */
   protected mailboxState(): OwnerMailboxState {
     return this.mailbox.state();
+  }
+  /** Whether this object has given the place away. */
+  private async handedOn(): Promise<boolean> {
+    try {
+      await this.seat.held();
+      return false;
+    } catch (error) {
+      return error instanceof OwnerMovedError;
+    }
   }
   /**
    * A newer generation fenced this incarnation: a zombie or racing instance claimed after it. It
@@ -2571,20 +2791,26 @@ export class SpaceDO extends OwnerAdapter {
                       throw error;
                     }
                 }, input);
-                const plan = await this.withOwner(async (owner) => {
-                  await this.keepPace(owner, input.scope, generation, { journal });
-                  return owner.clockAlarmPlan(input.scope, this.now(), generation, journal);
-                });
-                this.hydrated([result]);
-                // A later act (a ResumeWorld, say) may have set its recovery alarm and not yet be in
-                // the memory this plan read: while one is in flight, this act keeps a recovery wake.
-                await this.reconcile(
-                  input.scope,
-                  generation,
-                  plan,
-                  false,
-                  () => this.placeActsInFlight > 1,
-                );
+                try {
+                  const plan = await this.withOwner(async (owner) => {
+                    await this.keepPace(owner, input.scope, generation, { journal });
+                    return owner.clockAlarmPlan(input.scope, this.now(), generation, journal);
+                  });
+                  this.hydrated([result]);
+                  // A later act (a ResumeWorld, say) may have set its recovery alarm and not yet be in
+                  // the memory this plan read: while one is in flight, this act keeps a recovery wake.
+                  await this.reconcile(
+                    input.scope,
+                    generation,
+                    plan,
+                    false,
+                    () => this.placeActsInFlight > 1,
+                  );
+                } catch (error) {
+                  // The act is committed, and the place handed over since: the clock is the new
+                  // owner's, and the answer still this one's.
+                  if (!(await this.handedOn())) throw error;
+                }
                 return result;
               } finally {
                 this.placeActsInFlight -= 1;
@@ -2801,7 +3027,7 @@ export class SpaceDO extends OwnerAdapter {
     await this.assertCommandRoute("space", scope, context, INSPECT_GRANT);
     if (!context.privacyCeiling.allowedCategories.includes("operator_evidence"))
       throw new AuthorizationRefusedError("runtime state refused");
-    const generation = await this.state.storage.get<bigint>("clock-alarm-generation");
+    const generation = await this.state.storage.get<bigint | null>("clock-alarm-generation");
     const mapped = await this.state.storage.get<AlarmMark>("clock-alarm-at");
     const platformAlarm = await this.state.storage.getAlarm();
     const scheduledAt = platformAlarm === null ? null : fromPlatform(platformAlarm);
@@ -2845,6 +3071,8 @@ export class SpaceDO extends OwnerAdapter {
   }
 
   async initialize(scope: RuntimeScope, context: TrustedExecutionContext) {
+    // Before the block: an error thrown out of it resets the object.
+    await this.seat.held();
     return this.state.blockConcurrencyWhile(() =>
       worldCommandRpc(this.logger, ownerLogIds(scope, context), () =>
         this.initializeShell(this.shell(scope), scope, context),
@@ -2860,6 +3088,7 @@ export class SpaceDO extends OwnerAdapter {
     spanId = currentTrace()?.spanId,
   ) {
     return tracedCommand(traceId, spanId, scope.worldId, input.commandId, async () => {
+      await this.seat.held();
       // A refusal is a reply, not a throw: a throw out of blockConcurrencyWhile resets the object.
       return this.state.blockConcurrencyWhile(() =>
         worldCommandRpc(this.logger, ownerLogIds(scope, context, input.commandId), async () => {
@@ -2890,6 +3119,8 @@ const ACTIVATION_ADDRESS_KEY = "activation-address";
 /** Prefix of the activation alarm keys, one per principal that armed this actor. */
 const ACTIVATION_ALARM_KEY = "activation-alarm";
 const DELIVERY_CURSOR_KEY = "delivery-cursor";
+/** Decision: two seconds outlast a healthy hand-over, and bound a broken one's delay to about that. */
+const HAND_OVER_RETRY_SECONDS = 2;
 
 /** Why an activation arming runs, which decides how soon it plans the next check. */
 export interface ActivationArming {
@@ -2913,7 +3144,7 @@ export type ActivationArmingStep = "requested" | "started" | "settled";
  * from PostgreSQL at the participant's next call when it does not. Local storage holds only the
  * runtime state, the inbox, recovery metadata and the SDK's fiber rows, all rebuildable.
  */
-export class ActorAgentDO extends Agent<RuntimeEnvironment> {
+export class ActorAgentDO extends Agent<RuntimeEnvironment> implements ReplaceableOwner {
   protected readonly instanceId = `cloudflare:${crypto.randomUUID()}` as RuntimeInstanceId;
   private recovery: ActorAgentRecovery | undefined;
   private capabilityReconciliation: Promise<unknown> = Promise.resolve();
@@ -3004,6 +3235,153 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   /** Set once a bound but invalid `CRISIS_REFERRAL_CONFIG` has been logged. */
   #crisisReferralConfigWarned = false;
 
+  #seat: OwnerSeat | undefined;
+  /** Whether this object still is its actor's owner, and how far it is from the database. */
+  protected get seat(): OwnerSeat {
+    this.#seat ??= new OwnerSeat({
+      kind: "actor-agent",
+      name: this.objectState.id.name,
+      storage: this.objectState.storage,
+      connect: (work) => runtimeConnection(this.environment)(work),
+      metrics: () => analyticsEngineMetrics(this.environment.METRICS),
+      logger: () => runtimeLogger(this.environment),
+      keepAlive: (work) => this.objectState.waitUntil(work),
+      measures: () => this.measuresItself(),
+      colo: () => this.dataCenter(),
+      roundTrip: () => this.roundTrip(),
+      passOn: (_scope, seat) => this.passOn(seat),
+    });
+    return this.#seat;
+  }
+  protected measuresItself(): boolean {
+    return measuresOwners(this.environment);
+  }
+  protected dataCenter(): Promise<string> {
+    return observePlacement();
+  }
+  protected roundTrip(): Promise<number> {
+    return runtimeConnection(this.environment)((client) => databaseRoundTrip(client));
+  }
+  async measureOwner(scope: RuntimeScope, context: TrustedExecutionContext) {
+    assertWorldCommandContext(context, scope, OPERATE_GRANT);
+    await this.seat.held();
+    return this.seat.measure();
+  }
+
+  /**
+   * Gives this actor to the new owner in `next` (issue 2072). An owner with a turn under way stays,
+   * one still being accepted included (`enter`): its new owner would start the turn's model call over,
+   * and the person it talks with would lose their stream. The schedule set first finishes the
+   * hand-over should this object die in the middle of it.
+   */
+  async handOver(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    from: string | null,
+    next: string,
+    measurement: OwnerMeasurement,
+  ): Promise<"replaced" | "busy"> {
+    assertWorldCommandContext(context, scope, OPERATE_GRANT);
+    await this.seat.held();
+    if (this.seat.seat !== from || this.runningTurns() > 0) return "busy";
+    const to = moveTo(scope, context, next, measurement);
+    await this.schedule(HAND_OVER_RETRY_SECONDS, "finishHandOver", {}, { idempotent: true });
+    return this.seat.give(
+      scope,
+      to,
+      async (placements, authorization) => {
+        const placed = await placements.find(authorization, scope, this.seat.route ?? "");
+        if (placed?.subjectId == null) throw new Error("actor owner placement unavailable");
+        await placements.replace(authorization, this.seat.owner(scope, placed.subjectId), to);
+      },
+      { ready: () => this.runningTurns() === 0 },
+    );
+  }
+  private runningTurns(): number {
+    return (this.#fibers?.active ?? 0) + (this.#activationFibers?.active ?? 0);
+  }
+
+  /** SDK scheduler callback: asks whether the seat was given, and passes on what is still here. */
+  async finishHandOver(): Promise<void> {
+    if (!(await this.handedOn()) || this.seat.retired) return;
+    await this.schedule(HAND_OVER_RETRY_SECONDS, "finishHandOver", {}, { idempotent: true });
+  }
+  private async handedOn(): Promise<boolean> {
+    const leave = await this.entered();
+    leave?.();
+    return leave === undefined;
+  }
+  /** `enter`, or undefined once this object has given its actor away. */
+  private async entered(): Promise<(() => void) | undefined> {
+    try {
+      return await this.seat.enter();
+    } catch (error) {
+      if (error instanceof OwnerMovedError) return undefined;
+      throw error;
+    }
+  }
+  /** `work` that may start a turn, or runs one: this actor isn't given away before it ends. */
+  private async acting<T>(work: () => Promise<T>): Promise<T> {
+    const leave = await this.seat.enter();
+    try {
+      return await work();
+    } finally {
+      leave();
+    }
+  }
+
+  /** What only this object holds: each member's wakes with their place in the journal, and the inbox. */
+  private async passOn(seat: string): Promise<void> {
+    const { storage } = this.objectState;
+    const armed = (await this.listSchedules()).filter(
+      ({ callback }) => callback === "runScheduledActivations",
+    );
+    const wakes = await Promise.all(
+      armed.map(async ({ payload }) => {
+        const { wakeAt: _wakeAt, ...address } = payload as ActivationAddress & { wakeAt?: number };
+        const key = `${DELIVERY_CURSOR_KEY}:${address.participant.principalId}`;
+        return { address, cursor: (await storage.get<string | null>(key)) ?? null };
+      }),
+    );
+    const next = durableObject(
+      this.environment,
+      this.environment.ACTOR_AGENT_DO,
+      ownerObjectName(this.seat.route ?? "", seat),
+    );
+    if (next.takeOver === undefined) throw new Error("actor owner hand-over unavailable");
+    await next.takeOver({
+      hinted: await storage.get<ActivationAddress>(ACTIVATION_ADDRESS_KEY),
+      wakes,
+      inbox: (await storage.get<string[]>(INBOX_KEY)) ?? [],
+      capabilityRevision: (await this.loadRecovery()).capabilityRevision,
+    });
+    for (const { id } of armed) await this.cancelSchedule(id);
+  }
+
+  /** The new owner's first work: what `passOn` sends, armed here as each member's own arming would. */
+  async takeOver(held: {
+    readonly hinted: ActivationAddress | undefined;
+    readonly wakes: readonly {
+      readonly address: ActivationAddress;
+      readonly cursor: string | null;
+    }[];
+    readonly inbox: readonly string[];
+    readonly capabilityRevision: number;
+  }): Promise<void> {
+    await this.seat.held();
+    const { storage } = this.objectState;
+    if (held.inbox.length > 0 && this.inbox === undefined && !(await storage.get(INBOX_KEY)))
+      await storage.put(INBOX_KEY, held.inbox);
+    if (held.hinted !== undefined && (await storage.get(ACTIVATION_ADDRESS_KEY)) === undefined)
+      await storage.put(ACTIVATION_ADDRESS_KEY, held.hinted);
+    await this.reconcileCapabilities(held.capabilityRevision);
+    for (const { address, cursor } of held.wakes) {
+      const key = `${DELIVERY_CURSOR_KEY}:${address.participant.principalId}`;
+      if (cursor !== null && (await storage.get(key)) === undefined) await storage.put(key, cursor);
+      await this.armActivations(address, { initial: true, prompt: true });
+    }
+  }
+
   #arming: Promise<unknown> = Promise.resolve();
   /** Journal hints this incarnation received; a callback compares it across its scan. */
   #journalHints = 0;
@@ -3024,7 +3402,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   }
 
   private shell(scope: RuntimeScope, subjectId: SubjectId) {
-    const route = this.objectState.id.name;
+    const { route } = this.seat;
     if (route === undefined) throw new Error("named runtime route required");
     const dependencies = composeRuntime(this.environment);
     return new owners.ActorAgentDO({
@@ -3038,6 +3416,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   }
 
   async initialize(scope: RuntimeScope, context: TrustedExecutionContext, subjectId: SubjectId) {
+    // Before the block: an error thrown out of it resets the object.
+    await this.seat.held();
     return this.objectState.blockConcurrencyWhile(async () => {
       const result = await this.shell(scope, subjectId).initialize(context);
       await this.loadRecovery();
@@ -3051,6 +3431,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     subjectId: SubjectId,
     epochs: RuntimeEpochs,
   ) {
+    await this.seat.held();
     return this.objectState.blockConcurrencyWhile(async () => {
       const shell = this.shell(scope, subjectId);
       await shell.initialize(context);
@@ -3435,16 +3816,18 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     traceId = currentTrace()?.traceId ?? freshTraceId(),
     spanId = currentTrace()?.spanId,
   ): Promise<ActorActivation> {
-    return withTrace({ traceId, spanId }, async () => {
-      assertWorldCommandContext(context, scope);
-      await this.ready(scope, context, actorId);
-      this.#talkContexts.set(participant, context);
-      const address = { scope: scope as ActivationAddress["scope"], participant, actorId };
-      // Persist a fallback before admitting canonical work, including unscheduled operator wakes. It
-      // is this principal's own alarm, so a wake refused for a policy it cannot see changes no other.
-      await this.armActivations(address, { forceRecovery: true });
-      return this.admitActivation(address, wake);
-    });
+    return withTrace({ traceId, spanId }, () =>
+      this.acting(async () => {
+        assertWorldCommandContext(context, scope);
+        await this.ready(scope, context, actorId);
+        this.#talkContexts.set(participant, context);
+        const address = { scope: scope as ActivationAddress["scope"], participant, actorId };
+        // Persist a fallback before admitting canonical work, including unscheduled operator wakes. It
+        // is this principal's own alarm, so a wake refused for a policy it cannot see changes no other.
+        await this.armActivations(address, { forceRecovery: true });
+        return this.admitActivation(address, wake);
+      }),
+    );
   }
 
   private async admitActivation(
@@ -3533,6 +3916,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
    * poll, for the address its last arming stored. Hints coalesce into that principal's alarm.
    */
   async hintActivations(): Promise<void> {
+    await this.seat.held();
     const address = await this.objectState.storage.get<ActivationAddress>(ACTIVATION_ADDRESS_KEY);
     if (address === undefined) return;
     this.#journalHints += 1;
@@ -3541,7 +3925,26 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
 
   /** SDK scheduler callback: bounded journal scan and due configurations, ordered by priority. */
   runScheduledActivations(address: ActivationAddress): Promise<void> {
-    return withTrace({ traceId: freshTraceId() }, () => this.scheduledActivations(address));
+    return withTrace({ traceId: freshTraceId() }, async () => {
+      const leave = await this.entered();
+      if (leave !== undefined) {
+        // This may be all that ever reaches an actor configured before it measured itself.
+        this.seat.watch(address.scope, address.actorId);
+        return this.scheduledActivations(address).finally(leave);
+      }
+      // An arming that was under way during the hand-over: the wake is the new owner's.
+      const next = ownerObject(
+        this.environment,
+        this.environment.ACTOR_AGENT_DO,
+        this.seat.route ?? "",
+      );
+      await next.takeOver?.({
+        hinted: undefined,
+        wakes: [{ address, cursor: null }],
+        inbox: [],
+        capabilityRevision: 0,
+      });
+    });
   }
 
   private async scheduledActivations(address: ActivationAddress): Promise<void> {
@@ -3838,50 +4241,58 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     spanId = currentTrace()?.spanId,
   ): Promise<ReadableStream<Uint8Array>> {
     return withTrace({ traceId, spanId }, async () => {
-      await this.ready(scope, context, actorId);
-      this.#talkContexts.set(participant, context);
-      if (!request.previewFixtureRunKey) await this.recoverOnce(scope, participant, actorId);
-      const { admitted } = await this.receivePerception({ kind: "direct_message", ...request });
-      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-      const writer = writable.getWriter();
-      const write = (frame: TalkStreamFrame) =>
-        void writer.write(encodeTalkFrame(frame)).catch(() => undefined);
-      const done = this.fibers(scope, actorId, request.previewFixtureRunKey !== undefined)
-        .talk(participant, request, write, admitted)
-        .then(async (outcome) => {
-          if (outcome.refused === "conversation_busy") {
-            const status = await this.stores(request.previewFixtureRunKey !== undefined)((store) =>
-              store.turnStatus(participant, request),
-            );
-            if (status.phase === "tool_waiting" || status.phase === "approval_waiting") {
-              // No terminal frame: callers retain the message ID and resume its durable wait.
-              await writer.close();
-              return;
+      // Until the turn ends, not only until its stream is returned.
+      const leave = await this.seat.enter();
+      const begin = async () => {
+        await this.ready(scope, context, actorId);
+        this.#talkContexts.set(participant, context);
+        if (!request.previewFixtureRunKey) await this.recoverOnce(scope, participant, actorId);
+        const { admitted } = await this.receivePerception({ kind: "direct_message", ...request });
+        const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+        const writer = writable.getWriter();
+        const write = (frame: TalkStreamFrame) =>
+          void writer.write(encodeTalkFrame(frame)).catch(() => undefined);
+        const done = this.fibers(scope, actorId, request.previewFixtureRunKey !== undefined)
+          .talk(participant, request, write, admitted)
+          .then(async (outcome) => {
+            if (outcome.refused === "conversation_busy") {
+              const status = await this.stores(request.previewFixtureRunKey !== undefined)(
+                (store) => store.turnStatus(participant, request),
+              );
+              if (status.phase === "tool_waiting" || status.phase === "approval_waiting") {
+                // No terminal frame: callers retain the message ID and resume its durable wait.
+                await writer.close();
+                return;
+              }
             }
-          }
-          write(
-            outcome.receipt !== undefined
-              ? { type: "receipt", receipt: outcome.receipt }
-              : {
-                  type: "refused",
-                  status: CONVERSATION_REFUSAL_STATUS[outcome.refused],
-                  error: outcome.refused,
-                },
-          );
-          await writer.close();
-        })
-        .catch(async (error: unknown) => {
-          if (error instanceof ConversationRefusedError) {
-            write({
-              type: "refused",
-              status: CONVERSATION_REFUSAL_STATUS[error.code],
-              error: error.code,
-            });
+            write(
+              outcome.receipt !== undefined
+                ? { type: "receipt", receipt: outcome.receipt }
+                : {
+                    type: "refused",
+                    status: CONVERSATION_REFUSAL_STATUS[outcome.refused],
+                    error: outcome.refused,
+                  },
+            );
             await writer.close();
-          } else await writer.abort(error);
-        });
-      this.objectState.waitUntil(done);
-      return readable;
+          })
+          .catch(async (error: unknown) => {
+            if (error instanceof ConversationRefusedError) {
+              write({
+                type: "refused",
+                status: CONVERSATION_REFUSAL_STATUS[error.code],
+                error: error.code,
+              });
+              await writer.close();
+            } else await writer.abort(error);
+          });
+        this.objectState.waitUntil(done.finally(leave));
+        return readable;
+      };
+      return begin().catch((error: unknown) => {
+        leave();
+        throw error;
+      });
     });
   }
 
@@ -3898,7 +4309,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     traceId = currentTrace()?.traceId ?? freshTraceId(),
     spanId = currentTrace()?.spanId,
   ): Promise<void> {
-    return withTrace({ traceId, spanId }, () => this.resumeToolTurn(target));
+    return withTrace({ traceId, spanId }, () => this.acting(() => this.resumeToolTurn(target)));
   }
 
   private async resumeToolTurn(
@@ -3968,7 +4379,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       }
     };
     // TurnFibers records failed attempts; background failure remains resumable from canonical state.
-    this.objectState.waitUntil(resume().catch(() => undefined));
+    this.objectState.waitUntil(this.acting(resume).catch(() => undefined));
   }
 
   /** A turn's durable status; reading it also resumes the turn if this owner is not running it. */
@@ -4029,6 +4440,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     const reconciled = this.capabilityReconciliation
       .catch(() => undefined)
       .then(async () => {
+        await this.seat.held();
         const recovery = await this.loadRecovery();
         if (revision > recovery.capabilityRevision)
           await this.saveRecovery({ ...recovery, capabilityRevision: revision });
@@ -4075,39 +4487,48 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
   ): Promise<ActorProcess> {
     assertWorldCommandContext(context, scope);
     const authorization = worldAuthorization(context);
-    return withActorProcesses(this.environment, async (processes) => {
-      await processes.start(authorization, scope, input);
-      const lease = await processes.claim(authorization, input.processId, this.instanceId);
-      if (lease !== undefined) {
-        const steps = Math.min(input.steps, lease.stepLimit);
-        await processes.segment(
-          authorization,
-          input.processId,
-          { leaseEpoch: lease.leaseEpoch, holder: this.instanceId },
-          lease.checkpoint,
-          Math.min(lease.target, lease.checkpoint + steps),
-        );
-      }
-      const process = await processes.read(authorization, input.processId);
-      return lease === undefined &&
-        process.state === "active" &&
-        process.segments.length >= process.budget.segments
-        ? Object.freeze({ ...process, refusal: "process_budget_exhausted" as const })
-        : process;
-    });
+    return this.acting(() =>
+      withActorProcesses(this.environment, async (processes) => {
+        await processes.start(authorization, scope, input);
+        const lease = await processes.claim(authorization, input.processId, this.instanceId);
+        if (lease !== undefined) {
+          const steps = Math.min(input.steps, lease.stepLimit);
+          await processes.segment(
+            authorization,
+            input.processId,
+            { leaseEpoch: lease.leaseEpoch, holder: this.instanceId },
+            lease.checkpoint,
+            Math.min(lease.target, lease.checkpoint + steps),
+          );
+        }
+        const process = await processes.read(authorization, input.processId);
+        return lease === undefined &&
+          process.state === "active" &&
+          process.segments.length >= process.budget.segments
+          ? Object.freeze({ ...process, refusal: "process_budget_exhausted" as const })
+          : process;
+      }),
+    );
   }
 
   /** The SDK found a turn fiber this owner's last incarnation did not finish: resume its turns. */
   override async onFiberRecovered(context: FiberRecoveryContext): Promise<void> {
     const snapshot = context.snapshot as TurnFiberSnapshot | null;
     if (!context.name.startsWith("turn:") || snapshot === null || snapshot.pairedFixture) return;
-    await this.selectModelBindings(snapshot.scope, snapshot.participant);
-    await this.fibers(snapshot.scope, snapshot.actorId).recover(
-      snapshot.participant,
-      snapshot.scope,
-      snapshot.actorId,
-      (fiber) => this.resumeOwner(snapshot.scope, snapshot.participant, fiber),
-    );
+    // PostgreSQL holds the turn: the actor's new owner resumes it.
+    const leave = await this.entered();
+    if (leave === undefined) return;
+    try {
+      await this.selectModelBindings(snapshot.scope, snapshot.participant);
+      await this.fibers(snapshot.scope, snapshot.actorId).recover(
+        snapshot.participant,
+        snapshot.scope,
+        snapshot.actorId,
+        (fiber) => this.resumeOwner(snapshot.scope, snapshot.participant, fiber),
+      );
+    } finally {
+      leave();
+    }
   }
 
   /**
@@ -4123,16 +4544,21 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     actorId: string,
     operation: (store: ConversationStore) => Promise<TurnStatus>,
   ): Promise<TurnOwnerAnswer<TurnStatus>> {
-    await this.ready(scope, context, actorId);
-    this.#talkContexts.set(participant, context);
+    const leave = await this.seat.enter();
     try {
-      return { value: await this.stores()(operation) };
-    } catch (error) {
-      if (error instanceof ConversationRefusedError) return { refused: error.code };
-      throw error;
+      await this.ready(scope, context, actorId);
+      this.#talkContexts.set(participant, context);
+      try {
+        return { value: await this.stores()(operation) };
+      } catch (error) {
+        if (error instanceof ConversationRefusedError) return { refused: error.code };
+        throw error;
+      } finally {
+        // After the answer, so a cancel stops the turn before this owner would resume it.
+        await this.recoverOnce(scope, participant, actorId);
+      }
     } finally {
-      // After the answer, so a cancel stops the turn before this owner would resume it.
-      await this.recoverOnce(scope, participant, actorId);
+      leave();
     }
   }
 
@@ -4142,6 +4568,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
     context: TrustedExecutionContext,
     actorId: string,
   ): Promise<void> {
+    await this.seat.held();
+    this.seat.watch(scope, actorId);
     if (this.recovery?.incarnation !== this.instanceId)
       await this.initialize(scope, context, decodeOpaqueId(actorId, "SubjectId"));
     await this.selectModelBindings(scope, worldAuthorization(context));
@@ -4920,7 +5348,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
       try {
         result = unwrapWorldCommandRpc(
           await callWorldOwner(() =>
-            durableObject(this.environment, this.environment.WORLD_DO, route).submitWorldCommand(
+            ownerObject(this.environment, this.environment.WORLD_DO, route).submitWorldCommand(
               input,
               context,
               fiber.actorId,
@@ -5160,7 +5588,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> {
           const route = await runtimeRouteName("world", scope);
           committed = unwrapWorldCommandRpc(
             await callWorldOwner(() =>
-              durableObject(this.environment, this.environment.WORLD_DO, route).submitWorldCommand(
+              ownerObject(this.environment, this.environment.WORLD_DO, route).submitWorldCommand(
                 prepared.input!,
                 context,
                 undefined,
@@ -5651,7 +6079,7 @@ export class WorldCatchUpWorkflow extends WorkflowEntrypoint<
         `catch-up-owner-activation-v1-${index}`,
         this.stepConfig(),
         async () => {
-          const owner = durableObject(this.env, this.env.SPACE_DO, name);
+          const owner = ownerObject(this.env, this.env.SPACE_DO, name);
           if (owner.catchUp === undefined) throw new Error("physical catch-up owner required");
           return owner.catchUp(envelope);
         },

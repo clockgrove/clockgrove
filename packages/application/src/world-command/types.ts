@@ -34,6 +34,7 @@ import type {
   EncodedUtilityInput,
 } from "../decision-cognition-reads.js";
 import type {
+  HeldWords,
   JournalAuthorityDecision,
   JournalDispatchIntent,
   JournalEventDraft,
@@ -104,8 +105,6 @@ export interface LockedPartitionState {
   readonly utilityAnswer?: unknown;
   readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
   readonly holdings?: VisitorHoldings;
-  /** Who holds what, for the world's games to judge an act that reads no `holdings`. */
-  readonly hands?: VisitorHoldings["possessions"];
   /**
    * The carried tables of games that the state no longer keeps, by key, as a step that threw
    * `GameTableForgottenError` for one had them read from the journal; `null` for one nobody added to.
@@ -384,6 +383,8 @@ export interface WorldCommandRequest {
   readonly visitorSpaceId?: SpaceId;
   /** The invitations a visitor's act rewrites: refused under the lock when they have changed. */
   readonly visitorInvited?: ListedInvitations;
+  /** The words of a writing whose command names them by id: kept when its act commits. */
+  readonly writing?: HeldWords;
   /**
    * The time a client command runs at (earned time), when ahead of the stored state. Canonical time
    * moves there with the command's own events; no integration of actors or plants is written.

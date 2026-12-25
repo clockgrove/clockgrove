@@ -5,15 +5,18 @@
 // to an in-memory world and recorded provider answers.
 //
 // The world port: marker() -> { packId, worldId } read back from the world's own provisioning
-// record; placement() -> { owner: { locationHint, colo }, database: { region } }, `colo` where the
-// owner observes itself running; act(client) ->
+// record; placement() -> { owner: { locationHint, colo, databaseRoundTripMs }, database: { region } },
+// `colo` where the owner observes itself running and `databaseRoundTripMs` the median round trip it
+// measures from there (apps/runtime/src/database-distance.ts); act(client) ->
 // { status, code } for one `world.weather.set` sent as client `client`; probe() for one round trip
 // that reaches the Worker but no owner; cleanUp(), which checks for itself that the world it changes
 // is marked disposable, since it also runs when marker() failed. The meters: lane.read(window) ->
-// { laneMs, dbRoundTripsPerAct, ownerDbRoundTripMs, catchUps } from the runtime's own points, and providers,
+// { laneMs, dbRoundTripsPerAct, catchUps } from the runtime's own points, and providers,
 // each { name, mark?(), read(window, { start, end }) -> { figures, leftOut } }, where
 // start and end are its mark() readings as the window opened and closed. A meter that throws is left
 // out with its reason; it never fails the measurement.
+
+import { databaseDistance, NEAR_DATABASE_MS } from "../../apps/runtime/src/database-distance.ts";
 
 /** The hot-space curve of apps/runtime/test/load-curves.long-run.test.ts, in concurrent clients. */
 export const CURVE = [1, 2, 4, 8, 16, 32, 48, 64, 96];
@@ -44,8 +47,8 @@ export const LIMITS = {
 };
 /** A world is disposable only when its ready provisioning case carries a pack id under this. */
 export const DISPOSABLE_PACK_PREFIX = "clockgrove.disposable.";
-/** The owner's median database round trip above which it is recorded as placed far from it. */
-export const NEAR_DATABASE_MS = 10;
+/** The owner's median database round trip from which on it is recorded as placed far from it. */
+export { NEAR_DATABASE_MS };
 
 export const isDisposable = (packId) =>
   typeof packId === "string" &&
@@ -279,17 +282,13 @@ export async function measureBusyPlace({
         ...lane,
       });
     }
-    // The owner's database round trip at one client, where no act waits on another.
-    const ownerDbRoundTripMs = record.curve[0]?.ownerDbRoundTripMs ?? null;
+    // Measured by the owner itself before the first act: an act's own statements wait on others.
+    const ownerDbRoundTripMs = record.placement?.owner?.databaseRoundTripMs ?? null;
     record.placement = {
       ...record.placement,
       ownerDbRoundTripMs,
       verdict:
-        typeof ownerDbRoundTripMs !== "number"
-          ? "unknown"
-          : ownerDbRoundTripMs < NEAR_DATABASE_MS
-            ? "near"
-            : "far",
+        typeof ownerDbRoundTripMs !== "number" ? "unknown" : databaseDistance(ownerDbRoundTripMs),
     };
     const readProviders = (window, start, end) =>
       Promise.all(

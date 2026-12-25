@@ -1,11 +1,16 @@
-import type { InstalledVisitorPolicy, RuntimeAuthorizationScope } from "@clockgrove/application";
-import { type PlaceSeeds, perceptionNames } from "@clockgrove/application";
+import type {
+  InstalledVisitorPolicy,
+  RuntimeAuthorizationScope,
+  VisitorLooker,
+} from "@clockgrove/application";
+import { perceptionNames } from "@clockgrove/application";
 
 import {
   type GlancedPlace,
   type HydratedWorldOwner,
   type InstalledWorldResources,
   LookedPlace,
+  type LookSeeds,
   type PlaceGlance,
 } from "@clockgrove/persistence";
 import { installedPerceptionPolicy } from "./scene-perceptions.js";
@@ -35,11 +40,11 @@ export class KeptLooks implements GlancedPlace {
 
   glance(
     scope: RuntimeAuthorizationScope,
-    personaId: string,
-    seeds: PlaceSeeds,
+    visitor: VisitorLooker,
+    seeds: LookSeeds,
   ): PlaceGlance | undefined {
     const glanceOf = (place: GlancedPlace | undefined) => {
-      const glance = place?.glance(scope, personaId, seeds);
+      const glance = place?.glance(scope, visitor, seeds);
       if (place !== undefined && glance !== undefined) this.#sources.set(glance, place);
       return glance;
     };
@@ -60,9 +65,9 @@ export class KeptLooks implements GlancedPlace {
   looked(
     scope: RuntimeAuthorizationScope,
     read: HydratedWorldOwner,
-    held: Pick<PlaceGlance, "possessions" | "brought">,
+    brought: PlaceGlance["brought"],
   ): void {
-    this.#looked = new LookedPlace(scope, read, held.possessions, held.brought);
+    this.#looked = new LookedPlace(scope, read, brought);
   }
 
   async pack(

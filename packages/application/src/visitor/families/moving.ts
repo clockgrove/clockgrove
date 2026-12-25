@@ -7,6 +7,8 @@ import {
   visitorInventory,
 } from "@clockgrove/kernel";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
+import { transitionFacts } from "../bodies.js";
+import { actsOfMove, perceivingActs } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { InstalledVisitorPolicy, VisitorFamily } from "../family.js";
@@ -18,7 +20,7 @@ import {
   settlingWhoLeft,
 } from "../mobility.js";
 import { offer } from "../offers.js";
-import { holdsOnly } from "../reading.js";
+import { actionOf, holdsOnly } from "../reading.js";
 import { witnessedVisit } from "../transitions.js";
 
 export const VISITOR_JOIN = "visitor.join";
@@ -64,6 +66,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
   id: "moving",
   commands: [VISITOR_JOIN, VISITOR_LEAVE, VISITOR_MOVE],
   events: [VISITOR_TRANSITION, VISITOR_MOBILITY],
+  perceived: [VISITOR_LEAVE],
   recordedDenials: ["entry-denied", "too-dark"],
   decode({ type, payload, installed, personaId }) {
     if (type === VISITOR_JOIN && holdsOnly(payload))
@@ -133,12 +136,17 @@ export const movingFamily: VisitorFamily<"moving"> = {
     if (transition?.kind === "left") {
       if (!locked.holdings) throw new TypeError("visitor inventory unavailable");
       const { possessions } = locked.holdings;
-      const putDown = putDownPossessions(state, possessions, personaId, spaceId);
-      return act.append(VISITOR_TRANSITION, witnessedVisit(transition, state), {
+      const held = { ok: true, holdings: locked.holdings, anchor: spaceId } as const;
+      const putDown = putDownPossessions(state, possessions, personaId, spaceId, (action) =>
+        // What was held was in the open already, so putting it down changes no light.
+        actsOfMove({ ...act, after: state }, held, action),
+      );
+      const append = act.append(VISITOR_TRANSITION, witnessedVisit(transition, state), {
         visitorSpaceId: undefined,
         ...(putDown && { putDown, changed: putDown.next }),
         ...endExchanges(act, putDown?.next ?? state, { leaves: true }),
       });
+      return perceivingActs(act, append, putDown?.next ?? state);
     }
     const moved = transition?.kind === "moved" ? transition : undefined;
     let settled: ReturnType<typeof settlingWhoLeft> | undefined;
@@ -181,4 +189,10 @@ export const movingFamily: VisitorFamily<"moving"> = {
     );
   },
   replay: { [VISITOR_MOBILITY]: replayMobility },
+  facts: {
+    [VISITOR_TRANSITION]: transitionFacts,
+    // Whoever crosses still holds what they carry.
+    [VISITOR_MOBILITY]: (state, { payload }) =>
+      actionOf(payload)?.kind === "crossSpace" ? state : undefined,
+  },
 };

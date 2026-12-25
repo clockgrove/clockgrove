@@ -247,6 +247,22 @@ it("delivers every labelled harassment line and enforces only journaled human de
       expect((await queue()).slice(1, 4)).toMatchObject(
         ["warn", "mute", "remove"].map((action) => ({ action, moderator: "operator" })),
       );
+      // Only who stands in the room hears what is said there, whatever a room is called.
+      const heardIn = async (spaceId: string) => {
+        const said = `jsonb_build_object('principal_id','alice','payload',
+          jsonb_set(e.payload,'{spaceId}','"${spaceId}"'))`;
+        const told = await sql(`BEGIN;
+          CREATE TABLE said (LIKE clockgrove.events);
+          CREATE TRIGGER said AFTER INSERT ON said FOR EACH ROW
+            EXECUTE FUNCTION clockgrove.review_visitor_speech();
+          INSERT INTO said SELECT (jsonb_populate_record(e, ${said})).* FROM clockgrove.events e
+            WHERE event_id='before:event:0';
+          SELECT targets FROM clockgrove.visitor_reviews WHERE event_id='before:event:0';
+          ROLLBACK;`);
+        return /\{.*\}/u.exec(told)?.[0];
+      };
+      expect(await heardIn("beacon.hall")).toBe("{bob}");
+      expect(await heardIn("string")).toBe("{}");
     });
   });
 });

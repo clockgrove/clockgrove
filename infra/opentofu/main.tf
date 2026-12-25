@@ -60,13 +60,13 @@ locals {
   restricted_roles = local.cloud ? {
     for key, name in local.config.resources.database.roles : key => name if key != "migrations"
   } : {}
-  # The optional media desk (docs/runbooks/media-desk-deploy.md): its Worker's name, and where it
-  # and its bucket are placed, the nearest each provider allows to the database's region; the same
-  # hints as scripts/ci/media-desk-deploy.mjs, mediaDeskRegion.
+  # Where R2 buckets are made: the nearest Cloudflare allows to the database's region, the same hint
+  # as scripts/ci/media-desk-deploy.mjs, mediaDeskRegion.
+  storage_hint = local.cloud ? { "aws-us-west-2" = "wnam" }[local.config.resources.database.region] : null
+  # The optional media desk (docs/runbooks/media-desk-deploy.md) and its Worker's name.
   media_desk        = local.cloud && try(local.config.mediaDesk, null) != null
   media_desk_kept   = local.cloud && !local.media_desk && var.activation_stage != "routing"
   media_desk_worker = "${local.prefix}-media-desk"
-  media_desk_hint   = local.cloud ? { "aws-us-west-2" = "wnam" }[local.config.resources.database.region] : null
   role_passwords = merge(
     { for key, role in neon_role.database : key => role.password },
     { for key, generated in random_password.database : key => generated.result },
@@ -83,8 +83,12 @@ resource "cloudflare_r2_bucket" "artifacts" {
   for_each   = local.cloud ? local.config.resources.buckets : {}
   account_id = local.config.safeIds.cloudflareAccountId
   name       = each.value
-  # Only the desk's bucket is placed beside the database; the others keep where they were made.
-  location = each.key == "mediaDesk" ? local.media_desk_hint : null
+  # A new bucket is made beside the database. An existing one keeps where it was made: R2 never moves
+  # one, and a changed hint would plan to delete it and its files.
+  location = local.storage_hint
+  lifecycle {
+    ignore_changes = [location]
+  }
 }
 # The world's and the desk's Ed25519 private keys, as 32-byte seeds; the deploy derives each JWK and
 # hands it to its holder, and the other's public half beside it. Turning the desk off removes them.

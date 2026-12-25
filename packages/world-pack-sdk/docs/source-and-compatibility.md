@@ -107,6 +107,8 @@ The kernel validates deeper resolver semantics at use.
 - `optOutActors` lists exempt pack actor ids, sorted and unique.
 - `initialConfidence`, `testimonyConfidence`, `reinforcement`, `weakening`, `contradictedBelow`,
   `episodeMemoryValue` and `assumedFreshness` take integer basis points, 0 to 10000.
+- `guesses` is optional: [rules by which characters guess](../../kernel/docs/guesses.md#the-rules).
+  Every actor, object and place a rule names must be the pack's.
 
 Invalid fields, version, learning mode, actors or numbers yield `INVALID_POLICY` at their path.
 
@@ -202,4 +204,4 @@ hash. Validation fills classified entries' `surface` into definitions and overri
 record as `materialClasses`; provisioning keeps it so installed definitions get the same surface.
 Malformed entries refuse with `MALFORMED_SOURCE` (repeats `DUPLICATE_IDENTITY`).
 
-[word-budget]: # (1605)
+[word-budget]: # (1620)

@@ -61,9 +61,9 @@ export type OwnerMailboxEntryKind =
 
 /**
  * Clock work is admitted at any depth and has no deadline, since refusing it would stall the clock.
- * It starts only when no client entry waits. That cannot stall the clock: an act runs the work due
- * before it, and a place that falls behind all the same slows its time and, at its slowest, takes no
- * new act until its clock's work is done (`place-pace.ts`).
+ * It starts only when no client entry waits, unless it is `inTurn`. That cannot stall the clock: an
+ * act runs the work due before it, and a place that falls behind all the same slows its time and, at
+ * its slowest, takes no new act until its clock's work is done (`place-pace.ts`).
  *
  * It never takes a client slot: a 503 caused by the engine's own clock would be false back-pressure.
  * It is bounded here, not by its providers (a retried alarm or Workflow step can arrive while its
@@ -94,6 +94,12 @@ export interface OwnerMailboxRequest {
    * while their entry waits; the alarm reads its scope inside, so its kind is its whole key.
    */
   readonly clockKey?: string;
+  /**
+   * Clock work only: it keeps its turn among client entries instead of waiting for them all. A
+   * hand-over does (issue 2072): a busy place, whose acts never stop coming, must still be able to
+   * move, and the acts behind it go to its new owner.
+   */
+  readonly inTurn?: true;
 }
 
 export interface OwnerMailboxEntry extends OwnerMailboxRequest {
@@ -290,7 +296,9 @@ export class OwnerMailbox {
       }
       // Acts go first, in the order they came. Waiting clock work cannot start before the clock work
       // aside settles, so it holds up no act either.
-      const act = this.queued.findIndex((slot) => slot.clock === undefined);
+      const act = this.queued.findIndex(
+        ({ clock, entry }) => clock === undefined || (entry.inTurn === true && aside === undefined),
+      );
       const index = act >= 0 || aside !== undefined ? act : 0;
       const slot = this.queued[index];
       if (slot === undefined || (!slot.releasable && this.released.size > 0)) return;

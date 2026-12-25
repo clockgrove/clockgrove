@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 0
 // test-claim: Trusts no issuer unless every trusted issuer setting is valid, and the staging Worker
-//   configuration the deploy builds accepts the test issuer's token and refuses it once expired
+//   configuration the deploy builds accepts the test issuer's token and refuses it once expired;
+//   the Worker itself creates a place's owner before another owner asks for it
 
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -17,6 +18,7 @@ import { roleConnections } from "../../../scripts/ci/deployment-authority.mjs";
 import { mintTestOwnerToken } from "../local/hosted-fixture.js";
 import { createTestIssuer } from "../local/test-issuer.js";
 import * as native from "../src/cloudflare-entry.js";
+import { runsBesideDatabase } from "../src/owner-creation.js";
 import { composeTrustedIssuers, refusingAuthenticationProvider } from "../src/trusted-issuers.js";
 import { authenticationFixture } from "./auth-fixture.js";
 
@@ -109,7 +111,7 @@ it("logs a failed Queue delivery once through the composed logger, by transport 
     expect(retries).toEqual([{ delaySeconds: 2 }]);
     expect(sink.records.map(({ timestamp, ...record }) => record)).toEqual([
       {
-        schemaVersion: 10,
+        schemaVersion: 11,
         level: "warn",
         event: "world_reactions_delivery_failed",
         channel: "world-reactions",
@@ -423,7 +425,7 @@ it("logs why identity configuration is unavailable, once for each cause and with
       records.map(({ timestamp, error: { stack, ...error }, ...record }) => ({ ...record, error })),
     ).toEqual(
       ["invalid Hyperdrive binding", "invalid reader connection"].map((message) => ({
-        schemaVersion: 10,
+        schemaVersion: 11,
         level: "error",
         event: "identity_configuration_unavailable",
         codeVersion: "wave0",
@@ -437,4 +439,52 @@ it("logs why identity configuration is unavailable, once for each cause and with
   } finally {
     logged.mockRestore();
   }
+});
+
+// Issue 2072: a world's or an actor's owner may be the first to need the place's, and may run anywhere.
+it("creates a place's owner from the Worker, without a hint, before a call that reaches it through another owner", async () => {
+  runsBesideDatabase();
+  const asked: string[] = [];
+  const owners = (kind: string) => ({
+    idFromName: (name: string) => ({ name, toString: () => name }),
+    get: (_id: unknown, options?: { locationHint?: string }) => {
+      const say = (method: string) => async () =>
+        void asked.push(`${kind}.${method} ${options?.locationHint ?? "from here"}`);
+      return { present: say("present"), submitWorldCommand: say("act"), talk: say("talk") };
+    },
+  });
+  const environment = (OWNER_CREATION?: string) =>
+    ({
+      WORLD_DO: owners("world"),
+      SPACE_DO: owners("space"),
+      ACTOR_AGENT_DO: owners("actor"),
+      DURABLE_OBJECT_LOCATION_HINT: "wnam",
+      OWNER_CREATION,
+    }) as unknown as native.RuntimeEnvironment;
+  const scope = (spaceId: string) =>
+    ({ tenantId: "t", worldId: "w", timelineId: "l", spaceId }) as never;
+  const act = (env: native.RuntimeEnvironment, spaceId: string) =>
+    native.submitOwnedWorldCommand(env, { scope: scope(spaceId) } as never, {} as never).catch(
+      // The stand-in owner has no answer to give.
+      () => undefined,
+    );
+  await act(environment(), "first");
+  await act(environment(), "first");
+  expect(asked.splice(0).sort()).toEqual([
+    "space.present from here",
+    "world.act from here",
+    "world.act from here",
+    "world.present from here",
+  ]);
+  await native.composeTurnOwners(environment()).talk(
+    "keeper",
+    {} as never,
+    {} as never,
+    {
+      scope: scope("second"),
+    } as never,
+  );
+  expect(asked.splice(0)).toEqual(["space.present from here", "actor.talk from here"]);
+  await act(environment("hint"), "third");
+  expect(asked).toEqual(["world.act wnam"]);
 });

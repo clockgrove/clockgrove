@@ -7,6 +7,7 @@ export * from "./cognition/decision-distillation.js";
 export * from "./cognition/deeds.js";
 export * from "./cognition/episodes.js";
 export * from "./cognition/fold.js";
+export { guessRulesOf } from "./cognition/guesses.js";
 export * from "./cognition/maintenance.js";
 export {
   cognitionHash,
@@ -67,6 +68,19 @@ export * from "./time.js";
 export * from "./together.js";
 export * from "./transition.js";
 export * from "./visitor/amounts.js";
+export {
+  isPlaced,
+  placeBody,
+  recordDiscovery,
+  recordFlame,
+  recordHolder,
+  sensesOf,
+  standingIn,
+  visitorRoute,
+  visitorsOf,
+  type WorldVisitors,
+  withoutVisitorFacts,
+} from "./visitor/bodies.js";
 export { goingAlong, heldByCharacter } from "./visitor/characters.js";
 export { commonsVisitorMap } from "./visitor/commons-map.js";
 export * from "./visitor/effects.js";

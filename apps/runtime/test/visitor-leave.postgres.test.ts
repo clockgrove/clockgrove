@@ -1,16 +1,15 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: A visitor leaves the world from any place, what they held lies there for another to take, they are nowhere until they join again at the entry, and a world with a player limit refuses a join while it is full, counting people who share a persona apart and leaving each what they hold elsewhere, alike on today's journal and on a place's memory
-import type { WorldCommandResult } from "@clockgrove/application";
+import { isPlaced, type WorldCommandResult } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { visitorsOf } from "@clockgrove/kernel";
 import {
-  currentVisitorView,
   type PostgreSqlClient,
   PostgreSqlPlaceJournal,
   PostgreSqlWorldOwnerReader,
   presentVisitors,
-  replayVisitorAnchor,
 } from "@clockgrove/persistence";
 import { parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -82,16 +81,26 @@ async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSql
   const through = await head();
   const seen = <T>(read: (client: PostgreSqlClient) => Promise<T>) =>
     withClient(fixture.environment, read);
-  const mine = { ...scope, ...reader };
   const asReader = { ...authorization, principalId: reader.principalId };
   const asAlice = { ...authorization, principalId: alice.principalId };
   const tower = decodeOpaqueId("beacon.tower", "SpaceId");
   await seen(async (client) => {
-    const others = await presentVisitors(client, asAlice, { ...scope, ...alice }, through, tower);
-    expect(others).toEqual([]);
-    const view = await currentVisitorView(client, asReader, mine, through);
-    expect(view).toMatchObject({ anchor: null, possessions: [] });
-    expect(await replayVisitorAnchor(client, asReader, mine, through)).toBeNull();
+    const worlds = new PostgreSqlWorldOwnerReader(client);
+    const stored = await worlds.hydrate(asAlice, { ...scope });
+    const visitors = visitorsOf(stored.document.state);
+    const beside = visitors.standing(tower).filter(isPlaced);
+    expect(beside.map(({ personaId }) => personaId)).toEqual([alice.personaId]);
+    expect(await presentVisitors(client, asReader, { ...scope, ...reader }, beside)).toEqual([
+      alice.personaId,
+    ]);
+    // Their row stays, in no place, with the ways they went.
+    expect(visitors.body(reader)).toMatchObject({ spaceId: null, crossings: [{}, {}] });
+    const view = await worlds.visitorView(
+      { ...asReader, callerKind: "person", authentication: testPlayerCaller.authentication },
+      { ...scope, ...reader },
+      stored,
+    );
+    expect(view).toMatchObject({ anchor: null, possessions: [], beside: [] });
   });
   const watch = (who: typeof reader, request: { after: bigint } | { presence: true }) => {
     const { tenantId, worldId, timelineId } = target;

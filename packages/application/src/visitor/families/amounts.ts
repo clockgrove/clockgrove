@@ -9,11 +9,11 @@ import {
   withAmounts,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
-import { deedsOfAmounts, deedsOfMove, recoverDeeds } from "../deeds.js";
+import { actsOfAmounts, actsOfMove, recoverActs } from "../deeds.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordAmounts, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
-import { handsMap, heldByActor, movePossessions, moveThing, refusedMovement } from "../mobility.js";
+import { handsMap, movePossessions, moveThing, refusedMovement } from "../mobility.js";
 import { giftTakers, offer, type SceneThing } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 
@@ -192,14 +192,17 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     // The receipt names the new thing, so the player can carry, put down or give it.
     const record = {
       ...(made !== undefined && { receipt: { made } }),
-      ...(decision.ok && { deeds: deedsOfAmounts(act, held, decision.fact.changes) }),
+      ...(decision.ok && {
+        acts: actsOfAmounts({ ...act, after: decision.state }, held, decision.fact.changes),
+      }),
     };
     const [given] = decision.ok ? decision.hands : [];
     if (!decision.ok || given?.kind !== "give") return recordAmounts(act, decision, record);
     // All of a thing is given as any other thing is.
     if (decision.fact.changes.length === 0) return moveThing(act, held, given);
     return recordAmounts(act, decision, record, (state) => {
-      const own = heldByActor(given.objectId, { personaId });
+      const holder = { kind: "persona", personaId } as const;
+      const own = { objectId: given.objectId, holder };
       const possessions = [...holdings.possessions, own];
       const giver = { ...held, holdings: { ...holdings, possessions } };
       // The part given is a thing of its own only now, so it is named now.
@@ -207,12 +210,12 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       const giving = { ...act, state, policy: named, installed: { ...installed, policy: named } };
       const movement = movePossessions(giving, giver, given);
       if (!movement.ok) return refusedMovement(movement);
-      const deeds = deedsOfMove(giving, giver, given);
-      return deeds.length ? { ...movement, payload: { ...movement.payload, deeds } } : movement;
+      const acts = actsOfMove({ ...giving, after: movement.next }, giver, given);
+      return { ...movement, payload: { ...movement.payload, ...acts } };
     });
   },
   // For every family that records such a fact.
-  recover: recoverDeeds,
+  recover: recoverActs,
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
       replayFact(state, payload, parseVisitorAmountFact, applyVisitorAmountFact),

@@ -304,6 +304,20 @@ function addBeliefPolicy({ docs, manifest }: Context, fields: Json, path = "poli
   });
 }
 
+/** Whatever the actor sees taken, it supposes is with whoever took it, unless `conclude` says otherwise. */
+const guessRule = (conclude: Json = {}) => ({
+  id: "taker-has-it",
+  actorIds: ["unit.actor"],
+  when: [{ relation: "took", thingId: { any: "thing" }, doerId: { any: "taker" } }],
+  conclude: {
+    relation: "is-at",
+    subjectId: { any: "thing" },
+    placeId: { any: "taker" },
+    ...conclude,
+  },
+  confidence: 6000,
+});
+
 function addDeedPolicy({ docs, manifest }: Context, fields: Json, path = "policies/deeds.json") {
   docs[path] = { type: "clockgrove.deed-policy", schemaVersion: 1, ...fields };
   manifest.policies.push({ id: `unit.deeds${manifest.policies.length}`, version: 1, path });
@@ -396,6 +410,20 @@ const cases: Case[] = [
         plants: [],
       };
     },
+  ],
+  // The sound of an act never says which it was.
+  [
+    "INVALID_RULE",
+    "manifest.rules[0]#rule.trigger.act",
+    (c) =>
+      (doc(c, "rules/chime.json").trigger = {
+        kind: "perception",
+        characterId: "hall.keeper",
+        sense: "sound",
+        eventType: "visitor.use",
+        aboutId: null,
+        act: "took",
+      }),
   ],
   [
     "INVALID_RULE",
@@ -659,6 +687,16 @@ const cases: Case[] = [
   ],
   [
     "INVALID_POLICY",
+    "manifest.policies[2].guesses[0].conclude.placeId",
+    (c) => addBeliefPolicy(c, { guesses: [guessRule({ placeId: "unit.nowhere" })] }),
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].guesses[0].conclude.placeId.any",
+    (c) => addBeliefPolicy(c, { guesses: [guessRule({ placeId: { any: "elsewhere" } })] }),
+  ],
+  [
+    "INVALID_POLICY",
     "manifest.policies[2].optOutActors[0]",
     (c) => addRelationshipPolicy(c, { optOutActors: ["unit.nobody"] }),
   ],
@@ -803,12 +841,13 @@ describe("world pack refusals", () => {
     );
   });
 
-  it("accepts a belief policy that opts out a declared actor", async () => {
+  it("accepts a belief policy that opts out a declared actor and gives it a rule to guess by", async () => {
     await built((c) =>
       addBeliefPolicy(c, {
         learning: "off",
         optOutActors: ["unit.actor"],
         testimonyConfidence: 6000,
+        guesses: [guessRule()],
       }),
     );
   });

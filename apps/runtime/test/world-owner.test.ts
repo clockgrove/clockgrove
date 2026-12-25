@@ -342,7 +342,7 @@ it("logs a failed world command once, at the owner, with its IDs and a redacted 
   const failure = { failureClass: "internal", retryable: false };
   // The last step the owner began names where the cause was thrown.
   expect(record).toEqual({
-    schemaVersion: 10,
+    schemaVersion: 11,
     level: "error",
     event: "world_owner_failed",
     ...ids,
@@ -357,7 +357,7 @@ it("logs a failed world command once, at the owner, with its IDs and a redacted 
   expect(error.stack).not.toContain(secret);
   expect(error.sqlState).toBe("42501");
   expect({ ...answered, timestamp: undefined }).toEqual({
-    schemaVersion: 10,
+    schemaVersion: 11,
     level: "warn",
     event: "world_command_answered",
     traceId: expect.stringMatching(/^[0-9a-f]{32}$/u),
@@ -689,7 +689,7 @@ it("answers each world command with one record: committed, replayed, refused, co
     statuses.push((await send(commandId)).status);
   expect(statuses).toEqual([200, 200, 403, 409, 409]);
   const record = (commandId: string, fields: Record<string, unknown>) => ({
-    schemaVersion: 10,
+    schemaVersion: 11,
     level: "info",
     event: "world_command_answered",
     traceId: expect.stringMatching(/^[0-9a-f]{32}$/u),
@@ -845,7 +845,7 @@ it("asks the journal for the learned read of a perception-only world's learners"
   expect(off.reads).toEqual([undefined]);
 });
 
-it("starts waiting acts before the clock's waiting work, in the order they came, and drops neither", async () => {
+it("starts waiting acts before the clock's waiting work, in the order they came, and drops neither; a hand-over keeps its turn", async () => {
   const mailbox = new OwnerMailbox({
     bounds: () => SPACE_MAILBOX_BOUNDS,
     failed: () => undefined,
@@ -853,8 +853,8 @@ it("starts waiting acts before the clock's waiting work, in the order they came,
   });
   const started: string[] = [];
   const running = Promise.withResolvers<void>();
-  const entry = (name: string, kind: "alarm" | "command", clockKey?: string) =>
-    mailbox.admit({ kind, ...(clockKey && { clockKey }) }, async () => {
+  const entry = (name: string, kind: "alarm" | "command", clockKey?: string, inTurn?: true) =>
+    mailbox.admit({ kind, ...(clockKey && { clockKey }), ...(inTurn && { inTurn }) }, async () => {
       started.push(name);
       if (name === "running") await running.promise;
       return name;
@@ -865,6 +865,7 @@ it("starts waiting acts before the clock's waiting work, in the order they came,
     entry("act 1", "command"),
     entry("clock 2", "alarm", "two"),
     entry("act 2", "command"),
+    entry("hand-over", "alarm", "three", true),
     entry("act 3", "command"),
   ];
   running.resolve();
@@ -874,7 +875,16 @@ it("starts waiting acts before the clock's waiting work, in the order they came,
     "act 1",
     "clock 2",
     "act 2",
+    "hand-over",
     "act 3",
   ]);
-  expect(started).toEqual(["running", "act 1", "act 2", "act 3", "clock 1", "clock 2"]);
+  expect(started).toEqual([
+    "running",
+    "act 1",
+    "act 2",
+    "hand-over",
+    "act 3",
+    "clock 1",
+    "clock 2",
+  ]);
 });

@@ -8,7 +8,7 @@
 - `world_journal` (audited, rate-limited), `runtime_state` (redacted, RLS) require `runtime:world-inspect` and `operator_evidence`.
 - `event_why` explains events/commands/schedules via public decision evidence.
 - `command_submit` accepts typed [world commands](../runtime-world-commands.md) with `runtime:world-command` or clock grants (clock controls).
-- `runtime_action` requires scoped `runtime:world-operate` for `repair-publication`, `replay-message`, `reconcile-publication`. Audit and operator limits apply.
+- `runtime_action` requires scoped `runtime:world-operate` for `repair-publication`, `replay-message`, `reconcile-publication`, `replace-owner`. Audit and operator limits apply.
 - `world_start`, `world_enter`, `world_invite` start, enter and share a [private world](../private-worlds.md).
 - `media_status`, `media_collect`, app-only `media_send` [send files](../media-desk.md#sending-a-file).
 - `changeset_prepare`, `changeset_apply` return `changesets_unavailable_until_wave_7` without mutation.

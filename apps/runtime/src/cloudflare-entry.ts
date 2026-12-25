@@ -39,6 +39,7 @@ import {
   runtimeLogRecord,
   type SafetyRuleName,
   SELF_CAPABILITIES,
+  SHADOW_NO_CALL,
   safeMcpNetworkRefusal,
   sweepDispatches,
   WorldMcpAdmission,
@@ -65,7 +66,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { isBuiltInKind } from "@clockgrove/domain";
-import { sha256Hex } from "@clockgrove/kernel";
+import { sha256Hex, visitorsOf } from "@clockgrove/kernel";
 import type { DecisionAdapter, RouteAdapter } from "@clockgrove/model-gateway";
 import {
   AiSdkEmbeddingAdapter,
@@ -81,19 +82,19 @@ import {
   controlPreviewRun,
   conversationMessageLimit,
   currentTrace,
-  currentVisitorTransition,
   deletableMedia,
   deleteExpiredObjects,
-  dropMediaWriting,
   type EffectIntentMetadata,
   erasedObjectsDeleted,
   expireIdleWorlds,
   forgetBroughtMedia,
   forgetGoneMedia,
   freshTraceId,
-  holdMediaWriting,
   ingestionArtifactStore,
+  type OwnerMeasurement,
   openedMedia,
+  type PlacedOwner,
+  type PlacedOwnerKind,
   PostgreSqlActivations,
   PostgreSqlActorMutes,
   PostgreSqlActorProcesses,
@@ -114,6 +115,7 @@ import {
   PostgreSqlMcpReadAdmission,
   PostgreSqlMcpWriteAdmission,
   PostgreSqlModerationRetention,
+  PostgreSqlOwnerPlacements,
   PostgreSqlRuntimeStateReader,
   PostgreSqlSnapshotStore,
   PostgreSqlTimelineForks,
@@ -128,6 +130,7 @@ import {
   sessionSelfResults,
   settlePreviewRun,
   sweepForgottenMedia,
+  visitorWitnessed,
   WebCryptoKeyring,
   WORLD_COMMAND_TIMEOUTS,
   withClientTransaction,
@@ -156,7 +159,7 @@ import {
   PostgreSqlCanonicalRuntimeStateSource,
 } from "./canonical-state.js";
 import { hostedCharacterTalk, type TalkUsage } from "./character-talk.js";
-import { now, nowDate } from "./clock.js";
+import { now, nowDate, toPlatform } from "./clock.js";
 import type { ActorAgentDO, DurableObjectState, SpaceDO, WorldDO } from "./cloudflare-adapters.js";
 import {
   consoleRuntimeLogger,
@@ -174,6 +177,7 @@ import { connectionTicketCaller } from "./connection-tickets.js";
 import type { ConsolidationConnection, ConsolidationWorkflowBinding } from "./consolidation.js";
 import type { ConversationStores, TurnOwners } from "./conversations.js";
 import { clientOrigins, withCors } from "./cors.js";
+import { databaseRoundTrip } from "./database-distance.js";
 import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import type { UtilityDriver } from "./decision-shadow.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
@@ -209,6 +213,7 @@ import { ingestionDeletionPort, ingestionPort } from "./ingestion.js";
 import { scriptedVoiceMemo, validateIngestionAudio } from "./ingestion-audio.js";
 import { unpdfExtractor } from "./ingestion-pdf.js";
 import {
+  OPERATE_GRANT,
   PostgreSqlCausalInspector,
   PostgreSqlRuntimeOperator,
   PostgreSqlRuntimeStateInspector,
@@ -253,6 +258,14 @@ import {
   scenePolicy,
 } from "./observation.js";
 import type { OwnerActivation } from "./owner-activation.js";
+import {
+  type OwnerCreationEnvironment,
+  ownerLocationHint,
+  runsBesideDatabase,
+} from "./owner-creation.js";
+import { movableOwner, OWNER_SEAT_HEADER, OwnerMovedError } from "./owner-object.js";
+import { planOwnerReplacement, type ReplaceableOwner } from "./owner-replacement.js";
+import { measuresOwners, moveTo, OwnerSeat } from "./owner-seat.js";
 import type { SpaceDO as PortableSpaceDO } from "./owners.js";
 import {
   hintPassDeadline,
@@ -275,11 +288,13 @@ import { hostedReferee } from "./private-game-referee.js";
 import { privateGamePersonalDetailsWorld } from "./private-games.js";
 import { privateWorldsPort } from "./private-worlds.js";
 import {
+  observePlacement,
   type ProbeBinding,
   qualificationFailure,
   qualificationOwner,
   qualifyArtifactSpill,
   qualifyDeployment,
+  qualifyOwnerPlacement,
   qualifyPlacement,
   qualifyRoutes,
 } from "./qualification.js";
@@ -323,6 +338,7 @@ import {
 import { PostgreSqlResidentHistoryReader } from "./resident-history.js";
 import {
   ingestionWorkflowInstanceId,
+  ownerObjectName,
   runtimeRouteName,
   stableWorkflowInstanceId,
 } from "./routing.js";
@@ -335,6 +351,14 @@ import { PostgreSqlRuleFiringInspector } from "./rule-inspector.js";
 import { PostgreSqlRunInspector } from "./runs.js";
 import { recordSalienceScores, type SalienceScoringRoute } from "./salience-scoring.js";
 import { SCENE_JOIN_HEADER, signSceneJoin } from "./scene-connections.js";
+import {
+  type CopiedStorage,
+  dropTables,
+  holdsTables,
+  type StorageCopyPart,
+  storageCopy,
+  takeStorageCopy,
+} from "./storage-copy.js";
 import {
   type RuntimeAuthenticationDependencies,
   TrustedRuntimeRequestAuthenticator,
@@ -356,6 +380,7 @@ import { allowedMediaOf, bringingOf, guestMediaOf, visitorPolicyOf } from "./vis
 import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
 import {
+  assertWorldCommandContext,
   callWorldOwner,
   clockDue,
   HINT_PASS_DEADLINE_MS,
@@ -443,13 +468,34 @@ function personalDetailsPort<
   const policy = moderationShadowPolicy(env.MODERATION_SHADOW_CONFIG);
   // The accounting row is written beside the call, so a slow insert never holds a player's text;
   // the Worker keeps the write past the response, and a write that fails after its retry is logged.
-  const connect = shadowAccountingConnection(runtimeConnection(env), (write) => {
+  // Either write waits while an act is on its way to its place (`defer`).
+  let beside = Promise.resolve();
+  const account = runtimeConnection(env);
+  const connect = shadowAccountingConnection(
+    (operation) => beside.then(() => account(operation)),
+    (write) => {
+      waitUntil(
+        write.catch(() => {
+          console.error(JSON.stringify({ event: "personal-details-accounting-failed" }));
+        }),
+      );
+    },
+  );
+  const settle = (
+    asker: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+    call: string,
+    usage: Parameters<PostgreSqlCommandOwner["settlePersonalDetailsUsage"]>[3],
+  ) =>
     waitUntil(
-      write.catch(() => {
-        console.error(JSON.stringify({ event: "personal-details-accounting-failed" }));
-      }),
+      beside
+        .then(() =>
+          withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.settlePersonalDetailsUsage(asker, scope, call, usage),
+          ),
+        )
+        .catch(() => undefined),
     );
-  });
   return {
     policy,
     optOut: env.PERSONAL_DETAILS === "opt-out",
@@ -472,21 +518,30 @@ function personalDetailsPort<
             connect,
           ),
     world,
-    admit: async (scope, context, call) =>
+    admit: async (scope, context, call, granted) =>
       admitSpaceSpend(
-        await withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-          owner.personalDetailsAdmission(authorization(scope, context), scope, call),
-        ),
+        granted ??
+          (await withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.personalDetailsAdmission(authorization(scope, context), scope, call),
+          )),
         globalThis.fetch,
         () => env.USAGE_WEBHOOK_SECRET,
       ),
     // An unsettled hold expires with its reservation; the budget then misses this call's usage.
     settle: (scope, context, call, usage) =>
-      waitUntil(
-        withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-          owner.settlePersonalDetailsUsage(authorization(scope, context), scope, call, usage),
-        ).catch(() => undefined),
+      settle(authorization(scope, context), scope, call, usage),
+    release: (scope, principalId, call) =>
+      settle(
+        { tenantId: scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
+        scope,
+        call,
+        SHADOW_NO_CALL,
       ),
+    defer: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      beside = promise;
+      return resolve;
+    },
     count: (scope, label) =>
       waitUntil(
         Promise.resolve().then(() =>
@@ -593,7 +648,7 @@ function mediaGonePorts(env: RuntimeEnvironment): MediaGonePorts | undefined {
       sql(async (client) => deleteErasedObjects(env, client, await forgetGoneMedia(client, gone))),
     async withdraw({ tenantId, worldId }, { thing, timelineId, spaceId }) {
       const scope = decodeBrowserScope({ tenantId, worldId, timelineId, spaceId });
-      const owner = durableObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
+      const owner = ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
       if (owner.withdrawGoneMedia === undefined) throw new Error("media withdrawal unavailable");
       await owner.withdrawGoneMedia(scope, thing);
     },
@@ -617,7 +672,7 @@ async function answerMediaGone(request: Request, env: RuntimeEnvironment): Promi
   return servePrivateGames(
     new Request(request, { headers }),
     env,
-    games && ((digest) => durableObject(env, games, digest)),
+    games && ((digest) => ownerObject(env, games, digest)),
   );
 }
 
@@ -835,18 +890,73 @@ export interface DurableObjectNamespace<T> {
 }
 
 /**
- * The named Durable Object. A new object is created beside the database, in the Cloudflare region
- * `DURABLE_OBJECT_LOCATION_HINT` names (`infra/check-configuration.mjs` derives it from the
- * database's region); an existing one stays where it was first created.
+ * The named Durable Object. A new one is created as near the database as `OWNER_CREATION` can bring
+ * it; an existing one stays where it was first created (`ownerObject` follows one that was replaced).
+ * `creation` is for the qualification that compares both ways.
  */
 export function durableObject<T>(
-  env: Pick<RuntimeEnvironment, "DURABLE_OBJECT_LOCATION_HINT">,
+  env: OwnerCreationEnvironment,
   namespace: DurableObjectNamespace<T>,
   name: string,
+  creation: string | undefined = env.OWNER_CREATION,
 ): T {
-  return namespace.get(namespace.idFromName(name), {
-    locationHint: env.DURABLE_OBJECT_LOCATION_HINT,
+  const locationHint = ownerLocationHint({
+    DURABLE_OBJECT_LOCATION_HINT: env.DURABLE_OBJECT_LOCATION_HINT,
+    OWNER_CREATION: creation,
   });
+  return namespace.get(
+    namespace.idFromName(name),
+    locationHint === undefined ? undefined : { locationHint },
+  );
+}
+
+/** One owner created `worker` or `hint`, or the `caller` itself: the Worker that creates them. */
+const OWNER_PLACEMENT_PROBE =
+  /^\/v1\/runtime\/qualification\/owner-placement\/(worker|hint|caller)$/u;
+
+/** The owner of a world's route, whichever object that is now (`runtimeRouteName`). */
+export function ownerObject<T extends object>(
+  env: OwnerCreationEnvironment,
+  namespace: DurableObjectNamespace<T>,
+  route: string,
+): T {
+  return movableOwner((name) => durableObject(env, namespace, name), route);
+}
+
+/** The owners this isolate has had created, or found there. */
+const presentOwners = new Set<string>();
+/** Decision: far more places than one isolate serves at once; the set is then started again. */
+const MAX_PRESENT_OWNERS = 1000;
+
+/**
+ * Creates the owners of a scope's world and place from here, the Worker beside the database, before
+ * a call that reaches them through another owner: `WorldDO` asks for its place's owner and an actor
+ * for its world's, and either may run elsewhere or not know yet how far it is. Once for each isolate
+ * and place, and only where `OWNER_CREATION` counts on the caller. A failure is left to the call
+ * itself, which meets it again.
+ */
+async function createOwnersHere(
+  env: OwnerCreationEnvironment & Pick<RuntimeEnvironment, "WORLD_DO" | "SPACE_DO">,
+  scope: RuntimeScope,
+): Promise<void> {
+  if (env.DURABLE_OBJECT_LOCATION_HINT === undefined || ownerLocationHint(env) !== undefined)
+    return;
+  const owners = [
+    [env.WORLD_DO, await runtimeRouteName("world", scope)],
+    [env.SPACE_DO, await runtimeRouteName("space", scope)],
+  ] as const;
+  await Promise.all(
+    owners.map(async ([namespace, route]) => {
+      if (presentOwners.has(route)) return;
+      try {
+        await durableObject<Partial<Pick<SpaceDO, "present">>>(env, namespace, route).present?.();
+      } catch {
+        return;
+      }
+      if (presentOwners.size >= MAX_PRESENT_OWNERS) presentOwners.clear();
+      presentOwners.add(route);
+    }),
+  );
 }
 export interface QueueBinding {
   send(body: unknown): Promise<void>;
@@ -997,7 +1107,7 @@ export async function reconcileWorldCatchUp(
   let replacement: boolean;
   if (ownerGeneration === undefined) {
     const name = await runtimeRouteName("space", envelope);
-    const owner = durableObject(env, env.SPACE_DO, name);
+    const owner = ownerObject(env, env.SPACE_DO, name);
     if (owner.prepareCatchUp === undefined) throw new Error("physical catch-up owner required");
     const prepared = await owner.prepareCatchUp(envelope);
     if (prepared.disposition === "superseded") return { disposition: "not-needed" } as const;
@@ -1292,15 +1402,22 @@ export async function perceiveScene(
           ? await scenePolicy(reader, authorization, scope)
           : undefined;
       const { worldMembershipId, personaId } = context;
+      const { principalId } = context;
+      const body =
+        worldMembershipId && personaId
+          ? visitorsOf(stored.document.state).body({ principalId, worldMembershipId, personaId })
+          : undefined;
       const visit =
         focus?.actorId &&
         worldMembershipId &&
         personaId &&
+        body &&
         context.grants.includes(decodeOpaqueId("runtime:world-command", "GrantRef"))
-          ? await currentVisitorTransition(
+          ? await visitorWitnessed(
               client,
               worldAuthorization(context),
               { ...scope, partitionId: stored.partitionId, worldMembershipId, personaId },
+              body,
               stored.coveredHeadSequence,
               focus.actorId,
             ).catch((error: unknown) => {
@@ -1422,14 +1539,19 @@ export function withGovernedDelivery<T>(
 }
 
 export function composeActivationOwners(
-  env: Pick<RuntimeEnvironment, "ACTOR_AGENT_DO" | "DURABLE_OBJECT_LOCATION_HINT">,
+  env: Pick<
+    RuntimeEnvironment,
+    "ACTOR_AGENT_DO" | "WORLD_DO" | "SPACE_DO" | "DURABLE_OBJECT_LOCATION_HINT" | "OWNER_CREATION"
+  >,
 ): ActivationOwners {
-  const owner = async (scope: BrowserScope, actorId: string) =>
-    durableObject(
+  const owner = async (scope: BrowserScope, actorId: string) => {
+    await createOwnersHere(env, scope);
+    return ownerObject(
       env,
       env.ACTOR_AGENT_DO,
       await runtimeRouteName("actor-agent", scope, decodeOpaqueId(actorId, "SubjectId")),
     );
+  };
   return {
     moderationReport: async (scope, context, participant, actorId) =>
       (await owner(scope, actorId)).moderationShadowReport(scope, context, participant, actorId),
@@ -1461,14 +1583,19 @@ export function composeActivationOwners(
 
 /** Talk turns run in the session actor's `ActorAgentDO`, over Workers RPC. */
 export function composeTurnOwners(
-  env: Pick<RuntimeEnvironment, "ACTOR_AGENT_DO" | "DURABLE_OBJECT_LOCATION_HINT">,
+  env: Pick<
+    RuntimeEnvironment,
+    "ACTOR_AGENT_DO" | "WORLD_DO" | "SPACE_DO" | "DURABLE_OBJECT_LOCATION_HINT" | "OWNER_CREATION"
+  >,
 ): TurnOwners {
-  const owner = async (scope: BrowserScope, actorId: string) =>
-    durableObject(
+  const owner = async (scope: BrowserScope, actorId: string) => {
+    await createOwnersHere(env, scope);
+    return ownerObject(
       env,
       env.ACTOR_AGENT_DO,
       await runtimeRouteName("actor-agent", scope, decodeOpaqueId(actorId, "SubjectId")),
     );
+  };
   return {
     talk: async (actorId, participant, context, request) =>
       (await owner(request.scope, actorId)).talk(
@@ -1664,6 +1791,7 @@ export function withIngestionPorts<T>(
     | "RUNTIME_SIGNING_SECRET"
     | "WORLD_AUTHORIZATION_DATABASE_URL"
     | "WORLD_DO"
+    | "SPACE_DO"
   >,
   operation: (ports: RuntimeIngestionPorts) => Promise<T>,
 ): Promise<T> {
@@ -1725,20 +1853,26 @@ export function withIngestionPorts<T>(
   );
 }
 
-async function submitOwnedWorldCommand(
-  env: Pick<RuntimeEnvironment, "WORLD_DO" | "DURABLE_OBJECT_LOCATION_HINT">,
+export async function submitOwnedWorldCommand(
+  env: Pick<
+    RuntimeEnvironment,
+    "WORLD_DO" | "SPACE_DO" | "DURABLE_OBJECT_LOCATION_HINT" | "OWNER_CREATION"
+  >,
   input: WorldCommandInput,
   context: TrustedContext,
+  placed?: boolean,
 ) {
+  await createOwnersHere(env, input.scope);
   const route = await runtimeRouteName("world", input.scope);
   return unwrapWorldCommandRpc(
     await callWorldOwner(() =>
-      durableObject(env, env.WORLD_DO, route).submitWorldCommand(
+      ownerObject(env, env.WORLD_DO, route).submitWorldCommand(
         input,
         context,
         undefined,
         currentTrace()?.traceId,
         currentTrace()?.spanId,
+        placed,
       ),
     ),
   );
@@ -1746,14 +1880,14 @@ async function submitOwnedWorldCommand(
 
 /** A live world's look, from the space owner that keeps its place in memory. */
 async function lookFromOwner(
-  env: Pick<RuntimeEnvironment, "SPACE_DO" | "DURABLE_OBJECT_LOCATION_HINT">,
+  env: Pick<RuntimeEnvironment, "SPACE_DO" | "DURABLE_OBJECT_LOCATION_HINT" | "OWNER_CREATION">,
   scope: RuntimeScope,
   context: TrustedContext,
 ) {
   const route = await runtimeRouteName("space", scope);
   return unwrapWorldCommandRpc(
     await callWorldOwner(() =>
-      durableObject(env, env.SPACE_DO, route).lookAround!(
+      ownerObject(env, env.SPACE_DO, route).lookAround!(
         scope,
         context,
         currentTrace()?.traceId,
@@ -2196,10 +2330,15 @@ export interface RuntimeEnvironment {
   /** The local world's fixed name to its desk; a deployed world signs as its `RUNTIME_ORIGIN`. */
   readonly MEDIA_DESK_ISSUER?: string;
   /**
-   * The Cloudflare location hint new Durable Objects are created at: the database's region, so an
-   * owner's many sequential statements stay in that region.
+   * The Cloudflare location hint of the database's region. Durable Objects are created with it so
+   * that an owner's many sequential statements stay in that region, where `OWNER_CREATION` says so.
    */
   readonly DURABLE_OBJECT_LOCATION_HINT?: string;
+  /**
+   * How new Durable Objects are given their place: `worker`, the default, creates them without a
+   * hint from the Worker that Cloudflare runs beside the database; `hint` always sends the hint.
+   */
+  readonly OWNER_CREATION?: string;
   /** Optional secret: a JSON object mapping each shared-key issuer to its base64url key. */
   readonly TRUSTED_ISSUER_KEYS?: string;
   readonly HYPERDRIVE?: HyperdriveBinding;
@@ -2245,7 +2384,9 @@ export interface RuntimeEnvironment {
       | "resumeWorldCommand"
       | "readVisitorLease"
       | "replaceVisitorLease"
-    >
+    > &
+      Partial<Pick<WorldDO, "present">> &
+      Partial<ReplaceableOwner>
   >;
   readonly SPACE_DO: DurableObjectNamespace<
     Pick<
@@ -2269,11 +2410,18 @@ export interface RuntimeEnvironment {
           | "mayRest"
           | "lookAround"
           | "withdrawGoneMedia"
+          | "takeOver"
+          | "present"
         >
-      >
+      > &
+      Partial<ReplaceableOwner>
   >;
   /** The published private game's guest play (`hosted-private-games.ts`); unbound, none is served. */
-  readonly PRIVATE_GAME_DO?: DurableObjectNamespace<Pick<PrivateGameDO, "fetch">>;
+  readonly PRIVATE_GAME_DO?: DurableObjectNamespace<
+    Pick<PrivateGameDO, "fetch"> &
+      Partial<Pick<PrivateGameDO, "takeGames" | "takeOver" | "gamesSeat">> &
+      Partial<ReplaceableOwner>
+  >;
   /** Exact deployment-approved HTTPS callback for owner Events. */
   readonly MCP_EVENT_WEBHOOK_URL?: string;
   /** Retained credential owner; never exposed as a public route. */
@@ -2299,7 +2447,9 @@ export interface RuntimeEnvironment {
       | "wakeTriageReport"
       | "moderationShadowReport"
       | "toolCompleted"
-    >
+    > &
+      Partial<Pick<ActorAgentDO, "takeOver">> &
+      Partial<ReplaceableOwner>
   >;
   readonly WORLD_REACTIONS_QUEUE: QueueBinding;
   readonly COGNITIVE_INDEXING_QUEUE: BatchQueueBinding;
@@ -2480,7 +2630,7 @@ function guestIssuer(env: RuntimeEnvironment): TrustedIssuerPort | undefined {
       const headers = new Headers(request.headers);
       headers.set(ADMITTED_HEADER, "1");
       return servePrivateGames(new Request(request, { headers }), env, (digest) =>
-        durableObject(env, games, digest),
+        ownerObject(env, games, digest),
       );
     },
     origin,
@@ -2824,7 +2974,7 @@ function composeGuardedResearch(
         target.scope,
         decodeOpaqueId(target.actorId, "SubjectId"),
       );
-      await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(
+      await ownerObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(
         target,
         currentTrace()?.traceId,
         currentTrace()?.spanId,
@@ -2869,15 +3019,47 @@ function composeGuardedMcpOperator(
   };
 }
 
-/** One published private-game definition's games (`hosted-private-games.ts`), named by its digest. */
-class PrivateGameDO extends DurableObject<RuntimeEnvironment> {
+/** Set while a copy of the games waits to be told that it is the owner's: the seat it came from. */
+const GAME_COPY_KEY = "game-copy";
+/** Decision: far longer than any hand-over; a copy whose hand-over died is then deleted. */
+const GAME_COPY_CHECK_MS = 60 * 60 * 1000;
+/** Decision: a character's answer takes seconds; a guest's request behind it waits as long at most. */
+const GAME_DRAIN_MS = 10_000;
+/** Decision: as long again for the copy. Games that take longer stay where they are. */
+const GAME_COPY_MS = 10_000;
+/** Decision: outlasts a healthy hand-over, and bounds a broken one's delay to about this. */
+const GAME_HAND_OVER_RETRY_MS = 5_000;
+
+/**
+ * One published private-game definition's games (`hosted-private-games.ts`), named by its digest. Its
+ * SQLite storage is the games' only record, so a replaced owner copies it to the new one first
+ * (`storage-copy.ts`); `owner_placements` decides who the owner is, as for the world's others.
+ */
+class PrivateGameDO extends DurableObject<RuntimeEnvironment> implements ReplaceableOwner {
   private readonly host: PrivateGameHost;
+  private readonly seat: OwnerSeat;
 
   constructor(
-    state: ConstructorParameters<typeof PrivateGameHost>[0],
-    environment: RuntimeEnvironment,
+    private readonly state: ConstructorParameters<typeof PrivateGameHost>[0] &
+      Pick<DurableObjectState, "id"> & {
+        readonly storage: DurableObjectState["storage"] & CopiedStorage;
+      },
+    private readonly environment: RuntimeEnvironment,
   ) {
     super(state, environment);
+    this.seat = new OwnerSeat({
+      kind: "private-game",
+      name: state.id.name,
+      storage: state.storage,
+      connect: (work) => runtimeConnection(environment)(work),
+      metrics: () => analyticsEngineMetrics(environment.METRICS),
+      logger: () => runtimeLogger(environment),
+      keepAlive: waitUntil,
+      measures: () => environment.HYPERDRIVE !== undefined && measuresOwners(environment),
+      colo: () => this.dataCenter(),
+      roundTrip: () => runtimeConnection(environment)((client) => databaseRoundTrip(client)),
+      passOn: (_scope, seat) => this.passOn(seat),
+    });
     this.host = new PrivateGameHost(
       state,
       environment,
@@ -2887,12 +3069,169 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> {
     );
   }
 
-  fetch(request: Request): Promise<Response> {
-    return this.host.fetch(request);
+  async fetch(request: Request): Promise<Response> {
+    let leave: () => void;
+    try {
+      leave = await this.seat.enter();
+    } catch (error) {
+      const moved = OwnerMovedError.read(error);
+      if (moved === undefined) throw error;
+      return new Response(null, { status: 421, headers: { [OWNER_SEAT_HEADER]: moved.seat } });
+    }
+    try {
+      const response = await this.host.fetch(request);
+      if (this.host.world !== undefined)
+        this.seat.watch(this.host.world as PlacedOwner["scope"], this.seat.route ?? null);
+      return response;
+    } finally {
+      leave();
+    }
   }
 
-  alarm(): Promise<void> {
-    return this.host.alarm();
+  async alarm(): Promise<void> {
+    let leave: () => void;
+    try {
+      leave = await this.seat.enter();
+    } catch (error) {
+      if (OwnerMovedError.read(error) === undefined) throw error;
+      if (!this.seat.retired) await this.wakeIn(GAME_HAND_OVER_RETRY_MS);
+      return;
+    }
+    try {
+      if (await this.isOwner()) await this.host.alarm();
+    } finally {
+      leave();
+    }
+  }
+
+  protected dataCenter(): Promise<string> {
+    return observePlacement();
+  }
+
+  private wakeIn(ms: number): Promise<void> {
+    return this.state.storage.setAlarm(toPlatform(now() + ms));
+  }
+
+  private object(seat: string | null) {
+    const games = this.environment.PRIVATE_GAME_DO;
+    if (games === undefined) throw new Error("private game hand-over unavailable");
+    return durableObject(this.environment, games, ownerObjectName(this.seat.route ?? "", seat));
+  }
+
+  async measureOwner(scope: RuntimeScope, context: TrustedContext) {
+    assertWorldCommandContext(context, scope, OPERATE_GRANT);
+    await this.seat.held();
+    return this.seat.measure();
+  }
+
+  /**
+   * Gives these games to the new owner in `next` (issue 2072). Every request before it is answered
+   * here and every request behind it waits, so the copy is whole and nothing is played twice.
+   */
+  async handOver(
+    scope: RuntimeScope,
+    context: TrustedContext,
+    from: string | null,
+    next: string,
+    measurement: OwnerMeasurement,
+  ): Promise<"replaced" | "busy"> {
+    assertWorldCommandContext(context, scope, OPERATE_GRANT);
+    await this.seat.held();
+    if (this.seat.seat !== from) return "busy";
+    const to = moveTo(scope, context, next, measurement);
+    await this.host.pause(true);
+    try {
+      return await this.seat.give(
+        scope,
+        to,
+        async (placements, authorization) => {
+          const { route } = this.seat;
+          const placed = await placements.find(authorization, scope, route ?? "");
+          if (route === undefined || placed?.kind !== "private-game")
+            throw new Error("private game owner placement unavailable");
+          await placements.replace(authorization, this.seat.owner(scope, route), to);
+        },
+        { drainMs: GAME_DRAIN_MS, ready: () => this.copyTo(next) },
+      );
+    } finally {
+      await this.host.pause(false);
+    }
+  }
+
+  /** Copies the whole store to the new object; false when that takes too long. */
+  private async copyTo(next: string): Promise<boolean> {
+    const target = this.object(next);
+    if (target.takeGames === undefined) throw new Error("private game hand-over unavailable");
+    const until = now() + GAME_COPY_MS;
+    for (const part of storageCopy(this.state.storage)) {
+      if (now() > until) return false;
+      await target.takeGames(part, this.seat.seat);
+    }
+    // Should this object die from here on, its alarm asks whose the seat is and passes the rest on.
+    await this.wakeIn(GAME_HAND_OVER_RETRY_MS);
+    return true;
+  }
+
+  /** One part of the copy, in a new object. Until the seat is known to be its own, it does no work. */
+  async takeGames(part: StorageCopyPart, from: string | null): Promise<void> {
+    const { storage } = this.state;
+    if (part.kind === "schema") {
+      if (holdsTables(storage)) throw new Error("a private game's copy needs an empty store");
+      await storage.put(GAME_COPY_KEY, { from });
+      await this.wakeIn(GAME_COPY_CHECK_MS);
+    }
+    takeStorageCopy(storage, part);
+  }
+
+  /** The new owner's first work: the old one has given its seat, and drops its games after this. */
+  async takeOver(): Promise<void> {
+    const leave = await this.seat.enter();
+    try {
+      await this.state.storage.delete(GAME_COPY_KEY);
+      await this.host.schedule();
+    } finally {
+      leave();
+    }
+  }
+
+  /** The seat of these games' owner, as this object knows it. */
+  async gamesSeat(): Promise<string | null> {
+    try {
+      await this.seat.held();
+      return this.seat.seat;
+    } catch (error) {
+      const moved = OwnerMovedError.read(error);
+      if (moved === undefined) throw error;
+      return moved.seat;
+    }
+  }
+
+  /** Whether the games here are the owner's. A copy whose hand-over never ended is deleted. */
+  private async isOwner(): Promise<boolean> {
+    const { storage } = this.state;
+    const copy = await storage.get<{ readonly from: string | null }>(GAME_COPY_KEY);
+    if (copy === undefined) return true;
+    let seat: string | null | undefined;
+    try {
+      seat = await this.object(copy.from).gamesSeat?.();
+    } catch {
+      /* Asked again at the next alarm. */
+    }
+    if (seat === undefined) {
+      await this.wakeIn(GAME_COPY_CHECK_MS);
+      return false;
+    }
+    if (seat !== this.seat.seat) dropTables(storage);
+    await storage.delete(GAME_COPY_KEY);
+    return seat === this.seat.seat;
+  }
+
+  private async passOn(seat: string): Promise<void> {
+    const next = this.object(seat);
+    if (next.takeOver === undefined) throw new Error("private game hand-over unavailable");
+    await next.takeOver();
+    dropTables(this.state.storage);
+    await this.state.storage.deleteAlarm();
   }
 }
 
@@ -3093,7 +3432,7 @@ function composeOwnedMcpOperator(
           },
           decodeOpaqueId(actorId, "SubjectId"),
         );
-        await durableObject(env, env.ACTOR_AGENT_DO, route).reconcileCapabilities(revision);
+        await ownerObject(env, env.ACTOR_AGENT_DO, route).reconcileCapabilities(revision);
       }
     },
   });
@@ -3408,7 +3747,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         );
         const canonicalScope = { ...scope, spaceId: canonical.spaceId };
         const route = await runtimeRouteName("space", canonicalScope);
-        const stub = durableObject(env, env.SPACE_DO, route);
+        const stub = ownerObject(env, env.SPACE_DO, route);
         if (stub.advanceLocalClock === undefined)
           throw new Error("local clock advance unavailable");
         // Called on the stub itself: an RPC method taken off its stub is not callable.
@@ -3444,8 +3783,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   const startRoutes =
     startDeployment || pathname === "/v1/runtime/qualification/wave3/routes/start";
   const placement = pathname === "/v1/runtime/qualification/busy-place/placement";
+  const creation = OWNER_PLACEMENT_PROBE.exec(pathname)?.[1];
   if (
     placement ||
+    creation ||
     load ||
     wave8 ||
     services ||
@@ -3474,9 +3815,23 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       if (placement)
         return Response.json(
           {
-            ...(await qualifyPlacement(owner, (name) => durableObject(env, env.SPACE_DO, name))),
+            ...(await qualifyPlacement(owner, (name) => ownerObject(env, env.SPACE_DO, name))),
             locationHint: env.DURABLE_OBJECT_LOCATION_HINT,
           },
+          { headers: { "cache-control": "no-store" } },
+        );
+      if (creation)
+        return Response.json(
+          creation === "caller"
+            ? {
+                databaseRoundTripMs: await withHyperdrivePostgreSqlClient(
+                  env.HYPERDRIVE?.connectionString ?? "",
+                  (client) => databaseRoundTrip(client),
+                ),
+              }
+            : await qualifyOwnerPlacement(owner, (name) =>
+                durableObject(env, env.SPACE_DO, name, creation),
+              ),
           { headers: { "cache-control": "no-store" } },
         );
       if (load || services || wave8) {
@@ -3525,7 +3880,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           request.headers.get("x-qualification-candidate"),
           startRoutes,
           staging ? env.QUALIFICATION_VERSION?.id : "hosted only",
-          (name) => durableObject(env, env.SPACE_DO, name),
+          (name) => ownerObject(env, env.SPACE_DO, name),
         );
         return Response.json(
           deployment
@@ -3581,7 +3936,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           target.scope,
           decodeOpaqueId(target.actorId, "SubjectId"),
         );
-        await durableObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(
+        await ownerObject(env, env.ACTOR_AGENT_DO, route).toolCompleted(
           target,
           currentTrace()?.traceId,
           currentTrace()?.spanId,
@@ -3643,13 +3998,41 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             await env.WORLD_REACTIONS_QUEUE.send(message);
           },
           (world) => reconcileWorldReactions(env, world),
+          (scope, context, route) => {
+            const namespaces = {
+              world: env.WORLD_DO,
+              space: env.SPACE_DO,
+              "actor-agent": env.ACTOR_AGENT_DO,
+              "private-game": env.PRIVATE_GAME_DO,
+            };
+            const replaceable = (kind: PlacedOwnerKind) => {
+              const namespace = namespaces[kind];
+              if (namespace === undefined) throw new Error("owner replacement unavailable");
+              return namespace as DurableObjectNamespace<Partial<ReplaceableOwner>>;
+            };
+            return planOwnerReplacement(
+              {
+                recorded: (name) =>
+                  new PostgreSqlOwnerPlacements(client).find(
+                    worldAuthorization(context),
+                    scope,
+                    name,
+                  ),
+                owner: (kind, name) => ownerObject(env, replaceable(kind), name),
+                object: (kind, name) => durableObject(env, replaceable(kind), name),
+              },
+              scope,
+              context,
+              route,
+            );
+          },
         ),
       ),
     );
   const privateWorlds = privateWorldsPort(
     (operation) => withHyperdrivePostgreSqlClient(connection, operation),
     async (scope) => {
-      const stub = durableObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
+      const stub = ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
       if (stub.attend === undefined) throw new Error("the world's clock is unavailable");
       await stub.attend(scope);
     },
@@ -3657,7 +4040,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       const route = await runtimeRouteName("space", scope);
       unwrapWorldCommandRpc(
         await callWorldOwner(() =>
-          durableObject(env, env.SPACE_DO, route).liveThrough!(
+          ownerObject(env, env.SPACE_DO, route).liveThrough!(
             scope,
             context,
             currentTrace()?.traceId,
@@ -3677,7 +4060,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       try {
         const route = await runtimeRouteName("space", scope);
         const rested = await callWorldOwner(() =>
-          durableObject(env, env.SPACE_DO, route).mayRest!(scope),
+          ownerObject(env, env.SPACE_DO, route).mayRest!(scope),
         );
         if (rested) await privateWorlds.arrive(scope, context);
         return;
@@ -3718,17 +4101,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       },
       // Without the secret that names them no words are held apart, so none can be written.
       ...(env.RUNTIME_SIGNING_SECRET && {
-        writings: {
-          id: heldWordsId(env.RUNTIME_SIGNING_SECRET),
-          hold: (scope, context, writing, words) =>
-            withHyperdrivePostgreSqlClient(connection, (client) =>
-              holdMediaWriting(client, worldAuthorization(context), scope, writing, words),
-            ),
-          drop: (scope, context, writing) =>
-            withHyperdrivePostgreSqlClient(connection, (client) =>
-              dropMediaWriting(client, worldAuthorization(context), scope, writing),
-            ),
-        },
+        writings: { id: heldWordsId(env.RUNTIME_SIGNING_SECRET) },
       }),
       eraseTorn: async (thing) => {
         const ports = mediaGonePorts(env);
@@ -3759,7 +4132,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             : {}),
         });
         const route = await runtimeRouteName("space", scope);
-        const stub = durableObject(env, env.SPACE_DO, route);
+        const stub = ownerObject(env, env.SPACE_DO, route);
         if (stub.fetch === undefined) return new Response(null, { status: 503 });
         return stub.fetch(
           new Request("https://scene.internal/v1/projection", {
@@ -4220,30 +4593,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               eventIds,
             ),
           ),
-        prepare: (input, principalId, externalIdentityId) =>
-          withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => {
-            const authorization = {
-              tenantId: input.scope.tenantId,
-              principalId,
-              correlationId: input.command.context.correlationId,
-              privacyCeiling: NO_PRIVACY_CEILING,
-            };
-            const { tenantMember, standing } = await owner.reader.callerStanding(
-              authorization,
-              input.scope,
-              externalIdentityId,
-            );
-            if (!tenantMember) return { tenantMember: false, ready: false };
-            const stamp = standing === undefined ? {} : { standing };
-            const stored = await owner.stored(input, principalId);
-            if (stored !== undefined) return { tenantMember: true, ready: true, stored, ...stamp };
-            return {
-              tenantMember: true,
-              ready: await owner.reader.isReady(authorization, input.scope),
-              mode: await owner.mode(input.scope, authorization),
-              ...stamp,
-            };
-          }),
+        prepare: (input, principalId, externalIdentityId, screening) =>
+          withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.prepare(input, principalId, externalIdentityId, screening),
+          ),
         deny: (input, principalId, denial) =>
           withCommandOwner(
             env.HYPERDRIVE?.connectionString ?? "",
@@ -4254,7 +4607,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.prepareBuilt(scope, principalId, commandId, build, options),
           ),
-        submit: (input, context) => submitOwnedWorldCommand(env, input, context),
+        submit: (input, context, placed) => submitOwnedWorldCommand(env, input, context, placed),
         plainLine: (scope, context, actorId) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readPlainLine(client, worldAuthorization(context), scope, actorId),
@@ -4265,7 +4618,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           ),
       },
       getSpace(routeName: string, scope: RuntimeScope): PortableSpaceDO {
-        const stub = durableObject(env, env.SPACE_DO, routeName);
+        const stub = ownerObject(env, env.SPACE_DO, routeName);
         // The portable binding names a concrete shell. Only this provider seam
         // adapts its two used methods to RPC; no portable signature is changed.
         return {
@@ -4344,6 +4697,7 @@ const verifyTicketCaller =
 
 export default {
   async fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
+    runsBesideDatabase();
     const url = new URL(request.url);
     const games = env.PRIVATE_GAME_DO;
     // A caller with no credential plays as a guest; a preflight is answered by CORS below.
@@ -4366,7 +4720,7 @@ export default {
         return servePrivateGames(
           admitted,
           env,
-          games && ((digest) => durableObject(env, games, digest)),
+          games && ((digest) => ownerObject(env, games, digest)),
         );
       })();
     }
@@ -4410,7 +4764,7 @@ export default {
               const headers = new Headers(inner.headers);
               headers.set(ADMITTED_HEADER, "1");
               return servePrivateGames(new Request(inner, { headers }), env, (digest) =>
-                durableObject(env, games, digest),
+                ownerObject(env, games, digest),
               );
             },
             // Shared play's runtime calls, admitted above with the rest of the exchange; each
@@ -4626,7 +4980,7 @@ function runtimeStatePorts(env: RuntimeEnvironment): RuntimeStatePorts {
   return {
     owner: async (scope, context) => {
       const name = await runtimeRouteName("space", scope);
-      const owner = durableObject(env, env.SPACE_DO, name);
+      const owner = ownerObject(env, env.SPACE_DO, name);
       if (owner.runtimeState === undefined) throw new Error("space owner runtime state required");
       return owner.runtimeState(scope, context);
     },
@@ -5057,7 +5411,7 @@ export async function hintPerceivers(
           },
           decodeOpaqueId(actorId, "SubjectId"),
         );
-        await durableObject(env, env.ACTOR_AGENT_DO, route).hintActivations();
+        await ownerObject(env, env.ACTOR_AGENT_DO, route).hintActivations();
       }),
     );
   };
@@ -5133,7 +5487,7 @@ export function activationHintNotifier(
               },
               decodeOpaqueId(actorId, "SubjectId"),
             );
-            await durableObject(env, env.ACTOR_AGENT_DO, route).hintActivations();
+            await ownerObject(env, env.ACTOR_AGENT_DO, route).hintActivations();
           }),
         );
       };

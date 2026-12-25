@@ -3,11 +3,10 @@ import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import type { lookAsVisitor, VisitorMap, VisitorObserver } from "@clockgrove/kernel";
 import type {
-  currentVisitorAnchor,
-  currentVisitorSenses,
   InstalledWorldResources,
   PlaceGlance,
   PostgreSqlClient,
+  visitorHeard,
 } from "@clockgrove/persistence";
 
 /**
@@ -41,18 +40,10 @@ export interface PublicVisitor {
   readonly kind: "visitor";
 }
 
-/** A sound change as the journal recorded it: which sound, where it was heard and from which exit. */
-export interface HeardChange {
-  readonly soundId: string;
-  readonly spaceId: SpaceId;
-  readonly exit: string | undefined;
-}
-
-/** Where the visitor is and what they have sensed. */
+/** Where the visitor is and what they know, as the world's state says it. */
 export interface Standing {
   readonly anchor: SpaceId | null;
-  readonly history: Awaited<ReturnType<typeof currentVisitorSenses>> | undefined;
-  readonly changed: ReadonlyMap<string, HeardChange>;
+  readonly observer: VisitorObserver;
 }
 
 /** What the pack's map becomes this persona's by. */
@@ -66,14 +57,15 @@ export interface MapSight {
 /** What the visitor sees by: the map as it is to them, where they stand, hold and have found. */
 export interface Sight extends Standing {
   readonly policy: VisitorMap;
-  readonly observer: VisitorObserver;
-  readonly possessions: PlaceGlance["possessions"];
+  readonly possessions: PlaceGlance["view"]["possessions"];
+  /** The other visitors standing where they are. */
+  readonly beside: PlaceGlance["view"]["beside"];
 }
 
 interface Read {
   readonly client: PostgreSqlClient;
   readonly authorization: RuntimeAuthorizationContext;
-  readonly visitor: Parameters<typeof currentVisitorAnchor>[2] & {
+  readonly visitor: Parameters<typeof visitorHeard>[2] & {
     readonly personaId: WorldPersonaId;
   };
   /** The partition head everything is read through. */
