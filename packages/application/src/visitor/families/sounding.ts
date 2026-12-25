@@ -222,6 +222,7 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
             : undefined,
         ),
         hint: HINT,
+        everywhere: true,
       }),
     );
   },

@@ -44,6 +44,8 @@ export interface VisitorOffer {
   readonly invited?: ListedInvitations;
   /** It names something a look does not show, so nothing suggests it: only their own words can. */
   readonly unseen?: true;
+  /** It is open wherever anyone stands, so it is no answer to someone looking for what to do here. */
+  readonly everywhere?: true;
 }
 
 /** Who was invited into a room when an act was listed. */
