@@ -108,7 +108,7 @@ function gitOutput(root, args, input) {
   return execFileSync("git", args, { cwd: root, input, maxBuffer: 64 * 1024 * 1024 });
 }
 // The texts of `names` at a commit, by name; a file the commit does not hold is left out.
-function textsAt(root, revision, names) {
+export function textsAt(root, revision, names) {
   const requests = names.map((name) => `${revision}:${name}\n`).join("");
   const output = gitOutput(root, ["cat-file", "--batch"], requests);
   const texts = {};
