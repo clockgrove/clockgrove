@@ -44,7 +44,7 @@ export function visitorPlace(
   request: JournalExecuteRequest,
   behavior: WorldBehaviorPack["policy"],
   locked: LockedPartitionState,
-  world: Pick<WorldState, "commons" | "plots" | "simulationTime" | "trades">,
+  world: Pick<WorldState, "commons" | "orders" | "plots" | "simulationTime" | "trades">,
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
   const personaId = request.authorityDecision.inputs.personaId!;

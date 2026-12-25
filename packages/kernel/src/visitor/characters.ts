@@ -1,8 +1,9 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import { taskBodies, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import { orderCarriedBy, taskBodies, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import { bodyKind, bodyOf, type CarryingMap, capital, thingName } from "./loads.js";
 import type { VisitorMap } from "./map.js";
-import type { MobilityState } from "./possessions.js";
+import type { MobilityState, Visitor } from "./possessions.js";
+import { visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
 
 type Exit = VisitorMap["spaces"][number]["exits"][number];
@@ -34,7 +35,7 @@ export function heldByCharacter(possessions: MobilityState["possessions"], id: O
     .sort();
 }
 
-/** Why someone who has promised to go somewhere, or is led by them, takes on nothing else first. */
+/** Why someone who promised to go somewhere, or was sent, or is led by them, takes on nothing else first. */
 export function promisedDenial(
   policy: VisitorMap,
   state: WorldState,
@@ -42,6 +43,8 @@ export function promisedDenial(
   /** What to call them, when the visitor has not found them. */
   who = personName(policy, id),
 ) {
+  if (orderCarriedBy(state, id))
+    return `${who} is on an errand for someone, and will do nothing else first.`;
   for (const promise of state.promises ?? []) {
     if (!promise.task) continue;
     if (promise.promisorId === id)
@@ -98,4 +101,49 @@ export function climbDenial(
 ) {
   if (!exit.way?.climb || bodyOf(policy, bodyKind(body)).hands > 0) return undefined;
   return `${who} has no hands to climb ${exit.name} with.`;
+}
+
+/** Decision: who rests, or looks for food or water, goes five world minutes later. */
+export const LATER_MS = 300_000n;
+
+/** What a character is about that it finishes before it goes anywhere. */
+export function busyWith({ movement, selectedAction }: WorldEntity): string | undefined {
+  if (movement?.status === "active") return "walking somewhere";
+  switch (selectedAction?.kind) {
+    case "rest":
+      return "resting";
+    case "seek-food":
+      return "looking for food";
+    case "seek-water":
+      return "looking for water";
+    default:
+      return undefined;
+  }
+}
+
+/** The character or animal `characterId` names, where the visitor stands and can tell them. */
+export function characterHere(
+  policy: VisitorMap,
+  state: WorldState,
+  { personaId, spaceId, senses }: Pick<Visitor, "personaId" | "spaceId" | "senses">,
+  characterId: ObjectId,
+) {
+  const unseen = visitorTargetDenial(
+    policy,
+    state,
+    spaceId,
+    characterId,
+    senses && { personaId, senses },
+  );
+  if (unseen) return unseen;
+  const character = state.entities.find(({ objectId }) => objectId === characterId);
+  return character?.spaceId === spaceId &&
+    visitorItemById(policy, characterId) &&
+    isCharacter(character)
+    ? ({ ok: true, character } as const)
+    : ({
+        ok: false,
+        code: "target-unreachable",
+        reason: "Choose a character or an animal here.",
+      } as const);
 }

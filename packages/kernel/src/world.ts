@@ -116,6 +116,7 @@ export type {
   LeadKernelInput,
   LeadPayload,
   MovementKernelInput,
+  OrderFacts,
   OutOfReach,
   PolicyProposalPayload,
   PortalKernelInput,

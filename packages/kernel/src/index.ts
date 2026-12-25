@@ -63,7 +63,7 @@ export * from "./systems/wellbeing/index.js";
 export * from "./time.js";
 export * from "./together.js";
 export * from "./transition.js";
-export { isCharacter } from "./visitor/characters.js";
+export { isCharacter, LATER_MS } from "./visitor/characters.js";
 export { commonsVisitorMap } from "./visitor/commons-map.js";
 export * from "./visitor/effects.js";
 export * from "./visitor/families.js";

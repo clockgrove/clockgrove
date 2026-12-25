@@ -6,17 +6,14 @@ import type {
   SpatialFrameId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
+import { movementCompletionTime, relocated, withContents } from "@clockgrove/domain";
 import {
-  movementCompletionTime,
-  relocated,
-  type WorldEntity,
-  withContents,
-} from "@clockgrove/domain";
-import {
+  busyWith,
+  characterHere,
   climbDenial,
   giftDenial,
   heldByCharacter,
-  isCharacter,
+  LATER_MS,
   mannerOf,
   namesThing,
   onLead,
@@ -31,7 +28,6 @@ import { bodyKind, thingName } from "../loads.js";
 import type { AskedActKind, ObjectUse } from "../map.js";
 import { decideVisitorMobility } from "../mobility.js";
 import type { InstalledMap, MobilityAction, MobilityState, Visitor } from "../possessions.js";
-import { visitorTargetDenial } from "../reach.js";
 import { visitorItemById } from "../things.js";
 
 type Recipient = Extract<MobilityAction, { kind: "give" }>["recipient"];
@@ -47,24 +43,6 @@ export type AskedAct =
       readonly targetId: ObjectId;
       readonly use: ObjectUse;
     };
-
-/** Decision: who rests, or looks for food or water, goes five world minutes later. */
-export const LATER_MS = 300_000n;
-
-/** What a character is about that it finishes before it goes anywhere. */
-function busyWith({ movement, selectedAction }: WorldEntity): string | undefined {
-  if (movement?.status === "active") return "walking somewhere";
-  switch (selectedAction?.kind) {
-    case "rest":
-      return "resting";
-    case "seek-food":
-      return "looking for food";
-    case "seek-water":
-      return "looking for water";
-    default:
-      return undefined;
-  }
-}
 
 /** `senses` with what `from` has found out known to `to`. */
 const knownTo = (senses: VisitorSenses, from: WorldPersonaId, to: WorldPersonaId) => ({
@@ -104,22 +82,9 @@ export function decideAskedAct(
   const { personaId, spaceId, senses } = visitor;
   const refuse = <C extends string>(code: C, reason: string) =>
     ({ ok: false, code, reason }) as const;
-  const unseen = visitorTargetDenial(
-    policy,
-    state,
-    spaceId,
-    characterId,
-    senses && { personaId, senses },
-  );
-  if (unseen) return unseen;
-  const character = state.entities.find(({ objectId }) => objectId === characterId);
-  if (
-    !character ||
-    character.spaceId !== spaceId ||
-    !visitorItemById(policy, characterId) ||
-    !isCharacter(character)
-  )
-    return refuse("target-unreachable", "Choose a character or an animal here.");
+  const met = characterHere(policy, state, visitor, characterId);
+  if (!met.ok) return met;
+  const { character } = met;
   const who = personName(policy, characterId);
   const manner = mannerOf(policy, characterId);
   const declined = (reason: string) => refuse("declined", reason);

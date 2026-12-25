@@ -33,7 +33,11 @@ export function burningSpaces(state: WorldState | ThingLookup, senses: VisitorSe
 }
 
 /** Rooms whose darkness each call judges against the flames burning at that moment. */
-export function lighting(policy: VisitorMap, state: WorldState, senses: VisitorSenses) {
+export function lighting(
+  policy: VisitorMap,
+  state: WorldState | ThingLookup,
+  senses: VisitorSenses,
+) {
   let flames: Set<string> | undefined;
   let lit: Set<string> | undefined;
   const burning = () => {
@@ -73,7 +77,7 @@ export function lighting(policy: VisitorMap, state: WorldState, senses: VisitorS
 export function visitorDark(
   policy: VisitorMap,
   spaceId: string,
-  state: WorldState | undefined,
+  state: WorldState | ThingLookup | undefined,
   senses: VisitorSenses = emptyVisitorSenses,
 ) {
   if (!state) return !!op(indexedSpaces(policy).get(spaceId))?.dark;

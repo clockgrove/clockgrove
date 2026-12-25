@@ -1,5 +1,14 @@
 import type { ContainmentPayload, MovementCommandType, WorldEntity } from "@clockgrove/domain";
 
+/** What the carriers of orders do as time passes. */
+const ORDER_STEP_TYPES: readonly string[] = Object.freeze([
+  "order.moved",
+  "order.tried",
+  "order.held",
+  "order.stopped",
+  "order.arrived",
+  "order.reported",
+]);
 /**
  * The events of the world time a movement or portal command passes (see `runWorld`): the events
  * `world.advance` emits for its time, other than `time.advanced`.
@@ -7,6 +16,7 @@ import type { ContainmentPayload, MovementCommandType, WorldEntity } from "@cloc
 export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
   "social.promise-kept",
   "social.promise-expired",
+  ...ORDER_STEP_TYPES,
   "environment.phase-changed",
   "weather.transitioned",
   "exposure.threshold-crossed",
@@ -48,6 +58,7 @@ export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
 export const WORLD_COMMAND_AUTHORITY_EVENTS: readonly string[] = Object.freeze([
   "social.promise-kept",
   "social.promise-expired",
+  ...ORDER_STEP_TYPES,
   "weather.changed",
   "needs.changed",
   "routine.selected",

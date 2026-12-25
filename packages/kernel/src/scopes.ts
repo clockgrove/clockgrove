@@ -3,6 +3,7 @@ import { taskThings, type WorldBehaviorPolicy, type WorldState } from "@clockgro
 import type { PlaceSeeds } from "./live-world/world-rows.js";
 import { compareSchedules, type ScheduledItem } from "./scheduler.js";
 import type { WorldKernelInput } from "./world/input.js";
+import { orderReads } from "./world/orders.js";
 
 /**
  * What each kind of world command reads, for its registration's `scope`
@@ -67,20 +68,27 @@ export const confrontationScope: Scope = (payload, input) => {
 
 /**
  * Whoever has promised to go somewhere by `through`, with what they hold: they go at their time, and
- * what is in any of those goes too. At most the first `most`, in the order they go. A command that
- * does not pass a promise's deadline reads nothing of it.
+ * what is in any of those goes too. At most the first `most`, in the order they go; and so for whoever
+ * carries an order on by then, with what it asks about. A command that does not pass a promise's
+ * deadline or an order's next step reads nothing of it.
  */
-const goingBy = (input: WorldKernelInput, through: unknown, most?: number): readonly string[] =>
-  typeof through !== "bigint"
-    ? []
-    : (headerOf(input).promises ?? [])
-        .filter(({ task, deadline }) => task !== undefined && deadline <= through)
-        .sort(
-          (left, right) =>
-            Number(left.deadline > right.deadline) - Number(left.deadline < right.deadline),
-        )
-        .slice(0, most)
-        .flatMap(taskThings);
+const goingBy = (input: WorldKernelInput, through: unknown, most?: number): readonly string[] => {
+  if (typeof through !== "bigint") return [];
+  const { promises = [], orders = [] } = headerOf(input);
+  return [
+    ...orders.flatMap((order) =>
+      order.nextAt !== null && order.nextAt <= through ? orderReads(order) : [],
+    ),
+    ...promises
+      .filter(({ task, deadline }) => task !== undefined && deadline <= through)
+      .sort(
+        (left, right) =>
+          Number(left.deadline > right.deadline) - Number(left.deadline < right.deadline),
+      )
+      .slice(0, most)
+      .flatMap(taskThings),
+  ];
+};
 
 /**
  * A walk or a passage: the mover's room, and what time changes while they are on their way, which is

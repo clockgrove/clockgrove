@@ -1,20 +1,25 @@
 import {
+  orderPlace,
   type ThingWant,
   taskBodies,
+  underWay,
   type WorldEntity,
   type WorldState,
   withContents,
 } from "@clockgrove/domain";
 import {
   type LiveWorld,
+  type OrderFacts,
   type OutOfReach,
   type ThingLookup,
+  visitorDark,
   visitorItemById,
   type WorldSemanticEvent,
 } from "@clockgrove/kernel";
 import type { LivePartition } from "../live-partition.js";
 import type { VisitorHoldings } from "../visitor/mobility.js";
 import type { InstalledVisitorPolicy } from "../visitor-command.js";
+import type { LockedPartitionState } from "./types.js";
 
 /** Each thing in both states, as it was and as it is. */
 export function* thingPairs(before: WorldState, after: WorldState): Iterable<ThingPair> {
@@ -39,6 +44,17 @@ export function goneAsPromised(
 ): ReadonlySet<string> {
   return new Set(
     events.flatMap((event) => {
+      if (event.type.startsWith("order.")) {
+        const { orderId, moved, fetched } = event.payload as {
+          readonly orderId: string;
+          readonly moved?: readonly string[];
+          readonly fetched?: string;
+        };
+        // What was fetched is in the carrier's hands, and is put down where they end.
+        const { entities, orders } = before();
+        const held = fetched ?? orders?.find((order) => order.orderId === orderId)?.fetched;
+        return [...(moved ?? []), ...(held === undefined ? [] : withContents(entities, [held]))];
+      }
       if (event.type !== "social.promise-kept" || !event.payload.task) return [];
       const { entities } = before();
       return [...withContents(entities, taskBodies(event.payload, entities))];
@@ -75,6 +91,38 @@ export function outOfReach(
           );
         });
   return carried.length + fixed.length === 0 ? {} : { outOfReach: { carried, fixed } };
+}
+
+/** What a step reads beside the world for the orders under way; nothing in a world without any. */
+export function orderFacts(
+  { orders }: Pick<WorldState, "orders">,
+  thing: ThingLookup,
+  {
+    holdings,
+    visitorSenses,
+    visitorListeners,
+  }: Pick<LockedPartitionState, "holdings" | "visitorSenses" | "visitorListeners">,
+  policy: InstalledVisitorPolicy["policy"] | undefined,
+): { readonly orderFacts?: OrderFacts } {
+  const going = orders?.filter(underWay) ?? [];
+  if (going.length === 0) return {};
+  const possessions = holdings?.possessions ?? [];
+  const places = new Set(
+    going.flatMap((order) => (order.stage === "out" ? orderPlace(order) : [])),
+  );
+  return {
+    orderFacts: {
+      carried: possessions.map(({ objectId }) => objectId),
+      holding: possessions.flatMap(({ holder }) =>
+        holder.kind === "character" ? [holder.objectId] : [],
+      ),
+      dark: [...places].filter(
+        (id) => policy !== undefined && visitorDark(policy, id, thing, visitorSenses),
+      ),
+      burning: visitorSenses?.burning ?? [],
+      present: (visitorListeners ?? []).map(({ personaId, spaceId }) => ({ personaId, spaceId })),
+    },
+  };
 }
 
 /** How far a thing may move; undefined when the visitor policy says nothing of it. */

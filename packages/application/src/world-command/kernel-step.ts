@@ -53,6 +53,7 @@ import {
   everyThing,
   exceedsMobilityCeiling,
   goneAsPromised,
+  orderFacts,
   outOfReach,
   possessionsAndChanges,
   thingPairs,
@@ -241,6 +242,15 @@ export function runKernel(
             ? state.entities.find((entity) => entity.objectId === id)
             : world.thing(id),
         locked.holdings,
+        placementPolicy,
+      ),
+      ...orderFacts(
+        state,
+        (id) =>
+          world === undefined
+            ? state.entities.find((entity) => entity.objectId === id)
+            : world.thing(id),
+        locked,
         placementPolicy,
       ),
     }) as unknown as WorldKernelInput;

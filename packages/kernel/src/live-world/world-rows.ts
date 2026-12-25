@@ -746,8 +746,8 @@ function isSubsequence(keys: readonly string[], items: readonly (readonly [strin
 
 /**
  * Events whose reducer reads only the things they name, those things' place and the header, which
- * holds the clock, the weather, its environment, the surface zones, promises, trades, plots,
- * processes and confrontations; a birth also asks what the world holds elsewhere. The edits an
+ * holds the clock, the weather, its environment, the surface zones, promises, orders, trades,
+ * plots, processes and confrontations; a birth also asks what the world holds elsewhere. The edits an
  * author makes to the world itself are not among them.
  */
 const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
@@ -808,6 +808,13 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "confrontation.started",
   "confrontation.opened",
   "confrontation.resolved",
+  "order.given",
+  "order.moved",
+  "order.tried",
+  "order.held",
+  "order.stopped",
+  "order.arrived",
+  "order.reported",
   "social.promised",
   "social.promise-kept",
   "social.promise-broken",
@@ -892,6 +899,15 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
     crosses ? payload.portalId : undefined,
     isRecord(action) ? action.targetObjectId : undefined,
   ]);
+  // Whoever carries an order goes with all they hold too; a thing they put down is inside them.
+  if (event.type.startsWith("order."))
+    return {
+      named: ids([
+        payload.objectId,
+        payload.targetId,
+        ...(Array.isArray(payload.moved) ? payload.moved : []),
+      ]),
+    };
   // Someone who does what they promised goes with all they carry, to a bare spot in another room.
   if (event.type === "social.promise-kept" && event.payload.task !== undefined)
     return { named: taskThings(event.payload) };

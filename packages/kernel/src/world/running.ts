@@ -127,6 +127,7 @@ import type {
 } from "./input.js";
 import { MAX_TIME } from "./limits.js";
 import { executeWorldKernel } from "./nested.js";
+import { hearsWord, nextOrder, orderStep } from "./orders.js";
 import { processCommandId, processWorldIdentity } from "./processes.js";
 import { chooseRoutine, sameAction } from "./routine.js";
 import { decisionSchedule, decisionsOf, dispatchWorldDecision } from "./schedules.js";
@@ -427,6 +428,32 @@ export function runWorld(
       for (const actor of leaving) integrateActor(actor, at);
       emit(event("social.promise-kept", promise.deadline, promise));
       shelterChanged = true;
+    }
+    return true;
+  }
+  /** Every step of an order due at `at`, one that follows another at once too. */
+  function fireOrders(at: SimTimeMs): boolean {
+    for (let due = nextOrder(current(), at); due !== undefined; due = nextOrder(current(), at)) {
+      const { type, payload: step } = orderStep(current(), due, input.orderFacts, mover);
+      const leaving =
+        type === "order.moved"
+          ? livingActorsOf(current()).filter(({ objectId }) =>
+              (step as { moved: readonly ObjectId[] }).moved.includes(objectId),
+            )
+          : [];
+      // An arrival is heard at once by a giver who waits there, in the same step.
+      const size = leaving.reduce((sum, actor) => sum + integrationEvents(actor, at), 2);
+      if (context.eventCount() + size > payload.maxEvents) {
+        if (context.eventCount() === 0) invalid("payload.maxEvents");
+        return false;
+      }
+      for (const actor of leaving) integrateActor(actor, at);
+      emit(event(type, at, step));
+      shelterChanged = true;
+      const { orderId, objectId, spaceId } = step;
+      const order = current().orders?.find((one) => one.orderId === orderId);
+      if (type === "order.arrived" && order && hearsWord(order, input.orderFacts))
+        emit(event("order.reported", at, { orderId, objectId, spaceId }));
     }
     return true;
   }
@@ -2009,6 +2036,7 @@ export function runWorld(
             : earliest,
         undefined,
       );
+      const orderTime = nextOrder(current(), target)?.nextAt;
       const surfaceDue =
         policy.surfaces === undefined || current().surfaces === undefined
           ? null
@@ -2020,10 +2048,14 @@ export function runWorld(
         surfaceTime !== undefined && (processTime === undefined || surfaceTime <= processTime)
           ? surfaceTime
           : processTime;
-      const heldTime =
-        promiseTime !== undefined &&
-        (physicalHeldTime === undefined || promiseTime < physicalHeldTime)
+      // At one instant a promise is kept first, then orders go on, and then what is physical runs.
+      const goingTime =
+        promiseTime !== undefined && (orderTime === undefined || promiseTime <= orderTime)
           ? promiseTime
+          : orderTime;
+      const heldTime =
+        goingTime !== undefined && (physicalHeldTime === undefined || goingTime < physicalHeldTime)
+          ? goingTime
           : physicalHeldTime;
       const nextBarrier =
         heldTime !== undefined && (lifeTime === undefined || heldTime < lifeTime)
@@ -2156,13 +2188,13 @@ export function runWorld(
           ? undefined
           : schedules.find((candidate) => candidate.id === drain.dispatched?.scheduleId);
       if (item === undefined) {
-        if (promiseTime !== undefined && drain.time === promiseTime) {
-          if (!firePromises(promiseTime)) {
+        if (goingTime !== undefined && drain.time === goingTime) {
+          if (!(goingTime === promiseTime ? firePromises(goingTime) : fireOrders(goingTime))) {
             complete = false;
             break;
           }
           if (shelterChanged) {
-            redecideImpossible(promiseTime);
+            redecideImpossible(goingTime);
             engine = run = buildRun();
             shelterChanged = false;
           }

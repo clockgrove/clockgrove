@@ -89,6 +89,7 @@ interface SpaceReference {
 
 interface InstalledSpace extends SpaceReference {
   readonly parent: SpaceReference | null;
+  readonly frame?: { readonly frameId: string };
 }
 
 export type InstalledMap = CarryingMap & {

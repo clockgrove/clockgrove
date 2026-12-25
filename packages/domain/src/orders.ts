@@ -27,7 +27,7 @@ export interface OrderStop {
 /** What a character is sent to do. `objectId` may name nothing: it is looked for at the place. */
 export type OrderTask =
   | { readonly kind: "find"; readonly objectId: string }
-  /** `barred`: the pack never lets this thing be carried back by them. */
+  /** `barred`: the pack's rules never let them carry this thing back. */
   | { readonly kind: "take"; readonly objectId: string; readonly barred?: true }
   | { readonly kind: "tell"; readonly objectId: string; readonly text: string };
 
@@ -350,8 +350,10 @@ export function reduceOrderEvent(
   };
   const next = ((): WorldOrder => {
     if (event.type === "order.reported") {
-      if (order.stage !== "home") refuse("orderId");
-      return { ...order, stage: "told", ended: { at: now } };
+      // Heard where it was awaited, or from its carrier, met on the way back.
+      if (order.stage !== "home" && order.stage !== "back") refuse("orderId");
+      putDown();
+      return { ...free(order), stage: "told", nextAt: null, ended: { at: now } };
     }
     if (!underWay(order)) refuse("orderId");
     switch (event.type) {

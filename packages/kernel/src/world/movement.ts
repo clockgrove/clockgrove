@@ -329,6 +329,20 @@ export function registerMovementChecks(
               released.set(id, set);
             }
           }
+          // A carrier goes with all they hold; a thing fetched is taken up, and later put down.
+          if (event.type.startsWith("order.")) {
+            const { orderId, moved } = event.payload as { orderId: string; moved?: string[] };
+            const { fetched } = state.orders?.find((order) => order.orderId === orderId) ?? {};
+            for (const id of [...(moved ?? []), ...(fetched === undefined ? [] : [fetched])])
+              released.set(
+                id,
+                new Set([
+                  ...(released.get(id) ?? []),
+                  ...["spaceId", "pose", "locationId", "movement", "settledDwells"],
+                  ...["selectedAction", ...(id === fetched ? ["containment"] : [])],
+                ]),
+              );
+          }
           if (event.type === "social.promise-kept")
             for (const id of withContents(
               initial.entities,
