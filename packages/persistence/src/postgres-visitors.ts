@@ -468,153 +468,7 @@ export async function withVisitorEvidence<T>(
   return result;
 }
 
-<<<<<<< 9f7ddb20b670468a12bd1ecf0edac317ffdfe198
-type HistoryValues = ReturnType<typeof historyValues>;
-type SenseChange = (
-  sequence: bigint,
-  senses: ReturnType<typeof replayVisitorSenses>["senses"],
-) => void;
-type HearingChange = (
-  sequence: bigint,
-  simulationTime: bigint,
-  change: ReturnType<typeof visitorSoundChanges>[number],
-  spaceId: SpaceId,
-  /** The pack's own id of the sound, which no player is shown. */
-  soundId: string,
-  /** The exit it was heard through then, where the journal recorded one. */
-  exit: string | undefined,
-) => void;
-type SenseRow = Parameters<typeof replayVisitorSenses>[1][number] & {
-  sequence: string;
-  simulationTime: string;
-};
-
-const senseRow = `SELECT partition_sequence::text AS sequence, simulation_time::text AS "simulationTime",
-              schema_version AS "schemaVersion", event_id AS "eventId", command_id AS "commandId",
-              event_type AS type, privacy_class AS "privacyClass", attribution, payload,
-              payload_hash AS "payloadHash"`;
-
-async function readSenses(
-  client: PostgreSqlClient,
-  authorization: RuntimeAuthorizationContext,
-  scope: VisitorScope | undefined,
-  values: HistoryValues,
-  through?: bigint,
-  onChange?: SenseChange,
-  onHearing?: HearingChange,
-) {
-  const { rows } = await withVisitorEvidence(client, authorization, () =>
-    client.query(
-      `${senseRow} ${lineage} AND event_type IN ('VisitorTransition','visitor.sense','visitor.hearing')
-       AND CASE WHEN $10::bigint IS NOT NULL THEN partition_sequence<=$10
-                ELSE (event_type='visitor.sense' AND payload->>'kind'='light-changed')
-                  OR (event_type IN ('VisitorTransition','visitor.sense')
-                      AND principal_id=clockgrove.runtime_principal_id()
-                      AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9)
-           END
-       ORDER BY partition_sequence`,
-      [...values, through?.toString() ?? null],
-    ),
-  );
-  const visitor = scope && { ...scope, principalId: authorization.principalId };
-  const replay = replayVisitorSenses(visitor, rows as SenseRow[], (row, senses) =>
-    onChange?.(BigInt(row.sequence), senses),
-  );
-  const soundChanges = visitor ? visitorSoundChanges(replay, visitor) : [];
-  if (onHearing && soundChanges.length) {
-    const personal = new Map(soundChanges.map((change) => [change.eventId, change]));
-    const positions = new Map(
-      (rows as SenseRow[])
-        .filter((row) => personal.has(row.eventId))
-        .map((row) => [row.eventId, row]),
-    );
-    for (const { eventId, spaceId, soundId, exit } of replay.hearings) {
-      const change = personal.get(eventId);
-      const row = positions.get(eventId);
-      if (change && row)
-        onHearing(BigInt(row.sequence), BigInt(row.simulationTime), change, spaceId, soundId, exit);
-    }
-  }
-  return { senses: replay.senses, soundChanges };
-}
-
-/** Replay personal memory, shared flames and listener-only changes at the hydrated journal cut. */
-export function currentVisitorSenses(
-  client: PostgreSqlClient,
-  authorization: RuntimeAuthorizationContext,
-  scope: VisitorScope,
-  through: bigint,
-  onChange?: SenseChange,
-  onHearing?: HearingChange,
-) {
-  return withClientTransaction(client, { authorization }, async () => {
-    const { values } = await authorizeReader(client, authorization, scope);
-    return readSenses(client, authorization, scope, values, through, onChange, onHearing);
-  });
-}
-
-/**
- * `currentVisitorSenses` for a member who is away, which the world itself reads to learn whether there is
- * news for them (issue 2086). Only a system context that names that member and may see the public scene
- * has it, and only while the database finds their own membership in force with the right to observe.
- */
-export function absentVisitorSenses(...asked: Parameters<typeof currentVisitorSenses>) {
-  const [client, authorization, scope, through, onChange, onHearing] = asked;
-  return withClientTransaction(client, { authorization }, async () => {
-    if (
-      authorization.tenantId !== scope.tenantId ||
-      authorization.callerKind !== "system" ||
-      authorization.authentication?.method !== "system" ||
-      !authorization.privacyCeiling.allowedCategories.some(
-        (category) => category === "public_scene",
-      )
-    )
-      throw new AuthorizationRefusedError("You do not have permission to visit this world.");
-    const { values } = await authorize(client, { ...scope, watching: true });
-    return readSenses(client, authorization, scope, values, through, onChange, onHearing);
-  });
-}
-
-async function readListeners(
-  client: PostgreSqlClient,
-  values: HistoryValues,
-  roles: readonly string[],
-) {
-  const identity = "principal_id, attribution->>'worldMembershipId', attribution->>'personaId'";
-  const { rows } = await client.query(
-    `SELECT principal_id, attribution->>'worldMembershipId' AS membership_id,
-            attribution->>'personaId' AS persona_id, payload, payload_hash AS "payloadHash"
-       FROM (
-         SELECT DISTINCT ON (${identity}) event_id,principal_id,attribution,payload,payload_hash
-         ${lineage} AND event_type='VisitorTransition'
-         ORDER BY ${identity}, partition_sequence DESC
-       ) latest WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$8,$9,$10,event_id)`,
-    [...values, roles],
-  );
-  return rows.map(listenerOf).filter(isPlaced).sort(compareListeners);
-}
-
-function listenerOf(row: unknown) {
-  const anchor = row as Record<string, unknown>;
-  return {
-    principalId: decodeOpaqueId(anchor.principal_id, "PrincipalId"),
-    worldMembershipId: decodeOpaqueId(anchor.membership_id, "WorldMembershipId"),
-    personaId: decodeOpaqueId(anchor.persona_id, "WorldPersonaId"),
-    spaceId: placeAfter(decodeVisitorTransition(row)),
-  };
-}
-
-type Listener = ReturnType<typeof listenerOf>;
-
-/** Whether a visitor has a place now: one who left the world has none until they join again. */
-export function isPlaced<T extends { readonly spaceId: SpaceId | null }>(
-  visitor: T,
-): visitor is T & { readonly spaceId: SpaceId } {
-  return visitor.spaceId !== null;
-}
-=======
 type Listener = VisitorIdentity;
->>>>>>> 26abc8a26cfe43d62945e4eb49eaa648171c98fe
 
 export function compareListeners(a: Listener, b: Listener): number {
   return (
@@ -777,6 +631,30 @@ export function authorizeReader(
   )
     throw new AuthorizationRefusedError("You do not have permission to visit this world.");
   return authorizeVisitor(client, scope);
+}
+
+/**
+ * `requireVisitor` for a member who is away, whom the world itself reads for to learn whether there is
+ * news for them (issue 2086). Only a system context that names that member and may see the public scene
+ * passes, and only while the database finds their own membership in force with the right to observe.
+ */
+export function requireAbsentVisitor(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+): Promise<void> {
+  return withClientTransaction(client, { authorization }, async () => {
+    if (
+      authorization.tenantId !== scope.tenantId ||
+      authorization.callerKind !== "system" ||
+      authorization.authentication?.method !== "system" ||
+      !authorization.privacyCeiling.allowedCategories.some(
+        (category) => category === "public_scene",
+      )
+    )
+      throw new AuthorizationRefusedError("You do not have permission to visit this world.");
+    await authorizeVisitor(client, { ...scope, watching: true });
+  });
 }
 
 /** What was brought here through `through`, for a caller who may visit. */

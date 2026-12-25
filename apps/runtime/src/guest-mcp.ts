@@ -8,17 +8,13 @@ import { guestFileTools } from "./guest-tools/send-file.js";
 import { NOT_SHARED, sharedPlay } from "./guest-tools/shared-play.js";
 import { type McpExchange, readMcpExchange } from "./mcp-file.js";
 import { guestEvents } from "./visitor-events.js";
-<<<<<<< 9f7ddb20b670468a12bd1ecf0edac317ffdfe198
 import type { NewsCall } from "./visitor-news.js";
-import { answerStatelessMcp, boundedWorldMcpBody } from "./world-mcp-server.js";
-=======
 import {
   answerStatelessMcp,
   boundedWorldMcpBody,
   runsTool,
   WORLD_MCP_MAX_REQUEST_BYTES,
 } from "./world-mcp-server.js";
->>>>>>> 26abc8a26cfe43d62945e4eb49eaa648171c98fe
 
 export const GUEST_MCP_TOOLS: readonly string[] = guestTools.flatMap(({ names }) => names);
 /**

@@ -173,10 +173,6 @@ import {
   seenMap,
 } from "./visitor-looks/registered.js";
 import { dispatchVisitorReferee, type refereeModel } from "./visitor-referee.js";
-<<<<<<< 9f7ddb20b670468a12bd1ecf0edac317ffdfe198
-import { installedVisitors, VISITOR_DENIED, visitorPlaces, visitorPolicyOf } from "./visitors.js";
-import { NEWS_BY_TIME } from "./world-news-kinds.js";
-=======
 import {
   installedSpaces,
   installedVisitors,
@@ -184,7 +180,7 @@ import {
   visitorPlaces,
   visitorPolicyOf,
 } from "./visitors.js";
->>>>>>> 26abc8a26cfe43d62945e4eb49eaa648171c98fe
+import { NEWS_BY_TIME } from "./world-news-kinds.js";
 
 export type { VisitorLook } from "./visitor-looks/family.js";
 
@@ -2960,7 +2956,7 @@ export class PostgreSqlCommandOwner {
       // A game's ending may stop a private world, never a town.
       mayStop: async () => {
         const kept = () =>
-          new PostgreSqlKeptWorldStore(this.client).unattended(authorization, scope.worldId);
+          new PostgreSqlKeptWorldStore(this.client).unattended(authorization, scope.worldId, []);
         return (await (place?.remember(`kept:${scope.worldId}`, kept) ?? kept())) !== null;
       },
     };

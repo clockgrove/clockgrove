@@ -45,46 +45,6 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { SceneFeedRequest } from "./scene-feed.js";
 
-<<<<<<< 9f7ddb20b670468a12bd1ecf0edac317ffdfe198
-/** Fold once, keeping the opening senses and changes within the ordered scene window. */
-export async function sceneSenses(
-  client: PostgreSqlClient,
-  authorization: RuntimeAuthorizationContext,
-  scope: Parameters<typeof currentVisitorSenses>[2],
-  after: bigint,
-  head: bigint,
-  onHearing?: Parameters<typeof currentVisitorSenses>[5],
-  read = currentVisitorSenses,
-) {
-  let senses = emptyVisitorSenses;
-  const changes: { sequence: bigint; senses: VisitorSenses }[] = [];
-  try {
-    await read(
-      client,
-      authorization,
-      scope,
-      head,
-      (sequence, value) => {
-        if (sequence <= after) senses = value;
-        else changes.push({ sequence, senses: value });
-      },
-      onHearing,
-    );
-  } catch (error) {
-    // Scene observers without visitor authority cannot read private history.
-    if (!(error instanceof AuthorizationRefusedError)) throw error;
-    return () => emptyVisitorSenses;
-  }
-  let next = 0;
-  return (through: bigint) => {
-    while (next < changes.length && changes[next]!.sequence <= through)
-      senses = changes[next++]!.senses;
-    return senses;
-  };
-}
-
-=======
->>>>>>> 26abc8a26cfe43d62945e4eb49eaa648171c98fe
 const physical = new Set<string>(WORLD_KERNEL_EVENT_TYPES);
 
 export interface SceneFeedStart {

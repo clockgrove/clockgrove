@@ -8,11 +8,8 @@ import {
   gameEndingOf,
   installedWorldBehaviorPack,
   perceivedWords,
-<<<<<<< 9f7ddb20b670468a12bd1ecf0edac317ffdfe198
   type StoredEvent,
-=======
   VISITOR_COMMONS,
->>>>>>> 26abc8a26cfe43d62945e4eb49eaa648171c98fe
   VISITOR_MEDIA,
   VISITOR_SOUND,
   VISITOR_TRANSITION,
@@ -66,11 +63,11 @@ import {
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import {
-  absentVisitorSenses,
   broughtMediaWords,
   type InstalledWorldResources,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
+  requireAbsentVisitor,
   requireVisitor,
   tornThings,
   visitorHeard,
@@ -519,7 +516,10 @@ export async function readScenePerceptions(
   attachment: SceneConnectionAttachment,
   request: SceneFeedRequest & {
     readonly onVisibleTransition?: (cursor: string, personId: string, arrived: boolean) => void;
-    /** The world reads this for a member who is away, whose own senses then decide what is perceived. */
+    /**
+     * The world reads this for a member who is away, whose own senses then decide what is perceived.
+     * What they alone heard of a standing sound is left out: nobody did it, so it is no news.
+     */
     readonly absent?: true;
     /** A resident's words the reader heard: their frame carries them only in its description. */
     readonly onResidentSpeech?: (cursor: string, actorId: string, text: string) => void;
@@ -579,38 +579,11 @@ export async function readScenePerceptions(
   const scope = { ...audience, partitionId: stored.partitionId };
   const watching = isWorldWatcher(context);
   const visitorScope = { ...scope, worldMembershipId, personaId, watching };
-<<<<<<< 9f7ddb20b670468a12bd1ecf0edac317ffdfe198
-  const readObserver = async (
-    through: bigint,
-    after = through,
-    onHearing?: Parameters<typeof sceneSenses>[5],
-  ) => {
-    if (!visitors || !usesVisitorSenses(visitors)) return () => undefined;
-    const sensesAt = await sceneSenses(
-      client,
-      {
-        ...authorization,
-        callerKind: context.callerKind,
-        authentication: context.authentication,
-      },
-      visitorScope,
-      after,
-      through,
-      onHearing,
-      request.absent ? absentVisitorSenses : undefined,
-    );
-    return (sequence: bigint): SceneVisitor => ({
-      policy: visitors,
-      personaId,
-      senses: sensesAt(sequence),
-    });
-=======
   const identity = { principalId, worldMembershipId, personaId };
   const caller = {
     ...authorization,
     callerKind: context.callerKind,
     authentication: context.authentication,
->>>>>>> 26abc8a26cfe43d62945e4eb49eaa648171c98fe
   };
   // Scene observers without visitor authority may not know what a visitor knows.
   const unlessRefused = <T>(read: Promise<T>) =>
@@ -621,7 +594,11 @@ export async function readScenePerceptions(
   const sensing = visitors && usesVisitorSenses(visitors) ? visitors : undefined;
   const mayVisit = async () =>
     sensing !== undefined &&
-    (await unlessRefused(requireVisitor(client, caller, visitorScope).then(() => true))) === true;
+    (await unlessRefused(
+      (request.absent ? requireAbsentVisitor : requireVisitor)(client, caller, visitorScope).then(
+        () => true,
+      ),
+    )) === true;
   const observerIn = (state: WorldState, admitted: boolean): SceneVisitor | undefined =>
     sensing && {
       policy: sensing,
@@ -803,7 +780,11 @@ export async function readScenePerceptions(
     description: string;
     spaceId: SpaceId;
   }[] = [];
-  const heard = sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, head)));
+  const heard = request.absent
+    ? (await mayVisit())
+      ? []
+      : undefined
+    : sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, head)));
   for (const { change, sequence, simulationTime, spaceId } of heard ?? []) {
     // Public replay may have a gap, but these hearings already belong to this listener.
     // One extra record tells the socket to resume after the page is acknowledged.

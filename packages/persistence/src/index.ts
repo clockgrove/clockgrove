@@ -96,7 +96,6 @@ export {
 } from "./postgres-visitor-media.js";
 export * from "./postgres-visitor-moderation.js";
 export {
-  absentVisitorSenses,
   beginMediaDeletion,
   broughtMediaWords,
   type DeletableMedia,
@@ -111,6 +110,7 @@ export {
   passedAtDesk,
   presentVisitors,
   readGameTable,
+  requireAbsentVisitor,
   requireVisitor,
   sweepForgottenMedia,
   type VisitorHeard,

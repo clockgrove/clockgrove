@@ -5,7 +5,9 @@
 
 import {
   type ArtifactStore,
+  clockEarnedSimulationTime,
   type RuntimeAuthorizationContext,
+  type TimelineClockPolicy,
   type WorldAuthorizationPort,
 } from "@clockgrove/application";
 import {
@@ -18,6 +20,7 @@ import {
   constructTrustedExecutionContext,
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
+import { claimOn, commonsClaimsOf, type WorldState } from "@clockgrove/domain";
 import { sha256Hex } from "@clockgrove/kernel";
 import {
   guestScenePosition,
@@ -182,11 +185,18 @@ async function tellMember(
   if (news === undefined) return;
   const delayed = signals.find(({ status }) => status === "delayed");
   let through: bigint | null = null;
-  const found = listNews(before);
+  // A claim's warning is read afresh below: tended since, it is no news.
+  const found = listNews(before).filter(({ kind }) => kind !== "claim");
   if (news.agreement.on && (delayed || news.used < news.agreement.limit)) {
     const seen = await newsSince(client, sweep, scope, context, lookedThrough, actedAt);
     through = seen.through;
-    found.push(...seen.found);
+    // It is told once, however often it is looked at.
+    const warned = new Set(
+      signals.flatMap(({ status, told }) =>
+        status === "approved" ? (told.claim?.eventId ?? []) : [],
+      ),
+    );
+    found.push(...seen.found.filter(({ eventId }) => !warned.has(eventId)));
   }
   const present = now();
   const latest = new Map<WorldNewsKind, News>();
@@ -358,6 +368,35 @@ function keptNews(
   });
 }
 
+/**
+ * The claims of `personaId` their own account warns of now, each from when its warning began. Time alone
+ * brings it, so no event tells of it; tended and due again, it is another.
+ */
+function claimsDue(
+  state: WorldState,
+  clock: TimelineClockPolicy | undefined,
+  personaId: string,
+): News[] {
+  if (clock === undefined) return [];
+  const present = now();
+  const earned = clockEarnedSimulationTime(clock, BigInt(present));
+  const time = earned > state.simulationTime ? earned : state.simulationTime;
+  const plots = (state.plots ?? [])
+    .filter(({ holderPersonaId }) => holderPersonaId === personaId)
+    .flatMap(({ plotId }) => claimOn(state, "plot", plotId) ?? []);
+  return [...commonsClaimsOf(state, personaId), ...plots]
+    .filter(({ warnAt, deadline }) => warnAt <= time && time < deadline)
+    .map(({ place, id, warnAt, deadline }) => ({
+      kind: "claim",
+      eventId: sha256Hex(
+        new TextEncoder().encode(JSON.stringify(["claim", place, id, deadline.toString()])),
+      ),
+      happenedAt: new Date(
+        present - Number((time - warnAt) / BigInt(clock.simulationMillisecondsPerWallMillisecond)),
+      ),
+    }));
+}
+
 /** What the member would perceive since `lookedThrough`, or since a guest last read, as kinds of news. */
 async function newsSince(
   client: PostgreSqlClient,
@@ -373,6 +412,7 @@ async function newsSince(
   const through = stored.coveredHeadSequence;
   const found: News[] = [];
   if (!personaId || !worldMembershipId) return { through, found };
+  found.push(...claimsDue(stored.document.state, stored.clockPolicy, personaId));
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const { consumed } = await guestScenePosition(client, authorization, place);
   const after = consumed !== null && consumed > lookedThrough ? consumed : lookedThrough;

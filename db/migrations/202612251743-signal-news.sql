@@ -281,9 +281,9 @@ REVOKE ALL ON FUNCTION clockgrove.member_news_looked(text,text,text,text,bigint,
 GRANT EXECUTE ON FUNCTION clockgrove.member_news_looked(text,text,text,text,bigint,jsonb) TO clockgrove_runtime;
 
 -- Hands the cron up to `lim` places of members to look at, longest unlooked-at first, and none this sweep
--- (`since`) already had: they agreed, have done nothing since `away`, and either something happened there or
--- news of it waits and they have signals left, or a signal waits or is owed by `at`. The lease outlasts a
--- sweep's 75 seconds.
+-- (`since`) already had: they agreed, have done nothing since `away`, and either something happened there,
+-- news of it waits or a claim of theirs may be due, which time brings with no event, and they have signals
+-- left, or a signal waits or is owed by `at`. The lease outlasts a sweep's 75 seconds.
 CREATE FUNCTION clockgrove.due_member_news(since timestamptz, at timestamptz, away timestamptz, lim integer)
 RETURNS TABLE(tenant_id text, principal_id text, world_id text, timeline_id text, space_id text, looked_through text,
   acted_at timestamptz, waiting jsonb)
@@ -293,7 +293,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
       JOIN clockgrove.member_news n USING (tenant_id, world_id, timeline_id, principal_id)
      WHERE p.looked_at < since AND n.agreement ->> 'on' = 'true'
        AND p.acted_at <= away AND (p.leased_until IS NULL OR p.leased_until <= statement_timestamp())
-       AND (((p.waiting <> '{}' OR EXISTS (SELECT FROM clockgrove.partition_states c WHERE c.tenant_id = p.tenant_id
+       AND (((p.waiting <> '{}' OR n.agreement -> 'kinds' ? 'claim' OR EXISTS (SELECT FROM clockgrove.partition_states c WHERE c.tenant_id = p.tenant_id
               AND c.world_id = p.world_id AND c.timeline_id = p.timeline_id AND c.space_id = p.space_id
               AND c.covered_head_sequence > p.looked_through))
           AND (n.agreement ->> 'limit')::integer > (SELECT count(*) FROM clockgrove.member_news_signals s
@@ -427,6 +427,7 @@ BEGIN
   d80_signals AS (DELETE FROM clockgrove.member_news_signals WHERE tenant_id = t AND world_id = ANY (doomed)),
   d81 AS (DELETE FROM clockgrove.media_forgettings WHERE tenant_id = t AND world_id = ANY (doomed)),
   d82 AS (DELETE FROM clockgrove.media_forgotten_runs WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d82_writings AS (DELETE FROM clockgrove.media_writings WHERE tenant_id = t AND world_id = ANY (doomed)),
   d83 AS (DELETE FROM clockgrove.member_feed_cursors WHERE tenant_id = t AND world_id = ANY (doomed)),
   d84 AS (DELETE FROM clockgrove.model_breaker_transitions WHERE tenant_id = t AND world_id = ANY (doomed)),
   d85 AS (DELETE FROM clockgrove.model_calls WHERE tenant_id = t AND world_id = ANY (doomed)),

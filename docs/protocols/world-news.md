@@ -23,24 +23,16 @@ Both answer the caller's own agreement, `used` and `offered`: each kind with its
 
 A world offers a kind only where its rules let that happen while the player is away:
 
-<<<<<<< 9f7ddb20b670468a12bd1ecf0edac317ffdfe198
 | Kind | Tells of | Offered where | Stale after |
 | --- | --- | --- | --- |
 | `turn` | It is your turn. | A game waits for whose go it is. | 72 h |
 | `skip` | The others wait for your word to skip ahead. | Time skips on every player's word. | 24 h |
 | `friend` | Someone you share the world with did something. | Its pack admits more than one player, and it was not started for one person. | 24 h |
 | `resident` | Someone who lives there said or did something where you are. | Its pack's perception policy names actors. | 24 h |
-| `claim` | A place you claimed is about to lapse. | Untended claims end. | 24 h |
-=======
-| Kind | Tells of | Offered where |
-| --- | --- | --- |
-| `turn` | It is your turn. | A game waits for whose go it is. |
-| `skip` | The others wait for your word to skip ahead. | Time skips on every player's word. |
-| `friend` | Someone you share the world with did something. | Its pack admits more than one player, and it was not started for one person. |
-| `claim` | A place you claimed is about to lapse. | Its pack says when an untended [claim](../../packages/domain/docs/claims.md) lapses. |
->>>>>>> 26abc8a26cfe43d62945e4eb49eaa648171c98fe
+| `claim` | A place you claimed is about to lapse. | Its pack says when an untended [claim](../../packages/domain/docs/claims.md) lapses. | 24 h |
 
-Turns and skips are not in the shared runtime yet, so no world offers those two today. Each rule, when it lands, sets its field in `worldNewsRules`.
+Turns and skips are not in the shared runtime yet, so no world offers those two today. Each rule, when it
+lands, sets its field in `worldNewsRules` and adds where `news-signals.ts` reads its news.
 
 ## Where it is kept
 
@@ -72,7 +64,8 @@ clockgrove.member_news_addresses WHERE sealed LIKE '<old>.%'` returns 0.
 
 The five-minute cron then looks, for each registered member who agreed and did nothing for ten minutes,
 at what they themselves would perceive since they last read or were looked at. Each place a storyteller
-registered in is looked at on its own. News there since their last act makes one signal for all their
+registered in is looked at on its own. A claim's warning is no event: it is news from when their own
+account first warns of it, once for each time the claim comes due. News there since their last act makes one signal for all their
 addresses in it:
 
 - It is a Standard Webhooks post, signed with the secret the storyteller chose. Its `data` is
