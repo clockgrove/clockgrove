@@ -3,14 +3,11 @@
 // test-claim: A guest who views or plays a thing whose author gave its file gets all its words and the picture or sound
 //  itself over /mcp, in the shared space and a private game; nobody gets the file or a sign of it before, or without
 //  that player's own credential.
-// Issue 2227. Real dev:world (PostgreSQL, workerd, HTTP and /mcp) and the real media desk's server on loopback.
-import { writeFile } from "node:fs/promises";
-import path from "node:path";
+// Issue 2227. Real dev:world (PostgreSQL, workerd, HTTP and /mcp) and the real media desk's server on loopback, its files in memory.
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as database from "../../../scripts/database/lib.mjs";
-import { readAuthored } from "../../media-desk/src/authored.js";
 import { startDesk } from "../../media-desk/test/recorded.js";
 import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import {
@@ -29,17 +26,17 @@ type Body = Record<string, any>;
 it("gives the author's picture or sound with its words to whoever viewed or played it, and to nobody else", async () => {
   const files = await authorsFiles();
   const base64 = (assetId: string) => Buffer.from(files[assetId]!).toString("base64");
-  const staged = await temporary("authored-staged");
-  await writeFile(path.join(staged, "0"), files["asset.moons"]!);
-  await writeFile(path.join(staged, "1"), files["asset.tide"]!);
-  await writeFile(path.join(staged, "2"), files["asset.gull"]!);
-  const index = {
-    "asset.moons": { file: "0", type: "image/jpeg" },
-    "asset.tide": { file: "1", type: "audio/mp4" },
-    "asset.gull": { file: "2", type: "video/mp4" },
+  const types = { moons: "image/jpeg", tide: "audio/mp4", gull: "video/mp4" };
+  // The desk's files as the deploy stages them are proved in tests/infra/media-desk-world.
+  const authored = {
+    open: (assetId: string) => {
+      const bytes = files[assetId];
+      const contentType = types[assetId.replace("asset.", "") as keyof typeof types];
+      if (bytes === undefined) return undefined;
+      return { contentType, size: bytes.length, bytes: new Blob([bytes.slice()]).stream() };
+    },
   };
-  await writeFile(path.join(staged, "index.json"), JSON.stringify(index));
-  const desk = await startDesk("clear", { authored: await readAuthored(staged) });
+  const desk = await startDesk("clear", { authored });
   let open = true;
   const close = async () => {
     if (open) await desk.close();
