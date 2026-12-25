@@ -659,7 +659,7 @@ export class PostgreSqlCommandOwner {
     );
   }
   /**
-   * The visitors of a world where they handle things, with the pack's plain facts: what their loads
+   * The visitors of a world with the pack's plain facts: what looking closely tells, what their loads
    * are weighed by when it is `carrying`, and what a thing does used on a character.
    */
   private async factualVisitors(
@@ -668,7 +668,6 @@ export class PostgreSqlCommandOwner {
     resources: Parameters<typeof installedVisitors>[0],
   ) {
     const installed = installedVisitors(resources);
-    if (!installed.policy.carrying && !installed.policy.mobility) return installed;
     const facts = await this.reader.installedFacts(authorization, scope, resources);
     if (!facts.length) return installed;
     indexVisitorMap({ ...installed.policy, facts });
