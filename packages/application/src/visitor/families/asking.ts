@@ -13,7 +13,7 @@ import {
 } from "@clockgrove/kernel";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { causedEvents } from "../causing.js";
-import { deedOfUse, deedsOfMove, perceivingDeeds, perceivingUse } from "../deeds.js";
+import { actsOfMove, deedOfUse, perceivingActs, perceivingUse } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
@@ -364,9 +364,8 @@ export const askingFamily: VisitorFamily<"asking"> = {
       named.asked.kind === "take"
         ? ({ kind: "pickup", objectId: named.asked.objectId } as const)
         : action;
-    const deeds = done.kind === "crossSpace" ? [] : deedsOfMove(act, held, done, characterId);
     const payload: MobilityPayload = {
-      ...(deeds.length > 0 && { deeds }),
+      ...(done.kind !== "crossSpace" && actsOfMove(act, held, done, characterId)),
       ...evidence,
       ...stamp,
       action,
@@ -394,6 +393,6 @@ export const askingFamily: VisitorFamily<"asking"> = {
       settlement: { ...settling(act), action: { kind: "ask", after: settled.movement.next } },
       receipt,
     });
-    return perceivingDeeds(act, append, settled.movement.next);
+    return perceivingActs(act, append, settled.movement.next);
   },
 };

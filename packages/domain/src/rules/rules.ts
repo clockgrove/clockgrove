@@ -5,7 +5,12 @@ import {
 } from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
 import { closedWorldRefusal } from "../commands/closed-world.js";
-import { PERCEPTION_RULE_EVENT_TYPES } from "../events/perceivable-events.js";
+import {
+  PERCEIVED_ACT_EVENT_TYPES,
+  PERCEIVED_ACTS,
+  PERCEPTION_RULE_EVENT_TYPES,
+  type PerceivedAct,
+} from "../events/perceivable-events.js";
 import { isPlainRecord } from "../spatial/parse.js";
 
 export const RULE_SCHEMA_VERSION = 1 as const;
@@ -66,6 +71,8 @@ export type RulePerceptionTrigger = Readonly<{
   eventType: string;
   /** The thing or actor the event is about; null for any. */
   aboutId: string | null;
+  /** The one act it waits for; `aboutId` is then what that act was done to, never who did it. */
+  act?: PerceivedAct;
 }>;
 
 export interface RuleBinding {
@@ -218,14 +225,23 @@ function parseTrigger(value: unknown, path: string): RuleTrigger {
       };
     }
     case "perception": {
-      const r = exactRecord(value, path, ["kind", "characterId", "sense", "eventType", "aboutId"]);
-      return {
+      const named = isPlainRecord(value) && Object.hasOwn(value, "act");
+      const keys = ["kind", "characterId", "sense", "eventType", "aboutId"];
+      const r = exactRecord(value, path, named ? [...keys, "act"] : keys);
+      const trigger = {
         kind,
         characterId: text(r["characterId"], `${path}.characterId`),
         sense: oneOf(r["sense"], `${path}.sense`, PERCEPTION_MODALITIES),
         eventType: oneOf(r["eventType"], `${path}.eventType`, PERCEPTION_RULE_EVENT_TYPES),
         aboutId: nullableId(r["aboutId"], `${path}.aboutId`),
       };
+      if (!named) return trigger;
+      const act = oneOf(r["act"], `${path}.act`, PERCEIVED_ACTS);
+      // No other event says which act it was, and no other sense tells one from another.
+      if (!PERCEIVED_ACT_EVENT_TYPES.includes(trigger.eventType))
+        fail(`${path}.act`, `${trigger.eventType} names no act`);
+      if (trigger.sense !== "sight") fail(`${path}.act`, "only sight tells one act from another");
+      return { ...trigger, act };
     }
   }
 }
