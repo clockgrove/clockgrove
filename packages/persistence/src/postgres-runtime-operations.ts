@@ -307,8 +307,6 @@ export type OwnerReplacementPlan =
   | "busy"
   | { readonly move: () => Promise<"replaced" | "busy"> };
 
-class OwnerStayedError extends Error {}
-
 /**
  * The operator actions on world-reactions messages (0031) and on a world's owners (issue 2072).
  * Each runs in one transaction under the caller's authority and appends its audit row to
@@ -424,42 +422,27 @@ export class PostgreSqlRuntimeOperatorActions {
 
   /**
    * Replaces the owner whose route name is `messageId` by a nearer one. `plan` measures and changes
-   * nothing: it answers why the owner stays, or the move. The move's audit row is written first, as
-   * for replay; a move that its owner then refuses rolls that row back and is recorded as it ended.
+   * nothing: it answers why the owner stays, or the move. The owner that gives its seat away writes
+   * the row of a move that is made in the move's own transaction (`PostgreSqlOwnerPlacements`), so
+   * losing this caller loses no record; every other end is recorded here.
    */
   async replace(
     authorization: RuntimeAuthorizationContext,
     target: RuntimeOperatorActionTarget,
     plan: () => Promise<OwnerReplacementPlan>,
   ): Promise<RuntimeOperatorActionOutcome> {
-    let ended: RuntimeOperatorActionOutcome | undefined;
-    const planned = await plan().catch((error: unknown) =>
+    const attempt = async () => {
+      const planned = await plan();
+      return typeof planned === "string" ? planned : planned.move();
+    };
+    const outcome = await attempt().catch((error: unknown) =>
       this.audited(authorization, target, () => Promise.reject(error)),
     );
-    try {
-      return await this.audited(
-        authorization,
-        target,
-        async (recordOutcome) => {
-          if (typeof planned === "string") {
-            await recordOutcome(planned);
-            return planned;
-          }
-          await recordOutcome("replaced");
-          ended = await planned.move();
-          if (ended !== "replaced") throw new OwnerStayedError();
-          return ended;
-        },
-        (error) => !(error instanceof OwnerStayedError),
-      );
-    } catch (error) {
-      if (!(error instanceof OwnerStayedError) || ended === undefined) throw error;
-      const outcome = ended;
-      return this.audited(authorization, target, async (recordOutcome) => {
-        await recordOutcome(outcome);
-        return outcome;
-      });
-    }
+    if (outcome === "replaced") return outcome;
+    return this.audited(authorization, target, async (recordOutcome) => {
+      await recordOutcome(outcome);
+      return outcome;
+    });
   }
 
   /** Records a refused action under the requested tenant, as the inspector records a denial. */
@@ -485,7 +468,6 @@ export class PostgreSqlRuntimeOperatorActions {
     operation: (
       recordOutcome: (outcome: RuntimeOperatorActionOutcome) => Promise<void>,
     ) => Promise<RuntimeOperatorActionOutcome>,
-    failure: (error: unknown) => boolean = () => true,
   ): Promise<RuntimeOperatorActionOutcome> {
     try {
       return await this.rateLimited(() =>
@@ -496,7 +478,7 @@ export class PostgreSqlRuntimeOperatorActions {
     } catch (error) {
       // Nothing changed: the transaction rolled back. The failure is still audited when PostgreSQL
       // allows; the original error is what the caller sees either way.
-      if (!(error instanceof RuntimeActionRateLimitedError) && failure(error))
+      if (!(error instanceof RuntimeActionRateLimitedError))
         await withClientTransaction(this.client, { authorization }, () =>
           this.record(target, "allow", "failed"),
         ).catch(() => undefined);

@@ -273,7 +273,7 @@ import {
 } from "./owner-activation.js";
 import { OWNER_SEAT_HEADER, OwnerMovedError } from "./owner-object.js";
 import type { ReplaceableOwner } from "./owner-replacement.js";
-import { OwnerSeat } from "./owner-seat.js";
+import { measuresOwners, moveTo, OwnerSeat } from "./owner-seat.js";
 import * as owners from "./owners.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
@@ -434,6 +434,8 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> implements
   abstract handOver(
     ...asked: Parameters<ReplaceableOwner["handOver"]>
   ): ReturnType<ReplaceableOwner["handOver"]>;
+  /** Does nothing: the Worker beside the database asks it first, so that the object is created there. */
+  async present(): Promise<void> {}
   /** The route is this object's, and the object still its owner. */
   protected async assertOwner(kind: "world" | "space", scope: RuntimeScope): Promise<void> {
     if (this.seat.route !== (await runtimeRouteName(kind, scope)))
@@ -501,11 +503,6 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> implements
       canonical: dependencies.canonical,
     };
   }
-}
-
-/** Deployed owners measure how far they are from the database; a local one has no distance. */
-function measuresOwners({ PROVIDER_ENVIRONMENT: environment }: RuntimeEnvironment): boolean {
-  return environment !== undefined && environment !== "" && environment !== "local";
 }
 
 async function tracedCommand<T>(
@@ -584,12 +581,15 @@ export class WorldDO extends OwnerAdapter {
   async handOver(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
+    from: string | null,
     next: string,
     measurement: OwnerMeasurement,
-  ) {
+  ): Promise<"replaced" | "busy"> {
     await this.assertCommandRoute("world", scope, context, OPERATE_GRANT);
-    return this.seat.give(scope, next, (placements, authorization) =>
-      placements.replace(authorization, this.seat.owner(scope, null), next, measurement),
+    if (this.seat.seat !== from) return "busy";
+    const to = moveTo(scope, context, next, measurement);
+    return this.seat.give(scope, to, (placements, authorization) =>
+      placements.replace(authorization, this.seat.owner(scope, null), to),
     );
   }
 
@@ -677,6 +677,7 @@ export class WorldDO extends OwnerAdapter {
     return worldCommandRpc(this.logger, ids, async (at) => {
       at("route_check");
       await this.assertCommandRoute("world", scope, context);
+      this.seat.watch(scope, null);
       at("placement");
       const canonical = await withCommandOwner(
         this.environment.HYPERDRIVE?.connectionString ?? "",
@@ -795,10 +796,13 @@ export class SpaceDO extends OwnerAdapter {
   async handOver(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
+    from: string | null,
     next: string,
     measurement: OwnerMeasurement,
-  ) {
+  ): Promise<"replaced" | "busy"> {
     await this.assertCommandRoute("space", scope, context, OPERATE_GRANT);
+    if (this.seat.seat !== from) return "busy";
+    const to = moveTo(scope, context, next, measurement);
     // A rule's command re-enters this lane, so its pass is let finish before the hand-over joins it.
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
@@ -815,13 +819,12 @@ export class SpaceDO extends OwnerAdapter {
     return this.admit(entry, scope, async () => {
       const generation = await this.claimAlarmGeneration(scope);
       await this.retainAlarm(scope, generation);
-      return this.seat.give(scope, next, async (placements, authorization) => {
+      return this.seat.give(scope, to, async (placements, authorization) => {
         await placements.handOver(
           authorization,
           this.seat.owner(scope, scope.spaceId),
           { ownerId: this.instanceId, generation },
-          next,
-          measurement,
+          to,
         );
         await this.handedOver();
       });
@@ -3149,35 +3152,32 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
   }
 
   /**
-   * Gives this actor to the new owner in `next` (issue 2072). Turns are leased in PostgreSQL, so no
-   * second owner can ever run one that is running here; an owner with a turn under way still stays,
-   * since the person it talks with would lose their stream. The schedule set first finishes the
+   * Gives this actor to the new owner in `next` (issue 2072). An owner with a turn under way stays,
+   * one still being accepted included (`enter`): its new owner would start the turn's model call over,
+   * and the person it talks with would lose their stream. The schedule set first finishes the
    * hand-over should this object die in the middle of it.
    */
   async handOver(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
+    from: string | null,
     next: string,
     measurement: OwnerMeasurement,
   ): Promise<"replaced" | "busy"> {
     assertWorldCommandContext(context, scope, OPERATE_GRANT);
     await this.seat.held();
-    if (this.runningTurns() > 0) return "busy";
+    if (this.seat.seat !== from || this.runningTurns() > 0) return "busy";
+    const to = moveTo(scope, context, next, measurement);
     await this.schedule(HAND_OVER_RETRY_SECONDS, "finishHandOver", {}, { idempotent: true });
     return this.seat.give(
       scope,
-      next,
+      to,
       async (placements, authorization) => {
         const placed = await placements.find(authorization, scope, this.seat.route ?? "");
         if (placed?.subjectId == null) throw new Error("actor owner placement unavailable");
-        await placements.replace(
-          authorization,
-          this.seat.owner(scope, placed.subjectId),
-          next,
-          measurement,
-        );
+        await placements.replace(authorization, this.seat.owner(scope, placed.subjectId), to);
       },
-      () => this.runningTurns() === 0,
+      { ready: () => this.runningTurns() === 0 },
     );
   }
   private runningTurns(): number {
@@ -3190,12 +3190,26 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     await this.schedule(HAND_OVER_RETRY_SECONDS, "finishHandOver", {}, { idempotent: true });
   }
   private async handedOn(): Promise<boolean> {
+    const leave = await this.entered();
+    leave?.();
+    return leave === undefined;
+  }
+  /** `enter`, or undefined once this object has given its actor away. */
+  private async entered(): Promise<(() => void) | undefined> {
     try {
-      await this.seat.held();
-      return false;
+      return await this.seat.enter();
     } catch (error) {
-      if (error instanceof OwnerMovedError) return true;
+      if (error instanceof OwnerMovedError) return undefined;
       throw error;
+    }
+  }
+  /** `work` that may start a turn, or runs one: this actor isn't given away before it ends. */
+  private async acting<T>(work: () => Promise<T>): Promise<T> {
+    const leave = await this.seat.enter();
+    try {
+      return await work();
+    } finally {
+      leave();
     }
   }
 
@@ -3685,16 +3699,18 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     traceId = currentTrace()?.traceId ?? freshTraceId(),
     spanId = currentTrace()?.spanId,
   ): Promise<ActorActivation> {
-    return withTrace({ traceId, spanId }, async () => {
-      assertWorldCommandContext(context, scope);
-      await this.ready(scope, context, actorId);
-      this.#talkContexts.set(participant, context);
-      const address = { scope: scope as ActivationAddress["scope"], participant, actorId };
-      // Persist a fallback before admitting canonical work, including unscheduled operator wakes. It
-      // is this principal's own alarm, so a wake refused for a policy it cannot see changes no other.
-      await this.armActivations(address, { forceRecovery: true });
-      return this.admitActivation(address, wake);
-    });
+    return withTrace({ traceId, spanId }, () =>
+      this.acting(async () => {
+        assertWorldCommandContext(context, scope);
+        await this.ready(scope, context, actorId);
+        this.#talkContexts.set(participant, context);
+        const address = { scope: scope as ActivationAddress["scope"], participant, actorId };
+        // Persist a fallback before admitting canonical work, including unscheduled operator wakes. It
+        // is this principal's own alarm, so a wake refused for a policy it cannot see changes no other.
+        await this.armActivations(address, { forceRecovery: true });
+        return this.admitActivation(address, wake);
+      }),
+    );
   }
 
   private async admitActivation(
@@ -3793,7 +3809,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
   /** SDK scheduler callback: bounded journal scan and due configurations, ordered by priority. */
   runScheduledActivations(address: ActivationAddress): Promise<void> {
     return withTrace({ traceId: freshTraceId() }, async () => {
-      if (!(await this.handedOn())) return this.scheduledActivations(address);
+      const leave = await this.entered();
+      if (leave !== undefined) {
+        // This may be all that ever reaches an actor configured before it measured itself.
+        this.seat.watch(address.scope, address.actorId);
+        return this.scheduledActivations(address).finally(leave);
+      }
       // An arming that was under way during the hand-over: the wake is the new owner's.
       const next = ownerObject(
         this.environment,
@@ -4103,50 +4124,58 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     spanId = currentTrace()?.spanId,
   ): Promise<ReadableStream<Uint8Array>> {
     return withTrace({ traceId, spanId }, async () => {
-      await this.ready(scope, context, actorId);
-      this.#talkContexts.set(participant, context);
-      if (!request.previewFixtureRunKey) await this.recoverOnce(scope, participant, actorId);
-      const { admitted } = await this.receivePerception({ kind: "direct_message", ...request });
-      const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-      const writer = writable.getWriter();
-      const write = (frame: TalkStreamFrame) =>
-        void writer.write(encodeTalkFrame(frame)).catch(() => undefined);
-      const done = this.fibers(scope, actorId, request.previewFixtureRunKey !== undefined)
-        .talk(participant, request, write, admitted)
-        .then(async (outcome) => {
-          if (outcome.refused === "conversation_busy") {
-            const status = await this.stores(request.previewFixtureRunKey !== undefined)((store) =>
-              store.turnStatus(participant, request),
-            );
-            if (status.phase === "tool_waiting" || status.phase === "approval_waiting") {
-              // No terminal frame: callers retain the message ID and resume its durable wait.
-              await writer.close();
-              return;
+      // Until the turn ends, not only until its stream is returned.
+      const leave = await this.seat.enter();
+      const begin = async () => {
+        await this.ready(scope, context, actorId);
+        this.#talkContexts.set(participant, context);
+        if (!request.previewFixtureRunKey) await this.recoverOnce(scope, participant, actorId);
+        const { admitted } = await this.receivePerception({ kind: "direct_message", ...request });
+        const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+        const writer = writable.getWriter();
+        const write = (frame: TalkStreamFrame) =>
+          void writer.write(encodeTalkFrame(frame)).catch(() => undefined);
+        const done = this.fibers(scope, actorId, request.previewFixtureRunKey !== undefined)
+          .talk(participant, request, write, admitted)
+          .then(async (outcome) => {
+            if (outcome.refused === "conversation_busy") {
+              const status = await this.stores(request.previewFixtureRunKey !== undefined)(
+                (store) => store.turnStatus(participant, request),
+              );
+              if (status.phase === "tool_waiting" || status.phase === "approval_waiting") {
+                // No terminal frame: callers retain the message ID and resume its durable wait.
+                await writer.close();
+                return;
+              }
             }
-          }
-          write(
-            outcome.receipt !== undefined
-              ? { type: "receipt", receipt: outcome.receipt }
-              : {
-                  type: "refused",
-                  status: CONVERSATION_REFUSAL_STATUS[outcome.refused],
-                  error: outcome.refused,
-                },
-          );
-          await writer.close();
-        })
-        .catch(async (error: unknown) => {
-          if (error instanceof ConversationRefusedError) {
-            write({
-              type: "refused",
-              status: CONVERSATION_REFUSAL_STATUS[error.code],
-              error: error.code,
-            });
+            write(
+              outcome.receipt !== undefined
+                ? { type: "receipt", receipt: outcome.receipt }
+                : {
+                    type: "refused",
+                    status: CONVERSATION_REFUSAL_STATUS[outcome.refused],
+                    error: outcome.refused,
+                  },
+            );
             await writer.close();
-          } else await writer.abort(error);
-        });
-      this.objectState.waitUntil(done);
-      return readable;
+          })
+          .catch(async (error: unknown) => {
+            if (error instanceof ConversationRefusedError) {
+              write({
+                type: "refused",
+                status: CONVERSATION_REFUSAL_STATUS[error.code],
+                error: error.code,
+              });
+              await writer.close();
+            } else await writer.abort(error);
+          });
+        this.objectState.waitUntil(done.finally(leave));
+        return readable;
+      };
+      return begin().catch((error: unknown) => {
+        leave();
+        throw error;
+      });
     });
   }
 
@@ -4163,7 +4192,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     traceId = currentTrace()?.traceId ?? freshTraceId(),
     spanId = currentTrace()?.spanId,
   ): Promise<void> {
-    return withTrace({ traceId, spanId }, () => this.resumeToolTurn(target));
+    return withTrace({ traceId, spanId }, () => this.acting(() => this.resumeToolTurn(target)));
   }
 
   private async resumeToolTurn(
@@ -4233,7 +4262,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       }
     };
     // TurnFibers records failed attempts; background failure remains resumable from canonical state.
-    this.objectState.waitUntil(resume().catch(() => undefined));
+    this.objectState.waitUntil(this.acting(resume).catch(() => undefined));
   }
 
   /** A turn's durable status; reading it also resumes the turn if this owner is not running it. */
@@ -4340,28 +4369,29 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     },
   ): Promise<ActorProcess> {
     assertWorldCommandContext(context, scope);
-    await this.seat.held();
     const authorization = worldAuthorization(context);
-    return withActorProcesses(this.environment, async (processes) => {
-      await processes.start(authorization, scope, input);
-      const lease = await processes.claim(authorization, input.processId, this.instanceId);
-      if (lease !== undefined) {
-        const steps = Math.min(input.steps, lease.stepLimit);
-        await processes.segment(
-          authorization,
-          input.processId,
-          { leaseEpoch: lease.leaseEpoch, holder: this.instanceId },
-          lease.checkpoint,
-          Math.min(lease.target, lease.checkpoint + steps),
-        );
-      }
-      const process = await processes.read(authorization, input.processId);
-      return lease === undefined &&
-        process.state === "active" &&
-        process.segments.length >= process.budget.segments
-        ? Object.freeze({ ...process, refusal: "process_budget_exhausted" as const })
-        : process;
-    });
+    return this.acting(() =>
+      withActorProcesses(this.environment, async (processes) => {
+        await processes.start(authorization, scope, input);
+        const lease = await processes.claim(authorization, input.processId, this.instanceId);
+        if (lease !== undefined) {
+          const steps = Math.min(input.steps, lease.stepLimit);
+          await processes.segment(
+            authorization,
+            input.processId,
+            { leaseEpoch: lease.leaseEpoch, holder: this.instanceId },
+            lease.checkpoint,
+            Math.min(lease.target, lease.checkpoint + steps),
+          );
+        }
+        const process = await processes.read(authorization, input.processId);
+        return lease === undefined &&
+          process.state === "active" &&
+          process.segments.length >= process.budget.segments
+          ? Object.freeze({ ...process, refusal: "process_budget_exhausted" as const })
+          : process;
+      }),
+    );
   }
 
   /** The SDK found a turn fiber this owner's last incarnation did not finish: resume its turns. */
@@ -4369,14 +4399,19 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     const snapshot = context.snapshot as TurnFiberSnapshot | null;
     if (!context.name.startsWith("turn:") || snapshot === null || snapshot.pairedFixture) return;
     // PostgreSQL holds the turn: the actor's new owner resumes it.
-    if (await this.handedOn()) return;
-    await this.selectModelBindings(snapshot.scope, snapshot.participant);
-    await this.fibers(snapshot.scope, snapshot.actorId).recover(
-      snapshot.participant,
-      snapshot.scope,
-      snapshot.actorId,
-      (fiber) => this.resumeOwner(snapshot.scope, snapshot.participant, fiber),
-    );
+    const leave = await this.entered();
+    if (leave === undefined) return;
+    try {
+      await this.selectModelBindings(snapshot.scope, snapshot.participant);
+      await this.fibers(snapshot.scope, snapshot.actorId).recover(
+        snapshot.participant,
+        snapshot.scope,
+        snapshot.actorId,
+        (fiber) => this.resumeOwner(snapshot.scope, snapshot.participant, fiber),
+      );
+    } finally {
+      leave();
+    }
   }
 
   /**
@@ -4392,16 +4427,21 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     actorId: string,
     operation: (store: ConversationStore) => Promise<TurnStatus>,
   ): Promise<TurnOwnerAnswer<TurnStatus>> {
-    await this.ready(scope, context, actorId);
-    this.#talkContexts.set(participant, context);
+    const leave = await this.seat.enter();
     try {
-      return { value: await this.stores()(operation) };
-    } catch (error) {
-      if (error instanceof ConversationRefusedError) return { refused: error.code };
-      throw error;
+      await this.ready(scope, context, actorId);
+      this.#talkContexts.set(participant, context);
+      try {
+        return { value: await this.stores()(operation) };
+      } catch (error) {
+        if (error instanceof ConversationRefusedError) return { refused: error.code };
+        throw error;
+      } finally {
+        // After the answer, so a cancel stops the turn before this owner would resume it.
+        await this.recoverOnce(scope, participant, actorId);
+      }
     } finally {
-      // After the answer, so a cancel stops the turn before this owner would resume it.
-      await this.recoverOnce(scope, participant, actorId);
+      leave();
     }
   }
 

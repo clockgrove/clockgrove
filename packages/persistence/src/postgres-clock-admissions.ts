@@ -7,11 +7,7 @@ import {
   type RuntimeAuthorizationScope,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import {
-  OwnerSeatTakenError,
-  placementsMissing,
-  readOwnerSeat,
-} from "./postgres-owner-placements.js";
+import { OwnerSeatTakenError, readOwnerSeat } from "./postgres-owner-placements.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 import { readTimelineClockPolicy, record, text } from "./postgres-world-command.js";
@@ -55,22 +51,7 @@ export class PostgreSqlClockAdmissionReader {
    * which a hand-over holds as it gives the seat away (`PostgreSqlOwnerPlacements.handOver`), it
    * refuses every incarnation of an object that was replaced, however late it wakes.
    */
-  async claimOwner(
-    authorization: RuntimeAuthorizationContext,
-    scope: RuntimeAuthorizationScope,
-    ownerId: string,
-    observedGeneration: bigint,
-    held?: Readonly<{ route: string; seat: string | null }>,
-  ): Promise<bigint> {
-    try {
-      return await this.claim(authorization, scope, ownerId, observedGeneration, held);
-    } catch (error) {
-      if (held === undefined || !placementsMissing(error)) throw error;
-      return this.claim(authorization, scope, ownerId, observedGeneration);
-    }
-  }
-
-  private claim(
+  claimOwner(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
     ownerId: string,

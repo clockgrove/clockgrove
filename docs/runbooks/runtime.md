@@ -391,7 +391,8 @@ action needs `runtime:world-operate` (`OPERATE_GRANT`); inspect or observe alone
 - **Audit.** Each authenticated, decodable action writes one immutable
   `clockgrove.runtime_operator_actions` row: scope, principal, action, message ID, time, and `allow`
   with its outcome or `deny` with reason. It commits with the repair, and before the replay's send
-  or the sweep (a failure rolls back and records `failed`). The runtime role writes only through
+  or the sweep (a failure rolls back and records `failed`); a replaced owner commits it with its
+  move. The runtime role writes only through
   `record_runtime_operator_action`.
   The audit is outside the journal: no event, receipt or authority decision.
 - **Limits.** 300 actions per principal per tenant per trailing hour. Rows kept 90 days; each action
@@ -408,22 +409,29 @@ Cloudflare places an owner once, when it is first asked for, and never moves it.
 - **New owners.** `OWNER_CREATION`, an optional variable in the Wrangler file, picks how each Durable
   Object is created. `worker`, the default: without a hint, from the Worker beside the database.
   `hint`: with `DURABLE_OBJECT_LOCATION_HINT`. A caller elsewhere (cron, Queue, Workflow, far owner)
-  always sends the hint.
+  always sends the hint, so the Worker creates a world's and a place's owner itself before a command
+  or a talk reaches them through another owner.
 - **Which is nearer.** Dispatch Qualification with `hosted: qualify:owner-placement:staging`. It
   creates eight owners each way and prints each one's data center and median round trip, then the
   better setting (`owner-placement.json`). The Worker's own round trip, printed first, is
   Hyperdrive's part. If it says `hint`, set that in staging's Wrangler file and deploy.
-- **Far owners.** Each world, space and actor owner measures itself once a day: the median of seven
-  `SELECT 1`, `near` under `NEAR_DATABASE_MS` (10 ms). A far one logs `owner_far_from_database`. All
+- **Far owners.** Each world, space, actor and private-game owner measures itself once a day: the
+  median of seven `SELECT 1`, `near` under `NEAR_DATABASE_MS` (10 ms). A far one logs
+  `owner_far_from_database`. One whose data center can't be read logs `owner_measurement_failed` and
+  measures again within the hour. All
   are in `clockgrove.owner_placements`, `runtime-state`'s `owners` and `owner_db_round_trip_ms`.
 - **Replacing one.** Send `replace-owner` with its `route` from `owners`; for a space, in that
   space's scope. It tries four new objects and moves to the nearest, if nearer. The old owner
   finishes what it is deciding and gives the seat up in one transaction that also ends its clock
   generation, so only one owner can ever write. Calls that wait go on to the new owner; scene
-  sockets reconnect. An actor in the middle of a turn answers `owner_busy`: send it again later.
-  If the answer is a 500, look at `owners` first: the move may have been made.
+  sockets reconnect. An actor in the middle of a turn answers `owner_busy`, and so does an owner
+  that another request replaced meanwhile: send it again later. The move's audit row commits with it.
+- **Private games.** A game owner's SQLite storage is its games' only record, so it is copied to the
+  new object before the seat is given, and dropped after. Requests wait meanwhile. Games that take
+  over ten seconds to finish a request or to copy stay, and answer `owner_busy`.
 
-`apps/runtime/test/owner-replacement.postgres.test.ts` proves the move, a crash in the middle of it included.
+`apps/runtime/test/owner-replacement.postgres.test.ts` proves the move, a crash in the middle of it
+included, and `private-game-move.journey.postgres.test.ts` a private game's.
 
 ### Timeline clock operation
 
@@ -762,7 +770,7 @@ Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]
 | `catch_up_starts` | Workflow start | `workflow` | 1 / 0 |
 | `catch_up_step_ms` | each catch-up step (`SpaceDO.catchUp`) | `continue`, `complete`, `superseded`, `failed` | enqueue-to-settle ms / commands |
 | `owner_initializations` | once per owner incarnation | `rehydrated`, `reconciled`, `unchanged` | 1 / 0 |
-| `owner_db_round_trip_ms` | each owner, once a day | `world`, `space`, `actor-agent` | median ms / 0 |
+| `owner_db_round_trip_ms` | each owner, once a day | `world`, `space`, `actor-agent`, `private-game` | median ms / 0 |
 | `mailbox_wait_ms` | each settled mailbox entry (`owner-activation.ts`) | `command`, `resume`, `inspect`, `alarm`, `reconcile-alarm`, `catch-up` | enqueue-to-start ms / 0 |
 | `mailbox_service_ms` | as above | entry kind | start-to-settle ms / 0 |
 | `activation_commands` | as above | entry kind | transactions run / autonomous ones |
@@ -1818,4 +1826,4 @@ protected writes routed to an operator, such as an actor's proactive call: `{"pr
 Approvals expire after 600 s by default. A pending call that loses its grant, installation, binding or
 membership is refused canonically; restore nothing to approve it.
 
-[word-budget]: # (15240)
+[word-budget]: # (15340)

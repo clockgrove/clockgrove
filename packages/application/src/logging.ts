@@ -298,7 +298,7 @@ export interface RuntimeLogFields extends RuntimeLogIds {
   readonly port?: "model" | "tool" | "mcp" | undefined;
   readonly step?: number | undefined;
   /** The owner a placement event is about: its kind, and its route name (a digest). */
-  readonly ownerKind?: "world" | "space" | "actor-agent" | undefined;
+  readonly ownerKind?: "world" | "space" | "actor-agent" | "private-game" | undefined;
   readonly ownerRoute?: string | undefined;
   /** The data center it runs in, and one statement's median round trip from there. */
   readonly colo?: string | undefined;

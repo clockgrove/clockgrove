@@ -92,7 +92,10 @@ import {
   freshTraceId,
   holdMediaWriting,
   ingestionArtifactStore,
+  type OwnerMeasurement,
   openedMedia,
+  type PlacedOwner,
+  type PlacedOwnerKind,
   PostgreSqlActivations,
   PostgreSqlActorMutes,
   PostgreSqlActorProcesses,
@@ -157,7 +160,7 @@ import {
   PostgreSqlCanonicalRuntimeStateSource,
 } from "./canonical-state.js";
 import { hostedCharacterTalk, type TalkUsage } from "./character-talk.js";
-import { now, nowDate } from "./clock.js";
+import { now, nowDate, toPlatform } from "./clock.js";
 import type { ActorAgentDO, DurableObjectState, SpaceDO, WorldDO } from "./cloudflare-adapters.js";
 import {
   consoleRuntimeLogger,
@@ -211,6 +214,7 @@ import { ingestionDeletionPort, ingestionPort } from "./ingestion.js";
 import { scriptedVoiceMemo, validateIngestionAudio } from "./ingestion-audio.js";
 import { unpdfExtractor } from "./ingestion-pdf.js";
 import {
+  OPERATE_GRANT,
   PostgreSqlCausalInspector,
   PostgreSqlRuntimeOperator,
   PostgreSqlRuntimeStateInspector,
@@ -260,8 +264,9 @@ import {
   ownerLocationHint,
   runsBesideDatabase,
 } from "./owner-creation.js";
-import { movableOwner } from "./owner-object.js";
+import { movableOwner, OWNER_SEAT_HEADER, OwnerMovedError } from "./owner-object.js";
 import { planOwnerReplacement, type ReplaceableOwner } from "./owner-replacement.js";
+import { measuresOwners, moveTo, OwnerSeat } from "./owner-seat.js";
 import type { SpaceDO as PortableSpaceDO } from "./owners.js";
 import {
   hintPassDeadline,
@@ -284,6 +289,7 @@ import { hostedReferee } from "./private-game-referee.js";
 import { privateGamePersonalDetailsWorld } from "./private-games.js";
 import { privateWorldsPort } from "./private-worlds.js";
 import {
+  observePlacement,
   type ProbeBinding,
   qualificationFailure,
   qualificationOwner,
@@ -333,6 +339,7 @@ import {
 import { PostgreSqlResidentHistoryReader } from "./resident-history.js";
 import {
   ingestionWorkflowInstanceId,
+  ownerObjectName,
   runtimeRouteName,
   stableWorkflowInstanceId,
 } from "./routing.js";
@@ -345,6 +352,14 @@ import { PostgreSqlRuleFiringInspector } from "./rule-inspector.js";
 import { PostgreSqlRunInspector } from "./runs.js";
 import { recordSalienceScores, type SalienceScoringRoute } from "./salience-scoring.js";
 import { SCENE_JOIN_HEADER, signSceneJoin } from "./scene-connections.js";
+import {
+  type CopiedStorage,
+  dropTables,
+  holdsTables,
+  type StorageCopyPart,
+  storageCopy,
+  takeStorageCopy,
+} from "./storage-copy.js";
 import {
   type RuntimeAuthenticationDependencies,
   TrustedRuntimeRequestAuthenticator,
@@ -366,6 +381,7 @@ import { allowedMediaOf, bringingOf, guestMediaOf, visitorPolicyOf } from "./vis
 import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
 import {
+  assertWorldCommandContext,
   callWorldOwner,
   clockDue,
   HINT_PASS_DEADLINE_MS,
@@ -627,7 +643,7 @@ async function answerMediaGone(request: Request, env: RuntimeEnvironment): Promi
   return servePrivateGames(
     new Request(request, { headers }),
     env,
-    games && ((digest) => durableObject(env, games, digest)),
+    games && ((digest) => ownerObject(env, games, digest)),
   );
 }
 
@@ -876,6 +892,42 @@ export function ownerObject<T extends object>(
   route: string,
 ): T {
   return movableOwner((name) => durableObject(env, namespace, name), route);
+}
+
+/** The owners this isolate has had created, or found there. */
+const presentOwners = new Set<string>();
+/** Decision: far more places than one isolate serves at once; the set is then started again. */
+const MAX_PRESENT_OWNERS = 1000;
+
+/**
+ * Creates the owners of a scope's world and place from here, the Worker beside the database, before
+ * a call that reaches them through another owner: `WorldDO` asks for its place's owner and an actor
+ * for its world's, and either may run elsewhere or not know yet how far it is. Once for each isolate
+ * and place, and only where `OWNER_CREATION` counts on the caller. A failure is left to the call
+ * itself, which meets it again.
+ */
+async function createOwnersHere(
+  env: OwnerCreationEnvironment & Pick<RuntimeEnvironment, "WORLD_DO" | "SPACE_DO">,
+  scope: RuntimeScope,
+): Promise<void> {
+  if (env.DURABLE_OBJECT_LOCATION_HINT === undefined || ownerLocationHint(env) !== undefined)
+    return;
+  const owners = [
+    [env.WORLD_DO, await runtimeRouteName("world", scope)],
+    [env.SPACE_DO, await runtimeRouteName("space", scope)],
+  ] as const;
+  await Promise.all(
+    owners.map(async ([namespace, route]) => {
+      if (presentOwners.has(route)) return;
+      try {
+        await durableObject<Partial<Pick<SpaceDO, "present">>>(env, namespace, route).present?.();
+      } catch {
+        return;
+      }
+      if (presentOwners.size >= MAX_PRESENT_OWNERS) presentOwners.clear();
+      presentOwners.add(route);
+    }),
+  );
 }
 export interface QueueBinding {
   send(body: unknown): Promise<void>;
@@ -1460,15 +1512,17 @@ export function withGovernedDelivery<T>(
 export function composeActivationOwners(
   env: Pick<
     RuntimeEnvironment,
-    "ACTOR_AGENT_DO" | "DURABLE_OBJECT_LOCATION_HINT" | "OWNER_CREATION"
+    "ACTOR_AGENT_DO" | "WORLD_DO" | "SPACE_DO" | "DURABLE_OBJECT_LOCATION_HINT" | "OWNER_CREATION"
   >,
 ): ActivationOwners {
-  const owner = async (scope: BrowserScope, actorId: string) =>
-    ownerObject(
+  const owner = async (scope: BrowserScope, actorId: string) => {
+    await createOwnersHere(env, scope);
+    return ownerObject(
       env,
       env.ACTOR_AGENT_DO,
       await runtimeRouteName("actor-agent", scope, decodeOpaqueId(actorId, "SubjectId")),
     );
+  };
   return {
     moderationReport: async (scope, context, participant, actorId) =>
       (await owner(scope, actorId)).moderationShadowReport(scope, context, participant, actorId),
@@ -1502,15 +1556,17 @@ export function composeActivationOwners(
 export function composeTurnOwners(
   env: Pick<
     RuntimeEnvironment,
-    "ACTOR_AGENT_DO" | "DURABLE_OBJECT_LOCATION_HINT" | "OWNER_CREATION"
+    "ACTOR_AGENT_DO" | "WORLD_DO" | "SPACE_DO" | "DURABLE_OBJECT_LOCATION_HINT" | "OWNER_CREATION"
   >,
 ): TurnOwners {
-  const owner = async (scope: BrowserScope, actorId: string) =>
-    ownerObject(
+  const owner = async (scope: BrowserScope, actorId: string) => {
+    await createOwnersHere(env, scope);
+    return ownerObject(
       env,
       env.ACTOR_AGENT_DO,
       await runtimeRouteName("actor-agent", scope, decodeOpaqueId(actorId, "SubjectId")),
     );
+  };
   return {
     talk: async (actorId, participant, context, request) =>
       (await owner(request.scope, actorId)).talk(
@@ -1706,6 +1762,7 @@ export function withIngestionPorts<T>(
     | "RUNTIME_SIGNING_SECRET"
     | "WORLD_AUTHORIZATION_DATABASE_URL"
     | "WORLD_DO"
+    | "SPACE_DO"
   >,
   operation: (ports: RuntimeIngestionPorts) => Promise<T>,
 ): Promise<T> {
@@ -1767,11 +1824,15 @@ export function withIngestionPorts<T>(
   );
 }
 
-async function submitOwnedWorldCommand(
-  env: Pick<RuntimeEnvironment, "WORLD_DO" | "DURABLE_OBJECT_LOCATION_HINT" | "OWNER_CREATION">,
+export async function submitOwnedWorldCommand(
+  env: Pick<
+    RuntimeEnvironment,
+    "WORLD_DO" | "SPACE_DO" | "DURABLE_OBJECT_LOCATION_HINT" | "OWNER_CREATION"
+  >,
   input: WorldCommandInput,
   context: TrustedContext,
 ) {
+  await createOwnersHere(env, input.scope);
   const route = await runtimeRouteName("world", input.scope);
   return unwrapWorldCommandRpc(
     await callWorldOwner(() =>
@@ -2293,6 +2354,7 @@ export interface RuntimeEnvironment {
       | "readVisitorLease"
       | "replaceVisitorLease"
     > &
+      Partial<Pick<WorldDO, "present">> &
       Partial<ReplaceableOwner>
   >;
   readonly SPACE_DO: DurableObjectNamespace<
@@ -2318,12 +2380,17 @@ export interface RuntimeEnvironment {
           | "lookAround"
           | "withdrawGoneMedia"
           | "takeOver"
+          | "present"
         >
       > &
       Partial<ReplaceableOwner>
   >;
   /** The published private game's guest play (`hosted-private-games.ts`); unbound, none is served. */
-  readonly PRIVATE_GAME_DO?: DurableObjectNamespace<Pick<PrivateGameDO, "fetch">>;
+  readonly PRIVATE_GAME_DO?: DurableObjectNamespace<
+    Pick<PrivateGameDO, "fetch"> &
+      Partial<Pick<PrivateGameDO, "takeGames" | "takeOver" | "gamesSeat">> &
+      Partial<ReplaceableOwner>
+  >;
   /** Exact deployment-approved HTTPS callback for owner Events. */
   readonly MCP_EVENT_WEBHOOK_URL?: string;
   /** Retained credential owner; never exposed as a public route. */
@@ -2532,7 +2599,7 @@ function guestIssuer(env: RuntimeEnvironment): TrustedIssuerPort | undefined {
       const headers = new Headers(request.headers);
       headers.set(ADMITTED_HEADER, "1");
       return servePrivateGames(new Request(request, { headers }), env, (digest) =>
-        durableObject(env, games, digest),
+        ownerObject(env, games, digest),
       );
     },
     origin,
@@ -2921,15 +2988,47 @@ function composeGuardedMcpOperator(
   };
 }
 
-/** One published private-game definition's games (`hosted-private-games.ts`), named by its digest. */
-class PrivateGameDO extends DurableObject<RuntimeEnvironment> {
+/** Set while a copy of the games waits to be told that it is the owner's: the seat it came from. */
+const GAME_COPY_KEY = "game-copy";
+/** Decision: far longer than any hand-over; a copy whose hand-over died is then deleted. */
+const GAME_COPY_CHECK_MS = 60 * 60 * 1000;
+/** Decision: a character's answer takes seconds; a guest's request behind it waits as long at most. */
+const GAME_DRAIN_MS = 10_000;
+/** Decision: as long again for the copy. Games that take longer stay where they are. */
+const GAME_COPY_MS = 10_000;
+/** Decision: outlasts a healthy hand-over, and bounds a broken one's delay to about this. */
+const GAME_HAND_OVER_RETRY_MS = 5_000;
+
+/**
+ * One published private-game definition's games (`hosted-private-games.ts`), named by its digest. Its
+ * SQLite storage is the games' only record, so a replaced owner copies it to the new one first
+ * (`storage-copy.ts`); `owner_placements` decides who the owner is, as for the world's others.
+ */
+class PrivateGameDO extends DurableObject<RuntimeEnvironment> implements ReplaceableOwner {
   private readonly host: PrivateGameHost;
+  private readonly seat: OwnerSeat;
 
   constructor(
-    state: ConstructorParameters<typeof PrivateGameHost>[0],
-    environment: RuntimeEnvironment,
+    private readonly state: ConstructorParameters<typeof PrivateGameHost>[0] &
+      Pick<DurableObjectState, "id"> & {
+        readonly storage: DurableObjectState["storage"] & CopiedStorage;
+      },
+    private readonly environment: RuntimeEnvironment,
   ) {
     super(state, environment);
+    this.seat = new OwnerSeat({
+      kind: "private-game",
+      name: state.id.name,
+      storage: state.storage,
+      connect: (work) => runtimeConnection(environment)(work),
+      metrics: () => analyticsEngineMetrics(environment.METRICS),
+      logger: () => runtimeLogger(environment),
+      keepAlive: waitUntil,
+      measures: () => environment.HYPERDRIVE !== undefined && measuresOwners(environment),
+      colo: () => this.dataCenter(),
+      roundTrip: () => runtimeConnection(environment)((client) => databaseRoundTrip(client)),
+      passOn: (_scope, seat) => this.passOn(seat),
+    });
     this.host = new PrivateGameHost(
       state,
       environment,
@@ -2939,12 +3038,169 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> {
     );
   }
 
-  fetch(request: Request): Promise<Response> {
-    return this.host.fetch(request);
+  async fetch(request: Request): Promise<Response> {
+    let leave: () => void;
+    try {
+      leave = await this.seat.enter();
+    } catch (error) {
+      const moved = OwnerMovedError.read(error);
+      if (moved === undefined) throw error;
+      return new Response(null, { status: 421, headers: { [OWNER_SEAT_HEADER]: moved.seat } });
+    }
+    try {
+      const response = await this.host.fetch(request);
+      if (this.host.world !== undefined)
+        this.seat.watch(this.host.world as PlacedOwner["scope"], this.seat.route ?? null);
+      return response;
+    } finally {
+      leave();
+    }
   }
 
-  alarm(): Promise<void> {
-    return this.host.alarm();
+  async alarm(): Promise<void> {
+    let leave: () => void;
+    try {
+      leave = await this.seat.enter();
+    } catch (error) {
+      if (OwnerMovedError.read(error) === undefined) throw error;
+      if (!this.seat.retired) await this.wakeIn(GAME_HAND_OVER_RETRY_MS);
+      return;
+    }
+    try {
+      if (await this.isOwner()) await this.host.alarm();
+    } finally {
+      leave();
+    }
+  }
+
+  protected dataCenter(): Promise<string> {
+    return observePlacement();
+  }
+
+  private wakeIn(ms: number): Promise<void> {
+    return this.state.storage.setAlarm(toPlatform(now() + ms));
+  }
+
+  private object(seat: string | null) {
+    const games = this.environment.PRIVATE_GAME_DO;
+    if (games === undefined) throw new Error("private game hand-over unavailable");
+    return durableObject(this.environment, games, ownerObjectName(this.seat.route ?? "", seat));
+  }
+
+  async measureOwner(scope: RuntimeScope, context: TrustedContext) {
+    assertWorldCommandContext(context, scope, OPERATE_GRANT);
+    await this.seat.held();
+    return this.seat.measure();
+  }
+
+  /**
+   * Gives these games to the new owner in `next` (issue 2072). Every request before it is answered
+   * here and every request behind it waits, so the copy is whole and nothing is played twice.
+   */
+  async handOver(
+    scope: RuntimeScope,
+    context: TrustedContext,
+    from: string | null,
+    next: string,
+    measurement: OwnerMeasurement,
+  ): Promise<"replaced" | "busy"> {
+    assertWorldCommandContext(context, scope, OPERATE_GRANT);
+    await this.seat.held();
+    if (this.seat.seat !== from) return "busy";
+    const to = moveTo(scope, context, next, measurement);
+    await this.host.pause(true);
+    try {
+      return await this.seat.give(
+        scope,
+        to,
+        async (placements, authorization) => {
+          const { route } = this.seat;
+          const placed = await placements.find(authorization, scope, route ?? "");
+          if (route === undefined || placed?.kind !== "private-game")
+            throw new Error("private game owner placement unavailable");
+          await placements.replace(authorization, this.seat.owner(scope, route), to);
+        },
+        { drainMs: GAME_DRAIN_MS, ready: () => this.copyTo(next) },
+      );
+    } finally {
+      await this.host.pause(false);
+    }
+  }
+
+  /** Copies the whole store to the new object; false when that takes too long. */
+  private async copyTo(next: string): Promise<boolean> {
+    const target = this.object(next);
+    if (target.takeGames === undefined) throw new Error("private game hand-over unavailable");
+    const until = now() + GAME_COPY_MS;
+    for (const part of storageCopy(this.state.storage)) {
+      if (now() > until) return false;
+      await target.takeGames(part, this.seat.seat);
+    }
+    // Should this object die from here on, its alarm asks whose the seat is and passes the rest on.
+    await this.wakeIn(GAME_HAND_OVER_RETRY_MS);
+    return true;
+  }
+
+  /** One part of the copy, in a new object. Until the seat is known to be its own, it does no work. */
+  async takeGames(part: StorageCopyPart, from: string | null): Promise<void> {
+    const { storage } = this.state;
+    if (part.kind === "schema") {
+      if (holdsTables(storage)) throw new Error("a private game's copy needs an empty store");
+      await storage.put(GAME_COPY_KEY, { from });
+      await this.wakeIn(GAME_COPY_CHECK_MS);
+    }
+    takeStorageCopy(storage, part);
+  }
+
+  /** The new owner's first work: the old one has given its seat, and drops its games after this. */
+  async takeOver(): Promise<void> {
+    const leave = await this.seat.enter();
+    try {
+      await this.state.storage.delete(GAME_COPY_KEY);
+      await this.host.schedule();
+    } finally {
+      leave();
+    }
+  }
+
+  /** The seat of these games' owner, as this object knows it. */
+  async gamesSeat(): Promise<string | null> {
+    try {
+      await this.seat.held();
+      return this.seat.seat;
+    } catch (error) {
+      const moved = OwnerMovedError.read(error);
+      if (moved === undefined) throw error;
+      return moved.seat;
+    }
+  }
+
+  /** Whether the games here are the owner's. A copy whose hand-over never ended is deleted. */
+  private async isOwner(): Promise<boolean> {
+    const { storage } = this.state;
+    const copy = await storage.get<{ readonly from: string | null }>(GAME_COPY_KEY);
+    if (copy === undefined) return true;
+    let seat: string | null | undefined;
+    try {
+      seat = await this.object(copy.from).gamesSeat?.();
+    } catch {
+      /* Asked again at the next alarm. */
+    }
+    if (seat === undefined) {
+      await this.wakeIn(GAME_COPY_CHECK_MS);
+      return false;
+    }
+    if (seat !== this.seat.seat) dropTables(storage);
+    await storage.delete(GAME_COPY_KEY);
+    return seat === this.seat.seat;
+  }
+
+  private async passOn(seat: string): Promise<void> {
+    const next = this.object(seat);
+    if (next.takeOver === undefined) throw new Error("private game hand-over unavailable");
+    await next.takeOver();
+    dropTables(this.state.storage);
+    await this.state.storage.deleteAlarm();
   }
 }
 
@@ -3716,9 +3972,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               world: env.WORLD_DO,
               space: env.SPACE_DO,
               "actor-agent": env.ACTOR_AGENT_DO,
-            } as const satisfies Record<string, DurableObjectNamespace<Partial<ReplaceableOwner>>>;
-            const replaceable = (kind: keyof typeof namespaces) =>
-              namespaces[kind] as DurableObjectNamespace<Partial<ReplaceableOwner>>;
+              "private-game": env.PRIVATE_GAME_DO,
+            };
+            const replaceable = (kind: PlacedOwnerKind) => {
+              const namespace = namespaces[kind];
+              if (namespace === undefined) throw new Error("owner replacement unavailable");
+              return namespace as DurableObjectNamespace<Partial<ReplaceableOwner>>;
+            };
             return planOwnerReplacement(
               {
                 recorded: (name) =>
@@ -4459,7 +4719,7 @@ export default {
         return servePrivateGames(
           admitted,
           env,
-          games && ((digest) => durableObject(env, games, digest)),
+          games && ((digest) => ownerObject(env, games, digest)),
         );
       })();
     }
@@ -4503,7 +4763,7 @@ export default {
               const headers = new Headers(inner.headers);
               headers.set(ADMITTED_HEADER, "1");
               return servePrivateGames(new Request(inner, { headers }), env, (digest) =>
-                durableObject(env, games, digest),
+                ownerObject(env, games, digest),
               );
             },
             // Shared play's runtime calls, admitted above with the rest of the exchange; each

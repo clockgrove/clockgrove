@@ -1,22 +1,29 @@
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type {
   OwnerMeasurement,
+  OwnerPlacementRow,
   OwnerReplacementPlan,
   PlacedOwnerKind,
 } from "@clockgrove/persistence";
 
 import { databaseDistance } from "./database-distance.js";
+import type { SeatMeasurement } from "./owner-seat.js";
 import { ownerObjectName, runtimeRouteName } from "./routing.js";
 import type { RuntimeScope } from "./types.js";
 
 /** What every owner that talks to the database can be asked, by an operator (issue 2072). */
 export interface ReplaceableOwner {
   /** Where this object runs and its median round trip. It stores nothing. */
-  measureOwner(scope: RuntimeScope, context: TrustedExecutionContext): Promise<OwnerMeasurement>;
-  /** Gives the route to the new object in `next`, or answers that it is in the middle of something. */
+  measureOwner(scope: RuntimeScope, context: TrustedExecutionContext): Promise<SeatMeasurement>;
+  /**
+   * Gives the route to the new object in `next`, or answers that it is in the middle of something.
+   * `from` is the seat that was measured: an owner in another one answers `busy`, since the move was
+   * planned for an object that has been replaced since.
+   */
   handOver(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
+    from: string | null,
     next: string,
     measurement: OwnerMeasurement,
   ): Promise<"replaced" | "busy">;
@@ -24,7 +31,7 @@ export interface ReplaceableOwner {
 
 export interface OwnerReplacementPorts {
   /** What `owner_placements` holds of the route, in the request's timeline. */
-  recorded(route: string): Promise<{ readonly kind: PlacedOwnerKind } | undefined>;
+  recorded(route: string): Promise<Pick<OwnerPlacementRow, "kind" | "seat"> | undefined>;
   /** The route's owner, whichever object that is now. */
   owner(kind: PlacedOwnerKind, route: string): Partial<ReplaceableOwner>;
   /** The object of exactly this name, created if it is new, as `OWNER_CREATION` says. */
@@ -70,15 +77,30 @@ export async function planOwnerReplacement(
     next.measurement.roundTripMs < best.measurement.roundTripMs ? next : best,
   );
   if (nearest.measurement.roundTripMs >= current.roundTripMs) return "none-nearer";
+  const { colo, roundTripMs } = nearest.measurement;
   return {
-    move: () =>
-      ports.owner(kind, route).handOver!(scope, context, nearest.seat, nearest.measurement),
+    move: async () => {
+      try {
+        return await ports.owner(kind, route).handOver!(
+          scope,
+          context,
+          current.seat,
+          nearest.seat,
+          { colo, roundTripMs },
+        );
+      } catch (error) {
+        // The answer was lost, and perhaps not the move: PostgreSQL knows.
+        const seat = (await ports.recorded(route).catch(() => undefined))?.seat;
+        if (seat === nearest.seat) return "replaced";
+        throw error;
+      }
+    },
   };
 }
 
 /**
  * The request's own world and space by their names, so that an owner that never measured itself can
- * be replaced too; an actor of the timeline by its record. Another space's owner is not found: it is
+ * be replaced too; an actor or a private game of the timeline by its record. Another space's owner is not found: it is
  * replaced by a request in that space, whose operator its own grants decide.
  */
 async function replaceableKind(
@@ -88,5 +110,6 @@ async function replaceableKind(
 ): Promise<PlacedOwnerKind | undefined> {
   if (route === (await runtimeRouteName("world", scope))) return "world";
   if (route === (await runtimeRouteName("space", scope))) return "space";
-  return (await ports.recorded(route))?.kind === "actor-agent" ? "actor-agent" : undefined;
+  const kind = (await ports.recorded(route))?.kind;
+  return kind === "actor-agent" || kind === "private-game" ? kind : undefined;
 }

@@ -2,7 +2,7 @@
 // test-seconds: 25
 // test-claim: An owner far from the database is reported and replaced by a nearer one: every act
 //   before, during and after the move is decided once, also when the old owner dies in the middle of
-//   it, and the old owner can never write again
+//   it, and the old owner can never write again; a turn still being accepted keeps its actor
 
 import { decodeCanonicalNode, type WorldCommandResult } from "@clockgrove/application";
 import {
@@ -80,6 +80,7 @@ const operator = (owner: NativeWorldOwner) => ({
       ),
     ) as RuntimeStateView,
 });
+const byText = (a: unknown, b: unknown) => JSON.stringify(a).localeCompare(JSON.stringify(b));
 const seatOf = (owner: NativeWorldOwner, route: string) =>
   owner.sql(
     `SELECT coalesce(seat::text, 'first') FROM clockgrove.owner_placements WHERE route_name = '${route}'`,
@@ -200,29 +201,30 @@ describe("an owner far from its database (issue 2072)", () => {
         const behind = await act("behind");
         if (ending !== "in good order") {
           await owner.request(`/scene/place-kill?${query}&stage=hand-over`, null);
-          // The operator learns only that it failed; the seat is given all the same.
-          expect((await replace(route)).status).toBe(500);
+          // The owner dies with its answer, but the move and its audit row are one transaction.
+          expect((await replace(route)).status).toBe(200);
           await answers(owner.submit(during.command), during);
           await answers(owner.submit(behind.command), behind);
         } else {
           // One act's write is held open, the hand-over waits behind it, and one more act behind that.
-          await sql(holdNextPlaceWrite("move_held", 2));
+          await sql(holdNextPlaceWrite("move_held", 4));
           const writing = owner.submit(during.command);
           await waitForOwnerSql(sql, HELD_PLACE_WRITES, "1");
-          const replacing = replace(route);
+          // Two operators ask at once: each has measured the far owner before either move is made.
+          const replacing = [replace(route), replace(route)];
           await untilFact(async () => {
-            const { active, depth } = (await (
-              await owner.request(`/scene/place-held?${query}`, null)
-            ).body) as { active: string | null; depth: number };
-            return active === "reconcile-alarm" || depth > 0;
+            const { depth } = (await owner.request(`/scene/place-held?${query}`, null)).body as {
+              depth: number;
+            };
+            return depth >= 2;
           }, 10_000);
           const waiting = owner.submit(behind.command);
           await answers(writing, during);
-          expect((await replacing).body).toEqual({
-            action: "replace-owner",
-            messageId: route,
-            outcome: "replaced",
-          });
+          // The second was planned for the owner that is gone, and doesn't move the near one.
+          expect((await Promise.all(replacing)).map(({ body }) => body).sort(byText)).toEqual([
+            { action: "replace-owner", messageId: route, outcome: "replaced" },
+            { error: "owner_busy" },
+          ]);
           await answers(waiting, behind);
         }
         const after = await act("after");
@@ -273,8 +275,12 @@ describe("an owner far from its database (issue 2072)", () => {
               authorization,
               { scope, kind: "space", route, subjectId: scope.spaceId, seat: null },
               { ownerId: "old-owner", generation },
-              crypto.randomUUID(),
-              { colo: "SEA", roundTripMs: 1 },
+              {
+                next: crypto.randomUUID(),
+                measurement: { colo: "SEA", roundTripMs: 1 },
+                operator: authorization,
+                spaceId: scope.spaceId,
+              },
             ),
           ).rejects.toThrow(/owner-generation revision conflict/u);
           expect(await admissions.ownerGeneration(authorization, scope)).toBe(current);
@@ -290,7 +296,7 @@ describe("an owner far from its database (issue 2072)", () => {
           body: { error: "owner_not_found" },
         });
         expect(await actions(owner)).toBe(
-          `${ending === "in good order" ? "replaced" : "failed"},already-near,not-found`,
+          `replaced,${ending === "in good order" ? "busy," : ""}already-near,not-found`,
         );
       });
     },
@@ -360,6 +366,27 @@ describe("an owner far from its database (issue 2072)", () => {
             .sort(),
         ).toEqual(["actor-agent", "space", "world"]);
 
+        // A turn still being accepted: its stream has begun, and it is in no fiber yet.
+        await sql(`CREATE FUNCTION public.hold_turn() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM pg_sleep(3); RETURN NEW; END $$;
+          CREATE TRIGGER hold_turn BEFORE INSERT ON clockgrove.conversation_turn_fibers FOR EACH ROW
+            WHEN (NEW.message_id = 'held-turn') EXECUTE FUNCTION public.hold_turn()`);
+        const talking = owner.request("/v1/runtime/talk", {
+          version: 1,
+          ...owner.scope,
+          sessionId,
+          messageId: "held-turn",
+          text: "How many acorns?",
+        });
+        await waitForOwnerSql(sql, HELD_PLACE_WRITES, "1");
+        expect(await replace(routes.actor)).toEqual({ status: 409, body: { error: "owner_busy" } });
+        expect((await talking).status).toBe(200);
+        expect(
+          await sql(
+            "SELECT attempt FROM clockgrove.conversation_turn_fibers WHERE message_id = 'held-turn'",
+          ),
+        ).toBe("1");
+
         for (const route of Object.values(routes)) {
           const response = await replace(route);
           expect({ route, ...response }).toEqual({
@@ -376,7 +403,7 @@ describe("an owner far from its database (issue 2072)", () => {
         expect(await commandCounts(sql, "others-resume")).toBe(
           await commandCounts(sql, "others-pause"),
         );
-        expect(await actions(owner)).toBe("replaced,replaced");
+        expect(await actions(owner)).toBe("busy,replaced,replaced");
       });
     },
     180_000,

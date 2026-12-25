@@ -6,8 +6,8 @@ CREATE TABLE clockgrove.owner_placements (
   world_id text NOT NULL,
   timeline_id text NOT NULL,
   route_name text NOT NULL CHECK (octet_length(route_name) BETWEEN 1 AND 1024),
-  kind text NOT NULL CHECK (kind IN ('world', 'space', 'actor-agent')),
-  -- The space or the actor; a world's own owner has none.
+  kind text NOT NULL CHECK (kind IN ('world', 'space', 'actor-agent', 'private-game')),
+  -- The space, the actor or the private game's definition; a world's own owner has none.
   subject_id text CHECK ((subject_id IS NULL) = (kind = 'world')),
   -- NULL: the first owner, the object the route itself names. A replaced one's is never used again.
   seat uuid,

@@ -4,17 +4,21 @@ import {
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationScope,
 } from "@clockgrove/application";
-import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import {
+  installAuthorization,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 import { record, text } from "./postgres-world-command.js";
 
-export type PlacedOwnerKind = "world" | "space" | "actor-agent";
+export type PlacedOwnerKind = "world" | "space" | "actor-agent" | "private-game";
 
 /** One owner of a world: its route, and the seat (which object) that asks. */
 export interface PlacedOwner {
   readonly scope: Pick<RuntimeAuthorizationScope, "tenantId" | "worldId" | "timelineId">;
   readonly kind: PlacedOwnerKind;
   readonly route: string;
-  /** The space or the actor; a world's own owner has none. */
+  /** The space, the actor or the private game's definition; a world's own owner has none. */
   readonly subjectId: string | null;
   /** Null: the route's first owner, which the route name itself names. */
   readonly seat: string | null;
@@ -25,6 +29,15 @@ export interface OwnerMeasurement {
   /** The data center, or null where there is none (a local run). */
   readonly colo: string | null;
   readonly roundTripMs: number;
+}
+
+/** The object a route is given to, and the operator who asked for it. */
+export interface OwnerMoveTo {
+  readonly next: string;
+  readonly measurement: OwnerMeasurement;
+  readonly operator: RuntimeAuthorizationContext;
+  /** The space the operator asked in, which its audit row names. */
+  readonly spaceId: string;
 }
 
 export interface OwnerPlacementRow {
@@ -53,11 +66,6 @@ export class OwnerSeatTakenError extends Error {
 /** Decision: a page an operator reads at once. The farthest owners come first. */
 export const OWNER_PLACEMENT_PAGE = 50;
 
-/** Code deployed ahead of its schema upgrade finds no table: every owner is then at its first seat. */
-export function placementsMissing(error: unknown): boolean {
-  return (error as { readonly code?: unknown } | null)?.code === "42P01";
-}
-
 /** The seat of `route`, inside the caller's transaction. */
 export async function readOwnerSeat(
   client: PostgreSqlClient,
@@ -79,82 +87,78 @@ export async function readOwnerSeat(
 export class PostgreSqlOwnerPlacements {
   constructor(private readonly client: PostgreSqlClient) {}
 
-  /** The route's seat; null too when the table is missing. */
-  async seat(
+  /** The route's seat. */
+  seat(
     authorization: RuntimeAuthorizationContext,
     tenantId: string,
     route: string,
   ): Promise<string | null> {
-    try {
-      return await withClientTransaction(this.client, { authorization }, () =>
-        readOwnerSeat(this.client, tenantId, route),
-      );
-    } catch (error) {
-      if (placementsMissing(error)) return null;
-      throw error;
-    }
+    return withClientTransaction(this.client, { authorization }, () =>
+      readOwnerSeat(this.client, tenantId, route),
+    );
   }
 
   /**
    * Records an owner's own measurement. An object that lost its seat records nothing: it is refused
-   * with `OwnerSeatTakenError`, by which it learns that it was replaced.
+   * with `OwnerSeatTakenError`, by which it learns that it was replaced. An object stays in
+   * its data center, so one that couldn't be asked for leaves the one already known.
    */
-  async measured(
+  measured(
     authorization: RuntimeAuthorizationContext,
     owner: PlacedOwner,
     measurement: OwnerMeasurement,
   ): Promise<void> {
-    try {
-      await withClientTransaction(this.client, { authorization }, async () => {
-        const { rows } = await this.client.query(
-          `INSERT INTO clockgrove.owner_placements AS placed
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const { rows } = await this.client.query(
+        `INSERT INTO clockgrove.owner_placements AS placed
              (tenant_id, world_id, timeline_id, route_name, kind, subject_id, colo, round_trip_ms,
               measured_at)
            SELECT $1, $2, $3, $4, $5, $6, $8, $9, statement_timestamp() WHERE $7::uuid IS NULL
               OR EXISTS (SELECT 1 FROM clockgrove.owner_placements
                           WHERE tenant_id = $1 AND route_name = $4)
            ON CONFLICT (tenant_id, route_name) DO UPDATE
-             SET colo = excluded.colo, round_trip_ms = excluded.round_trip_ms,
+             SET colo = coalesce(excluded.colo, placed.colo), round_trip_ms = excluded.round_trip_ms,
                  measured_at = excluded.measured_at
              WHERE placed.seat IS NOT DISTINCT FROM $7::uuid
            RETURNING route_name`,
-          [...this.identity(owner), owner.seat, measurement.colo, measurement.roundTripMs],
+        [...this.identity(owner), owner.seat, measurement.colo, measurement.roundTripMs],
+      );
+      if (rows.length === 0)
+        throw new OwnerSeatTakenError(
+          owner.route,
+          await readOwnerSeat(this.client, owner.scope.tenantId, owner.route),
         );
-        if (rows.length === 0)
-          throw new OwnerSeatTakenError(
-            owner.route,
-            await readOwnerSeat(this.client, owner.scope.tenantId, owner.route),
-          );
-      });
-    } catch (error) {
-      if (!placementsMissing(error)) throw error;
-    }
-  }
-
-  /** Gives the seat of an owner that keeps no partition (a world's or an actor's) to `next`. */
-  replace(
-    authorization: RuntimeAuthorizationContext,
-    owner: PlacedOwner,
-    next: string,
-    measurement: OwnerMeasurement,
-  ): Promise<void> {
-    return withClientTransaction(this.client, { authorization }, () =>
-      this.give(owner, next, measurement),
-    );
+    });
   }
 
   /**
-   * Gives a place's seat to `next` and raises its owner generation in one transaction, under the
+   * Gives the seat of an owner that keeps no partition (every kind but a space's) to `to.next`. The
+   * operator's audit row is written in the same transaction: a move that is made is always recorded.
+   */
+  replace(
+    authorization: RuntimeAuthorizationContext,
+    owner: PlacedOwner,
+    to: OwnerMoveTo,
+  ): Promise<void> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      if ((await readOwnerSeat(this.client, owner.scope.tenantId, owner.route)) === to.next) return;
+      await this.give(owner, to);
+      await this.audit(owner, to);
+    });
+  }
+
+  /**
+   * Gives a place's seat to `to.next` and raises its owner generation in one transaction, under the
    * partition's lock: from its commit on, the old owner's writes are refused by their generation and
    * its claims by the seat, so the two can never both write. Only the owner that holds `generation`
-   * can do it. Asked again after a lost answer, it finds the seat given and changes nothing.
+   * can do it. Asked again after a lost answer, it finds the seat given and changes nothing. The
+   * operator's audit row is written in the same transaction, as in `replace`.
    */
   handOver(
     authorization: RuntimeAuthorizationContext,
     owner: PlacedOwner & { readonly scope: RuntimeAuthorizationScope },
     held: Readonly<{ ownerId: string; generation: bigint }>,
-    next: string,
-    measurement: OwnerMeasurement,
+    to: OwnerMoveTo,
   ): Promise<void> {
     const { tenantId, worldId, timelineId, spaceId } = owner.scope;
     return withClientTransaction(this.client, { authorization }, async () => {
@@ -166,26 +170,36 @@ export class PostgreSqlOwnerPlacements {
         [tenantId, worldId, timelineId, spaceId],
       );
       if (rows.length !== 1) throw new JournalRouteNotFoundError(spaceId);
-      if ((await readOwnerSeat(this.client, tenantId, owner.route)) === next) return;
+      if ((await readOwnerSeat(this.client, tenantId, owner.route)) === to.next) return;
       const row = record(rows[0], "owner generation");
       const generation = BigInt(text(row, "generation"));
       if (generation !== held.generation || row.clock_owner_id !== held.ownerId)
         throw new JournalRevisionConflictError("owner-generation", held.generation, generation);
-      await this.give(owner, next, measurement);
+      await this.give(owner, to);
       await this.client.query(
         `UPDATE clockgrove.partition_states
             SET clock_owner_generation = $4, clock_owner_id = NULL
           WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
         [tenantId, timelineId, text(row, "partition_id"), (generation + 1n).toString()],
       );
+      await this.audit(owner, to);
     });
   }
 
-  private async give(
-    owner: PlacedOwner,
-    next: string,
-    measurement: OwnerMeasurement,
+  /** The last statement of a move: from here on the transaction has the operator's authority. */
+  private async audit(
+    { scope, route }: PlacedOwner,
+    { operator, spaceId }: OwnerMoveTo,
   ): Promise<void> {
+    await installAuthorization(this.client, operator);
+    await this.client.query(
+      `SELECT clockgrove.record_runtime_operator_action($1, $2, $3, 'replace-owner', $4, 'allow',
+                                                        'replaced')`,
+      [scope.worldId, scope.timelineId, spaceId, route],
+    );
+  }
+
+  private async give(owner: PlacedOwner, { next, measurement }: OwnerMoveTo): Promise<void> {
     const { rows } = await this.client.query(
       `INSERT INTO clockgrove.owner_placements AS placed
          (tenant_id, world_id, timeline_id, route_name, kind, subject_id, seat, colo, round_trip_ms,
@@ -197,7 +211,7 @@ export class PostgreSqlOwnerPlacements {
        ON CONFLICT (tenant_id, route_name) DO UPDATE
          SET seat = excluded.seat, colo = excluded.colo, round_trip_ms = excluded.round_trip_ms,
              measured_at = excluded.measured_at, moved_at = excluded.moved_at
-         WHERE placed.seat IS NOT DISTINCT FROM $7::uuid OR placed.seat = $8::uuid
+         WHERE placed.seat IS NOT DISTINCT FROM $7::uuid
        RETURNING route_name`,
       [...this.identity(owner), owner.seat, next, measurement.colo, measurement.roundTripMs],
     );
@@ -246,32 +260,27 @@ export class PostgreSqlOwnerPlacements {
   ): Promise<readonly OwnerPlacementRow[]> {
     const epochMs = (column: string) =>
       `(extract(epoch FROM ${column}) * 1000)::float8 AS ${column}`;
-    try {
-      const { rows } = await withClientTransaction(this.client, { authorization }, () =>
-        this.client.query(
-          `SELECT route_name, kind, subject_id, seat::text AS seat, colo, round_trip_ms,
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        `SELECT route_name, kind, subject_id, seat::text AS seat, colo, round_trip_ms,
                   ${epochMs("measured_at")}, ${epochMs("moved_at")}
              FROM clockgrove.owner_placements WHERE ${where}`,
-          values,
-        ),
-      );
-      return rows.map((value) => {
-        const row = record(value, "owner placement");
-        const ms = (key: string) => (row[key] === null ? null : Math.floor(Number(row[key])));
-        return {
-          route: text(row, "route_name"),
-          kind: text(row, "kind") as PlacedOwnerKind,
-          subjectId: row.subject_id as string | null,
-          seat: row.seat as string | null,
-          colo: row.colo as string | null,
-          roundTripMs: row.round_trip_ms === null ? null : Number(row.round_trip_ms),
-          measuredAt: ms("measured_at"),
-          movedAt: ms("moved_at"),
-        };
-      });
-    } catch (error) {
-      if (placementsMissing(error)) return [];
-      throw error;
-    }
+        values,
+      ),
+    );
+    return rows.map((value) => {
+      const row = record(value, "owner placement");
+      const ms = (key: string) => (row[key] === null ? null : Math.floor(Number(row[key])));
+      return {
+        route: text(row, "route_name"),
+        kind: text(row, "kind") as PlacedOwnerKind,
+        subjectId: row.subject_id as string | null,
+        seat: row.seat as string | null,
+        colo: row.colo as string | null,
+        roundTripMs: row.round_trip_ms === null ? null : Number(row.round_trip_ms),
+        measuredAt: ms("measured_at"),
+        movedAt: ms("moved_at"),
+      };
+    });
   }
 }

@@ -6,8 +6,10 @@ import {
   runtimeLogRecord,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
+import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   type OwnerMeasurement,
+  type OwnerMoveTo,
   OwnerSeatTakenError,
   type PlacedOwner,
   type PlacedOwnerKind,
@@ -21,10 +23,15 @@ import { runsBesideDatabase } from "./owner-creation.js";
 import { OwnerMovedError } from "./owner-object.js";
 import { ownerObjectRoute } from "./routing.js";
 import type { RuntimeScope } from "./types.js";
-import { runtimeFailureClass } from "./world-commands.js";
+import { runtimeFailureClass, worldAuthorization } from "./world-commands.js";
 
 type Connect = <T>(work: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
 type OwnedScope = PlacedOwner["scope"];
+
+/** A measurement and the seat it was taken in: a move is planned for exactly that object. */
+export interface SeatMeasurement extends OwnerMeasurement {
+  readonly seat: string | null;
+}
 
 /** A seat given away, in this object's own storage. */
 interface OwnerMove {
@@ -44,7 +51,7 @@ const MEASURED_KEY = "owner-measured-at";
  * notice one that Cloudflare has moved, or a database that has.
  */
 const MEASURE_EVERY_MS = 24 * 60 * 60 * 1000;
-/** Decision: an hour after a failed measurement, so that an outage isn't met with more statements. */
+/** Decision: an hour after a failed or incomplete measurement, so that an outage isn't met with more statements. */
 const MEASURE_AGAIN_MS = 60 * 60 * 1000;
 
 export interface OwnerSeatHost {
@@ -66,6 +73,24 @@ export interface OwnerSeatHost {
   readonly roundTrip: () => Promise<number>;
   /** Passes what this object still holds on to the owner in `seat`; it may run again. */
   readonly passOn: (scope: OwnedScope, seat: string) => Promise<void>;
+}
+
+/** Deployed owners measure how far they are from the database; a local one has no distance. */
+export function measuresOwners(env: {
+  readonly PROVIDER_ENVIRONMENT?: string | undefined;
+}): boolean {
+  const { PROVIDER_ENVIRONMENT: environment } = env;
+  return environment !== undefined && environment !== "" && environment !== "local";
+}
+
+/** Where an owner's seat goes, and the operator who asked, for the move's audit row. */
+export function moveTo(
+  scope: RuntimeScope,
+  context: TrustedExecutionContext,
+  next: string,
+  measurement: OwnerMeasurement,
+): OwnerMoveTo {
+  return { next, measurement, operator: worldAuthorization(context), spaceId: scope.spaceId };
 }
 
 /** The world's own system principal, which alone writes where its owners run. */
@@ -90,6 +115,9 @@ export class OwnerSeat {
   #asking: Promise<void> | undefined;
   #passing: Promise<void> | undefined;
   #measureAt = 0;
+  /** Work that began while this object was the owner and must end here (`enter`). */
+  #working = 0;
+  #idle: (() => void) | undefined;
 
   constructor(private readonly host: OwnerSeatHost) {
     const named = host.name === undefined ? undefined : ownerObjectRoute(host.name);
@@ -119,21 +147,67 @@ export class OwnerSeat {
     }
     let move = this.#move as OwnerMove | null;
     if (move === null) return;
-    if (move.state === "asked") {
-      const seat = await this.current(move.scope);
-      if (seat === this.seat) {
-        // The transaction never committed.
-        this.#move = null;
-        await this.host.storage.delete(MOVE_KEY);
-        return;
-      }
-      move = { ...move, seat: seat ?? move.seat, state: "given" };
+    const { state } = move;
+    // The seat may have been given on since: PostgreSQL is asked, and this storage if it can't say.
+    const known = await this.current(move.scope).then(
+      (seat) => ({ seat }),
+      (error: unknown) => {
+        if (state === "asked") throw error;
+      },
+    );
+    // Either the transaction never committed, or the database was recreated since, and knows nothing
+    // of the move. A private game's record went with the move, so there only the first can be.
+    if (known?.seat === this.seat && (state === "asked" || this.host.kind !== "private-game")) {
+      this.#move = null;
+      await this.host.storage.delete(MOVE_KEY);
+      return;
+    }
+    const seat = known?.seat ?? move.seat;
+    if (state === "asked") {
+      move = { ...move, seat, state: "given" };
       await this.remember(move);
     }
     // A failure is logged and tried again; the route's new owner answers either way.
     if (move.state === "given" && this.#passing === undefined)
       await this.passOn(move).catch(() => undefined);
-    throw await this.moved(move);
+    throw new OwnerMovedError(this.route ?? "", seat);
+  }
+
+  /**
+   * Begins work that only the route's owner may do and that must end where it began, such as a turn:
+   * `held`, and from here until the answer is called the seat isn't given away. No hand-over can
+   * begin between the two, so none misses work that is still on its way to the database.
+   */
+  async enter(): Promise<() => void> {
+    await this.settled();
+    this.#working += 1;
+    let left = false;
+    return () => {
+      if (left) return;
+      left = true;
+      this.#working -= 1;
+      if (this.#working === 0) this.#idle?.();
+    };
+  }
+
+  /** `held`, asked again when a hand-over began while the answer was on its way. */
+  private async settled(): Promise<void> {
+    do await this.held();
+    while (this.#asking !== undefined || this.#move !== null);
+  }
+
+  /** Whether the work begun here ends within `ms`. */
+  private async idle(ms: number): Promise<boolean> {
+    if (this.#working === 0) return true;
+    if (ms === 0) return false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await new Promise<void>((resolve) => {
+      this.#idle = resolve;
+      timer = setTimeout(resolve, ms);
+    });
+    clearTimeout(timer);
+    this.#idle = undefined;
+    return this.#working === 0;
   }
 
   /** Whether this object has given its seat away and has nothing left to pass on. */
@@ -145,12 +219,6 @@ export class OwnerSeat {
     return this.placements((placements) =>
       placements.seat(ownerAuthorization(scope), scope.tenantId, this.route ?? ""),
     );
-  }
-
-  /** The seat may have been given on since: PostgreSQL is asked, and this storage if it can't say. */
-  private async moved(move: OwnerMove): Promise<OwnerMovedError> {
-    const seat = await this.current(move.scope).catch(() => null);
-    return new OwnerMovedError(this.route ?? "", seat ?? move.seat);
   }
 
   /**
@@ -167,25 +235,29 @@ export class OwnerSeat {
   }
 
   /**
-   * Gives the seat to `next` in the transaction `give` runs, then passes this object's work on.
+   * Gives the seat to `to.next` in the transaction `give` runs, then passes this object's work on.
    * From here on every other call waits until the seat's owner is known, and then goes to it.
-   * `free` is asked once those calls wait: with it false nothing is given.
+   * Work begun by `enter` may end within `drainMs`; if it doesn't, or `ready`, asked last, says no,
+   * nothing is given.
    */
   async give(
     scope: OwnedScope,
-    next: string,
+    to: OwnerMoveTo,
     give: (
       placements: PostgreSqlOwnerPlacements,
       owner: RuntimeAuthorizationContext,
     ) => Promise<void>,
-    free: () => boolean = () => true,
+    {
+      drainMs = 0,
+      ready = () => true,
+    }: { readonly drainMs?: number; readonly ready?: () => boolean | Promise<boolean> } = {},
   ): Promise<"replaced" | "busy"> {
-    await this.held();
+    await this.settled();
     const known = Promise.withResolvers<void>();
     this.#asking = known.promise;
     try {
-      if (!free()) return "busy";
-      const move = { scope: identity(scope), seat: next } as const;
+      if (!(await this.idle(drainMs)) || !(await ready())) return "busy";
+      const move = { scope: identity(scope), seat: to.next } as const;
       await this.remember({ ...move, state: "asked" });
       await this.placements((placements) => give(placements, ownerAuthorization(scope)));
       await this.remember({ ...move, state: "given" });
@@ -223,13 +295,19 @@ export class OwnerSeat {
     return this.#passing;
   }
 
-  /** Where this object runs, and its median round trip to PostgreSQL. Stores nothing. */
-  async measure(): Promise<OwnerMeasurement> {
+  /**
+   * Where this object runs, and its median round trip to PostgreSQL. Stores nothing. The data center
+   * is asked for twice; without an answer it is null.
+   */
+  async measure(): Promise<SeatMeasurement> {
     const [colo, roundTripMs] = await Promise.all([
-      this.host.colo().catch(() => null),
+      this.host
+        .colo()
+        .catch(() => this.host.colo())
+        .catch(() => null),
       this.host.roundTrip(),
     ]);
-    return { colo, roundTripMs };
+    return { seat: this.seat, colo, roundTripMs };
   }
 
   /** Measures this owner once a day, beside whatever it is doing: never waited for, never thrown. */
@@ -268,7 +346,6 @@ export class OwnerSeat {
       if (error instanceof OwnerSeatTakenError) await this.lost(scope, error);
       throw error;
     }
-    await this.host.storage.put(MEASURED_KEY, clockNow());
     recordMetric(this.host.metrics(), {
       name: "owner_db_round_trip_ms",
       tenantId: scope.tenantId,
@@ -276,10 +353,14 @@ export class OwnerSeat {
       label: this.host.kind,
       value: measurement.roundTripMs,
     });
-    if (databaseDistance(measurement.roundTripMs) === "near") runsBesideDatabase();
-    else
+    const near = databaseDistance(measurement.roundTripMs) === "near";
+    if (near) runsBesideDatabase();
+    // The distance is recorded, but a report without the data center isn't one: measured again soon.
+    if (measurement.colo === null) throw new Error("the owner's data center is unknown");
+    await this.host.storage.put(MEASURED_KEY, clockNow());
+    if (!near)
       this.log("warn", "owner_far_from_database", scope, {
-        colo: measurement.colo ?? undefined,
+        colo: measurement.colo,
         roundTripMs: measurement.roundTripMs,
       });
   }

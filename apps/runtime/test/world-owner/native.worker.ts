@@ -551,8 +551,14 @@ const breakerConfiguration = {
 function ownersHaveDistances(environment: object): boolean {
   return "NATIVE_OWNER_DISTANCES" in environment;
 }
-async function testDataCenter({ seat }: { readonly seat: string | null }): Promise<string> {
-  return seat === null ? "DFW" : "SEA";
+const askedForDataCenter = new WeakSet<object>();
+/** The first time an owner asks, nobody answers. */
+async function testDataCenter(owner: { readonly seat: string | null }): Promise<string> {
+  if (!askedForDataCenter.has(owner)) {
+    askedForDataCenter.add(owner);
+    throw new Error("no data center for the test");
+  }
+  return owner.seat === null ? "DFW" : "SEA";
 }
 async function testRoundTrip(
   { seat }: { readonly seat: string | null },
@@ -562,8 +568,19 @@ async function testRoundTrip(
 }
 
 export class ActorAgentDO extends ProductionActorAgentDO {
+  /**
+   * An actor measures itself only once a wake it had scheduled has reached it, as one configured
+   * before the deploy that brought measuring would.
+   */
+  private wokenBySchedule = false;
+  override runScheduledActivations(
+    ...woken: Parameters<ProductionActorAgentDO["runScheduledActivations"]>
+  ) {
+    this.wokenBySchedule = true;
+    return super.runScheduledActivations(...woken);
+  }
   protected override measuresItself() {
-    return ownersHaveDistances(this.researchEnvironment);
+    return this.wokenBySchedule && ownersHaveDistances(this.researchEnvironment);
   }
   protected override dataCenter() {
     return testDataCenter(this.seat);
