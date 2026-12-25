@@ -175,6 +175,7 @@ export async function handleGuestMcpRequest(
     },
   );
   const headers = new Headers(response.headers);
-  headers.set("cache-control", "no-store");
+  // An answer may carry a photo or recording: it is this player's alone.
+  headers.set("cache-control", "private, no-store");
   return new Response(response.body, { status: response.status, headers });
 }

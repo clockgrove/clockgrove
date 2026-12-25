@@ -262,6 +262,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove_birth', 'pack_births', 'append_only'),
   ('clockgrove_birth', 'world_start_rules', 'none'),
   ('clockgrove_birth', 'kept_worlds', 'none'),
+  ('clockgrove_birth', 'world_invitations', 'none'),
   ('clockgrove_birth', 'expired_objects', 'none');
 
 -- Completeness: every RLS-enabled table of the suite's schemas must be in the exercised set above.
@@ -7747,6 +7748,12 @@ BEGIN
   IF clockgrove.media_desk_room('tenant-b', 'world-b', 'sound') IS NOT NULL THEN
     RAISE EXCEPTION 'media desk room counted another tenant''s world';
   END IF;
+  IF clockgrove.media_file_opens('tenant-a', 'world-a', '00000000-0000-4000-8000-00000000000a') IS NOT TRUE THEN
+    RAISE EXCEPTION 'sender may not open their own file';
+  END IF;
+  IF clockgrove.media_file_opens('tenant-b', 'world-b', '00000000-0000-4000-8000-00000000000a') IS NOT NULL THEN
+    RAISE EXCEPTION 'media file asked about across tenants';
+  END IF;
   DELETE FROM clockgrove.media_desk_consents WHERE principal_id <> 'principal-a' OR tenant_id <> 'tenant-a';
   GET DIAGNOSTICS affected = ROW_COUNT;
   IF affected <> 0 THEN RAISE EXCEPTION 'player deleted % foreign media desk consents', affected; END IF;
@@ -7786,6 +7793,9 @@ SELECT pg_temp.act_as('tenant-a', 'cursor-peer');
 DO $$ BEGIN
   IF (SELECT count(*) FROM clockgrove.media_desk_tickets) <> 1 OR (SELECT count(*) FROM clockgrove.media_desk_consents) <> 0 THEN
     RAISE EXCEPTION 'peer media desk ticket changed';
+  END IF;
+  IF clockgrove.media_file_opens('tenant-a', 'world-a', '00000000-0000-4000-8000-00000000000a') IS NOT FALSE THEN
+    RAISE EXCEPTION 'peer may open a file its sender never let finders open';
   END IF;
 END $$;
 ROLLBACK;

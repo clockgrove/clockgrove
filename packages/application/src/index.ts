@@ -1,9 +1,11 @@
 export { validateWorldBehaviorPack, type WorldBehaviorPack } from "@clockgrove/domain";
+// Persistence reads visits without a dependency on the kernel.
 export {
   canonicalBytes,
   compileSkillPolicy,
   distillDecisionChoices,
   evaluateCompiledPolicy,
+  placeAfter,
   usesVisitorSenses,
 } from "@clockgrove/kernel";
 export * from "./activations.js";
@@ -14,6 +16,7 @@ export * from "./authentication.js";
 export * from "./authoring-workflow.js";
 export * from "./authority-decision.js";
 export * from "./belief-check-shadow.js";
+export { withoutActBelief } from "./belief-privacy.js";
 export * from "./branch-changesets.js";
 export * from "./canonical-node.js";
 export * from "./capabilities.js";

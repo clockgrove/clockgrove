@@ -1,7 +1,12 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import { validateWorldState, type WorldState } from "@clockgrove/domain";
 import type { VisitorFamily } from "../family.js";
-import type { VisitorObserver, VisitorTransition } from "../knowledge.js";
+import {
+  placeAfter,
+  placeBefore,
+  type VisitorObserver,
+  type VisitorTransition,
+} from "../knowledge.js";
 import { visitorDark } from "../light.js";
 import { wayDenial } from "../loads.js";
 import type { VisitorMap } from "../map.js";
@@ -19,7 +24,10 @@ import {
 export function decideVisitorAction(
   policy: VisitorMap,
   anchor: SpaceId | null,
-  action: { readonly kind: "join" } | { readonly kind: "move"; readonly exit: string },
+  action:
+    | { readonly kind: "join" }
+    | { readonly kind: "leave" }
+    | { readonly kind: "move"; readonly exit: string },
   visitor?: VisitorObserver & { readonly state: WorldState },
 ):
   | VisitorRefusal
@@ -29,10 +37,12 @@ export function decideVisitorAction(
       readonly transition: VisitorTransition | null;
     } {
   if (anchor === null) {
-    if (action.kind === "move") return notJoined;
+    if (action.kind !== "join") return notJoined;
     const spaceId = decodeOpaqueId(policy.entrySpaceId, "SpaceId");
     return { ok: true, spaceId, transition: { kind: "joined", spaceId } };
   }
+  if (action.kind === "leave")
+    return { ok: true, spaceId: anchor, transition: { kind: "left", spaceId: anchor } };
   const current = policy.spaces.find(({ id }) => id === anchor);
   if (!current) return unknownSpace;
   if (action.kind === "join") {
@@ -63,11 +73,10 @@ export function replayVisitorTransition(
   anchor: SpaceId | null,
   transition: VisitorTransition,
 ):
-  | { readonly ok: true; readonly spaceId: SpaceId }
+  | { readonly ok: true; readonly spaceId: SpaceId | null }
   | { readonly ok: false; readonly code: "discontinuous-history" } {
-  const expected = transition.kind === "joined" ? null : transition.fromSpaceId;
-  return anchor === expected
-    ? { ok: true, spaceId: transition.spaceId }
+  return anchor === placeBefore(transition)
+    ? { ok: true, spaceId: placeAfter(transition) }
     : { ok: false, code: "discontinuous-history" };
 }
 

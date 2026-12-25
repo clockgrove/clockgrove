@@ -22,6 +22,8 @@ declare module "../family.js" {
       readonly name: unknown;
       readonly kind: unknown;
     }[];
+    /** They were invited only to watch. */
+    readonly watching?: true;
   }
 }
 
@@ -42,7 +44,14 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
         order: 60,
         value: (seen) => list(seen.people).map(({ id, name, kind }) => ({ id, name, kind })),
       },
+      watching: { order: 65, value: (seen) => (seen.watching === true ? true : undefined) },
     },
-    actions: [{ order: 70, actions: (seen) => [{ kind: "wait" }, ...placeActions(seen.spaceId)] }],
+    actions: [
+      {
+        order: 70,
+        watching: true,
+        actions: (seen) => [{ kind: "wait" }, ...placeActions(seen.spaceId)],
+      },
+    ],
   },
 };

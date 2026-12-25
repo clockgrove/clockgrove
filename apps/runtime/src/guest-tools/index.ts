@@ -20,6 +20,7 @@ import "./shared-attempt.js";
 import "./shared-emote.js";
 import "./shared-bring.js";
 import "./shared-play-media.js";
+import "./shared-who-left.js";
 import "./shared-say.js";
 import "./shared-whisper.js";
 import "./shared-talk.js";
@@ -33,5 +34,6 @@ import "./shared-media-page.js";
 import "./shared-media-bring.js";
 import "./shared-media-delete.js";
 import "./pass.js";
+import "./private-world.js";
 
 export { type GuestTool, type GuestToolContext, guestTools } from "./registry.js";

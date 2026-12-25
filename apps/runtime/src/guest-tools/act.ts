@@ -1,10 +1,12 @@
 import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { observation } from "../first-moves.js";
+import { NO_FILE } from "../media-desk.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { findSensitiveText } from "../sensitive-text.js";
+import { type ShownFile, withFile } from "./opened-file.js";
 import { guestActions, lookThings } from "./private-play.js";
-import { defineGuestTool } from "./registry.js";
+import { defineGuestTool, type GuestToolContext } from "./registry.js";
 import {
   appOnly,
   type Fields,
@@ -14,7 +16,9 @@ import {
   key,
   kind,
   message,
+  OPENS,
   object,
+  presents,
   text,
   ticket,
 } from "./schema.js";
@@ -95,6 +99,8 @@ const action = {
   ],
 };
 
+const asIs = (body: Fields) => body;
+
 const attempt = {
   ...(object({ kind: kind("attempt"), text, toolId: text, targetId: text }) as object),
   required: ["kind", "text"],
@@ -173,6 +179,53 @@ function actionId(key: string) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
+/** `body` without the words of `mediaId` wherever it names it: the item was deleted. */
+function withoutWords(body: Fields, mediaId: unknown): Fields {
+  return JSON.parse(JSON.stringify(body), (_key, value: unknown) => {
+    const named = Array.isArray(value) ? undefined : message(value);
+    if (named === undefined || named.mediaId !== mediaId) return value;
+    const { words: _words, ...rest } = named;
+    return rest;
+  });
+}
+
+/**
+ * Asks what the player's app may open of the photo or recording an act just showed or played; the
+ * file it can show goes to `shown`.
+ */
+function opener(
+  call: GuestToolContext["call"],
+  gameId: string,
+  token: string,
+  presents: string | undefined,
+  shown: ShownFile[],
+) {
+  return async (body: Fields): Promise<Fields> => {
+    const media = message(body.media);
+    if (media === undefined) return body;
+    // A brought one is named by its item, so a repeat finds its own play after later acts too.
+    const thing = media.mediaId ?? media.objectId;
+    const play = {
+      method: "POST",
+      body: JSON.stringify({ version: 1, thing, presents, pass: media.pass }),
+    };
+    const response = await call(`/${gameId}/media/open`, token, play).catch(() => undefined);
+    const opened = message(await response?.json().catch(() => undefined));
+    // The act stands and its words are here, whatever became of the file.
+    const { kind: _kind, error: _error, ...may } = opened ?? { reason: NO_FILE };
+    const {
+      media: file,
+      shown: one,
+      gone = response?.status === 404,
+    } = await withFile(may, () => call(`/${gameId}/media/file`, token, play));
+    if (one) shown.push(one);
+    // Only that answer says whether this app may have the world's own asset.
+    const { assetId: _assetId, pass: _pass, ...played } = media;
+    const answered = { ...body, media: { ...played, ...file } };
+    return gone && media.mediaId !== undefined ? withoutWords(answered, media.mediaId) : answered;
+  };
+}
+
 /** The private-game door's body for a typed action; an attempt is the referee's. */
 function actBody(action: Record<string, string>) {
   return action.kind === "attempt"
@@ -190,7 +243,7 @@ defineGuestTool({
           ...(name === "view_act" && { _meta: appOnly }),
           description:
             name === "act"
-              ? `Take one typed action using ids from look. Talk to a character with an optional topic, shove a character, hush a character (ask it not to tell others what it knows of you), say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or offer it to another visitor (by its id in people; they take it only with accept and help give), teach know-how you hold (by its id in knowHow) to a person here or learn it from a character here, read a thing that holds know-how, rest a turn where tiredness counts, show or pass a hidden piece you hold (pieceId from your answer's holding) to a visitor here by personId or play it for everyone here, bring into the game with kind bring a photo or recording of the player's own by the item game_media_bring gave, show or play one with kind play and its objectId for everyone here, call back with kind recall at the world's entry a thing another visitor holds (by its name), wait a turn, pour a carried holder (into another holder or onto a thing, or onto the ground without into), or hold a carried thing such as a lit light to another thing with objectId and targetId. Together with a person in people: lift (a thing too heavy for one) or hold (a carried thing) with objectId and personId, leg-up or steady with exit and personId; that person answers decline with your personId, or accept with your personId and the help and objectId or exit their together lists, and let-go ends it. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. After a personal-details refusal, tell the player what it says and send nothing more: only when the player then chooses to share the detail, or says the refusal was wrong, send the same action again with its confirmation or correction as ticket.${KEYED}`
+              ? `Take one typed action using ids from look. Talk to a character with an optional topic, shove a character, hush a character (ask it not to tell others what it knows of you), say text aloud, whisper text to a person by their id in look's people, give a carried thing to a character or offer it to another visitor (by its id in people; they take it only with accept and help give), teach know-how you hold (by its id in knowHow) to a person here or learn it from a character here, read a thing that holds know-how, rest a turn where tiredness counts, show or pass a hidden piece you hold (pieceId from your answer's holding) to a visitor here by personId or play it for everyone here, bring into the game with kind bring a photo or recording of the player's own by the item game_media_bring gave, show or play a photo, recording or film with kind play and its objectId for everyone here, call back with kind recall at the world's entry a thing another visitor holds (by its name), wait a turn, pour a carried holder (into another holder or onto a thing, or onto the ground without into), or hold a carried thing such as a lit light to another thing with objectId and targetId. Together with a person in people: lift (a thing too heavy for one) or hold (a carried thing) with objectId and personId, leg-up or steady with exit and personId; that person answers decline with your personId, or accept with your personId and the help and objectId or exit their together lists, and let-go ends it. For an unlisted action use kind attempt with the player's exact words as text and optional toolId and targetId from look. Returns the world's answer, AI ruling or refusal. After a personal-details refusal, tell the player what it says and send nothing more: only when the player then chooses to share the detail, or says the refusal was wrong, send the same action again with its confirmation or correction as ticket.${OPENS}${KEYED}`
               : "Take one action exactly as listed by view_state.",
           inputSchema: fromJsonSchema(
             name === "act"
@@ -200,6 +253,7 @@ defineGuestTool({
                     action: { oneOf: [...action.oneOf, attempt] },
                     key,
                     ticket,
+                    presents,
                   }) as object),
                   required: ["gameId", "token", "action"],
                 } as JsonSchemaType)
@@ -208,12 +262,19 @@ defineGuestTool({
           annotations: { readOnlyHint: false },
         },
         async (args) => {
-          const { gameId, token, action, key, ticket } = args as {
+          const { gameId, token, action, key, ticket, presents } = args as {
             gameId: string;
             token: string;
             action: Record<string, string>;
             key?: string;
             ticket?: string;
+            presents?: string;
+          };
+          const shown: ShownFile[] = [];
+          const pick = name === "act" ? opener(call, gameId, token, presents, shown) : asIs;
+          const played = async (response: Response) => {
+            const result = await answer(response, pick);
+            return { ...result, content: [...result.content, ...shown] };
           };
           const post = {
             method: "POST",
@@ -245,7 +306,7 @@ defineGuestTool({
             } catch (error) {
               if (!(error instanceof SharedRefusal)) throw error;
               const status = Number(error.body.status);
-              return answer(new Response(JSON.stringify(error.body), { status }), (body) => body);
+              return answer(new Response(JSON.stringify(error.body), { status }), asIs);
             }
             if (taken.taken !== true) {
               if (kept?.isError) fail(kept.content[0]?.text ?? "");
@@ -264,7 +325,7 @@ defineGuestTool({
             const first = new Response(JSON.stringify(taken.body), {
               status: Number(taken.status),
             });
-            return answer(first, (body) => body);
+            return played(first);
           };
           const kept = async (result: Result) =>
             id === undefined ? result : ((await repeated(id, result)) ?? result);
@@ -279,10 +340,10 @@ defineGuestTool({
           if (Object.values(action).some((value) => findSensitiveText(String(value)).length > 0)) {
             const query = id === undefined ? "" : `?actionId=${id}`;
             const response = await call(`/${gameId}/act${query}`, token, { ...post, body });
-            return answer(response, (body) => body);
+            return answer(response, asIs);
           }
           const seen = await call(`/${gameId}/look`, token);
-          if (!seen.ok) return answer(seen, (body) => body);
+          if (!seen.ok) return answer(seen, asIs);
           const look = (await seen.json()) as Record<string, unknown>;
           if (name === "view_act" && !listedAction(action, guestActions(look))) {
             const text = JSON.stringify({ ok: false, status: 422, error: "unlisted-action" });
@@ -345,7 +406,7 @@ defineGuestTool({
               if (first !== undefined) return first;
             }
           }
-          return answer(response, (body) => body);
+          return played(response);
         },
       );
     }
