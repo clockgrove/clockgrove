@@ -1,6 +1,9 @@
 import { configDefaults, defineConfig } from "vitest/config";
+import { writeSourceLists } from "./scripts/source-lists.mjs";
 import { outsideTier } from "./scripts/test-tiers.mjs";
 import { testTimingPlugins } from "./scripts/test-timings-config.mjs";
+
+writeSourceLists();
 
 // Each package project loads the per-file time limit from its own config.
 const limit = `${import.meta.dirname}/scripts/test-file-limit.mjs`;
@@ -86,6 +89,7 @@ export default defineConfig({
             "tests/ci/affected.test.mjs",
             "tests/ci/schema-releases.journey.test.mjs",
             "tests/ci/merged-upgrades.journey.test.mjs",
+            "tests/ci/parallel-features.journey.test.mjs",
             "tests/ci/red-tier-report.test.mjs",
             "tests/ci/hosted-qualification.test.mjs",
             "tests/ci/workers-logs.test.mjs",
