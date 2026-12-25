@@ -7,7 +7,7 @@ These codes are stable.
 `MISSING_DEPENDENCY`, `INCOMPATIBLE_DEPENDENCY`, `AMBIGUOUS_DEPENDENCY`, `DEPENDENCY_CYCLE`,
 `UNKNOWN_CUE`, `UNKNOWN_ASSET`, `DUPLICATE_IDENTITY`, `UNKNOWN_COMPONENT_VERSION`, `UNDECLARED_COMPONENT`,
 `UNSUPPORTED_CAPABILITY`, `INVALID_RESOURCE_PATH`, `MISSING_RESOURCE`, `UNREFERENCED_RESOURCE`,
-`HASH_MISMATCH`, `MALFORMED_RESOURCE`, `RESOURCE_IDENTITY_MISMATCH`, `MISSING_CLOCK_POLICY`,
+`MISSING_MEDIA_FILE`, `WRONG_MEDIA_KIND`, `HASH_MISMATCH`, `MALFORMED_RESOURCE`, `RESOURCE_IDENTITY_MISMATCH`, `MISSING_CLOCK_POLICY`,
 `DUPLICATE_CLOCK_POLICY`, `INVALID_CLOCK_POLICY`, `MISSING_RANDOM_STREAM`,
 `UNSUPPORTED_RANDOM_ALGORITHM`, `INVALID_RANDOM_STREAM`, `INVALID_HASH`, `LIMIT_EXCEEDED`,
 `INVALID_SPACE`, `INVALID_RULE`, `INVALID_CAPABILITY`, `UNKNOWN_CAPABILITY`, `UNKNOWN_COMMAND`,
@@ -45,6 +45,7 @@ Example paths include `manifest.actors[0].archetype` or
 | `INVALID_POLICY` | surface path | malformed declaration |
 | `INVALID_POLICY` | `manifest.policies[i]#policy.utility.ambiguity.schemaVersion` or `#policy.lifecycle.schemaVersion` | any version but 2 ([utility](../../domain/docs/utility.md), [lifecycle](../../domain/docs/lifecycle.md)) |
 | `INVALID_POLICY` | the consolidation policy member | an invalid bound, version, or opt-out actor ([consolidation](../../../docs/protocols/consolidation.md#policy)) |
+| `MISSING_MEDIA_FILE`, `WRONG_MEDIA_KIND`, `LIMIT_EXCEEDED` | `manifest.policies[i]#policy.entities[j].media.file` | the pack lacks the file, or it is of another kind or too large; the message names thing and file ([found media](visitors.md#found-media)) |
 | `INVALID_POLICY` | disclosure field | malformed declaration or reference |
 | `DUPLICATE_POLICY` | second policy entry | repeated consolidation or disclosure policy |
 
@@ -52,4 +53,4 @@ At run time, an unbacked offer or a positive-inventory object creation is a kern
 `precondition-failed` refusal with check `resource.closed-world@1`
 ([containment](../../kernel/docs/containment.md)).
 
-[word-budget]: # (360)
+[word-budget]: # (395)
