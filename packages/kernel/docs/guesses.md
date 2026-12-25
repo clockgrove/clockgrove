@@ -64,8 +64,9 @@ Its confidence is `floor(least certain ground × confidence / 10000)`, and at mo
 | it is told so, more surely | becomes hearsay |
 
 `superseded` means given up, not found false. The same grounds bring such a guess back. A guess never
-revises what the character saw or was told, but for this: where it looked and did not find a thing, it
-can guess the thing to be again after a deed done since.
+revises what the character saw or was told. What it saw not to be so counts though it had believed
+nothing of it: where a rule could conclude it, that is recorded as `contradicted`. One exception: where
+it looked and did not find a thing, it can guess the thing to be again after a deed done since.
 
 The character [acts](belief-acts.md), answers and [tells](tell.md) on a guess as on any belief. A
 listener takes it for no more than the teller's own confidence. Consolidation may fade a guess and asks

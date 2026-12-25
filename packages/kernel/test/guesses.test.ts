@@ -71,11 +71,11 @@ function minds() {
       label,
       perceptionIds: [`perception:${time}`],
       sourceEventId: `event:${time}`,
-      sourceEventType: "belief.acted",
+      sourceEventType: more.holder === undefined ? "belief.acted" : "resource.consumed",
       salience: { policyVersion: "test@1", score: 5, threshold: 4, reason: "x" },
       simulationTime: time,
       place: { spaceId: "hall", regionIds: [] },
-      participants: [owner],
+      participants: [owner, ...(more.holder === undefined ? [] : [more.holder.objectId])],
     } satisfies EpisodeRecordedPayload;
     const { revisions } = reviseWorldBeliefs(
       [
@@ -99,11 +99,15 @@ function minds() {
     history,
     sees: looks("supports"),
     misses: looks("contradicts"),
+    eats: (owner: string, objectId: string, quantityAfter: number) =>
+      learn(owner, { holder: { objectId, resourceKind: "food", quantityAfter } }),
     told: (owner: string, speakerId: string, subjectId: string, placeId: string) =>
       learn(owner, { testimony: { speakerId, subjectId, relation: "is-at", placeId } }),
-    deed(owner: string, kind: "took" | "returned", doerId: string, thingId: string) {
+    /** `ago` is how long before its holder learns of it the deed was done. */
+    deed(owner: string, kind: "took" | "returned", doerId: string, thingId: string, ago = 0) {
+      const at = time + 100 - ago;
       const known = { confidence: 9000, source: "seen", since: time + 100 } as const;
-      const seen = { at: time + 100, atRevision: time + 100, source: "seen" } as const;
+      const seen = { at, atRevision: at, source: "seen" } as const;
       return learn(owner, {
         deeds: [
           {
@@ -231,6 +235,26 @@ it("gives way to what is seen, there or elsewhere, and to nothing less", () => {
   ).toEqual(["jar ada true", "jug ben false", "pan barn true"]);
   // A guess given up is not something it found to be false.
   expect(contradicted!.map(({ targetObjectId }) => targetObjectId)).toEqual(["jug"]);
+});
+
+it("never concludes what its holder has already seen is not so", () => {
+  const mind = minds();
+  // Kit eats the last of the barn's food, and had believed nothing of the barn before.
+  mind.eats("kit", "barn", 0);
+  mind.eats("kit", "barn", 0);
+  mind.sees("kit", "key", "barn");
+  expect(mind.where("kit", "barn")).toEqual({ kit: ["contradicted", 0, "direct"] });
+  // Food seen there later is believed as surely as food first seen; no rule of ada's asks for more.
+  mind.eats("kit", "barn", 2);
+  expect(mind.where("kit", "barn")).toEqual({ kit: ["active", 7500, "direct"] });
+  mind.eats("ada", "barn", 0);
+  expect(mind.where("ada", "barn")).toEqual({});
+
+  // A look that finds nothing counts too, and the last look is the one a deed must come after.
+  mind.misses("kit", "jug", "ben");
+  mind.misses("kit", "jug", "ben");
+  mind.deed("kit", "took", "ben", "jug", 150);
+  expect(mind.where("kit", "jug")).toEqual({ ben: ["contradicted", 0, "direct"] });
 });
 
 it("lapses when what it came from no longer holds", () => {

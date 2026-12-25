@@ -17,6 +17,7 @@ import {
   decodeOpaqueId,
   type EpisodeRecordedPayload,
   type GuessRule,
+  type GuessTerm,
   type ObjectId,
   type SimTimeMs,
 } from "@clockgrove/contracts";
@@ -237,6 +238,22 @@ function installedBeliefPolicy(
 /** Whether the policy lets `actorId` learn: learning on, and the actor not opted out. */
 export function learningOn(policy: BeliefPolicy, actorId: string): boolean {
   return policy.learning && !policy.optOutActors.includes(actorId);
+}
+
+/** Whether a rule of `actorId`, which learns, could conclude `proposition`. */
+function mayGuess(
+  policy: BeliefPolicy,
+  actorId: string,
+  { subject, relation, object }: BeliefProposition,
+): boolean {
+  const fits = (term: GuessTerm, id: string) => typeof term !== "string" || term === id;
+  return (policy.guesses ?? []).some(
+    ({ actorIds, conclude }) =>
+      actorIds.includes(actorId) &&
+      conclude.relation === relation &&
+      fits(conclude.subjectId, subject) &&
+      (conclude.placeId === undefined || fits(conclude.placeId, object)),
+  );
 }
 
 /** The world and timeline a belief's revisions are folded in. */
@@ -485,7 +502,9 @@ export interface BeliefHistoryRevision {
 /**
  * The next revision of the owner's belief that `evidence` bears on, with no model call, or undefined:
  * when learning is off for the owner, when `history` already cites the episode, or when the evidence
- * contradicts a belief not yet formed. `history` is this belief's latest revisions visible on the
+ * contradicts a belief not yet formed that no rule of the owner's could guess (`mayGuess`): one that a
+ * rule could is recorded as contradicted, or the rule would conclude what the owner saw was not so.
+ * `history` is this belief's latest revisions visible on the
  * fold's timeline, ascending and contiguous, each with the timeline its row was written on: from 1, or
  * only the latest ones (a store passes just the last; its caller then knows no earlier revision cites
  * the episode). A branch's history may start with revisions it inherits from its parent. Revision 1
@@ -514,6 +533,8 @@ export function reviseBelief(
   const last = history.at(-1);
   const previous = last?.payload;
   const guessed = previous?.guess !== undefined;
+  // All it has is that it once saw this was not so: there is no earlier confidence to build on.
+  const unformed = previous?.revision === 1 && isContradicted(previous);
   let confidence: number;
   let status: BeliefStatus;
   const testimony = evidence.testimonyConfidence;
@@ -530,6 +551,7 @@ export function reviseBelief(
       (previous !== undefined &&
         previous.provenance.epistemic !== "hearsay" &&
         !guessed &&
+        !unformed &&
         !(placed && isContradicted(previous))) ||
       (previous !== undefined && previous.confidence >= testimony)
     )
@@ -538,18 +560,21 @@ export function reviseBelief(
     status = "active";
   } else if (evidence.evidence === "supports") {
     confidence =
-      previous === undefined || guessed
+      previous === undefined || guessed || unformed
         ? policy.initialConfidence
         : Math.min(10000, previous.confidence + policy.reinforcement);
     if (placed) confidence = Math.max(confidence, policy.initialConfidence);
     status = "active";
-  } else if (placed || guessed) {
+  } else if (placed || guessed || previous === undefined || unformed) {
     // What it sees also ends a guess at once, whatever the guess is about.
-    if (previous === undefined || isContradicted(previous)) return undefined;
+    const known = previous !== undefined && isContradicted(previous);
+    if (previous === undefined || known) {
+      // Another look says more only of a place: a deed done since the last look can bring a thing back.
+      if ((known && !placed) || !mayGuess(policy, ownerActorId, proposition)) return undefined;
+    }
     confidence = 0;
     status = "contradicted";
   } else {
-    if (previous === undefined) return undefined;
     confidence = Math.max(0, previous.confidence - policy.weakening);
     status = confidence < policy.contradictedBelow ? "contradicted" : "weakened";
   }

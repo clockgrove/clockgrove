@@ -90,7 +90,7 @@ canonical bytes) or nothing.
 | --- | --- |
 | Learning off for the owner, or an episode `history` already cites | nothing (a second fold is a no-op) |
 | `supports` | revision 1 at `initialConfidence`, else previous plus `reinforcement` (max 10000); `active` |
-| `contradicts`, no belief | nothing |
+| `contradicts`, no belief | nothing; 0 and `contradicted` if a rule of the owner could [guess](guesses.md) it |
 | `contradicts` or `supports`, a [guess](guesses.md) | sight decides it: 0 and `contradicted`, or as revision 1 |
 | `contradicts` | previous less `weakening` (min 0); `contradicted` below `contradictedBelow`, else `weakened` |
 
@@ -145,4 +145,4 @@ uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
   post-commit perception pass
   ([cognitive events](../../../docs/protocols/cognitive-events.md#recording-revisions)).
 
-[word-budget]: # (1240)
+[word-budget]: # (1250)
