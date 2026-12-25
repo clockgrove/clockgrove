@@ -42,7 +42,7 @@ an ordinary command, so every rule for that command holds and a task it would re
 | clear | the crop is spent and there is seed to plant | 8500 |
 | answer an offer, or withdraw its own | see below | 8000 |
 | water | the crop is below `watering.below`, the can holds water and it is not raining | 4000, to 7500 when bone dry |
-| draw | the can is half empty | 2250, to 3000 when empty |
+| draw | the can is half empty, or an offer waits for water | 1500, to 3000 when empty |
 | store | food above `keeps`, once the market has ended | 1000 |
 | offer | within `market` | 500 |
 

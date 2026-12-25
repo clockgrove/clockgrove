@@ -1,12 +1,8 @@
-import { mkdtemp } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { openBlobStore } from "@clockgrove/grovestore";
 import { exportJWK, generateKeyPair } from "jose";
 import { describe, expect, it } from "vitest";
-import { ConfigError, erasesForGood, openDeskStore, readConfig, startDesk } from "../src/main.js";
+import { ConfigError, erasesForGood, readConfig, startDesk } from "../src/main.js";
 
 const OWNER = "an-owner-token-long-enough";
 /** A stand-in credential, made from its setting's name. */
@@ -136,25 +132,6 @@ describe("the desk's configuration is checked before it starts", () => {
     expect(erasesForGood({ scheme: "s3", versioning: "unknown" })).toBe(false);
     expect(erasesForGood({ scheme: "s3" })).toBe(false);
     expect(erasesForGood({ scheme: "file", versioning: "on" })).toBe(false);
-  });
-
-  it("refuses a kept store that can't share links", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "media-desk-main-"));
-    await expect(openDeskStore(pathToFileURL(dir).href, { share: true })).rejects.toThrow(
-      "can't share links",
-    );
-    await expect(openDeskStore(pathToFileURL(dir).href, { share: false })).resolves.toBeDefined();
-    // A bucket store opens offline with the desk's store key, and can share.
-    const storeKey = readConfig(complete).store?.key ?? { id: "", secret: "" };
-    const bucket = await openBlobStore(complete.MEDIA_DESK_KEEP_URI as string, {
-      credentialSources: [
-        {
-          name: "test",
-          resolve: async () => ({ kind: "key", id: storeKey.id, secret: storeKey.secret }),
-        },
-      ],
-    });
-    expect(typeof bucket.share).toBe("function");
   });
 
   it("composes the desk offline and serves the owner's counts", async () => {

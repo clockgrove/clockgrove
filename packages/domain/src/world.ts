@@ -15,6 +15,14 @@ import { decodeAttributionEnvelope, PERCEPTION_MODALITIES } from "@clockgrove/co
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import {
+  applyBeliefAct,
+  type BeliefActEventData,
+  type BeliefActKind,
+  beliefActDisagreement,
+  isBeliefAct,
+  releaseHeld,
+} from "./belief-acts.js";
+import {
   type BoundaryExchange,
   type BoundaryExchangeEventData,
   type BoundaryExchangeState,
@@ -260,8 +268,13 @@ export interface RoutineAction {
     | "investigate"
     | "leave-den"
     | "return-den"
+    | BeliefActKind
     | WorkActionKind;
   readonly targetObjectId?: ObjectId;
+  /** Exactly with a belief act: the thing it is done to. The target is the place. */
+  readonly thingId?: ObjectId;
+  /** Exactly with a belief act: the belief revision that led to it. */
+  readonly beliefRef?: string;
 }
 
 export const useConditionSchema = z
@@ -458,6 +471,8 @@ export type WorldEvent = WorldEventScope &
                 recipientId: string;
                 subjectId: string;
                 relation: BeliefRelation;
+                /** Exactly with `is-at`: where the subject is said to be. */
+                placeId?: string;
               }>;
             }>
           | Readonly<{
@@ -466,6 +481,7 @@ export type WorldEvent = WorldEventScope &
                 recipientId: string;
                 subjectId: string;
                 relation: BeliefRelation;
+                placeId?: string;
                 topic: string;
                 learningGoal: string;
                 evidence: readonly string[];
@@ -514,6 +530,7 @@ export type WorldEvent = WorldEventScope &
           | EcologyEventData
           | WellbeingEventData
           | UtilityEventData
+          | BeliefActEventData
           | LifecycleEventData
         ))
     | (Readonly<{ schemaVersion: 2 }> & RoutineSelectedData)
@@ -1793,6 +1810,15 @@ export function reduceWorldEvent(state: WorldState, event: WorldEvent): WorldSta
         ),
       });
     }
+    case "belief.acted": {
+      const wrong = beliefActDisagreement(state.entities, event.payload);
+      if (wrong !== undefined)
+        throw new DomainValidationError(`event.${wrong}`, "the act does not fit the world");
+      return createWorldState({
+        ...advanced,
+        entities: applyBeliefAct(state.entities, event.payload),
+      });
+    }
     case "containment.put":
     case "containment.removed":
     case "containment.transferred": {
@@ -2511,7 +2537,7 @@ export function applyLifecycleDeath(
   requireBasisPoints(payload.health, "event.health");
   return createWorldState({
     ...state,
-    entities: state.entities.map((candidate) =>
+    entities: releaseHeld(state.entities, entity).map((candidate) =>
       candidate === entity ? { ...candidate, lifecycle: { status: "dead" as const } } : candidate,
     ),
     lifecycle: {
@@ -2659,6 +2685,10 @@ function requireShelter(state: WorldState, entity: WorldEntity, objectId: Object
 function validateAction(state: WorldState, entity: WorldEntity, action: RoutineAction): void {
   if (entity.needs === undefined)
     throw new DomainValidationError("action", "routine decisions require a needs component");
+  const onBelief = isBeliefAct(action.kind);
+  for (const field of ["thingId", "beliefRef"] as const)
+    if ((action[field] !== undefined) !== onBelief)
+      throw new DomainValidationError(`action.${field}`, "belongs exactly to an act on a belief");
   if (action.kind === "seek-shelter" || action.kind === "return-den") {
     if (action.targetObjectId === undefined)
       throw new DomainValidationError("action.targetObjectId", "shelter intent requires a target");
@@ -2675,6 +2705,21 @@ function validateAction(state: WorldState, entity: WorldEntity, action: RoutineA
           `${action.kind} must reference a ${action.kind === "seek-water" ? "water" : "food"} holder`,
         );
     }
+  } else if (onBelief) {
+    requireName(action.beliefRef!, "action.beliefRef");
+    const place = requireEntity(state, action.targetObjectId ?? action.thingId!);
+    if (
+      place.objectId === action.thingId ||
+      place.objectId === entity.objectId ||
+      place.needs !== undefined ||
+      place.spaceId !== entity.spaceId ||
+      place.pose.frameId !== entity.pose.frameId ||
+      place.pose.frameVersion !== entity.pose.frameVersion
+    )
+      throw new DomainValidationError(
+        "action.targetObjectId",
+        "an act on a belief needs a place, apart from the thing, in the same frame",
+      );
   } else if (action.kind === "investigate" || action.kind === "leave-den") {
     if (action.targetObjectId === undefined)
       throw new DomainValidationError(

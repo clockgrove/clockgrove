@@ -13,8 +13,8 @@ import {
   decodeOpaqueId,
   type InspectorEvidenceClass,
 } from "@clockgrove/contracts";
-
 import { canonicalBytes, canonicalSerialize, sha256Hex } from "@clockgrove/kernel";
+import { draftsWithoutActBeliefs, namesActBelief, withoutActBelief } from "./belief-privacy.js";
 
 import {
   type CanonicalNode,
@@ -368,16 +368,25 @@ export async function inspectCommand(
         };
   const { committedEventIds: _eventIds, result, ...identity } = receipt;
   // The stored result embeds a second copy of every committed event. Speech and found media reach
-  // others only through the perception feed's room, darkness and modality checks.
-  const shown = events.map(visitorReceipt);
-  const speech = shown.some((event, index) => event !== events[index]);
+  // others only through the perception feed's room, darkness and modality checks, and the belief
+  // behind an act only through its actor's private cognition.
+  const shown = events.map((event) => withoutActBelief(visitorReceipt(event)));
+  const withheld = shown.some((event, index) => event !== events[index]) || namesActBelief(result);
+  const traces = scene ? retainedTraces(commandId, receipt.result) : undefined;
   return {
     evidence: COMMAND_VIEW_EVIDENCE,
     receipt:
-      scene && !partial && !speech && result !== undefined ? { ...identity, result } : identity,
+      scene && !partial && !withheld && result !== undefined ? { ...identity, result } : identity,
     ...(decision === undefined ? {} : { decision }),
     events: shown,
-    ...(scene ? { decisionTraces: retainedTraces(commandId, receipt.result) } : {}),
+    ...(traces === undefined
+      ? {}
+      : {
+          decisionTraces:
+            traces.status === "available"
+              ? { ...traces, drafts: draftsWithoutActBeliefs(traces.drafts) }
+              : traces,
+        }),
     schedules,
     dispatches: links.dispatches,
     ...(projection === undefined ? {} : { projection }),

@@ -1,5 +1,6 @@
 export * from "./actor-process.js";
 export * from "./archetypes/index.js";
+export * from "./belief-acts.js";
 export * from "./boundary-exchange.js";
 export * from "./changesets/index.js";
 export * from "./claims.js";

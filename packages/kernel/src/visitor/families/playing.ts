@@ -18,6 +18,26 @@ export type VisitorMediaFact = {
   | { readonly mediaId: string; readonly text?: undefined; readonly assetId?: undefined }
 );
 
+/** The acts that leave a thing where another can find it, or bring it into the world. */
+export type LeavingAct = "brought" | "drop" | "placeInContainer" | "give" | "recalled";
+const LEFT: Readonly<Record<LeavingAct, (thing: string) => string>> = {
+  brought: (thing) => `brought ${thing} into the world`,
+  drop: (thing) => `put ${thing} down`,
+  placeInContainer: (thing) => `put ${thing} away`,
+  give: (thing) => `gave ${thing} away`,
+  recalled: (thing) => `called ${thing} back to where it began`,
+};
+
+/** Who left a thing and when, as a sentence; with no recorded act, the author's own placing of it. */
+export function leftSentence(
+  thing: string,
+  left?: { readonly act: LeavingAct; readonly who: string; readonly when: string },
+): string {
+  return left === undefined
+    ? `Nobody has put ${thing} down since the world began: its author put it there.`
+    : `${left.who} ${LEFT[left.act](thing)} on ${left.when}.`;
+}
+
 /** The sense a found medium reaches bystanders through. */
 export function mediaModality(kind: Media["kind"]): "sound" | "sight" {
   return kind === "recording" ? "sound" : "sight";

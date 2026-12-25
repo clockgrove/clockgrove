@@ -120,6 +120,8 @@ const WORLD_EVENT_VOCABULARY: Readonly<
     ["payload", "toContainerId"],
     null,
   ),
+  /** Who acted on a belief and the place it acted at; the thing is the payload's `objectId`. */
+  "belief.acted": declare(1, ["payload", "actorId"], ["payload", "placeId"], null),
   "resource.offered": declare(1, BY_ATTRIBUTION, ["payload", "objectId"], null),
   /** The eater is the optional `consumerId`; a consumption that names none has no actor. */
   "resource.consumed": declare(1, ["payload", "consumerId"], ["payload", "objectId"], null),
@@ -222,6 +224,7 @@ const WORLD_EVENT_FEED: Readonly<Record<WorldEvent["type"], WorldFeedCategory | 
   "containment.put": null,
   "containment.removed": null,
   "containment.transferred": null,
+  "belief.acted": null,
   "resource.offered": "resource",
   "resource.consumed": "resource",
   "resource.transferred": "resource",

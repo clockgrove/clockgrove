@@ -27,6 +27,7 @@ BEGIN
         'asset.bound',
         'asset.rebound',
         'asset.unbound',
+        'belief.acted',
         'boundary.departed',
         'boundary.returned',
         'comfort.changed',

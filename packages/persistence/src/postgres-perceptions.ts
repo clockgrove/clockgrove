@@ -532,8 +532,8 @@ export class PostgreSqlPerceptionStore {
     rows: readonly RecordedPerceptionRow[],
   ): Promise<void> {
     // A draft named twice is recorded where it stands first, as one at a time would.
-    const first = new Map(rows.map((row) => [String(row.draft.eventId), row] as const).reverse());
-    const named = rows.filter((row) => first.get(row.draft.eventId) === row);
+    const seen = new Set<string>();
+    const named = rows.filter(({ draft }) => !seen.has(draft.eventId) && seen.add(draft.eventId));
     const inserted = await this.client.query(
       `WITH incoming AS MATERIALIZED (
          SELECT item.value AS draft, item.value->>'actorId' AS actor_id, item.ordinality AS place

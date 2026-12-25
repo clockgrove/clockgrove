@@ -4,6 +4,7 @@ import { type CommonsAction, decideCommons } from "@clockgrove/kernel";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { offer, type VisitorOffer } from "../offers.js";
 import { fieldsOf, holdsOnly, isRecord, isStringArray, joined, termed } from "../reading.js";
 
 declare module "../family.js" {
@@ -109,6 +110,172 @@ export const commonsFamily: VisitorFamily<"commons"> = {
   events: [VISITOR_COMMONS],
   decode: ({ payload }) =>
     holdsOnly(payload, "action") ? joined({ commons: decodeCommons(payload.action) }) : undefined,
+  offers({ act, policy, state, people, personaId, spaceId }) {
+    const rules = policy.commons;
+    if (!rules) return [];
+    const roles = act.request.authorityDecision.inputs.roles.map(String);
+    const open = (
+      action: CommonsAction & Readonly<Record<string, string>>,
+      says: string,
+    ): VisitorOffer[] =>
+      decideCommons(policy, state.commons, { personaId, roles, spaceId }, action).ok
+        ? [offer(action, says, VISITOR_COMMONS, { action })]
+        : [];
+    const setting = (settingId: string, optionId: string) => {
+      const found = rules.settings.find(({ id }) => id === settingId);
+      return `${found?.name ?? settingId} to ${found?.options.find(({ id }) => id === optionId)?.label ?? optionId}`;
+    };
+    // Judged with stand-in words: the player's own are judged when the act is played.
+    const NAME = { name: "a name", description: "a description" };
+    const composed = (
+      action: CommonsAction,
+      told: VisitorOffer["act"],
+      says: string,
+      what: string,
+      ways: VisitorOffer["asks"] = {},
+    ) =>
+      decideCommons(policy, state.commons, { personaId, roles, spaceId }, action).ok
+        ? [
+            offer(
+              told,
+              says,
+              VISITOR_COMMONS,
+              { action: told },
+              {
+                ...ways,
+                name: { kind: "words", says: `the name of ${what}` },
+                description: { kind: "words", says: `what ${what} is like` },
+              },
+            ),
+          ]
+        : [];
+    // A way in that no exit here is called, so only the player's own name for it can be taken.
+    const ways = new Set(
+      policy.spaces.find(({ id }) => id === spaceId)?.exits.map((exit) => exit.name),
+    );
+    const wayIn = Array.from({ length: ways.size + 1 }, (_, at) => `way in ${at}`).find(
+      (name) => !ways.has(name),
+    )!;
+    const admitted = (id: string) =>
+      state.commons?.rooms.find((room) => room.spaceId === id)?.admitted ?? [];
+    const others = people.filter(({ id }) => id !== personaId);
+    const owned = (state.commons?.owners ?? []).flatMap(({ spaceId: id, personaIds }) =>
+      personaIds.includes(personaId)
+        ? [{ id, name: policy.spaces.find((space) => space.id === id)?.name ?? id }]
+        : [],
+    );
+    return [
+      ...open({ kind: "claim" }, "claim this place as your own"),
+      ...open({ kind: "keep" }, "tend this place, so your claim on it goes on"),
+      ...composed(
+        { kind: "build", exit: wayIn, returnExit: "a way back", ...NAME },
+        { kind: "build" },
+        "build a new room that opens off this place",
+        "the new room",
+        {
+          exit: { kind: "words", says: "the name of the way into the new room" },
+          returnExit: { kind: "words", says: "the name of the way back out of it" },
+        },
+      ),
+      ...owned.flatMap(({ id, name }) => [
+        ...open({ kind: "release", spaceId: id }, `give up ${name}, so you own it no longer`),
+        ...people.flatMap((person) =>
+          open(
+            { kind: "share", spaceId: id, personaId: person.id },
+            `share ${name} with ${person.name}`,
+          ),
+        ),
+        ...open({ kind: "access", spaceId: id, entry: "open" }, `open ${name} to everyone`),
+        // Those already invited may be nowhere this look names, so ending them all names nobody.
+        ...(admitted(id).length &&
+        decideCommons(
+          policy,
+          state.commons,
+          { personaId, roles, spaceId },
+          { kind: "access", spaceId: id, entry: "invited", admit: [] },
+        ).ok
+          ? [
+              {
+                ...offer(
+                  { kind: "access", spaceId: id, entry: "invited", admit: "" },
+                  `take back every invitation into ${name}, and let only its owners in`,
+                  VISITOR_COMMONS,
+                  { action: { kind: "access", spaceId: id, entry: "invited", admit: [] } },
+                ),
+                // Only the invitations it was chosen on: one given since is not theirs to lose.
+                invited: { spaceId: id, personaIds: admitted(id) },
+              },
+            ]
+          : []),
+        ...(others.length && open({ kind: "access", spaceId: id, entry: "invited" }, "").length
+          ? [
+              {
+                ...offer(
+                  { kind: "access", spaceId: id, entry: "invited" },
+                  `change which people are invited into ${name}, and let only them in`,
+                  VISITOR_COMMONS,
+                  { action: { kind: "access", spaceId: id, entry: "invited" } },
+                  {
+                    admit: {
+                      kind: "some",
+                      says: "who is invited",
+                      of: others.map((person) => ({
+                        value: person.id,
+                        asks: `After the action, is ${person.name} invited? They are ${admitted(id).includes(person.id) ? "" : "not "}invited now, which stands unless the action changes it.`,
+                      })),
+                      // Those this look does not name stay as they are.
+                      keep: admitted(id).filter(
+                        (one) => !others.some((person) => person.id === one),
+                      ),
+                      orNone: true,
+                    },
+                  },
+                ),
+                // The whole list is written again, so it must still be the one they were asked about.
+                invited: { spaceId: id, personaIds: admitted(id) },
+              },
+            ]
+          : []),
+        ...open(
+          { kind: "access", spaceId: id, entry: "invited" },
+          `let only those already invited into ${name}`,
+        ),
+        ...composed(
+          { kind: "describe", spaceId: id, ...NAME },
+          { kind: "describe", spaceId: id },
+          `give ${name} a new name and description`,
+          "the place",
+        ),
+      ]),
+      ...rules.recipes.flatMap(({ id, name }) =>
+        open({ kind: "make", recipeId: id }, `make ${name} from the town's materials`),
+      ),
+      ...(state.commons?.objects ?? []).flatMap(({ objectId, name }) =>
+        composed(
+          { kind: "name", objectId, ...NAME },
+          { kind: "name", objectId },
+          `give ${name}, which you made, a new name and description`,
+          "the thing",
+        ),
+      ),
+      ...rules.settings.flatMap(({ id, options }) =>
+        options.flatMap((option) =>
+          open(
+            { kind: "propose", settingId: id, optionId: option.id },
+            `propose changing ${setting(id, option.id)}`,
+          ),
+        ),
+      ),
+      ...(state.commons?.proposals ?? []).flatMap(({ proposalId, settingId, optionId }) =>
+        (["yes", "no"] as const).flatMap((choice) =>
+          open(
+            { kind: "vote", proposalId, choice },
+            `vote ${choice} on changing ${setting(settingId, optionId)}`,
+          ),
+        ),
+      ),
+    ];
+  },
   reads: () => ({}),
   run(act, { commons }) {
     const { policy, state, personaId, spaceId } = act;

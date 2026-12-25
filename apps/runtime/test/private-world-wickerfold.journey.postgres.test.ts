@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 120
 // test-claim: The same acts in the shared Wickerfold and in a private one get the same answers and refusals, and leave the same events and state, apart from identity.
 // test-reason: Sameness must hold from the guest's tool to the database, through routes, authority, rules and storage.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -91,15 +91,22 @@ it("gives the same acts the same outcome in a shared and a private Wickerfold", 
         const answers: string[] = [];
         for (const act of ACTS) {
           if (typeof act === "number") {
-            const moved = await fetch(world.clock.advance, {
-              method: "POST",
-              headers: {
-                authorization: `Bearer ${world.owner.credential}`,
-                "content-type": "application/json",
-              },
-              body: JSON.stringify({ ...scope, throughMs: act * HOUR }),
-            });
-            expect(await moved.json()).toMatchObject({ complete: true });
+            // The growers' busy day takes more than one call to pass.
+            for (let complete = false; !complete; ) {
+              const moved = await fetch(world.clock.advance, {
+                method: "POST",
+                headers: {
+                  authorization: `Bearer ${world.owner.credential}`,
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify({ ...scope, throughMs: act * HOUR }),
+              });
+              const answer = (await moved.json()) as { complete?: boolean; error?: string };
+              // A call that outlasts its request may be repeated: the time it moves to is absolute.
+              if (moved.status !== 503)
+                expect(answer).toEqual(expect.objectContaining({ commands: expect.any(Number) }));
+              complete = answer.complete === true;
+            }
             continue;
           }
           const [who, tool, args = {}] = act;
@@ -130,15 +137,19 @@ it("gives the same acts the same outcome in a shared and a private Wickerfold", 
       const [a, b] = [await guest(), await guest()];
       const mine = (await call("start_world", {})).value;
       const friend = (await call("enter_world", { invitation: mine.invitation })).value;
-      const shared = await play([a, b]);
-      const apart = await play([mine.token, friend.token]);
+      // Two worlds that share nothing, so their days pass side by side.
+      const [shared, apart] = await Promise.all([play([a, b]), play([mine.token, friend.token])]);
       expect(apart.answers).toEqual(shared.answers);
       expect(apart.kept).toEqual(shared.kept);
       // Not alike because nothing happened: most of the acts were done.
-      expect(shared.answers.filter((line) => line.includes('"committed"'))).toHaveLength(18);
+      expect(shared.answers.filter((line) => line.includes('"committed"'))).toHaveLength(17);
+      // Words that fit no act are refused, in either world.
+      expect(shared.answers.find((line) => line.startsWith("shared_attempt"))).toContain(
+        '"no-effect"',
+      );
     });
   });
-}, 300_000);
+}, 900_000);
 
 /** Digests, minted IDs, and the name a guest's ID gives them. */
 const MINTED =

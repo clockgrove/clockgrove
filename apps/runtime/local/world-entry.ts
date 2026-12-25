@@ -5,7 +5,9 @@
 // `clockgrove_mcp_secrets` connection under a per-run key and reaches only the deterministic fixture
 // server (./mcp-fixture.ts). Hosted activation stays refused: the operator composes only under
 // PROVIDER_ENVIRONMENT=local.
+
 import { env as workerEnv } from "cloudflare:workers";
+import { isDeepStrictEqual } from "node:util";
 import { AuthorizationRefusedError } from "@clockgrove/application";
 import {
   ContractDecodeError,
@@ -20,6 +22,7 @@ import {
   installLocalSpend,
   type ModelAliasDefinition,
   PRODUCTION_ALIASES,
+  privateRefereeAlias,
   ScriptedModelProvider,
 } from "@clockgrove/model-gateway";
 import { WebCryptoKeyring } from "@clockgrove/persistence";
@@ -41,7 +44,7 @@ import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { researchArtifactStore } from "../src/research.js";
 import { RunNotFoundError } from "../src/runs.js";
-import { installLocalReferee } from "../src/visitor-referee.js";
+import { decisionWords, installLocalReferee } from "../src/visitor-referee.js";
 import { isWorldMcpRoute } from "../src/world-mcp-endpoint.js";
 import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
 
@@ -95,24 +98,86 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
       },
     ],
   };
+  const refusals = {
+    "referee-off": "The referee is off for this game.",
+    "referee-budget": "The referee has no budget left for this action.",
+    "referee-unavailable": "The referee could not decide this action.",
+  } as const;
+  /** The script's ruling on these words: a proposal, a refusal, or nothing. */
+  const ruling = (
+    action: string,
+  ): { proposal: object } | { code: keyof typeof refusals; reason: string } | undefined => {
+    const proposal = scripted(action);
+    if (!proposal || typeof proposal !== "object") return undefined;
+    if (!("refused" in proposal)) return { proposal };
+    const code = proposal.refused as keyof typeof refusals;
+    return Object.hasOwn(refusals, code) ? { code, reason: refusals[code] } : undefined;
+  };
+  const wordsAlias = privateRefereeAlias({ alias: "local.words", provider: "scripted" });
   installLocalReferee({
     alias,
+    words: decisionWords(wordsAlias, ({ action, proposal }) => {
+      const ruled = ruling(action);
+      if (!ruled || "code" in ruled) return ruled;
+      // A recorded act names its kind and operands; a strike or find is written as it is proposed.
+      const written = ruled.proposal as {
+        kind?: unknown;
+        act?: unknown;
+        answers?: Readonly<Record<string, string>>;
+      };
+      const reply = (label: string | undefined) =>
+        // A ruling the menu never offered is a label no option has.
+        ({ type: "choice", label: label ?? "not-offered", confidence: null }) as const;
+      return {
+        scripted: true,
+        async decide({ question, questions = {} }) {
+          const usage = {
+            inputTokens: 0,
+            outputTokens: 0,
+            reportedCostUsd: 0,
+            responseModel: null,
+          };
+          // What the act takes from the words is recorded beside it, by question; the gateway
+          // passes the first question apart from the others.
+          if (!proposal) {
+            const { first, ...others } = written.answers ?? {};
+            return {
+              answer: reply(first),
+              answers: Object.fromEntries(
+                Object.keys(questions).map((name) => [name, reply(others[name])]),
+              ),
+              ...usage,
+            };
+          }
+          const labels = question.type === "choice" ? Object.keys(question.options) : [];
+          const label = labels.find((label) => {
+            const offered = proposal(label);
+            const listed = offered?.kind === "act" ? offered.act : offered;
+            const wanted = (written.kind === "act" ? written.act : written) as object;
+            // An operand recorded as `*`, such as a guest's own id, is whichever is listed first.
+            return (
+              listed !== undefined &&
+              isDeepStrictEqual(
+                listed,
+                Object.fromEntries(
+                  Object.entries(wanted).map(([field, value]) => [
+                    field,
+                    value === "*"
+                      ? Object.entries(listed).find(([name]) => name === field)?.[1]
+                      : value,
+                  ]),
+                ),
+              )
+            );
+          });
+          return { answer: reply(label), ...usage };
+        },
+      };
+    }),
     gateway(action) {
-      const proposal = scripted(action);
-      if (!proposal || typeof proposal !== "object") return undefined;
-      if ("refused" in proposal) {
-        const code = proposal.refused;
-        switch (code) {
-          case "referee-off":
-            return { code, reason: "The referee is off for this game." };
-          case "referee-budget":
-            return { code, reason: "The referee has no budget left for this action." };
-          case "referee-unavailable":
-            return { code, reason: "The referee could not decide this action." };
-          default:
-            return undefined;
-        }
-      }
+      const ruled = ruling(action);
+      if (!ruled || "code" in ruled) return ruled;
+      const { proposal } = ruled;
       return createModelGateway({
         aliases: [alias],
         adapters: {
