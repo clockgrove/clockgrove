@@ -148,7 +148,7 @@ DECLARE
 BEGIN
   IF cat NOT IN ('model_call', 'tool_call')
      OR src NOT IN ('run_step', 'wake_triage', 'moderation_shadow', 'actor_reply_shadow',
-       'scene_reference')
+       'scene_reference', 'reply_judge')
      OR (src <> 'run_step' AND cat <> 'model_call')
      OR NOT clockgrove.runtime_can_access(t, 'conversation')
      OR NOT clockgrove.runtime_conversation_participant(t, sess) THEN
@@ -428,7 +428,9 @@ BEGIN
   PERFORM clockgrove.usage_admission_lock(NEW.tenant_id, NEW.world_id);
   DELETE FROM clockgrove.usage_reservations r
    WHERE r.tenant_id = NEW.tenant_id AND r.session_id = NEW.session_id
-     AND r.category = NEW.category AND r.source = NEW.source;
+     AND r.category = NEW.category AND (r.source = NEW.source
+       -- A step's usage counts its reply's judge too.
+       OR (r.source = 'reply_judge' AND NEW.source = 'run_step'));
   -- Preview attempts were charged at admission. Their recorded usage belongs to that branch.
   IF NEW.category = 'model_call' AND NOT EXISTS (
     SELECT 1 FROM clockgrove.timelines tl WHERE tl.tenant_id = NEW.tenant_id
@@ -910,7 +912,7 @@ CREATE TABLE clockgrove.usage_reservations (
     principal_id text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     CONSTRAINT usage_reservations_category_check CHECK ((category = ANY (ARRAY['model_call'::text, 'tool_call'::text]))),
-    CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'scene_reference'::text, 'personal_details'::text, 'private_character'::text, 'private_referee'::text])))
+    CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'scene_reference'::text, 'reply_judge'::text, 'personal_details'::text, 'private_character'::text, 'private_referee'::text])))
 );
 
 ALTER TABLE ONLY clockgrove.usage_reservations FORCE ROW LEVEL SECURITY;

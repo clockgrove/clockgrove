@@ -1,4 +1,5 @@
 import {
+  type ConversationResponse,
   type JudgedSentence,
   type MemorySource,
   type ModelUsage,
@@ -140,7 +141,8 @@ export const REPLY_JUDGE = {
   // (`packages/model-gateway/src/decision.ts`). The call is cut first, so its usage is still read.
   timeoutMs: 3_000,
 } as const;
-const DEADLINE_MS = 4_000;
+/** The judge's admission, whose hook has 2 s (`usage-admission.ts`), then its call. */
+const DEADLINE_MS = 6_000;
 
 const VERDICTS = {
   supported:
@@ -256,6 +258,46 @@ export interface SourcedReply {
   readonly sources?: readonly ReplySource[];
   readonly judged: readonly JudgedSentence[];
   readonly usage?: JudgeUsage;
+  readonly cut: NonNullable<ConversationResponse["cut"]>;
+}
+
+/** The sentences sent of a model's reply, each record's source said once for sentences in a row. */
+function phrasedReply(sent: readonly Sent[]) {
+  const sources = sent.flatMap(({ text, record }) => (record ? [sourceOf(record, text)] : []));
+  const text = sent
+    .flatMap(({ text, record }, index) => {
+      if (record === undefined) return [text];
+      const cited = record.record.kind === "tool" && record.key.startsWith("[") ? [record.key] : [];
+      const more = sent[index + 1]?.record === record;
+      return [
+        /[.!?…]["'”’)]?$/u.test(text) ? text : `${text}.`,
+        ...cited,
+        ...(more ? [] : [`${record.words}.`]),
+      ];
+    })
+    .join(" ");
+  return {
+    text: text === "" ? scriptedMemoryAnswer([], 0) : text,
+    ...(sources.length > 0 && { sources }),
+  };
+}
+
+/** What records say themselves. A scene's lines are one claim each, with its source said once. */
+function recordedReply(said: readonly { readonly text: string; readonly record: SayableRecord }[]) {
+  const answers = [...new Set(said.map(({ record }) => record))].map((record) => ({
+    claim: said.flatMap((line) => (line.record === record ? [line.text] : [])).join("\n"),
+    words: record.words,
+  }));
+  const sources = said.map(({ text, record }) => sourceOf(record, text));
+  return { text: scriptedMemoryAnswer(answers, 0), ...(sources.length > 0 && { sources }) };
+}
+
+function cuttable<T>(
+  sentences: readonly T[],
+  reply: (sentences: readonly T[]) => Pick<ConversationResponse, "text" | "sources">,
+) {
+  const first = (count: number) => reply(sentences.slice(0, count));
+  return { ...reply(sentences), cut: { sentences: sentences.length, first } };
 }
 
 /** The words sent for a model's reply, and how the actor knows each thing they say of the world. */
@@ -288,12 +330,12 @@ export async function sourcedReply(
   const base = { judged, ...(usage && { usage }) };
   if (verdicts === undefined) {
     const cited = new Set(kept.flatMap(({ source }) => source ?? []));
-    const sources = [...cited].map((key) => sourceOf(byKey.get(key)!, byKey.get(key)!.text));
-    return {
-      text: scriptedMemoryAnswer(sources, 0),
-      ...(sources.length > 0 && { sources }),
-      ...base,
-    };
+    const said = [...cited].flatMap((key) => {
+      const record = byKey.get(key)!;
+      const lines = key === "scene" ? record.text.split("\n") : [record.text];
+      return lines.filter((text) => text.trim() !== "").map((text) => ({ text, record }));
+    });
+    return { ...cuttable(said, recordedReply), ...base };
   }
   const sent = judged.flatMap(({ text, source, verdict }): Sent[] => {
     if (verdict === "no_claim") return [{ text, record: undefined }];
@@ -302,25 +344,7 @@ export async function sourcedReply(
       ? [{ text, record: byKey.get(source)! }]
       : [];
   });
-  const sources = sent.flatMap(({ text, record }) => (record ? [sourceOf(record, text)] : []));
-  const text = sent
-    .flatMap(({ text, record }, index) => {
-      if (record === undefined) return [text];
-      const cited = record.record.kind === "tool" && record.key.startsWith("[") ? [record.key] : [];
-      // Said once for sentences in a row that rest on one record.
-      const more = sent[index + 1]?.record === record;
-      return [
-        /[.!?…]["'”’)]?$/u.test(text) ? text : `${text}.`,
-        ...cited,
-        ...(more ? [] : [`${record.words}.`]),
-      ];
-    })
-    .join(" ");
-  return {
-    text: text === "" ? scriptedMemoryAnswer([], 0) : text,
-    ...(sources.length > 0 && { sources }),
-    ...base,
-  };
+  return { ...cuttable(sent, phrasedReply), ...base };
 }
 
 /** A step's usage with its judge's added: the parts a decision does not report stay the reply's. */

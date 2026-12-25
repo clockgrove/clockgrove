@@ -282,6 +282,11 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       await sql(`INSERT INTO clockgrove.artifact_references SELECT (jsonb_populate_record(kept,
           jsonb_build_object('artifact_id','${unclaimed}'))).* FROM clockgrove.artifact_references AS kept
         JOIN clockgrove.agent_runs AS run ON run.prompt_artifact_id=kept.artifact_id WHERE run.run_id='${keeper.runId}'`);
+      // What a judge made of a reply's sentences, those left out too, is kept under the turn's run.
+      const verdicts = `${keeper.sessionId}:verdicts:${keeper.runId}:${randomUUID()}`;
+      await sql(`INSERT INTO clockgrove.artifact_references SELECT (jsonb_populate_record(kept,
+          jsonb_build_object('artifact_id','${verdicts}'))).* FROM clockgrove.artifact_references AS kept
+        WHERE kept.artifact_id='${unclaimed}'`);
       const learned = async () => {
         const authorization = {
           tenantId,
@@ -528,6 +533,11 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       expect(
         await sql(
           `SELECT inline_content IS NULL AND erased_at IS NOT NULL FROM clockgrove.artifact_references WHERE artifact_id='${unclaimed}'`,
+        ),
+      ).toMatch(/^t/u);
+      expect(
+        await sql(
+          `SELECT inline_content IS NULL AND erased_at IS NOT NULL FROM clockgrove.artifact_references WHERE artifact_id='${verdicts}'`,
         ),
       ).toMatch(/^t/u);
       // A prompt prepared before the deletion can't be claimed after it.

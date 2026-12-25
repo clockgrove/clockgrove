@@ -145,7 +145,7 @@ the [personal-details](personal-details.md#the-doors) judge's model call. Order:
 
 A live turn whose model call is refused returns `usage_refused`. Its model step ends `failed`
 with `usage_refused`, and its event has zero quantities. A refused tool call is
-recorded `refused` with `usage_refused`, which the model reads as the result. A refused shadow fails
+recorded `refused` with `usage_refused`, the model's result. A refused shadow fails
 with `usage_refused:<cause>`. Step summaries name the cause.
 
 | Cause                          | When                                                               |
@@ -180,7 +180,7 @@ A space holds at most 24 budgets, one per combination. Setting one needs `runtim
 the query's grant and ceiling; it is audited as `usage-budget`. Counting starts when the scope and
 period are first budgeted and continues while off.
 
-Admission locks the world, checks category budgets and reserves one call per session,
+Admission locks the world, checks budgets and reserves one call per session,
 category and source. Committing usage adds actual quantities and releases the reservation.
 Uncaptured reservations expire after 300 s. A `calls` budget counts held reservations,
 preventing concurrent overruns. Token budgets admit below the limit, which the admitted
@@ -212,10 +212,10 @@ Each live admission the budgets pass is posted, signed per Standard Webhooks:
 ```
 
 `source` is `run_step`, `wake_triage`, `moderation_shadow`, `actor_reply_shadow`,
-`scene_reference` (a crowded turn's reference decision, reserved apart from replies; unreserved
-usage refused) or `personal_details`/`private_character`/`private_referee` (`actorId`, `sessionId`, `runId` `null`). The hook answers
+`scene_reference` (a crowded turn's reference decision, reserved apart; unreserved
+usage refused), `reply_judge` (a reply's judge, settled with its step) or `personal_details`/`private_character`/`private_referee` (`actorId`, `sessionId`, `runId` `null`). The hook answers
 2xx `{ "admit": true }` or `{ "admit": false, "reason": "subscription_lapsed" }` (1 to 64 of
-`a-z0-9_`). Anything else, or no answer within 2 s, refuses: silence never admits.
+`a-z0-9_`). Anything else, or no answer within 2 s, refuses.
 
 ## World modes
 

@@ -26,6 +26,7 @@ import {
   authoredSources,
   type ConversationReferral,
   howKnownAnswer,
+  scriptedMemoryAnswer,
   type TalkReceipt,
   type TalkStreamFrame,
 } from "@clockgrove/contracts";
@@ -37,7 +38,7 @@ import {
 } from "./conversations.js";
 import type { TurnCrisisReferral } from "./crisis-referral.js";
 import { isGuestPrincipal } from "./guest-shared.js";
-import { aloudSources, spokenLines } from "./guest-talk.js";
+import { aloud } from "./guest-talk.js";
 import { REPLY_JUDGE } from "./reply-claims.js";
 import {
   type AdmissionAnswer,
@@ -180,6 +181,8 @@ export interface TurnFiberHost {
     fiber: TurnFiber,
     category: "model_call" | "tool_call",
     resource?: string,
+    /** What asks; the turn's own step when absent. Each source holds a reservation of its own. */
+    source?: "reply_judge",
   ): Promise<AdmissionAnswer>;
   authoredResponse?(
     participant: ConversationParticipant,
@@ -582,12 +585,12 @@ export class TurnFibers {
             );
             break;
           case "model_running": {
-            const read = await this.store((store) => store.turnInput(participant, current));
-            const { session, caretakerMessages, input, prompt } = read;
-            // A guest heard what was said aloud, and no more of the reply.
-            const said = isGuestPrincipal(participant.principalId)
-              ? aloudSources(spokenLines(read.saidText ?? ""), read.said)
-              : read.said;
+            const { session, caretakerMessages, input, prompt, said } = await this.store((store) =>
+              store.turnInput(participant, current),
+            );
+            // A guest's talk is aloud, so the reply that is checked and kept is what is said.
+            const sayable = (response: ConversationResponse) =>
+              isGuestPrincipal(participant.principalId) ? aloud(response) : response;
             if (current.previewFixtureRunKey !== undefined) {
               // A recovered declared input must select the same local responder even if this owner now has production routes.
               const grant = await this.store(
@@ -664,11 +667,22 @@ export class TurnFibers {
               !current.messageId.startsWith("activation:") &&
               asksHowKnown(input)
             ) {
-              const answer = await this.checkedReply(referral, {
-                text: howKnownAnswer(said),
-                sources: said,
-                usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 },
-              });
+              // Its claims stay those it explains, so that asking again explains them again.
+              const first = (count: number) =>
+                count === 0
+                  ? { text: scriptedMemoryAnswer([], 0) }
+                  : {
+                      text: howKnownAnswer(said.slice(0, count)),
+                      sources: said.slice(0, count),
+                    };
+              const answer = await this.checkedReply(
+                referral,
+                sayable({
+                  ...first(said.length),
+                  cut: { sentences: said.length, first },
+                  usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 },
+                }),
+              );
               next = await this.store((store) => store.answerTurn(participant, current, answer));
               break;
             }
@@ -683,7 +697,7 @@ export class TurnFibers {
                   })
                 : undefined;
             if (authored !== undefined) {
-              const reply = await this.checkedReply(referral, authored);
+              const reply = await this.checkedReply(referral, sayable(authored));
               next = await this.store((store) => store.answerTurn(participant, current, reply));
               break;
             }
@@ -701,8 +715,8 @@ export class TurnFibers {
             let prepared: PreparedModelStep | undefined;
             let reservePreviewRoute: (() => Promise<SpendAdmission>) | undefined;
             // A route beside the step's first (a fallback, or its reply's judge) reserves its own
-            // worst case against what is left of the turn's cap and a preview's allowance.
-            const reserveRoute = async (reserveMicrousd: number): Promise<SpendAdmission> => {
+            // worst case against what is left of the turn's cap.
+            const reserveCost = async (reserveMicrousd: number): Promise<SpendAdmission> => {
               const policy = this.host.research?.policy;
               if (policy !== undefined) {
                 const decision = await this.store((store) =>
@@ -717,18 +731,29 @@ export class TurnFibers {
                 // the fenced answer is refused where it commits.
                 if (decision !== "reserved") throw new Error(`model_route_${decision}`);
               }
-              return (await reservePreviewRoute?.()) ?? { admitted: true };
+              return { admitted: true };
             };
             const judge = admittedShadowDecider(
               this.host.replyJudge?.(participant, current),
               async () => {
                 const ceiling = REPLY_JUDGE.maxCostMicrousd;
+                const funded = await reserveCost(ceiling);
+                if (!funded.admitted) return funded;
+                // The space is asked again, with the step's own call still held.
+                const admission = await this.host.admit?.(
+                  participant,
+                  current,
+                  "model_call",
+                  REPLY_JUDGE.model,
+                  "reply_judge",
+                );
+                if (admission?.admitted === false) return admission;
                 if (
                   this.host.reservePilotCall &&
                   !(await this.host.reservePilotCall(participant, current, ceiling))
                 )
                   return { admitted: false, cause: "cost_budget_exhausted" };
-                return reserveRoute(ceiling);
+                return { admitted: true };
               },
             );
             const turn =
@@ -834,7 +859,10 @@ export class TurnFibers {
                         )
                       : await prepared.send(async (reserveMicrousd) => {
                           // A fallback route reserves its own before it is tried (issue 349).
-                          const admission = await reserveRoute(reserveMicrousd);
+                          const funded = await reserveCost(reserveMicrousd);
+                          const admission = funded.admitted
+                            ? ((await reservePreviewRoute?.()) ?? funded)
+                            : funded;
                           if (!admission.admitted && admission.cause !== "cost_budget_exhausted")
                             previewRefusal = admission.cause;
                           return admission.admitted;
@@ -885,7 +913,7 @@ export class TurnFibers {
               const state = await this.store((store) => store.researchState!(participant, current));
               response = { ...response, text: citedReply(response.text, state.calls) };
             }
-            const reply = await this.checkedReply(referral, response);
+            const reply = await this.checkedReply(referral, sayable(response));
             const plain =
               reply.outcomeCode === undefined
                 ? undefined

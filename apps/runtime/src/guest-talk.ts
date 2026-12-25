@@ -1,7 +1,7 @@
 // A shared guest talking with a resident (issue 2192): both lines are journaled speech, and between
 // them runs the resident's ordinary Talk turn, in a session the guest and the resident alone share.
 
-import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import type { ConversationResponse, RuntimeAuthorizationContext } from "@clockgrove/application";
 import { validSpeechText } from "@clockgrove/application";
 import {
   type BrowserScope,
@@ -9,9 +9,7 @@ import {
   decodeCreateConversationRequest,
   decodeTalkRequest,
   type ObjectId,
-  type ReplySource,
   type TalkCommandOutcome,
-  withoutEnd,
 } from "@clockgrove/contracts";
 import {
   constructTrustedExecutionContext,
@@ -101,8 +99,7 @@ export function guestTurnContext(context: TrustedExecutionContext): TrustedExecu
   });
 }
 
-/** `text` as the lines a resident says aloud: whole words where they fit, none when it holds none. */
-export function spokenLines(text: string): string[] {
+function linesOf(text: string): { readonly lines: string[]; readonly rest: string } {
   let rest = text.replaceAll("\u0000", "").toWellFormed().trim();
   const lines: string[] = [];
   while (rest !== "" && lines.length < MAX_LINES) {
@@ -116,24 +113,32 @@ export function spokenLines(text: string): string[] {
     lines.push(rest.slice(0, end).trim());
     rest = rest.slice(end).trim();
   }
-  return lines.filter(validSpeechText);
+  return { lines: lines.filter(validSpeechText), rest };
 }
 
-/** The sources of what the lines a resident said aloud say, and of nothing that was left out of them. */
-export function aloudSources(
-  lines: readonly string[],
-  sources: readonly ReplySource[],
-): readonly ReplySource[] {
-  const oneLine = (text: string) => text.replace(/\s+/gu, " ").trim();
-  const aloud = oneLine(lines.join(" "));
-  if (aloud === "") return [];
-  return sources.flatMap((source) =>
-    source.record.kind === "script"
-      ? [{ ...source, claim: aloud }]
-      : aloud.includes(withoutEnd(oneLine(source.claim), ".!…"))
-        ? [source]
-        : [],
-  );
+/** `text` as the lines a resident says aloud: whole words where they fit, none when it holds none. */
+export const spokenLines = (text: string): string[] => linesOf(text).lines;
+
+/**
+ * A reply as it is said aloud: its first sentences that fit whole, with the sources of those alone.
+ * What is kept is what was heard, so no later turn reads a sentence that was left out.
+ */
+export function aloud({ cut, ...reply }: ConversationResponse): ConversationResponse {
+  if (cut === undefined) {
+    // One line, as its author wrote it: past the limit it stops at a word, and claims no more.
+    const { lines, rest } = linesOf(reply.text);
+    if (rest === "") return { ...reply, spoken: 1 };
+    const text = lines.join(" ");
+    const sources = reply.sources?.map((source) =>
+      source.record.kind === "script" ? { ...source, claim: text } : source,
+    );
+    return { ...reply, text, ...(sources && { sources }), spoken: 1 };
+  }
+  if (linesOf(reply.text).rest === "") return { ...reply, spoken: cut.sentences };
+  let spoken = cut.sentences - 1;
+  while (spoken > 0 && linesOf(cut.first(spoken).text).rest !== "") spoken -= 1;
+  const { sources: _, ...whole } = reply;
+  return { ...whole, ...cut.first(Math.max(spoken, 0)), spoken: Math.max(spoken, 0) };
 }
 
 /**

@@ -235,7 +235,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
     UNION SELECT kept.artifact_id FROM own JOIN clockgrove.artifact_references AS kept
         ON kept.tenant_id = t AND starts_with(kept.artifact_id, own.session_id || ':')
      CROSS JOIN LATERAL (SELECT substr(kept.artifact_id, length(own.session_id) + 2) AS name) AS rest
-      WHERE rest.name ~ '^(proposal|command|research|research-prompt|reply):'
+      WHERE rest.name ~ '^(proposal|command|research|research-prompt|reply|verdicts):'
         AND CASE WHEN rest.name ~ '^[a-z-]+:run-[0-9a-f-]{36}:' THEN starts_with(regexp_replace(rest.name, '^[a-z-]+:', ''), run || ':')
           ELSE kept.created_at >= own.started_at AND NOT EXISTS (SELECT 1 FROM clockgrove.agent_runs AS later
             WHERE later.tenant_id = t AND later.session_id = own.session_id

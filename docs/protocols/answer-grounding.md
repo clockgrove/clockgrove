@@ -99,6 +99,8 @@ and the key of the record it rests on, or no key when it says nothing of the wor
    | `no_claim` | It says nothing of the world | Yes |
    | `unsourced` | It says something of the world and names no record | No |
 
+   The space's budgets and admission hook are asked for it apart, while the reply's own call is held.
+
 3. With nothing left, the reply is `I don't know.`
 4. With no judge, or one that fails, is refused or is late, nothing the model phrased is sent. The
    reply is what the cited records say in their own words, as with models off, or `I don't know.`
@@ -106,10 +108,14 @@ and the key of the record it rests on, or no key when it says nothing of the wor
 The verdicts are kept once with the turn, as a `private_cognition` artifact.
 
 "How do you know?" and its usual wordings are answered from the `sources` of the last reply in the
-session that had any, with no model call, whether models are on or off. A reply that nobody heard, because its command
-was refused or its line was cut short, is not counted for what was left unsaid. An ordinary question gives the model
+session that had any, with no model call, whether models are on or off. That answer keeps the claims it
+explains, so asking again explains them again.
+
+A guest's talk is aloud, and only so much of a reply is said. The reply is cut after the last sentence that
+fits whole, never by looking for words, and only the sentences said are kept, with their sources. The turn
+keeps their number, `spoken_sentences`: 0 when its command was refused, as nothing of it was then heard. An ordinary question gives the model
 those sources too, unless the speaker's `retrievalScopes` leave out `session`.
 
 `sources` quotes the reply, so it is a `conversation` artifact beside the reply's own and is never in a
-row. It is erased with the run's other artifacts when a memory the reply used, or one
+row. It is erased with the run's other artifacts, the verdicts among them, when a memory the reply used, or one
 behind a source it repeated, is forgotten or its media deleted. A replay or retry returns the same words and sources, and calls no model.

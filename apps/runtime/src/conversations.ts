@@ -119,10 +119,11 @@ export function scriptedConversationReply(
       const words = memoryWords(memory, personaId);
       return { claim: text, words, how, ...(parts && { parts }), record };
     });
-    return {
-      text: scriptedMemoryAnswer(sources, disclosure.withheld),
-      ...(sources.length > 0 && { sources }),
-    };
+    const first = (count: number) => ({
+      text: scriptedMemoryAnswer(sources.slice(0, count), disclosure.withheld),
+      ...(count > 0 && { sources: sources.slice(0, count) }),
+    });
+    return { ...first(sources.length), cut: { sentences: sources.length, first } };
   }
   const text = scriptedConversationText(caretakerMessages, communicationStyle);
   const offer = /^fixture:(offer|stale-offer) (\S+) (\S+)$/.exec(input);

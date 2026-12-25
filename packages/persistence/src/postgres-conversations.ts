@@ -1082,23 +1082,17 @@ export class PostgreSqlConversationStore implements ConversationStore {
         [fiber.scope.tenantId, fiber.scope.worldId],
       );
       await this.requireTurnSession(fiber.scope, fiber.sessionId);
-      // Nothing said from a memory since forgotten is said again, as no prompt quotes it. In a talk
-      // aloud, a reply whose command was refused was never heard (`docs/protocols/guest-talk.md`).
+      // Nothing said from a memory since forgotten is said again, as no prompt quotes it. Nor is a
+      // reply aloud of which nothing was heard (`docs/protocols/guest-talk.md`).
       const last = await this.client.query(
         `SELECT content_artifact_id, message_id FROM clockgrove.conversation_messages
           WHERE tenant_id = $1 AND session_id = $2 AND role = 'actor' AND ${HAS_SOURCES}
             AND message_id NOT IN (SELECT clockgrove.media_forgotten_replies($1, $2))
-            AND NOT ($3 AND EXISTS (SELECT 1 FROM clockgrove.agent_runs AS run
-              JOIN clockgrove.run_steps AS step USING (tenant_id, run_id)
-              WHERE run.tenant_id = $1 AND run.session_id = $2 AND run.status = 'completed'
-                AND run.input_message_id = left(conversation_messages.message_id, -6)
-                AND step.kind = 'world_command_proposal' AND step.status <> 'succeeded'))
+            AND NOT EXISTS (SELECT 1 FROM clockgrove.conversation_turn_fibers AS turn
+              WHERE turn.tenant_id = $1 AND turn.session_id = $2 AND turn.spoken_sentences = 0
+                AND turn.message_id = left(conversation_messages.message_id, -6))
           ORDER BY sequence DESC LIMIT 1`,
-        [
-          fiber.scope.tenantId,
-          fiber.sessionId,
-          String(stored.row.thread_id ?? "").startsWith(ALOUD_THREAD),
-        ],
+        [fiber.scope.tenantId, fiber.sessionId],
       );
       let spoken = last.rows[0] as Row | undefined;
       // One whose policy keeps the session from it takes nothing said before into a prompt. Asked how
@@ -1150,9 +1144,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
         spoken === undefined
           ? []
           : await this.sources(participant, stored, String(spoken.content_artifact_id)),
-      ...(spoken !== undefined && {
-        saidText: await this.text(participant, stored, String(spoken.content_artifact_id)),
-      }),
     };
   }
 
@@ -1376,6 +1367,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
           fiber.leaseEpoch,
           response.usage?.costMicrousd ?? null,
         ]);
+        await this.spokenSentences(fiber, response.spoken ?? null);
         const moved = await this.moveTurnHere(fiber, "proposal_validating", {
           replyArtifactId: replyArtifact,
           ...(response.outcomeCode === undefined ? {} : { outcomeCode: response.outcomeCode }),
@@ -1436,6 +1428,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     fiber: TurnFiber,
     decide: () => Promise<TurnCommandRecord>,
   ): Promise<TurnFiber | undefined> {
+    const stored = await this.stored(participant, fiber.scope, fiber.sessionId);
     return this.fenced(() =>
       this.transaction(participant, async () => {
         await this.requireSubmissionSession(fiber);
@@ -1456,6 +1449,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
             fiber.runId,
             record,
           );
+        // A guest whose request was refused hears that alone, and nothing of the reply.
+        if (
+          record.status !== "committed" &&
+          String(stored.row.thread_id ?? "").startsWith(ALOUD_THREAD)
+        )
+          await this.spokenSentences(fiber, 0);
         return this.moveTurnHere(fiber, "committing");
       }),
     );
@@ -2263,6 +2262,16 @@ export class PostgreSqlConversationStore implements ConversationStore {
    * Moves the turn from the phase this holder last saw, under its lease epoch, inside the caller's
    * transaction. Undefined when either moved on: a cancel, or a newer incarnation's claim.
    */
+  /** Keeps how many sentences of its reply a turn aloud said, from the first. */
+  private async spokenSentences(fiber: TurnFiber, count: number | null): Promise<void> {
+    await this.client.query(
+      `UPDATE clockgrove.conversation_turn_fibers SET spoken_sentences = $6
+        WHERE ${FIBER_KEY} AND lease_epoch = $4 AND phase = $5
+          AND spoken_sentences IS DISTINCT FROM $6`,
+      [...fiberKey(fiber), fiber.leaseEpoch, fiber.phase, count],
+    );
+  }
+
   private async moveTurnHere(
     fiber: TurnFiber,
     to: TurnPhase,

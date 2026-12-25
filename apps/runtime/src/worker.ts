@@ -159,7 +159,6 @@ import type { FlashbackInput } from "./flashback.js";
 import type { GraphTraversalInput } from "./graph-inspector.js";
 import { isGuestPrincipal } from "./guest-shared.js";
 import {
-  aloudSources,
   DECLINED_LINE,
   decodeGuestTalkRequest,
   guestSaidId,
@@ -1498,10 +1497,11 @@ export class RuntimeWorker {
             ? [DECLINED_LINE]
             : spokenLines(receipt.reply.text);
       const lines = words.length ? words : [await plainLine(scope, context, actorId)];
+      // A turn aloud keeps the sources of what it said; a refused command left all of that unsaid.
       const known = words.length
-        ? (receipt?.reply.grounding?.sources ?? [])
+        ? (act?.status !== "declined" && receipt?.reply.grounding?.sources) || []
         : authoredSources(lines.join(" "), actorId);
-      const sources = aloudSources(lines, known).map(({ claim, words, how, parts }) => ({
+      const sources = known.map(({ claim, words, how, parts }) => ({
         claim,
         words,
         how,

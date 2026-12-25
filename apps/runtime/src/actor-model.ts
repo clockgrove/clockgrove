@@ -1115,7 +1115,10 @@ async function sendActorStep(
   }
   const { command } = outcome.value;
   const spoken = await sourcedReply(outcome.value.reply, sourced, judge);
-  const reply = spoken.text;
+  const noted = (text: string) =>
+    withheld > 0 && !text.includes(MEMORY_WITHHOLDING_NOTICE)
+      ? `${text} ${MEMORY_WITHHOLDING_NOTICE}`
+      : text;
   const call: CapabilityCall | undefined =
     command == null
       ? undefined
@@ -1125,12 +1128,16 @@ async function sendActorStep(
           ...(scene === undefined ? {} : { expectedRevision: scene.revision }),
         };
   return {
-    text:
-      withheld > 0 && !reply.includes(MEMORY_WITHHOLDING_NOTICE)
-        ? `${reply} ${MEMORY_WITHHOLDING_NOTICE}`
-        : reply,
+    text: noted(spoken.text),
     ...(spoken.sources === undefined ? {} : { sources: spoken.sources }),
     judged: spoken.judged,
+    cut: {
+      sentences: spoken.cut.sentences,
+      first: (count) => {
+        const said = spoken.cut.first(count);
+        return { ...said, text: noted(said.text) };
+      },
+    },
     ...(call === undefined ? {} : { command: call }),
     usage: withJudgeUsage(callUsage(outcome.record), spoken.usage),
   };

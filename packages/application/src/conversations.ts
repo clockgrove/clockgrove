@@ -90,6 +90,13 @@ export interface ConversationResponse {
   readonly sources?: readonly ReplySource[];
   /** Each sentence a model phrased and what became of it, recorded with the turn and never sent. */
   readonly judged?: readonly JudgedSentence[];
+  /** The reply cut after its first sentences, for a talk aloud, where a reply has a limit. */
+  readonly cut?: {
+    readonly sentences: number;
+    first(count: number): Pick<ConversationResponse, "text" | "sources">;
+  };
+  /** In a talk aloud, how many of its sentences `text` says, from the first; it says no others. */
+  readonly spoken?: number;
   /** System failure/bound marker; never derived from model or tool text. */
   readonly outcomeCode?: string;
   readonly proposal?: DocumentProposal;
@@ -504,8 +511,6 @@ export interface TurnInput {
   readonly prompt: string;
   /** What the character last said about the world in this session, with its sources; none at first. */
   readonly said: readonly ReplySource[];
-  /** The reply that said it. */
-  readonly saidText?: string;
 }
 
 /** Explicit scripted input and model identity for paired branch runs. */

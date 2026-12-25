@@ -2,9 +2,11 @@
 // test-seconds: 1
 // test-claim: A model's sentence is sent only when the record it names is one the character was given
 //  and the judge finds that the record says it; with no judge, the character says its records' own words.
+//  Aloud, it says the first sentences that fit whole, with the sources of those alone.
 import type { SentenceVerdict, ShadowDecider } from "@clockgrove/application";
-import type { Sensed, Told } from "@clockgrove/contracts";
+import { authoredSources, type Sensed, type Told } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
+import { aloud, spokenLines } from "../src/guest-talk.js";
 import { type PhrasedSentence, sayableRecords, sourcedReply } from "../src/reply-claims.js";
 import { type AskedSentence, scriptedJudge } from "./reply-judge.js";
 
@@ -101,7 +103,9 @@ it.each<[string, PhrasedSentence, SentenceVerdict]>([
 
 it("drops a sentence that names no record the character was given, and asks no judge of it", async () => {
   const never: ShadowDecider = { pick: () => Promise.reject(new Error("asked")) };
-  expect(await say([{ text: "Wren took it.", source: "m9" }], never)).toEqual({
+  const reply = await say([{ text: "Wren took it.", source: "m9" }], never);
+  expect(reply.sources).toBeUndefined();
+  expect(reply).toMatchObject({
     text: DONT_KNOW,
     judged: [{ text: "Wren took it.", source: "m9", verdict: "no_record" }],
   });
@@ -142,4 +146,56 @@ it("names a tool's result and a thing in sight as their records, and never what 
     { how: { way: "saw" }, record: { kind: "scene", id: "wick.bell", revision: 7 } },
   ]);
   expect(records.find(({ key }) => key === "scene")?.text).not.toContain("You heard");
+});
+
+it("says aloud only the sentences that fit whole, with their sources by place", async () => {
+  const padding = "x".repeat(380);
+  const reply = await say(
+    [
+      { text: "Nobody believes Wren took the bell.", source: "m1" },
+      ...Array.from({ length: 5 }, () => ({ text: `Well, ${padding}.` })),
+      { text: "Wren took the bell.", source: "m1" },
+    ],
+    scriptedJudge(),
+  );
+  const said = aloud(reply);
+  expect(said).toMatchObject({
+    spoken: 5,
+    sources: [{ claim: "Nobody believes Wren took the bell.", ...TOLD }],
+  });
+  expect(said.sources).toHaveLength(1);
+  expect(said.text.endsWith(`${padding}.`)).toBe(true);
+  expect(aloud(await say([{ text: "Good day." }], scriptedJudge()))).toMatchObject({
+    text: "Good day.",
+    spoken: 1,
+  });
+  // A line its author wrote longer than that is one line, and claims no more than is said of it.
+  const line = "The bridge is shut. ".repeat(200).trim();
+  const authored = aloud({ text: line, sources: authoredSources(line, "wick.mara") });
+  expect(authored.text.length).toBeLessThanOrEqual(2_051);
+  expect(authored.sources?.map(({ claim }) => claim)).toEqual([authored.text]);
+});
+
+it("says a long scene's own lines aloud with how it knows them, when there is no judge", async () => {
+  const lines = Array.from(
+    { length: 24 },
+    (_, index) => `- wick.thing-${index}: thing ${index}, ${"y".repeat(80)}`,
+  );
+  const scene = sayableRecords({
+    memories: [],
+    said: [],
+    scene: { revision: "7", digest: lines.join("\n"), things: [] },
+    spaceId: "wick.hall",
+    personaId: "persona:ash",
+    toolCalls: [],
+  });
+  const context = { input: "What is here?", records: scene, things, actorId: "a", personaId: "b" };
+  const reply = await sourcedReply([{ text: "Much.", source: "scene" }], context, undefined);
+  expect(reply.text.length).toBeGreaterThan(2_048);
+  const { text, sources, spoken } = aloud(reply);
+  expect(spoken).toBeGreaterThan(0);
+  expect(spoken).toBeLessThan(24);
+  expect(text).toBe(`I remember: ${lines.slice(0, spoken).join("\n")} (I can see it now).`);
+  expect(sources?.map(({ claim }) => claim)).toEqual(lines.slice(0, spoken));
+  expect(spokenLines(text).join(" ").endsWith("(I can see it now).")).toBe(true);
 });

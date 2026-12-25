@@ -5662,8 +5662,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
             )
           : undefined,
       capabilityRevision: () => this.recovery?.capabilityRevision ?? 0,
-      admit: (participant, fiber, category, resource) =>
-        this.admit(participant, fiber, category, resource),
+      admit: (participant, fiber, category, resource, source) =>
+        this.admit(participant, fiber, category, resource, source),
       checkpointed: (fiber, phase) => this.turnCheckpointed(fiber, phase),
       afterReply: (participant, fiber, reply, prompt) =>
         this.judgeActorReply(participant, fiber, reply, prompt),
