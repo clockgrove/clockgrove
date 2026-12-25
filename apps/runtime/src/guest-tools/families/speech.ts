@@ -1,6 +1,6 @@
 import { validSpeechText } from "@clockgrove/application";
 import type { GuestFamily } from "../family.js";
-import { type Fields, list } from "../schema.js";
+import { type Fields, list, message } from "../schema.js";
 
 declare module "../family.js" {
   interface GuestFamilies {
@@ -51,7 +51,31 @@ export const speechGuestFamily: GuestFamily<"speech"> = {
     "visitor.emote": { refuse, seen: ({ payload }) => `You emoted: ${payload?.text}` },
     "visitor.whisper": {
       refuse,
+      unlisted: "That is not someone the current look lists. Look again and use one of its ids.",
       told: ({ payload, listener }) => `You whispered to ${listener}: ${payload?.text}`,
     },
+  },
+  talk: {
+    unlisted: "That is not a resident the current look lists. Look again and use one of its ids.",
+    refuse,
+    answered(talkId, resident, answer) {
+      const reply = message(answer.reply);
+      return {
+        status: "committed",
+        talkId,
+        reply: reply ? { speaker: resident, text: reply.text } : null,
+        ...(answer.code !== undefined && { code: answer.code }),
+        ...(answer.reason !== undefined && { reason: answer.reason }),
+        ...(answer.act !== undefined && { act: answer.act }),
+        ...(answer.disclosure !== undefined && { disclosure: answer.disclosure }),
+      };
+    },
+    unanswered: (talkId) => ({
+      status: "pending",
+      code: "talk-unanswered",
+      talkId,
+      reason:
+        "They have not answered yet. Send the same words again with this talkId for their answer.",
+    }),
   },
 };

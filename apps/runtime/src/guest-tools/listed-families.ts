@@ -1,5 +1,5 @@
 import * as list from "./families.js";
-import type { GuestFamilies, GuestFamily, Ordered } from "./family.js";
+import type { GuestCommand, GuestFamilies, GuestFamily, GuestTalk, Ordered } from "./family.js";
 
 // A family that declares its id and is missing from the list does not compile here.
 const listed: {
@@ -20,6 +20,16 @@ export function namedParts<Part>(
     }
   return parts;
 }
+
+/** Every family's commands, by command type. */
+export const guestCommands = namedParts<GuestCommand>((family) => family.commands);
+
+/** The one family's answers to a talk with a resident. */
+export const guestTalk: GuestTalk = (() => {
+  const [talk, ...others] = guestFamilies.flatMap((family) => family.talk ?? []);
+  if (talk === undefined || others.length > 0) throw new Error("One guest family gives talk");
+  return talk;
+})();
 
 /** `[name, part]` pairs by their parts' order, then by name, whatever order the list is in. */
 export function inOrder<Part extends Ordered>(

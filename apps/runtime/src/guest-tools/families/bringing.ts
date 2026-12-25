@@ -8,6 +8,7 @@ declare module "../family.js" {
 
 export const bringingGuestFamily: GuestFamily<"bringing"> = {
   id: "bringing",
+  erased: { brought: "What was shown or played here can't be read any more." },
   answered: ({ value }) =>
     typeof value.brought === "string" ? { thingId: value.brought } : undefined,
 };

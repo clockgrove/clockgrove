@@ -41,6 +41,8 @@ export interface GuestCommand {
   readonly partitionRevision?: true;
   /** The refused outcome of a payload the runtime would not take; undefined sends it. */
   readonly refuse?: (payload: Fields) => Fields | undefined;
+  /** The refusal of a recipient the current look does not list. */
+  readonly unlisted?: string;
   /** The committed outcome's `text`, told even when the look after it fails. */
   readonly told?: (sent: SentCommand) => string;
   /** The committed outcome's `text`, told only with the look and perceptions after it. */
@@ -70,6 +72,18 @@ export interface GuestCommitted {
   readonly plain: (code: unknown, reason: unknown) => unknown;
 }
 
+/** What `shared_talk` answers; one family gives it. */
+export interface GuestTalk {
+  /** The refusal of a resident the current look does not list. */
+  readonly unlisted: string;
+  /** The refused outcome of words the runtime would not take; undefined says them. */
+  readonly refuse: (payload: Fields) => Fields | undefined;
+  /** The outcome of a talk the runtime answered. */
+  readonly answered: (talkId: string, resident: Fields, answer: Fields) => Fields;
+  /** The outcome of a talk still without an answer. */
+  readonly unanswered: (talkId: string) => Fields;
+}
+
 /** What the shared tools show and say for one family of visitor act. */
 export interface GuestFamily<K extends keyof GuestFamilies = keyof GuestFamilies> {
   readonly id: K;
@@ -80,6 +94,9 @@ export interface GuestFamily<K extends keyof GuestFamilies = keyof GuestFamilies
   /** By command type. */
   readonly commands?: Readonly<Record<`visitor.${string}`, GuestCommand>>;
   readonly commons?: GuestCommons;
+  readonly talk?: GuestTalk;
+  /** By item category: what stands in for an item's words once they are erased. */
+  readonly erased?: Readonly<Record<string, string>>;
   /** What a committed outcome says of its act; one whose `status` is refused is the whole answer. */
   readonly answered?: (committed: GuestCommitted) => Fields | undefined;
 }
