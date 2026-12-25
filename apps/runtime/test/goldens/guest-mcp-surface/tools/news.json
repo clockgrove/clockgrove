@@ -1,0 +1,104 @@
+{
+  "name": "news",
+  "description": "Whether this private game may tell the player when there is news while they are away. Off until they turn it on. With only gameId and token it returns {on, kinds, timeZone, quietHours, limit, handle, used, offered}; offered lists the kinds of news this world has. Pass only the fields to change, and only as the player asked: never turn it on for them. The agreement is theirs alone and holds in every app they play from.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "gameId": {
+        "type": "string",
+        "pattern": "^[a-f0-9-]{36}$"
+      },
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "on": {
+        "type": "boolean"
+      },
+      "kinds": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "turn",
+            "letter",
+            "speech",
+            "visitor",
+            "act",
+            "outcome"
+          ]
+        },
+        "description": "The kinds they want, from offered. Replaces the earlier choice."
+      },
+      "timeZone": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Their IANA time zone, such as Europe/Paris. Quiet hours follow it."
+      },
+      "quietHours": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "startMinute": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1439
+              },
+              "endMinute": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1439
+              }
+            },
+            "required": [
+              "startMinute",
+              "endMinute"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "When to send nothing, in minutes from their midnight: 22:00 to 07:00 is {startMinute: 1320, endMinute: 420}. News waits until it ends."
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 256,
+        "description": "The most signals this game ever sends them."
+      },
+      "handle": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Where this app wants signals sent: any opaque text the app gave you. The world never reads it."
+      }
+    },
+    "required": [
+      "gameId",
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true
+  }
+}
