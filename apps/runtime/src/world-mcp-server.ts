@@ -196,7 +196,7 @@ const operationSchemas: Record<WorldMcpOperationTool, JsonSchemaType> = {
     ...operationScope,
     action: {
       type: "string",
-      enum: ["repair-publication", "replay-message", "reconcile-publication"],
+      enum: ["repair-publication", "replay-message", "reconcile-publication", "replace-owner"],
     },
     messageId: id,
   }),

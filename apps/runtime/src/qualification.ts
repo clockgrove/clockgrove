@@ -15,7 +15,8 @@ import {
   withAtomicWorldCommands,
 } from "@clockgrove/persistence";
 
-import { runtimeRouteName } from "./routing.js";
+import type { ReplaceableOwner } from "./owner-replacement.js";
+import { ownerObjectName, runtimeRouteName } from "./routing.js";
 import type { TrustedRuntimeRequestAuthenticator } from "./trusted-composition.js";
 
 // The fixed messages qualification probes and their database client throw.
@@ -191,13 +192,18 @@ interface PlacementProbe {
   qualificationPlacement?(
     scope: QualificationOwner["scope"],
     context: QualificationOwner["context"],
-  ): Promise<{ readonly route: string | undefined; readonly colo: string }>;
+  ): Promise<{
+    readonly route: string | undefined;
+    readonly colo: string | null;
+    readonly databaseRoundTripMs: number;
+  }>;
 }
 
 /**
  * Where the owner of `owner.scope`'s space runs, as that owner observes it (the egress colo), for
  * the busy-place measurement (scripts/ci/qualify-busy-place-staging.mjs): a location hint is only
- * a request, so a badly placed owner shows here and not in the hint.
+ * a request, so a badly placed owner shows here and not in the hint. `databaseRoundTripMs` is the
+ * owner's own measurement of its median round trip to the database.
  */
 export async function qualifyPlacement(
   owner: QualificationOwner,
@@ -208,7 +214,27 @@ export async function qualifyPlacement(
   if (!stub.qualificationPlacement) throw new Error("Missing placement probe");
   const observation = await stub.qualificationPlacement(owner.scope, owner.context);
   if (observation.route !== route) throw new Error("Unexpected SpaceDO route");
-  return { route, colo: observation.colo };
+  return {
+    route,
+    colo: observation.colo,
+    databaseRoundTripMs: observation.databaseRoundTripMs,
+  };
+}
+
+/**
+ * Creates one new space owner that no world uses, and answers where it runs and its median round
+ * trip. It is asked for by a seat that nobody has, and stores nothing, as a candidate of
+ * `planOwnerReplacement`. `space` decides how it is created.
+ */
+export async function qualifyOwnerPlacement(
+  owner: QualificationOwner,
+  space: (name: string) => Partial<Pick<ReplaceableOwner, "measureOwner">>,
+) {
+  const route = await runtimeRouteName("space", owner.scope);
+  const probe = space(ownerObjectName(route, crypto.randomUUID()));
+  if (!probe.measureOwner) throw new Error("Missing placement probe");
+  const { colo, roundTripMs } = await probe.measureOwner(owner.scope, owner.context);
+  return { colo, databaseRoundTripMs: roundTripMs };
 }
 
 interface RouteProbe {

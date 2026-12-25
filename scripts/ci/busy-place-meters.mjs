@@ -161,8 +161,7 @@ const sqlTime = (iso) => {
  * The runtime's own Workers Analytics Engine points for world `worldId` in `dataset` (blobs
  * [name, tenantId, worldId, label], doubles [value, count], docs/runbooks/runtime.md "Metrics"):
  * time in the lane is `mailbox_service_ms` of `command` entries, database round trips are the
- * statements `activation_db_transactions` counts, and the owner's database round trip is the
- * median `lock_wait_ms` (one `begin_command` round trip). `catchUps` counts the durable catch-ups
+ * statements `activation_db_transactions` counts. `catchUps` counts the durable catch-ups
  * that ran: Workflow executions, each recorded by the Workflow as it starts (`catch_up_starts`),
  * and their steps (`catch_up_step_ms`), none when the window's points report none (issue 1968). Points are sampled
  * under load, so every figure is weighted by `_sample_interval`.
@@ -170,7 +169,7 @@ const sqlTime = (iso) => {
 export function runtimePoints({ request = fetch, token, account, dataset, worldId }) {
   if (!/^[A-Za-z0-9_-]+$/u.test(worldId) || !/^[A-Za-z0-9_-]+$/u.test(dataset))
     throw new Error("unsafe world id or dataset name");
-  const figures = ["laneMs", "dbRoundTripsPerAct", "ownerDbRoundTripMs", "catchUps"];
+  const figures = ["laneMs", "dbRoundTripsPerAct", "catchUps"];
   return {
     name: "runtime",
     read: async ({ from, to }) => {
@@ -183,7 +182,7 @@ export function runtimePoints({ request = fetch, token, account, dataset, worldI
   quantileExactWeighted(0.95)(double1, _sample_interval) AS p95
 FROM "${dataset}"
 WHERE blob3 = '${worldId}' AND timestamp >= ${sqlTime(from)} AND timestamp < ${sqlTime(to)}
-  AND blob1 IN ('mailbox_service_ms', 'activation_db_transactions', 'lock_wait_ms',
+  AND blob1 IN ('mailbox_service_ms', 'activation_db_transactions',
     'catch_up_starts', 'catch_up_step_ms')
 GROUP BY name, label
 FORMAT JSON`;
@@ -197,7 +196,6 @@ FORMAT JSON`;
           body.data?.find((point) => point.name === name && point.label === label);
         const lane = row("mailbox_service_ms", "command");
         const transactions = row("activation_db_transactions", "command");
-        const lock = row("lock_wait_ms", "world");
         const out = { figures: {}, leftOut: [] };
         const missing = (figure) => out.leftOut.push({ figure, reason: "no point in the window" });
         if (lane && number(lane.points) > 0)
@@ -210,8 +208,6 @@ FORMAT JSON`;
         if (transactions && number(transactions.points) > 0)
           out.figures.dbRoundTripsPerAct = number(transactions.count) / number(transactions.points);
         else missing("dbRoundTripsPerAct");
-        if (lock && number(lock.points) > 0) out.figures.ownerDbRoundTripMs = number(lock.p50);
-        else missing("ownerDbRoundTripMs");
         // A window whose acts left points says how many catch-ups ran, none included.
         const points = (name) =>
           sum(body.data?.filter((point) => point.name === name) ?? [], (point) => point.points) ??

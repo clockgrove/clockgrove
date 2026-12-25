@@ -14,9 +14,10 @@
  * action routes' events, the two world-reactions alert events, and `messageId`). 5: the union of
  * both, so a version-5 record's shape is unambiguous. 6: `activation_hint_failed` and its
  * `recovered-by-poll` disposition. 7: `identity_configuration_unavailable`. 8: `error.sqlState`.
- * 9: `site`. 10: trace IDs and timed perception and rule pass outcomes.
+ * 9: `site`. 10: trace IDs and timed perception and rule pass outcomes. 11: the owner placement
+ * events, with `ownerKind`, `ownerRoute`, `colo` and `roundTripMs`.
  */
-export const RUNTIME_LOG_SCHEMA_VERSION = 10;
+export const RUNTIME_LOG_SCHEMA_VERSION = 11;
 
 export type RuntimeLogEvent =
   // A server failure, written once by the component that caught its cause.
@@ -55,6 +56,13 @@ export type RuntimeLogEvent =
   // Alert signals: a terminal failure no retry recovers, which waits for an operator action.
   | "world_reactions_dead_lettered"
   | "world_reactions_publication_failed"
+  // Alert: a world's owner runs far from its database, so its every act is slow until an operator
+  // replaces it. At most once a day for each owner.
+  | "owner_far_from_database"
+  // An owner could not measure or record its distance; it tries again within the hour.
+  | "owner_measurement_failed"
+  // A replaced owner could not yet pass its work on to the new one; it tries again.
+  | "owner_hand_over_failed"
   | "world_provisioning_reconcile_failed"
   | "world_catch_up_reconcile_failed"
   | "ingestion_reconcile_failed"
@@ -151,6 +159,11 @@ export type RuntimeResponseCode =
   | "inspection_failed"
   | "invalid_runtime_action"
   | "message_not_found"
+  /** `replace-owner`: no such owner in the scope; or it stays, and why. */
+  | "owner_not_found"
+  | "owner_already_near"
+  | "owner_none_nearer"
+  | "owner_busy"
   | "publication_not_failed"
   | "message_not_published"
   | "runtime_action_rate_limited"
@@ -284,6 +297,12 @@ export interface RuntimeLogFields extends RuntimeLogIds {
   readonly integrityCheck?: PartitionIntegrityCheck | undefined;
   readonly port?: "model" | "tool" | "mcp" | undefined;
   readonly step?: number | undefined;
+  /** The owner a placement event is about: its kind, and its route name (a digest). */
+  readonly ownerKind?: "world" | "space" | "actor-agent" | "private-game" | undefined;
+  readonly ownerRoute?: string | undefined;
+  /** The data center it runs in, and one statement's median round trip from there. */
+  readonly colo?: string | undefined;
+  readonly roundTripMs?: number | undefined;
 }
 
 export interface RuntimeLogRecord extends RuntimeLogFields {
@@ -370,6 +389,9 @@ const STRING_FIELDS = [
   "site",
   "disposition",
   "integrityCheck",
+  "ownerKind",
+  "ownerRoute",
+  "colo",
 ] as const;
 const NUMBER_FIELDS = [
   "durationMs",
@@ -378,6 +400,7 @@ const NUMBER_FIELDS = [
   "revision",
   "attempt",
   "step",
+  "roundTripMs",
 ] as const;
 
 // Decision: well under Workers Logs' 256 KB per log and Logpush's 16,384-character combined

@@ -1087,6 +1087,9 @@ export async function withNativeWorldOwner(
         ...(process.env.NATIVE_USAGE_ADMISSION_ORIGIN
           ? { NATIVE_USAGE_ADMISSION_ORIGIN: process.env.NATIVE_USAGE_ADMISSION_ORIGIN }
           : {}),
+        ...(process.env.NATIVE_OWNER_DISTANCES
+          ? { NATIVE_OWNER_DISTANCES: process.env.NATIVE_OWNER_DISTANCES }
+          : {}),
         RULE_EXECUTION: ruleExecution === "skip" ? "on" : ruleExecution,
         NATIVE_SKIP_RULE_PASS: ruleExecution === "skip",
         NATIVE_PROVISIONING_FAULTS_DISABLED: provisioningFaultsDisabled,

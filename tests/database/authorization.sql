@@ -104,6 +104,7 @@ CREATE TEMP TABLE attack_surface (
 );
 INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'member_feed_cursors', 'insert_update'),
+  ('clockgrove', 'owner_placements', 'insert_update'),
   ('clockgrove', 'tenants', 'dml'),
   ('clockgrove', 'tenant_principals', 'dml'),
   ('clockgrove', 'worlds', 'dml'),
@@ -430,7 +431,7 @@ BEGIN
         'clockgrove.authoring_workflows', 'clockgrove.authoring_workflow_transitions', 'clockgrove.authoring_workflow_events',
         'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones',
         'clockgrove.ingestion_chunks', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors',
-        'clockgrove.member_feed_cursors', 'clockgrove.media_desk_items',
+        'clockgrove.member_feed_cursors', 'clockgrove.owner_placements', 'clockgrove.media_desk_items',
         'clockgrove.media_desk_consents', 'clockgrove.media_desk_tickets'
       ) THEN 0 ELSE 1 END;
       IF own_rows <> expected_rows THEN
@@ -867,7 +868,7 @@ BEGIN
         EXECUTE format('UPDATE %s SET tenant_id = %L', target, foreign_tenant);
         GET DIAGNOSTICS affected = ROW_COUNT;
         IF target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.graph_edges',
-                      'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors')
+                      'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors', 'clockgrove.owner_placements')
            AND affected = 0 THEN
           RAISE EXCEPTION 'no world-principal row reachable' USING ERRCODE = 'insufficient_privilege';
         END IF;
@@ -937,7 +938,7 @@ BEGIN
       -- These tables have rows from the original fixture, but none from the hostile fixture.
       IF target IN ('clockgrove.actor_beliefs', 'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.graph_nodes',
                     'clockgrove.graph_edges', 'clockgrove.graph_evidence', 'clockgrove.rule_firings',
-                    'clockgrove.rule_pass_cursors', 'clockgrove.member_feed_cursors')
+                    'clockgrove.rule_pass_cursors', 'clockgrove.member_feed_cursors', 'clockgrove.owner_placements')
          AND context.tenant_id <> 'tenant-a' THEN
         expected := 0;
       ELSIF target IN ('clockgrove.graph_nodes', 'clockgrove.graph_edges') THEN
@@ -957,6 +958,8 @@ BEGIN
             EXECUTE format('UPDATE %s SET valid_to = valid_to', target);
           ELSIF target = 'clockgrove.member_feed_cursors' THEN
             EXECUTE format('UPDATE %s SET journal_position = journal_position', target);
+          ELSIF target = 'clockgrove.owner_placements' THEN
+            EXECUTE format('UPDATE %s SET seat = seat', target);
           ELSIF target = 'clockgrove.rule_firings' THEN
             EXECUTE format('UPDATE %s SET settled_at = settled_at', target);
           ELSE
@@ -966,7 +969,7 @@ BEGIN
           -- UPDATE of these tables is restricted to the world's system principal.
           IF affected <> (CASE WHEN target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs',
                                                'clockgrove.actor_relationships', 'clockgrove.graph_edges', 'clockgrove.consolidation_jobs',
-                                               'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors')
+                                               'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors', 'clockgrove.owner_placements')
                             THEN 0 ELSE expected END) THEN
             RAISE EXCEPTION 'blind UPDATE of % as % reached % rows, expected %',
               target, context::text, affected, expected;

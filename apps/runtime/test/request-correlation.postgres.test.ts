@@ -135,6 +135,9 @@ it("attributes command, inspector and operator transactions to only their reques
         async () => {
           throw new Error("missing message cannot reconcile");
         },
+        async () => {
+          throw new Error("a message is no owner");
+        },
       );
       const worker = new RuntimeWorker(auth.authenticator, {
         getSpace: () => {
