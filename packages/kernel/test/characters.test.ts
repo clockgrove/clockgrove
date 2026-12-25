@@ -5,7 +5,7 @@
 //   exchanges
 
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
-import { createWorldState, openExchanges } from "@clockgrove/domain";
+import { createWorldState, openExchanges, type WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { executeWorldKernel, type WorldKernelInput, worldPerceptions } from "../src/index.js";
 import { FOUNDERS_SPEC, lifeChain, lifeWorld } from "./lifecycle.scenario.js";
