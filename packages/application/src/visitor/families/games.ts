@@ -1,5 +1,5 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { applyGameFact, type GameFact, gameFactOf } from "@clockgrove/domain";
+import { applyGameFact, type GameFact, gameFactOf, personOf } from "@clockgrove/domain";
 import {
   decideGame,
   type GameAction,
@@ -37,10 +37,10 @@ export function gameEndingOf(
 }
 
 /** The visitor as the rules of the world's games read them. */
-const playerOf = ({ personaId, request, locked }: VisitorAct) => ({
-  personaId,
-  roles: request.authorityDecision.inputs.roles.map(String),
-  visitors: locked.visitorListeners ?? [],
+const playerOf = (act: VisitorAct) => ({
+  ...personOf(act),
+  roles: act.request.authorityDecision.inputs.roles.map(String),
+  visitors: act.locked.visitorListeners ?? [],
 });
 
 export const gamesFamily: VisitorFamily<"games"> = {

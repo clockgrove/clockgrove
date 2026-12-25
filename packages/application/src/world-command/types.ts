@@ -15,7 +15,12 @@ import {
   type TimelineId,
   type WorldId,
 } from "@clockgrove/contracts";
-import { MAX_SCRIPTED_ENTRIES, type WorldBehaviorPack, type WorldEntity } from "@clockgrove/domain";
+import {
+  type GameTable,
+  MAX_SCRIPTED_ENTRIES,
+  type WorldBehaviorPack,
+  type WorldEntity,
+} from "@clockgrove/domain";
 import type {
   BeliefPolicy,
   RelationshipPolicy,
@@ -99,6 +104,11 @@ export interface LockedPartitionState {
   readonly holdings?: VisitorHoldings;
   /** Who holds what, for the world's games to judge an act that reads no `holdings`. */
   readonly hands?: VisitorHoldings["possessions"];
+  /**
+   * The carried tables of games that the state no longer keeps, by key, as a step that threw
+   * `GameTableForgottenError` for one had them read from the journal; `null` for one nobody added to.
+   */
+  readonly gameTables?: ReadonlyMap<string, GameTable | null>;
   readonly visitorAnchor?: SpaceId | null;
   /** The things brought into this partition, which a visitor sees and carries like any other. */
   readonly brought?: readonly BroughtThing[];

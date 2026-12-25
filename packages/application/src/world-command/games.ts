@@ -1,11 +1,21 @@
 import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
-import { type GamesState, validateGamesState, type WorldState } from "@clockgrove/domain";
+import {
+  type GameDeclaration,
+  type GamePerson,
+  type GamesState,
+  gameFactOf,
+  personOf,
+  samePerson,
+  validateGamesState,
+  type WorldState,
+} from "@clockgrove/domain";
 import { placeAfter, settleGames, thingsOf, type VisitorMap, versionOf } from "@clockgrove/kernel";
-import { encodeCanonicalNode } from "../canonical-node.js";
+import { isTrustedId } from "../authority-decision.js";
+import { decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
 import { CLOCK_POLICY_CHANGED, JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
-import { encodePartitionState } from "../partition-state.js";
+import { encodePartitionState, plainValue } from "../partition-state.js";
 import { transitionTimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_TRANSITION } from "../visitor/events.js";
@@ -15,10 +25,16 @@ import {
   VISITOR_LEAVE,
   VISITOR_WITHDRAW,
 } from "../visitor/families.js";
-import { isRecord, textsIn } from "../visitor/reading.js";
+import { isRecord } from "../visitor/reading.js";
 import { decodeVisitorTransition } from "../visitor/transitions.js";
 import { isVisitorCommand, visitorPossession } from "../visitor-command.js";
+import {
+  decodeWorldContinuation,
+  encodeWorldContinuation,
+  type GamesBefore,
+} from "../world-continuation.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
+import { GameTableForgottenError } from "./errors.js";
 import { headOf } from "./record.js";
 import {
   KERNEL_EVENT_PRIVACY_CLASS,
@@ -30,17 +46,21 @@ import {
 const AFTER_THE_END: ReadonlySet<string> = new Set([VISITOR_JOIN, VISITOR_LEAVE, VISITOR_WITHDRAW]);
 
 /**
- * The refusal of an act in a world a game's ending stopped; `undefined` where it may go on. The
- * world's own commands (its clock, its author's edits) are its keeper's, and stay theirs.
+ * The refusal of an act in a world a game's ending stopped; `undefined` where it may go on. Its keeper
+ * still has the clock and rule controls, which never come here, a preview branch and the changes
+ * promoted from one. The world's own due work goes on when its keeper starts the clock again; the same
+ * `world.*` commands from anyone else are acts like any other.
  */
 export function refusedAfterTheEnd(
-  { command: { type } }: JournalExecuteRequest,
+  { command: { type, commandId } }: JournalExecuteRequest,
   locked: LockedPartitionState,
 ): WorldCommandAppend | undefined {
   if (
     headOf(locked).games?.over === undefined ||
     AFTER_THE_END.has(type) ||
-    type.startsWith("world.")
+    locked.physicalBranch ||
+    locked.livePromotionAuthorized ||
+    (isTrustedId(commandId) && type.startsWith("world."))
   )
     return undefined;
   const { visitorDenial: _denial, ...refusal } = refused({
@@ -51,10 +71,40 @@ export function refusedAfterTheEnd(
   return { ...refusal, ...(isVisitorCommand(type) && { visitorDenial: "policy-denied" }) };
 }
 
+/**
+ * The events of an act's receipt (`visitorCommand` its type, when a visitor's) without what the act did to the world's games: whoever may perceive
+ * that does, wherever they stand, and the players read it (`shared_games`). A visitor's own `visitor.commons`
+ * act on a game stays, without who anyone is beside their persona. The clock a game's ending paused is
+ * the world's, never a visitor's.
+ */
+export function withoutGames<
+  Event extends { readonly type: string; readonly payload: unknown; readonly payloadHash: string },
+>(events: readonly Event[], visitorCommand: string | undefined): readonly Event[] {
+  const own =
+    visitorCommand === VISITOR_COMMONS
+      ? events.find(({ type }) => type === VISITOR_COMMONS)
+      : undefined;
+  return events.flatMap((event) => {
+    if (event.type === CLOCK_POLICY_CHANGED) return visitorCommand === undefined ? [event] : [];
+    const fact =
+      event.type === VISITOR_COMMONS && isRecord(event.payload)
+        ? gameFactOf(event.payload.fact)
+        : undefined;
+    if (!fact) return [event];
+    if (event !== own) return [];
+    const { action, gameId } = fact;
+    const payload = {
+      ...(event.payload as object),
+      fact: { action, gameId, ...(fact.action === "game-start" && { game: fact.game }) },
+    };
+    return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
+  });
+}
+
 /** Where each visitor stands after the act. */
 function visitorsAfter(locked: LockedPartitionState, events: readonly JournalEventDraft[]) {
   let visitors = locked.visitorListeners ?? [];
-  let arrived: string | undefined;
+  let arrived: GamePerson | undefined;
   for (const event of events) {
     if (event.type !== VISITOR_TRANSITION) continue;
     const { principalId, worldMembershipId, personaId } = event.attribution;
@@ -62,15 +112,11 @@ function visitorsAfter(locked: LockedPartitionState, events: readonly JournalEve
       throw new TypeError("a visitor event names its visitor");
     const transition = decodeVisitorTransition(event);
     const spaceId = placeAfter(transition);
-    if (transition.kind === "joined") arrived = personaId;
+    const person = { principalId, worldMembershipId, personaId };
+    if (transition.kind === "joined") arrived = person;
     visitors = [
-      ...visitors.filter(
-        (visitor) =>
-          visitor.principalId !== principalId ||
-          visitor.worldMembershipId !== worldMembershipId ||
-          visitor.personaId !== personaId,
-      ),
-      ...(spaceId === null ? [] : [{ principalId, worldMembershipId, personaId, spaceId }]),
+      ...visitors.filter((visitor) => !samePerson(visitor, person)),
+      ...(spaceId === null ? [] : [{ ...person, spaceId }]),
     ];
   }
   return { visitors, arrived };
@@ -100,10 +146,54 @@ function holdersAfter(locked: LockedPartitionState, events: readonly JournalEven
   };
 }
 
+/** A field that holds the id of a thing, a place or a person, or a list of them; never words. */
+const ID_FIELD = /^id$|Ids?$/u;
+
+function* idsIn(value: unknown): Iterable<string> {
+  if (Array.isArray(value)) for (const item of value) yield* idsIn(item);
+  else if (isRecord(value))
+    for (const [name, item] of Object.entries(value)) {
+      if (!ID_FIELD.test(name)) yield* idsIn(item);
+      else
+        for (const id of Array.isArray(item) ? item : [item]) if (typeof id === "string") yield id;
+    }
+}
+
+/** Whether the event is about `thing`: names it as a reference, whatever its words say. */
+function names({ payload }: JournalEventDraft, thing: string): boolean {
+  const kernelEvent = isRecord(payload) ? payload.kernelEvent : undefined;
+  const told =
+    kernelEvent === undefined ? payload : plainValue(decodeCanonicalNode(kernelEvent as never));
+  return [...idsIn(told)].includes(thing);
+}
+
+/** What the act's events start, with what its unfinished earlier parts left to start. */
+function startsOf(
+  declared: readonly GameDeclaration[],
+  events: readonly JournalEventDraft[],
+  before: GamesBefore | undefined,
+): GamesBefore["starts"] {
+  return declared.flatMap(({ id, start }) => {
+    if (start.on !== "event") return [];
+    const kept = before?.starts.find(({ game }) => game === id);
+    if (kept) return [kept];
+    const event = events.find(
+      (one) => one.type === start.type && (!start.thing || names(one, start.thing)),
+    );
+    if (!event) return [];
+    const { principalId, worldMembershipId, personaId } = event.attribution;
+    const by =
+      principalId && worldMembershipId && personaId
+        ? personOf({ principalId, worldMembershipId, personaId })
+        : null;
+    return [{ game: id, by }];
+  });
+}
+
 /**
  * The act with what it did to the world's games, each as an event of its own after the act's: the
  * games it started, the points it earned and the endings it brought. They are written with the act or
- * not at all. An act that touches no game is returned as it was.
+ * not at all. An act that touches no game is returned as it was. `began` is the world's time before it.
  */
 export function withGames(
   request: JournalExecuteRequest,
@@ -112,25 +202,36 @@ export function withGames(
   policy: Pick<VisitorMap, "games"> | undefined,
   mayStop: boolean,
   perception: WorldCommandPerceptions | undefined,
+  began: SimTimeMs,
 ): WorldCommandAppend {
   // The state an act left is handed over for its games alone, and goes no further.
   const { after, ...act } = append;
   const { events, state, rowChanges } = act;
-  const [first] = events;
   if (
     !policy?.games?.length ||
     act.outcome !== "committed" ||
-    first === undefined ||
     state === undefined ||
-    // The kernel resumes an unfinished step from the very state it left: its last part settles them.
-    act.continuation ||
     locked.physicalBranch
   )
     return act;
+  const earlier = locked.continuation?.record.games;
+  const from = earlier?.from ?? began;
+  const starts = startsOf(policy.games, events, earlier);
+  // The kernel resumes an unfinished step from the very state it left, so its last part settles the
+  // games of them all: what the parts before it started waits with the continuation.
+  if (act.continuation)
+    return {
+      ...act,
+      continuation: encodeWorldContinuation({
+        ...decodeWorldContinuation(act.continuation),
+        games: { from, starts },
+      }),
+    };
+  if (!events.length && !earlier) return act;
   const live = rowChanges && locked.live;
   if (!live && !after) throw new TypeError("an act's state is unavailable to its games");
   const thing = live ? (id: string) => live.thing(id) : thingsOf(versionOf(after!.state));
-  const acted = BigInt(events[events.length - 1]!.simulationTime);
+  const acted = BigInt(events.at(-1)?.simulationTime ?? 0);
   const time = (acted > state.simulationTime ? acted : state.simulationTime) as SimTimeMs;
   const { visitors, arrived } = visitorsAfter(locked, events);
   const settled = settleGames(
@@ -138,37 +239,45 @@ export function withGames(
     (live ? live.head : after!.state).games,
     { time, thing, visitors, holds: holdersAfter(locked, events) },
     {
+      from,
       ...(arrived !== undefined && {
         arrived: {
-          personaId: arrived,
+          person: arrived,
           roles: request.authorityDecision.inputs.roles.map(String),
         },
       }),
-      happened: (type, thing) => {
-        const found = events.find(
-          (event) =>
-            event.type === type &&
-            (thing === undefined || [...textsIn(event.payload)].includes(thing)),
-        );
-        return found && (found.attribution.personaId ?? null);
-      },
+      happened: (id) => starts.find(({ game }) => game === id)?.by,
       mayStop,
+    },
+    (key) => {
+      const found = locked.gameTables?.get(key);
+      if (found === undefined) throw new GameTableForgottenError(key);
+      return found ?? undefined;
     },
   );
   if (!settled.facts.length) return act;
 
-  const { causationId: _causation, ...envelope } = first;
+  const { command, route } = request;
+  if (route === undefined) throw new TypeError("a world command always has a route");
+  const { principalId } = command.attribution;
   const added: JournalEventDraft[] = [];
   const add = (type: string, payload: object, policyVersions: Record<string, string> = {}) =>
     added.push({
-      ...envelope,
+      ...route,
       schemaVersion: 2,
       eventId: decodeOpaqueId(
-        `${request.command.commandId}:event:${events.length + added.length}`,
+        `${command.commandId}:event:${events.length + added.length}`,
         "EventId",
       ),
       type,
       simulationTime: time,
+      correlationId: command.context.correlationId,
+      attribution: {
+        ...command.attribution,
+        authorityDecisionId: request.authorityDecision.authorityDecisionId,
+      },
+      ...(principalId !== undefined && { principalId }),
+      ...(events[0]?.ruleFiringId && { ruleFiringId: events[0].ruleFiringId }),
       policyVersions,
       privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
       payloadHash: computePayloadHash(payload),
@@ -186,7 +295,7 @@ export function withGames(
   const games: unknown = settled.games;
   validateGamesState(games);
   // The world stops at the very instant its game ended: nothing earned since then is lived through.
-  const { clockPolicy: running } = locked;
+  const running = act.clockPolicy ?? locked.clockPolicy;
   const clockPolicy =
     games.over !== undefined && running?.running
       ? transitionTimelineClockPolicy(
@@ -219,6 +328,7 @@ export function withGames(
     commit?.state ?? encodePartitionState({ ...after!, state: { ...after!.state, ...header } });
   const ended = settled.facts.some(({ action }) => action === "game-ended");
   const result = act.stableResult as Readonly<Record<string, unknown>>;
+  // `eventCount` stays the act's own: its receipt never says that a game elsewhere went on or ended.
   return {
     ...act,
     events: all,
@@ -229,8 +339,9 @@ export function withGames(
       ...result,
       revision: next.revision.toString(),
       simulationTime: next.simulationTime.toString(),
-      eventCount: Number(result.eventCount) + added.length,
       stateHash: next.stateHash,
+      // A clock control answers with the policy it leaves.
+      ...(clockPolicy && act.clockPolicy && { clockPolicy: encodeCanonicalNode(clockPolicy) }),
     },
     projectionDelta: {
       fromRevision: locked.revision.toString(),

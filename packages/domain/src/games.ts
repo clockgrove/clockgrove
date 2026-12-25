@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
+import { sha256Hex } from "./sha256.js";
 
 /** What an ending is for one player. */
 export type GameResult = "win" | "loss" | "neither";
@@ -32,6 +33,8 @@ export interface GameOutcome {
   readonly says: string;
   readonly result: GameResult;
   readonly others: GameResult;
+  /** The world stops with the game, where a world may stop: never in a town. */
+  readonly world?: "stops";
 }
 
 export interface GameEnding extends GameOutcome {
@@ -43,8 +46,6 @@ export interface GameEnding extends GameOutcome {
   readonly who: "any" | "all";
   /** Points for the players it names. */
   readonly points?: number;
-  /** The world stops with the game, where a world may stop: never in a town. */
-  readonly world?: "stops";
 }
 
 export interface GameDeclaration {
@@ -93,12 +94,40 @@ export const MAX_GAME_CONDITIONS = 128;
 export const MAX_GAME_WORTH = 1_000_000;
 /** How many people a game's players may have invited who have not joined yet. */
 export const MAX_GAME_INVITED = 32;
-/** The latest endings and carried tables a world's state keeps; older ones stay in the journal. */
+/**
+ * The latest endings and carried tables a world's state keeps. Older ones stay in the journal, where a
+ * table that is still running is found again by its key.
+ */
 export const GAME_ENDINGS_KEPT = 32;
 export const GAME_TABLES_KEPT = 64;
 
-export interface GamePlayer {
+/** One person as the world authenticated them: a persona alone may be several people's. */
+export interface GamePerson {
+  readonly principalId: string;
+  readonly worldMembershipId: string;
   readonly personaId: string;
+}
+
+export const samePerson = (one: GamePerson, two: GamePerson): boolean =>
+  one.personaId === two.personaId &&
+  one.worldMembershipId === two.worldMembershipId &&
+  one.principalId === two.principalId;
+
+/** The three ids alone, of anything that names a person. */
+export const personOf = ({
+  principalId,
+  worldMembershipId,
+  personaId,
+}: GamePerson): GamePerson => ({
+  principalId,
+  worldMembershipId,
+  personaId,
+});
+
+const personKey = ({ principalId, worldMembershipId, personaId }: GamePerson): string =>
+  JSON.stringify([personaId, worldMembershipId, principalId]);
+
+export interface GamePlayer extends GamePerson {
   readonly status: "playing" | "gave-up";
   /** They agree to stop. */
   readonly agrees: boolean;
@@ -112,17 +141,20 @@ export interface OpenGame {
   readonly game: string;
   /** When its play began; absent while it still waits for its fewest players. */
   readonly since?: bigint;
+  /** When its time began, for a game that starts with the world, whoever has come since. */
+  readonly from?: bigint;
   readonly players: readonly GamePlayer[];
-  readonly invited: readonly string[];
+  readonly invited: readonly GamePerson[];
 }
 
-export interface GameScore {
-  readonly personaId: string;
+export interface GameScore extends GamePerson {
   readonly score: number;
 }
 
 /** The score several games between the same players have come to. */
 export interface GameTable {
+  /** The game and the players it is between (`gameTableKey`). */
+  readonly key: string;
   readonly games: number;
   readonly scores: readonly GameScore[];
   /** The declared points or number of games is reached; the next game starts a new one. */
@@ -146,8 +178,10 @@ export interface GamesState {
   readonly open: readonly OpenGame[];
   /** Latest last. */
   readonly ended: readonly (EndedGame & { readonly at: bigint })[];
-  /** Latest last; the players are in id order. */
-  readonly tables: readonly (GameTable & { readonly game: string })[];
+  /** Latest last. */
+  readonly tables: readonly GameTable[];
+  /** A table still running was dropped from `tables`: one that is not there may be in the journal. */
+  readonly forgotten?: true;
   /** The game whose ending stopped this world. */
   readonly over?: string;
 }
@@ -162,31 +196,31 @@ export type GameFact =
       readonly action: "game-start";
       readonly gameId: string;
       readonly game: string;
-      readonly players: readonly string[];
+      /** Nobody yet, when it starts with the world. */
+      readonly players: readonly GamePerson[];
       /** Whether that is enough of them for play to begin. */
       readonly begins: boolean;
+      /** The world time a game that starts with the world runs from. */
+      readonly from?: string;
     }
-  | {
+  | (GamePerson & {
       readonly action: "game-invite";
-      readonly personaId: string;
       readonly gameId: string;
-      readonly invited: string;
-    }
-  | {
+      /** Everyone here who uses the persona invited; each of them may join. */
+      readonly invited: readonly GamePerson[];
+    })
+  | (GamePerson & {
       readonly action: "game-join";
-      readonly personaId: string;
       readonly gameId: string;
       readonly begins: boolean;
-    }
-  | { readonly action: "game-give-up"; readonly personaId: string; readonly gameId: string }
-  | { readonly action: "game-agree"; readonly personaId: string; readonly gameId: string }
-  | {
+    })
+  | (GamePerson & { readonly action: "game-give-up" | "game-agree"; readonly gameId: string })
+  | (GamePerson & {
       readonly action: "game-points";
-      readonly personaId: string;
       readonly gameId: string;
       readonly points: string;
       readonly worth: number;
-    }
+    })
   | (EndedGame & {
       readonly action: "game-ended";
       /** Where it is perceived. */
@@ -203,13 +237,15 @@ const distinct = <T extends z.ZodType>(entry: T, max: number, key: (value: z.inf
     .array(entry)
     .max(max)
     .refine((values) => new Set(values.map(key)).size === values.length, "must be distinct");
-const people = (max: number) => distinct(id, max, String);
-const scores = distinct(
-  z.strictObject({ personaId: id, score: points }),
-  MAX_GAME_PLAYERS,
-  (value) => value.personaId,
-);
-const tableFields = { games: count.min(1), scores, complete: z.boolean() };
+const ids = (max: number) => distinct(id, max, String);
+const personFields = { principalId: id, worldMembershipId: id, personaId: id };
+const people = (max: number) => distinct(z.strictObject(personFields), max, personKey);
+const tableSchema = z.strictObject({
+  key: id,
+  games: count.min(1),
+  scores: distinct(z.strictObject({ ...personFields, score: points }), MAX_GAME_PLAYERS, personKey),
+  complete: z.boolean(),
+});
 const endedFields = {
   gameId: id,
   game: id,
@@ -217,11 +253,11 @@ const endedFields = {
   name: id,
   says: id,
   players: distinct(
-    z.strictObject({ personaId: id, score: points, result: results }),
+    z.strictObject({ ...personFields, score: points, result: results }),
     MAX_GAME_PLAYERS,
-    (value) => value.personaId,
+    personKey,
   ),
-  table: z.strictObject(tableFields).optional(),
+  table: tableSchema.optional(),
 };
 const gamesSchema = z.strictObject({
   started: distinct(
@@ -235,16 +271,17 @@ const gamesSchema = z.strictObject({
       gameId: id,
       game: id,
       since: z.bigint().min(0n).optional(),
+      from: z.bigint().min(0n).optional(),
       players: distinct(
         z.strictObject({
-          personaId: id,
+          ...personFields,
           status: z.enum(["playing", "gave-up"]),
           agrees: z.boolean(),
           score: points,
-          awarded: people(MAX_GAME_POINTS),
+          awarded: ids(MAX_GAME_POINTS),
         }),
         MAX_GAME_PLAYERS,
-        (value) => value.personaId,
+        personKey,
       ),
       invited: people(MAX_GAME_INVITED),
     }),
@@ -257,20 +294,29 @@ const gamesSchema = z.strictObject({
     GAME_ENDINGS_KEPT,
     ({ gameId }) => gameId,
   ),
-  tables: distinct(z.strictObject({ ...tableFields, game: id }), GAME_TABLES_KEPT, tableKey),
+  tables: distinct(tableSchema, GAME_TABLES_KEPT, ({ key }) => key),
+  forgotten: z.literal(true).optional(),
   over: id.optional(),
 });
 
-const person = { personaId: id, gameId: id };
+const person = { ...personFields, gameId: id };
 const factSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("game-start"),
     gameId: id,
     game: id,
-    players: people(MAX_GAME_PLAYERS).min(1),
+    players: people(MAX_GAME_PLAYERS),
     begins: z.boolean(),
+    from: z
+      .string()
+      .regex(/^\d{1,30}$/u)
+      .optional(),
   }),
-  z.strictObject({ action: z.literal("game-invite"), ...person, invited: id }),
+  z.strictObject({
+    action: z.literal("game-invite"),
+    ...person,
+    invited: people(MAX_GAME_INVITED).min(1),
+  }),
   z.strictObject({ action: z.literal("game-join"), ...person, begins: z.boolean() }),
   z.strictObject({ action: z.literal("game-give-up"), ...person }),
   z.strictObject({ action: z.literal("game-agree"), ...person }),
@@ -278,7 +324,7 @@ const factSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("game-ended"),
     ...endedFields,
-    spaces: people(MAX_GAME_PLAYERS),
+    spaces: ids(MAX_GAME_PLAYERS),
     stops: z.literal(true).optional(),
   }),
 ]);
@@ -298,25 +344,24 @@ export function validateGamesState(value: unknown): asserts value is GamesState 
     );
 }
 
-/** Tables are one for each declaration and set of players. */
-function tableKey(table: { readonly game: string; readonly scores: readonly GameScore[] }): string {
-  return JSON.stringify([table.game, ...table.scores.map(({ personaId }) => personaId).sort()]);
+/** What tells one table from another: its game and exactly who plays it, as one hash. */
+export function gameTableKey(game: string, players: readonly GamePerson[]): string {
+  return sha256Hex(
+    new TextEncoder().encode(JSON.stringify([game, ...players.map(personKey).sort()])),
+  );
 }
 
-/** The running table a game between exactly these players adds to, if they have one. */
-export function gameTable(
-  games: GamesState | undefined,
-  game: string,
-  players: readonly string[],
-): GameTable | undefined {
-  const key = tableKey({ game, scores: players.map((personaId) => ({ personaId, score: 0 })) });
-  return games?.tables.find((table) => !table.complete && tableKey(table) === key);
+/** The table a recorded value is, as an ending's `table` holds it. */
+export function decodeGameTable(value: unknown): GameTable {
+  const parsed = tableSchema.safeParse(value);
+  if (!parsed.success) throw new DomainValidationError("fact.table", "invalid game table");
+  return parsed.data;
 }
 
 const NO_GAMES: GamesState = Object.freeze({ started: [], open: [], ended: [], tables: [] });
 
-function player(personaId: string): GamePlayer {
-  return { personaId, status: "playing", agrees: false, score: 0, awarded: [] };
+function player(person: GamePerson): GamePlayer {
+  return { ...personOf(person), status: "playing", agrees: false, score: 0, awarded: [] };
 }
 
 function refuse(field: string, message: string): never {
@@ -344,6 +389,7 @@ export function applyGameFact(
           gameId: fact.gameId,
           game: fact.game,
           ...(fact.begins && { since: time }),
+          ...(fact.from !== undefined && { from: BigInt(fact.from) }),
           players: fact.players.map(player),
           invited: [],
         },
@@ -354,16 +400,20 @@ export function applyGameFact(
   if (!open) return refuse("gameId", "no such open game");
   if (fact.action === "game-ended") {
     const { action: _action, spaces: _spaces, stops, ...ended } = fact;
-    const table = fact.table && { ...fact.table, game: fact.game };
+    const tables = fact.table
+      ? [...games.tables.filter(({ key }) => key !== fact.table!.key), fact.table]
+      : games.tables;
+    // One that is complete is spent, so it goes before any that its players still add to.
+    const dropped =
+      tables.length > GAME_TABLES_KEPT
+        ? (tables.find(({ complete }) => complete) ?? tables[0])
+        : undefined;
     return {
       ...games,
       open: games.open.filter((one) => one !== open),
       ended: [...games.ended, { ...ended, at: time }].slice(-GAME_ENDINGS_KEPT),
-      tables: table
-        ? [...games.tables.filter((one) => tableKey(one) !== tableKey(table)), table].slice(
-            -GAME_TABLES_KEPT,
-          )
-        : games.tables,
+      tables: tables.filter((table) => table !== dropped),
+      ...(dropped && !dropped.complete && { forgotten: true as const }),
       ...(stops && { over: fact.gameId }),
     };
   }
@@ -372,17 +422,15 @@ export function applyGameFact(
     open: games.open.map((one) => (one === open ? { ...open, ...next } : one)),
   });
   if (fact.action === "game-join") {
-    if (open.players.some(({ personaId }) => personaId === fact.personaId))
+    if (open.players.some((one) => samePerson(one, fact)))
       refuse("personaId", "already in the game");
     return changed({
-      players: [...open.players, player(fact.personaId)],
-      invited: open.invited.filter((personaId) => personaId !== fact.personaId),
+      players: [...open.players, player(fact)],
+      invited: open.invited.filter((one) => !samePerson(one, fact)),
       ...(fact.begins && { since: time }),
     });
   }
-  const playing = open.players.find(
-    ({ personaId, status }) => personaId === fact.personaId && status === "playing",
-  );
+  const playing = open.players.find((one) => samePerson(one, fact) && one.status === "playing");
   if (!playing) return refuse("personaId", "not playing the game");
   const became = (next: Partial<GamePlayer>) =>
     changed({
@@ -390,8 +438,16 @@ export function applyGameFact(
     });
   switch (fact.action) {
     case "game-invite":
-      return changed({ invited: [...new Set([...open.invited, fact.invited])] });
+      return changed({
+        invited: [
+          ...open.invited.filter((one) => !fact.invited.some((also) => samePerson(one, also))),
+          ...fact.invited,
+        ],
+      });
     case "game-give-up":
+      // Nothing is given up before play begins: whoever leaves makes room, unless nobody else is left.
+      if (open.since === undefined && open.players.length > 1)
+        return changed({ players: open.players.filter((one) => one !== playing) });
       return became({ status: "gave-up", agrees: false });
     case "game-agree":
       return became({ agrees: true });

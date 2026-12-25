@@ -1,5 +1,6 @@
 import type { AttributionEnvelope, CommandEnvelope, CommandId } from "@clockgrove/contracts";
 import { decodeOpaqueId } from "@clockgrove/contracts";
+import type { GamePerson } from "@clockgrove/domain";
 import type { WorldContinuation } from "@clockgrove/kernel";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 
@@ -24,6 +25,16 @@ export interface WorldContinuationRecord {
   /** The number of the next chunk, from 1. */
   readonly chunk: number;
   readonly continuation: WorldContinuation;
+  /** What the command's earlier chunks leave for its last to settle, in a world with games. */
+  readonly games?: GamesBefore;
+}
+
+/** What the committed chunks of an unfinished command did to a world's games. */
+export interface GamesBefore {
+  /** The world time the command began at. */
+  readonly from: bigint;
+  /** The games their events start, and who did each; `null` for the world itself. */
+  readonly starts: readonly { readonly game: string; readonly by: GamePerson | null }[];
 }
 
 /** A continuation as stored on the partition state, keyed by the trusted ID of its next chunk. */
@@ -90,6 +101,7 @@ export function decodeWorldContinuation(stored: EncodedWorldContinuation): World
   ) {
     throw new PartitionStateIntegrityError("malformed-document");
   }
-  const { originCommand, attribution, chunk, continuation } = record as WorldContinuationRecord;
-  return { originCommand, attribution, chunk, continuation };
+  const { originCommand, attribution, chunk, continuation, games } =
+    record as WorldContinuationRecord;
+  return { originCommand, attribution, chunk, continuation, ...(games && { games }) };
 }

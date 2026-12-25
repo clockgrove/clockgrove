@@ -73,15 +73,19 @@ export async function runWorldCommand(
     worldId: command.target.worldId,
     timelineId: command.target.timelineId,
   };
-  const placementPolicy =
-    visit === undefined && behavior !== undefined
+  const allowed = authorityDecision.outcome === "allow";
+  const installed =
+    allowed && visit === undefined
       ? (ports.visitors?.policy ?? (await ports.behavior.visitorPolicyFor?.()))
-      : undefined;
-  const games = visit ? ports.visitors?.policy : placementPolicy;
-  const perception =
-    (visit === undefined || visit.family.perceived || games?.games) && behavior !== undefined
-      ? await ports.perception?.policyFor(worldScope)
-      : undefined;
+      : ports.visitors?.policy;
+  const placementPolicy = visit === undefined && behavior !== undefined ? installed : undefined;
+  // A control of the clock or the rules is an event of the world too, and may start a game or end one.
+  const games = visit || behavior || (allowed && installed?.games?.length) ? installed : undefined;
+  const perceives =
+    behavior === undefined
+      ? games
+      : visit === undefined || visit.family.perceived || games?.games?.length;
+  const perception = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
   const mayStop = gamesMayStop(games?.games) && (await ports.mayStop?.()) === true;
   const beliefs =
     perception !== undefined ? await ports.perception?.beliefPolicyFor?.(worldScope) : undefined;
@@ -100,7 +104,7 @@ export async function runWorldCommand(
   // A decision reads its actor's learned cognition only in a world whose declared actors learn: one
   // that declares perception and does not opt out of learning. The playground declares no perception.
   const learners =
-    beliefs === undefined || (visit && !visit.family.perceived)
+    behavior === undefined || beliefs === undefined || (visit && !visit.family.perceived)
       ? []
       : (perception?.actors ?? []).filter((id) => learningOn(beliefs, id));
   const journalRequest: JournalExecuteRequest = {
@@ -165,6 +169,9 @@ export async function runWorldCommand(
           (!locked.physicalBranch || locked.clockPolicy?.running !== false)
         )
           throw new BranchRefusedError("branch_clock_running");
+        const began = headOf(locked).simulationTime;
+        const settled = (step: WorldCommandAppend) =>
+          withGames(journalRequest, locked, step, games, mayStop, perceived, began);
         const anchor = locked.visitorAnchor;
         if (visit) {
           if (anchor === undefined || !ports.visitors)
@@ -178,12 +185,15 @@ export async function runWorldCommand(
         if (request.clockCommand !== undefined) {
           if (request.trustedWallTime === undefined)
             throw new TypeError("trusted clock wall time required");
-          return runClock(journalRequest, request.clockCommand, request.trustedWallTime(), locked);
+          return settled(
+            runClock(journalRequest, request.clockCommand, request.trustedWallTime(), locked),
+          );
         }
         if (ruleControl !== undefined) {
-          return appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl);
+          return settled(appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl));
         }
-        if (goneThing !== undefined) return withdrawGone(journalRequest, locked, goneThing);
+        if (goneThing !== undefined)
+          return settled(withdrawGone(journalRequest, locked, goneThing));
         if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");
         const folded: FoldedLearned =
           learning === undefined || beliefs === undefined || locked.learned === undefined
@@ -222,7 +232,7 @@ export async function runWorldCommand(
           placementPolicy,
           pick,
         );
-        const append = withGames(journalRequest, locked, step, games, mayStop, perceived);
+        const append = settled(step);
         if (request.previewStep && append.continuation) {
           return {
             outcome: "rejected",

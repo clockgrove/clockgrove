@@ -6,7 +6,9 @@
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import { encodeCanonicalNode } from "@clockgrove/contracts";
+import { readGameTable, withClientTransaction } from "@clockgrove/persistence";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
@@ -28,7 +30,7 @@ import {
   serving,
   wickerfold,
 } from "./wickerfold-world.js";
-import { truthOf } from "./world-fixture.js";
+import { truthOf, withClient } from "./world-fixture.js";
 
 const GREEN = "wick.village";
 const at = (space: string) => ({ is: "player-in", space });
@@ -85,6 +87,14 @@ const GAMES = [
     players: { min: 1, max: 16 },
     start: { on: "world" },
     endings: [ending("watered", WATERED, "win", { world: "stops" })],
+  },
+  {
+    id: "dawn",
+    name: "Dawn",
+    about: "For whoever is there when the clock starts.",
+    players: { min: 1, max: 1 },
+    start: { on: "event", type: "ClockPolicyChanged" },
+    endings: [ending("noon", { is: "elapsed", ms: 1000 * HOUR }, "neither")],
   },
 ];
 
@@ -150,12 +160,13 @@ async function town(
   const pack = await gamesPack(directory);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, workerScript, pack, path.join(directory, "g"), model.origin);
-    await serve("provision", (world, call) => play(guestsOf(world, call, truthOf(fixture))));
+    await serve("provision", (world, call) => play(guestsOf(world, call, fixture)));
   });
 }
 
 type Guests = ReturnType<typeof guestsOf>;
-function guestsOf(world: LocalWorldReady, call: Call, sql: ReturnType<typeof truthOf>) {
+function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixture) {
+  const sql = truthOf(fixture);
   const join = async () => (await call("shared_join")).value;
   const act = async (who: Guest, kind: string, args: object = {}) => {
     const { outcome } = (await call("shared_commons", { token: who.token, kind, ...args })).value;
@@ -190,7 +201,20 @@ function guestsOf(world: LocalWorldReady, call: Call, sql: ReturnType<typeof tru
     const { replay } = await journal({ replayTo: journalHead });
     return [ended.at(-1).ending, over, running, await say(who), replay];
   };
-  return { world, sql, post, call, join, act, games, go, say, perceived, played };
+  return {
+    world,
+    environment: fixture.environment,
+    sql,
+    post,
+    call,
+    join,
+    act,
+    games,
+    go,
+    say,
+    perceived,
+    played,
+  };
 }
 
 it.concurrent(
@@ -201,7 +225,8 @@ it.concurrent(
   // Its own `expect`: the shared one cannot poll once the other test has ended.
   ({ expect, onTestFinished }) =>
     town(onTestFinished, async (guests) => {
-      const { world, sql, post, call, join, act, games, go, perceived, played } = guests;
+      const { world, environment, sql, post, call, join, act, games, go, perceived, played } =
+        guests;
       const [a, b, c, d] = [await join(), await join(), await join(), await join()];
       const race = async (one: Guest, other: Guest, gameId: string) => [
         await act(one, "game-start", { game: "race" }),
@@ -231,7 +256,7 @@ it.concurrent(
             turn: null,
             score: { name: "Season", until: { games: 2 } },
             endsWhen: [
-              { by: "goal", how: "hilltop comes about.", result: "win", others: "loss" },
+              { by: "goal", when: at(HILL), who: "any", result: "win", others: "loss" },
               { by: "giving-up", result: "loss", others: "neither" },
               { by: "agreeing", result: "neither", others: "neither" },
             ],
@@ -254,6 +279,23 @@ it.concurrent(
           table: { games: 1, complete: false },
         },
       ]);
+      // The season's table is found in the journal by its key, should the state ever let it go.
+      const [event] = JSON.parse(
+        await sql(`SELECT json_agg(e) FROM clockgrove.events e
+          WHERE payload#>>'{fact,table,games}'='1'`),
+      );
+      const { table } = event.payload.fact;
+      const { tenant_id: tenantId, timeline_id: timelineId, partition_id: partitionId } = event;
+      const place = { tenantId, timelineId, partitionId } as Parameters<typeof readGameTable>[1];
+      const authorization = {
+        ...{ tenantId, principalId: table.scores[0].principalId },
+        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+      } as unknown as RuntimeAuthorizationContext;
+      const kept = (key: string) =>
+        withClient(environment, (client) =>
+          withClientTransaction(client, { authorization }, () => readGameTable(client, place, key)),
+        );
+      expect([await kept(table.key), await kept("nobody's")]).toEqual([table, null]);
       expect(await games(c)).toEqual(apart);
       expect(await perceived(d)).toContain(HILLTOP);
       expect(await perceived(b)).not.toContain(HILLTOP);
@@ -322,8 +364,9 @@ it.concurrent(
     timeout: 300_000,
   },
   ({ expect, onTestFinished }) =>
-    town(onTestFinished, async ({ world, post, call, join, played }) => {
-      const scope = await guestScope(world.origin, (await join()).token);
+    town(onTestFinished, async ({ world, post, call, join, games, played }) => {
+      const early = await join();
+      const scope = await guestScope(world.origin, early.token);
       // Its owner starts the town's clock, which a private world then follows.
       const commandId = crypto.randomUUID();
       const { spaceId: _space, ...target } = scope as typeof world.scope;
@@ -346,6 +389,11 @@ it.concurrent(
         world.owner.credential,
       );
       expect([resumed.status, await resumed.text()]).toEqual([200, expect.any(String)]);
+      // The clock's own event starts a game for whoever is there.
+      expect((await games(early)).playing).toMatchObject([
+        { game: { id: "week" }, players: [{ you: true }] },
+        { game: { id: "dawn" }, players: [{ id: early.personaId, you: true }] },
+      ]);
       const mine = (await call("start_world", {})).value;
       await call("shared_join", { token: mine.token });
       const paused = expect.stringContaining('["running", ["boolean", false]]');

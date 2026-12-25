@@ -153,15 +153,21 @@ export function parseGames(
   const result = (input: unknown, at: string, otherwise: GameResult) =>
     input === undefined ? otherwise : oneOf(input, at, ["win", "loss", "neither"]);
 
+  const world = (input: unknown, at: string) =>
+    input !== undefined && oneOf(input, at, ["goes-on", "stops"]) === "stops"
+      ? { world: "stops" as const }
+      : {};
+
   /** Giving up and agreeing are open to every game's players; a pack may name and tell them. */
   function outcome(raw: Rec, key: string, at: string, otherwise: GameOutcome): GameOutcome {
     if (!Object.hasOwn(raw, key)) return otherwise;
-    const input = record(raw[key], `${at}.${key}`, ["name", "says"], ["result", "others"]);
+    const input = record(raw[key], `${at}.${key}`, ["name", "says"], ["result", "others", "world"]);
     return {
       name: told(input.name, `${at}.${key}.name`),
       says: told(input.says, `${at}.${key}.says`),
       result: result(input.result, `${at}.${key}.result`, otherwise.result),
       others: result(input.others, `${at}.${key}.others`, otherwise.others),
+      ...world(input.world, `${at}.${key}.world`),
     };
   }
 
@@ -260,10 +266,7 @@ export function parseGames(
           ...(input.points !== undefined && {
             points: whole(input.points, `${inner}.points`, 1, MAX_GAME_WORTH),
           }),
-          ...(input.world !== undefined &&
-            oneOf(input.world, `${inner}.world`, ["goes-on", "stops"]) === "stops" && {
-              world: "stops" as const,
-            }),
+          ...world(input.world, `${inner}.world`),
         };
       },
     );

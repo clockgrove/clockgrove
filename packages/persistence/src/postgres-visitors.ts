@@ -2,9 +2,11 @@ import {
   AuthorizationRefusedError,
   type BringingItem,
   type BroughtThing,
+  decodeGameTable,
   decodeVisitorSpeech,
   decodeVisitorTransition,
   foldVisitorTransition,
+  type GameTable,
   type InstalledVisitorPolicy,
   MEDIA_ITEM_ID,
   placeAfter,
@@ -716,6 +718,26 @@ export async function lockedPhysicalSounds(
     visitorListeners: await readListeners(client, values, []),
     ...(policy.games?.length ? { hands: await readPossessions(client, scope, cut) } : {}),
   };
+}
+
+/**
+ * The carried table of a game with this key, as the latest ending of a game between its players left
+ * it: for one the world's state no longer keeps. `null` when nobody has added to it.
+ */
+export async function readGameTable(
+  client: PostgreSqlClient,
+  scope: Pick<Route, "tenantId" | "timelineId" | "partitionId">,
+  key: string,
+): Promise<GameTable | null> {
+  const { rows } = await client.query(
+    `SELECT payload #> '{fact,table}' AS game_table FROM clockgrove.events
+      WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
+        AND event_type = 'visitor.commons' AND payload #>> '{fact,table,key}' = $4
+      ORDER BY partition_sequence DESC LIMIT 1`,
+    [scope.tenantId, scope.timelineId, scope.partitionId, key],
+  );
+  const found = (rows[0] as { game_table: unknown } | undefined)?.game_table;
+  return found === undefined ? null : decodeGameTable(found);
 }
 
 /**

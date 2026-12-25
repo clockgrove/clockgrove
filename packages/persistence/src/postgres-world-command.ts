@@ -38,6 +38,8 @@ import {
   decodeWorldContinuation,
   encodeCanonicalNode,
   encodePartitionCognition,
+  type GameTable,
+  GameTableForgottenError,
   isVisitorCommand,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
@@ -54,7 +56,6 @@ import {
   VISITOR_HEARING,
   VISITOR_SENSE,
 } from "@clockgrove/application";
-
 import {
   ContractDecodeError,
   decodeBeliefRevised,
@@ -84,6 +85,7 @@ import {
   lockedPhysicalSounds,
   lockedVisitorAnchor,
   possessionsAt,
+  readGameTable,
   readsEveryone,
   withVisitorEvidence,
 } from "./postgres-visitors.js";
@@ -711,43 +713,56 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             }
           }
           let stepped: WorldCommandAppend;
+          const gameTables = new Map<string, GameTable | null>();
           try {
-            stepped = step({
-              ...(opened.utilityAnswer != null ? { utilityAnswer: opened.utilityAnswer } : {}),
-              ...(warningActHash ? { warningActHash } : {}),
-              ...(saved
-                ? {
-                    refereeDecision: {
-                      prepared: decodeCanonicalNode(saved.prepared),
-                      answer: saved.answer,
-                    } as NonNullable<LockedPartitionState["refereeDecision"]>,
-                  }
-                : {}),
-              ...locked,
-              // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
-              // beside the kernel, so its world opens here, which checks the same.
-              ...(isVisitorCommand(request.command.type)
-                ? { live: new LivePartition(locked.document) }
-                : {}),
-              ...visitor,
-              ...gone,
-              ...physicalSounds,
-              ...(physicalBranch ? { physicalBranch: true } : {}),
-              ...(changesetId !== undefined
-                ? { branchAuthoringAuthorized: true, branchPriorRule }
-                : {}),
-              ...(!physicalBranch &&
-              request.authorityDecision.inputs.promotion &&
-              /^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space|schedule|policy-reference|asset-binding)\.(?:create|update|remove)$|^world\.rule\.(?:put|remove)$|^world\.space\.move$/u.test(
-                request.command.type,
-              )
-                ? { livePromotionAuthorized: true as const, branchPriorRule }
-                : {}),
-              policyProposalAuthorized,
-              clockPolicy,
-              ...(witnessedLead ? { witnessedLead } : {}),
-              ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
-            });
+            const stepOnce = () =>
+              step({
+                ...(opened.utilityAnswer != null ? { utilityAnswer: opened.utilityAnswer } : {}),
+                ...(warningActHash ? { warningActHash } : {}),
+                ...(saved
+                  ? {
+                      refereeDecision: {
+                        prepared: decodeCanonicalNode(saved.prepared),
+                        answer: saved.answer,
+                      } as NonNullable<LockedPartitionState["refereeDecision"]>,
+                    }
+                  : {}),
+                ...locked,
+                // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
+                // beside the kernel, so its world opens here, which checks the same.
+                ...(isVisitorCommand(request.command.type)
+                  ? { live: new LivePartition(locked.document) }
+                  : {}),
+                ...visitor,
+                ...gone,
+                ...physicalSounds,
+                ...(physicalBranch ? { physicalBranch: true } : {}),
+                ...(changesetId !== undefined
+                  ? { branchAuthoringAuthorized: true, branchPriorRule }
+                  : {}),
+                ...(!physicalBranch &&
+                request.authorityDecision.inputs.promotion &&
+                /^world\.(?:environment|resource)\.seed$|^world\.(?:entity|component|relationship|portal|space|schedule|policy-reference|asset-binding)\.(?:create|update|remove)$|^world\.rule\.(?:put|remove)$|^world\.space\.move$/u.test(
+                  request.command.type,
+                )
+                  ? { livePromotionAuthorized: true as const, branchPriorRule }
+                  : {}),
+                policyProposalAuthorized,
+                clockPolicy,
+                ...(witnessedLead ? { witnessedLead } : {}),
+                ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
+                ...(gameTables.size ? { gameTables } : {}),
+              });
+            for (;;) {
+              try {
+                stepped = stepOnce();
+                break;
+              } catch (error) {
+                if (!(error instanceof GameTableForgottenError) || gameTables.has(error.key))
+                  throw error;
+                gameTables.set(error.key, await readGameTable(this.client, key, error.key));
+              }
+            }
           } catch (error) {
             if (!(error instanceof RefereePrepared || error instanceof UtilityPrepared))
               throw error;

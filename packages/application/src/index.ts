@@ -1,4 +1,9 @@
-export { validateWorldBehaviorPack, type WorldBehaviorPack } from "@clockgrove/domain";
+export {
+  decodeGameTable,
+  type GameTable,
+  validateWorldBehaviorPack,
+  type WorldBehaviorPack,
+} from "@clockgrove/domain";
 // Persistence reads visits without a dependency on the kernel.
 export {
   canonicalBytes,

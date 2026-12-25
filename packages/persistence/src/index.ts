@@ -109,6 +109,7 @@ export {
   type MediaDeletionScope,
   passedAtDesk,
   presentVisitors,
+  readGameTable,
   replayVisitorAnchor,
   replayVisitorRoute,
   scenePossessions,

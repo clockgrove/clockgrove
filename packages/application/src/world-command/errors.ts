@@ -58,3 +58,15 @@ export class WorldContinuationPendingError extends Error {
     this.name = "WorldContinuationPendingError";
   }
 }
+
+/**
+ * A step ended a game whose carried table the world's state no longer keeps. The journal reads the
+ * table by `key` from its own events and steps again with it (`LockedPartitionState.gameTables`).
+ * Nothing is written.
+ */
+export class GameTableForgottenError extends Error {
+  constructor(readonly key: string) {
+    super(`the carried table ${key} is not in the state`);
+    this.name = "GameTableForgottenError";
+  }
+}
