@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 0.2
 // test-claim: The kernel executor never throws on malformed input and runs its goldens and fuzz on
-//   current payloads, and returns each event as its state was folded from it
+//   current payloads, and returns each event as its state was
+//   folded from it, and outside production finds a state the handler changed itself
 
 import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import { worldEventRole } from "@clockgrove/domain";
@@ -83,14 +84,15 @@ describe("world event roles", () => {
   });
 });
 
-// Issue 1968: production folds an event once, as it is emitted, and replay folds the returned one.
-it("returns the event its state was folded from, whatever the handler does to its data afterwards", () => {
-  interface Counted {
-    readonly revision: bigint;
-    readonly count: number;
-  }
-  type Marked = DraftEvent & { readonly payload: { readonly marks: readonly number[] } };
-  type Input = ExecutorInput & { readonly partition: { readonly state: Counted } };
+interface Counted {
+  readonly revision: bigint;
+  count: number;
+}
+type Marked = DraftEvent & { readonly payload: { readonly marks: readonly number[] } };
+type Input = ExecutorInput & { readonly partition: { readonly state: Counted } };
+
+/** A kernel whose one command emits one mark, then does `afterwards`, run once from a count of 0. */
+function marking(afterwards: (marks: number[], working: Counted) => void) {
   const commands = new CommandRegistry<Counted, Input, Marked, undefined>();
   const events = new EventRegistry();
   const reducers = new ReducerRegistry<Counted, Marked>();
@@ -121,7 +123,7 @@ it("returns the event its state was folded from, whatever the handler does to it
         simulationTime: 0n as SimTimeMs,
         payload: { marks },
       });
-      marks.push(2);
+      afterwards(marks, workingState());
       return { projectionDelta: delta(state, workingState()) };
     },
   });
@@ -137,7 +139,7 @@ it("returns the event its state was folded from, whatever the handler does to it
   });
   if (!created.ok) throw new Error(created.error.code);
   const state: Counted = { revision: 0n, count: 0 };
-  for (const mode of ["production", "test"] as const) {
+  const run = (mode: "production" | "development" | "test") => {
     const input = {
       partition: { schemaVersion: 1, partitionId: "marks", revision: state.revision, state },
       input: {
@@ -150,9 +152,26 @@ it("returns the event its state was folded from, whatever the handler does to it
       randomState: {},
       ids: { seed: { commandId: "mark", eventIndex: 0, randomStream: "test" } },
     } as unknown as Input;
-    const outcome = created.kernel.execute(input, { mode });
+    return created.kernel.execute(input, { mode });
+  };
+  return { fold, state, run };
+}
+
+// Issue 1968: production folds an event once, as it is emitted, and replay folds the returned one.
+it("returns the event its state was folded from, whatever the handler does to its data afterwards", () => {
+  const { fold, state, run } = marking((marks) => marks.push(2));
+  for (const mode of ["production", "test"] as const) {
+    const outcome = run(mode);
     if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
     expect(outcome.result.state).toEqual({ revision: 1n, count: 1 });
     expect(outcome.result.events.reduce(fold, state)).toEqual(outcome.result.state);
   }
+});
+
+it("refuses outside production a state the handler changed and declared itself", () => {
+  const { run } = marking((_marks, working) => {
+    working.count = 2;
+  });
+  for (const mode of ["development", "test"] as const)
+    expect(run(mode)).toMatchObject({ ok: false, error: { code: "delta-mismatch" } });
 });

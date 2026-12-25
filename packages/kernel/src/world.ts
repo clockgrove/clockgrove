@@ -637,6 +637,7 @@ export function executeWorldKernel(
             },
             holds: (state: WorldState): boolean =>
               typeof live.holds === "function" ? live.holds(state) : state === live.state,
+            ...(typeof live.version === "function" ? { version: () => live.version!() } : {}),
             stage: (next: WorldState): StagedRows => hold(live.stage(next)),
             ...(placeOf === undefined
               ? {}
@@ -791,8 +792,10 @@ export function executeWorldKernel(
               timelineId: from.timelineId,
               partitionId: from.partitionId,
               inputIdentity: extra.inputIdentity,
+              // A trial leaves the live rows as they were, so its own state says where it stopped.
               stateIdentity: continuationIdentity(
-                live?.fingerprint ?? worldFingerprint(result.state),
+                (given?.trial === true ? undefined : live?.fingerprint) ??
+                  worldFingerprint(result.state),
                 extra.schedules,
               ),
               commandId: (input.input as { command: WorldCommand }).command.commandId,

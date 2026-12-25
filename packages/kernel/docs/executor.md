@@ -61,9 +61,9 @@ owner assigns the persisted identity later.
 - The executor compares canonical snapshots of partition state, payload, random state and id seed
   before and after the handler and reducers. Any difference is `mutation-detected`.
 - In `development` and `test` mode (from `{ mode }`) the
-  handler's declared delta must equal the reducer-derived delta, else `delta-mismatch`.
-  `production` skips this.
-- `emit` reduces a deep-frozen copy, once.
+  handler's declared delta must equal the reducer-derived delta, else `delta-mismatch`, and events
+  are reduced again. `production` skips both.
+- `emit` reduces a deep-frozen copy.
 
 The kernel performs no persistence.
 
@@ -72,7 +72,7 @@ The kernel performs no persistence.
 `{ mode, live }` runs an act on a state its owner keeps live: the partition is not decoded,
 its changed rows are written in one transaction, rolled back on a refusal, and the result's
 `access` lists rows read and changed. See [live rows](live-world.md#a-live-world).
-`trial: true` only asks: no row written, no invariant run.
+`trial: true` only asks: the whole state, no row written, no invariant run.
 
 An act runs on the place its `scope` names, or the definition's wider: `decodeInput` gets
 `{ holds, state, place }`. `holds(partition.state)` says whether the input names the live state;
