@@ -54,12 +54,14 @@ const uses = { targetUses: ["strike"], visitorUses: ["strike"], toolUses: ["stri
 const HAND = ["ball", "bag", "lamp"];
 
 /** The village with something to carry, two grown beds and, in lanes nobody visits, the rest. */
-function village(size: number): WorldState {
-  const near = born.entities.map((entity) =>
-    /^wick\.crop-green-[12]$/u.test(entity.objectId)
+function village(size: number, away?: RegExp, more: object = {}): WorldState {
+  const near = born.entities.map((given) => {
+    const { locationId: _shelter, ...loose } = given;
+    const entity = away?.test(given.objectId) ? { ...loose, spaceId: "far-0" } : given;
+    return /^wick\.crop-green-[12]$/u.test(entity.objectId)
       ? { ...entity, resource: { kind: "food", quantity: 6 } }
-      : entity,
-  );
+      : entity;
+  });
   const hand = HAND.map((id) =>
     thing(id, GREEN, id === "bag" ? { containment: { kind: "object", capacity: 4 } } : {}),
   );
@@ -67,7 +69,7 @@ function village(size: number): WorldState {
     // Some have for an id a word that visitors' acts use of something else.
     thing(["water", "food"][index] ?? `zz-${String(index).padStart(5, "0")}`, `far-${index % 40}`),
   );
-  return createWorldState({ ...born, entities: [...near, ...hand, ...far] } as never);
+  return createWorldState({ ...born, ...more, entities: [...near, ...hand, ...far] } as never);
 }
 
 const path = "policies/visitors.json";
@@ -241,6 +243,10 @@ async function step(
   return append;
 }
 
+type Steps = NonNullable<ReturnType<LivePartition["steps"]>>;
+const difference = (after: Steps, before: Steps) =>
+  Object.entries(after).map(([key, count]) => [key, count - before[key as keyof Steps]]);
+
 it("steps each visitor's act alike in a village of 128 things and of 12,800", async () => {
   const counted: unknown[] = [];
   for (const size of [128, 12_800]) {
@@ -259,9 +265,8 @@ it("steps each visitor's act alike in a village of 128 things and of 12,800", as
       const onLive = await step(`act-${index}`, each, live.document, live);
       const { state, rowChanges, ...rest } = onLive;
       live.settle(rest.outcome === "committed");
-      const after = Object.entries(live.steps()!);
       expect([each[0], rest.outcome]).toEqual([each[0], "committed"]);
-      const taken = after.map(([key, count]) => [key, count - before[key as keyof typeof before]]);
+      const taken = difference(live.steps()!, before);
       expect(taken).toContainEqual(["materialized", 0]);
       steps.push([each[0], taken, rowChanges, rest.events]);
       // What each act gives is compared with the decoded partition's where that is cheap to make.
@@ -275,6 +280,29 @@ it("steps each visitor's act alike in a village of 128 things and of 12,800", as
       document = decodePartitionState(decoded!);
     }
     counted.push(steps);
+  }
+  expect(counted[1]).toEqual(counted[0]);
+});
+
+it("steps alike an act that only names someone whose plot is in another room", async () => {
+  const plots = born.plots!.map((entry) => {
+    const holder = { "wick.plot-green-1": A, "wick.plot-green-2": B }[entry.plotId as string];
+    return holder === undefined ? entry : { ...entry, holderPersonaId: holder };
+  });
+  const counted: unknown[] = [];
+  for (const size of [128, 12_800]) {
+    const live = new LivePartition({
+      state: village(size, /-green-2$/u, { plots }),
+      schedules: seeded.value.bundle.schedules as typeof base.schedules,
+      randomState: serializeNamedRandomState(base.randomState),
+    });
+    await step("open", ACTS[2]!, live.document, live);
+    live.settle(true);
+    const before = live.steps()!;
+    const act = plot("plot-allow", { personaId: B, uses: ["water"] });
+    const { outcome, events } = await step("allow", act, live.document, live);
+    expect(outcome).toBe("committed");
+    counted.push([events, difference(live.steps()!, before)]);
   }
   expect(counted[1]).toEqual(counted[0]);
 });

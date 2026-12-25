@@ -22,7 +22,7 @@ import {
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../../canonical.js";
 import { reduceOnce } from "../../reducers/world.js";
-import { tradeScope } from "../../scopes.js";
+import { acceptScope, offerScope } from "../../scopes.js";
 import type { WorldActs } from "../../world/acts.js";
 import { withoutVersion } from "../../world/events.js";
 import { executing } from "../../world/executing.js";
@@ -588,21 +588,21 @@ export function applyVisitorTradeFact(state: WorldState, fact: VisitorTradeFact)
 const tradeActs: WorldActs = {
   acts: {
     "trade.offer": {
-      scope: tradeScope,
+      scope: offerScope,
       emits: ["trade.offered"],
       run: ({ payload, emit }) => {
         emit({ type: "trade.offered", payload: withoutVersion(payload) });
       },
     },
     "trade.withdraw": {
-      scope: tradeScope,
+      scope: offerScope,
       emits: ["trade.withdrawn"],
       run: ({ payload, emit }) => {
         emit({ type: "trade.withdrawn", payload: withoutVersion(payload) });
       },
     },
     "trade.accept": {
-      scope: tradeScope,
+      scope: acceptScope,
       emits: ["resource.transferred", "trade.settled"],
       bringsDecisionsForward: true,
       run: ({ state, payload, emit }) => {

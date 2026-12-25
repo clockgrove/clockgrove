@@ -1146,9 +1146,9 @@ export class LiveWorld implements LiveRows<WorldState> {
   /**
    * The place an act on `seeds` reads: the header; every thing in the seeds' spaces and the
    * spaces of the things named, with whatever holds, shelters or is in one of those; every actor,
-   * every portal, what is `referenced` and, for `timed` seeds, what time alone changes, each with
-   * only what holds or shelters it; and their per-thing records. Read in
-   * a transaction, through the place indexes, so its cost is the place's size, not the world's.
+   * every portal, whoever has still to cross a portal the seeds name, what is `referenced` and,
+   * for `timed` seeds, what time alone changes, each with only what holds or shelters it; and their
+   * per-thing records. Read in a transaction, through the place indexes, so its cost is the place's size, not the world's.
    * When those rows are not a valid state on their own, the place is the whole state (`whole`),
    * read in the same transaction.
    */
@@ -1335,8 +1335,11 @@ export class LiveWorld implements LiveRows<WorldState> {
     });
     for (const id of [...(seeds.things ?? []), ...hosts]) {
       want(id, true);
-      const spaceId = things.get(id)?.spaceId;
-      if (typeof spaceId === "string") spaces.add(spaceId);
+      const named = things.get(id);
+      if (typeof named?.spaceId === "string") spaces.add(named.spaceId);
+      // Whoever has still to cross a portal the act may change, which may be from another space.
+      if (named?.portal !== undefined)
+        for (const mover of this.#indexes.keys("crossing", id)) want(mover);
     }
     for (const space of spaces) for (const id of this.#indexes.keys("space", space)) want(id, true);
     for (const id of seeds.named ?? []) want(id, true);

@@ -4,7 +4,7 @@ import {
   portalScopeIssues,
 } from "../components/catalog/index.js";
 import { CompositionError, type DomainIssue } from "../components/registry/index.js";
-import { findEntity, withEntities } from "../entity-list.js";
+import { entitiesCrossing, entityIndex, findEntity, withEntities } from "../entity-list.js";
 import type { PortalEventData } from "../events/portal-events.js";
 import type { WorldEntity, WorldState } from "../world.js";
 import { type Anchor, type AnchorGraph, distanceFloor, findAnchor } from "./anchors.js";
@@ -343,12 +343,18 @@ export function pendingPortalSteps(movement: MovementRecord): readonly PortalSte
 
 /** The index of the first entity whose active movement still has to cross `portalId`, if any. */
 export function portalInTransit(state: WorldState, portalId: string): number | undefined {
-  const index = state.entities.findIndex(
-    (entity) =>
-      entity.movement !== undefined &&
-      pendingPortalSteps(entity.movement).some((step) => step.portalId === portalId),
-  );
-  return index < 0 ? undefined : index;
+  let first: number | undefined;
+  for (const id of entitiesCrossing(state.entities, portalId)) {
+    const index = entityIndex(state.entities, id);
+    if (
+      (first === undefined || index < first) &&
+      pendingPortalSteps(state.entities[index]!.movement!).some(
+        (step) => step.portalId === portalId,
+      )
+    )
+      first = index;
+  }
+  return first;
 }
 
 /** Whether `portalId` names an active object whose Portal is open in `state`. */

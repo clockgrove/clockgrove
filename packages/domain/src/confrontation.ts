@@ -186,9 +186,9 @@ export function confrontationDisagreement(
       progress.residentId !== declaration.residentId
     )
       return "state.confrontations";
-    const resident = state.entities.find((e) => e.objectId === declaration.residentId);
-    const player = state.entities.find((e) => e.objectId === declaration.playerId);
-    const origin = state.entities.find((e) => e.objectId === declaration.at);
+    const resident = findEntity(state.entities, declaration.residentId);
+    const player = findEntity(state.entities, declaration.playerId);
+    const origin = findEntity(state.entities, declaration.at);
     if (!resident?.needs || !player?.needs || !origin) return "policy.confrontations";
     for (const id of [
       declaration.at,

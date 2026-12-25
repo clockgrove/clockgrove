@@ -7,10 +7,13 @@
 import type {
   BeliefRevisedPayload,
   EpisodeRecordedPayload,
+  ObjectId,
   SimTimeMs,
 } from "@clockgrove/contracts";
 import {
+  createWorldState,
   type DecisionTrace,
+  reduceWorldEvent,
   replayWorldEvents,
   type WorldEntity,
   type WorldEvent,
@@ -38,6 +41,7 @@ import {
   lifeWorldFromSample,
   SURE_SPEC,
 } from "./lifecycle.scenario.js";
+import { listWalks } from "./list-walks.js";
 import { movementInput } from "./spatial.scenario.js";
 
 const seeker = "seeker";
@@ -65,6 +69,9 @@ const perception: WorldPerceptionPolicy = {
 };
 
 type Want = Readonly<{ want: "look" | "take" | "put"; placeId?: string }>;
+
+/** Food in the attic, which a decision's trace lists wherever it is. */
+const FAR_FOOD = "z-food";
 
 /** Something to keep a thing in that can itself be carried off, and what it is really inside. */
 type Bag = Readonly<{ at: readonly [string, string]; in?: string }>;
@@ -137,8 +144,11 @@ function agreesLive(input: WorldKernelInput, outcome: WorldKernelOutcome): void 
     const again = executeWorldKernel({ ...input, partition }, { mode, live });
     if (!again.ok) throw new Error(JSON.stringify(again.error));
     expect(again.result.events).toEqual(outcome.result.events);
-    if (mode === "production")
-      expect(again.result.access!.reads.some(([, key]) => key === FAR)).toBe(false);
+    if (mode === "production") {
+      const read = new Set(again.result.access!.reads.map(([, key]) => key));
+      expect(read.has(FAR)).toBe(false);
+      if (outcome.result.decisionDrafts.length === 0) expect(read.has(FAR_FOOD)).toBe(false);
+    }
     expect(live.state).toEqual(outcome.result.state);
   }
   const replayed = LiveWorld.from(input.partition.state);
@@ -155,6 +165,8 @@ class Life {
   revisions: BeliefHistoryRevision[] = [];
   episodes: { owner: string; payload: EpisodeRecordedPayload }[] = [];
   decisions: DecisionTrace[] = [];
+  /** The kinds of the events of each step nobody decided in. */
+  undecided: string[] = [];
   readonly start;
   constructor(
     public world: EnvironmentWorld,
@@ -205,6 +217,8 @@ class Life {
         });
     this.decisions.push(...routineTracesOf({ calls: [{ input, outcome }] }));
     this.events.push(...result.events);
+    if (result.decisionDrafts.length === 0)
+      this.undecided.push(...result.events.map(({ type }) => type));
     this.world = { ...this.world, state: result.state, schedules: result.schedules };
     return result;
   }
@@ -360,8 +374,20 @@ describe("acting on a belief", () => {
       }),
     );
     const between = new Life(await village({ want: "take" }, "bag", { at: ["2050", "0"] }));
+    // Food far away is no part of an arrival nobody decides at (`agreesLive`).
+    const { state } = between.world;
+    const food = {
+      ...state.entities.find(({ objectId }) => objectId === FAR)!,
+      objectId: FAR_FOOD as ObjectId,
+      resource: { kind: "food" as const, quantity: 1 },
+    };
+    between.world = {
+      ...between.world,
+      state: createWorldState({ ...state, entities: [...state.entities, food] }),
+    };
     between.tell("bag").live(3, 250n);
     expect(between.acts().map(({ payload }) => payload.outcome)).toEqual(["taken"]);
+    expect(between.undecided).toContain("belief.acted");
   });
 
   it("goes to a bag only while it sees it standing there, never to where it was carried", async () => {
@@ -477,5 +503,27 @@ describe("acting on a belief", () => {
     );
     expect(lantern!.containment).toEqual({ kind: "object", capacity: 1 });
     expect(lantern!.pose).toEqual(dead!.pose);
+
+    // Each event of the life reduces without a walk over the world's things, once they are indexed.
+    const { state: born } = calls[0]!.input.partition;
+    const loose = born.entities.find(({ objectId }) => objectId === FAR)!;
+    const more = Array.from({ length: 500 }, (_, index) => ({
+      ...loose,
+      objectId: `zz-${index}` as ObjectId,
+    }));
+    let state = createWorldState({ ...born, entities: [...born.entities, ...more] });
+    const walked = events.map((event) => {
+      const walks = listWalks(500, () => {
+        state = reduceWorldEvent(state, event as WorldEvent);
+      });
+      return [event.type, walks] as const;
+    });
+    expect(walked[0]![1]).not.toEqual([]);
+    // The first birth in a full world files who names the dead; nothing else looks at everything.
+    const later = walked.slice(1).filter(([type]) => type !== "lifecycle.born");
+    expect(later.map(([type]) => type)).toContain("lifecycle.died");
+    expect(later.filter(([, walks]) => walks.length > 0)).toEqual([]);
+    const births = walked.filter(([type]) => type === "lifecycle.born");
+    expect(births.flatMap(([, walks]) => walks).length).toBeLessThanOrEqual(1);
   });
 });

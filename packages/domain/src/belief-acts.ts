@@ -1,5 +1,5 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import { findEntity, withEntities } from "./entity-list.js";
+import { entitiesInside, entitiesNaming, findEntity, withEntities } from "./entity-list.js";
 import type { WorldEntity } from "./world.js";
 
 /** The acts a character does to a thing because of a belief about where the thing is. */
@@ -98,7 +98,9 @@ export function releaseHeld(
   entities: readonly WorldEntity[],
   holder: WorldEntity,
 ): readonly WorldEntity[] {
-  const held = entities.filter((entity) => entity.containment?.containerId === holder.objectId);
+  const held = [...entitiesInside(entities, holder.objectId)].map(
+    (id) => findEntity(entities, id)!,
+  );
   if (held.length === 0) return entities;
   return withEntities(
     entities,
@@ -115,14 +117,14 @@ function standingAt(
   thing: WorldEntity,
   at: WorldEntity,
 ): WorldEntity {
-  if (
-    entities.some(
-      (entity) =>
-        entity.movement?.status === "active" &&
-        entity.selectedAction?.targetObjectId === thing.objectId,
+  for (const id of entitiesNaming(entities, thing.objectId)) {
+    const seeker = findEntity(entities, id)!;
+    if (
+      seeker.movement?.status === "active" &&
+      seeker.selectedAction?.targetObjectId === thing.objectId
     )
-  )
-    return thing;
+      return thing;
+  }
   const { locationId: _old, ...rest } = thing;
   return {
     ...rest,

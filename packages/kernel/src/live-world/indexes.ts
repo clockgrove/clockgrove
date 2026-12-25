@@ -1,4 +1,10 @@
-import { componentInstances, derivedComponentHost, type WorldEntity } from "@clockgrove/domain";
+import {
+  componentInstances,
+  derivedComponentHost,
+  type MovementRecord,
+  pendingPortalSteps,
+  type WorldEntity,
+} from "@clockgrove/domain";
 import { isSought } from "../systems/utility/sought.js";
 
 /** What a place index finds things by, and the table and field it reads. */
@@ -20,6 +26,14 @@ const PLACE_INDEXES = Object.freeze({
    * on depends on every portal in the partition, so each place holds them.
    */
   portal: { table: "thing", field: (item) => (item.portal === undefined ? undefined : "portal") },
+  /** Things by each portal their active movement has still to cross. */
+  crossing: {
+    table: "thing",
+    field: ({ movement }) =>
+      movement === undefined
+        ? undefined
+        : pendingPortalSteps(movement as MovementRecord).map(({ portalId }) => portalId),
+  },
   /** Shelters that declare a cover, by the space they stand in: a walk there passes under them. */
   cover: {
     table: "thing",

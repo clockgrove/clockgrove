@@ -174,7 +174,7 @@ A live world keeps indexes beside its rows (`PlaceIndexes` in `src/live-world/in
 by space, by the shelter they stand in (`locationId`) and by the container holding them, asset
 bindings by the thing they bind, carried surface records by the thing carrying them, shelters with a
 declared cover by their space, carried records whose key may sort apart from them, food, water and shelters (`sought`), whatever a
-region's edit is checked against, things by the component ids an author gave them, whatever names a
+region's edit is checked against, whoever has still to cross a portal by that portal, things by the component ids an author gave them, whatever names a
 thing, and every actor, portal, plant, perishable and water holder. The row store tells them of every row it places, by building, a write or a
 rollback, so they always agree with the rows. A write keeps its undo entry before the row is
 placed, so a write that fails part way is still put back by a rollback. Each lookup and each entry
@@ -185,8 +185,8 @@ moved is counted.
 A place is part of the live state. Its own things are every thing in some spaces (those named, and
 those of the things named), the things named without their spaces (`seeds.named`), and whatever
 holds, shelters or is held or sheltered by one of those. Beside them are the header, their per-thing
-records, and the things a rule only asks about: every actor and its chosen target, every portal, and
-what the owner lists in `seeds.referenced` (what burns or sounds, say). Each of these comes with only
+records, and the things a rule only asks about: every actor and its chosen target, every portal,
+whoever has still to cross a portal the seeds name, and what the owner lists in `seeds.referenced` (what burns or sounds, say). Each of these comes with only
 what holds or shelters it, never with what else that shelter or container holds. Every actor is there because the decision queue, wellbeing
 and lifecycle checks read all of them; every portal because the sides of a guarded anchor graph
 depend on all of them. The whole lineage of the dead is there too: no thing leads to it, and the
@@ -266,7 +266,8 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
 ### The place of an act
 
 `src/scopes.ts` holds the scopes, one for each kind of command, from a payload nobody has checked yet:
-the things in the fields that name them (never a kind, a reason or what someone says), a plot's goods, an open offer's, the edit of a region.
+the things in the fields that name them (never a kind, a reason or what someone says), a plot's goods, those of an offer accepted, the edit of a region. Someone or something an act only asks
+about, such as who is let use a plot or is made an offer, is `referenced`, so their room is not read.
 `commonSeeds` adds what every act's checks ask about: whatever the queue, a confrontation or a learned
 belief names, and while time passes each place an actor [believes a thing to be](belief-acts.md) or
 wants it put. A command of the world itself declares its scope in its `WorldAct`, a visitor's act what
@@ -274,7 +275,7 @@ it `reads` in its [family](visitor-families.md).
 
 - A step of time may lead someone to a room its place does not hold. The act then stops there
   (`needRoom` in `src/world/executing.ts`), its rows are put back, and it runs again with that room and those of whoever is
-  walking, then with every actor's. After three tries, or when the place cannot take the change, it
+  walking, then with every actor's. The world's food, water and shelters come too only when someone decides there. After three rooms, or when the place cannot take the change, it
   runs on the whole state, with the same result. A refusal that names a thing by its position in the
   state also runs there, since only the whole state knows the position. `access` reports every try.
 - What a rule asks of the rest of the world is answered by the indexes, never by reading it:

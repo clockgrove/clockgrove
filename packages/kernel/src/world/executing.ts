@@ -17,6 +17,15 @@ export const NOTHING_READ: RowAccessReport = Object.freeze({
   writes: Object.freeze([]),
 });
 
+/** A space an act came to, and what of it the act's place did not hold. */
+export interface NeededRoom {
+  readonly spaceId: string;
+  /** Whether the place held the space, and so lacked only what a decision's trace lists. */
+  readonly held: boolean;
+  /** Whether someone decides there, which reads what a decision's trace lists too. */
+  readonly deciding: boolean;
+}
+
 /** The part of the live world an act runs on. */
 export interface ActivePlace {
   /** The spaces the place holds all of. */
@@ -24,8 +33,8 @@ export interface ActivePlace {
   /** Whether it holds what a decision's trace lists. */
   readonly sought: boolean;
   readonly elsewhere: Elsewhere;
-  /** A space the act turned out to need, which it is run again with. */
-  needed?: string;
+  /** What the act turned out to need, which it is run again with. */
+  needed?: NeededRoom;
 }
 
 /** What the checks and handlers of the call being executed read of it. */
@@ -65,13 +74,15 @@ export const executing: {
 
 /**
  * Says the act is about to read everything in a space, such as which shelter stands at a point. On
- * a place that does not hold the space, the act stops here and runs again on one that does.
+ * a place that does not hold the space, the act stops here and runs again on one that does. With
+ * `deciding`, the place must also hold what a decision's trace lists.
  */
 export function needRoom(spaceId: string, deciding = false): void {
   const { place } = executing;
   if (place === undefined) return;
-  if (place.rooms.has(spaceId) && (!deciding || place.sought)) return;
-  place.needed ??= spaceId;
+  const held = place.rooms.has(spaceId);
+  if (held && (!deciding || place.sought)) return;
+  place.needed ??= { spaceId, held, deciding };
   throw new RangeError("the place does not hold a room the act reads");
 }
 

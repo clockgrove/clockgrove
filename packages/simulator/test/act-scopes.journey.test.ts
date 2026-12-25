@@ -9,6 +9,7 @@ import {
   createWorldState,
   reduceWorldEvent,
   type WorldEntity,
+  type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
 import {
@@ -22,6 +23,7 @@ import {
 } from "@clockgrove/kernel";
 import { buildWorldPack, validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { listWalks } from "../../kernel/test/list-walks.js";
 import { scenarioInput, scenarios } from "../../kernel/test/weather-needs.scenario.js";
 import { behaviorPackOf, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
 import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
@@ -350,23 +352,40 @@ it("passes time in the same steps at both sizes, more only for the events it bri
 });
 
 it("checks of one event only what it changed", () => {
+  const shelter = { id: "roof", objectId: "ball", type: "clockgrove.shelter", version: 1 };
   const counted = SIZES.map((size) => {
     const world = opened(size);
     let state = world.live.state;
-    return ["world.weather.set", "containment.put", "plot.water", "trade.offer"].flatMap((type) => {
+    /** What reducing the event checked, and each walk it took over the world's things. */
+    const reduced = (event: WorldEvent) => {
+      const before = checkedStateRecords();
+      const walks = listWalks(SIZES[0], () => {
+        state = reduceWorldEvent(state, event);
+      });
+      return [event.type, checkedStateRecords() - before, walks] as const;
+    };
+    const acts = ["containment.put", "plot.water", "trade.offer", "world.weather.set"];
+    const events = acts.flatMap((type) => {
       const version = type === "world.weather.set" ? 2 : 1;
       const { outcome } = run(world, `one-${type}`, type, version, PAYLOADS[type]!);
       if (!outcome.ok) throw new Error(`${type} ${outcome.error.path}`);
-      return outcome.result.events.map((event) => {
-        const before = checkedStateRecords();
-        state = reduceWorldEvent(state, event);
-        return [event.type, checkedStateRecords() - before] as const;
-      });
+      return outcome.result.events;
     });
+    const edits = [
+      { ...shelter, action: "create", value: { rainProtection: 5_000 } },
+      { ...shelter, action: "update", value: { rainProtection: 6_000 } },
+      { ...shelter, action: "remove", value: null },
+    ].map(
+      (payload) =>
+        ({ ...events.at(-1)!, type: "component.authored", payload }) as unknown as WorldEvent,
+    );
+    return [...events, ...edits].map(reduced);
   });
   expect(counted[1]).toEqual(counted[0]);
   // The changed records, and the neighbours their order is checked against.
   expect(Math.max(...counted[0]!.map(([, checked]) => checked))).toBeLessThanOrEqual(5);
+  // The first change to a thing files the world's things by what names them, once.
+  expect(counted[0]!.slice(1).flatMap(([, , walks]) => walks)).toEqual([]);
 });
 
 /** The one act's counted steps in a village changed alike at both sizes, which it must keep. */
@@ -377,6 +396,8 @@ function kept(change: Change, type: string, payload: object) {
     return { events: outcome.result.events, access: outcome.result.access, steps };
   });
   expect(far).toEqual(near);
+  // In test mode the whole world must give the same.
+  expect(run(opened(SIZES[0], change), "one", type, 1, payload, true).outcome.ok).toBe(true);
   return near!;
 }
 
@@ -404,9 +425,26 @@ it("reads no room for a word that is also a distant thing's id", () => {
   });
 });
 
+/** Zeb and what is theirs, in a room whose size grows with the world's. */
+const zebAway = (near: Things) =>
+  near.map((made) => (/zeb/u.test(made.objectId) ? sent(made, "far-0") : made));
+
+it("reads no room of someone an act only names", () => {
+  const change = { things: zebAway };
+  kept(change, "plot.grant", { ...PAYLOADS["plot.grant"]!, granteeActorId: "wick.zeb" });
+  const offer = {
+    ...PAYLOADS["trade.offer"]!,
+    toActorId: "wick.zeb",
+    want: { kind: "water", objectId: "wick.can-zeb", quantity: 1 },
+  };
+  const { events } = kept(change, "trade.offer", offer);
+  const { actorId: _actor, ...payload } = events[0]!.payload as { actorId?: string };
+  const state = { trades: [{ ...payload, ...corwin }] };
+  kept({ ...change, state }, "trade.withdraw", { ...corwin, tradeId: "swap" });
+});
+
 it("reads the room of no one a step stops before", () => {
-  const things = (near: Things) =>
-    near.map((made) => (/zeb/u.test(made.objectId) ? sent(made, "far-0") : made));
+  const things = zebAway;
   const step = { targetTime: born.simulationTime + 1n, maxInputs: 1, maxEvents: 4_096 };
   const [given, reversed] = [false, true].map((order) =>
     kept({ things, reversed: order }, "world.advance", step),

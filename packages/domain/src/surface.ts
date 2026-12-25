@@ -965,7 +965,7 @@ export function planSurfaceNotices(
   environment?: EnvironmentPolicy,
 ): readonly SurfaceNotice[] {
   const surfaces = state.surfaces;
-  const observer = state.entities.find((entity) => entity.objectId === observerId);
+  const observer = findEntity(state.entities, observerId);
   const senses = policy.senses?.find((entry) => entry.archetypeId === observer?.archetypeId);
   if (surfaces === undefined || observer === undefined || senses === undefined) return [];
   const region = state.spatialRegions?.find((candidate) => candidate.regionId === regionId);
@@ -976,7 +976,7 @@ export function planSurfaceNotices(
       if (zone.host.regionId !== regionId) continue;
     } else {
       const hostId = zone.host.objectId;
-      const host = state.entities.find((entity) => entity.objectId === hostId);
+      const host = findEntity(state.entities, hostId);
       if (
         host === undefined ||
         host === observer ||
@@ -1176,7 +1176,7 @@ export function surfaceDisagreement(
     previous = entry;
     if (!surfaces.channels.some((c) => c.id === entry.channel && c.carried))
       return `${path}.channel`;
-    const holder = state.entities.find((e) => e.objectId === entry.objectId);
+    const holder = findEntity(state.entities, entry.objectId);
     if (entry.amount <= 0 || holder === undefined || holder.lifecycle?.status === "dead")
       return path;
   }

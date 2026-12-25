@@ -170,19 +170,22 @@ export const seedScope: Scope = (payload, input) => {
   return { things: strings([named(payload.entityId), stock?.food, stock?.water]) };
 };
 
-/** Work on a plot: its plant and, on an open plot, its holders. */
+/**
+ * Work on a plot: its plant and, on an open plot, its holders. Whoever is let use it is only asked
+ * about.
+ */
 export const plotScope: Scope = (payload, input) => {
   const plot = input.pack.pack.policy.plots?.entries.find((entry) => entry.id === payload.plotId);
   return {
     things: strings([
       payload.actorId,
-      payload.granteeActorId,
       payload.fromObjectId,
       payload.toObjectId,
       plot?.plantId,
       plot?.waterObjectId,
       plot?.foodObjectId,
     ]),
+    referenced: strings([payload.granteeActorId]),
   };
 };
 
@@ -195,12 +198,24 @@ const offered = (offer: unknown): readonly string[] => {
   return strings([held(give), held(want), receiveObjectId]);
 };
 
-/** A trade: the holders and people the payload names, and those of the open offer it answers. */
-export const tradeScope: Scope = (payload, input) => {
+/**
+ * An offer made or taken back: who does it and, for a new one, the holders they name. No goods move,
+ * so whom it is made to and the holder it asks goods of are only asked about.
+ */
+export const offerScope: Scope = (payload) => {
+  const { give, want, receiveObjectId } = payload;
+  return {
+    things: [...strings([payload.actorId]), ...offered({ give, receiveObjectId })],
+    referenced: [...strings([payload.toActorId]), ...offered({ want })],
+  };
+};
+
+/** An offer answered: the holders and people it names, and the holder its goods go into. */
+export const acceptScope: Scope = (payload, input) => {
   const open = headerOf(input).trades?.find((offer) => offer.tradeId === payload.tradeId);
   return {
     things: [
-      ...strings([payload.actorId, payload.toActorId]),
+      ...strings([payload.actorId]),
       ...offered(payload),
       ...offered(open),
       ...strings([open !== undefined && "actorId" in open ? open.actorId : undefined]),
@@ -211,8 +226,9 @@ export const tradeScope: Scope = (payload, input) => {
 
 /**
  * What a visitor's act on an open plot or an offer touches: the plant, can and basket of the plot it
- * names and of each plot its parties hold, and the holders of the offer it answers. A party, and the
- * source a can is filled at, is read with what it carries.
+ * names and, for an offer made or accepted, of each plot its parties hold, with the holders of the
+ * offer accepted. Any other act on an offer moves no goods, and whoever is let help on a plot is only
+ * a name. A party, and the source a can is filled at, is read with what it carries.
  */
 export function visitorGoods(
   policy: WorldBehaviorPolicy,
@@ -220,12 +236,15 @@ export function visitorGoods(
   personaId: string,
   asked: Readonly<Record<string, unknown>>,
 ): { readonly things: readonly string[]; readonly named: readonly string[] } {
-  const open = world.trades?.find((offer) => offer.tradeId === asked.tradeId);
+  const open =
+    asked.kind === "trade-accept"
+      ? world.trades?.find((offer) => offer.tradeId === asked.tradeId)
+      : undefined;
   const offer = (open ?? {}) as Readonly<Record<string, unknown>>;
+  const trading = asked.kind === "trade-offer" || asked.kind === "trade-accept";
   const parties = new Set(
     strings([
       personaId,
-      asked.personaId,
       asked.to,
       offer.personaId,
       offer.toPersonaId,
@@ -238,7 +257,7 @@ export function visitorGoods(
       .filter(
         ({ plotId, holderPersonaId }) =>
           plotId === asked.plotId ||
-          (holderPersonaId !== undefined && parties.has(holderPersonaId)),
+          (trading && holderPersonaId !== undefined && parties.has(holderPersonaId)),
       )
       .map(({ plotId }) => plotId),
   );

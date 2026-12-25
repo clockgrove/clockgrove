@@ -69,10 +69,16 @@ export function changesFrom(from: Entities, entities: Entities): EntityChanges |
 interface References {
   /** The things standing in, or seeking, the thing with an id. */
   readonly naming: Map<string, Set<string>>;
+  /** The things directly inside the thing with an id. */
+  readonly inside: Map<string, Set<string>>;
+  /** The things whose active movement leads through the portal with an id, crossed yet or not. */
+  readonly crossing: Map<string, Set<string>>;
   /** The things an author gave a component id to; any other id is derived from the thing's own. */
   readonly component: Map<string, Set<string>>;
   /** The things that name a region: those that walk, dwell or are a portal. */
   readonly regional: Set<string>;
+  /** The things by every name in them but their own id, kept from the first time it is asked for. */
+  mention?: Map<string, Set<string>>;
 }
 
 /**
@@ -93,12 +99,32 @@ function put(into: Map<string, Set<string>>, name: string, id: string, joins: bo
   } else if (ids?.delete(id) && ids.size === 0) into.delete(name);
 }
 
+/** Files a thing under every name in it but its own id. */
+function mention(
+  into: Map<string, Set<string>>,
+  { objectId, ...entity }: WorldEntity,
+  joins: boolean,
+): void {
+  const file = (value: unknown): void => {
+    if (typeof value === "string") put(into, value, objectId, joins);
+    else if (value !== null && typeof value === "object")
+      for (const one of Object.values(value)) file(one);
+  };
+  file(entity);
+}
+
 function place(references: References, entity: WorldEntity | undefined, joins: boolean): void {
   if (entity === undefined) return;
+  if (references.mention !== undefined) mention(references.mention, entity, joins);
   const { objectId, locationId, selectedAction, authoredComponentIds } = entity;
   if (locationId !== undefined) put(references.naming, locationId, objectId, joins);
   const target = selectedAction?.targetObjectId;
   if (target !== undefined) put(references.naming, target, objectId, joins);
+  const containerId = entity.containment?.containerId;
+  if (containerId !== undefined) put(references.inside, containerId, objectId, joins);
+  if (entity.movement?.status === "active")
+    for (const { portalId } of entity.movement.portalSteps ?? [])
+      put(references.crossing, portalId, objectId, joins);
   if (authoredComponentIds !== undefined)
     for (const id of Object.values(authoredComponentIds))
       put(references.component, id, objectId, joins);
@@ -112,19 +138,30 @@ function place(references: References, entity: WorldEntity | undefined, joins: b
   }
 }
 
+/** The references of a whole list, read from every thing in it. */
+function referencesIn(entities: Entities): References {
+  const references: References = {
+    naming: new Map(),
+    inside: new Map(),
+    crossing: new Map(),
+    component: new Map(),
+    regional: new Set(),
+  };
+  for (const entity of entities) place(references, entity, true);
+  return references;
+}
+
 /** Indexes a whole list that stands in id order, once. */
 export function indexEntities(entities: Entities): void {
   ordered.add(entities);
-  if (indexes.has(entities)) return;
-  const references: References = { naming: new Map(), component: new Map(), regional: new Set() };
-  for (const entity of entities) place(references, entity, true);
-  indexes.set(entities, { references });
+  if (!indexes.has(entities)) indexes.set(entities, { references: referencesIn(entities) });
 }
 
 /** Brings the references of `from`, an indexed list, to the list `changes` made of it. */
 export function indexChanged(from: Entities, entities: Entities, changes: EntityChanges): void {
   if (from === entities) return;
   ordered.add(entities);
+  indexEntities(from);
   const next: Indexed = {};
   referencesOf(from);
   const base = indexes.get(from)!;
@@ -141,9 +178,19 @@ function move(references: References, changes: EntityChanges, to: "before" | "af
   for (const change of changes.values()) place(references, change[to], true);
 }
 
-/** The references of an indexed list, brought back to it when a later one holds them. */
+/**
+ * The references of a list, brought back to it when a later one holds them. A list nobody indexed
+ * is read whole, and its references are kept only when it stands in id order and can no longer change.
+ */
 function referencesOf(entities: Entities): References {
-  indexEntities(entities);
+  if (!indexes.has(entities)) {
+    const kept =
+      Object.isFrozen(entities) &&
+      (ordered.has(entities) ||
+        entities.every(({ objectId }, at) => at === 0 || entities[at - 1]!.objectId < objectId));
+    if (!kept) return referencesIn(entities);
+    indexEntities(entities);
+  }
   const steps: Indexed[] = [];
   let at = indexes.get(entities)!;
   while (at.toward !== undefined) {
@@ -169,6 +216,26 @@ function referencesOf(entities: Entities): References {
 /** The ids of the things that stand in or seek `id`. */
 export function entitiesNaming(entities: Entities, id: string): Iterable<string> {
   return referencesOf(entities).naming.get(id) ?? [];
+}
+
+/** The ids of the things directly inside `id`. */
+export function entitiesInside(entities: Entities, id: string): Iterable<string> {
+  return referencesOf(entities).inside.get(id) ?? [];
+}
+
+/** The ids of the things whose active movement leads through the portal `id`, crossed yet or not. */
+export function entitiesCrossing(entities: Entities, id: string): Iterable<string> {
+  return referencesOf(entities).crossing.get(id) ?? [];
+}
+
+/** The ids of the things that name `id` anywhere in them. The first call reads the whole list. */
+export function entitiesMentioning(entities: Entities, id: string): Iterable<string> {
+  const references = referencesOf(entities);
+  if (references.mention === undefined) {
+    references.mention = new Map();
+    for (const entity of entities) mention(references.mention, entity, true);
+  }
+  return references.mention.get(id) ?? [];
 }
 
 /** The ids of the things that name a region. */

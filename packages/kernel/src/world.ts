@@ -56,6 +56,7 @@ import {
 import { handlerTypes, WORLD_COMMAND_AUTHORITY_EVENTS } from "./world/events.js";
 import {
   executing,
+  type NeededRoom,
   NOTHING_READ,
   type ValidatedProcessVerdict,
   withActivePolicy,
@@ -575,22 +576,27 @@ export function executeWorldKernel(
   let placeRefused = false;
   let placeBefore: WorldState | undefined;
   // The space the act came to that its place did not hold, and what it is run again with.
-  let needed: string | undefined;
+  let needed: NeededRoom | undefined;
   let more: PlaceSeeds = {};
+  // How many times a room was added to the place.
+  let widened = 0;
   const moreFor = (
     outcome: Readonly<{ ok: true }> | Readonly<{ ok: false; error: Refusal }>,
-    attempt: number,
   ): PlaceSeeds | "whole" | undefined => {
     const spaces = more.spaces ?? [];
     if (needed !== undefined && placeBefore !== undefined) {
-      if (attempt > 3) return "whole";
+      // Only a decision reads the world's food, water and shelters, wherever they are.
+      const wants: PlaceSeeds = needed.deciding ? { ...more, sought: true } : more;
+      if (needed.held) return wants;
+      widened += 1;
+      if (widened > 3) return "whole";
       const rooms = placeBefore.entities
         .filter(
           ({ needs, movement }) =>
-            needs !== undefined && (attempt > 1 || movement?.status === "active"),
+            needs !== undefined && (widened > 1 || movement?.status === "active"),
         )
         .map((actor) => actor.spaceId);
-      return { ...more, sought: true, spaces: [...new Set([...spaces, needed, ...rooms])] };
+      return { ...wants, spaces: [...new Set([...spaces, needed.spaceId, ...rooms])] };
     }
     if (placeRefused) return more.timed === true ? "whole" : { ...more, timed: true };
     // A thing's position in the whole state's list is only known there.
@@ -723,8 +729,8 @@ export function executeWorldKernel(
     // An act that turned out to touch more than its place held runs again on what it touches: the
     // room it came to, then with the room of everyone it may come to. Only one refused for a row no
     // place can say runs on the whole state.
-    for (let attempt = 1; onPlace; attempt += 1) {
-      const wants = moreFor(outcome, attempt);
+    while (onPlace) {
+      const wants = moreFor(outcome);
       if (wants === undefined) break;
       const access =
         held === undefined ? (outcome.ok ? undefined : outcome.access) : held.rollback();
