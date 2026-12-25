@@ -29,10 +29,15 @@ async function loadCliFixture(briefText?: string, author?: (pack: string) => Pro
   const pack = path.join(directory, "pack");
   const artifact = path.join(directory, "artifact.json");
   const server = createServer(async (request, response) => {
+    // Only the published files, by name: a request's own path never reaches the file system.
+    const name = ["artifact.json", "map.json", "presentation.json"].find(
+      (file) => request.url === `/${file}`,
+    );
+    if (!name) return void response.writeHead(404).end();
     try {
-      response.end(await readFile(path.join(directory, "page/pack", request.url ?? "")));
+      response.end(await readFile(path.join(directory, "page/pack", name)));
     } catch {
-      response.writeHead(404).end();
+      response.writeHead(500).end();
     }
   });
   try {
@@ -231,8 +236,11 @@ it.each([
     },
   );
   const canvas = { width, height, getContext: () => context } as unknown as HTMLCanvasElement;
-  const graybox = new WebGraybox(canvas, { dataset: {} } as HTMLElement);
+  const notices = { textContent: "" } as HTMLElement;
+  const graybox = new WebGraybox(canvas, { dataset: {} } as HTMLElement, notices);
   await graybox.loadPack(pack);
+  // Beside the canvas, so no edge of it can cut the message off, wherever the lamp stands.
+  expect(notices.textContent).toBe("lamp: You can open this in the world.");
   // The player stands at the scene's far corner, as coordinate strings, not at its layout origin.
   graybox.renderState({
     simulationTime: 0n,
@@ -241,7 +249,7 @@ it.each([
   const markers = [...labels].filter(([label]) => !label.startsWith("tick "));
   expect(markers.map(([label]) => label)).toEqual([
     "object: larder",
-    "object: lamp. You can open this in the world.",
+    "object: lamp",
     "player: player",
   ]);
   for (const [label, [x, y]] of markers) {

@@ -13,9 +13,15 @@ export class WebGraybox implements GameTarget {
   constructor(
     private canvas: HTMLCanvasElement,
     private captions: HTMLElement,
+    private notices?: HTMLElement,
   ) {}
   async loadPack(pack: TargetPack) {
     this.pack = pack;
+    // Text of the page, not of the canvas, whose edge or another label could hide it.
+    if (this.notices)
+      this.notices.textContent = [...pack.layout.objects, ...pack.layout.actors]
+        .flatMap(({ sourceId, withheld }) => (withheld ? [`${sourceId}: ${withheld}`] : []))
+        .join("\n");
   }
   renderState(state: SceneProjection) {
     this.state = state;
@@ -124,7 +130,7 @@ export class WebGraybox implements GameTarget {
       }
       context.fillStyle = "#17231d";
       context.fillText(
-        `${kind}: ${entry.sourceId}${entry.withheld ? `. ${entry.withheld}` : ""}`,
+        `${kind}: ${entry.sourceId}`,
         x + 12,
         y + (kind === "place" ? -10 : 12 + 14 * order),
       );
