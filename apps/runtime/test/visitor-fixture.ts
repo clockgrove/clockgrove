@@ -36,7 +36,8 @@ type VisitorVariant =
   | "media"
   | "pebble-day"
   | "pebble-dark"
-  | "bringing";
+  | "bringing"
+  | "planted";
 
 /** The dark variant's carrying world: a hammer too heavy to lift, an axe too big for the chest and the way north. */
 const CARRYING_FACTS = [
@@ -45,14 +46,35 @@ const CARRYING_FACTS = [
   { subject: "beacon.chest", fact: "size", value: "hand" },
 ];
 
+/** What the `planted` world calls its hammer, and its desk, which only touch finds. */
+export const PLANTED = { held: "Relic 4f2a", found: "Niche 9c1d" };
+
 /** Share the installed policy between direct journal and native Worker journeys. */
 export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
   const carrying = asked === "dark-carrying";
   const variant = carrying ? "dark" : asked;
-  const source = await buildVisitorWorldSource(variant === "sight" || variant === "sound");
+  const source = await buildVisitorWorldSource(
+    variant === "sight" || variant === "sound" || variant === "planted",
+  );
   const pebble = variant === "pebble-day" || variant === "pebble-dark";
   const dark = variant === "dark" || variant === "media";
-  if (variant === "bringing") {
+  if (variant === "planted") {
+    // Names found nowhere else, so an answer that holds one says what its reader may not know.
+    const path = "policies/visitors.json";
+    const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+    const bytes = encodeResource({
+      ...visitors,
+      entities: visitors.entities.map((item) => {
+        if (item.id === "beacon.hammer") return { ...item, name: PLANTED.held };
+        return item.id === "beacon.desk"
+          ? { ...item, name: PLANTED.found, discoverBy: "touch" }
+          : item;
+      }),
+    });
+    source.resources[path] = bytes;
+    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+      await sha256Hex(bytes);
+  } else if (variant === "bringing") {
     // Members may bring a photo that becomes a print and a recording that becomes a cassette.
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));

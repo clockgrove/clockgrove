@@ -73,21 +73,23 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       const carry = async (key: string, action: object, visitor = identity) =>
         submit(key, action, await revision(), visitor, undefined, undefined, journal);
       /** Both visitors' looks from the kept place, each the look of the whole partition. */
-      const looks = async (rowsRead = 0) => {
+      const looks = async () => {
         const seen = [];
         for (const visitor of [identity, alice]) {
           const context = contextOf(visitor);
           const before = whole;
           const look = await owner.look(scope, context, kept);
-          expect(whole - before).toBe(rowsRead);
+          expect(whole - before).toBe(0);
           expect(look).toEqual(await owner.look(scope, context));
           seen.push(look);
         }
         return seen;
       };
 
-      // Nobody has joined: the place is read whole, as there is none to keep.
-      await looks(1);
+      // The first look reads the place whole, and keeps it even though nobody has joined.
+      await owner.look(scope, contextOf(identity), kept);
+      expect(whole).toBe(1);
+      await looks();
       await act("join");
       await act("alice-join", undefined, undefined, alice);
       const sense = (kind: string, objectId?: string) => ({

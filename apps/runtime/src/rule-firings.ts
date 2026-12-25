@@ -1,4 +1,5 @@
 import {
+  changesWorld,
   decodeCanonicalNode,
   encodeCanonicalNode,
   JournalRouteNotFoundError,
@@ -6,21 +7,10 @@ import {
   type PhysicalReplayEvent,
   plainValue,
   type RuleFiringCommand,
-  replayBrought,
-  replayCommons,
-  replayMobility,
-  replayRecordedReferee,
-  replayRecordedUse,
   replayToSequence,
-  replayWithdrawn,
+  replayVisitorEvent,
   ruleCommandId,
-  VISITOR_BROUGHT,
-  VISITOR_COMMONS,
-  VISITOR_MOBILITY,
-  VISITOR_REFEREE,
-  VISITOR_USE,
-  VISITOR_WITHDRAWN,
-  type VisitorRefereePayload,
+  VISITOR_SENSE,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldCommandResult,
   type WorldPartitionScope,
@@ -269,31 +259,15 @@ export async function recordCommittedRuleFirings(
     return { continue: moved === "recorded" && through < to };
   }
   // A lethal referee strike precedes kernel lifecycle events in the same command.
-  const visitor = command.find(
-    (event) =>
-      event.type === VISITOR_BROUGHT ||
-      event.type === VISITOR_WITHDRAWN ||
-      event.type === VISITOR_COMMONS ||
-      event.type === VISITOR_MOBILITY ||
-      event.type === VISITOR_REFEREE ||
-      event.type === VISITOR_USE,
+  const visited = command.filter(
+    (event) => event.payload !== undefined && changesWorld(event.type),
   );
-  if (visitor && !command.some((event) => KERNEL_EVENT_TYPES.has(event.type))) {
+  // A rule may watch what burns, so an act that lit a thing or put one out is evaluated.
+  const lit = visited.some(({ type }) => type === VISITOR_SENSE);
+  if (visited.length > 0 && !lit && !command.some((event) => KERNEL_EVENT_TYPES.has(event.type))) {
     const cached = owner.reached?.state;
     const kept = reached(covered, cached?.packHash);
-    const after =
-      kept &&
-      (visitor.type === VISITOR_REFEREE
-        ? replayRecordedReferee(kept.state, (visitor.payload as VisitorRefereePayload).effect)
-        : visitor.type === VISITOR_USE
-          ? replayRecordedUse(kept.state, visitor.payload)
-          : visitor.type === VISITOR_COMMONS
-            ? replayCommons(kept.state, visitor.payload)
-            : visitor.type === VISITOR_BROUGHT
-              ? replayBrought(kept.state, visitor.payload)
-              : visitor.type === VISITOR_WITHDRAWN
-                ? replayWithdrawn(kept.state, visitor.payload)
-                : replayMobility(kept.state, visitor.payload));
+    const after = kept && visited.reduce(replayVisitorEvent, kept.state);
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     if (moved === "recorded" && kept && after) reach(through, kept.packHash, after);
     return { continue: moved === "recorded" && through < to };
@@ -355,12 +329,12 @@ export async function recordCommittedRuleFirings(
   if (
     packHash === undefined ||
     rules.length === 0 ||
-    (kernelEvents.length === 0 && held === undefined)
+    (kernelEvents.length === 0 && held === undefined && !lit)
   ) {
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     const kept = reached(covered, packHash);
     if (moved === "recorded" && kept !== undefined && kernelEvents.length === 0)
-      reach(through, kept.packHash, kept.state);
+      reach(through, kept.packHash, visited.reduce(replayVisitorEvent, kept.state));
     return { continue: moved === "recorded" && through < to };
   }
 
@@ -376,12 +350,11 @@ export async function recordCommittedRuleFirings(
           birth: new PostgreSqlWorldProvisioningStore(client),
           decodeResource,
         }));
-  const before =
-    visitor?.type === VISITOR_REFEREE
-      ? replayRecordedReferee(atCursor.state, (visitor.payload as VisitorRefereePayload).effect)
-      : atCursor.state;
+  const visitedState = visited.reduce(replayVisitorEvent, atCursor.state);
+  // The world's own events of a visitor's act follow what the visitor did.
+  const before = kernelEvents.length === 0 ? atCursor.state : visitedState;
   const after: WorldState = replayWorldEvents(
-    before,
+    visitedState,
     kernelEvents.map(({ event }) => event) as never,
   );
   const ruleEvents: readonly SourcedRuleEvent[] = kernelEvents.map(({ source, event }) => ({

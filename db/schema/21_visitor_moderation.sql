@@ -89,32 +89,28 @@ BEGIN
     targets := CASE WHEN NEW.payload ? 'recipientPrincipalId'
       THEN ARRAY[NEW.payload->>'recipientPrincipalId'] ELSE '{}' END;
   ELSE
-    -- Match the locked visitor anchor, including inherited branch presence.
+    -- The visitors in the speaker's room, as the place's state holds them.
     WITH cut AS (
       SELECT * FROM clockgrove.public_graph_fork_cut(NEW.tenant_id,NEW.world_id,NEW.timeline_id)
         WHERE partition_id=NEW.partition_id
-    ), latest AS (
-      SELECT DISTINCT ON (e.principal_id,e.attribution->>'worldMembershipId',e.attribution->>'personaId')
-        e.principal_id,e.attribution->>'worldMembershipId' AS membership_id,
-        e.attribution->>'personaId' AS persona_id,e.payload
-      FROM clockgrove.events e
-      WHERE e.tenant_id=NEW.tenant_id AND e.world_id=NEW.world_id AND e.partition_id=NEW.partition_id
-        AND e.space_id=NEW.space_id AND e.event_type='VisitorTransition' AND e.privacy_class='public_scene'
-        AND e.principal_id<>NEW.principal_id AND e.partition_sequence<NEW.partition_sequence
-        AND (e.timeline_id=NEW.timeline_id OR EXISTS (SELECT FROM cut
-          WHERE e.timeline_id=cut.parent_timeline_id AND e.partition_sequence<=cut.head_sequence))
-      ORDER BY e.principal_id,e.attribution->>'worldMembershipId',e.attribution->>'personaId',e.partition_sequence DESC
+    ), here AS (
+      SELECT visitor->>0 AS principal_id,visitor->>1 AS membership_id,visitor->>2 AS persona_id
+      FROM (SELECT body.row_key::jsonb AS visitor FROM clockgrove.partition_state_rows body
+        WHERE body.tenant_id=NEW.tenant_id AND body.timeline_id=NEW.timeline_id
+          AND body.partition_id=NEW.partition_id AND body.collection='visitor'
+          AND body.value->1 @> jsonb_build_array(jsonb_build_array('spaceId',
+            jsonb_build_array('string',NEW.payload->>'spaceId')))) AS standing
+      WHERE visitor->>0<>NEW.principal_id
     ), listeners AS MATERIALIZED (
       SELECT m.principal_id,m.persona_id
-      FROM latest l JOIN clockgrove.world_memberships m USING (principal_id,membership_id,persona_id)
+      FROM here l JOIN clockgrove.world_memberships m USING (principal_id,membership_id,persona_id)
       LEFT JOIN cut ON true
       LEFT JOIN clockgrove.fork_manifests f ON f.tenant_id=NEW.tenant_id AND f.world_id=NEW.world_id
         AND f.branch_timeline_id=NEW.timeline_id
       CROSS JOIN LATERAL (SELECT f.physical_members->NEW.space_id->m.principal_id AS facts,
         clockgrove.branch_membership_revoked(NEW.tenant_id,NEW.world_id,NEW.timeline_id,
           NEW.space_id,m.principal_id) AS revoked) pinned
-      WHERE l.payload->>'spaceId'=NEW.payload->>'spaceId'
-        AND m.tenant_id=NEW.tenant_id AND m.world_id=NEW.world_id AND m.space_id=NEW.space_id
+      WHERE m.tenant_id=NEW.tenant_id AND m.world_id=NEW.world_id AND m.space_id=NEW.space_id
         AND m.timeline_id=coalesce(cut.parent_timeline_id,NEW.timeline_id)
         AND clockgrove.membership_in_force(m) AND m.principal_id NOT LIKE 'system:%'
         AND NOT ('actor'=ANY(m.roles)) AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'

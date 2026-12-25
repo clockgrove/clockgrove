@@ -13,7 +13,9 @@ import {
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
+  VISITOR_SENSE,
   VISITOR_SPEECH,
+  VISITOR_TRANSITION,
   VISITOR_USE,
   VISITOR_WITHDRAWN,
   WORLD_KERNEL_EVENT_TYPES,
@@ -32,10 +34,18 @@ const physicalTypes = new Set([
   VISITOR_COMMONS,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
+  VISITOR_TRANSITION,
   VISITOR_USE,
   VISITOR_WITHDRAWN,
 ]);
 const perceivedTypes = new Set([...physicalTypes, VISITOR_MEDIA, VISITOR_SPEECH]);
+
+/** Lighting a thing is a fact of the thing. What a visitor found is theirs alone: only recovery reads it. */
+const senseCrosses = (type: string, payload: unknown, recovery: boolean) => {
+  if (type !== VISITOR_SENSE) return false;
+  const kind = (payload as { kind?: unknown } | null)?.kind;
+  return kind === "light-changed" || (recovery && kind === "discovered");
+};
 
 function personaWhisper(payload: unknown): boolean {
   return typeof payload === "object" && payload !== null && "recipientPersonaId" in payload;
@@ -44,8 +54,9 @@ function personaWhisper(payload: unknown): boolean {
 /**
  * The database redacts nonphysical entries before they cross the world system principal's boundary.
  * Rule evaluation reads `rule_replay_positions`, where visitor media and room speech stay positions.
- * Perception recovery (`words`) reads `perception_replay_positions`, which also carries them as the
- * public_scene content characters perceive; a whisper to a persona stays a position there too.
+ * Recovery (`words`) reads `perception_replay_positions`, which also carries them as the public_scene
+ * content characters perceive, and what visitors found, as the state it rebuilds is compared by hash; a
+ * whisper to a persona stays a position there too.
  */
 export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
   constructor(
@@ -111,8 +122,9 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           events.push(position);
           continue;
         }
+        const sense = senseCrosses(p.type, p.physical.payload, this.words);
         if (
-          !(this.words ? perceivedTypes : physicalTypes).has(p.type) ||
+          !(sense || (this.words ? perceivedTypes : physicalTypes).has(p.type)) ||
           (p.type === VISITOR_SPEECH && personaWhisper(p.physical.payload))
         )
           throw new JournalReadIntegrityError(
@@ -138,7 +150,7 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           event.timelineId !== scope.timelineId ||
           event.partitionId !== scope.partitionId ||
           event.partitionSequence !== position.partitionSequence ||
-          event.privacyClass !== "public_scene" ||
+          event.privacyClass !== (sense ? "operator_evidence" : "public_scene") ||
           event.commandId !== p.physical.commandId ||
           event.schemaVersion !== p.physical.schemaVersion ||
           event.payloadHash !== p.physical.payloadHash ||
@@ -157,6 +169,7 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           payload: event.payload,
           payloadHash: event.payloadHash,
           privacyClass: event.privacyClass,
+          attribution: event.attribution,
           simulationTime: event.simulationTime,
           ...(event.ruleFiringId === undefined
             ? {}

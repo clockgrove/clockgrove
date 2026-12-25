@@ -53,6 +53,7 @@ import {
   UtilityPrepared,
   VISITOR_HEARING,
   VISITOR_SENSE,
+  visitorsOf,
 } from "@clockgrove/application";
 
 import {
@@ -71,6 +72,7 @@ import {
   insertPartitionCognition,
   readPartitionCognition,
 } from "./postgres-partition-cognition.js";
+import { type PlaceCaller, PlaceVisitors, readsPossessions } from "./postgres-place-visitors.js";
 import { assertPreviewRunActive } from "./postgres-preview-runs.js";
 import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
@@ -80,10 +82,9 @@ import {
   withClientTransaction,
 } from "./postgres-transaction.js";
 import {
+  admitVisitor,
   lockedGoneThing,
-  lockedPhysicalSounds,
-  lockedVisitorAnchor,
-  possessionsAt,
+  placeBrought,
   withVisitorEvidence,
 } from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
@@ -493,48 +494,27 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           timelineId: request.command.target.timelineId,
           partitionId: route.partitionId,
         };
-        let visitor:
-          | Pick<
-              LockedPartitionState,
-              "holdings" | "visitorAnchor" | "brought" | "bringing" | "withdrawal"
-            >
-          | undefined;
+        const place = { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId };
+        let caller: PlaceCaller | undefined;
+        let admitted: Pick<LockedPartitionState, "brought" | "bringing" | "withdrawal"> = {};
         if (isVisitorCommand(request.command.type)) {
           const { worldMembershipId, personaId } = request.command.attribution;
           if (!worldMembershipId || !personaId)
             throw new AuthorizationRefusedError("You do not have permission to visit this world.");
-          visitor = await lockedVisitorAnchor(
+          const { roles } = request.authorityDecision.inputs;
+          const { principalId } = request.authorization;
+          caller = { principalId, worldMembershipId, personaId, roles };
+          admitted = await admitVisitor(
             this.client,
-            {
-              ...key,
-              worldId: request.command.target.worldId,
-              spaceId: route.spaceId,
-              worldMembershipId,
-              personaId,
-            },
+            { ...place, worldMembershipId, personaId },
             request.authorization,
-            request.authorityDecision.inputs.roles,
+            roles,
             request.command.payload,
-            visitorPolicy,
           );
-        }
-        const gone =
-          request.command.type === MEDIA_WITHDRAWAL
-            ? await lockedGoneThing(
-                this.client,
-                { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId },
-                request.command.payload,
-              )
-            : undefined;
-        const physicalSounds =
-          !visitor && visitorPolicy?.standingSounds?.length
-            ? await lockedPhysicalSounds(
-                this.client,
-                { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId },
-                request.authorization,
-                physicalBranch,
-              )
-            : undefined;
+        } else if (request.command.type === MEDIA_WITHDRAWAL)
+          admitted = await lockedGoneThing(this.client, place, request.command.payload);
+        const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
+        const holds = readsPossessions(request.command.type);
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
         const clockPolicy = await readTimelineClockPolicy(this.client, key);
@@ -658,27 +638,22 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               >;
             }
           }
-          if (
-            request.command.type.startsWith("containment.") ||
-            request.command.type === "object.retire" ||
-            request.command.type === "object.create" ||
-            request.command.type === "world.space.move" ||
-            request.command.type.startsWith("world.component.") ||
-            request.command.type.startsWith("world.entity.")
-          ) {
-            visitor = {
-              holdings: {
-                possessions: await possessionsAt(
-                  this.client,
-                  {
-                    ...key,
-                    worldId: owner.worldId,
-                    spaceId: route.spaceId,
-                  },
-                  physicalBranch,
-                ),
-                presentPersonas: [],
-              },
+          let visiting: Partial<LockedPartitionState> = {};
+          if (caller !== undefined || asked.everyone || holds) {
+            const visitors = new PlaceVisitors(
+              { visitors: visitorsOf(locked.document.state) },
+              admitted.brought ?? (await placeBrought(this.client, place, physicalBranch)),
+            );
+            await visitors.readRights(this.client, place, asked);
+            visiting = {
+              ...(caller !== undefined
+                ? visitors.visitorFacts({ ...asked, caller }, request.command.payload).locked
+                : asked.everyone
+                  ? visitors.physicalFacts().locked
+                  : {}),
+              ...(holds && {
+                holdings: { possessions: visitors.possessions, presentPersonas: [] },
+              }),
             };
           }
           const stepStarted = Date.now();
@@ -726,9 +701,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               ...(isVisitorCommand(request.command.type)
                 ? { live: new LivePartition(locked.document) }
                 : {}),
-              ...visitor,
-              ...gone,
-              ...physicalSounds,
+              ...visiting,
+              ...admitted,
               ...(physicalBranch ? { physicalBranch: true } : {}),
               ...(changesetId !== undefined
                 ? { branchAuthoringAuthorized: true, branchPriorRule }

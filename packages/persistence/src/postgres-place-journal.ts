@@ -12,10 +12,10 @@ import type {
   JournalPostCommitNotifier,
   LockedPartitionState,
   PendingWorldWork,
-  PlaceSeeds,
   RuntimeAuthorizationContext,
   RuntimeMetrics,
   TimelineClockPolicy,
+  VisitorIdentity,
   WorldCommandAppend,
   WorldCommandJournal,
   WorldCommandStep,
@@ -38,25 +38,25 @@ import {
   VISITOR_WITHDRAW,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
-import type { CommandId } from "@clockgrove/contracts";
 import { decodeResult, encodeRequest, mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
-import { type GlancedPlace, glanceAt, type PlaceGlance } from "./postgres-place-glance.js";
+import {
+  type GlancedPlace,
+  glanceAt,
+  type LookSeeds,
+  type PlaceGlance,
+} from "./postgres-place-glance.js";
 import {
   type PlaceCaller,
   PlaceVisitors,
   type ReachedVisitor,
+  readsPossessions,
   writesVisitorEvidence,
 } from "./postgres-place-visitors.js";
 import { readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { joinsWorldCommandGroup, withClientTransaction } from "./postgres-transaction.js";
-import {
-  namedDeskItem,
-  placeBrought,
-  possessionsAt,
-  readBringingItem,
-} from "./postgres-visitors.js";
+import { namedDeskItem, placeBrought, readBringingItem } from "./postgres-visitors.js";
 import {
   decodeLockedPartitionState,
   dueLearners,
@@ -666,7 +666,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       }
       const held = memory.rows;
       try {
-        applyAppend(memory, append, request.command.commandId);
+        applyAppend(memory, append);
       } catch {
         // Some of the act may already be in the memory, so nothing more steps on it.
         this.forget();
@@ -946,15 +946,15 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
    */
   glance(
     scope: Readonly<{ tenantId: string; worldId: string; timelineId: string; spaceId: string }>,
-    personaId: string,
-    seeds: PlaceSeeds,
+    visitor: VisitorIdentity,
+    seeds: LookSeeds,
   ): PlaceGlance | undefined {
     const memory = this.clockFacts(scope) && this.#memory;
     if (memory === undefined) return undefined;
     const { live, visitors, headSequence, locked } = memory;
     const { revision, packContentHash } = locked;
-    const at = { headSequence, revision, packContentHash };
-    const glance = glanceAt(live, visitors, at, personaId, seeds);
+    const at = { headSequence, revision, packContentHash, brought: visitors.brought };
+    const glance = glanceAt(live, at, visitor, seeds);
     if (glance !== undefined) this.#glanced.set(glance, memory);
     return glance;
   }
@@ -1188,17 +1188,14 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             worldId: request.command.target.worldId,
             spaceId: route.spaceId,
           };
-          const [cognition, visitors] = await asWorldOwner(
+          const [cognition, brought] = await asWorldOwner(
             client,
             request.authorization,
             request.command.target,
             async () =>
               [
                 await readPartitionCognition(client, key),
-                new PlaceVisitors(
-                  await possessionsAt(client, place, false),
-                  await placeBrought(client, place),
-                ),
+                await placeBrought(client, place),
               ] as const,
           );
           const locked = decodeLockedPartitionState(
@@ -1208,6 +1205,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             cognition,
           );
           const live = new LivePartition(locked.document);
+          const visitors = new PlaceVisitors(live, brought);
           const headSequence = BigInt(row.head_sequence as string);
           const simulationTime = BigInt(
             (row.aggregate as { simulationTime: string }).simulationTime,
@@ -1358,7 +1356,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     // Acts queued meanwhile stepped on top of this batch: the next write starts just after it.
     memory.written = live.at(-1)!.after;
     this.#settle();
-    memory.visitors.trim(memory.written.headSequence);
     this.batches.push(live.length);
     if (this.batches.length > BATCH_HISTORY) this.batches.shift();
     this.batchesWritten += 1;
@@ -1701,7 +1698,7 @@ function factsOf(
  * The memory after an act: the state, schedules and continuation `append_command` writes. An act that
  * ran on the live world left it there; any other act's state is decoded as a load decodes it.
  */
-function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId: CommandId): void {
+function applyAppend(memory: PlaceMemory, append: WorldCommandAppend): void {
   if (append.outcome === "committed" && append.clockPolicy !== undefined) {
     memory.clockPolicy = append.clockPolicy;
     memory.clockPolicyText = JSON.stringify(encodeCanonicalNode(append.clockPolicy));
@@ -1711,7 +1708,7 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId:
     memory.live.settle(false);
     return;
   }
-  memory.visitors.apply(append.events, commandId, memory.headSequence + 1n);
+  memory.visitors.apply(append.events);
   memory.headSequence += BigInt(append.events.length);
   memory.streamSequence += BigInt(append.events.length);
   // `append_command` stores `continuation ?? null`: a committed state without one has none.
@@ -1835,18 +1832,6 @@ function batchableRequest(request: JournalExecuteRequest): boolean {
       (request.command.payload as { confirmCommandId?: unknown } | null)?.confirmCommandId !==
         undefined
     )
-  );
-}
-
-/** The acts that read the place's possessions, as today's journal hands them over. */
-function readsPossessions(type: string): boolean {
-  return (
-    type.startsWith("containment.") ||
-    type === "object.retire" ||
-    type === "object.create" ||
-    type === "world.space.move" ||
-    type.startsWith("world.component.") ||
-    type.startsWith("world.entity.")
   );
 }
 
