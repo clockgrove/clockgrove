@@ -9,6 +9,7 @@ import type {
   WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import type { StoredEvent } from "../journal-reader.js";
+import type { ControlRecord } from "../world-command/record.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import type { VisitorAct } from "./act.js";
 import type { VisitorOffer, VisitorScene } from "./offers.js";
@@ -67,6 +68,13 @@ export interface VisitorCommand {
   readonly payload: VisitorPayload;
   readonly installed: InstalledVisitorPolicy;
   readonly personaId: WorldPersonaId;
+}
+
+/** An act the rules allow, as it would be appended (`VisitorAct.append`), with nothing written. */
+export interface JudgedAct {
+  readonly type: string;
+  readonly payload: object | null;
+  readonly record: ControlRecord;
 }
 
 /** Where a visitor stands as their act's reads are gathered. */
@@ -129,6 +137,8 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
   readonly recordedDenials?: readonly string[];
   /** Reads a command, or `undefined` when it isn't one of this family's. */
   decode(command: VisitorCommand): DecideVisitorAct<VisitorFamilies[Id]> | undefined;
+  /** The ordinary command one of this family's carries, whose act `VisitorAct.carried` is. */
+  carries?(command: Pick<VisitorCommand, "payload">): Pick<VisitorCommand, "type" | "payload">;
   /**
    * The things the act names, read with what they hold, those read with their whole room (`things`),
    * and the spaces it reaches besides the visitor's own, when it reads only those. A family without it, or an answer of `undefined`, reads the world whole.

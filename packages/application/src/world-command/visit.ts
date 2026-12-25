@@ -4,10 +4,17 @@ import { type PlaceSeeds, type VisitorSenses, visitorStops, withAmounts } from "
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { withdrawal } from "../visitor/families.js";
-import type { InstalledVisitorPolicy, VisitorPayload } from "../visitor/family.js";
+import type {
+  InstalledVisitorPolicy,
+  JudgedAct,
+  VisitorDeclined,
+  VisitorFamily,
+  VisitorPayload,
+} from "../visitor/family.js";
 import type { ListedInvitations } from "../visitor/offers.js";
 import { textsIn } from "../visitor/reading.js";
 import { visitorFamilies } from "../visitor/registered.js";
+import { settleVisitorSenses } from "../visitor/senses.js";
 import type { AdmittedVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { WorldContinuationPendingError } from "./errors.js";
@@ -50,8 +57,15 @@ export function visitorPlace(
 ): PlaceSeeds | undefined {
   const personaId = request.authorityDecision.inputs.personaId!;
   const anchor = locked.visitorAnchor ?? undefined;
-  const { type, payload } = request.command;
-  const reads = admitted.family.reads?.(
+  // An act that carries another reads what that one reads.
+  const {
+    family,
+    command: { type, payload },
+  } = admitted.carried ?? {
+    family: admitted.family,
+    command: request.command,
+  };
+  const reads = family.reads?.(
     { type, payload: payload as VisitorPayload },
     { policy, anchor, personaId, world, behavior },
   );
@@ -112,18 +126,15 @@ export function runVisit(
         visitorDenial: "policy-denied",
       };
   }
-  const decided = admitted.decide(locked.visitorAnchor ?? null, { state, senses });
-  if (!decided.ok) {
-    const { visitorDenial, ...refusal } = refused(decided);
-    const recorded = family.recordedDenials?.includes(decided.code) ?? true;
-    return recorded ? { visitorDenial: decided.code, ...refusal } : refusal;
-  }
+  const anchor = locked.visitorAnchor ?? null;
+  const decided = admitted.decide(anchor, { state, senses });
+  if (!decided.ok) return declined(family, decided);
+  const carried = admitted.carried;
   const { inputs } = request.authorityDecision;
   const { commandId } = request.command;
-  const { spaceId } = decided;
   // What acts divided off or made is named and handled like the pack's own things.
   const policy = withAmounts(installed.policy, behavior.policy.amounts, state);
-  const act: VisitorAct = {
+  const actAt = (spaceId: SpaceId): VisitorAct => ({
     request,
     locked,
     behavior,
@@ -155,8 +166,59 @@ export function runVisit(
             ...append,
             perceptions: commandPerceptions(perception, state, after, append.events, commandId),
           },
+  });
+  const act = actAt(decided.spaceId);
+  if (!carried) return family.run(act, decided);
+  return family.run(
+    { ...act, carried: carriedBy(carried.family, carried.decide(anchor, act), actAt) },
+    decided,
+  );
+}
+
+/** An act its family declines before it runs, with the denial the journal keeps of it. */
+function declined(family: VisitorFamily, decision: VisitorDeclined): WorldCommandAppend {
+  const { visitorDenial: _, ...refusal } = refused(decision);
+  const recorded = family.recordedDenials?.includes(decision.code) ?? true;
+  return recorded ? { visitorDenial: decision.code, ...refusal } : refusal;
+}
+
+/** The ordinary act another carries, judged and run by its own family as if it had been sent alone. */
+function carriedBy(
+  family: VisitorFamily,
+  decided: ReturnType<AdmittedVisitorAct["decide"]>,
+  actAt: (spaceId: SpaceId) => VisitorAct,
+): NonNullable<VisitorAct["carried"]> {
+  if (!decided.ok) {
+    const refusal = declined(family, decided);
+    return { judge: () => ({ refused: refusal }), run: () => refusal };
+  }
+  const at = actAt(decided.spaceId);
+  return {
+    judge() {
+      let judged: JudgedAct | undefined;
+      const answer = family.run(
+        {
+          ...at,
+          perception: undefined,
+          perceiveEvents: (_after, append) => append,
+          append(type, payload, record = {}) {
+            judged = { type, payload, record };
+            const { settlement } = record;
+            const sensory =
+              settlement && settleVisitorSenses({ ...settlement, firstEventIndex: 0 });
+            return sensory && !sensory.ok
+              ? refused(sensory)
+              : { outcome: "committed", events: [], projectionDelta: null, stableResult: null };
+          },
+        },
+        decided,
+      );
+      if (answer.outcome !== "committed") return { refused: answer };
+      if (!judged) throw new TypeError("a carried act appends itself");
+      return judged;
+    },
+    run: () => family.run(at, decided),
   };
-  return family.run(act, decided);
 }
 
 /** The world's own `visitor.withdrawn`: the journal's check says whether it may. */
