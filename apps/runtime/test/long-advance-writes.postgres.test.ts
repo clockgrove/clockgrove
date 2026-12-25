@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 25
+// test-seconds: 28
 // test-claim: A chunk of a long advance sends each decision's captured input as what changed since
 //   the last one, in statements of a bounded size, and every decision replays exactly from the record
 
