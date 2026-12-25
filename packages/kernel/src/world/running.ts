@@ -139,6 +139,7 @@ import type {
 import { MAX_TIME } from "./limits.js";
 import { executeWorldKernel } from "./nested.js";
 import { commandRefusal, processCommandId, processWorldIdentity } from "./processes.js";
+import { withoutHoldings } from "./results.js";
 import { chooseRoutine, sameAction } from "./routine.js";
 import { decisionSchedule, decisionsOf, dispatchWorldDecision } from "./schedules.js";
 import { coverChanges, leavesStart, shelterAt, startLocation, walkLocationAt } from "./shelter.js";
@@ -2510,7 +2511,7 @@ export function runWorld(
           schemaVersion: 1,
           evaluator: { name: UTILITY_SCORER, version: UTILITY_SCORER_VERSION },
           manifest: pack,
-          state: scoringState,
+          state: withoutHoldings(scoringState),
           actorId: actor.objectId,
           commandId: decodeOpaqueId(
             (drain.dispatched as ScheduledKernelInput).commandId,

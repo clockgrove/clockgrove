@@ -57,6 +57,14 @@ For a pack [ecology envelope control](../../packages/world-pack-sdk/docs/ecology
 pass its declared `controls[measure]` rule ID. The switch neither changes the envelope nor repairs
 an out-of-envelope measurement, which stays reportable.
 
+## Private holdings
+
+`ReadHoldings` accepts `{ schemaVersion: 1 }` in the same command envelope and requires
+`runtime:world-inspect`, which guests never have. Its result's `value.holdings` lists every deck of
+[private holdings](../../packages/domain/docs/private-holdings.md) with its hands and pile, by piece
+`id` and `name`. It changes nothing in the world, commits one `HoldingsRead` event naming who read
+them, and works while the world is paused. The causal inspector shows that event but withholds the result.
+
 ## Timeline clock controls
 
 These command types use the same `CommandEnvelope` transport, encoded with `encodeCanonicalNode`
@@ -283,4 +291,4 @@ Hosted alarm delivery, queue delivery and cross-space transfer are not covered.
 
 [Promises](../../packages/kernel/docs/tell.md#deadline-promises).
 
-[word-budget]: # (2372)
+[word-budget]: # (2443)

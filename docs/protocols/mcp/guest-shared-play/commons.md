@@ -6,4 +6,6 @@
 
 `shared_games` reads your [games](../../../../packages/domain/docs/games.md#reading-and-acting): players, score, what ends them.
 
-[word-budget]: # (23)
+`shared_commons` also shows, passes or plays a [private piece](../../../../packages/domain/docs/private-holdings.md#acts).
+
+[word-budget]: # (31)

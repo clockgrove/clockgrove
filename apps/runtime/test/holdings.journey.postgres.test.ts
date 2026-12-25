@@ -1,0 +1,361 @@
+// test-tier: 1
+// test-seconds: 40
+// test-claim: In a town, a recorded holdings playtest passes with its own inputs; a hand and a role are
+//  dealt to their holder alone, marked private in their answers and found in no other guest's, no
+//  model prompt, no gazette and no public row; and the owner reads every hand on record.
+// test-reason: Only the served world shows every place a hidden piece could leak to.
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { decodeCanonicalNode } from "@clockgrove/application";
+import { encodeCanonicalNode } from "@clockgrove/contracts";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import { PLANTED, playtest } from "../../../packages/simulator/test/fixtures/holdings-playtest.js";
+import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import * as database from "../../../scripts/database/lib.mjs";
+import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { localWorldSource } from "../local/world-pack.js";
+import { guestScope, poster } from "./guest-shared-world.js";
+import { growersModel, HOUR, serving, wickerfold } from "./wickerfold-world.js";
+import { truthOf } from "./world-fixture.js";
+
+const DAY_MS = 1_200_000;
+/** The planted card and the roles, by name or id, wherever they are written. */
+const SECRET = /PLANTED-HOLDING-9Z|(?<=")planted(?=\\*")|SECRET-ROLE-\w+|secret-\w+/gu;
+const role = (id: string) => ({
+  id: `secret-${id}`,
+  name: `SECRET-ROLE-${id}`,
+  description: `Only you know: SECRET-ROLE-${id}.`,
+});
+const ended = { result: "neither" };
+const HOLDINGS = [
+  { id: "hand", stream: "weather", ...playtest.holdings },
+  {
+    id: "role",
+    stream: "weather",
+    pieces: ["wolf", "seer", "miller"].map(role),
+    deal: 1,
+    outside: "nothing",
+    game: "moot",
+  },
+];
+const GAMES = [
+  {
+    id: "moot",
+    name: "Moot",
+    about: "Who is who?",
+    players: { min: 2, max: 2 },
+    start: { on: "players" },
+    endings: [
+      {
+        id: "dusk",
+        name: "Dusk",
+        how: "A thousand hours pass.",
+        says: "Dusk falls on the moot.",
+        when: { is: "elapsed", ms: 1000 * HOUR },
+        ...ended,
+      },
+    ],
+  },
+];
+
+/** Wickerfold, whose visitors hold cards and whose moot deals roles, written under `directory`. */
+async function holdingsPack(directory: string) {
+  const pack = path.join(directory, "pack");
+  await cp(wickerfold, pack, { recursive: true });
+  const read = async (name: string) =>
+    decodeResource(await readFile(path.join(pack, name)), name) as any;
+  const write = async (name: string, value: unknown) => {
+    const bytes = encodeResource(value);
+    await writeFile(path.join(pack, name), bytes);
+    return sha256Hex(bytes);
+  };
+  const manifest = await read("manifest.json");
+  const change = async (id: string, file: string, changed: (policy: any) => object) => {
+    const name = `resources/policies/${file}.json`;
+    const policy = manifest.policies.find((item: { id: string }) => item.id === id);
+    policy.sha256 = await write(name, changed(await read(name)));
+  };
+  const gazette = { name: "The Wickerfold Leaf", masthead: "All that the green saw." };
+  await change("wick.visitors", "visitors", (policy) => ({
+    ...policy,
+    holdings: HOLDINGS,
+    games: GAMES,
+    gazette,
+  }));
+  // A short day, which its growers' working hours would not fit.
+  await change("wick.behavior", "behavior", (behavior) => {
+    const { environment, utility } = behavior.policy;
+    environment.dayLengthMs = BigInt(DAY_MS);
+    environment.phases = [{ ...environment.phases[1], startMs: 0n }];
+    delete utility.work;
+    return behavior;
+  });
+  await write("manifest.json", manifest);
+  // The seeding the pack's changed files give.
+  await write("manifest.json", (await localWorldSource(pack, "holdings")).manifest);
+  return pack;
+}
+
+type Guest = { readonly token: string; readonly personaId: string };
+type Piece = { readonly id: string; readonly name: string; readonly private?: true };
+type Item = { readonly private?: true; readonly text?: string; readonly eventIds: string[] };
+
+it("shows a hand and a role to their holder alone, and to the owner on record", {
+  timeout: 300_000,
+}, async ({ onTestFinished }) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "holdings-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const prompts: string[] = [];
+  const model = await growersModel((_asked, prompt) => {
+    prompts.push(prompt);
+    return { reply: "Cards? I keep to my beds.", command: null };
+  }, onTestFinished);
+  const workerScript = bundleLocalWorker(directory);
+  const pack = await holdingsPack(directory);
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const serve = serving(fixture, workerScript, pack, path.join(directory, "g"), model.origin);
+    const sql = truthOf(fixture);
+    await serve("provision", async (world, call) => {
+      const post = poster(world.origin);
+      /** Everything each guest was ever answered, by their token. */
+      const answers = new Map<string, unknown[]>();
+      const ask = async (who: Guest, tool: string, args: object = {}) => {
+        const { value } = await call(tool, { token: who.token, ...args });
+        answers.set(who.token, [...(answers.get(who.token) ?? []), value]);
+        return value;
+      };
+      const join = async () => {
+        const { value } = await call("shared_join");
+        answers.set(value.token, [value]);
+        return value as Guest;
+      };
+      const [ada, bo, cal] = [await join(), await join(), await join()];
+      const nameOf = ({ personaId }: Guest) =>
+        `Guest ${personaId.slice("persona-guest-".length, "persona-guest-".length + 6)}`;
+      const holding = async (who: Guest) =>
+        (await ask(who, "shared_look")).holding as {
+          pieces: Piece[];
+          others?: { id: string; name: string; count: number }[];
+        };
+      const told = async (who: Guest) =>
+        ((await ask(who, "shared_wait")).items as Item[]).filter(({ text }) =>
+          /piece|dealt|showed|passed|played/u.test(text ?? ""),
+        );
+      const act = async (
+        who: Guest,
+        { kind, ...args }: { kind: string; [field: string]: unknown },
+      ) => (await ask(who, "shared_commons", { kind, ...args })).outcome;
+      const done = { status: "committed" };
+
+      // Each is dealt their own two, marked as theirs alone, and is told only how many the others hold.
+      const hands = [await holding(ada), await holding(bo), await holding(cal)];
+      expect(new Set(hands.flatMap(({ pieces }) => pieces.map(({ id }) => id))).size).toBe(6);
+      expect(hands.flatMap(({ pieces }) => pieces)).toEqual(
+        Array.from({ length: 6 }, () => expect.objectContaining({ private: true })),
+      );
+      const others = (counts: [Guest, number][]) =>
+        expect.arrayContaining(
+          counts.map(([who, count]) => ({ id: who.personaId, name: nameOf(who), count })),
+        );
+      expect(hands[2]!.others).toEqual(others([[ada, 2], [bo, 2]])); // biome-ignore format: a row
+      for (const who of [ada, bo, cal]) await told(who);
+
+      // The recorded playtest, its inputs as they were.
+      const [first, second] = hands[0]!.pieces as [Piece, Piece];
+      const names = [first.name, second.name] as const;
+      const [show, pass, play] = playtest.acts([first.id, second.id], bo.personaId);
+      expect(await act(ada, show)).toMatchObject(done);
+      expect((await holding(ada)).pieces).toEqual([first, second]);
+      expect(await act(ada, pass)).toMatchObject(done);
+      expect((await holding(ada)).pieces).toEqual([first]);
+      expect(await act(ada, play)).toMatchObject(done);
+      expect((await holding(ada)).pieces).toEqual([]);
+      const news = playtest.told(names, nameOf(ada), nameOf(bo));
+      const heard = { bo: await told(bo), cal: await told(cal) };
+      expect(heard.bo.map(({ text, private: alone }) => [text, alone])).toEqual([
+        ...news.bo.map((text) => [text, true]),
+        [news.all, undefined],
+      ]);
+      expect(heard.cal.map(({ text, private: alone }) => [text, alone])).toEqual(
+        [...news.cal, news.all].map((text) => [text, undefined]),
+      );
+      expect((await holding(bo)).pieces).toContainEqual(second);
+      expect((await holding(cal)).others).toEqual(others([[bo, 3]]));
+      const { code, reason } = playtest.refusal;
+      const refusal = { status: "refused", code, reason };
+      const others3 = (await holding(bo)).pieces;
+      expect(await act(ada, play)).toMatchObject(refusal);
+      expect(await act(ada, { ...play, pieceId: others3[0]!.id })).toMatchObject(refusal);
+      expect(await act(ada, { ...show, pieceId: "nothing" })).toMatchObject(refusal);
+      // Opened again, what one was shown is still theirs alone, and an onlooker's id opens no more.
+      const opened = await ask(bo, "shared_open", { eventIds: heard.bo[0]!.eventIds });
+      expect(opened.events).toMatchObject([{ private: true, text: news.bo[0] }]);
+      const looked = await ask(cal, "shared_open", { eventIds: heard.bo[0]!.eventIds });
+      expect(looked.events).toMatchObject([{ text: news.cal[0] }]);
+      const kept = [second, ...others3].filter(({ id }) => id !== first.id);
+      const calKnows = JSON.stringify(answers.get(cal.token));
+      for (const { id, name } of kept) {
+        expect(calKnows).not.toContain(`"${id}"`);
+        expect(calKnows).not.toContain(name);
+      }
+
+      // A moot deals its two players a role each; nobody else can tell that they have one.
+      expect(await act(ada, { kind: "game-start", game: "moot" })).toMatchObject(done);
+      const { playing } = await ask(ada, "shared_games");
+      const gameId = playing[0].id;
+      const invite = { kind: "game-invite", gameId, personaId: bo.personaId };
+      expect(await act(ada, invite)).toMatchObject(done);
+      expect(await act(bo, { kind: "game-join", gameId })).toMatchObject(done);
+      const roleOf = async (who: Guest) =>
+        (await holding(who)).pieces.find(({ id }) => id.startsWith("secret-"));
+      const [wolf, seer] = [(await roleOf(ada))!, (await roleOf(bo))!];
+      expect([wolf.private, seer.private, await roleOf(cal)]).toEqual([true, true, undefined]);
+      expect(wolf.id).not.toBe(seer.id);
+
+      // Everyone looks, waits, talks and asks everywhere a guest can, a finished day's paper included.
+      const scope = await guestScope(world.origin, ada.token);
+      const advanced = { ...scope, throughMs: DAY_MS + 1 };
+      const advance = async () => {
+        const path = new URL(world.clock.advance).pathname;
+        const response = await post(path, advanced, world.owner.credential);
+        return ((await response.json()) as { complete?: boolean }).complete === true;
+      };
+      await expect.poll(advance, { timeout: 60_000 }).toBe(true);
+      const found = (value: unknown) =>
+        [...new Set(JSON.stringify(value).match(SECRET) ?? [])].sort();
+      for (const who of [ada, bo, cal]) {
+        for (const tool of ["shared_look", "shared_wait", "shared_games", "shared_who_left"])
+          await ask(who, tool);
+        const text = "Who holds what?";
+        const talk = await ask(who, "shared_talk", { personId: "wick.bettany", text });
+        expect(talk.outcome.status).toBe("committed");
+      }
+      const paper = await call("gazette", { day: 1 });
+      expect([paper.error, found(paper.value)]).toEqual([false, []]);
+      const reads = async (token: string, paths: Record<string, object>, status = 200) => {
+        for (const [name, more] of Object.entries(paths)) {
+          const body = { version: 1, ...scope, ...more };
+          const response = await post(`/v1/runtime/${name}`, body, token);
+          const answer = await response.text();
+          expect([name, response.status, found(answer)]).toEqual([name, status, []]);
+        }
+      };
+      const [shown] = heard.cal[0]!.eventIds as [string];
+      const page = { name: "visitor.place", cursor: null, maxEvents: 100 };
+      await reads(cal.token, {
+        "visitors/look": {},
+        "visitors/context": {},
+        "visitors/map": {},
+        "visitors/events": { scope: { version: 1, ...scope }, ...page },
+        "visitors/games": {},
+      });
+      await reads(world.owner.credential, {
+        scene: {},
+        "world-day-feed": { day: "1" },
+        why: { eventId: shown.replace(/\d+$/u, "0") },
+      });
+      // Of the private event itself there is nothing to ask why.
+      await reads(world.owner.credential, { why: { eventId: shown } }, 404);
+      const ofRole = ({ id, name }: Piece) => [id, name];
+      expect(found(answers.get(ada.token))).toEqual(ofRole(wolf).sort());
+      expect(found(answers.get(bo.token))).toEqual([PLANTED, "planted", ...ofRole(seer)].sort());
+      expect(found(answers.get(cal.token))).toEqual([]);
+      expect(prompts.length).toBeGreaterThanOrEqual(3);
+      expect(found(prompts)).toEqual([]);
+
+      // The owner's own command reads every hand and pile, and the journal says that they did.
+      const command = async (credential: string, type: string) => {
+        const commandId = crypto.randomUUID();
+        const { spaceId: _space, ...target } = scope as typeof world.scope;
+        const body = {
+          schemaVersion: 1,
+          commandId,
+          type,
+          target: { version: 1, ...target, kind: "world", id: target.worldId },
+          expected: {},
+          issuedAt: new Date().toISOString(),
+          context: { version: 1, correlationId: commandId, requestId: commandId },
+          attribution: { effectiveActorId: world.owner.principalId, causalRootActionId: commandId },
+          payload: { schemaVersion: 1 },
+        };
+        const [routingEpoch, authorityEpoch] = ["1", "1"];
+        const response = await post(
+          "/v1/runtime/commands",
+          {
+            ...{ schemaVersion: 1, ...scope, routingEpoch, authorityEpoch },
+            command: encodeCanonicalNode(body as never),
+          },
+          credential,
+        );
+        return { commandId, status: response.status, text: await response.text() };
+      };
+      const refused = await command(cal.token, "ReadHoldings");
+      expect([refused.status, found(refused.text)]).toEqual([403, []]);
+      const read = await command(world.owner.credential, "ReadHoldings");
+      expect(read.status).toBe(200);
+      const { value } = decodeCanonicalNode(JSON.parse(read.text)) as any;
+      const whose = (holding: string) =>
+        value.holdings
+          .find((deck: { holding: string }) => deck.holding === holding)
+          .hands.map((hand: { personaId: string; pieces: Piece[] }) => [
+            hand.personaId,
+            hand.pieces.map(({ id }) => id),
+          ]);
+      expect(whose("role")).toEqual([[ada.personaId, [wolf.id]], [bo.personaId, [seer.id]]]); // biome-ignore format: a row
+      expect(whose("hand")).toHaveLength(3);
+      expect(
+        await sql(`SELECT string_agg(principal_id || payload::text, ',') FROM clockgrove.events
+          WHERE event_type='HoldingsRead'`),
+      ).toBe(`${world.owner.principalId}{}`);
+      // An inspector is shown that it was read, never again what it said.
+      const chain = await post(
+        "/v1/runtime/causal-chain",
+        { schemaVersion: 1, ...scope, commandId: read.commandId },
+        world.owner.credential,
+      );
+      const inspected = await chain.text();
+      expect([chain.status, inspected.includes("HoldingsRead"), found(inspected)]).toEqual([
+        200,
+        true,
+        [],
+      ]);
+      const journal = async (body: object) =>
+        (await (
+          await post(
+            "/v1/runtime/journal",
+            { schemaVersion: 1, ...scope, ...body },
+            world.owner.credential,
+          )
+        ).json()) as Record<string, unknown>;
+      const { journalHead } = await journal({});
+      const replayed = await journal({ replayTo: journalHead });
+      expect(replayed.replay).toMatchObject({ status: "replayed", matchesLive: true });
+      expect(found(replayed)).toEqual([]);
+
+      // Nor is it anywhere in the database, graph and memories included, beyond the private events, the
+      // state itself and the receipt of the owner's read.
+      const tables = JSON.parse(
+        await sql(`SELECT json_agg(DISTINCT format('%I.%I', table_schema, table_name))
+          FROM information_schema.tables
+          WHERE table_schema LIKE 'clockgrove%' AND table_type='BASE TABLE'`),
+      ) as string[];
+      const known: Record<string, string> = {
+        "clockgrove.events": "event_type<>'visitor.holding'",
+        "clockgrove.command_receipts": `command_id<>'${read.commandId}'`,
+      };
+      const holds = await sql(
+        tables
+          .map(
+            (table) => `SELECT '${table}' AS held FROM ${table} AS t
+              WHERE to_jsonb(t)::text ~ 'PLANTED-HOLDING|"planted"|SECRET-ROLE|secret-'
+                AND ${known[table] ?? "true"} GROUP BY 1`,
+          )
+          .join(" UNION ALL "),
+      );
+      expect(holds.split("\n").sort()).toEqual(["clockgrove.partition_states"]);
+    });
+  });
+});

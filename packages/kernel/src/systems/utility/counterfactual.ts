@@ -22,7 +22,10 @@ export interface CapturedUtilityDecision {
   readonly evaluator: { readonly name: string; readonly version: number };
   /** The complete pinned physical behavior manifest, including its policy and content hash. */
   readonly manifest: WorldBehaviorPack;
-  /** The exact integrated view passed to the scorer, before selection or arrival effects. */
+  /**
+   * The exact integrated view passed to the scorer, before selection or arrival effects,
+   * without what players hold unseen, which no scorer reads.
+   */
   readonly state: WorldState;
   readonly actorId: ObjectId;
   readonly commandId: CommandId;

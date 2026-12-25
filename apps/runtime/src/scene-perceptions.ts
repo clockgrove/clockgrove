@@ -382,19 +382,20 @@ function describeHolding(
       modality: "sound",
       text: `${who} played ${the(fact.piece)}.`,
     } as const;
+  const did = fact.action === "shown" ? "showed" : fact.action;
   if (samePerson(fact.to, reader))
     return {
       own: false,
       alone: true,
       modality: "sight",
-      text: `${who} ${fact.action} you ${the(fact.piece)}.`,
+      text: `${who} ${did} you ${the(fact.piece)}.`,
     } as const;
   const to = publicVisitor(fact.to.personaId as WorldPersonaId).name;
   return {
     own,
     alone: own,
     modality: "sight",
-    text: `${who} ${fact.action} ${to} ${own ? the(fact.piece) : "something hidden"}.`,
+    text: `${who} ${did} ${to} ${own ? the(fact.piece) : "something hidden"}.`,
   } as const;
 }
 

@@ -955,7 +955,7 @@ visitor is, never by how anyone came by it.
 
 ## Holdings
 
-When the policy's game declares [holdings](../../world-pack-sdk/docs/visitors.md#holdings), pass
+When the policy's game declares [holdings](../../world-pack-sdk/docs/visitors.md#private-game-holdings), pass
 the seeded bundle's `randomState` as the definition's `randomState`, or creating the world throws.
 Each `start` shuffles the pieces with draws from the pack's stream, from where the previous game
 of this world left it, and deals the starter `deal` pieces. The world's `dealt()` says where the
