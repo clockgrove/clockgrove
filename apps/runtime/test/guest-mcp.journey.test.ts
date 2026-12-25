@@ -241,10 +241,10 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
   const b = await guest(world, "2025-11-25");
   for (const player of [a, b]) {
     const { tools } = await player.client.listTools();
-    const appTools = tools.filter(({ name }) =>
-      ["view_act", "view_perceptions", "view_state"].includes(name),
-    );
+    const appTools = tools.filter(({ _meta }) => _meta?.ui !== undefined);
     expect(appTools.map(({ name }) => name).sort()).toEqual([
+      "game_media_send",
+      "shared_media_send",
       "view_act",
       "view_perceptions",
       "view_state",
@@ -261,7 +261,6 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       "game_media",
       "game_media_bring",
       "game_media_delete",
-      "game_media_page",
       "gazette",
       "hint",
       "invite",
@@ -287,7 +286,6 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
         "media",
         "media_bring",
         "media_delete",
-        "media_page",
         "open",
         "play",
         "plot",
