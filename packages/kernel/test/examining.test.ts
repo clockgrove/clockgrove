@@ -7,12 +7,13 @@ import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldEntity } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
-  canCount,
   countedAmounts,
+  countedHandle,
   emptyVisitorSenses,
   examineThing,
   examiningWitnesses,
   lookAsVisitor,
+  withAmounts,
 } from "../src/index.js";
 import { mover } from "./spatial.scenario.js";
 
@@ -110,17 +111,44 @@ it("counts what is held only by a sense that reaches it", () => {
     holder: { kind: "persona", personaId: me },
   }));
   const flock = logs("flock", 5, { needs: {} } as never);
-  const current = { state: { entities: [logs("pile", 17), flock] }, possessions } as never;
+  const current = { state: { entities: [logs("pile", 17), flock] }, possessions } as {
+    state: never;
+    possessions: never;
+  };
+  const here = { spaceId: zone, personaId: me, senses: emptyVisitorSenses };
   const counted = (lit: boolean, ...own: object[]) => {
-    const policy = map(false, ...own);
-    return countedAmounts(policy, current, me, (held) => canCount(policy, held, lit)).map(
-      ({ count }) => count,
-    );
+    const { entities, ...rest } = map(!lit, ...own) as { entities: object[] };
+    const policy = { ...rest, entities: [...entities, thing("flock")] } as never;
+    return countedAmounts(policy, current, me, (held) =>
+      countedHandle(policy, current.state, here, held),
+    ).map(({ count }) => count);
   };
   const body = (...senses: string[]) => fact("visitor", "senses", senses);
   expect([counted(true), counted(false)]).toEqual([[17, 5], [17]]);
   expect([counted(true, body("touch")), counted(true, body("sight"))]).toEqual([[17], [17, 5]]);
   expect([counted(false, body("sight")), counted(true, body("hearing"))]).toEqual([[], []]);
+});
+
+it("names an amount by its number only to a body that can count it there", () => {
+  const made = { made: true } as const;
+  const entities = [
+    logs("one", 1, made),
+    logs("two", 2, made),
+    logs("alone", 1, { ...made, individual: { name: "log" } }),
+    logs("dolly", 1, { ...made, individual: { name: "Dolly" } }),
+  ];
+  const names = (lit: boolean, ...senses: string[]) => {
+    const policy = map(false, fact("visitor", "senses", senses)) as Parameters<
+      typeof withAmounts
+    >[0];
+    return withAmounts(policy, policy.amounts, { entities }, lit).heaps?.map(({ name }) => name);
+  };
+  const [counted, alike] = [
+    ["log", "logs", "log", "Dolly"],
+    ["logs", "logs", "logs", "Dolly"],
+  ];
+  expect([names(true, "sight"), names(true, "touch")]).toEqual([counted, counted]);
+  expect([names(true, "hearing", "smell"), names(false, "sight", "touch")]).toEqual([alike, alike]);
 });
 
 it("is seen by every living character there", () => {

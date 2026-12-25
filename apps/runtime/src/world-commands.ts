@@ -635,7 +635,8 @@ function sightOf(
   brought: PlaceGlance["brought"],
 ) {
   const standing = standingOf(installed, view, personaId);
-  const policy = seenMap(installed, { state, personaId, anchor: standing.anchor, brought });
+  const { anchor, observer } = standing;
+  const policy = seenMap(installed, { state, personaId, anchor, senses: observer.senses, brought });
   const { possessions, beside } = view;
   return { policy, ...standing, possessions, beside, brought };
 }
@@ -667,8 +668,8 @@ export class PostgreSqlCommandOwner {
     scope: Parameters<PostgreSqlWorldOwnerReader["installedFacts"]>[1],
     resources: Parameters<typeof installedVisitors>[0],
   ) {
-    const installed = installedVisitors(resources);
     const facts = await this.reader.installedFacts(authorization, scope, resources);
+    const installed = installedVisitors(resources, facts);
     if (!facts.length) return installed;
     indexVisitorMap({ ...installed.policy, facts });
     return { ...installed, facts };

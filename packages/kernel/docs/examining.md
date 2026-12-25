@@ -31,8 +31,11 @@ Each fact comes with the senses that told it:
 The body fact `senses` limits a visitor to those it lists; without it they have all of them. A
 character is seen, never handled. To a visitor without sight, a look names what is there and
 describes none of it. A look gives an exact count (`counted`), and what can be made from those counts
-(`makes`), only of held amounts whose number looking closely would tell (`canCount`). So the look
-beside the answer tells no more than the answer.
+(`makes`), only of held amounts whose number looking closely would tell, under the handle it takes
+(`countedHandle`): none for a thing the light shows only as its group. What acts divided off or made
+is called `one` or `many` by its number only in the light, to a body that can count it. Anyone else
+knows it as `many`, in the look, the answer and what they name. So the look tells no more than the
+answer. Nor is a body without sight told what others there do in sight alone.
 
 ## What is not told
 

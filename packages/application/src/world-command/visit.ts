@@ -1,6 +1,12 @@
 import type { AttributionEnvelope, ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
-import { type PlaceSeeds, type VisitorSenses, visitorStops, withAmounts } from "@clockgrove/kernel";
+import {
+  type PlaceSeeds,
+  type VisitorSenses,
+  visitorDark,
+  visitorStops,
+  withAmounts,
+} from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { withdrawal } from "../visitor/families.js";
@@ -122,7 +128,8 @@ export function runVisit(
   const { commandId } = request.command;
   const { spaceId } = decided;
   // What acts divided off or made is named and handled like the pack's own things.
-  const policy = withAmounts(installed.policy, behavior.policy.amounts, state);
+  const lit = !visitorDark(installed.policy, spaceId, state, senses);
+  const policy = withAmounts(installed.policy, behavior.policy.amounts, state, lit);
   const act: VisitorAct = {
     request,
     locked,
