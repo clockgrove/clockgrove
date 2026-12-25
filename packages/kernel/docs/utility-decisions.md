@@ -41,8 +41,8 @@ self-attribution/non-ids refuse. Evidence counts unless that actor died before `
 
 `utility` replaces `chooseRoutine` with registry candidates (`stay@1`, `seek-food@1`,
 `seek-water@1`, `seek-shelter@1`; scorer `clockgrove.routine-utility@1`): `stay`, then active
-food, water and shelter targets in ObjectId order: in the actor's space, evidenced, or of
-the first 128.
+food, water and shelter targets by ObjectId: evidenced, in the actor's space, or
+among the first 128.
 Optional [`resourceModalities`](../../world-pack-sdk/docs/source-and-compatibility.md) extend food
 and water detection for this decision only. One local sense must provide full detail
 under the audience policy, regardless of subscriptions.
@@ -56,7 +56,7 @@ Destinations rank Personality favourites minus aversions, then capped belief con
 Return ties use ObjectId; investigate/leave draws. Sight or effective cognition is required;
 candidates record `perceived`, `remembered`, `expectation`, evidence refs.
 Scoring caches destination plans; trial/material calls remain independent.
-Routine arrivals never eat. Counterfactuals restore captured streams.
+Arrivals never eat. Counterfactuals restore captured streams.
 
 `utility.familySafety` uses canonical lifecycle stages/parent links for living dependents and
 active living parents in the same space/frame. Positions at decision time trigger rendezvous

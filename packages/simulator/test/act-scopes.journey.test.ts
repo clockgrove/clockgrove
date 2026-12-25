@@ -285,9 +285,9 @@ it("passes time in the same steps at both sizes, more only for the events it bri
         const payload = { targetTime, maxInputs: 1_024, maxEvents: 4_096, ...lazy };
         const { outcome, steps } = run(world, `pass-${index}`, "world.advance", 1, payload);
         if (!outcome.ok) throw new Error(outcome.error.path);
-        const { events, schedules, updatedRandomState: randomState } = outcome.result;
+        const { access, events, schedules, updatedRandomState: randomState } = outcome.result;
         world = { ...world, schedules, randomState };
-        return { events: events.map(({ type }) => type), steps };
+        return { events: events.map(({ type }) => type), access, steps };
       },
     );
   });
