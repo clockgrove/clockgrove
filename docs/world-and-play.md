@@ -184,6 +184,7 @@ doesn't link here.
 - [packages/kernel/docs/containment.md](../packages/kernel/docs/containment.md): needs and growth settled up to a change of shelter
 - [packages/kernel/docs/ecology.md](../packages/kernel/docs/ecology.md): the order of growth, spoilage and weather at one time
 - [packages/kernel/docs/environment.md](../packages/kernel/docs/environment.md): day, night and weather
+- [packages/kernel/docs/examining.md](../packages/kernel/docs/examining.md): what looking closely at a thing tells, and who sees it
 - [packages/kernel/docs/executor.md](../packages/kernel/docs/executor.md): acts that leave the clock where it was
 - [packages/kernel/docs/lifecycle.md](../packages/kernel/docs/lifecycle.md): births, ages and deaths that fall due
 - [packages/kernel/docs/live-world.md](../packages/kernel/docs/live-world.md): needs settled up to the world's clock

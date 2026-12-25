@@ -58,6 +58,7 @@ export const PLANTED = { held: "Relic 4f2a", found: "Niche 9c1d" };
 export async function comeInAmounts(
   { manifest, resources }: FixtureSource,
   stacks: Readonly<Record<string, readonly [kind: string, quantity: number]>>,
+  recipes?: readonly object[],
 ) {
   const edit = async (list: "archetypes" | "policies", path: string, change: object) => {
     const bytes = encodeResource({
@@ -86,7 +87,11 @@ export async function comeInAmounts(
     archetypeId: `beacon.${archetype}-kind@1`,
   }));
   await edit("policies", path, {
-    policy: { ...policy, trading: { schemaVersion: 1 }, amounts: { schemaVersion: 1, kinds } },
+    policy: {
+      ...policy,
+      trading: { schemaVersion: 1 },
+      amounts: { schemaVersion: 1, kinds, ...(recipes && { recipes }) },
+    },
   });
 }
 

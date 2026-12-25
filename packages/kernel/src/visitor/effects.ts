@@ -80,16 +80,24 @@ function settle(
   };
 }
 
-export function describeUseCondition(condition?: UseCondition): string {
-  if (!condition) return "";
+/** What was done to a thing, one entry for each change its state records. */
+export function useConditions(condition: UseCondition = {}) {
   const grades = { 1: "light", 2: "moderate", 3: "deep" };
-  let text = condition.mark ? ` It bears a ${grades[condition.mark]} mark.` : "";
-  if (condition.opened) text += " It has been opened.";
-  if (condition.broken) text += " It is broken.";
-  if (condition.consumed) text += " It has been consumed.";
-  if (condition.bound) text += " The wound is bound.";
-  if (condition.lead) text += " It is on a lead.";
-  return text;
+  const { mark, opened, broken, consumed, bound, lead } = condition;
+  return [
+    ...(mark ? [{ value: "marked", words: `It bears a ${grades[mark]} mark.` }] : []),
+    ...(opened ? [{ value: "opened", words: "It has been opened." }] : []),
+    ...(broken ? [{ value: "broken", words: "It is broken." }] : []),
+    ...(consumed ? [{ value: "consumed", words: "It has been consumed." }] : []),
+    ...(bound ? [{ value: "bound", words: "The wound is bound." }] : []),
+    ...(lead ? [{ value: "led", words: "It is on a lead." }] : []),
+  ];
+}
+
+export function describeUseCondition(condition?: UseCondition): string {
+  return useConditions(condition)
+    .map(({ words }) => ` ${words}`)
+    .join("");
 }
 
 /** Replay the recorded condition without consulting current policy or recomputing force. */

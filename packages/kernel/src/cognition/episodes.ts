@@ -95,6 +95,15 @@ export function episodeSaliencePolicy(
         "visitor.sound": SALIENCE_POLICY.threshold + SALIENCE_POLICY.reducedPenalty,
       },
     };
+  if (sourceEventType === "visitor.examined")
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-visitor-examined-salience@1",
+      eventWeights: {
+        ...SALIENCE_POLICY.eventWeights,
+        "visitor.examined": SALIENCE_POLICY.threshold,
+      },
+    };
   if (sourceEventType === "belief.acted")
     return {
       ...SALIENCE_POLICY,

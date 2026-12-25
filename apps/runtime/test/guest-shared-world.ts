@@ -101,8 +101,12 @@ export async function startWorld(
   extra: {
     policy?: Record<string, unknown> | ((policy: VisitorPolicy) => Record<string, unknown>);
     dayLengthMs?: bigint;
+    /** The pack's plain facts, sorted by subject and fact. */
+    facts?: readonly object[];
     /** The things that come in amounts, by archetype. */
     stacks?: Parameters<typeof comeInAmounts>[1];
+    /** What those things can be made into. */
+    recipes?: readonly object[];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
     privateGameNow?: () => number;
     refereeScript?: LocalWorldOptions["refereeScript"];
@@ -119,8 +123,9 @@ export async function startWorld(
       ...(typeof extra.policy === "function" ? extra.policy(policy) : extra.policy),
     }));
     const { manifest, resources } = source;
-    const { dayLengthMs, stacks } = extra;
-    if (stacks) await comeInAmounts(source, stacks);
+    const { dayLengthMs, facts, stacks, recipes } = extra;
+    if (facts) manifest.facts = facts;
+    if (stacks) await comeInAmounts(source, stacks, recipes);
     if (dayLengthMs !== undefined) {
       const path = "policies/behavior.json";
       const behavior = decodeResource(resources[path]!, path) as {

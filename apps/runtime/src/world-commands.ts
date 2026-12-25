@@ -803,7 +803,8 @@ function sightOf(
   brought: PlaceGlance["brought"],
 ) {
   const standing = standingOf(installed, view, personaId);
-  const policy = seenMap(installed, { state, personaId, anchor: standing.anchor, brought });
+  const { anchor, observer } = standing;
+  const policy = seenMap(installed, { state, personaId, anchor, senses: observer.senses, brought });
   const { possessions, beside } = view;
   return { policy, ...standing, possessions, beside, brought };
 }
@@ -827,7 +828,7 @@ export class PostgreSqlCommandOwner {
     );
   }
   /**
-   * The visitors of a world where they handle things, with the pack's plain facts: what their loads
+   * The visitors of a world with the pack's plain facts: what looking closely tells, what their loads
    * are weighed by when it is `carrying`, and what a thing does used on a character.
    */
   private async factualVisitors(
@@ -835,9 +836,8 @@ export class PostgreSqlCommandOwner {
     scope: Parameters<PostgreSqlWorldOwnerReader["installedFacts"]>[1],
     resources: Parameters<typeof installedVisitors>[0],
   ) {
-    const installed = installedVisitors(resources);
-    if (!installed.policy.carrying && !installed.policy.mobility) return installed;
     const facts = await this.reader.installedFacts(authorization, scope, resources);
+    const installed = installedVisitors(resources, facts);
     if (!facts.length) return installed;
     indexVisitorMap({ ...installed.policy, facts });
     return { ...installed, facts };
@@ -850,7 +850,8 @@ export class PostgreSqlCommandOwner {
     const authorization = worldAuthorization(context);
     const state = await this.reader.hydrate(authorization, scope);
     const resources = await this.reader.installedResources(authorization, scope, "policies");
-    const installed = installedVisitors(resources);
+    const facts = await this.reader.installedFacts(authorization, scope, resources);
+    const installed = installedVisitors(resources, facts);
     if (installed.contentHash !== state.packContentHash)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     return {
@@ -975,9 +976,11 @@ export class PostgreSqlCommandOwner {
     const authorization = worldAuthorization(context);
     const head = await this.reader.head(authorization, scope);
     if (head === undefined) return undefined;
-    const { installed, resources, named } = await kept.pack(head.packContentHash, () =>
-      this.reader.installedResources(authorization, scope, "policies"),
-    );
+    const { installed, resources, named } = await kept.pack(head.packContentHash, async () => {
+      const resources = await this.reader.installedResources(authorization, scope, "policies");
+      const facts = await this.reader.installedFacts(authorization, scope, resources);
+      return { resources, facts };
+    });
     const { partitionId } = head;
     const visitor = {
       ...scope,
