@@ -41,7 +41,8 @@ self-attribution/non-ids refuse. Evidence counts unless that actor died before `
 
 `utility` replaces `chooseRoutine` with registry candidates (`stay@1`, `seek-food@1`,
 `seek-water@1`, `seek-shelter@1`; scorer `clockgrove.routine-utility@1`): `stay`, then active
-food, water and shelter targets in ObjectId order.
+food, water and shelter targets in ObjectId order: in the actor's space, evidenced, or of
+the first 128.
 Optional [`resourceModalities`](../../world-pack-sdk/docs/source-and-compatibility.md) extend food
 and water detection for this decision only. One local sense must provide full detail
 under the audience policy, regardless of subscriptions.
