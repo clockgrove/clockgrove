@@ -1,0 +1,531 @@
+-- Undo in a private world (issue 2172, docs/protocols/undo.md). The journal is never rewritten: an
+-- undo puts a stretch of it out of play, restores what the world's other stores held just before the
+-- act from the images kept here, and is then an event of its own.
+
+-- A world whose acts can be taken back, and how often it went back: `line` tells a rule firing on
+-- the new line from the same firing on the one left behind.
+CREATE TABLE clockgrove.undo_lines (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  timeline_id text NOT NULL,
+  line bigint DEFAULT 0 NOT NULL CHECK (line >= 0),
+  PRIMARY KEY (tenant_id, timeline_id),
+  UNIQUE (tenant_id, world_id),
+  FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds (tenant_id, world_id)
+);
+
+-- One player's act, and the moment just before it: `seen` is what had committed by then. A row
+-- written later, or by the act's own transaction, is after the point.
+CREATE TABLE clockgrove.undo_points (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  timeline_id text NOT NULL,
+  point_id bigint GENERATED ALWAYS AS IDENTITY,
+  principal_id text NOT NULL,
+  persona_id text,
+  command_id text,
+  -- Coming and going needs its player's agreement to be taken back, and is no act to take back.
+  entry boolean NOT NULL,
+  xid xid8 NOT NULL,
+  seen pg_snapshot NOT NULL,
+  acted_at timestamptz DEFAULT statement_timestamp() NOT NULL,
+  PRIMARY KEY (tenant_id, timeline_id, point_id),
+  FOREIGN KEY (tenant_id, timeline_id) REFERENCES clockgrove.undo_lines (tenant_id, timeline_id)
+);
+
+-- What one row held before a write: nothing, for a row the write added.
+CREATE TABLE clockgrove.undo_images (
+  tenant_id text NOT NULL,
+  timeline_id text NOT NULL,
+  image_id bigint GENERATED ALWAYS AS IDENTITY,
+  xid xid8 DEFAULT pg_current_xact_id() NOT NULL,
+  store text NOT NULL,
+  row_key jsonb NOT NULL,
+  was jsonb,
+  PRIMARY KEY (tenant_id, timeline_id, image_id),
+  FOREIGN KEY (tenant_id, timeline_id) REFERENCES clockgrove.undo_lines (tenant_id, timeline_id)
+);
+
+-- One open question to the players of a world: may the acts from `point_id` on be taken back?
+-- `agreed` holds each player who said yes, with the latest act there was when they did.
+CREATE TABLE clockgrove.undo_requests (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  timeline_id text NOT NULL,
+  request_id text NOT NULL,
+  point_id bigint NOT NULL,
+  asked_by text NOT NULL,
+  agreed jsonb NOT NULL CHECK (jsonb_typeof(agreed) = 'object'),
+  PRIMARY KEY (tenant_id, timeline_id),
+  FOREIGN KEY (tenant_id, timeline_id) REFERENCES clockgrove.undo_lines (tenant_id, timeline_id)
+);
+
+-- The stretches of a partition's journal that are out of play. Undos in a row share one row.
+CREATE TABLE clockgrove.taken_back (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  timeline_id text NOT NULL,
+  partition_id text NOT NULL,
+  after_sequence bigint NOT NULL,
+  through_sequence bigint NOT NULL,
+  CHECK (after_sequence >= 0 AND through_sequence > after_sequence),
+  PRIMARY KEY (tenant_id, timeline_id, partition_id, through_sequence),
+  FOREIGN KEY (tenant_id, timeline_id) REFERENCES clockgrove.undo_lines (tenant_id, timeline_id)
+);
+
+-- Rows that taken-back acts had added to records beside the journal, whole and out of play.
+CREATE TABLE clockgrove.taken_back_rows (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  timeline_id text NOT NULL,
+  entry_id bigint GENERATED ALWAYS AS IDENTITY,
+  store text NOT NULL,
+  held jsonb NOT NULL,
+  line bigint NOT NULL,
+  taken_back_at timestamptz DEFAULT statement_timestamp() NOT NULL,
+  PRIMARY KEY (tenant_id, timeline_id, entry_id),
+  FOREIGN KEY (tenant_id, timeline_id) REFERENCES clockgrove.undo_lines (tenant_id, timeline_id)
+);
+
+DO $$
+DECLARE one text;
+BEGIN
+  FOREACH one IN ARRAY ARRAY['undo_lines','undo_points','undo_images','undo_requests','taken_back','taken_back_rows'] LOOP
+    EXECUTE format('ALTER TABLE clockgrove.%I ENABLE ROW LEVEL SECURITY', one);
+    EXECUTE format('ALTER TABLE clockgrove.%I FORCE ROW LEVEL SECURITY', one);
+  END LOOP;
+END $$;
+-- The images and the points are read by the functions below alone.
+CREATE POLICY undo_lines_tenant ON clockgrove.undo_lines FOR SELECT TO clockgrove_runtime
+  USING (tenant_id = clockgrove.runtime_tenant_id());
+CREATE POLICY taken_back_tenant ON clockgrove.taken_back FOR SELECT TO clockgrove_runtime
+  USING (tenant_id = clockgrove.runtime_tenant_id());
+CREATE POLICY taken_back_rows_owner ON clockgrove.taken_back_rows FOR SELECT TO clockgrove_runtime
+  USING (clockgrove.runtime_can_access(tenant_id, 'operator_evidence'));
+GRANT SELECT ON clockgrove.undo_lines, clockgrove.taken_back, clockgrove.taken_back_rows TO clockgrove_runtime;
+
+-- The journal is `journal_events`. `events` is the journal in play, and every reader and writer uses
+-- it; a reader of the whole record names the table.
+ALTER TABLE clockgrove.events RENAME TO journal_events;
+CREATE VIEW clockgrove.events WITH (security_invoker = true) AS
+  SELECT * FROM clockgrove.journal_events AS event
+   WHERE (SELECT NOT EXISTS (SELECT FROM clockgrove.taken_back))
+      OR NOT EXISTS (
+        SELECT FROM clockgrove.taken_back AS gone
+         WHERE gone.tenant_id = event.tenant_id AND gone.timeline_id = event.timeline_id
+           AND gone.partition_id = event.partition_id
+           AND gone.through_sequence >= event.partition_sequence
+           AND gone.after_sequence < event.partition_sequence);
+GRANT SELECT, INSERT ON clockgrove.events TO clockgrove_runtime;
+
+-- Whether this transaction is restoring a world: `take_back` says so, and only the schema's owner may.
+-- Rows then go back to what they were, so the rules on how they may go forward do not apply.
+CREATE FUNCTION clockgrove.taking_back() RETURNS boolean
+LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
+  SELECT CASE WHEN current_user = pg_get_userbyid((SELECT nspowner FROM pg_namespace WHERE nspname = 'clockgrove'))
+    THEN coalesce(current_setting('app.taking_back', true) = pg_current_xact_id_if_assigned()::text, false) ELSE false END
+$$;
+REVOKE ALL ON FUNCTION clockgrove.taking_back() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.taking_back() TO clockgrove_runtime;
+
+-- The stores an undo restores, each after those its rows refer to, with their primary keys.
+CREATE FUNCTION clockgrove.undo_stores() RETURNS TABLE(place bigint, store text, keys text[])
+LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
+  SELECT named.place, named.store, ARRAY(SELECT a.attname::text FROM pg_index i
+      CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, nth)
+      JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+     WHERE i.indrelid = ('clockgrove.' || named.store)::regclass AND i.indisprimary ORDER BY k.nth)
+    FROM unnest(ARRAY['partition_states', 'partition_state_rows', 'partition_schedules', 'partition_cognition',
+      'document_change_sets', 'actor_documents', 'actor_document_versions', 'actor_policy_bindings', 'actor_policy_retirements',
+      'actor_processes', 'actor_process_segments', 'cognitive_events', 'cognitive_search', 'cognitive_embeddings',
+      'actor_beliefs', 'actor_relationships', 'consolidation_jobs', 'consolidation_wake_inputs',
+      'actor_activation_policies', 'actor_activations', 'graph_nodes', 'graph_edges', 'graph_evidence', 'graph_claims',
+      'graph_proposals', 'graph_proposal_decisions', 'perception_cursors', 'rule_firings', 'rule_pass_cursors',
+      'media_writings', 'member_news_signals', 'conversation_sessions']) WITH ORDINALITY AS named(store, place)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.undo_stores() FROM PUBLIC;
+
+-- Keeps what each changed row held, for a world that can go back. A town has no line, and pays the
+-- one look for it. The shared lock holds an undo until this transaction has ended.
+CREATE FUNCTION clockgrove.record_undo_images() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  lines text[];
+BEGIN
+  IF NOT EXISTS (SELECT FROM clockgrove.undo_lines) THEN RETURN NULL; END IF;
+  IF TG_TABLE_NAME = 'media_writings' THEN
+    WITH kept AS (INSERT INTO clockgrove.undo_images (tenant_id, timeline_id, store, row_key, was)
+      SELECT l.tenant_id, l.timeline_id, TG_TABLE_NAME,
+             (SELECT jsonb_object_agg(k, to_jsonb(c) -> k) FROM unnest(TG_ARGV) AS k), CASE TG_OP WHEN 'INSERT' THEN NULL ELSE to_jsonb(c) END
+        FROM changed AS c JOIN clockgrove.undo_lines AS l USING (tenant_id, world_id) RETURNING tenant_id, timeline_id)
+    SELECT array_agg(DISTINCT tenant_id || '/' || timeline_id) INTO lines FROM kept;
+  ELSIF TG_TABLE_NAME = 'actor_process_segments' THEN
+    WITH kept AS (INSERT INTO clockgrove.undo_images (tenant_id, timeline_id, store, row_key, was)
+      SELECT l.tenant_id, l.timeline_id, TG_TABLE_NAME,
+             (SELECT jsonb_object_agg(k, to_jsonb(c) -> k) FROM unnest(TG_ARGV) AS k), CASE TG_OP WHEN 'INSERT' THEN NULL ELSE to_jsonb(c) END
+        FROM changed AS c JOIN clockgrove.actor_processes AS p USING (tenant_id, process_id)
+        JOIN clockgrove.undo_lines AS l ON (l.tenant_id, l.timeline_id) = (p.tenant_id, p.timeline_id) RETURNING tenant_id, timeline_id)
+    SELECT array_agg(DISTINCT tenant_id || '/' || timeline_id) INTO lines FROM kept;
+  ELSE
+    WITH kept AS (INSERT INTO clockgrove.undo_images (tenant_id, timeline_id, store, row_key, was)
+      SELECT l.tenant_id, l.timeline_id, TG_TABLE_NAME,
+             (SELECT jsonb_object_agg(k, to_jsonb(c) -> k) FROM unnest(TG_ARGV) AS k), CASE TG_OP WHEN 'INSERT' THEN NULL ELSE to_jsonb(c) END
+        FROM changed AS c JOIN clockgrove.undo_lines AS l USING (tenant_id, timeline_id) RETURNING tenant_id, timeline_id)
+    SELECT array_agg(DISTINCT tenant_id || '/' || timeline_id) INTO lines FROM kept;
+  END IF;
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('undo/' || line, 2172)) FROM unnest(lines) AS line ORDER BY line;
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.record_undo_images() FROM PUBLIC;
+
+-- A clock's owner marks the state row at every tick; only a change of the world itself is worth keeping.
+CREATE FUNCTION clockgrove.record_undo_state() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  lines text[];
+BEGIN
+  IF NOT EXISTS (SELECT FROM clockgrove.undo_lines) THEN RETURN NULL; END IF;
+  WITH kept AS (INSERT INTO clockgrove.undo_images (tenant_id, timeline_id, store, row_key, was)
+    SELECT l.tenant_id, l.timeline_id, TG_TABLE_NAME, (SELECT jsonb_object_agg(k, to_jsonb(c) -> k) FROM unnest(TG_ARGV) AS k), to_jsonb(c)
+      FROM changed AS c JOIN clockgrove.undo_lines AS l USING (tenant_id, timeline_id)
+      JOIN became AS b USING (tenant_id, timeline_id, partition_id)
+     WHERE (c.revision, c.state_hash, c.document_hash, c.clock_policy, c.continuation_hash, c.simulation_time)
+       IS DISTINCT FROM (b.revision, b.state_hash, b.document_hash, b.clock_policy, b.continuation_hash, b.simulation_time)
+    RETURNING tenant_id, timeline_id)
+  SELECT array_agg(DISTINCT tenant_id || '/' || timeline_id) INTO lines FROM kept;
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('undo/' || line, 2172)) FROM unnest(lines) AS line ORDER BY line;
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.record_undo_state() FROM PUBLIC;
+
+-- Every rule on how a followed store's rows may change steps aside while they go back, and each
+-- store's writes keep their images. A trigger added to one of them later must do the same, as
+-- `apps/runtime/test/private-world-undo.journey.postgres.test.ts` checks.
+DO $$
+DECLARE
+  held record;
+  made record;
+BEGIN
+  FOR made IN SELECT t.oid, t.tgname, t.tgrelid::regclass AS store, t.tgqual IS NOT NULL AS conditional FROM pg_trigger t
+      JOIN clockgrove.undo_stores() s ON t.tgrelid = ('clockgrove.' || s.store)::regclass
+     WHERE NOT t.tgisinternal AND (t.tgtype & 32) = 0 ORDER BY t.tgrelid::regclass::text, t.tgname LOOP
+    held := NULL;
+    SELECT pg_get_triggerdef(made.oid) AS def INTO held;
+    EXECUTE format('DROP TRIGGER %I ON %s', made.tgname, made.store);
+    EXECUTE CASE WHEN made.conditional THEN regexp_replace(held.def, ' WHEN \(', ' WHEN (NOT clockgrove.taking_back() AND ')
+      ELSE regexp_replace(held.def, ' EXECUTE FUNCTION ', ' WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION ') END;
+  END LOOP;
+  FOR held IN SELECT s.store, (SELECT string_agg(quote_literal(k), ', ' ORDER BY n) FROM unnest(s.keys) WITH ORDINALITY AS x(k, n)) AS keys
+      FROM clockgrove.undo_stores() s LOOP
+    EXECUTE format('CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.%I REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+      WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images(%s)', held.store, held.keys);
+    EXECUTE format('CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.%I REFERENCING OLD TABLE AS changed %s FOR EACH STATEMENT
+      WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.%I(%s)', held.store,
+      CASE held.store WHEN 'partition_states' THEN 'NEW TABLE AS became' ELSE '' END,
+      CASE held.store WHEN 'partition_states' THEN 'record_undo_state' ELSE 'record_undo_images' END, held.keys);
+    EXECUTE format('CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.%I REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+      WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images(%s)', held.store, held.keys);
+  END LOOP;
+END $$;
+
+-- A private world can go back from its first moment, whichever of its two rows is written last.
+CREATE FUNCTION clockgrove.open_undo_line() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  INSERT INTO clockgrove.undo_lines (tenant_id, world_id, timeline_id)
+    SELECT k.tenant_id, k.world_id, l.timeline_id FROM clockgrove_birth.kept_worlds k JOIN clockgrove.timelines l USING (tenant_id, world_id)
+     WHERE (k.tenant_id, k.world_id) = (NEW.tenant_id, NEW.world_id) AND l.parent_timeline_id IS NULL
+    ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.open_undo_line() FROM PUBLIC;
+CREATE TRIGGER timelines_undo_line AFTER INSERT ON clockgrove.timelines
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.open_undo_line();
+CREATE TRIGGER kept_worlds_undo_line AFTER INSERT ON clockgrove_birth.kept_worlds
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.open_undo_line();
+INSERT INTO clockgrove.undo_lines (tenant_id, world_id, timeline_id)
+  SELECT k.tenant_id, k.world_id, l.timeline_id FROM clockgrove_birth.kept_worlds k
+    JOIN clockgrove.timelines l ON (l.tenant_id, l.world_id) = (k.tenant_id, k.world_id) AND l.parent_timeline_id IS NULL
+  ON CONFLICT DO NOTHING;
+
+-- Drops what no kept point needs: `keep` points stay, the latest.
+CREATE FUNCTION clockgrove.trim_undo(t text, tl text, keep integer) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  oldest clockgrove.undo_points;
+BEGIN
+  DELETE FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND p.point_id NOT IN (
+    SELECT n.point_id FROM clockgrove.undo_points n WHERE (n.tenant_id, n.timeline_id) = (t, tl) ORDER BY n.point_id DESC LIMIT keep);
+  SELECT * INTO oldest FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl) ORDER BY p.point_id LIMIT 1;
+  DELETE FROM clockgrove.undo_images i WHERE (i.tenant_id, i.timeline_id) = (t, tl)
+    AND (oldest.point_id IS NULL OR i.xid <> oldest.xid AND pg_visible_in_snapshot(i.xid, oldest.seen));
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.trim_undo(text,text,integer) FROM PUBLIC;
+
+-- Marks the moment before a player's act. A decision is written with the place's locks held and
+-- before the act's events, so nothing of the act, and all before it, is in the snapshot.
+CREATE FUNCTION clockgrove.mark_undo_point() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  line clockgrove.undo_lines;
+  said text;
+  who text;
+  persona text;
+  acted text;
+  points integer;
+BEGIN
+  SELECT * INTO line FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (NEW.tenant_id, NEW.timeline_id);
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  IF TG_TABLE_NAME = 'authority_decisions' THEN
+    -- The bytes are canonical JSON, where a quotation mark of anyone's own words is escaped.
+    SELECT convert_from(r.command_bytes, 'UTF8') INTO said FROM clockgrove.command_receipts r
+     WHERE (r.tenant_id, r.command_id) = (NEW.tenant_id, NEW.command_id) AND r.status <> 'rejected';
+    who := NEW.inputs ->> 'principalId';
+    persona := NEW.attribution ->> 'personaId';
+    acted := NEW.command_id;
+    IF NEW.outcome <> 'allow' OR said IS NULL OR NEW.command_id LIKE 'trusted:%'
+      OR said LIKE '%["action",["record",[["kind",["string","undo%' THEN
+      RETURN NULL;
+    END IF;
+  ELSE
+    who := NEW.principal_id;
+    persona := NEW.persona_id;
+  END IF;
+  IF who IS NULL OR who LIKE 'system:%' THEN RETURN NULL; END IF;
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('undo/' || line.tenant_id || '/' || line.timeline_id, 2172));
+  INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, persona_id, command_id, entry, xid, seen)
+    VALUES (line.tenant_id, line.world_id, line.timeline_id, who, persona, acted,
+      coalesce(said ~ '\["type",\["string","visitor\.(join|leave)"\]\]', false), pg_current_xact_id(), pg_current_snapshot());
+  SELECT count(*) INTO points FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (line.tenant_id, line.timeline_id);
+  -- A hundred acts back, twice what issue 2172 asks for; trimmed a few at a time.
+  IF points = 1 OR points > 110 THEN PERFORM clockgrove.trim_undo(line.tenant_id, line.timeline_id, 100); END IF;
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.mark_undo_point() FROM PUBLIC;
+CREATE TRIGGER authority_decisions_undo_point AFTER INSERT ON clockgrove.authority_decisions
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.mark_undo_point();
+CREATE TRIGGER conversation_turn_fibers_undo_point AFTER INSERT ON clockgrove.conversation_turn_fibers
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.mark_undo_point();
+
+-- An act that was refused changed nothing, so there is nothing of it to take back.
+CREATE FUNCTION clockgrove.drop_undo_point() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  DELETE FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id, p.command_id) = (NEW.tenant_id, NEW.target_address ->> 'timelineId', NEW.command_id);
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.drop_undo_point() FROM PUBLIC;
+CREATE TRIGGER command_receipts_undo_point AFTER UPDATE ON clockgrove.command_receipts
+  FOR EACH ROW WHEN (NEW.status = 'rejected') EXECUTE FUNCTION clockgrove.drop_undo_point();
+
+-- Erased words never come back: deleting media from a world ends undo to before the deletion, and
+-- takes the rows set aside with it.
+CREATE FUNCTION clockgrove.forget_undo() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  line text;
+BEGIN
+  SELECT l.timeline_id INTO line FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.world_id) = (NEW.tenant_id, NEW.world_id);
+  IF FOUND THEN
+    PERFORM clockgrove.trim_undo(NEW.tenant_id, line, 0);
+    DELETE FROM clockgrove.taken_back_rows r WHERE (r.tenant_id, r.timeline_id) = (NEW.tenant_id, line);
+  END IF;
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.forget_undo() FROM PUBLIC;
+-- Deferred, so that it follows everything the deletion erased.
+CREATE CONSTRAINT TRIGGER media_desk_items_forget_undo AFTER UPDATE ON clockgrove.media_desk_items
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.state = 'erased') EXECUTE FUNCTION clockgrove.forget_undo();
+CREATE CONSTRAINT TRIGGER media_forgettings_forget_undo AFTER INSERT OR UPDATE ON clockgrove.media_forgettings
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.forget_undo();
+
+-- Whether anyone may come in: then time that runs on its own is everyone's, and nobody takes it back.
+CREATE FUNCTION clockgrove.undo_is_everyones(t text, tl text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT EXISTS (SELECT FROM clockgrove.undo_lines l JOIN clockgrove_birth.kept_worlds k USING (tenant_id, world_id)
+   WHERE (l.tenant_id, l.timeline_id) = (t, tl) AND k.entry = 'anyone')
+$$;
+REVOKE ALL ON FUNCTION clockgrove.undo_is_everyones(text,text) FROM PUBLIC;
+
+-- Restores the world of the open command to just before its caller's last act, or says why not:
+-- `refused` is a code, and `waiting` names the players who have yet to agree. The caller then writes
+-- the undo as an event. `p_action` is the act's: undo, undo-agree or undo-decline; `p_running`, whether
+-- time runs on its own.
+CREATE FUNCTION clockgrove.take_back(p_action jsonb, p_running boolean) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  t text := clockgrove.runtime_tenant_id();
+  who text := clockgrove.runtime_principal_id();
+  opened jsonb := nullif(current_setting('app.journal_command', true), '')::jsonb;
+  tl text := opened ->> 'timelineId';
+  part text := opened #>> '{route,partitionId}';
+  line clockgrove.undo_lines;
+  asked clockgrove.undo_requests;
+  point clockgrove.undo_points;
+  latest bigint;
+  waiting jsonb;
+  taken jsonb;
+  held record;
+  named text;
+  made text;
+  target text;
+  setting text;
+  matching text;
+  facts jsonb := '[]';
+  went bigint;
+  state clockgrove.partition_states;
+BEGIN
+  IF t IS NULL OR who IS NULL OR opened ->> 'tenantId' IS DISTINCT FROM t THEN
+    RAISE EXCEPTION 'no journal command is open for this request' USING ERRCODE = '22023';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('undo/' || t || '/' || tl, 2172));
+  SELECT * INTO line FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (t, tl);
+  IF NOT FOUND THEN RETURN '{"refused": "not-private"}'; END IF;
+  IF p_running AND clockgrove.undo_is_everyones(t, tl) THEN RETURN '{"refused": "world-goes-on"}'; END IF;
+  SELECT * INTO asked FROM clockgrove.undo_requests r WHERE (r.tenant_id, r.timeline_id) = (t, tl);
+  SELECT max(p.point_id) INTO latest FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl);
+  IF p_action ->> 'kind' = 'undo' THEN
+    SELECT * INTO point FROM clockgrove.undo_points p
+     WHERE (p.tenant_id, p.timeline_id, p.principal_id) = (t, tl, who) AND NOT p.entry ORDER BY p.point_id DESC LIMIT 1;
+    IF NOT FOUND THEN RETURN '{"refused": "nothing-to-undo"}'; END IF;
+    IF asked.point_id IS DISTINCT FROM point.point_id THEN
+      asked := ROW(t, line.world_id, tl, opened ->> 'commandId', point.point_id, coalesce(point.persona_id, who), '{}'::jsonb);
+    END IF;
+  ELSE
+    SELECT * INTO point FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id, p.point_id) = (t, tl, asked.point_id);
+    IF NOT FOUND OR asked.request_id IS DISTINCT FROM p_action ->> 'undoId' THEN RETURN '{"refused": "no-such-undo"}'; END IF;
+    IF p_action ->> 'kind' = 'undo-decline' THEN
+      DELETE FROM clockgrove.undo_requests r WHERE (r.tenant_id, r.timeline_id) = (t, tl);
+      RETURN '{"refused": "undo-declined"}';
+    END IF;
+  END IF;
+  -- A yes covers what had been done when it was said: whoever has acted since must say it again.
+  asked.agreed := asked.agreed || jsonb_build_object(who, latest);
+  SELECT jsonb_agg(DISTINCT coalesce(p.persona_id, p.principal_id)) INTO waiting FROM clockgrove.undo_points p
+   WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND p.point_id >= point.point_id
+     AND p.point_id > coalesce((asked.agreed ->> p.principal_id)::bigint, 0);
+  IF waiting IS NOT NULL THEN
+    INSERT INTO clockgrove.undo_requests SELECT asked.*
+      ON CONFLICT (tenant_id, timeline_id) DO UPDATE SET request_id = EXCLUDED.request_id,
+        point_id = EXCLUDED.point_id, asked_by = EXCLUDED.asked_by, agreed = EXCLUDED.agreed;
+    RETURN jsonb_build_object('refused', 'agreement-needed', 'waiting', waiting, 'undoId', asked.request_id);
+  END IF;
+  IF EXISTS (SELECT FROM clockgrove.fork_manifests f
+      WHERE (f.tenant_id, f.parent_timeline_id) = (t, tl) AND f.created_at >= point.acted_at) THEN
+    RETURN '{"refused": "previewed"}';
+  END IF;
+
+  SELECT jsonb_build_object('acts', count(*), 'players', jsonb_agg(DISTINCT p.persona_id)) INTO taken
+    FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND p.point_id >= point.point_id AND NOT p.entry;
+  PERFORM set_config('app.taking_back', pg_current_xact_id()::text, true);
+  PERFORM 1 FROM clockgrove.timeline_partitions h WHERE (h.tenant_id, h.timeline_id) = (t, tl) ORDER BY h.partition_id FOR UPDATE;
+
+  -- The first image after the point is what each row held at it.
+  CREATE TEMP TABLE IF NOT EXISTS undo_first (store text, row_key jsonb, was jsonb) ON COMMIT DELETE ROWS;
+  TRUNCATE undo_first;
+  INSERT INTO undo_first SELECT DISTINCT ON (i.store, i.row_key) i.store, i.row_key, i.was FROM clockgrove.undo_images i
+   WHERE (i.tenant_id, i.timeline_id) = (t, tl) AND (i.xid = point.xid OR NOT pg_visible_in_snapshot(i.xid, point.seen))
+   ORDER BY i.store, i.row_key, i.image_id;
+
+  -- What the journal gained since goes out of play, with the stretches it holds already.
+  FOR held IN SELECT e.partition_id, min(e.partition_sequence) - 1 AS after, h.head_sequence AS through
+      FROM clockgrove.journal_events e JOIN clockgrove.timeline_partitions h USING (tenant_id, timeline_id, partition_id)
+     WHERE e.tenant_id = t AND e.world_id = line.world_id AND e.timeline_id = tl
+       AND e.transaction_id >= pg_snapshot_xmin(point.seen)
+       AND (e.transaction_id = point.xid OR NOT pg_visible_in_snapshot(e.transaction_id, point.seen))
+     GROUP BY e.partition_id, h.head_sequence LOOP
+    facts := facts || (SELECT coalesce(jsonb_agg(e.payload -> 'fact' ORDER BY e.partition_sequence), '[]') FROM clockgrove.events e
+      WHERE (e.tenant_id, e.timeline_id, e.partition_id) = (t, tl, held.partition_id) AND e.partition_sequence > held.after
+        AND e.event_type = 'visitor.commons' AND e.payload #>> '{fact,action}' IN ('game-points', 'undone'));
+    WITH joined AS (DELETE FROM clockgrove.taken_back b WHERE (b.tenant_id, b.timeline_id, b.partition_id) = (t, tl, held.partition_id)
+      AND b.through_sequence >= held.after RETURNING b.after_sequence)
+    INSERT INTO clockgrove.taken_back SELECT t, line.world_id, tl, held.partition_id,
+      least(held.after, (SELECT min(after_sequence) FROM joined)), held.through;
+    -- A snapshot that holds any of it is of the line left behind, and nothing waits to be told of it.
+    DELETE FROM clockgrove.snapshots s WHERE (s.tenant_id, s.timeline_id, s.partition_id) = (t, tl, held.partition_id)
+      AND s.covered_partition_sequence > held.after;
+    UPDATE clockgrove.event_dispatches d SET status = 'delivered', settled_at = statement_timestamp()
+      FROM clockgrove.journal_events e WHERE (e.tenant_id, e.event_id) = (d.tenant_id, d.event_id)
+       AND (e.tenant_id, e.timeline_id, e.partition_id) = (t, tl, held.partition_id) AND e.partition_sequence > held.after
+       AND d.status IN ('pending', 'leased');
+  END LOOP;
+
+  -- A conversation it reaches into is over; its words stay where they are, marked by their entry here.
+  WITH ended AS (UPDATE clockgrove.conversation_sessions s SET state = 'archived', updated_at = statement_timestamp()
+      FROM undo_first f WHERE f.store = 'conversation_sessions' AND (s.tenant_id, s.session_id) = (t, f.row_key ->> 'session_id')
+       AND s.state = 'active' RETURNING s.session_id, coalesce((f.was ->> 'message_count')::bigint, 0) AS said)
+  INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line)
+    SELECT t, line.world_id, tl, 'conversation_sessions', jsonb_build_object('session_id', e.session_id, 'after_message', e.said), line.line FROM ended e;
+  DELETE FROM undo_first f WHERE f.store = 'conversation_sessions';
+
+  -- Changed and removed rows return first, those others refer to before the rest; then added rows go,
+  -- in the other order. What was a record is set aside whole; the rest can be made again.
+  FOR held IN SELECT s.* FROM clockgrove.undo_stores() s WHERE s.store IN (SELECT f.store FROM undo_first f WHERE f.was IS NOT NULL) ORDER BY s.place LOOP
+    SELECT string_agg(quote_ident(a.attname), ', ' ORDER BY a.attnum),
+           string_agg(format('%1$I = EXCLUDED.%1$I', a.attname), ', ' ORDER BY a.attnum) FILTER (WHERE a.attname <> ALL (held.keys)
+             AND NOT (held.store = 'partition_states' AND a.attname = ANY ('{covered_head_sequence,clock_owner_generation,clock_owner_id,catch_up_run_id,catch_up_owner_generation,catch_up_policy_version,catch_up_wall_time,catch_up_step,catch_up_reconcile_attempted_at,snapshot_attempted_at}'))),
+           (SELECT string_agg(quote_ident(k), ', ') FROM unnest(held.keys) AS k)
+           , string_agg('made.' || quote_ident(a.attname), ', ' ORDER BY a.attnum)
+      INTO named, setting, target, made
+      FROM pg_attribute a WHERE a.attrelid = ('clockgrove.' || held.store)::regclass AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = '';
+    EXECUTE format('INSERT INTO clockgrove.%1$I (%2$s) SELECT %5$s FROM undo_first f
+      CROSS JOIN LATERAL jsonb_populate_record(NULL::clockgrove.%1$I, f.was) AS made WHERE f.store = %1$L AND f.was IS NOT NULL
+      ON CONFLICT (%3$s) DO %4$s', held.store, named, target, coalesce('UPDATE SET ' || setting, 'NOTHING'), made);
+  END LOOP;
+  FOR held IN SELECT s.* FROM clockgrove.undo_stores() s WHERE s.store IN (SELECT f.store FROM undo_first f WHERE f.was IS NULL) ORDER BY s.place DESC LOOP
+    SELECT string_agg(format('gone.%1$I = keyed.%1$I', k), ' AND ') INTO matching FROM unnest(held.keys) AS k;
+    EXECUTE format('WITH gone AS (DELETE FROM clockgrove.%1$I AS gone USING undo_first f
+        CROSS JOIN LATERAL jsonb_populate_record(NULL::clockgrove.%1$I, f.row_key) AS keyed
+        WHERE f.store = %1$L AND f.was IS NULL AND %2$s RETURNING to_jsonb(gone) AS held)
+      INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line)
+      SELECT $1, $2, $3, %1$L, gone.held, $4 FROM gone WHERE %3$L', held.store, matching,
+      held.store IN ('cognitive_events', 'actor_documents', 'actor_document_versions', 'document_change_sets', 'actor_policy_bindings',
+        'consolidation_jobs', 'rule_firings', 'media_writings')) USING t, line.world_id, tl, line.line;
+  END LOOP;
+  DELETE FROM clockgrove.retrieval_cache c WHERE (c.tenant_id, c.world_id, c.timeline_id) = (t, line.world_id, tl);
+
+  DELETE FROM clockgrove.undo_requests r WHERE (r.tenant_id, r.timeline_id) = (t, tl);
+  DELETE FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND p.point_id >= point.point_id;
+  DELETE FROM clockgrove.undo_images i WHERE (i.tenant_id, i.timeline_id) = (t, tl)
+    AND (i.xid = point.xid OR NOT pg_visible_in_snapshot(i.xid, point.seen));
+  UPDATE clockgrove.undo_lines l SET line = l.line + 1 WHERE (l.tenant_id, l.timeline_id) = (t, tl) RETURNING l.line INTO went;
+  PERFORM set_config('app.taking_back', '', true);
+
+  SELECT * INTO STRICT state FROM clockgrove.partition_states s WHERE (s.tenant_id, s.timeline_id, s.partition_id) = (t, tl, part);
+  PERFORM set_config('app.journal_command', jsonb_set(opened, '{basisRevision}', to_jsonb(state.revision::text))::text, true);
+  RETURN taken || jsonb_build_object('facts', facts,
+    'wallTime', floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint::text, 'aggregate', jsonb_build_object(
+    'revision', state.revision::text, 'coveredHeadSequence', state.covered_head_sequence::text,
+    'simulationTime', state.simulation_time::text, 'documentVersion', state.document_version, 'document', state.document,
+    'rows', clockgrove.read_partition_rows(t, tl, part), 'documentHash', state.document_hash, 'stateHash', state.state_hash,
+    'packContentHash', (SELECT i.content_hash FROM clockgrove_birth.pack_installations i WHERE (i.tenant_id, i.world_id) = (t, line.world_id))));
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.take_back(jsonb,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.take_back(jsonb,boolean) TO clockgrove_runtime;
+
+-- The question open in a world, as its caller may see it: what to agree to, whose act it is about, and
+-- whether it waits for them.
+CREATE FUNCTION clockgrove.asked_undo(w text, tl text) RETURNS TABLE(undo_id text, asked_by text, needs_you boolean)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT r.request_id, r.asked_by, EXISTS (SELECT FROM clockgrove.undo_points p
+      WHERE (p.tenant_id, p.timeline_id, p.principal_id) = (r.tenant_id, r.timeline_id, clockgrove.runtime_principal_id())
+        AND p.point_id >= r.point_id AND p.point_id > coalesce((r.agreed ->> p.principal_id)::bigint, 0))
+    FROM clockgrove.undo_requests r
+   WHERE (r.tenant_id, r.world_id, r.timeline_id) = (clockgrove.runtime_tenant_id(), w, tl)
+     AND EXISTS (SELECT FROM clockgrove.world_memberships m WHERE (m.tenant_id, m.world_id, m.timeline_id, m.principal_id)
+       = (r.tenant_id, r.world_id, r.timeline_id, clockgrove.runtime_principal_id()) AND clockgrove.membership_in_force(m))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.asked_undo(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.asked_undo(text,text) TO clockgrove_runtime;
+
+-- What a moderator reviews, an erasure looks for and an expiry deletes is the record, in play or not.
+DO $$
+DECLARE one regprocedure;
+BEGIN
+  FOR one IN SELECT p.oid FROM pg_proc p WHERE p.pronamespace = 'clockgrove'::regnamespace AND p.proname = ANY (ARRAY[
+      'visitor_moderation_queue', 'about_erased_media', 'begin_media_deletion', 'brought_media_words', 'deletable_brought_media',
+      'delete_kept_worlds', 'desk_withdraws', 'erased_brought_things', 'forget_brought_media', 'forget_gone_media', 'forget_media_thing',
+      'gone_media_places', 'played_media_words', 'expire_idle_worlds', 'fork_barrier', 'retire_physical_branch']) ORDER BY p.proname LOOP
+    EXECUTE regexp_replace(pg_get_functiondef(one), 'clockgrove\.events\M', 'clockgrove.journal_events', 'g');
+  END LOOP;
+END $$;

@@ -111,7 +111,7 @@ async function verifySchema(tools, environment, { worldsEmpty }) {
          WHERE namespace.nspname = 'clockgrove'
            AND relation.relname = ANY (ARRAY[
              'tenants', 'tenant_principals', 'worlds', 'timelines', 'timeline_partitions',
-             'streams', 'events', 'command_receipts', 'event_dispatches',
+             'streams', 'journal_events', 'command_receipts', 'event_dispatches',
              'artifact_references', 'artifact_data_keys', 'snapshots', 'authority_decisions',
              'partition_states', 'partition_state_rows', 'partition_schedules'
            ])

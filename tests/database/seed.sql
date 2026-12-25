@@ -436,6 +436,19 @@ INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
   ('tenant-a', 'world-a', 'person-a', false),
   ('tenant-b', 'world-b', 'person-b', true);
 
+-- Each of those worlds can go back, so it has a line. In each a player has acted, another act was
+-- taken back, and one question is open.
+INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, entry, xid, seen)
+  SELECT tenant_id, world_id, timeline_id, 'principal-a', false, pg_current_xact_id(), pg_current_snapshot() FROM clockgrove.undo_lines;
+INSERT INTO clockgrove.undo_images (tenant_id, timeline_id, store, row_key)
+  SELECT tenant_id, timeline_id, 'partition_states', '{}' FROM clockgrove.undo_lines;
+INSERT INTO clockgrove.undo_requests (tenant_id, world_id, timeline_id, request_id, point_id, asked_by, agreed)
+  SELECT tenant_id, world_id, timeline_id, 'undo', 1, 'persona-a', '{}' FROM clockgrove.undo_lines;
+INSERT INTO clockgrove.taken_back (tenant_id, world_id, timeline_id, partition_id, after_sequence, through_sequence)
+  SELECT tenant_id, world_id, timeline_id, 'left-behind', 1, 2 FROM clockgrove.undo_lines;
+INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line)
+  SELECT tenant_id, world_id, timeline_id, 'cognitive_events', '{}', 0 FROM clockgrove.undo_lines;
+
 INSERT INTO clockgrove_birth.expired_objects (tenant_id, storage_key) VALUES
   ('tenant-a', 'object-a'), ('tenant-b', 'object-b');
 

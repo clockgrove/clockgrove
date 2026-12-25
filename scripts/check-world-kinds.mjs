@@ -164,6 +164,14 @@ export const WORLD_KINDS = [
     ],
   ],
   [
+    "Only a private world can go back (issue 2172): a town's time is everyone's. Its undo asks for no more than that it is private and, while its clock runs, who may enter; the undo itself is an act like any other.",
+    [
+      "db/schema/30_undo.sql:open_undo_line",
+      "db/schema/30_undo.sql:kept_worlds_undo_line",
+      "db/schema/30_undo.sql:undo_is_everyones",
+    ],
+  ],
+  [
     "A world started for one person has nobody else whose acts could be news to them.",
     ["db/schema/29_member_news.sql:hold_member_news"],
   ],

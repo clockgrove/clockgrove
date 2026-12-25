@@ -228,7 +228,7 @@ BEGIN
     END IF;
     SELECT array_agg(drawn.position ORDER BY drawn.position) INTO v_positions
       FROM (
-        SELECT nextval(pg_get_serial_sequence('clockgrove.events', 'journal_position')) AS position
+        SELECT nextval(pg_get_serial_sequence('clockgrove.journal_events', 'journal_position')) AS position
           FROM generate_series(1, v_event_count)
       ) AS drawn;
     recorded_at := to_char(transaction_timestamp() AT TIME ZONE 'UTC',
@@ -1059,7 +1059,7 @@ BEGIN
   SELECT coalesce(sum(jsonb_array_length(act->'events')), 0) INTO v_events
     FROM jsonb_array_elements(p_acts) AS acts(act);
   SELECT array_agg(drawn.position ORDER BY drawn.position) INTO v_positions
-    FROM (SELECT nextval(pg_get_serial_sequence('clockgrove.events', 'journal_position')) AS position
+    FROM (SELECT nextval(pg_get_serial_sequence('clockgrove.journal_events', 'journal_position')) AS position
             FROM generate_series(1, v_events)) AS drawn;
   v_recorded_at := to_char(transaction_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
   -- Every act's receipt, decision, events and outbox intent: the rows a lone command writes, in one

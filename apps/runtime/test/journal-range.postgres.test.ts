@@ -171,7 +171,7 @@ describe("journal range reads over real PostgreSQL", () => {
     const sql = truthOf(fixture);
     await sql(`CREATE FUNCTION clockgrove.timeout_test() RETURNS trigger LANGUAGE plpgsql AS $$
       DECLARE waiting int := (SELECT 1 FROM pg_sleep(1)); BEGIN RETURN NEW; END $$;
-      CREATE TRIGGER timeout_test BEFORE INSERT ON clockgrove.events
+      CREATE TRIGGER timeout_test BEFORE INSERT ON clockgrove.journal_events
       FOR EACH ROW EXECUTE FUNCTION clockgrove.timeout_test()`);
     try {
       // Long enough for ordinary statement setup; the trigger deliberately exceeds this bound.
@@ -212,7 +212,7 @@ $payload$ $query$; END $function$`);
       );
     } finally {
       await client.query("SET statement_timeout = 0");
-      await sql(`DROP TRIGGER timeout_test ON clockgrove.events;
+      await sql(`DROP TRIGGER timeout_test ON clockgrove.journal_events;
         DROP FUNCTION clockgrove.timeout_test();
         DROP FUNCTION IF EXISTS clockgrove.payload_timeout()`);
     }
