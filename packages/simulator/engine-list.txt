@@ -16,9 +16,11 @@ command containment.transfer 1
 command movement.interrupt 1
 command movement.replan 1
 command movement.start 1
+command object.allow 1
 command object.create 1
 command object.give 1
 command object.move_within_space 1
+command object.restore 1
 command object.retire 1
 command plot.claim 1
 command plot.clear 1
@@ -136,8 +138,11 @@ event needs.changed 1
 event needs.relieved 1
 event needs.threshold-crossed 1
 event object.created 1
+event object.restored 1
 event object.retired 1
 event object.settled 1
+event ownership.allowed 1
+event ownership.passed 1
 event plot.claimed 1
 event plot.cleared 1
 event plot.granted 1
@@ -240,8 +245,11 @@ reducer needs.changed 1
 reducer needs.relieved 1
 reducer needs.threshold-crossed 1
 reducer object.created 1
+reducer object.restored 1
 reducer object.retired 1
 reducer object.settled 1
+reducer ownership.allowed 1
+reducer ownership.passed 1
 reducer plot.claimed 1
 reducer plot.cleared 1
 reducer plot.granted 1

@@ -30,7 +30,7 @@ export function withOwners(
   ownership: OwnershipPolicy | undefined,
   shared: boolean,
 ): VisitorMap {
-  return shared ? { ...policy, consent: { ...(ownership && { ownership }) } } : policy;
+  return shared ? { ...policy, ...(ownership && { ownership }), consent: true } : policy;
 }
 
 /** Whoever does an act: the visitor, or, when they asked a character, it and the visitor both. */
@@ -77,7 +77,7 @@ export function consentDenial(
   to?: Holder | string,
 ) {
   if (policy.consent === undefined) return undefined;
-  const { ownership } = policy.consent;
+  const { ownership } = policy;
   const receiver =
     typeof to === "string" ? (ownerOf(state, ownership, to)?.owner ?? undefined) : to;
   for (const id of ids) {

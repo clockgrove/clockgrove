@@ -29,11 +29,13 @@ export interface VisitorMap {
   readonly standingSounds?: readonly StandingSound[];
   readonly mobility?: VisitorMobility;
   readonly commons?: CommonsPolicy;
+  /** Whose things are whose, as the world's behaviour policy says ([ownership](../../../domain/docs/ownership.md)). */
+  readonly ownership?: OwnershipPolicy;
   /**
-   * Whose things are whose, in a world more than one player has been in: harm to what is another's
-   * needs their yes ([ownership](../../../domain/docs/ownership.md)). Absent, no one's is asked.
+   * More than one player has been in the world, so harm to what is another's needs their yes
+   * (`withOwners`). Absent, no one's is asked.
    */
-  readonly consent?: { readonly ownership?: OwnershipPolicy };
+  readonly consent?: true;
   /** The games the pack declares ([games](../../../domain/docs/games.md)). */
   readonly games?: readonly GameDeclaration[];
   /** The world opts into carrying ([carrying](../../docs/carrying.md)). */
