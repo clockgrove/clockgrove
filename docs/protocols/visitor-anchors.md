@@ -101,7 +101,8 @@ nonblank and at most 4000 UTF-16 code units) and, when declared, `assetId`. For 
 [brought thing](media-desk.md#its-words) it holds exactly `objectId`, `spaceId`, `kind` and
 `mediaId`, never the words. The engine
 never reads an asset file: the asset ID is carried exactly as the pack gives it, so a
-missing or unplayable asset changes nothing in the world. The command receipt and causal inspection
+missing or unplayable asset changes nothing in the world. The event never holds the
+pack's `file`. The command receipt and causal inspection
 expose only `kind`. The text reaches visitors through the
 [perception feed](perception-feed.md#found-media).
 
