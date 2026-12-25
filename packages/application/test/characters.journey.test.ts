@@ -568,12 +568,14 @@ it("breaks a promise that would take what nobody judged, or leave what holds its
   expect(await kept(freed.state, map)).toEqual(stays);
 });
 
-it("leads no animal out of what stays, and never names one the visitor has not found", async () => {
+it("leads no animal out of what stays", async () => {
   const crated = with_("dog", {
     containment: { kind: "object", capacity: 1, containerId: "lamp" },
   });
   expect((await led({}, {}, [], crated)).refusal?.[0]).toBe("invalid-crossing");
+});
 
+it("never names a led animal the visitor has not found", async () => {
   const hidden = (way: object) => ({
     entities: policy.entities.map((e) => (e.id === "dog" ? { ...e, discoverBy: "listen" } : e)),
     spaces: policy.spaces.map((space) => ({
