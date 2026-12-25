@@ -5,7 +5,6 @@ import type {
   EncodedScheduleItem,
   EncodedStateRow,
   EncodedWorldContinuation,
-  EventlessContinuationCommit,
   InstalledVisitorPolicy,
   JournalExecuteRequest,
   JournalExecuteResult,
@@ -16,6 +15,7 @@ import type {
   RuntimeMetrics,
   StoredLearnedCognition,
   TimelineClockPolicy,
+  UnshownCommit,
   WorldCommandAppend,
   WorldCommandJournal,
   WorldCommandStep,
@@ -52,8 +52,6 @@ import {
   recordMetric,
   stateRowChanges,
   UtilityPrepared,
-  VISITOR_HEARING,
-  VISITOR_SENSE,
   visitorsOf,
 } from "@clockgrove/application";
 
@@ -73,7 +71,12 @@ import {
   insertPartitionCognition,
   readPartitionCognition,
 } from "./postgres-partition-cognition.js";
-import { type PlaceCaller, PlaceVisitors } from "./postgres-place-visitors.js";
+import {
+  type PlaceCaller,
+  PlaceVisitors,
+  unshownCommit,
+  writesVisitorEvidence,
+} from "./postgres-place-visitors.js";
 import { assertPreviewRunActive } from "./postgres-preview-runs.js";
 import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
@@ -350,7 +353,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     let lockWaitMs: number | undefined;
     // What the step handed to `append_command`; unset when the command was already decided.
     let written: WorldCommandAppend | undefined;
-    let eventlessContinuation: EventlessContinuationCommit | undefined;
+    let unshown: UnshownCommit | undefined;
     let learnedFailure: LearnedReadFailure | undefined;
     const family = commandFamily(request.command);
     try {
@@ -727,16 +730,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               throw error;
             return error;
           }
-          if (
-            locked.continuation !== undefined &&
-            stepped.outcome === "committed" &&
-            stepped.events.length === 0
-          )
-            eventlessContinuation = {
-              commandId: request.command.commandId,
-              scope: { ...key, worldId: request.command.target.worldId },
-              partitionSequence: locked.coveredHeadSequence,
-            };
+          unshown = unshownCommit(request, stepped, locked);
           learnedFailure ??= stepped.learnedReadFailure;
           idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;
           if (stage === "after-kernel") throw new WorldCommandFaultInjectedError(stage);
@@ -809,10 +803,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             ),
             appendStage,
           ]);
-        const privateVisitorFacts = append.events.some(
-          ({ type }) => type === VISITOR_SENSE || type === VISITOR_HEARING,
-        );
-        const appended = privateVisitorFacts
+        const appended = writesVisitorEvidence(append.events)
           ? await withVisitorEvidence(this.client, request.authorization, appendCommand)
           : await appendCommand();
         written = append;
@@ -921,7 +912,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           try {
             await this.notifier.notify(
               result,
-              eventlessContinuation,
+              unshown,
               physicalBranch ? "branch" : "live",
               written !== undefined,
               written?.startingThings,

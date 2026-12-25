@@ -4,6 +4,8 @@ import type {
   JournalExecuteRequest,
   LockedPartitionState,
   RuntimeAuthorizationContext,
+  UnshownCommit,
+  WorldCommandAppend,
   WorldPartitionScope,
 } from "@clockgrove/application";
 import {
@@ -236,4 +238,28 @@ export class PlaceVisitors {
 /** Whether an act appends what a visitor sensed or heard, which is private evidence. */
 export function writesVisitorEvidence(events: readonly JournalEventDraft[]): boolean {
   return events.some(({ type }) => type === VISITOR_SENSE || type === VISITOR_HEARING);
+}
+
+/** Where the events of `append` end in its partition, when the command's result does not show it. */
+export function unshownCommit(
+  { authorization, command, route }: JournalExecuteRequest,
+  append: WorldCommandAppend,
+  before: Pick<LockedPartitionState, "continuation" | "coveredHeadSequence">,
+): UnshownCommit | undefined {
+  const { events } = append;
+  const unshown =
+    events.length === 0 ? before.continuation !== undefined : writesVisitorEvidence(events);
+  if (append.outcome !== "committed" || !unshown) return undefined;
+  const { partitionId } = route!;
+  const own = events.filter((event) => event.partitionId === partitionId).length;
+  return {
+    commandId: command.commandId,
+    scope: {
+      tenantId: authorization.tenantId,
+      worldId: command.target.worldId,
+      timelineId: command.target.timelineId,
+      partitionId,
+    },
+    partitionSequence: before.coveredHeadSequence + BigInt(own),
+  };
 }

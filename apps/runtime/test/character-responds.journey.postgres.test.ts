@@ -9,7 +9,11 @@
 import { decodeCanonicalNode, VISITOR_SENSE } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { PostgreSqlRuleReplayReader, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
+import {
+  PostgreSqlRuleReplayReader,
+  PostgreSqlWorldOwnerReader,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { BELL_REASON } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import { readGuestPerceptions } from "../src/guest-perceptions.js";
@@ -296,10 +300,10 @@ it("fires a rule on what a visitor lights, and tells no rule what one finds", as
   await runNativeWorldOwnerJourney("fixture+bell", async (owner) => {
     const { act, enter } = journey(owner);
     await enter();
-    // What is sensed stays out of the command's own answer, so the pass comes with the next act seen.
+    // What is sensed stays out of the command's own answer; the rules hear of it without another act.
     const sense = async (key: string, action: object) => {
-      await act(key, VISITOR_SENSE, { action }, RINGER);
-      await act(`${key}-nod`, "visitor.emote", { text: "nods" }, RINGER);
+      const { events } = (await act(key, VISITOR_SENSE, { action }, RINGER)) as { events: unknown };
+      expect(events).toEqual([]);
     };
     const fired = () =>
       owner.sql(`SELECT coalesce(string_agg(disposition||' '||trigger_command_id,',' ORDER BY recorded_at),'')
@@ -327,17 +331,26 @@ it("fires a rule on what a visitor lights, and tells no rule what one finds", as
       privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
     };
     await owner.withSqlClient(async (client) => {
-      const read = (finds?: boolean) =>
+      const read = (reads: "perceptions" | "recovery") =>
         new PostgreSqlRuleReplayReader(
           client,
           authorization,
           owner.scope.worldId,
-          true,
-          finds,
+          reads,
         ).readPartition(partition, at);
-      expect(await read()).toMatchObject([{ payload: { kind: "discovered" } }]);
-      expect((await read(false)).map((event) => Object.keys(event).sort())).toEqual([
+      expect(await read("recovery")).toMatchObject([{ payload: { kind: "discovered" } }]);
+      expect((await read("perceptions")).map((event) => Object.keys(event).sort())).toEqual([
         ["eventId", "partitionSequence", "type"],
+      ]);
+      // The database itself withholds it: the projection rules read never carries a find.
+      const given = await withClientTransaction(client, { authorization }, () =>
+        client.query(
+          "SELECT entry FROM clockgrove.perception_replay_positions($1,$2,$3,$4,$5,$5)",
+          [partition.tenantId, owner.scope.worldId, partition.timelineId, partitionId, found],
+        ),
+      );
+      expect(given.rows).toEqual([
+        { entry: { partitionSequence: found, eventId: "feel:event:0", type: VISITOR_SENSE } },
       ]);
     });
     await expectHistoryReplayInert(owner);

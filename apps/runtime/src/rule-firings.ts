@@ -367,8 +367,7 @@ export async function recordCommittedRuleFirings(
     client,
     authorization,
     scope.worldId,
-    answers,
-    false,
+    answers ? "perceptions" : "rules",
   );
   const partition = { tenantId, timelineId, partitionId };
   const command: PhysicalReplayEvent[] = [];

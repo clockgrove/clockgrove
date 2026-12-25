@@ -1640,7 +1640,7 @@ export class PostgreSqlBranchTimelines {
           privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
         },
         worldId,
-        true,
+        "recovery",
       ),
     };
   }

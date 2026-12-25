@@ -5,7 +5,6 @@ import type {
   EncodedScheduleItem,
   EncodedStateRow,
   EncodedWorldContinuation,
-  EventlessContinuationCommit,
   InstalledVisitorPolicy,
   JournalExecuteRequest,
   JournalExecuteResult,
@@ -15,6 +14,7 @@ import type {
   RuntimeAuthorizationContext,
   RuntimeMetrics,
   TimelineClockPolicy,
+  UnshownCommit,
   VisitorLooker,
   WorldCommandAppend,
   WorldCommandJournal,
@@ -53,6 +53,7 @@ import {
   type PlaceCaller,
   PlaceVisitors,
   type ReachedVisitor,
+  unshownCommit,
   writesVisitorEvidence,
 } from "./postgres-place-visitors.js";
 import { readContinuation, readPendingSchedules } from "./postgres-schedules.js";
@@ -176,7 +177,7 @@ interface QueuedAct {
   awaited: boolean;
   /** The trace the act arrived in, which its rows carry as a lone command's would. */
   readonly traceId: string | undefined;
-  readonly eventlessContinuation: EventlessContinuationCommit | undefined;
+  readonly unshown: UnshownCommit | undefined;
   readonly notifier: JournalPostCommitNotifier | undefined;
   readonly act: PlaceActOptions;
   readonly resolve: (result: JournalExecuteResult) => void;
@@ -705,21 +706,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           incarnation: memory.incarnation,
           awaited: act.followed === true && group !== undefined,
           traceId: currentTrace()?.traceId,
-          eventlessContinuation:
-            locked.continuation !== undefined &&
-            append.outcome === "committed" &&
-            append.events.length === 0
-              ? {
-                  commandId: request.command.commandId,
-                  scope: {
-                    tenantId: request.authorization.tenantId,
-                    worldId: request.command.target.worldId,
-                    timelineId: request.command.target.timelineId,
-                    partitionId: request.route!.partitionId,
-                  },
-                  partitionSequence: locked.coveredHeadSequence,
-                }
-              : undefined,
+          unshown: unshownCommit(request, append, locked),
           notifier: act.notifier,
           act,
           resolve,
@@ -1425,7 +1412,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       const result = answerOf(act, results[index]!);
       if (act.notifier)
         await act.notifier
-          .notify(result, act.eventlessContinuation, "live", true, act.append.startingThings)
+          .notify(result, act.unshown, "live", true, act.append.startingThings)
           .catch(() => undefined);
       act.resolve(result);
     }

@@ -52,22 +52,26 @@ function personaWhisper(payload: unknown): boolean {
   return typeof payload === "object" && payload !== null && "recipientPersonaId" in payload;
 }
 
+/** The database projection each reader is given. */
+const PROJECTIONS = {
+  rules: "rule_replay_positions",
+  perceptions: "perception_replay_positions",
+  recovery: "recovery_replay_positions",
+} as const;
+
 /**
  * The database redacts nonphysical entries before they cross the world system principal's boundary.
- * Rule evaluation reads `rule_replay_positions`, where visitor media, sounds and room speech stay positions,
- * or, in a world whose characters' rules may answer what they perceive, `words` without `finds`.
- * Recovery (`words`) reads `perception_replay_positions`, which also carries them as the public_scene
- * content characters perceive, and what visitors found, as the state it rebuilds is compared by hash; a
- * whisper to a persona stays a position there too.
+ * `rules` leaves visitor media, sounds and room speech as positions. `perceptions`, for rule evaluation in
+ * a world whose characters' rules may answer what they perceive, also carries them as the public_scene
+ * content characters perceive; a whisper to a persona stays a position. `recovery` adds what visitors
+ * found, as the state it rebuilds is compared by hash: no rule evaluation reads it.
  */
 export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
   constructor(
     private readonly client: PostgreSqlClient,
     private readonly authorization: RuntimeAuthorizationContext,
     private readonly worldId: string,
-    private readonly words = false,
-    /** Whether what visitors found is given with the words; without it, each stays a position. */
-    private readonly finds = words,
+    private readonly reads: keyof typeof PROJECTIONS = "rules",
   ) {}
 
   async readPartition(
@@ -79,9 +83,7 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
       throw new RangeError("invalid physical replay range");
     return withClientTransaction(this.client, { authorization: this.authorization }, async () => {
       const result = await this.client.query(
-        this.words
-          ? "SELECT * FROM clockgrove.perception_replay_positions($1,$2,$3,$4,$5,$6)"
-          : "SELECT * FROM clockgrove.rule_replay_positions($1,$2,$3,$4,$5,$6)",
+        `SELECT * FROM clockgrove.${PROJECTIONS[this.reads]}($1,$2,$3,$4,$5,$6)`,
         [
           scope.tenantId,
           this.worldId,
@@ -126,13 +128,9 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           events.push(position);
           continue;
         }
-        const sense = senseCrosses(p.type, p.physical.payload, this.words);
-        if (sense && !this.finds && !senseCrosses(p.type, p.physical.payload, false)) {
-          events.push(position);
-          continue;
-        }
+        const sense = senseCrosses(p.type, p.physical.payload, this.reads === "recovery");
         if (
-          !(sense || (this.words ? perceivedTypes : physicalTypes).has(p.type)) ||
+          !(sense || (this.reads === "rules" ? physicalTypes : perceivedTypes).has(p.type)) ||
           (p.type === VISITOR_SPEECH && personaWhisper(p.physical.payload))
         )
           throw new JournalReadIntegrityError(
