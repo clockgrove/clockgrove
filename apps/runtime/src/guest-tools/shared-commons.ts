@@ -56,7 +56,7 @@ defineSharedTool<Args>({
     );
     const outcome = message(result.outcome);
     return outcome?.status === "committed"
-      ? { ...result, outcome: { ...outcome, text: "Done." } }
+      ? { ...result, outcome: { ...outcome, text: outcome.text ?? "Done." } }
       : result;
   },
 });

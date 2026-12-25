@@ -458,29 +458,34 @@ BEGIN
     SELECT t, line.world_id, tl, 'conversation_sessions', jsonb_build_object('session_id', e.session_id, 'after_message', e.said), line.line FROM ended e;
   DELETE FROM undo_first f WHERE f.store = 'conversation_sessions';
 
-  -- Changed and removed rows return first, those others refer to before the rest; then added rows go,
-  -- in the other order. What was a record is set aside whole; the rest can be made again.
-  FOR held IN SELECT s.* FROM clockgrove.undo_stores() s WHERE s.store IN (SELECT f.store FROM undo_first f WHERE f.was IS NOT NULL) ORDER BY s.place LOOP
-    SELECT string_agg(quote_ident(a.attname), ', ' ORDER BY a.attnum),
+  -- First the rows that may now name an added one go back. Then added rows go, those that refer to
+  -- others before them, so that what they had taken the place of can return after. What was a record is
+  -- set aside whole; the rest can be made again.
+  FOR held IN SELECT s.*, step.n AS step FROM clockgrove.undo_stores() s CROSS JOIN (VALUES (1), (2), (3)) AS step(n)
+     WHERE CASE step.n WHEN 2 THEN true ELSE (step.n = 1) = (s.store IN ('graph_nodes', 'graph_edges', 'actor_beliefs', 'actor_relationships')) END
+       AND EXISTS (SELECT FROM undo_first f WHERE f.store = s.store)
+     ORDER BY step.n, CASE step.n WHEN 2 THEN -s.place ELSE s.place END LOOP
+    IF held.step = 2 THEN
+      SELECT string_agg(format('gone.%1$I = keyed.%1$I', k), ' AND ') INTO matching FROM unnest(held.keys) AS k;
+      -- One schedule may wait where another did, so all that changed make way for what was.
+      EXECUTE format('WITH gone AS (DELETE FROM clockgrove.%1$I AS gone USING undo_first f
+          CROSS JOIN LATERAL jsonb_populate_record(NULL::clockgrove.%1$I, f.row_key) AS keyed
+          WHERE f.store = %1$L AND (f.was IS NULL OR %4$L) AND %2$s RETURNING to_jsonb(gone) AS held)
+        INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line)
+        SELECT $1, $2, $3, %1$L, gone.held, $4 FROM gone WHERE %3$L', held.store, matching,
+        held.store IN ('cognitive_events', 'actor_documents', 'actor_document_versions', 'document_change_sets', 'actor_policy_bindings',
+          'consolidation_jobs', 'rule_firings', 'media_writings'), held.store = 'partition_schedules') USING t, line.world_id, tl, line.line;
+      CONTINUE;
+    END IF;
+    SELECT string_agg(quote_ident(a.attname), ', ' ORDER BY a.attnum), string_agg('made.' || quote_ident(a.attname), ', ' ORDER BY a.attnum),
            string_agg(format('%1$I = EXCLUDED.%1$I', a.attname), ', ' ORDER BY a.attnum) FILTER (WHERE a.attname <> ALL (held.keys)
              AND NOT (held.store = 'partition_states' AND a.attname = ANY ('{covered_head_sequence,clock_owner_generation,clock_owner_id,catch_up_run_id,catch_up_owner_generation,catch_up_policy_version,catch_up_wall_time,catch_up_step,catch_up_reconcile_attempted_at,snapshot_attempted_at}'))),
            (SELECT string_agg(quote_ident(k), ', ') FROM unnest(held.keys) AS k)
-           , string_agg('made.' || quote_ident(a.attname), ', ' ORDER BY a.attnum)
-      INTO named, setting, target, made
+      INTO named, made, setting, target
       FROM pg_attribute a WHERE a.attrelid = ('clockgrove.' || held.store)::regclass AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = '';
     EXECUTE format('INSERT INTO clockgrove.%1$I (%2$s) SELECT %5$s FROM undo_first f
       CROSS JOIN LATERAL jsonb_populate_record(NULL::clockgrove.%1$I, f.was) AS made WHERE f.store = %1$L AND f.was IS NOT NULL
       ON CONFLICT (%3$s) DO %4$s', held.store, named, target, coalesce('UPDATE SET ' || setting, 'NOTHING'), made);
-  END LOOP;
-  FOR held IN SELECT s.* FROM clockgrove.undo_stores() s WHERE s.store IN (SELECT f.store FROM undo_first f WHERE f.was IS NULL) ORDER BY s.place DESC LOOP
-    SELECT string_agg(format('gone.%1$I = keyed.%1$I', k), ' AND ') INTO matching FROM unnest(held.keys) AS k;
-    EXECUTE format('WITH gone AS (DELETE FROM clockgrove.%1$I AS gone USING undo_first f
-        CROSS JOIN LATERAL jsonb_populate_record(NULL::clockgrove.%1$I, f.row_key) AS keyed
-        WHERE f.store = %1$L AND f.was IS NULL AND %2$s RETURNING to_jsonb(gone) AS held)
-      INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line)
-      SELECT $1, $2, $3, %1$L, gone.held, $4 FROM gone WHERE %3$L', held.store, matching,
-      held.store IN ('cognitive_events', 'actor_documents', 'actor_document_versions', 'document_change_sets', 'actor_policy_bindings',
-        'consolidation_jobs', 'rule_firings', 'media_writings')) USING t, line.world_id, tl, line.line;
   END LOOP;
   DELETE FROM clockgrove.retrieval_cache c WHERE (c.tenant_id, c.world_id, c.timeline_id) = (t, line.world_id, tl);
 
