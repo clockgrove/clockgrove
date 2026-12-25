@@ -86,9 +86,10 @@ function standStill(act: VisitorAct, state: WorldState, actorId: ObjectId): Caus
 }
 
 /**
- * The exchanges a visitor's words keep open: with the character they are said to, which stops where
- * it stands, and with whoever in the room the visitor was already talking with. Each lasts
- * `EXCHANGE_LAPSE_MS` more; none is kept with a character dead or elsewhere. `undefined` when the words are part of no exchange.
+ * The exchanges a visitor's words, or a sound made at a character, keep open: with the character
+ * they are meant for, which stops where it stands, and with whoever in the room the visitor was
+ * already talking with. Each lasts `EXCHANGE_LAPSE_MS` more; none is kept with a character dead or
+ * elsewhere. `undefined` when the words are part of no exchange.
  */
 export function keepExchanges(
   act: VisitorAct,

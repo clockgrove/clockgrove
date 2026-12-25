@@ -342,26 +342,27 @@ it("shows what is done to a thing where the thing is, not beside whoever did it 
     ({ initialState }) => {
       const { entities } = initialState;
       const maker = entities.find(({ objectId }: Loose) => objectId === "maker");
-      for (const objectId of ["beside", "beyond", "distant"])
+      for (const objectId of ["beside", "beyond", "distant", "listener"])
         entities.push({ ...structuredClone(maker), objectId });
       for (const entity of entities) {
         const { objectId } = entity;
-        const x = { beyond: 5000, distant: 9000, maker: 0, beside: 0, pantry: 0 }[
+        const x = { beyond: 5000, distant: 9000, maker: 0, beside: 0, pantry: 0, listener: 0 }[
           objectId as string
         ];
         entity.pose = { ...maker.pose, coordinates: at(x ?? 5000).coordinates };
         if (x !== 0) entity.spaceId = "yard";
+        if (objectId === "listener") entity.spaceId = "porch";
       }
     },
   );
   /** Who perceives an act of the maker's, and everything a rule of theirs may name in it. */
-  const seenBy = (type: string, payload: Loose) => {
+  const seenBy = (type: string, payload: Loose, policy = near) => {
     const before = world.state;
     const run = applyCommand(world, command(world, type, payload, "maker"));
     world = run.world;
     const kernelEvent = run.events[0]!;
     const source = { eventId: type, commandId: type, kernelEvent };
-    const seen = worldPerceptions(before, [source], near).map(({ draft }) => draft);
+    const seen = worldPerceptions(before, [source], policy).map(({ draft }) => draft);
     return Object.fromEntries(
       perceivedRuleEvents(seen, () => kernelEventAbout(kernelEvent)).map(({ payload }) => [
         payload.characterId,
@@ -386,6 +387,16 @@ it("shows what is done to a thing where the thing is, not beside whoever did it 
   expect(seenBy("resource.consume", { objectId: "larder", consumerId: "maker", ...units })).toEqual(
     { beside: ["maker"], maker: ["maker", "larder"] },
   );
+  // Nor does one next door know by its sound what is in a room it cannot hear.
+  const policy = { ...near.policy, modalities: [{ modality: "sound", range: 1000 }] };
+  const ear = { ...near, policy, actors: ["listener"], soundExits: { zone: ["porch"] } };
+  const eat = (objectId: string, listener: string[]) => {
+    const heard = { ...ear, modality: "sound", knownSounds: { listener } };
+    return seenBy("resource.consume", { objectId, consumerId: "maker", ...units }, heard);
+  };
+  expect(eat("larder", ["larder"])).toEqual({ listener: [] });
+  expect(eat("larder", ["larder", "maker"])).toEqual({ listener: ["maker"] });
+  expect(eat("pantry", ["pantry", "maker"])).toEqual({ listener: ["pantry"] });
   // What someone carries is where they are, wherever it was picked up.
   const carried = applyCommand(
     world,

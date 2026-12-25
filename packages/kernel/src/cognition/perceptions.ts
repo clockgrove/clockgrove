@@ -282,9 +282,21 @@ export function partiesKnownTo(
 ): { readonly actorId: string | null; readonly targetId: string | null } {
   const { spaceId, actorId, targetId } = event;
   if (observerId === actorId || observerId === targetId) return { actorId, targetId };
-  const here = (id: string | null) =>
-    entities.some((entity) => entity.objectId === id && entity.spaceId === spaceId) ? id : null;
-  return { actorId: here(actorId), targetId: here(targetId) };
+  return {
+    actorId: idWithin(entities, actorId, spaceId),
+    targetId: idWithin(entities, targetId, spaceId),
+  };
+}
+
+/** `id` when it is in the room `spaceId`, else null. */
+function idWithin(
+  entities: WorldState["entities"],
+  id: string | null,
+  spaceId: string,
+): string | null {
+  return entities.some((entity) => entity.objectId === id && entity.spaceId === spaceId)
+    ? id
+    : null;
 }
 
 export interface UseSource {
@@ -364,8 +376,9 @@ export function perceiveWorldEvent(
         (reason.outcome === "included" || reason.code === "inattentive"),
     )
     .sort((left, right) => compareText(left.observerId, right.observerId));
-  // What sounded: the thing struck or dropped, or else whoever made the sound.
-  const sounded = targetId ?? actorId;
+  // What sounded in the event's room: the thing struck or dropped, or else whoever made the sound.
+  const sounded =
+    idWithin(state.entities, targetId, spaceId) ?? idWithin(state.entities, actorId, spaceId);
   const knows = ({ observerId, reduction }: AudienceReason) =>
     sounded !== null &&
     reduction === null &&

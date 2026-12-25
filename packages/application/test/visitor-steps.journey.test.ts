@@ -329,7 +329,12 @@ it("steps alike an act that only names someone whose plot is in another room", a
 });
 
 const WALKER = "wick.bettany";
-it("stops a walking resident a visitor speaks to, alike however much grows elsewhere", async () => {
+const at = { kind: "character", characterId: WALKER };
+const TO_WALKER: { act: Act }[] = [
+  { act: ["say", "visitor.say", { text: "Wait!", actorId: WALKER }] },
+  { act: ["sing", "visitor.sound", { action: { kind: "sing", at } }] },
+];
+it.each(TO_WALKER)("stops a walking resident a visitor would $act.0 to", async ({ act: said }) => {
   const counted: unknown[] = [];
   for (const size of [128, 12_800]) {
     // The other green's plants grow in a room the act never reads. Bettany has
@@ -406,8 +411,7 @@ it("stops a walking resident a visitor speaks to, alike however much grows elsew
     await step("open", ["emote", "visitor.emote", { text: "waves" }], document, live);
     live.settle(true);
     const before = live.steps()!;
-    const say: Act = ["say", "visitor.say", { text: "Wait!", actorId: WALKER }];
-    const { outcome, events, state: kept } = await step("say", say, live.document, live);
+    const { outcome, events, state: kept } = await step("say", said, live.document, live);
     expect(outcome).toBe("committed");
     expect(events.map(({ type }) => type)).toEqual(
       expect.arrayContaining(["movement.interrupted", "exchange.opened"]),
@@ -415,7 +419,7 @@ it("stops a walking resident a visitor speaks to, alike however much grows elsew
     const taken = difference(live.steps()!, before);
     expect(taken).toContainEqual(["materialized", 0]);
     if (size === 128)
-      expect(kept!.stateHash).toBe((await step("say", say, document)).state!.stateHash);
+      expect(kept!.stateHash).toBe((await step("say", said, document)).state!.stateHash);
     counted.push([events, taken]);
   }
   expect(counted[1]).toEqual(counted[0]);
