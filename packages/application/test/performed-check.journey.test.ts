@@ -53,8 +53,8 @@ const game = (more: object = {}) => ({
 });
 
 /** The lighthouse with `declared`, played on its owner's live world. */
-async function lighthouse(declared: object) {
-  const source = await lighthouseSource((policy) => ({ ...policy, games: [declared] }));
+async function lighthouse(declared: object, mayStop = false) {
+  const source = await lighthouseSource((policy) => ({ ...policy, games: [declared].flat() }));
   const ports = { sha256: sha256Hex };
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
   if (!built.ok) throw new Error(JSON.stringify(built.error));
@@ -103,7 +103,7 @@ async function lighthouse(declared: object) {
       } as never,
       {
         behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => policy },
-        mayStop: async () => false,
+        mayStop: async () => mayStop,
         visitors: { contentHash: behavior.contentHash, spaceDefinitions: [], policy },
         journal: {
           executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
@@ -152,6 +152,18 @@ it("declares the tests a game of invited players takes, and no other game takes 
   const hidden = { name: "Score", points: [{ id: "true", worth: 2, when }] };
   const waits = [{ ...ending, when: { is: "score", atLeast: 1 } }];
   await expect(lighthouse(game({ score: hidden, endings: waits }))).rejects.toThrow(/atLeast/u);
+  // Nor behind a point that waits for a score only a claim begins; one a plain act begins is fine.
+  const chained = (first: object) => ({
+    name: "Score",
+    points: [
+      { id: "next", worth: 1, when: { is: "score", atLeast: 1 } },
+      { id: "first", worth: 1, when: first },
+    ],
+  });
+  const claimedOnly = game({ score: chained(tried("good")), endings: waits });
+  await expect(lighthouse(claimedOnly)).rejects.toThrow(/atLeast/u);
+  const both = [{ ...ending, when: { is: "score", atLeast: 2 } }];
+  await lighthouse(game({ score: chained(ending.when), endings: both }));
 
   const { score: _score, tests: _tests, ...plain } = game();
   const untested = await lighthouse(plain);
@@ -209,4 +221,27 @@ it("plays the recorded inputs of the old engine's playtest, and records each cla
   // The journal alone gives the same world.
   const replayed = journal.reduce(replayVisitorEvent, createWorldState(born));
   expect(replayed).toEqual(live.document.state);
+});
+
+it("settles a claim the same whether or not another game's ending stops the world", async () => {
+  const reached = { ...ending, when: { is: "player-in", space: "beacon.gallery" } };
+  const tests = [{ ...swingTest, act: { kind: "moved", spaceId: "beacon.gallery" } }];
+  const { score: _score, tests: _tests, ...plain } = game({ id: "peak", start: { on: "world" } });
+  const peak = { ...plain, endings: [{ ...reached, world: "stops" }] };
+  for (const mayStop of [false, true]) {
+    const { send, commons, live } = await lighthouse(
+      [peak, game({ tests, endings: [reached] })],
+      mayStop,
+    );
+    await send("visitor.join");
+    await commons({ kind: "game-start", game: "climb" });
+    const act = { type: "visitor.move", action: { exit: "north" } };
+    await send("visitor.try", { gameId: "game-2", result: "good", ...act });
+    const { ended, open, over } = live.head.games!;
+    expect(ended).toMatchObject([
+      { game: "climb", players: [{ score: 4, result: "win" }] },
+      { game: "peak" },
+    ]);
+    expect([open, over]).toEqual([[], mayStop ? "game-1" : undefined]);
+  }
 });

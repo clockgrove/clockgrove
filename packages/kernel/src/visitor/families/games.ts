@@ -240,8 +240,10 @@ function runningTable(
 /**
  * What follows in the world's games from an act that left the world as `world` shows it: the claim made
  * of it (`tried`), the games that start with it, the points it earned, and the endings it brought. Each fact applies to the
- * games the ones before it left. Endings are asked in the pack's order, and the first that holds ends
- * the game. `tableOf` finds a carried table the state no longer keeps.
+ * games the ones before it left. The game a claim names is settled first, so that no other game's
+ * ending, which stops only some worlds, decides what the claim comes to. Endings are asked in the
+ * pack's order, and the first that holds ends the game. `tableOf` finds a carried table the state no
+ * longer keeps.
  */
 export function settleGames(
   declared: readonly GameDeclaration[],
@@ -352,7 +354,11 @@ export function settleGames(
     }
   }
 
-  for (const { gameId } of games?.open ?? []) {
+  const claimedFirst = (games?.open ?? []).toSorted(
+    (one, two) =>
+      Number(two.gameId === world.tried?.gameId) - Number(one.gameId === world.tried?.gameId),
+  );
+  for (const { gameId } of claimedFirst) {
     const current = () => games!.open.find((open) => open.gameId === gameId)!;
     const game = declared.find(({ id }) => id === current().game);
     // Its declaration is gone from the pack: nothing can judge it.

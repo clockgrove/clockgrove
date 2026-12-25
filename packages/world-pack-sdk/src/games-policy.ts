@@ -75,21 +75,37 @@ interface Counted {
   unclaimed?: number;
 }
 
-/** Whether only a claimed result can make a condition hold, or fail when `holds` is false. */
-function claimed(condition: GameCondition, holds = true): boolean {
+/** Whether a condition cannot hold, or cannot fail when `holds` is false, at `score` with nothing claimed. */
+function unmet(condition: GameCondition, score: number, holds = true): boolean {
   switch (condition.is) {
     case "tried":
       return holds;
+    case "score":
+      return score >= condition.atLeast !== holds;
     case "not":
-      return claimed(condition.of, !holds);
+      return unmet(condition.of, score, !holds);
     case "all":
     case "any":
       // One part is enough to fail `all` or to hold `any`; the other way takes every part.
       return (condition.is === "all") === holds
-        ? condition.of.some((part) => claimed(part, holds))
-        : condition.of.every((part) => claimed(part, holds));
+        ? condition.of.some((part) => unmet(part, score, holds))
+        : condition.of.every((part) => unmet(part, score, holds));
     default:
       return false;
+  }
+}
+
+/** A score a player can reach claiming nothing: each point in turn that can be earned at the score so far. */
+function unclaimedScore(points: NonNullable<GameDeclaration["score"]>["points"]): number {
+  const left = new Set(points);
+  let score = 0;
+  for (;;) {
+    const open = [...left].filter(({ when }) => !unmet(when, score));
+    // One that a higher score would put out of reach is earned first.
+    const next = open.find(({ when }) => unmet(when, Number.POSITIVE_INFINITY)) ?? open[0];
+    if (!next) return score;
+    score += next.worth;
+    left.delete(next);
   }
 }
 
@@ -358,11 +374,7 @@ export function parseGames(
 
     // Nor does an ending wait on a claim: a player whose client runs no test can finish the game.
     counted.tests = undefined;
-    if (tests)
-      counted.unclaimed = (score?.points ?? []).reduce(
-        (sum, { worth, when }) => (claimed(when) ? sum : sum + worth),
-        0,
-      );
+    if (tests) counted.unclaimed = unclaimedScore(score?.points ?? []);
     const endings = each(
       raw.endings,
       `${at}.endings`,

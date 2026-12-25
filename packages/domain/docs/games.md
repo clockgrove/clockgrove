@@ -62,6 +62,7 @@ settles it in every world:
    it causes. One that does not changes nothing, and nobody perceives it.
 3. The journal keeps a `game-try` fact after the act's own events: the player, `test`, `result`, `happens` and
    `source: "client"`. The claim is that client's word, attributed to it.
+4. The game it names is settled before any other, so no other game's ending changes what it comes to.
 
 The receipt's `skill` is `{test, result, happens, words}`. The same act sent plainly is no claim: it happens as ever.
 A preview branch takes none.
