@@ -70,6 +70,7 @@
     "qualify:wave1": "node scripts/ci/qualify-wave1.mjs",
     "qualify:wave1:long-runs": "node scripts/ci/qualify-wave1-long-runs.mjs",
     "qualify:busy-place:staging": "node scripts/ci/qualify-busy-place-staging.mjs",
+    "qualify:owner-placement:staging": "node scripts/ci/qualify-owner-placement-staging.mjs",
     "qualify:wave2:staging": "node scripts/ci/qualify-wave2-staging.mjs",
     "qualify:wave2": "node scripts/ci/qualify-wave2.mjs",
     "qualify:wave3:start:staging": "node scripts/ci/qualify-wave3-start-staging.mjs",

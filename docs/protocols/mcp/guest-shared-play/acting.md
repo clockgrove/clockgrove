@@ -2,6 +2,8 @@
 
 `shared_look {placeId?}` lists place, exits, things, people, actions by id.
 
+`shared_examine {target,key?}` tells [plain facts](../../../../packages/kernel/docs/examining.md).
+
 `shared_go {exit,key?}`.
 
 `shared_attempt {text,key?}` (verbatim; becomes [one act](../../visitor-anchors.md)).
@@ -14,4 +16,4 @@ Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.
 
 `shared_carry {act,thingId,toId?,key?}`, `shared_use {toolId,targetId,use,key?}`, `shared_ask {characterId,act,...,key?}`: [handling things and characters](../../../../packages/kernel/docs/characters.md).
 
-[word-budget]: # (49)
+[word-budget]: # (53)

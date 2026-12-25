@@ -531,6 +531,8 @@ export interface SpeechSource {
   readonly eventId: string;
   readonly commandId: string;
   readonly spaceId: string;
+  /** The thing it was done to, for an act its observers saw done to one. */
+  readonly targetId?: string;
   readonly observers: readonly SpeechObserver[];
 }
 
@@ -574,7 +576,7 @@ export function perceiveRecordedSpeech(
         spaceId: faintlyIn ?? source.spaceId,
         regionIds: [],
         actorId: null,
-        targetId: null,
+        targetId: source.targetId ?? null,
       },
     });
     perceptions.push({ commandId: source.commandId, draft });

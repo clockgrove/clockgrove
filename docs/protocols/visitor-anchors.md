@@ -34,7 +34,8 @@ needs no `expected.partitionRevision`.
 
 Everything the visitor holds is first put down where they stand, whatever the pack's mobility
 bindings say about dropping: one ordinary `drop` in a `visitor.mobility` event for each thing held,
-with no policy versions. What a thing contains stays in it. Then one `VisitorTransition` records
+with no policy versions. Those near [see each](../../packages/kernel/docs/visitor-acts.md). What a
+thing contains stays in it. Then one `VisitorTransition` records
 `{kind: "left", spaceId, arrivals: [], departures}`, where `spaceId` is the place they left. The
 receipt has no `visitorSpaceId`.
 
@@ -127,6 +128,22 @@ cannot see. A guest beyond reads the sound and the way it came by.
 When a player's [own words](#referee-settlement) become a sound aimed at a resident who can talk, the
 resident answers as in [guest talk](guest-talk.md), told the kind of sound and never the player's
 words. When the resident cannot take a turn, the sound is still made.
+
+## Looking closely
+
+After joining, send `visitor.examine` with exactly `{schemaVersion: 1, target: string}` to look
+closely at a thing in the room or in hand. The receipt's `examined` holds `targetId`, `name`, `text`
+and `facts`, each `{fact, senses, value, words}`: what this visitor's senses and know-how
+[tell them](../../packages/kernel/docs/examining.md). The answer never says that anything was left
+out. A target they can't name there is refused as `unknown-target`, with no event.
+
+An accepted command records one public `visitor.examined` at the locked anchor, without changing the
+physical revision or the time. It holds `objectId`, `spaceId` and `witnesses`, the characters who saw
+it, and never what was learned. The receipt's event payload and causal inspection are empty.
+
+Each witness gets a `PerceptionRecorded` by sight and an `EpisodeRecorded` under
+`clockgrove-visitor-examined-salience@1`, live and on recovery alike. A guest in the room who can see
+reads who looks closely at what, a divided amount or a brought thing by its public name.
 
 ## Found media
 
@@ -421,8 +438,8 @@ no, and one thing out of several, such as what a sound is aimed at, by its place
 none. The act's ordinary rules then judge the result. Words that leave a part out are refused with
 `no-effect` and a reason asking for it, as is an amount with more digits than the act could take.
 
-An attempt in words alone is kept as an id: its sentence waits in `media_writings` until it is
-settled, and the authority decision then records it. A sentence that becomes
+An attempt in words alone is kept as an id: its sentence goes to the place's owner beside the
+command, and the authority decision then records it. A sentence that becomes
 [writing on a brought thing](media-desk.md#writing-on-it-tearing-it-up-and-answering-it) is never
 recorded: the choice says only where in it the writing stands, and `<attempt>:act` is a
 `visitor.write` whose words are screened, kept and erased as a named one's. The id is made

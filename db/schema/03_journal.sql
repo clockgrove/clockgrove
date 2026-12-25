@@ -2822,7 +2822,7 @@ REVOKE ALL ON FUNCTION clockgrove.rule_replay_positions(text,text,text,text,bigi
 GRANT EXECUTE ON FUNCTION clockgrove.rule_replay_positions(text,text,text,text,bigint,bigint) TO clockgrove_runtime;
 
 -- Rule replay's positions plus the public_scene words characters perceive: visitor media, a visitor's sounds
--- and room speech (say, emote, a whisper to a character). A whisper to a persona stays a position (#1894), and
+-- and close looks, and room speech (say, emote, a whisper to a character). A whisper to a persona stays a position (#1894), and
 -- so does what a visitor found. Rules that answer a perception read this.
 CREATE FUNCTION clockgrove.perception_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
 RETURNS TABLE(head text, entry jsonb)
@@ -2836,7 +2836,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     WITH ORDINALITY AS r(position_head, position_entry, position_order)
   LEFT JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=(t,w,tl,p)
     AND e.event_id = r.position_entry->>'eventId' AND e.privacy_class = 'public_scene'
-    AND (e.event_type IN ('visitor.media', 'visitor.sound')
+    AND (e.event_type IN ('visitor.media', 'visitor.sound', 'visitor.examined')
       OR e.event_type = 'VisitorSpeech' AND e.payload->>'recipientPersonaId' IS NULL)
   ORDER BY r.position_order
 $$;

@@ -411,6 +411,20 @@ const cases: Case[] = [
       };
     },
   ],
+  // The sound of an act never says which it was.
+  [
+    "INVALID_RULE",
+    "manifest.rules[0]#rule.trigger.act",
+    (c) =>
+      (doc(c, "rules/chime.json").trigger = {
+        kind: "perception",
+        characterId: "hall.keeper",
+        sense: "sound",
+        eventType: "visitor.use",
+        aboutId: null,
+        act: "took",
+      }),
+  ],
   [
     "INVALID_RULE",
     "manifest.rules[0]#rule.intents[0].commandType",

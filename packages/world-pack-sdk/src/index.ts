@@ -32,6 +32,7 @@ export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
 export {
   BODY_FACTS,
+  BODY_READING_FACTS,
   BODY_TENDING_FACTS,
   checkFacts,
   FACT_FOOTINGS,
@@ -66,6 +67,7 @@ export {
   THING_FACTS,
   THING_STATE_FACTS,
   THING_TENDING_FACTS,
+  THING_WRITING_FACTS,
   VISITOR_BODY,
 } from "./facts.js";
 export type { FragmentExportMetadata } from "./fragment.js";

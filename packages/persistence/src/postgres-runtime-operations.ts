@@ -270,7 +270,8 @@ export class PostgreSqlRuntimeStateReader {
 export type RuntimeOperatorAction =
   | "repair-publication"
   | "replay-message"
-  | "reconcile-publication";
+  | "reconcile-publication"
+  | "replace-owner";
 
 /** What an authorized action did; `failed` is a server failure, recorded after the rollback. */
 export type RuntimeOperatorActionOutcome =
@@ -280,6 +281,10 @@ export type RuntimeOperatorActionOutcome =
   | "not-found"
   | "not-failed"
   | "not-published"
+  | "replaced"
+  | "already-near"
+  | "none-nearer"
+  | "busy"
   | "failed";
 
 export type RuntimeOperatorActionDenial =
@@ -290,16 +295,25 @@ export type RuntimeOperatorActionDenial =
 export interface RuntimeOperatorActionTarget {
   readonly scope: RuntimeAuthorizationScope;
   readonly action: RuntimeOperatorAction;
-  /** The world-reactions message's semantic ID: its dispatch ID. */
+  /** The world-reactions message's semantic ID (its dispatch ID), or a replaced owner's route name. */
   readonly messageId: string;
 }
 
+/** Why an owner stays, or the move to the nearer one that was found. */
+export type OwnerReplacementPlan =
+  | "not-found"
+  | "already-near"
+  | "none-nearer"
+  | "busy"
+  | { readonly move: () => Promise<"replaced" | "busy"> };
+
 /**
- * The operator actions on world-reactions messages (0031). Each runs in one transaction under the
- * caller's authority and appends its audit row to `runtime_operator_actions` in that same
- * transaction, so no action changes anything without its row. Repair changes only the dispatch row's
- * status and lease fields; replay only sends the message again; reconcile only runs the world's
- * scheduled sweep. All enforce the per-principal limit with `RuntimeActionRateLimitedError`.
+ * The operator actions on world-reactions messages (0031) and on a world's owners (issue 2072).
+ * Each runs in one transaction under the caller's authority and appends its audit row to
+ * `runtime_operator_actions` in that same transaction, so no action changes anything without its
+ * row. Repair changes only the dispatch row's status and lease fields; replay only sends the
+ * message again; reconcile only runs the world's scheduled sweep. All enforce the per-principal
+ * limit with `RuntimeActionRateLimitedError`.
  */
 export class PostgreSqlRuntimeOperatorActions {
   constructor(private readonly client: PostgreSqlClient) {}
@@ -402,6 +416,31 @@ export class PostgreSqlRuntimeOperatorActions {
       const outcome = result.rows.length === 0 ? "not-found" : "reconciled";
       await recordOutcome(outcome);
       if (outcome === "reconciled") await reconcile();
+      return outcome;
+    });
+  }
+
+  /**
+   * Replaces the owner whose route name is `messageId` by a nearer one. `plan` measures and changes
+   * nothing: it answers why the owner stays, or the move. The owner that gives its seat away writes
+   * the row of a move that is made in the move's own transaction (`PostgreSqlOwnerPlacements`), so
+   * losing this caller loses no record; every other end is recorded here.
+   */
+  async replace(
+    authorization: RuntimeAuthorizationContext,
+    target: RuntimeOperatorActionTarget,
+    plan: () => Promise<OwnerReplacementPlan>,
+  ): Promise<RuntimeOperatorActionOutcome> {
+    const attempt = async () => {
+      const planned = await plan();
+      return typeof planned === "string" ? planned : planned.move();
+    };
+    const outcome = await attempt().catch((error: unknown) =>
+      this.audited(authorization, target, () => Promise.reject(error)),
+    );
+    if (outcome === "replaced") return outcome;
+    return this.audited(authorization, target, async (recordOutcome) => {
+      await recordOutcome(outcome);
       return outcome;
     });
   }

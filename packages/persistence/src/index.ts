@@ -57,6 +57,7 @@ export * from "./postgres-moderation-review.js";
 export * from "./postgres-moderation-sanctions.js";
 export * from "./postgres-moderation-shadow.js";
 export * from "./postgres-object-history.js";
+export * from "./postgres-owner-placements.js";
 export * from "./postgres-partition-cognition.js";
 export * from "./postgres-perceptions.js";
 export * from "./postgres-pilot-budget.js";
@@ -101,11 +102,8 @@ export {
   broughtMediaWords,
   type DeletableMedia,
   deletableMedia,
-  dropMediaWriting,
   erasedObjectsDeleted,
   forgetBroughtMedia,
-  heldWords,
-  holdMediaWriting,
   MEDIA_ITEM_LOCK,
   type MediaDeletionScope,
   passedAtDesk,
@@ -121,6 +119,7 @@ export {
   withdrawnThings,
 } from "./postgres-visitors.js";
 export * from "./postgres-wake-triage.js";
+export * from "./postgres-world-act.js";
 export * from "./postgres-world-command.js";
 export * from "./postgres-world-graph.js";
 export * from "./postgres-world-mcp-admission.js";

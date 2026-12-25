@@ -61,6 +61,9 @@ export async function runWorldCommand(
     authorityDecision.outcome === "allow" && isVisitorCommand(command.type)
       ? admitVisitorAct(request, ports.visitors)
       : undefined;
+  const { perceived: perceivable } = visit?.family ?? {};
+  // Whether residents perceive what the visitor does by this command.
+  const seen = perceivable === true || perceivable?.includes(command.type) === true;
   const kernel = ports.kernel ?? executeWorldKernel;
   const behavior =
     authorityDecision.outcome === "allow" &&
@@ -96,9 +99,7 @@ export async function runWorldCommand(
       ? ports.behavior.visitorPolicyFor
       : undefined;
   const perceives =
-    behavior === undefined
-      ? games
-      : visit === undefined || visit.family.perceived || games?.games?.length;
+    behavior === undefined ? games : visit === undefined || seen || games?.games?.length;
   const perception = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
   const mayStop = gamesMayStop(games?.games) && (await ports.mayStop?.()) === true;
   const beliefs =
@@ -118,7 +119,7 @@ export async function runWorldCommand(
   // A decision reads its actor's learned cognition only in a world whose declared actors learn: one
   // that declares perception and does not opt out of learning. The playground declares no perception.
   const learners =
-    behavior === undefined || beliefs === undefined || (visit && !visit.family.perceived)
+    behavior === undefined || beliefs === undefined || (visit && !seen)
       ? []
       : (perception?.actors ?? []).filter((id) => learningOn(beliefs, id));
   const journalRequest: JournalExecuteRequest = {
@@ -134,6 +135,7 @@ export async function runWorldCommand(
         ? null
         : { status: "denied", reasonCode: authorityDecision.reasonCode },
     projectionDelta: null,
+    ...(request.writing && { writing: request.writing }),
   };
   const fields = command.payload;
   const recipientId = command.attribution.effectiveActorId;
@@ -223,7 +225,7 @@ export async function runWorldCommand(
           kernel,
           locked,
           request.runAt,
-          visit === undefined || visit.family.perceived ? perceived : undefined,
+          visit === undefined || seen ? perceived : undefined,
           folded.cognition,
           request.ruleFiringId && {
             id: request.ruleFiringId,
