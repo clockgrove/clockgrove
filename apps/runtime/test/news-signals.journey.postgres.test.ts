@@ -178,6 +178,8 @@ it("tells the one registered storyteller once, in its player's morning", async (
   expect(await decided()).toContain("delayed:quiet_hours");
   expect(await sweep(26 * HOUR)).toEqual([]);
   expect(await decided()).toContain("rejected:stale");
+  // A day with nobody there ends no registration.
+  expect(await registered()).toBe(handle);
 
   // Ending it, by the same token, leaves nothing to post to.
   const later = await teller(URL_);
