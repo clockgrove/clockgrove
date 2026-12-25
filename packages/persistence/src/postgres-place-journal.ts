@@ -43,6 +43,7 @@ import {
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import type { CommandId, EventEnvelope } from "@clockgrove/contracts";
+import { leastDue, processDeadline } from "./place-deadline.js";
 import { mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
 import { type GlancedPlace, glanceAt, type PlaceGlance } from "./postgres-place-glance.js";
@@ -1874,13 +1875,6 @@ function clockStateOf(
   };
 }
 
-function leastDue(deadlines: readonly (bigint | null)[]): bigint | null {
-  return deadlines.reduce<bigint | null>(
-    (least, due) => (due !== null && (least === null || due < least) ? due : least),
-    null,
-  );
-}
-
 /** The place's clock facts, with the admitted horizon of its memory and, unless given, its policy. */
 function factsOf(
   memory: PlaceMemory,
@@ -1959,18 +1953,6 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend, commandId:
   );
   memory.live = new LivePartition(locked.document);
   memory.locked = { ...locked, live: memory.live };
-}
-
-/**
- * The earliest deadline among the state's processes, promises and claims: what PostgreSQL derives
- * from the stored document as `partition_states.next_process_due_at` (`clockgrove.world_process_deadline`).
- */
-function processDeadline({ processes, promises, claims }: LivePartition["head"]): bigint | null {
-  return leastDue([
-    ...(processes ?? []).map(({ nextAt }) => nextAt),
-    ...(promises ?? []).map(({ deadline }) => deadline),
-    ...(claims ?? []).map(({ deadline }) => deadline),
-  ]);
 }
 
 function continuationOf(
