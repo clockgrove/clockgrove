@@ -4,6 +4,9 @@ import type { VisitorAccepted, VisitorDeclined, VisitorPayload } from "./family.
 /** A media desk item id: a lowercase UUID. */
 export const MEDIA_ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
+/** The id the server gives words it keeps apart: 64 hex digits that say nothing of them. */
+export const HELD_WORDS_ID = /^[0-9a-f]{64}$/u;
+
 /** An act open to whoever has joined, carrying `fields`; anyone else is told to join first. */
 export function joined<const Fields extends object>(fields: Fields) {
   return (anchor: SpaceId | null): VisitorDeclined | (VisitorAccepted & Fields) =>

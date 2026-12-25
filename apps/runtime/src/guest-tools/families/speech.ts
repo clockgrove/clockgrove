@@ -21,6 +21,20 @@ const refuse = (payload: Fields) =>
         reason: "Speech is 1 to 512 well-formed characters, not only spaces.",
       };
 
+/** What a resident said and did in answer to a guest. */
+function answered(talkId: string, resident: Fields, answer: Fields): Fields {
+  const reply = message(answer.reply);
+  return {
+    status: "committed",
+    talkId,
+    reply: reply ? { speaker: resident, text: reply.text } : null,
+    ...(answer.code !== undefined && { code: answer.code }),
+    ...(answer.reason !== undefined && { reason: answer.reason }),
+    ...(answer.act !== undefined && { act: answer.act }),
+    ...(answer.disclosure !== undefined && { disclosure: answer.disclosure }),
+  };
+}
+
 export const speechGuestFamily: GuestFamily<"speech"> = {
   id: "speech",
   look: {
@@ -55,21 +69,22 @@ export const speechGuestFamily: GuestFamily<"speech"> = {
       told: ({ payload, listener }) => `You whispered to ${listener}: ${payload?.text}`,
     },
   },
+  answered({ value }) {
+    const talked = message(value.talked);
+    const answer = message(talked?.answer);
+    if (!talked || !answer) return undefined;
+    // A retry replays the attempt that began the talk, so it needs no talk id of its own.
+    const {
+      talkId: _talkId,
+      status: _status,
+      ...told
+    } = answered("", message(talked.resident)!, answer);
+    return told;
+  },
   talk: {
     unlisted: "That is not a resident the current look lists. Look again and use one of its ids.",
     refuse,
-    answered(talkId, resident, answer) {
-      const reply = message(answer.reply);
-      return {
-        status: "committed",
-        talkId,
-        reply: reply ? { speaker: resident, text: reply.text } : null,
-        ...(answer.code !== undefined && { code: answer.code }),
-        ...(answer.reason !== undefined && { reason: answer.reason }),
-        ...(answer.act !== undefined && { act: answer.act }),
-        ...(answer.disclosure !== undefined && { disclosure: answer.disclosure }),
-      };
-    },
+    answered,
     unanswered: (talkId) => ({
       status: "pending",
       code: "talk-unanswered",

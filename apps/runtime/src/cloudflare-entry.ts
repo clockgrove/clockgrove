@@ -214,6 +214,7 @@ import {
 } from "./inspector.js";
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
+import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
 import {
   type MediaDeskPort,
@@ -2175,6 +2176,8 @@ export interface RuntimeEnvironment {
   readonly SAFETY_RULES?: string;
   /** The deployment's cap on what visitors may bring: "" or a JSON object; it only lowers the pack's. */
   readonly BRING_MEDIA?: string;
+  /** The MCP Apps the world includes: "" or the JSON list the deploy writes (mcp-apps.ts). */
+  readonly MCP_APPS?: string;
   /** The optional media desk: "" or `{ url, publicKey }` (docs/protocols/media-desk.md). */
   readonly MEDIA_DESK?: string;
   /** The desk's own Worker, bound by the deploy that runs it; without it the desk is fetched by URL. */
@@ -4388,6 +4391,7 @@ export default {
             charge: guestMcpCharge(env),
             gazette: guestGazette(env),
             citations: guestCitations(env),
+            apps: mcpApps(env.MCP_APPS, env.ASSETS_BUCKET),
             ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
             clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
           });

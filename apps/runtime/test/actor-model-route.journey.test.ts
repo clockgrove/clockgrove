@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 0
 // test-claim: The live gateway route answers the hosted actor's request with a parsed command
-//   proposal and accepts every runtime structured-output schema
+//   proposal and accepts every runtime structured-output schema; a player's own words are asked as
+//   one closed choice whichever gateway serves, for no more than is reserved
 
 import { CAPABILITY_REGISTRY } from "@clockgrove/application";
 import type { ConversationSession } from "@clockgrove/contracts";
@@ -16,6 +17,7 @@ import {
 } from "../src/actor-model.js";
 import type { QualificationOwner } from "../src/qualification.js";
 import { qualifyDemo } from "../src/qualification-demo.js";
+import { refereeModel } from "../src/visitor-referee.js";
 import { wakeTriageDecider, wakeTriagePolicy } from "../src/wake-triage.js";
 import { STRUCTURED_OUTPUTS } from "./structured-outputs.js";
 
@@ -111,6 +113,101 @@ describe("the world's model gateway", () => {
         "https://ai-gateway.vercel.sh Bearer vercel-key",
       ],
     });
+  });
+});
+
+describe("a player's own words under the chosen gateway", () => {
+  const pilot = RUBRIC_PILOT_MODEL.aliases.find(({ alias }) => alias === RUBRIC_PILOT_MODEL.alias)!;
+  const direct = {
+    id: "anthropic/claude-opus-5-5",
+    provider: "anthropic",
+    model: "claude-opus-5-5",
+    credential: "ANTHROPIC_API_KEY",
+    priceUsdPerMTok: { input: 5, output: 25 },
+  };
+  const keys = {
+    RUNTIME_SIGNING_SECRET: "s",
+    ANTHROPIC_API_KEY: "a",
+    WORLD_MODEL_CONFIG: JSON.stringify({
+      ...RUBRIC_PILOT_MODEL,
+      aliases: [{ ...pilot, routes: [direct] }],
+    }),
+  };
+  const asked = {
+    action: "Off north.",
+    callId: "words",
+    attribution,
+    state: "{}",
+    questions: { q: { type: "choice" as const, options: { none: null, act_0: "go north" } } },
+  };
+
+  it("asks a direct Anthropic model the same closed choice, for at most the price it names", async () => {
+    let sent: { url: string; body: string } | undefined;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      sent = { url: String(input), body: String(init?.body) };
+      const events = [
+        {
+          type: "message_start",
+          message: {
+            id: "m",
+            type: "message",
+            role: "assistant",
+            model: "claude-opus-5-5",
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: { input_tokens: 50, output_tokens: 0 },
+          },
+        },
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+        {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: '{"q":"act_0"}' },
+        },
+        { type: "content_block_stop", index: 0 },
+        {
+          type: "message_delta",
+          delta: { stop_reason: "end_turn", stop_sequence: null },
+          usage: { output_tokens: 9 },
+        },
+        { type: "message_stop" },
+      ];
+      return new Response(
+        events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    });
+    const call = refereeModel(keys)!.words!.plan(asked)!;
+    if ("code" in call) throw new Error(call.code);
+    const answer = await call.send();
+    expect(answer).toMatchObject({
+      status: "completed",
+      labels: { q: "act_0" },
+      record: { alias: RUBRIC_PILOT_MODEL.alias, callId: "words" },
+    });
+    expect(sent!.url).toMatch(/^https:\/\/api\.anthropic\.com\//u);
+    expect(sent!.body).toContain("go north");
+    expect(answer.record.costMicrousd).toBeGreaterThan(0);
+    expect(call.ceilingMicrousd).toBeGreaterThan(answer.record.costMicrousd!);
+  });
+
+  it("bounds a decision's request and answer by what it reserves, and asks OpenRouter, which bounds none, through its model", async () => {
+    let body: { maxOutputTokens?: number } | undefined;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      body = JSON.parse(String(init?.body));
+      return new Response("{}", { status: 401 });
+    });
+    const vercel = refereeModel({ VERCEL_AI_GATEWAY_API_KEY: "v" })!;
+    const call = vercel.words!.plan(asked)!;
+    if ("code" in call) throw new Error(call.code);
+    await call.send();
+    // A microdollar for each token of the answer, and a tenth for each byte of the request.
+    expect(call.ceilingMicrousd).toBeGreaterThanOrEqual(
+      body!.maxOutputTokens! + JSON.stringify(body).length / 10,
+    );
+    const openrouter = refereeModel({ MODEL_GATEWAY: "openrouter", OPENROUTER_API_KEY: "o" })!;
+    expect(openrouter.words!.alias).toBe(openrouter.alias.alias);
   });
 });
 

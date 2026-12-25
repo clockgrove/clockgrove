@@ -803,7 +803,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               JSON.stringify({
                 route: request.route,
                 principalId: request.authorization.principalId,
-                prepared: encodeCanonicalNode(append.prepared),
+                prepared: encodeCanonicalNode(append.recorded),
               }),
             ],
           );

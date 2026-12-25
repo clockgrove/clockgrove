@@ -51,11 +51,12 @@ import type {
   MediaMarks,
   PreparedReferee,
   RefereeAnswer,
-  settleVisitorReferee,
+  RefereeEvidence,
   Withdrawal,
 } from "../visitor/families.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import type { VisitorHoldings } from "../visitor/mobility.js";
+import type { ListedInvitations, VisitorOffer, VisitorSurroundings } from "../visitor/offers.js";
 import type { settleVisitorSenses } from "../visitor/senses.js";
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "../world-continuation.js";
 import type { WorldGraphBatch } from "../world-graph.js";
@@ -175,7 +176,7 @@ export interface WorldCommandAppend {
   readonly clockPolicy?: TimelineClockPolicy;
   readonly outcome: "committed" | "rejected";
   readonly visitorDenial?: string;
-  readonly referee?: ReturnType<typeof settleVisitorReferee>["evidence"];
+  readonly referee?: RefereeEvidence;
   readonly mobility?: AuthorityDecisionInputs["mobility"];
   readonly events: readonly JournalEventDraft[];
   /** Outbox intent written with the events; absent means none. A rejected outcome carries none. */
@@ -306,6 +307,13 @@ export interface WorldCommandPorts {
   ) => UtilityPick | undefined;
   readonly referee?: {
     readonly alias: string;
+    /** For words that name no thing: who is asked, and what the sender's look names around them. */
+    readonly words?: {
+      readonly alias: string;
+      readonly around: VisitorSurroundings;
+      /** The words, when the command names them by an id: nothing recorded of it may hold them. */
+      readonly held?: string;
+    };
     dispatch(prepared: PreparedReferee, anchor: SpaceId): Promise<RefereeAnswer>;
   };
   readonly visitors?: InstalledVisitorPolicy;
@@ -349,6 +357,10 @@ export interface WorldCommandRequest {
   /** The partition and stream that hold the world's kernel state. */
   readonly route: WorldRoute;
   readonly authorityDecision: JournalAuthorityDecision;
+  /** The room a visitor's act belongs to: refused under the lock when they stand in another. */
+  readonly visitorSpaceId?: SpaceId;
+  /** The invitations a visitor's act rewrites: refused under the lock when they have changed. */
+  readonly visitorInvited?: ListedInvitations;
   /**
    * The time a client command runs at (earned time), when ahead of the stored state. Canonical time
    * moves there with the command's own events; no integration of actors or plants is written.
@@ -370,6 +382,8 @@ export type WorldCommandValue =
       stateHash: string;
       visitorSpaceId?: SpaceId;
       refereeTargetId?: ObjectId;
+      /** The act a player's own words became, which the owner's caller submits next. */
+      chosen?: VisitorOffer;
       inventory?: readonly string[];
       found?: SenseResult["found"];
       sounds?: readonly string[];

@@ -11,9 +11,11 @@ CREATE TABLE clockgrove.media_writings (
   world_id text NOT NULL,
   writing_id text NOT NULL CHECK (writing_id ~ '^[0-9a-f]{64}$'),
   principal_id text NOT NULL,
-  words text NOT NULL CHECK (char_length(words) BETWEEN 1 AND 280),
+  words text NOT NULL,
   object_id text,
   recorded_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  -- An attempt in a player's own words holds its whole sentence here while it is decided.
+  CHECK (char_length(words) BETWEEN 1 AND CASE WHEN object_id IS NULL THEN 512 ELSE 280 END),
   PRIMARY KEY (tenant_id, world_id, writing_id),
   FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds(tenant_id, world_id) ON DELETE CASCADE
 );
@@ -47,6 +49,16 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.hold_media_writing(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.hold_media_writing(text,text,text,text) TO clockgrove_runtime;
+
+-- The caller's own words, held for a command and on nothing yet.
+CREATE FUNCTION clockgrove.held_media_writing(t text, w text, id text) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT held.words FROM clockgrove.media_writings AS held
+   WHERE clockgrove.has_runtime_context(t) AND (held.tenant_id, held.world_id, held.writing_id) = (t, w, id)
+     AND held.principal_id = clockgrove.runtime_principal_id() AND held.object_id IS NULL
+$$;
+REVOKE ALL ON FUNCTION clockgrove.held_media_writing(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.held_media_writing(text,text,text) TO clockgrove_runtime;
 
 -- Lets go of the words of a command that was refused; never of words already on a thing.
 CREATE FUNCTION clockgrove.drop_media_writing(t text, w text, id text) RETURNS void

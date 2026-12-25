@@ -1,8 +1,10 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { decideReply, decideWriting, validSpeechText } from "@clockgrove/kernel";
+import { decideReply, decideWriting, validSpeechText, WRITING_LENGTH } from "@clockgrove/kernel";
+import type { VisitorAct } from "../act.js";
 import { refused } from "../act.js";
 import type { VisitorFamily } from "../family.js";
-import { holdsOnly, joined, textsIn } from "../reading.js";
+import { offer } from "../offers.js";
+import { HELD_WORDS_ID, holdsOnly, joined, textsIn } from "../reading.js";
 
 export { type MediaMarks, validWriting, WRITING_LENGTH, WRITINGS_MOST } from "@clockgrove/kernel";
 
@@ -12,9 +14,6 @@ export const VISITOR_WRITTEN = "visitor.written";
 /** Answers a brought photo or recording with one's own, and its event. */
 export const VISITOR_REPLY = "visitor.reply";
 export const VISITOR_REPLIED = "visitor.replied";
-
-/** The id the server gives the words of a writing command: 64 hex digits that say nothing of them. */
-const WRITING_ID = /^[0-9a-f]{64}$/u;
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -46,6 +45,19 @@ export interface RepliedPayload extends Marked {
 
 const NO_MARKS = { written: new Map<string, number>(), answering: new Set<string>() };
 
+const marksOf = (act: VisitorAct) => act.locked.marks ?? NO_MARKS;
+
+/** Judges an answer to a thing with the visitor's own. */
+const replyOf = (act: VisitorAct, reply: Parameters<typeof decideReply>[3]) =>
+  decideReply(
+    act.policy,
+    act.current,
+    act,
+    reply,
+    (id) => act.locked.brought?.find(({ objectId }) => objectId === id)?.personaId,
+    marksOf(act),
+  );
+
 export const markingFamily: VisitorFamily<"marking"> = {
   id: "marking",
   commands: [VISITOR_REPLY, VISITOR_WRITE],
@@ -56,20 +68,59 @@ export const markingFamily: VisitorFamily<"marking"> = {
     if (type === VISITOR_WRITE)
       return holdsOnly(payload, "target", "writing") &&
         typeof writing === "string" &&
-        WRITING_ID.test(writing)
+        HELD_WORDS_ID.test(writing)
         ? joined({ write: { target, writing } })
         : undefined;
     return holdsOnly(payload, "target", "with") && validSpeechText(own)
       ? joined({ reply: { target, with: own } })
       : undefined;
   },
+  offers({ act, things }) {
+    const held = things.filter((thing) => thing.held);
+    return [
+      // Only where the attempt's own words are kept out of its record: a writing's never go in one.
+      ...(act.referee?.words?.held === undefined ? [] : held).flatMap(({ id, name }) =>
+        decideWriting(act.policy, act.current, act, id, marksOf(act)).ok
+          ? [
+              offer(
+                { kind: "write", target: id },
+                `write on ${name}`,
+                VISITOR_WRITE,
+                { target: id },
+                {
+                  text: {
+                    kind: "words",
+                    says: "the words they write on it",
+                    apart: true,
+                    most: WRITING_LENGTH,
+                  },
+                },
+              ),
+            ]
+          : [],
+      ),
+      ...held.flatMap((own) =>
+        things.flatMap((target) =>
+          replyOf(act, { target: target.id, with: own.id }).ok
+            ? [
+                offer(
+                  { kind: "reply", target: target.id, with: own.id },
+                  `leave ${own.name} as an answer to ${target.name}`,
+                  VISITOR_REPLY,
+                  { target: target.id, with: own.id },
+                ),
+              ]
+            : [],
+        ),
+      ),
+    ];
+  },
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, decided) {
     const { policy, current, personaId, spaceId } = act;
-    const marks = act.locked.marks ?? NO_MARKS;
     if ("write" in decided) {
       const { target, writing } = decided.write;
-      const on = decideWriting(policy, current, act, target, marks);
+      const on = decideWriting(policy, current, act, target, marksOf(act));
       if (!on.ok) return refused(on);
       const { objectId, mediaId } = on;
       const payload: WrittenPayload = {
@@ -81,9 +132,7 @@ export const markingFamily: VisitorFamily<"marking"> = {
       };
       return act.append(VISITOR_WRITTEN, payload);
     }
-    const bringer = (id: ObjectId) =>
-      act.locked.brought?.find(({ objectId }) => objectId === id)?.personaId;
-    const reply = decideReply(policy, current, act, decided.reply, bringer, marks);
+    const reply = replyOf(act, decided.reply);
     if (!reply.ok) return refused(reply);
     const { objectId, answers } = reply;
     const payload: RepliedPayload = { objectId, answers, personaId, spaceId };

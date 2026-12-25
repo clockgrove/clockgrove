@@ -14,6 +14,7 @@ import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../
 import { confirmationOf, confirming } from "../confirming.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
+import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 
 export const VISITOR_USE = "visitor.use";
@@ -121,6 +122,33 @@ export const usingFamily: VisitorFamily<"using"> = {
     };
     return joined({ objectUse, ...confirmation });
   },
+  offers: ({ act, things }) => [
+    ...things.flatMap((tool) =>
+      (tool.item.toolUses ?? []).flatMap((use) =>
+        things.flatMap((target) =>
+          target === tool || !target.item.targetUses?.includes(use)
+            ? []
+            : [
+                offer(
+                  { kind: "use", toolId: tool.id, targetId: target.id, use },
+                  `${use} ${target.name} with ${tool.name}`,
+                  VISITOR_USE,
+                  { toolId: tool.id, targetId: target.id, use },
+                ),
+              ],
+        ),
+      ),
+    ),
+    ...things.flatMap(({ id, name, held }) =>
+      held && !act.locked.physicalBranch && tearThing(act.policy, act.current, act, id).ok
+        ? [
+            offer({ kind: "tear", target: id }, `tear up ${name} for good`, VISITOR_TEAR, {
+              target: id,
+            }),
+          ]
+        : [],
+    ),
+  ],
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, decided) {
     if ("tear" in decided) return tear(act, decided.tear.target);

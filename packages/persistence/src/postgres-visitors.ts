@@ -11,6 +11,7 @@ import {
   type RuntimeAuthorizationContext,
   replayVisitorSenses,
   usesVisitorSenses,
+  VISITOR_REFEREE,
   VISITOR_REPLY,
   VISITOR_WITHDRAW,
   VISITOR_WRITE,
@@ -279,6 +280,23 @@ export async function holdMediaWriting(
   return (rows[0] as { held: boolean }).held;
 }
 
+/** The caller's own words held under `writing`; undefined once they are on a thing or let go. */
+export async function heldWords(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<Route, "tenantId" | "worldId">,
+  writing: string,
+): Promise<string | undefined> {
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query("SELECT clockgrove.held_media_writing($1,$2,$3) AS words", [
+      scope.tenantId,
+      scope.worldId,
+      writing,
+    ]),
+  );
+  return (rows[0] as { words: string | null }).words ?? undefined;
+}
+
 /** Lets go of the words of a command that was refused; words already on a thing stay. */
 export async function dropMediaWriting(
   client: PostgreSqlClient,
@@ -323,6 +341,27 @@ export async function readBringingItem(
   );
   const row = rows[0] as { kind: "photo" | "sound"; wordsSha256: string } | undefined;
   return row && { item, kind: row.kind, wordsSha256: row.wordsSha256 };
+}
+
+/** The most recently passed items a player's words may bring in. */
+const PASSED_LIMIT = 8;
+
+/** The photos and recordings the caller passed at the media desk and can still bring, newest first. */
+export function passedAtDesk(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  { tenantId, worldId }: Pick<Route, "tenantId" | "worldId">,
+): Promise<readonly { readonly item: string; readonly kind: "photo" | "sound" }[]> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      `SELECT item_id AS item,kind FROM clockgrove.media_desk_items
+        WHERE tenant_id=$1 AND world_id=$2 AND state IN ('kept','words')
+          AND principal_id=clockgrove.runtime_principal_id()
+        ORDER BY recorded_at DESC,item_id LIMIT ${PASSED_LIMIT}`,
+      [tenantId, worldId],
+    );
+    return rows as { item: string; kind: "photo" | "sound" }[];
+  });
 }
 
 /**
@@ -816,7 +855,8 @@ export async function lockedVisitorAnchor(
   const deletable =
     thing === undefined ? undefined : await readDeletable(client, authorization, scope, thing);
   const marks =
-    type === VISITOR_WRITE || type === VISITOR_REPLY
+    // An attempt's words may become either.
+    type === VISITOR_WRITE || type === VISITOR_REPLY || type === VISITOR_REFEREE
       ? await readMarks(client, scope, cut)
       : undefined;
   const withdrawal = deletable?.deletesAs && { held: deletable.held, by: deletable.deletesAs };
