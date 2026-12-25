@@ -39,10 +39,11 @@ import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 const migrations = new URL("../../../db/migrations/", import.meta.url);
-const release = readdirSync(migrations).find((name) =>
-  name.endsWith("-hold-visitors-in-the-world.sql"),
-)!;
-const upgrade = readFileSync(new URL(release, migrations), "utf8");
+// The release, and the later one that replaces a function it replaced too.
+const upgrade = ["-hold-visitors-in-the-world.sql", "-replay-ownership.sql"]
+  .map((named) => readdirSync(migrations).find((name) => name.endsWith(named))!)
+  .map((release) => readFileSync(new URL(release, migrations), "utf8"))
+  .join("\n");
 
 /** The state as the release before held it: nothing in it says what visitors did. */
 function forgetVisitors({ visitors: _, ...state }: WorldState): WorldState {

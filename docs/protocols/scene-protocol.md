@@ -588,7 +588,7 @@ Why/flashback accept journal identifiers without a shorter byte limit.
 
 Recorded `why` decisions distinguish `selectionTier: "policy"` from `reflex` and `utility`. [Validated policy proposals](learning.md) cite private evaluation evidence without a model attempt.
 
-`why` exclusions include `believed-unavailable`
+`why` exclusions include `believed-unavailable`, `anothers`
 ([utility decisions](../../packages/kernel/docs/utility-decisions.md)).
 
 ## Refusals and errors
@@ -708,4 +708,4 @@ SDK [away summaries](living-yard-observation.md#away-summaries) expose `readAway
 
 [Ecology](ecology-observation.md); [Settings](settings.md) (`presents`/`forms`).
 
-[word-budget]: # (4742)
+[word-budget]: # (4743)
