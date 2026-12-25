@@ -37,6 +37,8 @@ import {
   type InternalGrantView,
   ingestionStepFor,
   ingestionSystemAuthorization,
+  isClockCommand,
+  isRuleControlCommand,
   isVisitorCommand,
   JOURNAL_EVENT_TYPES,
   type JournalExecuteResult,
@@ -54,6 +56,7 @@ import {
   type ProvisioningRefusal,
   ProvisioningStageError,
   type ProvisionWorldRequest,
+  placeSpeedPercent,
   promptCommunicationStyle,
   promptDisclosure,
   type RuleFiringCommand,
@@ -268,6 +271,7 @@ import {
   type OwnerActivationBudget,
 } from "./owner-activation.js";
 import * as owners from "./owners.js";
+import { PlacePacer } from "./place-pace.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
 import { seedProvisioningBirth } from "./provisioning-birth.js";
@@ -1470,6 +1474,74 @@ export class SpaceDO extends OwnerAdapter {
       await this.reconcile(scope, generation);
     });
   }
+  /** This place's own speed (issue 1971): each place's owner has its own, and none reads another's. */
+  private readonly pacer = new PlacePacer();
+  /** The change under way: one at a time, since what settles meanwhile was timed by the old speed. */
+  private pacing: Promise<boolean> | undefined;
+  /**
+   * Slows the place's time, or speeds it up, when how far behind it is calls for that, and tells
+   * whether it changed. With `must`, an act met more overdue work than it may run.
+   */
+  private async keepPace(
+    owner: PostgreSqlCommandOwner,
+    scope: RuntimeScope,
+    generation: bigint,
+    place?: OwnedPlace,
+    must = false,
+  ): Promise<boolean> {
+    if (this.pacing !== undefined) return must && this.pacing;
+    this.pacing = this.changePace(owner, scope, generation, place, must).finally(() => {
+      this.pacing = undefined;
+    });
+    return this.pacing;
+  }
+  private async changePace(
+    owner: PostgreSqlCommandOwner,
+    scope: RuntimeScope,
+    generation: bigint,
+    place: OwnedPlace | undefined,
+    must: boolean,
+  ): Promise<boolean> {
+    try {
+      const held = place?.journal.clockFacts(scope);
+      const facts =
+        held ??
+        (place === undefined || must
+          ? await owner.reader.clockOwner(scope, generation)
+          : undefined);
+      if (facts === undefined || ("previewStopped" in facts && facts.previewStopped)) return false;
+      const change = this.pacer.look(facts, this.mailbox.waitingMs, this.now(), must);
+      if (change === undefined) return false;
+      this.hydrated([await owner.setPlaceSpeed(scope, facts, change, generation, place)]);
+      recordMetric(this.metrics, {
+        name: "place_speed",
+        tenantId: scope.tenantId,
+        worldId: scope.worldId,
+        label: change.speedPercent < placeSpeedPercent(facts.policy) ? "slowed" : "raised",
+        value: change.speedPercent,
+        count: change.behindMs,
+      });
+      return true;
+    } catch (error) {
+      // The clock changed since it was read: the next look decides under the policy it has now.
+      if (
+        error instanceof JournalRevisionConflictError &&
+        (error.kind === "clock-policy" || error.kind === "partition")
+      )
+        return false;
+      throw error;
+    }
+  }
+  /** Refuses a new act while the place is too far behind at the slowest speed its owner allows. */
+  private assertTakesActs(input: WorldCommandInput): void {
+    if (isClockCommand(input.command.type) || isRuleControlCommand(input.command.type)) return;
+    const seconds = this.pacer.retryAfterSeconds(
+      this.place?.journal.clockFacts(input.scope),
+      this.mailbox.waitingMs,
+      this.now(),
+    );
+    if (seconds !== undefined) throw new OwnerMailboxError("place_overloaded", seconds);
+  }
   private restCheckAt = 0;
   /** Whether this private world may have rested since its time was last lived through; a town's never has. */
   private mayHaveRested = true;
@@ -1600,9 +1672,12 @@ export class SpaceDO extends OwnerAdapter {
       await this.assertAlarmRoute(scope);
       const generation = await this.claimAlarmGeneration(scope);
       const plan = await this.withOwner(async (owner) => {
+        await this.keepPace(owner, scope, generation, { journal });
         const next = await owner.clockAlarmPlan(scope, this.now(), generation, journal);
         const due = next.nextAlarmAt === null || next.nextAlarmAt <= clockNow();
-        return due || !(await this.rests(owner, scope)) ? next : { ...next, nextAlarmAt: null };
+        return due || next.paced || !(await this.rests(owner, scope))
+          ? next
+          : { ...next, nextAlarmAt: null };
       });
       if (plan.nextAlarmAt !== null && plan.nextAlarmAt <= clockNow())
         await this.inFlight(() =>
@@ -1631,7 +1706,7 @@ export class SpaceDO extends OwnerAdapter {
         const wallTime = this.now();
         let plan = await owner.clockAlarmPlan(scope, wallTime, generation, place?.journal);
         if (plan.nextAlarmAt === null || plan.previewStopped) return [undefined, undefined];
-        if (await this.rests(owner, scope)) {
+        if (!plan.paced && (await this.rests(owner, scope))) {
           resting = { ...plan, nextAlarmAt: null };
           return [undefined, undefined];
         }
@@ -1671,6 +1746,7 @@ export class SpaceDO extends OwnerAdapter {
           place,
         );
         const ms = clockNow() - batchStarted;
+        await this.keepPace(owner, scope, generation, place);
         // Only a place really behind starts a catch-up Workflow; one that has only just fallen due
         // is carried on by the next alarm, planned below, or act, on its memory where it has one
         // (issue 1968, decision of 2026-12-23 21:00).
@@ -2437,6 +2513,7 @@ export class SpaceDO extends OwnerAdapter {
       return worldCommandRpc(this.logger, ids, async () => {
         // Authorization precedes enqueue (§8): a refused request never occupies the lane.
         await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
+        if (!input.previewStep) this.assertTakesActs(input);
         const entry = requestEntry("command", input.scope, context, input);
         // A live place's client act goes into a batch: once the act is stepped into the place's
         // memory its entry lets the next start, so the next act steps while the write is in flight.
@@ -2452,18 +2529,36 @@ export class SpaceDO extends OwnerAdapter {
                 const generation = await this.claimAlarmGeneration(input.scope);
                 await this.retainAlarm(input.scope, generation);
                 const journal = this.placeJournal(input.scope, generation);
-                const result = await this.withOwner(
-                  (owner) =>
-                    owner.submit(input, context, () => this.now(), generation, {
-                      journal,
-                      stepped: release,
-                      meter: (client) => activation.counted(client),
-                    }),
-                  input,
-                );
-                const plan = await this.withOwner((owner) =>
-                  owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
-                );
+                const place: OwnedPlace = {
+                  journal,
+                  stepped: release,
+                  meter: (client) => activation.counted(client),
+                };
+                const result = await this.withOwner(async (owner) => {
+                  for (;;)
+                    try {
+                      return await owner.submit(
+                        input,
+                        context,
+                        () => this.now(),
+                        generation,
+                        place,
+                      );
+                    } catch (error) {
+                      // More was overdue than an act may run. The place's time slows to where its
+                      // work has reached, and the act is done there; only at the slowest speed, or
+                      // after a gap, is it refused.
+                      if (!(error instanceof WorldCatchingUpError)) throw error;
+                      if (await this.keepPace(owner, input.scope, generation, place, true))
+                        continue;
+                      this.assertTakesActs(input);
+                      throw error;
+                    }
+                }, input);
+                const plan = await this.withOwner(async (owner) => {
+                  await this.keepPace(owner, input.scope, generation, { journal });
+                  return owner.clockAlarmPlan(input.scope, this.now(), generation, journal);
+                });
                 this.hydrated([result]);
                 // A later act (a ResumeWorld, say) may have set its recovery alarm and not yet be in
                 // the memory this plan read: while one is in flight, this act keeps a recovery wake.

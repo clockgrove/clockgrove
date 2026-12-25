@@ -85,6 +85,11 @@ export const RUNTIME_METRIC_LABELS = {
   catch_up_starts: ["workflow"],
   catch_up_step_ms: ["continue", "complete", "superseded", "failed"],
   owner_initializations: ["rehydrated", "reconciled", "unchanged"],
+  /**
+   * A change of a place's own speed (issue 1971): its value is the new speed in percent of the
+   * world's clock, its count how many milliseconds behind the place was.
+   */
+  place_speed: ["slowed", "raised"],
   mailbox_wait_ms: OWNER_ENTRY_KINDS,
   mailbox_service_ms: OWNER_ENTRY_KINDS,
   activation_commands: OWNER_ENTRY_KINDS,

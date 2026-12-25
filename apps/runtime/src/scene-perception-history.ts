@@ -1,6 +1,7 @@
 import {
   AuthorizationRefusedError,
   actorDecodeOptions,
+  CLOCK_POLICY_CHANGED,
   computePayloadHash,
   decodeCanonicalNode,
   gameEndingOf,
@@ -18,6 +19,7 @@ import {
   replayRecordedReferee,
   replayRecordedUse,
   replayWithdrawn,
+  SET_PLACE_SPEED,
   type StoredEvent,
   snapshotCompatibility,
   VISITOR_BROUGHT,
@@ -207,6 +209,9 @@ export async function* sceneHistory(
       state = replayBrought(state, event.payload);
     } else if (event.type === VISITOR_WITHDRAWN) {
       state = replayWithdrawn(state, event.payload);
+    } else if (event.type === CLOCK_POLICY_CHANGED) {
+      if (through > after && (event.payload as { reason?: unknown }).reason === SET_PLACE_SPEED)
+        yield { state, event, kernelEvent: undefined };
     } else if (physical.has(event.type)) {
       const kernelEvent = plainValue(
         decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),

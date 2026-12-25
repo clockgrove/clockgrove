@@ -1,6 +1,10 @@
 import {
   AuthorizationRefusedError,
   broughtNeedsLight,
+  type CanonicalNode,
+  CLOCK_POLICY_CHANGED,
+  decodeCanonicalNode,
+  decodeTimelineClockPolicy,
   decodeVisitorMedia,
   decodeVisitorSound,
   decodeVisitorSpeech,
@@ -8,6 +12,8 @@ import {
   gameEndingOf,
   installedWorldBehaviorPack,
   perceivedWords,
+  placeSpeedPercent,
+  placeSpeedWords,
   VISITOR_COMMONS,
   VISITOR_MEDIA,
   VISITOR_SOUND,
@@ -892,6 +898,24 @@ export async function readScenePerceptions(
         detailLevel: "full",
         description: speechDescriptions[kind],
         speech: { kind, speakerPersonaId, text },
+      });
+      continue;
+    }
+    if (event.type === CLOCK_POLICY_CHANGED) {
+      // Everyone in the place is told of a change of its time, whatever their senses reach.
+      const { clockPolicy } = event.payload as { clockPolicy: CanonicalNode };
+      const speed = placeSpeedPercent(decodeTimelineClockPolicy(decodeCanonicalNode(clockPolicy)));
+      emit(event.partitionSequence, event, "pace", {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "place-pace@1",
+        reasonCode: "space-contents",
+        modality: "sound",
+        simulationTime: event.simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description: placeSpeedWords(speed) ?? "Time here runs at its usual speed again.",
       });
       continue;
     }

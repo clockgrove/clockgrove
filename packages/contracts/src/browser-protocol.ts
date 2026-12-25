@@ -699,11 +699,14 @@ export const WORLD_FEED_CATEGORIES: readonly WorldFeedCategory[] = [
  * The canonical timeline clock. `speed` is simulation ms per wall ms. `dayLengthMs` is the installed
  * pack's environment day length; `day` is floor(simulationTime / dayLengthMs) + 1 and `timeOfDayMs`
  * is simulationTime mod dayLengthMs. All three are null when the pack declares no day length.
+ * `placeSpeedPercent` is the place's own speed in percent of `speed`, present only while it isn't 100:
+ * a place with too much happening slows its time, and then makes it up.
  */
 export interface WorldClock {
   readonly simulationTime: string;
   readonly runState: "running" | "paused";
   readonly speed: number;
+  readonly placeSpeedPercent?: number;
   readonly dayLengthMs: string | null;
   readonly day: string | null;
   readonly timeOfDayMs: string | null;
@@ -753,7 +756,7 @@ function decodeWorldClock(value: unknown): WorldClock {
   exactKeys(
     v,
     ["simulationTime", "runState", "speed", "dayLengthMs", "day", "timeOfDayMs"],
-    [],
+    ["placeSpeedPercent"],
     path,
   );
   const simulationTime = observationUnsigned(v.simulationTime, `${path}.simulationTime`);
@@ -771,6 +774,11 @@ function decodeWorldClock(value: unknown): WorldClock {
     simulationTime,
     runState: literal(v.runState, ["running", "paused"], `${path}.runState`),
     speed: observationPositive(v.speed, `${path}.speed`),
+    ...(v.placeSpeedPercent === undefined
+      ? {}
+      : {
+          placeSpeedPercent: observationPositive(v.placeSpeedPercent, `${path}.placeSpeedPercent`),
+        }),
     dayLengthMs: calendar === null ? null : calendar.toString(),
     day,
     timeOfDayMs,

@@ -22,6 +22,8 @@ declare module "../family.js" {
       readonly name: unknown;
       readonly kind: unknown;
     }[];
+    /** The place's speed in percent, and what anyone there is told, while its time isn't the world's. */
+    readonly pace?: unknown;
     /** They were invited only to watch. */
     readonly watching?: true;
   }
@@ -35,6 +37,7 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
         order: 10,
         value: ({ spaceId, name, description }) => ({ id: spaceId, name, description }),
       },
+      pace: { order: 20, value: (seen) => seen.pace },
       things: {
         order: 30,
         value: (seen) =>

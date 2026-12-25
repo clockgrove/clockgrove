@@ -4,6 +4,7 @@ import {
   type LockedPartitionState,
   type PlaceSeeds,
   type RuntimeAuthorizationScope,
+  type TimelineClockPolicy,
 } from "@clockgrove/application";
 import { PlaceVisitors } from "./postgres-place-visitors.js";
 import type { HydratedWorldOwner } from "./postgres-world-owner.js";
@@ -21,6 +22,8 @@ export interface PlaceGlance {
   /** Who holds those things, and what the visitor holds. */
   readonly possessions: Holdings["possessions"];
   readonly brought: Brought;
+  /** The clock policy the place runs by, its own pace with it. */
+  readonly clockPolicy: TimelineClockPolicy | undefined;
 }
 
 /** A place an owner keeps in memory, for the looks between its acts (issue 1964). */
@@ -41,7 +44,7 @@ export interface GlancedPlace {
 export function glanceAt(
   live: Pick<LivePartition, "glance">,
   visitors: PlaceVisitors,
-  at: Pick<PlaceGlance, "headSequence" | "revision" | "packContentHash">,
+  at: Pick<PlaceGlance, "headSequence" | "revision" | "packContentHash" | "clockPolicy">,
   personaId: string,
   seeds: PlaceSeeds,
 ): PlaceGlance | undefined {
@@ -51,6 +54,7 @@ export function glanceAt(
       headSequence: at.headSequence,
       revision: at.revision,
       packContentHash: at.packContentHash,
+      clockPolicy: at.clockPolicy,
       state,
       possessions: visitors.held(
         state.entities.map(({ objectId }) => objectId),
@@ -75,7 +79,7 @@ export class LookedPlace implements GlancedPlace {
     scope: RuntimeAuthorizationScope,
     private readonly read: Pick<
       HydratedWorldOwner,
-      "coveredHeadSequence" | "revision" | "packContentHash" | "document"
+      "coveredHeadSequence" | "revision" | "packContentHash" | "document" | "clockPolicy"
     >,
     possessions: Holdings["possessions"],
     brought: Brought,
@@ -91,8 +95,8 @@ export class LookedPlace implements GlancedPlace {
     seeds: PlaceSeeds,
   ): PlaceGlance | undefined {
     if (keyOf(scope) !== this.#key) return undefined;
-    const { coveredHeadSequence, revision, packContentHash } = this.read;
-    const at = { headSequence: coveredHeadSequence, revision, packContentHash };
+    const { coveredHeadSequence, revision, packContentHash, clockPolicy } = this.read;
+    const at = { headSequence: coveredHeadSequence, revision, packContentHash, clockPolicy };
     return glanceAt(this.#state, this.#visitors, at, personaId, seeds);
   }
 

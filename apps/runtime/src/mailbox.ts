@@ -1,6 +1,6 @@
 /**
- * A physical owner's application mailbox (Wave 3 plan §8): one FIFO lane, initially one per
- * SpaceDO. A Durable Object runs one event at a time but interleaves at every await, so the owner
+ * A physical owner's application mailbox (Wave 3 plan §8): one lane per SpaceDO, FIFO among client
+ * entries, which all start before waiting clock work (issue 1971). A Durable Object runs one event at a time but interleaves at every await, so the owner
  * serializes its physical work here. Mailbox order is admission order only; PostgreSQL assigns
  * canonical order when the journal commits. Its state is runtime state (§7.2): held in memory,
  * never persisted and never world truth.
@@ -61,6 +61,10 @@ export type OwnerMailboxEntryKind =
 
 /**
  * Clock work is admitted at any depth and has no deadline, since refusing it would stall the clock.
+ * It starts only when no client entry waits. That cannot stall the clock: an act runs the work due
+ * before it, and a place that falls behind all the same slows its time and, at its slowest, takes no
+ * new act until its clock's work is done (`place-pace.ts`).
+ *
  * It never takes a client slot: a 503 caused by the engine's own clock would be false back-pressure.
  * It is bounded here, not by its providers (a retried alarm or Workflow step can arrive while its
  * first delivery still waits): a request whose kind and `clockKey` match a waiting, unstarted entry
@@ -112,7 +116,8 @@ export interface OwnerMailboxState {
 export type OwnerMailboxRefusal =
   | "owner_mailbox_full"
   | "owner_mailbox_expired"
-  | "owner_mailbox_timeout";
+  | "owner_mailbox_timeout"
+  | "place_overloaded";
 
 /**
  * A request the mailbox answered without its result. Each is retryable with the same accepted bytes:
@@ -120,6 +125,8 @@ export type OwnerMailboxRefusal =
  * - `owner_mailbox_expired`: its deadline passed while it waited; dropped unstarted, nothing ran.
  * - `owner_mailbox_timeout`: its deadline passed after it started. It keeps its place, runs on and
  *   may commit, so this never reports failure: the exact retry returns the stored receipt.
+ * - `place_overloaded`: refused before enqueue, since the place is too far behind at the slowest speed
+ *   its owner allows (issue 1971); nothing ran.
  */
 export class OwnerMailboxError extends Error {
   constructor(
@@ -252,6 +259,12 @@ export class OwnerMailbox {
     };
   }
 
+  /** How long the oldest client entry that has not started has waited; 0 when none waits. */
+  get waitingMs(): number {
+    const oldest = this.queued.find((slot) => slot.clock === undefined);
+    return oldest === undefined ? 0 : Math.max(0, clockNow() - oldest.entry.enqueuedAt);
+  }
+
   private get depth(): number {
     return this.queued.length + this.released.size + (this.active === undefined ? 0 : 1);
   }
@@ -275,8 +288,10 @@ export class OwnerMailbox {
         aside.resume();
         return;
       }
-      // Waiting clock work cannot start before the clock work aside settles, so it holds up no act.
-      const index = aside ? this.queued.findIndex((slot) => slot.clock === undefined) : 0;
+      // Acts go first, in the order they came. Waiting clock work cannot start before the clock work
+      // aside settles, so it holds up no act either.
+      const act = this.queued.findIndex((slot) => slot.clock === undefined);
+      const index = act >= 0 || aside !== undefined ? act : 0;
       const slot = this.queued[index];
       if (slot === undefined || (!slot.releasable && this.released.size > 0)) return;
       this.queued.splice(index, 1);

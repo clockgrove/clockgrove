@@ -3906,6 +3906,9 @@
             "speed": {
               "$ref": "#/$defs/__schema35"
             },
+            "placeSpeedPercent": {
+              "$ref": "#/$defs/__schema35"
+            },
             "dayLengthMs": {
               "anyOf": [
                 {

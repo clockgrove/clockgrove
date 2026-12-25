@@ -10,6 +10,7 @@ import {
   joinPartitionCognition,
   type PartitionScope,
   PartitionStateIntegrityError,
+  placeSpeedPercent,
   type RuntimeAuthorizationContext,
   type StoredEvent,
   shownWithout,
@@ -680,6 +681,9 @@ export class PostgreSqlWorldStatusReader {
         simulationTime: time.toString(),
         runState: clock.running ? "running" : "paused",
         speed: clock.simulationMillisecondsPerWallMillisecond,
+        ...(placeSpeedPercent(clock) === 100
+          ? {}
+          : { placeSpeedPercent: placeSpeedPercent(clock) }),
         dayLengthMs: dayLength === undefined ? null : dayLength.toString(),
         day: dayLength === undefined ? null : (time / dayLength + 1n).toString(),
         timeOfDayMs: dayLength === undefined ? null : (time % dayLength).toString(),
