@@ -404,6 +404,19 @@ it("lets one leave a group, tells how many a blow took, and lets it join again",
     { kind: "sheep", quantity: 1 },
   ]);
   expect([flock().resource?.quantity, flock().useCondition]).toEqual([17, undefined]);
+  // On a lead, it is still on it after a blow.
+  const led = theYard({
+    more: [{ ...heap("herd", "sheep", 9), useCondition: { lead: "stick" } } as Heap],
+    map: {
+      ...policy,
+      entities: [...policy.entities, thing("herd", { targetUses: USES, visitorUses: USES })],
+    },
+  });
+  await led.act("ada", "visitor.use", { ...strike, targetId: "herd" });
+  expect(led.state().entities.find(({ objectId }) => objectId === "herd")).toMatchObject({
+    resource: { quantity: 7 },
+    useCondition: { lead: "stick" },
+  });
   // A flock is more than anyone can carry off.
   expect(
     await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: "flock" } }),

@@ -57,6 +57,10 @@ const kindSchema = z
       .array(z.enum(["strike", "pry", "open", "consume"]))
       .max(4)
       .optional(),
+    /** What a unit is to a character, where no fact of the thing says: its food, or a bandage. */
+    food: words(120).optional(),
+    feeds: positive.max(10_000).optional(),
+    serves: z.literal("bandage").optional(),
     /** What a tool meets in one an act made of things that have no substance of their own. */
     physics: substanceSchema.optional(),
   })

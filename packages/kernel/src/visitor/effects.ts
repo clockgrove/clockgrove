@@ -26,6 +26,25 @@ export type VisitorUseTransition = {
   | { readonly condition?: never; readonly lost: AmountLoss }
 );
 
+/** What a visitor does to a character or an animal with a thing they hold. */
+export const TENDING_USES = ["show", "feed", "lead", "unlead", "bind"] as const;
+export type TendingUse = (typeof TENDING_USES)[number];
+
+/** A recorded use's effects: on its target, and on the thing used when that was used up. */
+export interface RecordedUse {
+  readonly spaceId: SpaceId;
+  readonly use?: ObjectUse | TendingUse;
+  readonly toolId?: ObjectId;
+  readonly targetId: ObjectId;
+  /** The target's condition after it; absent when nothing marks it any more. */
+  readonly condition?: UseCondition;
+  /** What it took from a target that is a group, whose own condition stays as it was. */
+  readonly lost?: AmountLoss;
+  readonly toolCondition?: UseCondition;
+  /** What it used up of a thing that comes in an amount, the rest of which is as it was. */
+  readonly toolLost?: AmountLoss;
+}
+
 function hardness(material: string) {
   return material === "steel" ? 2 : material === "glass" ? 0 : 1;
 }
@@ -47,7 +66,8 @@ function settle(
   const broken = target.breakable && force >= 3;
   if (previous?.mark && previous.mark >= mark && !broken)
     return { condition: previous, grade: mark };
-  const { damageEventId: _previousCause, ...condition } = previous ?? {};
+  // A deeper wound is an open one again.
+  const { damageEventId: _previousCause, bound: _bound, ...condition } = previous ?? {};
   return {
     grade: mark,
     condition: {
@@ -66,29 +86,35 @@ export function describeUseCondition(condition?: UseCondition): string {
   if (condition.opened) text += " It has been opened.";
   if (condition.broken) text += " It is broken.";
   if (condition.consumed) text += " It has been consumed.";
+  if (condition.bound) text += " The wound is bound.";
+  if (condition.lead) text += " It is on a lead.";
   return text;
 }
 
 /** Replay the recorded condition without consulting current policy or recomputing force. */
-export function replayVisitorUse(
-  state: WorldState,
-  transition: Pick<VisitorUseTransition, "spaceId" | "targetId" | "condition" | "lost">,
-): WorldState {
+export function replayVisitorUse(state: WorldState, transition: RecordedUse): WorldState {
   const index = state.entities.findIndex(({ objectId }) => objectId === transition.targetId);
   const target = state.entities[index];
   if (!target || target.spaceId !== transition.spaceId)
     throw new Error("Missing visitor use target in recorded space.");
   const entities = [...state.entities];
-  const { condition, lost } = transition;
-  if (lost && (target.resource?.kind !== lost.kind || target.resource.quantity <= lost.quantity))
-    throw new Error("Missing units a recorded blow took.");
-  entities[index] = {
-    ...target,
-    ...(condition && { useCondition: condition }),
-    ...(lost && {
-      resource: { kind: lost.kind, quantity: target.resource!.quantity - lost.quantity },
-    }),
+  const taken = (thing: WorldEntity, { kind, quantity }: AmountLoss): WorldEntity => {
+    if (thing.resource?.kind !== kind || thing.resource.quantity <= quantity)
+      throw new Error("Missing units a recorded use took.");
+    return { ...thing, resource: { kind, quantity: thing.resource.quantity - quantity } };
   };
+  const conditioned = ({ useCondition: _before, ...thing }: WorldEntity, after?: UseCondition) =>
+    after ? { ...thing, useCondition: after } : thing;
+  const { condition, lost, toolCondition, toolLost } = transition;
+  // A group that lost some keeps its own condition, such as the lead it is on.
+  entities[index] = lost ? taken(target, lost) : conditioned(target, condition);
+  if (toolCondition || toolLost) {
+    const tool = state.entities.findIndex(({ objectId }) => objectId === transition.toolId);
+    if (tool < 0) throw new Error("Missing the thing a visitor used up.");
+    entities[tool] = toolLost
+      ? taken(entities[tool]!, toolLost)
+      : conditioned(entities[tool]!, toolCondition);
+  }
   const next = { ...state, entities };
   validateWorldState(next);
   return next;
@@ -175,7 +201,7 @@ export function visitorUseDenial(
   state: WorldState,
   senses: VisitorSenses | undefined,
   previous: UseCondition | undefined,
-  transition: VisitorUseTransition,
+  transition: Pick<VisitorUseTransition, "targetId" | "spaceId" | "use" | "condition" | "lost">,
 ) {
   const { targetId, spaceId, use, lost } = transition;
   // What is eaten of a group is consumed, under the pack's rules for it; a blow leaves no mark on it.

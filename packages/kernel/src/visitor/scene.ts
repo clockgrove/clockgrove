@@ -113,7 +113,8 @@ function look(
           ...view,
           description:
             view.description +
-            (describeAmount(policy, entity) ?? describeUseCondition(entity.useCondition)),
+            describeAmount(policy, entity) +
+            describeUseCondition(entity.useCondition),
           ...(entity.useCondition?.damageEventId && {
             damageEventId: entity.useCondition.damageEventId,
           }),

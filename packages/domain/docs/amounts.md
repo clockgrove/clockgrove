@@ -18,7 +18,8 @@ Optional `WorldBehaviorPolicy.amounts` is `{schemaVersion: 1, kinds, recipes?}`,
 | `description` | what a look says of one an act made |
 | `names` | names for those who leave their group |
 | `lostPerBlow` | units one blow takes; 1 unless given |
-| `uses` | what a visitor may do with a tool to one an act made; needs `physics` |
+| `uses` | what a visitor may do with a tool to one made; needs `physics` |
+| `food`, `feeds`, `serves` | its [tending facts](../../kernel/docs/characters.md#tending) |
 | `physics` | `{material, shape, breakable}` of one made from things with none to share |
 
 A recipe is `{id, name, uses: [{kind, quantity}], makes: {kind, quantity}}`. `validateAmounts` refuses
@@ -38,11 +39,11 @@ kind. These are new, each by whole units:
 | `amount.make {actorId, recipeId, times, fromObjectIds, intoObjectId?}` | `amount.made` | uses up what the recipe says and makes the rest |
 | `amount.settle {...}` | `amount.settled` | a declared rule's turn |
 
-- A new thing's id is `amount.<kind>.<digest>`, from the revision that made it. It is marked `made: true`
-  and leaves the world when nothing is left of it. A thing the pack placed stays, empty, whatever its id.
+- A new thing's id is `amount.<kind>.<digest>`, from the revision that made it. It is `made: true`
+  and leaves the world when nothing is left of it. A thing the pack placed stays, empty.
   A world holds at most 1,024 made things, within its bound on all things.
 - An individual is an amount of one with `individual: {name}`. Its history is the journal of its id;
-  `amount.joined` keeps its name when it goes back. Nothing joins an individual.
+  `amount.joined` keeps its name. Nothing joins an individual.
 - A group that acts (it has `needs`) keeps at least one unit. Its death takes them all:
   `lifecycle.died` says how many as `lost: {kind, quantity}`.
 - `resource.quantity-conservation@1` balances every kind against the journaled events.

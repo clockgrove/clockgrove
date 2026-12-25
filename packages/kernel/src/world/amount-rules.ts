@@ -50,8 +50,12 @@ function counted(
     : undefined;
 }
 
-/** How many units may go: all of them, but of a group that acts for itself one always stays to act. */
+/**
+ * How many units may go: all of them, but of a group that acts for itself one always stays to act,
+ * and one already consumed is nobody's to use again.
+ */
 function spare(entity: WorldEntity): number {
+  if (entity.useCondition?.consumed) return 0;
   const count = entity.resource?.quantity ?? 0;
   const acts = entity.needs !== undefined && !isBuiltInKind(entity.resource?.kind ?? "food");
   return acts ? Math.max(0, count - 1) : count;
@@ -145,6 +149,8 @@ export function joinAmounts(
     return refuse("payload.fromObjectId", "That cannot be put in with others.");
   if (from.entity.useCondition?.broken || from.entity.useCondition?.consumed)
     return refuse("payload.fromObjectId", "It is not whole enough to go with the others.");
+  if (to.entity.useCondition?.broken || to.entity.useCondition?.consumed)
+    return refuse("payload.toObjectId", "What is there is not whole enough to add to.");
   if (to.entity.individual !== undefined)
     return refuse("payload.toObjectId", "One alone is not a group; join it to a group instead.");
   if (to.entity.spaceId !== from.entity.spaceId)

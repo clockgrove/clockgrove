@@ -36,10 +36,10 @@ import {
 export function describeAmount(
   policy: Pick<VisitorMap, "amounts">,
   { made, resource, individual }: WorldEntity,
-): string | undefined {
+): string {
   const kind = amountKind(policy, resource?.kind);
   // One alone is a thing like any other; an amount an act made says how many in its own words.
-  if (kind === undefined || individual !== undefined) return undefined;
+  if (kind === undefined || individual !== undefined) return "";
   return made ? "" : ` ${amountInWords(kind, resource!.quantity)}`;
 }
 
@@ -110,7 +110,7 @@ export function useTakes(
   return { kind: kind.kind, quantity };
 }
 
-/** What `personaId` holds of `kind` in their hands, most first; an individual is not counted. */
+/** What `personaId` holds of `kind` in their hands, most first; no individual, nor what is consumed. */
 export function heldAmounts(
   { state, possessions }: MobilityState,
   personaId: string,
@@ -123,9 +123,10 @@ export function heldAmounts(
   );
   return state.entities
     .filter(
-      ({ objectId, resource, individual }) =>
+      ({ objectId, resource, individual, useCondition }) =>
         held.has(objectId) &&
         resource !== undefined &&
+        !useCondition?.consumed &&
         individual === undefined &&
         (kind === undefined || resource.kind === kind),
     )

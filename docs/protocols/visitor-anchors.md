@@ -299,6 +299,11 @@ Declared listeners hear according to the world's sound range and acoustics.
 Like a resolved confrontation, a full-detail use meets the episode threshold
 under `clockgrove-visitor-use-salience@1`.
 
+`visitor.use` also shows, feeds, leads and binds a character, and `visitor.ask` asks one to act
+([characters](../../packages/kernel/docs/characters.md)). `visitor.ask` needs
+`expected.partitionRevision` too. What the character does is recorded as the act itself, with
+`asked` naming it; public responses omit `asked`.
+
 An entity's optional `useCondition` records its strongest mark (1 light, 2 moderate,
 3 deep) and any `opened`, `broken` or `consumed` flags set to true. It survives
 retyping independently of authored physics. Opening and consuming record outcomes

@@ -50,7 +50,7 @@ function decideTrade(act: VisitorAct, action: VisitorTradeAction) {
     personaId,
     spaceId,
     current,
-    policy: handsMap(act.installed, act.policy),
+    policy: handsMap(act.installed),
     roles: act.request.authorityDecision.inputs.roles,
   };
   return decideVisitorTrade(act.behavior.policy, state, visitor, action);

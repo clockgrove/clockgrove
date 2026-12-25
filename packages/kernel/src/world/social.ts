@@ -109,6 +109,8 @@ export function runPromise(context: WorldContext): HandlerOutput<WorldState, Wor
     if (
       pending === undefined ||
       pending.promisorId !== actor.objectId ||
+      // The world itself keeps a promised act, at its time.
+      (pending.task !== undefined && command.type === "social.promise-keep") ||
       pending.deadline <= state.simulationTime
     )
       throw new RefusalSignal(refusal("precondition-failed", "payload.promiseId"));

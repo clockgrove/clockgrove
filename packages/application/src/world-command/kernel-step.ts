@@ -52,6 +52,7 @@ import {
   changesPossessions,
   everyThing,
   exceedsMobilityCeiling,
+  goneAsPromised,
   outOfReach,
   possessionsAndChanges,
   thingPairs,
@@ -367,6 +368,7 @@ export function runKernel(
       return decisions;
     });
   }
+  const judged = goneAsPromised(result.events, basis);
   const possessionChange =
     locked.holdings?.possessions.length &&
     changesPossessions(
@@ -375,6 +377,7 @@ export function runKernel(
         : possessionsAndChanges(live, world, locked.holdings),
       thingsOf(basis),
       locked.holdings,
+      judged,
       request.command.type === "world.advance",
     );
   if (
@@ -383,6 +386,7 @@ export function runKernel(
       exceedsMobilityCeiling(
         live === undefined ? thingPairs(state, result.state) : changedThings(live),
         placementPolicy,
+        judged,
       ))
   )
     return {

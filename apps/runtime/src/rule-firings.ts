@@ -268,7 +268,9 @@ export async function recordCommittedRuleFirings(
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     return { continue: moved === "recorded" && through < to };
   }
-  // A lethal referee strike precedes kernel lifecycle events in the same command.
+  // A visitor's own events come first: a lethal referee strike, feeding someone or taking them to
+  // another room precedes kernel events in the same command. One act may record several: what is let
+  // go, the act itself, and whose hands things are in.
   const visited = command.filter(
     (event) =>
       event.type === VISITOR_BROUGHT ||
@@ -278,28 +280,10 @@ export async function recordCommittedRuleFirings(
       event.type === VISITOR_REFEREE ||
       event.type === VISITOR_USE,
   );
-  const struck = visited.find(({ type }) => type === VISITOR_REFEREE);
   if (visited.length > 0 && !command.some((event) => KERNEL_EVENT_TYPES.has(event.type))) {
     const cached = owner.reached?.state;
     const kept = reached(covered, cached?.packHash);
-    // One act may record several: what is let go, the act itself, and whose hands things are in.
-    const after =
-      kept &&
-      visited.reduce(
-        (state, { type, payload }) =>
-          type === VISITOR_REFEREE
-            ? replayRecordedReferee(state, (payload as VisitorRefereePayload).effect)
-            : type === VISITOR_USE
-              ? replayRecordedUse(state, payload)
-              : type === VISITOR_COMMONS
-                ? replayCommons(state, payload)
-                : type === VISITOR_BROUGHT
-                  ? replayBrought(state, payload)
-                  : type === VISITOR_WITHDRAWN
-                    ? replayWithdrawn(state, payload)
-                    : replayMobility(state, payload),
-        kept.state,
-      );
+    const after = kept && visited.reduce(replayVisitorEvent, kept.state);
     const moved = await store.record(authorization, scope, cursor, through, carry, []);
     if (moved === "recorded" && kept && after) reach(through, kept.packHash, after);
     return { continue: moved === "recorded" && through < to };
@@ -382,10 +366,7 @@ export async function recordCommittedRuleFirings(
           birth: new PostgreSqlWorldProvisioningStore(client),
           decodeResource,
         }));
-  const before =
-    struck !== undefined
-      ? replayRecordedReferee(atCursor.state, (struck.payload as VisitorRefereePayload).effect)
-      : atCursor.state;
+  const before = visited.reduce(replayVisitorEvent, atCursor.state);
   const after: WorldState = replayWorldEvents(
     before,
     kernelEvents.map(({ event }) => event) as never,
@@ -585,6 +566,24 @@ export async function recordCommittedRuleFirings(
   reach(through, packHash, after);
   for (const firing of emitting) await run(firing);
   return { continue: through < to || heldGroup !== undefined };
+}
+
+/** The world after a visitor's recorded act, before any kernel event of the same command. */
+function replayVisitorEvent(state: WorldState, { type, payload }: PhysicalReplayEvent): WorldState {
+  switch (type) {
+    case VISITOR_REFEREE:
+      return replayRecordedReferee(state, (payload as VisitorRefereePayload).effect);
+    case VISITOR_USE:
+      return replayRecordedUse(state, payload);
+    case VISITOR_COMMONS:
+      return replayCommons(state, payload);
+    case VISITOR_BROUGHT:
+      return replayBrought(state, payload);
+    case VISITOR_WITHDRAWN:
+      return replayWithdrawn(state, payload);
+    default:
+      return replayMobility(state, payload);
+  }
 }
 
 function firingValue(value: RuleValue): RuleFiringValue {

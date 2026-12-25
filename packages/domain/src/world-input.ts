@@ -242,6 +242,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
             input,
             ["promiseId", "promisorId", "recipientId", "text", "createdAt", "deadline"],
             at,
+            ["task"],
           );
           return {
             ...entry,

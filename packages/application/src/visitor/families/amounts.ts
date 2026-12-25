@@ -39,7 +39,7 @@ function judging(act: VisitorAct) {
     roles: act.request.authorityDecision.inputs.roles,
     presentPersonas: holdings.presentPersonas,
   };
-  const map = handsMap(act.installed, act.policy);
+  const map = handsMap(act.installed);
   return [act.behavior.policy, map, act.current, visitor] as const;
 }
 

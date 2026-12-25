@@ -72,6 +72,7 @@ export * from "./plots.js";
 export * from "./promises.js";
 export * from "./purchase.js";
 export * from "./random.js";
+export * from "./relocation.js";
 export * from "./rules/index.js";
 export * from "./sha256.js";
 export * from "./spatial/index.js";
