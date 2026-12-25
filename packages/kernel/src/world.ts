@@ -4737,6 +4737,7 @@ function runLead(context: WorldContext): HandlerOutput<WorldState, WorldHandlerE
   if (!active) {
     const walk = executeWorldKernel({
       ...input,
+      partition: { ...input.partition, state },
       input: {
         kind: "command",
         command: {
@@ -4832,8 +4833,10 @@ function runDemonstrate(context: WorldContext): HandlerOutput<WorldState, WorldH
     )
   )
     throw new RefusalSignal(refusal("precondition-failed", "payload.objectId"));
+  // The input may name the live world by its stand-in, which holds no things.
   const consume = executeWorldKernel({
     ...input,
+    partition: { ...input.partition, state },
     input: {
       kind: "command",
       command: {

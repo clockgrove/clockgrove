@@ -47,6 +47,9 @@ const { resource: _resource, ...bare } = born.entities.find(
   ({ objectId }) => objectId === "wick.can-green-1",
 )!;
 const pose = bare.pose;
+const { pose: beside, spaceId: home } = born.entities.find(
+  ({ objectId }) => objectId === "wick.corwin",
+)!;
 const thing = (objectId: string, spaceId = "wick.village", more: object = {}) =>
   ({
     ...bare,
@@ -63,9 +66,13 @@ function village(size: number): WorldState {
     ...born.entities.map((entity) =>
       /^wick\.(?:crop|basket)-/u.test(entity.objectId)
         ? { ...entity, resource: { kind: "food", quantity: 6 } }
-        : entity,
+        : entity.objectId === "wick.corwin"
+          ? { ...entity, selectedAction: { kind: "seek-food", targetObjectId: "crust" } }
+          : entity,
     ),
     thing("ball"),
+    thing("loaf", home, { pose: beside, resource: { kind: "food", quantity: 2 } }),
+    thing("crust", home, { resource: { kind: "food", quantity: 1 } }),
     thing("bag", "wick.village", { containment: { kind: "object", capacity: 4 } }),
     thing("purse", "wick.village", { containment: { kind: "object", capacity: 4 } }),
     thing("coin", "wick.village", {
@@ -192,6 +199,16 @@ const PAYLOADS: Readonly<Record<string, object>> = {
     kind: "food",
     quantity: 1,
   },
+  "social.demonstrate": { recipientId: "wick.bettany", objectId: "loaf", kind: "food" },
+  "social.invite": { recipientId: "wick.bettany", destinationId: "crust" },
+  "social.lead": { recipientId: "wick.bettany", destinationId: "crust" },
+  "social.promise": {
+    recipientId: "wick.bettany",
+    text: "I will water it.",
+    deadline: born.simulationTime + HOUR,
+  },
+  "social.tell": { recipientId: "wick.bettany", subjectId: "ball", relation: "relieves-hunger" },
+  "social.wait": {},
   "trade.offer": {
     ...corwin,
     tradeId: "swap",
@@ -251,6 +268,12 @@ it("runs every registered command on a place it says itself, however many things
   expect(commands.length).toBeGreaterThan(70);
 
   const [small, large] = SIZES.map(opened) as [World, World];
+  // After an act on a place, an input names the world by a stand-in that holds no things, as the
+  // app's do.
+  for (const world of [small, large]) {
+    run(world, "first", "world.weather.set", 2, { rainIntensity: 1_000 });
+    expect(world.live.current.entities).toBeUndefined();
+  }
   const kept: string[] = [];
   for (const [type, version] of commands) {
     const payload = PAYLOADS[type] ?? ASKED;
