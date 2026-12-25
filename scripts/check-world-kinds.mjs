@@ -169,6 +169,7 @@ export const WORLD_KINDS = [
     [
       "apps/runtime/src/cloudflare-entry.ts",
       "apps/runtime/src/guest-perceptions.ts",
+      "apps/runtime/src/guest-tools/families/sensing.ts",
       "apps/runtime/src/guest-tools/shared-play.ts",
       "apps/runtime/src/scene-perceptions.ts",
       "apps/runtime/src/worker.ts",
