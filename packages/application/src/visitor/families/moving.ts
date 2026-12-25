@@ -138,7 +138,8 @@ export const movingFamily: VisitorFamily<"moving"> = {
       const { possessions } = locked.holdings;
       const held = { ok: true, holdings: locked.holdings, anchor: spaceId } as const;
       const putDown = putDownPossessions(state, possessions, personaId, spaceId, (action) =>
-        actsOfMove(act, held, action),
+        // What was held was in the open already, so putting it down changes no light.
+        actsOfMove({ ...act, after: state }, held, action),
       );
       const append = act.append(VISITOR_TRANSITION, witnessedVisit(transition, state), {
         visitorSpaceId: undefined,

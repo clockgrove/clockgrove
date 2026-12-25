@@ -338,7 +338,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     };
     const receipt = { answer: { characterId: asked.characterId, outcome: "done" } };
     if (decided.outcome === "used") {
-      const deed = deedOfUse(act, decided.transition, characterId);
+      const deed = deedOfUse({ ...act, after: next }, decided.transition, characterId);
       const append = act.append(
         VISITOR_USE,
         { ...(deed && { deed }), ...decided.transition, ...stamp },
@@ -365,7 +365,8 @@ export const askingFamily: VisitorFamily<"asking"> = {
         ? ({ kind: "pickup", objectId: named.asked.objectId } as const)
         : action;
     const payload: MobilityPayload = {
-      ...(done.kind !== "crossSpace" && actsOfMove(act, held, done, characterId)),
+      ...(done.kind !== "crossSpace" &&
+        actsOfMove({ ...act, after: next }, held, done, characterId)),
       ...evidence,
       ...stamp,
       action,

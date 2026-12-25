@@ -78,8 +78,8 @@ export function recordAmounts(
 
 /** A `visitor.commons` event as its visitor gets it: what it did names owners they may not have found. */
 export function commonsReceipt(event: StoredEvent): StoredEvent {
-  const { deeds, did, ...payload } = event.payload as RecordedActs;
-  return deeds === undefined && did === undefined
+  const { deeds, did, besidePartOf, ...payload } = event.payload as RecordedActs;
+  return deeds === undefined && did === undefined && besidePartOf === undefined
     ? event
     : { ...event, payload, payloadHash: computePayloadHash(payload) };
 }

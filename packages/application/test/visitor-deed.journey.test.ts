@@ -4,7 +4,8 @@
 //   in the light, into a hand or a bag, only that something broke in the dark; a replay of the journal
 //   believes the same, wherever in a trade it stops; what a character does when asked is its own deed,
 //   and food or a bandage given to someone is a kindness, and no return when it was theirs; and it
-//   perceives every thing a visitor picks up, puts down or puts away where a visitor there would, a
+//   perceives every thing a visitor picks up, puts down or puts away where a visitor there would,
+//   by the light the act leaves, a
 //   rule tells each act from the others, and only a deed is remembered
 
 import type { PrincipalId, SpaceId, StreamId, WorldPersonaId } from "@clockgrove/contracts";
@@ -183,6 +184,7 @@ async function lived(
   more: object = {},
   rules = {},
   access: readonly object[] = [],
+  burning: readonly string[] = [],
 ) {
   const perception = senses(dark, access);
   const page: (WorldCommandAppend["events"][number] & { commandId: string })[] = [];
@@ -234,7 +236,7 @@ async function lived(
               revision: state.revision,
               packContentHash: "pack",
               visitorAnchor: hall,
-              visitorSenses: emptyVisitorSenses,
+              visitorSenses: { ...emptyVisitorSenses, burning },
               holdings: {
                 possessions: held.map((each) => {
                   const [objectId, by] = each.split("@");
@@ -657,6 +659,70 @@ it("perceives each thing a visitor handles as a visitor there would, and tells t
   }
 });
 
+it("sees an act by the light it leaves, as a visitor there does", async () => {
+  const { mobility, entities: things } = visitors(true);
+  const rules = {
+    ...mobility.bindings[0]!.rules,
+    placeInContainer: allow,
+    removeFromContainer: allow,
+  };
+  const map = {
+    entities: [...things, named("bag"), named("lamp")],
+    mobility: {
+      ...mobility,
+      archetypes: [{ id: "thing", mobility: "world", container: { open: true } }],
+      bindings: [{ ...mobility.bindings[0]!, rules }],
+    },
+  };
+  const lampIn = (containerId?: string) => {
+    const lamp = at("lamp", hall, 5, thing("oak", 50));
+    const more = [
+      at("bag", hall, 5, thing("oak", 50)),
+      {
+        ...lamp,
+        containment: { kind: "object", capacity: 1, ...(containerId && { containerId }) },
+      },
+    ] as never[];
+    const entities = [...more, ...birth.entities].sort((a, b) =>
+      a.objectId < b.objectId ? -1 : 1,
+    );
+    return createWorldState({ ...birth, entities } as never);
+  };
+  const lamp = { objectId: "lamp", containerId: "bag" };
+  const burning = ["lamp"] as never[];
+  // The room's one light is brought out of an open bag, which shows it, or put away in it.
+  for (const [step, start, acts] of [
+    [move({ kind: "removeFromContainer", ...lamp }, []), lampIn("bag"), [["picked-up lamp bag"]]],
+    [move({ kind: "placeInContainer", ...lamp }, ["lamp"]), lampIn(), []],
+  ] as const) {
+    const { known, page, state, perception } = await lived(
+      true,
+      [step],
+      start,
+      map,
+      {},
+      [],
+      burning,
+    );
+    expect(told(known.keeper!)).toEqual(acts);
+    const { eventId, commandId } = page[0]!;
+    const visitor = resolveAnchoredPerception(
+      state,
+      {
+        ...{ eventId, commandId, targetId: "lamp", spaceId: hall },
+        ...{ type: "visitor.mobility", modality: "sight" },
+      },
+      perception,
+      { observerId: "eve", spaceId: hall, ceiling: "full" },
+      {
+        ...{ personaId: "eve", senses: { ...emptyVisitorSenses, burning } },
+        policy: { ...visitors(true), ...map },
+      } as never,
+    );
+    expect(visitor ? [visitor.detailLevel] : []).toEqual(acts.map(() => "full"));
+  }
+});
+
 it("tells what is done with part of a heap as with the whole", async () => {
   const kind = { mass: 5, splits: true, archetypeId: "thing@1", one: "one", many: "many" };
   const amounts = { schemaVersion: 1, kinds: [{ ...kind, kind: "log" }] };
@@ -698,6 +764,11 @@ it("tells what is done with part of a heap as with the whole", async () => {
     expect(told((await lived(false, [step], start, map, { amounts })).known.keeper!)).toEqual([
       [known],
     ]);
+  // Put in with a part of a heap, it is put in with that heap.
+  const some = act({ kind: "amount-divide", objectId: "mine", quantity: 2 });
+  const into = act({ kind: "amount-join", objectId: "wood", withObjectId: part }, "wood");
+  const joined = await lived(false, [some, into], start, map, { amounts });
+  expect(told(joined.known.keeper!)).toEqual([[`put-down wood ${part} mine`]]);
 });
 
 it("rebuilds a trade as agreed up to a cursor that stands between its two transfers", async () => {

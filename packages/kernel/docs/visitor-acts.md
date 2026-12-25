@@ -4,8 +4,8 @@ How characters perceive a visitor handling things, and how a [perception rule](c
 tells one act from another.
 
 A character near sees every one of these, wherever a visitor standing there would. Nobody hears them, and
-nobody sees them in the dark. What a character does because a visitor
-[asked](characters.md#asking) counts alike, as its own.
+nobody sees them in the dark: what counts is the light the act leaves. What a character does because a
+visitor [asked](characters.md#asking) counts alike, as its own.
 
 | `act` | What was done |
 | --- | --- |
@@ -41,9 +41,9 @@ is `picked-up`, and the cup `took`.
 ## Amounts
 
 Part of an [amount](../../domain/docs/amounts.md) counts as a whole thing does, and is also about the
-amount it was divided from. Putting all of one in with another is `picked-up` when that brings it into the
-visitor's hands and `put-down` when it leaves them. Dividing an amount, making something of it and handing
-over a trade both sides agreed to are none of these acts.
+amount it was divided from, as is putting something in with that part. Putting all of one in with another
+is `picked-up` when that brings it into the visitor's hands and `put-down` when it leaves them. Dividing
+an amount, making something of it and handing over a trade both sides agreed to are none of these acts.
 
 ## What is kept
 

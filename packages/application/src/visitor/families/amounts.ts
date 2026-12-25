@@ -192,7 +192,9 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     // The receipt names the new thing, so the player can carry, put down or give it.
     const record = {
       ...(made !== undefined && { receipt: { made } }),
-      ...(decision.ok && { acts: actsOfAmounts(act, held, decision.fact.changes) }),
+      ...(decision.ok && {
+        acts: actsOfAmounts({ ...act, after: decision.state }, held, decision.fact.changes),
+      }),
     };
     const [given] = decision.ok ? decision.hands : [];
     if (!decision.ok || given?.kind !== "give") return recordAmounts(act, decision, record);
@@ -208,7 +210,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       const giving = { ...act, state, policy: named, installed: { ...installed, policy: named } };
       const movement = movePossessions(giving, giver, given);
       if (!movement.ok) return refusedMovement(movement);
-      const acts = actsOfMove(giving, giver, given);
+      const acts = actsOfMove({ ...giving, after: movement.next }, giver, given);
       return { ...movement, payload: { ...movement.payload, ...acts } };
     });
   },

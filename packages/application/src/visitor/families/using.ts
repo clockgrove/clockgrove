@@ -61,7 +61,7 @@ function recordUse(
   facts: Omit<VisitorUsePayload, "deed" | "revision" | "simulationTime">,
 ): WorldCommandAppend {
   const next = createWorldState({ ...after, revision: act.state.revision + 1n });
-  const deed = deedOfUse(act, facts);
+  const deed = deedOfUse({ ...act, after: next }, facts);
   const payload: VisitorUsePayload = {
     ...(deed && { deed }),
     ...facts,
