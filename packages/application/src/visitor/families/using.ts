@@ -85,7 +85,7 @@ function tear(act: VisitorAct, target: string, confirmCommandId?: string): World
       code: "policy-denied",
       reason: "Nothing can be torn up in a preview: what it holds belongs to the live world.",
     });
-  const torn = tearThing(act.policy, act.current, act, target);
+  const torn = tearThing(act.eventId, act.policy, act.current, act, target);
   if (!torn.ok) return refused(torn);
   const { targetId, condition, use } = torn.transition;
   const confirm = confirming(act, { targetId }, confirmCommandId !== undefined, { anyScene: true });
@@ -142,15 +142,14 @@ export const usingFamily: VisitorFamily<"using"> = {
         ),
       ),
     ),
-    ...things.flatMap(({ id, name, held }) =>
-      held && !act.locked.physicalBranch && tearThing(act.policy, act.current, act, id).ok
-        ? [
-            offer({ kind: "tear", target: id }, `tear up ${name} for good`, VISITOR_TEAR, {
-              target: id,
-            }),
-          ]
-        : [],
-    ),
+    ...things.flatMap(({ id, name, held }) => {
+      if (!held || act.locked.physicalBranch) return [];
+      const torn = tearThing(act.eventId, act.policy, act.current, act, id);
+      // One the pack's conditions stop now is still named: the refusal says why, in the author's words.
+      if (!torn.ok && torn.code !== "state-condition") return [];
+      const words = `tear up ${name} for good`;
+      return [offer({ kind: "tear", target: id }, words, VISITOR_TEAR, { target: id })];
+    }),
   ],
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, decided) {

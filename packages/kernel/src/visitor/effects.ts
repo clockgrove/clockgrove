@@ -204,7 +204,9 @@ export function visitorUseDenial(
   state: WorldState,
   senses: VisitorSenses | undefined,
   previous: UseCondition | undefined,
-  transition: Pick<VisitorUseTransition, "targetId" | "spaceId" | "use" | "condition" | "lost">,
+  transition: Pick<VisitorUseTransition, "targetId" | "spaceId" | "condition" | "lost"> & {
+    readonly use: ObjectUse | "tear";
+  },
 ) {
   const { targetId, spaceId, use, lost } = transition;
   // What is eaten of a group is consumed, under the pack's rules for it; a blow leaves no mark on it.

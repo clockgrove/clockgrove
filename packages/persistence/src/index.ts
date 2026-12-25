@@ -91,6 +91,7 @@ export {
   openedMedia,
   type ThingLeaving,
   thingLeavings,
+  tornThings,
 } from "./postgres-visitor-media.js";
 export * from "./postgres-visitor-moderation.js";
 export {

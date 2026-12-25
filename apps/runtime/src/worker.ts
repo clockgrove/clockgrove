@@ -2019,7 +2019,9 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
       if (event.type === VISITOR_USE) {
         if (command.type === VISITOR_TEAR) {
           const { deed: _deed, ...torn } = event.payload as VisitorUsePayload;
-          return { ...event, payload: torn, payloadHash: computePayloadHash(torn) };
+          const { target: targetId } = command.payload as { target: string };
+          const payload = withoutLead({ ...torn, targetId });
+          return { ...event, payload, payloadHash: computePayloadHash(payload) };
         }
         // An asked act names its operands within what was asked.
         const { action = command.payload } = command.payload as { action?: unknown };

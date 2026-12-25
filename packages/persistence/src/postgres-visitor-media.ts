@@ -6,6 +6,7 @@ import {
   heldObject,
   lineage,
   notWithdrawn,
+  parentCut,
 } from "./postgres-visitors.js";
 
 /** What a visitor viewed or played: its kind and words, and the desk item or the pack's asset it is. */
@@ -64,6 +65,31 @@ export async function openedMedia(
     return { kind, late, words: row.words ?? "", ...(assetId !== null && { assetId }) };
   const words = await broughtMediaWords(client, authorization, scope, eventId);
   return words === undefined ? undefined : { kind, late, words, ...(opens && { mediaId }) };
+}
+
+/** The things torn up in this timeline, or in its parent before the fork: no earlier view of them is told. */
+export function tornThings(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Parameters<typeof parentCut>[1],
+): Promise<ReadonlySet<string>> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const cut = await parentCut(client, scope, false);
+    const { rows } = await client.query(
+      `SELECT payload->>'targetId' AS thing ${lineage}
+         AND event_type='visitor.use' AND payload->>'use'='tear'`,
+      [
+        scope.tenantId,
+        scope.worldId,
+        scope.timelineId,
+        scope.partitionId,
+        scope.spaceId,
+        cut?.parent ?? null,
+        cut?.sequence ?? null,
+      ],
+    );
+    return new Set((rows as { thing: string }[]).map(({ thing }) => thing));
+  });
 }
 
 /** Decision: a much answered thing names its marks 20 at a time, a screen of them, the latest first. */

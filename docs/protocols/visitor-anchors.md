@@ -348,7 +348,7 @@ retyping independently of authored physics. Opening and consuming record outcome
 without granting mobility rights. Broken or consumed objects cannot participate
 in further uses.
 
-When a use leaves a new or stronger mark or breaks the object, the condition
+When a use, a tear included, leaves a new or stronger mark or breaks the object, the condition
 records the public journal event as `damageEventId`. A weaker or equal mark,
 opening or consuming keeps the existing cause. Visitor look returns this ID
 beside the visible target's description. Pass it as `eventId` to

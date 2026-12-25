@@ -1,3 +1,4 @@
+import type { EventId } from "@clockgrove/contracts";
 import { mediaInHand } from "../brought-held.js";
 import { replayVisitorUse, visitorUseDenial, visitorUseLimit } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
@@ -17,19 +18,24 @@ export function decideVisitorUse(...args: Parameters<typeof visitorUseLimit>) {
   } as const;
 }
 
-/** Tears up or breaks a photo, recording or film in the visitor's hands: it stays, broken for good. */
-export function tearThing(...place: Parameters<typeof mediaInHand>) {
+/**
+ * Tears up or breaks a photo, recording or film in the visitor's hands: it stays, broken for good by
+ * `eventId`. The pack's conditions on breaking it hold as for any other break.
+ */
+export function tearThing(eventId: EventId, ...place: Parameters<typeof mediaInHand>) {
   const held = mediaInHand(...place);
   if (!held.ok) return held;
   const { objectId: targetId, mediaId } = held;
-  const { state } = place[1];
+  const [policy, { state }, visitor] = place;
   const { useCondition, spaceId } = state.entities.find(({ objectId }) => objectId === targetId)!;
   const transition = {
     targetId,
     spaceId,
     use: "tear",
-    condition: { ...useCondition, broken: true },
+    condition: { ...useCondition, broken: true, damageEventId: eventId },
   } as const;
+  const denial = visitorUseDenial(policy, state, visitor.senses, useCondition, transition);
+  if (denial) return denial;
   return {
     ok: true,
     transition,
