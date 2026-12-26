@@ -1,4 +1,5 @@
-import type { StructurePart } from "@clockgrove/world-pack-sdk";
+// package-export: *
+import type { StructurePart } from "@clockgrove/domain";
 
 /**
  * The parts in the fixed order settling reads them: lowest first, by how many parts down to the
