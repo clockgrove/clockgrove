@@ -10,6 +10,7 @@ import {
   type OpenGame,
   type PlayerStart,
   relocated,
+  type StartPlacement,
   samePerson,
   type WorldState,
 } from "@clockgrove/domain";
@@ -58,30 +59,54 @@ export function ownStart(open: OpenGame, by: GamePerson): PlayerStart | undefine
 
 /** Both admission and replay use the recorded allocation, never a fresh draw or a new pack. */
 export function applyPlayerStart(state: WorldState, fact: AssignedStart): WorldState | undefined {
-  const { by, start, gameId, frameId } = fact;
-  const { games, visitors } = state;
+  const { by, start, gameId } = fact;
+  const { games } = state;
   const open = games?.open.find((row) => row.gameId === gameId);
-  const body = visitors?.find((one) => samePerson(one, by));
   if (
     !games ||
     !open ||
-    !visitors ||
-    !body?.spaceId ||
     !open.players.some((player) => player.status === "playing" && samePerson(player, by)) ||
     open.assignments?.some((row) => row.start.id === start.id || samePerson(row.by, by))
   )
     return;
-  const spaceId = (start.place ?? body.spaceId) as SpaceId;
+  return createWorldState({
+    ...state,
+    games: {
+      ...games,
+      open: games.open.map((game) =>
+        game === open
+          ? { ...game, assignments: [...(game.assignments ?? []), { by, start }] }
+          : game,
+      ),
+    },
+  });
+}
+
+/** Move the body and its existing possessions together, without inventing an exit crossing. */
+export function placePlayer(
+  state: WorldState,
+  by: GamePerson,
+  placement: StartPlacement,
+): WorldState | undefined {
+  const { visitors } = state;
+  const body = visitors?.find((one) => samePerson(one, by));
+  if (!visitors || !body?.spaceId) return;
+  const spaceId = placement.spaceId as SpaceId;
   const holder = { kind: "persona", personaId: body.personaId } as const;
-  const items = new Set([...(start.held ?? []), ...(start.amounts ?? []).map((a) => a.thing)]);
+  const items = new Set(placement.items);
   const moving = new Set<string>();
   for (const id of items) {
     const item = findEntity(state.entities, id);
-    if (!item || !exposed(item) || item.heldBy || isBorne(state, id)) return;
+    if (
+      !item ||
+      !exposed(item) ||
+      item.heldBy ||
+      isBorne(state, id) ||
+      state.fastenings?.braces.some((brace) => brace.objectId === id)
+    )
+      return;
     if (item.spaceId !== spaceId) moving.add(id);
   }
-  for (const { thing, quantity } of start.amounts ?? [])
-    if (findEntity(state.entities, thing)?.resource?.quantity !== quantity) return;
   let placed = visitors;
   if (spaceId !== body.spaceId) {
     if (borneBy(state, holder)) return;
@@ -97,7 +122,7 @@ export function applyPlayerStart(state: WorldState, fact: AssignedStart): WorldS
     placed = visitors.map((v) => (v === body ? { ...v, spaceId, turn } : v));
   }
   const entities = moving.size
-    ? relocated(state, moving, { spaceId, frameId: frameId as SpatialFrameId })
+    ? relocated(state, moving, { spaceId, frameId: placement.frameId as SpatialFrameId })
     : state.entities;
   if (!entities) return;
   return createWorldState({
@@ -106,13 +131,5 @@ export function applyPlayerStart(state: WorldState, fact: AssignedStart): WorldS
     entities: items.size
       ? entities.map((item) => (items.has(item.objectId) ? { ...item, heldBy: holder } : item))
       : entities,
-    games: {
-      ...games,
-      open: games.open.map((game) =>
-        game === open
-          ? { ...game, assignments: [...(game.assignments ?? []), { by, start }] }
-          : game,
-      ),
-    },
   });
 }

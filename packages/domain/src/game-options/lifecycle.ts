@@ -1,3 +1,4 @@
+// game-order: after starts
 // game-order: after tests
 // game-order: after activity
 import {

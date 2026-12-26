@@ -26,7 +26,12 @@ import {
 } from "@clockgrove/domain";
 import { admission, choices, ownStart } from "../game-starts.js";
 
-export { applyPlayerStart, availableStarts, choices as gameChoices } from "../game-starts.js";
+export {
+  applyPlayerStart,
+  availableStarts,
+  choices as gameChoices,
+  placePlayer,
+} from "../game-starts.js";
 
 import type { VisitorFamily } from "../family.js";
 

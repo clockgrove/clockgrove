@@ -3,6 +3,7 @@ import {
   count,
   distinct,
   type GameOption,
+  type GamePerson,
   id,
   ids,
   MAX_GAME_PLAYERS,
@@ -37,16 +38,21 @@ const assignment = z.strictObject({
 export const assignedStart = assignment.extend({
   action: z.literal("assigned-start"),
   gameId: id,
-  frameId: id,
 });
+/** Only physical changes cross into rule replay. Receipts omit them. */
+export const placement = z.strictObject({ spaceId: id, frameId: id, items: z.array(id) });
+export type StartPlacement = z.infer<typeof placement>;
 export type AssignedStart = Omit<z.infer<typeof assignedStart>, "start"> & {
   readonly start: PlayerStart;
 };
 
 declare module "../games.js" {
+  interface GameStart {
+    readonly placement?: StartPlacement;
+  }
   interface OpenGame {
     readonly assignments?: readonly {
-      readonly by: import("../game-option.js").GamePerson;
+      readonly by: GamePerson;
       readonly start: PlayerStart;
     }[];
   }
@@ -65,6 +71,7 @@ const CODE = "INVALID_POLICY";
 
 export const option: GameOption = {
   keys: ["starts"],
+  start: { placement: placement.optional() },
   // Seats may be vacated. Keep spent starts until this game closes.
   open: {
     assignments: distinct(assignment, MAX_GAME_PLAYERS * 2, (row) => row.start.id).optional(),

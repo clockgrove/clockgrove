@@ -2,18 +2,20 @@ import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type AssignedStart,
   applyGameFact,
+  DomainValidationError,
+  findEntity,
   type GameFact,
   gameActFields,
   gameFactOf,
   personOf,
 } from "@clockgrove/domain";
 import {
-  applyPlayerStart,
   availableStarts,
   decideGame,
   type GameAction,
   gameChoices,
   perceiveVisitorSpeech,
+  placePlayer,
   restoreNamedRandomState,
   serializeNamedRandomState,
   shuffleNamedRandomStream,
@@ -170,26 +172,44 @@ export const gamesFamily: VisitorFamily<"games"> = {
       gameId: fact.gameId,
       by: personOf(act),
       start,
+    };
+    const placement = {
+      spaceId: start.place ?? act.spaceId,
+      items: [...(start.held ?? []), ...(start.amounts ?? []).map((stock) => stock.thing)],
       frameId: frameOf(act.installed, (start.place ?? act.spaceId) as SpaceId),
     };
-    if (!applyPlayerStart(accepted.state, holding))
+    const available =
+      start.amounts?.every(
+        ({ thing, quantity }) => findEntity(state.entities, thing)?.resource?.quantity === quantity,
+      ) ?? true;
+    const physical = placement.items.length > 0 || placement.spaceId !== act.spaceId;
+    const next = physical ? placePlayer(accepted.state, holding.by, placement) : accepted.state;
+    if (!available || !next)
       return recordFact(act, {
         ok: false,
         code: "start-unavailable",
         reason: "The things or place for this start are unavailable.",
       });
-    // The private event applies the assignment alongside the public fact, live and in replay.
-    return recordFact(act, accepted, {
-      holding,
-      ...(shuffled && { randomState: serializeNamedRandomState(shuffled.randomState) }),
-    });
+    return recordFact(
+      act,
+      { ...accepted, state: next, fact: physical ? { ...fact, placement } : fact },
+      {
+        holding,
+        ...(shuffled && { randomState: serializeNamedRandomState(shuffled.randomState) }),
+      },
+    );
   },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
-      replayFact(state, payload, gameFactOf, (at, fact) => ({
-        ...at,
-        games: applyGameFact(at.games, fact, at.simulationTime),
-      })),
+      replayFact(state, payload, gameFactOf, (at, fact) => {
+        const next = { ...at, games: applyGameFact(at.games, fact, at.simulationTime) };
+        if ((fact.action !== "game-start" && fact.action !== "game-join") || !fact.placement)
+          return next;
+        const by = fact.action === "game-start" ? fact.players[0] : fact;
+        const placed = by && placePlayer(next, by, fact.placement);
+        if (!placed) throw new DomainValidationError("placement", "invalid player placement");
+        return placed;
+      }),
   },
   /** An ending is perceived as words said aloud where it happened are; nothing else of a game is. */
   recover(event) {

@@ -35,6 +35,29 @@ async function ferry(directory: string) {
   const manifest = await read("manifest.json");
   const file = "resources/policies/visitors.json";
   const policy = await read(file);
+  const id = "wick.wharf";
+  const village = await read("resources/spaces/village.json");
+  const wharf = encodeResource({
+    ...village,
+    id,
+    frame: { ...village.frame, frameId: id },
+    regions: [{ ...village.regions[0], frameId: id, regionId: id }],
+  });
+  await writeFile(path.join(pack, "resources/spaces/wharf.json"), wharf);
+  manifest.spaces.push({
+    id,
+    path: "spaces/wharf.json",
+    version: 1,
+    sha256: await sha256Hex(wharf),
+  });
+  policy.spaces[0].exits.push({ name: "east", to: id });
+  policy.spaces.push({
+    id,
+    name: "Wharf",
+    description: "Catch the ferry.",
+    exits: [{ name: "west", to: "wick.village" }],
+  });
+  manifest.randomStreams.push({ ...manifest.randomStreams[0], name: "wheel" });
   const type = "clockgrove.physics";
   manifest.components.push({ type, version: 1 });
   for (const name of ["can", "well"]) {
@@ -85,9 +108,9 @@ async function ferry(directory: string) {
     game("choice", 2, {
       allocation: { by: "choice" },
       initial: pair,
-      late: { reserved: [{ id: "reserve" }] },
+      late: { reserved: [{ id: "reserve", place: id, held: ["wick.basket-green-3"] }] },
     }),
-    game("draw", 2, { allocation: { by: "seeded", stream: "weather" }, initial: pair, late }),
+    game("draw", 2, { allocation: { by: "seeded", stream: "wheel" }, initial: pair, late }),
   ];
   const bytes = encodeResource(policy);
   await writeFile(path.join(pack, file), bytes);
@@ -162,12 +185,21 @@ it("gives four players different starts and Jo alone the ferry knot", async ({
       expect((await games(captain)).playing[1].start).toEqual({ id: "b" });
       await invite(late, choice.gameId);
       await play(late, "game-join", choice);
-      expect((await games(late)).playing[0].start).toEqual({ id: "reserve" });
+      expect((await games(late)).playing[0].start).toEqual({
+        id: "reserve",
+        place: "wick.wharf",
+        held: ["wick.basket-green-3"],
+      });
+      expect(await look(late)).toMatchObject({
+        place: { id: "wick.wharf" },
+        inventory: ["wick.basket-green-3"],
+      });
       await play(captain, "game-start", { game: "draw" });
       await invite(second, "game-3");
       await play(second, "game-join", { gameId: "game-3" });
       const drawn = async (guest: Guest) => (await games(guest)).playing[2].start.id;
-      expect([await drawn(captain), await drawn(second)].sort()).toEqual(["a", "b"]);
+      // The wheel starts at [-1,5,-6,7]. Its first draw is 12, swapping the pair.
+      expect([await drawn(captain), await drawn(second)]).toEqual(["b", "a"]);
       const at = await guestScope(world.origin, captain.token);
       const post = poster(world.origin);
       const journal = async (body: object) =>
