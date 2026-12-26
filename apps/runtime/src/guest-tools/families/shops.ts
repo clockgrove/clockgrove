@@ -6,6 +6,12 @@ declare module "../family.js" {
     shops: true;
   }
   interface GuestLook {
+    readonly quotes?: readonly {
+      stockId: unknown;
+      money: unknown;
+      unitPrice: unknown;
+      speakers: unknown;
+    }[];
     readonly stalls?: readonly { stockId: unknown; money: unknown; unitPrice: unknown }[];
   }
 }
@@ -13,6 +19,18 @@ export const shopsGuestFamily: GuestFamily<"shops"> = {
   id: "shops",
   look: {
     fields: {
+      quotes: {
+        order: 55,
+        value: ({ quotes }) =>
+          Array.isArray(quotes)
+            ? list(quotes).map(({ stockId, money, unitPrice, speakers }) => ({
+                stockId,
+                money,
+                unitPrice,
+                speakers: list(speakers).map(({ id, reason }) => ({ id, reason })),
+              }))
+            : undefined,
+      },
       stalls: {
         order: 53,
         value: ({ stalls }) =>
