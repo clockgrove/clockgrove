@@ -72,7 +72,7 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
           );
           await go("stairs", "ledge", "gallery");
           const dark = await call("play_act", { token, action: take("cave.stone") });
-          expect(dark.value.outcome.status).toBe("refused");
+          expect(dark.value.outcome).toMatchObject({ status: "refused", code: "state-condition" });
           await go("ledge", "stairs", "seep");
           await command(scope, who, "visitor.commons", {
             action: { kind: "amount-join", objectId: "cave.oil", withObjectId: lamp },
@@ -93,7 +93,12 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
         expect((await call("play_games", { token: friend ?? token })).value.ended).toMatchObject([
           {
             ending: "home",
-            players: refill ? [win] : expect.arrayContaining([expect.objectContaining({...win,id:personaId}), expect.objectContaining({result:"win",score:0,you:true})]),
+            players: refill
+              ? [win]
+              : expect.arrayContaining([
+                  expect.objectContaining({ ...win, id: personaId }),
+                  expect.objectContaining({ result: "win", score: 0, you: true }),
+                ]),
           },
         ]);
         if (refill) {

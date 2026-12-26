@@ -1,6 +1,10 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import { findEntity, personaHolder } from "@clockgrove/domain";
-import type { MobilityAction } from "@clockgrove/kernel";
+import {
+  type MobilityAction,
+  visitorConditionDenial,
+  visitorConditionsOf,
+} from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts, passingFacts } from "../bodies.js";
 import { damageReceipt } from "../damage.js";
@@ -101,6 +105,22 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     if (!found.ok) return refused(found);
     const person = personaHolder(act.personaId);
     const lifts = action.kind === "pickup";
+    if (lifts) {
+      const rule = visitorConditionsOf(act.policy, found.first).find(
+        (row) => row.state === "picked-up",
+      );
+      if (rule) {
+        const denied = visitorConditionDenial(
+          act.policy,
+          act.state,
+          act.spaceId,
+          act.senses,
+          rule,
+          "pickup",
+        );
+        if (denied) return refused(denied);
+      }
+    }
     const tired = lifts && tooTired(act, person);
     if (tired) return tired;
     return moveThing(lifts ? worked(act, person) : act, held, {

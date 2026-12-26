@@ -19,7 +19,7 @@ declare module "../visitor-policy.js" {
   }
 }
 
-const states = ["found", "marked", "broken", "opened", "consumed"] as const;
+const states = ["picked-up", "found", "marked", "broken", "opened", "consumed"] as const;
 const actions = ["listen", "touch", "referee", ...uses] as const;
 
 interface StateCondition {
@@ -54,6 +54,8 @@ function stateConditions(
     if (!target) fail("INVALID_POLICY", `${at}.entityId`, "expected a listed entity");
     const state = states.find((name) => name === row.state);
     if (!state) fail("INVALID_POLICY", `${at}.state`, "unknown visitor state");
+    if (state === "picked-up" && Object.hasOwn(row, "actions"))
+      fail("INVALID_POLICY", `${at}.actions`, "picked-up applies to pickup alone");
     if (state === "found" && !target.discoverBy)
       fail("INVALID_POLICY", `${at}.state`, "found requires discoverBy");
     unique(`${state}:${entityId}`, at, seen);
