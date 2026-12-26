@@ -9,7 +9,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
-import { guestScope } from "./guest-shared-world.js";
+import { guestScope, poster } from "./guest-shared-world.js";
 import { undoing } from "./private-world-undo-fixture.js";
 import { serving } from "./wickerfold-world.js";
 import { truthOf } from "./world-fixture.js";
@@ -27,7 +27,7 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
         error: true,
         value: { error: "living-only" },
       });
-      for (const together of [false, true]) {
+      const replay = async (together: boolean) => {
         const start = await call("play_start");
         expect(start).toMatchObject({ error: false, value: { time: { moves: "play" } } });
         const { token, invitation, personaId } = start.value;
@@ -43,8 +43,23 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
           return reply.value.look;
         };
         const walk = async (...exits: string[]) => {
-          for (const exit of exits)
-            await command(scope, { token, personaId }, "visitor.move", { exit });
+          for (const exit of exits) {
+            const response = await poster(world.origin)(
+              "/v1/runtime/visitors/context",
+              { version: 1, ...scope },
+              token,
+            );
+            const { partitionRevision } = (await response.json()) as { partitionRevision: string };
+            await command(
+              scope,
+              { token, personaId },
+              "visitor.move",
+              { exit },
+              "committed",
+              undefined,
+              { partitionRevision: BigInt(partitionRevision) },
+            );
+          }
         };
         const refused = async (exit: string, code = "state-condition") => {
           const reply = await call("play_act", { token, action: { kind: "go", exit } });
@@ -117,7 +132,8 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
         expect((await games()).ended).toMatchObject([
           { ending: "home", players: together ? [win, win] : [win] },
         ]);
-      }
+      };
+      await Promise.all([replay(false), replay(true)]);
     });
   });
 });
