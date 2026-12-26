@@ -4,6 +4,7 @@
 
 import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { canonicalBytes } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
 import { checkSeedGenesis, checkValidateAndBuild } from "../conformance/checks.js";
@@ -27,7 +28,10 @@ it("records the clock strike before arrival and refuses altered or missing histo
     const bytes = await readFile(path);
     const decoded = decodeCanonicalBytes(bytes);
     if (!decoded.ok) throw new Error("expected a canonical opening record");
-    expect(decoded.value).toMatchObject({
+    const record = decoded.value as { run: { events: { type: string; eventId: string }[] } };
+    const strike = record.run.events.find((event) => event.type === "resource.transferred");
+    expect(strike?.eventId).toEqual(expect.any(String));
+    expect(record).toMatchObject({
       run: {
         finalState: { simulationTime: 6000n },
         replay: { matches: true },
@@ -40,7 +44,10 @@ it("records the clock strike before arrival and refuses altered or missing histo
           draft: expect.objectContaining({
             type: "PerceptionRecorded",
             actorId: "mirror-room.mirror",
-            payload: expect.objectContaining({ sourceEventType: "resource.transferred" }),
+            payload: expect.objectContaining({
+              sourceEventType: "resource.transferred",
+              sourceEventId: strike?.eventId,
+            }),
           }),
         }),
       ]),
@@ -57,7 +64,7 @@ it("records the clock strike before arrival and refuses altered or missing histo
       scenario: null,
       status: "failed",
     });
-    await writeFile(path, Buffer.concat([bytes, Buffer.from(" ")]));
+    await writeFile(path, canonicalBytes({ ...record, cognitiveEvents: [] }));
     await expect(checkExternalPack(pack)).rejects.toThrow("opening-run.json");
     await rm(path);
     await expect(checkExternalPack(pack)).rejects.toThrow("opening-run.json");

@@ -154,7 +154,7 @@ export interface PlanContext {
   /** Private birth recording needs the journal drafts and restart values behind comparisons. */
   readonly opening?: {
     beforeKernelCall(): void;
-    cognitive(call: number, draft: CognitiveEventDraft): void;
+    cognitive(call: number, commandId: string, draft: CognitiveEventDraft): void;
     resume(values: Readonly<Rec>): void;
   };
   readonly scenario: ScenarioDocument;
@@ -1216,7 +1216,7 @@ export function createPlanExecution(
       },
     );
     for (const { draft } of folded.relationships) {
-      ctx.opening?.cognitive(call, draft);
+      ctx.opening?.cognitive(call, commandId, draft);
       const record = plain({
         call,
         eventId: draft.eventId,
@@ -1233,7 +1233,7 @@ export function createPlanExecution(
     }
     let changed = false;
     for (const { draft } of folded.perceptions) {
-      ctx.opening?.cognitive(call, draft);
+      ctx.opening?.cognitive(call, commandId, draft);
       maintenance?.observe(draft);
       if (draft.type === "PerceptionRecorded" && recorded.actors.size > 0)
         recorded.perceived(decodePerceptionRecorded(draft.payload));
@@ -1322,7 +1322,7 @@ export function createPlanExecution(
       }
       let changedAccess = false;
       for (const draft of job.drafts) {
-        ctx.opening?.cognitive(call, draft);
+        ctx.opening?.cognitive(call, commandId, draft);
         const record = plain({
           call,
           eventId: draft.eventId,

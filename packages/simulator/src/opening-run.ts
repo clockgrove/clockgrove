@@ -44,7 +44,7 @@ export async function recordOpening(
       pack: { id: pack.id, version: pack.version },
       steps: [{ kind: "advance", key: "opening", mode: "live", to, stepMs: durationMs }],
     });
-    const cognitiveEvents: { call: number; draft: CognitiveEventDraft }[] = [];
+    const cognitiveEvents: { call: number; commandId: string; draft: CognitiveEventDraft }[] = [];
     let remaining = SCENARIO_LIMITS.chunksPerAdvance;
     let resume: Readonly<Record<string, unknown>> | undefined;
     const run = await executePlan(
@@ -61,8 +61,8 @@ export async function recordOpening(
                 "opening exceeds the live advance call budget",
               );
           },
-          cognitive(call, draft) {
-            cognitiveEvents.push({ call, draft });
+          cognitive(call, commandId, draft) {
+            cognitiveEvents.push({ call, commandId, draft });
           },
           resume(values) {
             resume = values;
