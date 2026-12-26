@@ -6,10 +6,12 @@ import { reduceWorldEvent, visitorKey, type WorldEvent, type WorldState } from "
 import {
   createDeterministicIdSource,
   createWorldSchedules,
+  decideDamage,
   emptyVisitorSenses,
   initializeNamedRandomStreams,
   serializeNamedRandomState,
   visitorsOf,
+  withDamage,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
@@ -58,13 +60,16 @@ async function road(propulsion: string) {
     })),
     mobility: {
       ...policy.mobility!,
-      archetypes: policy.mobility!.archetypes.map((kind) =>
-        kind.id === "beacon.chest-kind" ? { ...kind, mobility: "world" } : kind,
-      ),
+      archetypes: [
+        { id: "beacon.glass-kind", mobility: "world" },
+        ...policy.mobility!.archetypes.map((kind) =>
+          kind.id === "beacon.chest-kind" ? { ...kind, mobility: "world" } : kind,
+        ),
+      ],
     },
   }));
   source.manifest.facts = [
-    [load, "mass", 5000],
+    [load, "mass", 2000],
     [cart, "bears", 215000],
     [cart, "mass", 40000],
     [cart, "material", "oak"],
@@ -75,6 +80,7 @@ async function road(propulsion: string) {
     [cart, "runsOn", ["road"]],
 
     ["beacon.gallery", "ground", "road"],
+    ["beacon.glass", "mass", 200],
     ["beacon.hall", "ground", "road"],
     [hammer, "mass", 3000],
     [hammer, "material", "iron"],
@@ -242,7 +248,7 @@ async function road(propulsion: string) {
 }
 
 it("draws a loaded cart through three places and tips it to block the fourth", async () => {
-  const { act, state } = await road("pull");
+  const { act, state, map } = await road("pull");
   const crew = ["ada", "bo", "cal", "dee"];
   const hand = (who: string, kind: string, objectId: string, more: object = {}) =>
     act(who, "visitor.mobility", { action: { kind, objectId, ...more } });
@@ -253,6 +259,7 @@ it("draws a loaded cart through three places and tips it to block the fourth", a
   expect((await hand("ada", "pickup", cart)).code).toBe("too-much");
   expect((await hand("ada", "placeInContainer", load, { containerId: cart })).code).toBeUndefined();
   expect((await hand("bo", "pickup", hammer)).code).toBeUndefined();
+  await hand("cal", "pickup", "beacon.glass");
   for (const personId of crew.slice(1)) {
     expect((await say("ada", "lift", { objectId: cart, personId })).code).toBeUndefined();
     expect(
@@ -263,7 +270,7 @@ it("draws a loaded cart through three places and tips it to block the fourth", a
   const before = state();
   expect((await move("north")).code).toBe("too-much");
   expect(state()).toEqual(before);
-  await hand("bo", "drop", hammer);
+  await hand("cal", "drop", "beacon.glass");
   const chair = "beacon.chair";
   await hand("dee", "pickup", chair);
   expect((await move("north")).code).toBe("space-only");
@@ -291,12 +298,13 @@ it("draws a loaded cart through three places and tips it to block the fourth", a
       { exit },
       { ...clock, shared: { start, busy: [] } },
     );
-    expect(result.types).toEqual(["lift.carried"]);
+    expect(result.types).toEqual(["lift.carried", "ClockPolicyChanged"]);
     expect(result.clock?.shared?.busy).toEqual(
       crew.map((personaId) => ({ personaId, until: start + 60000n })),
     );
     expect(state().visitors?.map((body) => body.spaceId)).toEqual(crew.map(() => place));
     expect(thing(cart)?.spaceId).toBe(place);
+    expect(thing(hammer)?.spaceId).toBe(place);
     expect(thing(load)).toMatchObject({ spaceId: place, containment: { containerId: cart } });
   }
   expect((await move("out")).code).toBe("no-footing");
@@ -309,6 +317,32 @@ it("draws a loaded cart through three places and tips it to block the fourth", a
   expect(state().fastenings?.braces).toEqual([
     { objectId: cart, spaceId: "beacon.tower", exit: "out" },
   ]);
+  const visitor = {
+    personaId: decodeOpaqueId("bo", "WorldPersonaId"),
+    spaceId: decodeOpaqueId("beacon.tower", "SpaceId"),
+    roles: [],
+    presentPersonas: [],
+  };
+  const possessions = [
+    { objectId: hammer, holder: { kind: "persona" as const, personaId: visitor.personaId } },
+  ];
+  let broken = state();
+  for (const cause of ["first", "second"]) {
+    const hit = decideDamage(
+      withDamage(map, broken),
+      { state: broken, possessions },
+      visitor,
+      { kind: "hit", toolId: hammer, targetId: cart },
+      decodeOpaqueId(cause, "EventId"),
+    );
+    if (!hit.ok) throw Error(hit.reason);
+    broken = hit.state;
+  }
+  expect(broken.entities.some((e) => e.objectId === cart)).toBe(false);
+  expect(
+    broken.entities.find((e) => e.objectId === load)?.containment?.containerId,
+  ).toBeUndefined();
+  expect(broken.fastenings?.braces ?? []).toEqual([]);
 });
 
 it.each(["row", "ride", "drive"])("lets a solo operator %s and leave the carrier", async (kind) => {
