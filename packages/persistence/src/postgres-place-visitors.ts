@@ -260,7 +260,9 @@ export function unshownCommit(
 ): UnshownCommit | undefined {
   const { events } = append;
   const unshown =
-    events.length === 0 ? before.continuation !== undefined : writesVisitorEvidence(events);
+    events.length === 0
+      ? before.continuation !== undefined
+      : writesVisitorEvidence(events) || (append.privateResponses?.length ?? 0) > 0;
   if (append.outcome !== "committed" || !unshown) return undefined;
   const { partitionId } = route!;
   const own = events.filter((event) => event.partitionId === partitionId).length;

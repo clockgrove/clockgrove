@@ -19,6 +19,7 @@ import {
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations } from "../../../scripts/database/lib.mjs";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import {
   advanceCommand,
   commandRequest,
@@ -358,6 +359,8 @@ export async function visitorFixture(
   fixture: DatabaseFixture,
   variant?: VisitorVariant,
   referee?: WorldCommandPorts["referee"],
+  /** Whether residents perceive what visitors do, by the perception policy of the installed pack. */
+  perceives = false,
 ) {
   await applyMigrations(fixture.tools, fixture.environment);
   const source = await visitorSource(variant);
@@ -470,6 +473,12 @@ export async function visitorFixture(
             },
           }),
           ...(referee && { referee }),
+          ...(perceives && {
+            perception: new PostgreSqlCommandOwner(client).behaviorPorts(
+              provisioned.authorization,
+              { ...target, spaceId: route.spaceId },
+            ).perception,
+          }),
           visitors,
         },
       ),

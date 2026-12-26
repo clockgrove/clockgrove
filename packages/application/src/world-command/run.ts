@@ -108,8 +108,8 @@ export async function runWorldCommand(
     behavior === undefined && installed === undefined && asked === undefined
       ? ports.behavior.visitorPolicyFor
       : undefined;
-  const perceives =
-    behavior === undefined ? games : visit === undefined || seen || games?.games?.length;
+  // Any act may set off another player's standing one, which residents may perceive.
+  const perceives = behavior !== undefined || games !== undefined;
   const perception = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
   const mayStop = gamesMayStop(games?.games) && (await ports.mayStop?.()) === true;
   const beliefs =
@@ -300,7 +300,9 @@ export async function runWorldCommand(
           pickFor(locked),
         );
         const append = settled(
-          equipped ? withStanding(journalRequest, locked, step, behavior, equipped, began) : step,
+          equipped
+            ? withStanding(journalRequest, locked, step, behavior, equipped, began, perceived)
+            : step,
         );
         if (request.previewStep && append.continuation) {
           return {
