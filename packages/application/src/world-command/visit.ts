@@ -113,6 +113,7 @@ export function runVisit(
   const { family } = admitted;
   const { inLine } = visit;
   const behind = inLine && "behind" in inLine ? inLine.behind : undefined;
+  // At its turn an act names the revision it is judged on; the journal was asked to expect none.
   const request =
     inLine && "turn" in inLine
       ? {

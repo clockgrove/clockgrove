@@ -36,7 +36,11 @@ import { OwnerMailboxError, SPACE_MAILBOX_BOUNDS } from "./mailbox.js";
 import { OwnerMovedError } from "./owner-object.js";
 import type { RuntimeScope } from "./types.js";
 import { VISITOR_DENIED } from "./visitors.js";
-import { runtimeFailureClass, type WorldCommandInput } from "./world-commands.js";
+import {
+  runtimeFailureClass,
+  type WorldCommandInput,
+  worldCommandBytes,
+} from "./world-commands.js";
 
 /** Decision: one open burst per player, enough for the hundred acts of the harvest journey. */
 const MAX_WAITING = 100;
@@ -117,10 +121,41 @@ export class WaitingActs {
   /** Each player's acts are taken in the order they came: the last one, and how many are being taken. */
   private readonly arriving = new Map<string, { last: Promise<unknown>; count: number }>();
 
+  /** The commands being answered, by id: what each asks, and how many ask it. */
+  private readonly asking = new Map<string, { readonly requestHash: string; count: number }>();
+
   constructor(private readonly owner: WaitingActsOwner) {}
 
-  /** Does the act now, or keeps it in line and says so. */
+  /**
+   * Does the act now, or keeps it in line and says so. An act that waits has no receipt yet to hold
+   * its command id, so the id is held here against any other command, whatever it is.
+   */
   async take(
+    input: WorldCommandInput,
+    context: TrustedExecutionContext,
+  ): Promise<WorldCommandResult> {
+    const { commandId } = input.command;
+    const requestHash = askedHash(input, context);
+    const asking = this.asking.get(commandId) ?? { requestHash, count: 0 };
+    assertSame(commandId, requestHash, asking);
+    this.asking.set(commandId, asking);
+    asking.count += 1;
+    try {
+      const { players, refused } = await this.lines(input.scope);
+      const kept =
+        refused.get(commandId) ??
+        [...players.values()]
+          .flatMap(({ acts }) => acts)
+          .find((waiting) => waiting.commandId === commandId);
+      if (kept) assertSame(commandId, requestHash, kept);
+      return await this.taken(input, context);
+    } finally {
+      asking.count -= 1;
+      if (asking.count === 0) this.asking.delete(commandId);
+    }
+  }
+
+  private async taken(
     input: WorldCommandInput,
     context: TrustedExecutionContext,
   ): Promise<WorldCommandResult> {
@@ -157,20 +192,17 @@ export class WaitingActs {
     const { scope, command } = input;
     const { commandId } = command;
     const requestHash = askedHash(input, context);
-    const same = (kept: { readonly requestHash: string }) => {
-      if (kept.requestHash !== requestHash) throw new CommandIdempotencyInvariantError(commandId);
-    };
     for (;;) {
       const { players, refused } = await this.lines(scope);
       const line = players.get(personaId) ?? { acts: [], retryAt: 0, failures: 0, going: false };
       const waiting = line.acts.find((act) => act.commandId === commandId);
       if (waiting) {
-        same(waiting);
+        assertSame(commandId, requestHash, waiting);
         return this.answer(scope, line, waiting);
       }
       const refusal = refused.get(commandId);
       if (refusal) {
-        same(refusal);
+        assertSame(commandId, requestHash, refusal);
         return refusedResult(refusal);
       }
       try {
@@ -191,7 +223,9 @@ export class WaitingActs {
         };
         let added: boolean;
         try {
-          added = await this.owner.store(scope, (store) => store.add(act));
+          added = await this.owner.store(scope, (store) =>
+            store.add(act, worldCommandBytes(input, context.principalId)),
+          );
         } catch (failure) {
           // It may have been written all the same: what is there is read again.
           this.known = undefined;
@@ -418,6 +452,15 @@ const askedHash = (
   sha256Hex(
     canonicalBytes({ scope, principalId, type, target, payload, mcpClientId: mcpClientId ?? null }),
   );
+
+/** Another act under an id already given is a reuse. */
+function assertSame(
+  commandId: WaitingAct["commandId"],
+  requestHash: string,
+  known: { readonly requestHash: string },
+) {
+  if (known.requestHash !== requestHash) throw new CommandIdempotencyInvariantError(commandId);
+}
 
 /** The command and its sender, as they were when it was sent. */
 function sentAct({ request }: WaitingAct) {

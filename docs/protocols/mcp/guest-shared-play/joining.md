@@ -1,6 +1,6 @@
 # Joining
 
-`shared_join {token?}` joins/resumes with `{token,personaId,narrator,look,perceived,speech,items,howTo,suggestions}`.
+`shared_join {token?}` joins/resumes with `{token,personaId,narrator,look,perceived,speech,items,howTo,suggestions}`, plus `outcome` when it waits for an earlier act.
 Pass `token` thereafter. Suggestions include `placeId`.
 
 `start_world {entry?,time?,key?}`, `enter_world {invitation?,worldId?}`, `invite_to_world {kind?}`: [private worlds](../../private-worlds.md).
@@ -11,4 +11,4 @@ Pass `token` thereafter. Suggestions include `placeId`.
 
 `shared_leave` leaves, dropping what you hold.
 
-[word-budget]: # (39)
+[word-budget]: # (47)

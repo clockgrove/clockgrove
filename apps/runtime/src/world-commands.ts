@@ -2002,15 +2002,18 @@ export class PostgreSqlCommandOwner {
     const authorization = worldAuthorization(context);
     // Read under the caller's row security, so remembered per caller, beside the place's memory.
     const route = () => this.reader.route(authorization, input.scope);
-    const canonical = await (place?.journal.remember(
-      `route:${input.scope.spaceId}:${authorization.principalId}`,
-      route,
-    ) ?? route());
-    // The place may have moved since an act that waited was sent.
-    const fence =
-      inLine && "turn" in inLine
-        ? { ...input.epochs, routingEpoch: canonical.routingEpoch }
-        : input.epochs;
+    // An act that waited is done on the place as it is at its turn, wherever that now is: what its
+    // sender expected of the place holds no longer, and only its receipt's bytes still say it.
+    const turn = inLine !== undefined && "turn" in inLine;
+    const canonical = await ((turn
+      ? undefined
+      : place?.journal.remember(
+          `route:${input.scope.spaceId}:${authorization.principalId}`,
+          route,
+        )) ?? route());
+    const fence = turn
+      ? { routingEpoch: canonical.routingEpoch, authorityEpoch: canonical.routingEpoch }
+      : input.epochs;
     const visitors = async () =>
       this.factualVisitors(
         authorization,
@@ -2023,6 +2026,7 @@ export class PostgreSqlCommandOwner {
     const command: CommandEnvelope<string, unknown> = {
       ...input.command,
       ...(previewHead ? { expected: { partitionRevision: previewHead.revision } } : {}),
+      ...(turn ? { expected: {} } : {}),
       attribution: {
         effectiveActorId:
           isVisitorCommand(input.command.type) || input.command.type === "object.move_within_space"

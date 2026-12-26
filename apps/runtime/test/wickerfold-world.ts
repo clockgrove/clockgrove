@@ -112,17 +112,18 @@ export type Call = (
   args?: Record<string, unknown>,
 ) => Promise<{ error: boolean; value: any }>;
 
-/** The world's owner starts its clock, which then runs on its own. */
-export function resumeClock(
+/** The world's owner starts its clock, which then runs on its own, or stops it. */
+export function controlClock(
   world: LocalWorldReady,
   scope: Awaited<ReturnType<typeof guestScope>>,
+  type: "ResumeWorld" | "PauseWorld",
 ): Promise<Response> {
   const commandId = crypto.randomUUID();
   const { spaceId: _space, ...target } = scope as typeof world.scope;
   const command = {
     schemaVersion: 1,
     commandId,
-    type: "ResumeWorld",
+    type,
     target: { version: 1, ...target, kind: "world", id: target.worldId },
     expected: {},
     issuedAt: new Date().toISOString(),

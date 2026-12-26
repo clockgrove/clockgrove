@@ -23,10 +23,10 @@ import { localWorldSource } from "../local/world-pack.js";
 import { guestScope, poster } from "./guest-shared-world.js";
 import {
   type Call,
+  controlClock,
   growersModel,
   HAWTHORN,
   HOUR,
-  resumeClock,
   STILE,
   serving,
   settled,
@@ -439,7 +439,7 @@ it.concurrent(
       expect(await climbed(apart)).toEqual(inTown);
       const scope = await guestScope(world.origin, early.token);
       // Its owner starts the town's clock, which a private world then follows.
-      const resumed = await resumeClock(world, scope);
+      const resumed = await controlClock(world, scope, "ResumeWorld");
       expect([resumed.status, await resumed.text()]).toEqual([200, expect.any(String)]);
       // The clock's own event starts a game for whoever is there.
       expect((await games(early)).playing).toMatchObject([

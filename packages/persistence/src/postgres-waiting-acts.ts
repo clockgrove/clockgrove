@@ -98,13 +98,19 @@ export class PostgreSqlWaitingActs {
     return { waiting, refused };
   }
 
-  /** Keeps an act in line. Sent twice, it is kept once: false says its id is already known. */
-  async add(act: WaitingAct): Promise<boolean> {
+  /**
+   * Keeps an act in line. Sent twice, it is kept once: false says its id is already known, here or by
+   * a receipt, unless that is the open one of `bytes`, the command as the journal knows it.
+   */
+  async add(act: WaitingAct, bytes: Uint8Array): Promise<boolean> {
     const rows = await this.query(
       `INSERT INTO clockgrove.waiting_acts
          (tenant_id, world_id, timeline_id, space_id, command_id, principal_id, persona_id, act,
           takes, request_hash, request)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9::bigint, $10, $11::jsonb
+        WHERE NOT EXISTS (SELECT 1 FROM clockgrove.command_receipts
+                           WHERE tenant_id = $1 AND command_id = $5
+                             AND (status <> 'pending' OR command_bytes <> $12::bytea))
        ON CONFLICT (tenant_id, command_id) DO NOTHING RETURNING command_id`,
       act.commandId,
       act.principalId,
@@ -113,6 +119,7 @@ export class PostgreSqlWaitingActs {
       act.takes.toString(),
       act.requestHash,
       JSON.stringify(act.request),
+      bytes,
     );
     return rows.length > 0;
   }
@@ -142,7 +149,7 @@ export class PostgreSqlWaitingActs {
     );
   }
 
-  private async query(statement: string, ...values: readonly (string | null)[]) {
+  private async query(statement: string, ...values: readonly (string | Uint8Array | null)[]) {
     const { tenantId, worldId, timelineId, spaceId } = this.scope;
     const { rows } = await withClientTransaction(
       this.client,

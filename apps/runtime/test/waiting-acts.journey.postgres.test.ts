@@ -7,10 +7,11 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { BrowserScope } from "@clockgrove/contracts";
+import { type BrowserScope, decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {
   decodeVisitorCommandResult,
+  decodeWorldLook,
   type VisitorAction,
   visitorRequest,
 } from "../../../packages/client/src/index.js";
@@ -22,7 +23,7 @@ import {
   type LocalWorldReady,
 } from "../local/world.js";
 import { guestScope, poster } from "./guest-shared-world.js";
-import { type Call, resumeClock, STILE, serving, wickerfold } from "./wickerfold-world.js";
+import { type Call, controlClock, STILE, serving, wickerfold } from "./wickerfold-world.js";
 import { truthOf } from "./world-fixture.js";
 
 const TURN = 300_000;
@@ -55,23 +56,34 @@ it("answers an act that waits at once, and does it once at its turn", async ({
     const asked = await serve("provision", async (world, call) => {
       token = (await call("shared_join")).value.token;
       const scope = await guestScope(world.origin, token);
-      expect((await resumeClock(world, scope)).status).toBe(200);
+      expect((await controlClock(world, scope, "ResumeWorld")).status).toBe(200);
       const claimed = await plot(call, "plot-claim");
       expect(claimed.status).toBe("committed");
 
       // The claim takes a minute of the town's time, as long as the client's default limit.
       const sent = Date.now();
-      const context = await poster(world.origin)(
-        "/v1/runtime/visitors/context",
-        { version: 1, ...scope },
-        token,
-      );
+      const contextOf = async () => {
+        const read = poster(world.origin);
+        const at = { version: 1, ...scope };
+        return (await read("/v1/runtime/visitors/context", at, token)).json() as Promise<any>;
+      };
       const water = { kind: "commons", action: { kind: "plot-water", plotId: STILE, quantity: 1 } };
-      const { commandId, body } = visitorRequest(
+      // It names the revision it was chosen on, which the town's growth changes before its turn. While
+      // the clock is stopped nothing does, and nobody can say how soon the turn comes.
+      expect((await controlClock(world, scope, "PauseWorld")).status).toBe(200);
+      const context = await contextOf();
+      const { commandId, body: chosen } = visitorRequest(
         scope as unknown as BrowserScope,
-        await context.json(),
+        context,
         water as unknown as VisitorAction,
       );
+      const command = {
+        ...(decodeCanonicalNode(chosen.command) as Record<string, unknown>),
+        expected: { partitionRevision: BigInt(context.partitionRevision) },
+      };
+      const body = { ...chosen, command: encodeCanonicalNode(command) };
+      expect(await send(world, body)).not.toHaveProperty("startsInMs");
+      expect((await controlClock(world, scope, "ResumeWorld")).status).toBe(200);
       const first = await send(world, body);
       const second = await plot(call, "plot-release");
       const third = await plot(call, "plot-fill", { sourceObjectId: "wick.well", quantity: 1 });
@@ -93,14 +105,41 @@ it("answers an act that waits at once, and does it once at its turn", async ({
       expect(await send(world, body)).toMatchObject({ commandId, ahead: 0 });
       const said = (await call("shared_say", { token, text: "Lovely day." })).value;
       expect(said.outcome.status).toBe("committed");
+      // Its id is its own until it is done: nothing else is said or done under it.
+      const reused = async (body: { command: unknown }, change: object) => {
+        const command = decodeCanonicalNode(body.command) as object;
+        const other = { ...body, command: encodeCanonicalNode({ ...command, ...change }) };
+        const answer = await poster(world.origin)("/v1/runtime/commands", other, token);
+        const { error } = (await answer.json()) as { error?: string };
+        return [answer.status, error];
+      };
+      const speech = { type: "visitor.say", payload: { schemaVersion: 1, text: "Mine now." } };
+      expect(await reused(body, speech)).toEqual([409, "command_id_reused"]);
+      // Nor does an act wait under the id of words already said.
+      const spoken = visitorRequest(scope as unknown as BrowserScope, await contextOf(), {
+        kind: "say",
+        text: "Good morning.",
+      });
+      expect(await send(world, spoken.body)).toMatchObject({ status: "committed" });
+      const { type, payload } = command as Record<string, unknown>;
+      expect(await reused(spoken.body, { type, payload })).toEqual([409, "command_id_reused"]);
       expect(said.look.acts).toMatchObject([
         { id: commandId, act: "plot-water", status: "waiting", startsAt: claimed.nextFreeAt },
         { id: second.id, act: "plot-release", status: "waiting", startsAt: second.startsAt },
         { id: third.id, act: "plot-fill", status: "waiting", startsAt: third.startsAt },
       ]);
+      const back = (await call("shared_join", { token })).value;
+      expect(back).toMatchObject({
+        token,
+        outcome: { status: "waiting", act: "join", doing, ahead: 3 },
+      });
+      expect(back.outcome.text).toMatch(/still busy .*plot claim/u);
       expect(await done()).toBe("plot-claim");
       return { body, commandId, third, scope };
     });
+
+    // The place is moved while they wait, so the epochs they were sent under are stale.
+    await sql("UPDATE clockgrove.timeline_partitions SET routing_epoch = routing_epoch + 1");
 
     // Nobody asks again: the place's next owner finds the acts and gives them their turns.
     await serve("resume", async (world, call) => {
@@ -116,9 +155,10 @@ it("answers an act that waits at once, and does it once at its turn", async ({
       expect((await acts())[1].status).toBe("waiting");
       await pass(TURN);
       await expect
-        .poll(async () => (await acts())[2].status, { timeout: 30_000 })
+        .poll(async () => (await acts())[3].status, { timeout: 30_000 })
         .not.toBe("waiting");
-      expect(await acts()).toEqual([
+      const turnedOut = await acts();
+      expect(turnedOut).toEqual([
         expect.objectContaining({ id: asked.commandId, status: "committed" }),
         expect.objectContaining({ act: "plot-release", status: "committed" }),
         // Its bed was let go by the time it could start.
@@ -129,7 +169,20 @@ it("answers an act that waits at once, and does it once at its turn", async ({
           code: expect.any(String),
           reason: expect.stringMatching(/\w/u),
         },
+        expect.objectContaining({ act: "join", status: "committed" }),
       ]);
+      // A client of the world's own API reads the same.
+      const looked = await poster(world.origin)(
+        "/v1/runtime/visitors/look",
+        { version: 1, ...asked.scope },
+        token,
+      );
+      const { acts: read = [] } = decodeWorldLook(await looked.json());
+      expect(read[2]).toMatchObject({ status: "refused", reason: turnedOut[2].reason });
+      expect(read[0]).toMatchObject({
+        status: "committed",
+        value: { visitorSpaceId: turnedOut[0].placeId, nextFreeAt: expect.any(String) },
+      });
       expect(await send(world, asked.body)).toMatchObject({ status: "committed" });
       expect(await done()).toBe("plot-claim plot-water plot-release");
     });

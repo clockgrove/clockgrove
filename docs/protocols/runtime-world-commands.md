@@ -375,8 +375,8 @@ busy); `ahead`, how many of their acts come first; `startsAt` in simulation mill
 The act keeps its place in `clockgrove.waiting_acts`, at most 100 for each player and place. Further
 calls get the mailbox's retry response. The space owner submits each as the command it was once its
 player is free, in the order given, even after a restart. It is judged on the scene as it is then,
-whatever revision it was sent at. The same command ID again answers how it stands now, and never
-does it twice.
+whatever revision and epochs it was sent at. The same command ID again answers how it stands now, and
+never does it twice; with anything else under it, speech too, it is `command_id_reused`.
 
 A look's `acts` lists those that wait (`startsAt`), were `committed` (`value`) or were `refused` (`code`,
 `reason`), each with its `commandId`, for up to a day.

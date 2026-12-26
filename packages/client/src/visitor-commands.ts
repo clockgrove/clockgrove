@@ -205,6 +205,46 @@ function decodeWaiting(commandId: CommandId, value: Record<string, unknown>): Vi
   };
 }
 
+/** What a committed act told its visitor, which a look's `acts` tell again of one that waited. */
+export type VisitorOutcome = Pick<
+  VisitorReceipt,
+  | "visitorSpaceId"
+  | "simulationTime"
+  | "nextFreeAt"
+  | "waitingFor"
+  | "allowSkip"
+  | "waited"
+  | "answer"
+  | "fastening"
+  | "examined"
+>;
+
+export function decodeOutcome(input: unknown): VisitorOutcome {
+  const value = record(input, "value");
+  if (value.allowSkip !== undefined && typeof value.allowSkip !== "boolean")
+    throw new ContractDecodeError("allowSkip", "expected a boolean");
+  return {
+    visitorSpaceId: decodeOpaqueId(value.visitorSpaceId, "SpaceId"),
+    simulationTime: decimal(value.simulationTime, "simulationTime"),
+    ...(value.nextFreeAt !== undefined && {
+      nextFreeAt: decimal(value.nextFreeAt, "nextFreeAt"),
+    }),
+    ...(value.allowSkip !== undefined && { allowSkip: value.allowSkip }),
+    ...(value.waitingFor !== undefined && {
+      waitingFor: array(value.waitingFor, "waitingFor", (id) =>
+        decodeOpaqueId(id, "WorldPersonaId"),
+      ),
+    }),
+    ...(value.waited !== undefined && { waited: decodeWaited(value.waited) }),
+    ...((value.fastening === "fastened" ||
+      value.fastening === "open" ||
+      value.fastening === "held" ||
+      value.fastening === "forced") && { fastening: value.fastening }),
+    ...(value.answer !== undefined && { answer: decodeAnswer(value.answer) }),
+    ...(value.examined !== undefined && { examined: decodeExamined(value.examined) }),
+  };
+}
+
 /** Decode a canonical command response, optionally binding it to the submitted request. */
 export function decodeVisitorCommandResult(
   body: unknown,
@@ -222,33 +262,14 @@ export function decodeVisitorCommandResult(
     (httpStatus === undefined || httpStatus === 200) &&
     typeof value.complete === "boolean"
   ) {
-    if (value.allowSkip !== undefined && typeof value.allowSkip !== "boolean")
-      throw new ContractDecodeError("allowSkip", "expected a boolean");
     return {
       status: "committed",
-      ...(value.allowSkip !== undefined && { allowSkip: value.allowSkip }),
-      ...(value.waitingFor !== undefined && {
-        waitingFor: array(value.waitingFor, "waitingFor", (id) =>
-          decodeOpaqueId(id, "WorldPersonaId"),
-        ),
-      }),
-      ...(value.waited !== undefined && { waited: decodeWaited(value.waited) }),
       commandId,
-      visitorSpaceId: decodeOpaqueId(value.visitorSpaceId, "SpaceId"),
       revision: decimal(value.revision, "revision"),
-      simulationTime: decimal(value.simulationTime, "simulationTime"),
-      ...(value.nextFreeAt !== undefined && {
-        nextFreeAt: decimal(value.nextFreeAt, "nextFreeAt"),
-      }),
       complete: value.complete,
       eventCount: nonNegativeInteger(value.eventCount, "eventCount"),
       stateHash: string(value.stateHash, "stateHash"),
-      ...((value.fastening === "fastened" ||
-        value.fastening === "open" ||
-        value.fastening === "held" ||
-        value.fastening === "forced") && { fastening: value.fastening }),
-      ...(value.answer !== undefined && { answer: decodeAnswer(value.answer) }),
-      ...(value.examined !== undefined && { examined: decodeExamined(value.examined) }),
+      ...decodeOutcome(value),
     };
   }
   if (
