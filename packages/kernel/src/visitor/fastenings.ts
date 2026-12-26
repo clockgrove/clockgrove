@@ -447,7 +447,7 @@ export function livingDoor(
   exit: string,
 ) {
   if (!policy.fastenings && !state.fastenings?.braces.length) return;
-  const braces = state.fastenings?.braces.filter((brace) => !brace.support);
+  const braces = state.fastenings?.braces.filter((brace) => !brace.support) ?? [];
   return doorHold(
     policy.fastenings ?? [],
     policy.spaces,

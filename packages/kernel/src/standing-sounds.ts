@@ -99,9 +99,10 @@ export function heardStandingSounds(
   state?: WorldState,
 ): readonly HeardSound[] {
   if (!policy.standingSounds?.length) return [];
+  const sounds = policy.standingSounds;
   policy = openings(policy, state);
   const rooms = openRooms(policy);
-  return policy.standingSounds.flatMap((sound) => {
+  return sounds.flatMap((sound) => {
     const origin = source(sound, state);
     if (!origin || silent(policy, sound, origin, burning)) return [];
     const route = routes(rooms, origin, sound.radius).get(spaceId);

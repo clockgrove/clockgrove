@@ -38,6 +38,7 @@ it("opens a floor, builds a ramp for a dog and tips a cart across it", async () 
       ...(room.id === store && { dark: true }),
       exits: room.exits.map((exit) => ({
         ...exit,
+        ...(exit.name === "west" && { lit: true }),
         ...(exit.name === "east" && { way: { covers: [first, second] } }),
         ...(exit.name === "north" && { way: { gapMm: 2000 } }),
         ...(exit.name === "up" && { way: { climb: true } }),
@@ -48,7 +49,9 @@ it("opens a floor, builds a ramp for a dog and tips a cart across it", async () 
       archetypes: [
         { id: "beacon.glass-kind", mobility: "world" },
         ...policy.mobility!.archetypes.map((kind) =>
-          kind.id === "beacon.chest-kind" ? { ...kind, mobility: "world" } : kind,
+          kind.id === "beacon.chest-kind" || kind.id === "beacon.chair-kind"
+            ? { ...kind, mobility: "world" }
+            : kind,
         ),
       ],
     },
@@ -67,6 +70,7 @@ it("opens a floor, builds a ramp for a dog and tips a cart across it", async () 
     [first, "bears", 4000],
     [first, "mass", 2000],
     [first, "spanMm", 1000],
+    ["beacon.chair", "mass", 1],
     [cart, "bears", 200000],
     [cart, "mass", 40000],
     [cart, "moves", "rolled"],
@@ -114,6 +118,9 @@ it("opens a floor, builds a ramp for a dog and tips a cart across it", async () 
   await ok(hand("pickup", second));
   expect((await move("north")).code).toBe("fastened");
   await ok(brace(second));
+  await ok(hand("pickup", "beacon.chair"));
+  expect((await move("north")).code).toBe("too-heavy-for-way");
+  await ok(hand("drop", "beacon.chair"));
   await ok(act("use", { use: "lead", toolId: hammer, targetId: dog }));
   await ok(move("north"));
   expect(world.thing(dog)?.spaceId).toBe("beacon.gallery");

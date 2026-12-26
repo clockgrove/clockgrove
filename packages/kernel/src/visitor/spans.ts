@@ -21,7 +21,7 @@ export function gapAt(policy: MapOfWays, from: string, name: string) {
   const back = returnExit(spaces, from, name);
   const reverse = spaces.find((room) => room.id === exit.to)?.exits.find((e) => e.name === back);
   const gap = Math.max(exit.way?.gapMm ?? 0, reverse?.way?.gapMm ?? 0);
-  if (gap) return { gap, to: exit.to, back };
+  return gap ? { gap, to: exit.to, back } : undefined;
 }
 
 /** End-to-end supports carry no more than the weakest link. */
