@@ -2561,6 +2561,17 @@ export class PostgreSqlConversationStore implements ConversationStore {
     return decodeDisclosurePolicy(row.policy).actors.find((actor) => actor.actorId === actorId);
   }
 
+  /** Whether a stored activation, and no person, sent the turn's message. */
+  private async wokenBy({ scope, sessionId, messageId }: TurnFiber): Promise<boolean> {
+    if (!messageId.startsWith("activation:")) return false;
+    const { rows } = await this.client.query(
+      `SELECT 1 FROM clockgrove.actor_activations
+        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND session_id=$4 AND message_id=$5`,
+      [scope.tenantId, scope.worldId, scope.timelineId, sessionId, messageId],
+    );
+    return rows.length > 0;
+  }
+
   /** What the installed pack's stances make of a message to the actor, by the world as it stands. */
   private async stances(scope: BrowserScope, actorId: string, text: string) {
     const { tenantId, worldId, timelineId } = scope;
@@ -2846,8 +2857,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
         if (read?.revision === undefined)
           throw new Error("conversation context revision unavailable");
         // Only a person's own words raise a subject; the fixture's and an activation's are nobody's.
-        const spoken =
-          fiber.previewFixtureRunKey === undefined && !fiber.messageId.startsWith("activation:");
+        // Anyone may name their message `activation:`, so the stored activation decides.
+        const spoken = fiber.previewFixtureRunKey === undefined && !(await this.wokenBy(fiber));
         const stances = spoken
           ? await this.stances(fiber.scope, String(stored.row.actor_id), input)
           : undefined;

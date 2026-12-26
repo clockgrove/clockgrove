@@ -17,7 +17,7 @@ import {
  */
 export function executeStanceAnswer(
   request: WorldPartitionRequest,
-  { actorId, speaker, heard, sessionId, messageId }: StanceAsked,
+  { actorId, speaker, heard, sessionId, messageId, silent }: StanceAsked,
   /** The world's players are all in it together, as in a private world. */
   together: boolean,
   ports: WorldCommandPorts,
@@ -49,7 +49,7 @@ export function executeStanceAnswer(
       effectiveActorId: actorId,
       causalRootActionId: decodeOpaqueId(`action:${commandId}`, "ActionId"),
     },
-    payload: { schemaVersion: 1, speaker, subjects, claims, together },
+    payload: { schemaVersion: 1, speaker, subjects, claims, together, silent },
   };
   return runWorldCommand(trustedRequest(request, command), ports);
 }

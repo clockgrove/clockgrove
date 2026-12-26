@@ -195,6 +195,18 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
           readonly journalHead?: number;
           readonly replay?: object;
         }>;
+      // A member's own words are theirs whatever they name the message.
+      const session = (await owner("conversations/create", { version: 1, actorId: BETTANY })) as {
+        readonly sessionId: string;
+      };
+      const member = await owner("talk", {
+        version: 1,
+        sessionId: session.sessionId,
+        messageId: "activation:person",
+        text: "And the bed?",
+      });
+      expect(member).toMatchObject({ reply: { text: TELL } });
+      expect(model.turns).toBe(2);
       const { journalHead } = await owner("journal", { schemaVersion: 1 });
       const { replay } = await owner("journal", { schemaVersion: 1, replayTo: journalHead });
       expect(replay).toMatchObject({ status: "replayed", matchesLive: true });

@@ -7,10 +7,16 @@ import { DomainValidationError } from "./actor-process.js";
 export const STANCES = ["tell", "keep", "dodge", "lie"] as const;
 export type Stance = (typeof STANCES)[number];
 
-/** How many closed subjects a world keeps. An older one opens again. */
-export const MAX_CLOSED_SUBJECTS = 1024;
-/** How many subjects one message raises: the first ones it names. */
-export const MAX_SUBJECTS_RAISED = 4;
+/** How many records of who closed one subject of one character a world keeps; past it, they merge. */
+const MAX_CLOSINGS = 64;
+const MAX_PEOPLE = 256;
+const MAX_GAMES = 64;
+/** What one reply speaks to: the first subjects named, while their lines fit in what is said aloud. */
+const MAX_SUBJECTS_ANSWERED = 4;
+const MAX_REPLY = 1500;
+const MAX_SUBJECTS = 64;
+/** What is said of a closed subject where the author wrote no line for it. */
+const CLOSED = "I have nothing more to say about that.";
 
 const id = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/u, "expected a lowercase id");
 const objectId = z
@@ -58,13 +64,15 @@ const treated = z.discriminatedUnion("stance", [
 ]);
 const policySchema = z.strictObject({
   schemaVersion: z.literal(1),
-  subjects: z.array(subject).min(1).max(64),
+  subjects: z.array(subject).min(1).max(MAX_SUBJECTS),
   characters: z
     .array(
       z.strictObject({
         actorId: objectId,
         believes: z.array(id).max(256),
-        subjects: z.array(treated).min(1).max(64),
+        /** Said when a subject it has no stance for is closed. */
+        closed: words.optional(),
+        subjects: z.array(treated).max(MAX_SUBJECTS),
       }),
     )
     .min(1)
@@ -85,46 +93,54 @@ const recordId = z.string().min(1).max(700);
 const closing = z.strictObject({
   id: recordId,
   claimId: id,
-  people: z.array(speaker).min(1).max(256),
-  games: z.array(recordId).max(64),
+  people: z.array(speaker).min(1).max(MAX_PEOPLE),
+  games: z.array(recordId).max(MAX_GAMES),
   everyone: z.literal(true).optional(),
 });
+type Closing = z.infer<typeof closing>;
 const stateSchema = z.strictObject({
   ended: z.array(z.strictObject({ actorId: objectId, subjectId: id, claimId: id })),
   closed: z
     .array(closing.extend({ actorId: objectId, subjectId: id }))
-    .max(MAX_CLOSED_SUBJECTS)
     .refine((all) => new Set(all.map((one) => one.id)).size === all.length, "ids must be unique"),
 });
 /** The stances something true has ended, and the subjects something false has closed. */
 export type StancesState = z.infer<typeof stateSchema>;
 
 const claimed = z.strictObject({ claimId: id, says: words });
-const answer = z.strictObject({
+/** What a subject's part of a message did, whether or not the reply speaks to it. */
+const heardOf = z.strictObject({
   subjectId: id,
-  /** What the pack declares, and what the character did now. */
-  stance: z.enum(STANCES),
-  gave: z.enum([...STANCES, "closed"]),
-  /** The author's line, with what it claims, beside what the character believes of the subject. */
-  said: z.strictObject({ words, claims: z.array(claimed) }),
-  believed: z.array(claimed),
   /** The claims it heard about the subject just now. */
   heard: z.array(id),
-  reason: z.discriminatedUnion("because", [
-    z.strictObject({ because: z.literal("declared") }),
-    z.strictObject({ because: z.enum(["heard-true", "heard-false"]), claimId: id }),
-  ]),
-  /** What this changed: the stance ended, the subject closed, or closed ones opened again. */
+  /** What this changed: the stance ended, the subject closed, or closings lifted or replaced. */
   ends: z.strictObject({ claimId: id }).optional(),
   closes: closing.optional(),
   opens: z.array(recordId).min(1).optional(),
 });
-const answeredSchema = z.strictObject({
-  actorId: objectId,
-  speaker,
-  answers: z.array(answer).min(1).max(MAX_SUBJECTS_RAISED),
+const answer = heardOf.extend({
+  /** What the pack declares, and what the character did now. */
+  stance: z.enum(STANCES),
+  gave: z.enum([...STANCES, "closed"]),
+  /** The line, with what it claims, beside what the character believes of the subject and of those. */
+  said: z.strictObject({ words, claims: z.array(claimed) }),
+  believed: z.array(claimed),
+  reason: z.discriminatedUnion("because", [
+    z.strictObject({ because: z.enum(["declared", "undeclared"]) }),
+    z.strictObject({ because: z.enum(["heard-true", "heard-false"]), claimId: id }),
+  ]),
 });
-export type StanceAnswer = z.infer<typeof answer>;
+const answeredSchema = z
+  .strictObject({
+    actorId: objectId,
+    speaker,
+    /** What the character said. */
+    answers: z.array(answer).max(MAX_SUBJECTS_ANSWERED),
+    /** The subjects it heard of and said nothing on. */
+    unanswered: z.array(heardOf).min(1).max(MAX_SUBJECTS).optional(),
+  })
+  .refine(({ answers, unanswered }) => answers.length > 0 || unanswered !== undefined);
+type StanceAnswer = z.infer<typeof answer>;
 /** What a character answered on the subjects it was asked about, and why. */
 export type StancesAnswered = z.infer<typeof answeredSchema>;
 export type StanceEventData = Readonly<{ type: "social.answered"; payload: StancesAnswered }>;
@@ -155,9 +171,17 @@ function tokensOf(text: string): readonly string[] {
 }
 
 const NEGATIONS = new Set(
-  `not never no nobody cannot cant dont didnt doesnt isnt wasnt werent arent hasnt havent hadnt
-   wont wouldnt couldnt shouldnt aint without`.split(/\s+/u),
+  `not never no nobody neither nor cannot cant dont didnt doesnt isnt wasnt werent arent hasnt havent
+   hadnt wont wouldnt couldnt shouldnt aint`.split(/\s+/u),
 );
+/** What follows a negation that denies nothing said after it: "no doubt", "nobody knows". */
+const NO_DENIAL =
+  /^(?:no (?:doubt|question|wonder|matter)|not (?:only|just|merely)|(?:nobody|no one) (?:knows|knew))\b/u;
+/** What denies the words right before it. */
+const DENIED_AFTER =
+  /^(?:no (?:longer|more)|never happened|(?:is |was )?(?:not|never|isnt|wasnt) (?:true|so|right|the case))\b/u;
+/** Where one statement ends and another begins inside a sentence. */
+const CLAUSES = /[,;:()\u2013\u2014]|\b(?:and|but|because|since|although|though|while|why|how)\b/iu;
 
 interface Heard {
   readonly tokens: readonly string[];
@@ -174,7 +198,7 @@ function listen(text: string): Heard {
   // A stop inside a word, as in a time or a number, ends nothing.
   for (const sentence of text.match(/(?:[^.!?\n]|[.!?](?=[^\s.!?]))+[.!?]*/gu) ?? []) {
     const question = /\?[.!?]*$/u.test(sentence);
-    for (const part of sentence.split(/[,;:()\u2013\u2014]|\bbut\b/iu)) {
+    for (const part of sentence.split(CLAUSES)) {
       at += 1;
       for (const token of tokensOf(part)) {
         tokens.push(token);
@@ -199,6 +223,24 @@ interface Named {
   readonly at: number;
   /** Said to be so, and neither asked nor denied. */
   readonly claimed: boolean;
+  /** Said not to be so, by a "not" right before the words or their like after them. */
+  readonly denied: boolean;
+}
+
+/** Whether the words from `at` to `end` are denied where they stand, and whether beyond any doubt. */
+function denialOf({ tokens, clause }: Heard, at: number, end: number) {
+  const first = clause.indexOf(clause[at]!);
+  const denies = (index: number) =>
+    NEGATIONS.has(tokens[index]!) && !NO_DENIAL.test(tokens.slice(index, index + 3).join(" "));
+  const before = Array.from({ length: at - first }, (_, index) => first + index).some(denies);
+  const rest = tokens
+    .slice(end, end + 4)
+    .filter((_, index) => clause[end + index] === clause[end - 1]);
+  const after = DENIED_AFTER.test(rest.join(" "));
+  return {
+    denied: before || after || (at > first && tokens[at - 1] === "without"),
+    plainly: after || (at > first && denies(at - 1)),
+  };
 }
 
 /** The claims of one fact that a text names, where a longer wording hides a shorter one inside it. */
@@ -217,36 +259,52 @@ function namedIn(heard: Heard, claims: readonly StanceClaim[]): readonly Named[]
   return kept
     .sort((left, right) => left.at - right.at)
     .map(({ claim, at, end }) => {
-      const clauses = new Set(heard.clause.slice(at, end));
-      const denied = heard.tokens.some(
-        (word, index) =>
-          (index < at || index >= end) && clauses.has(heard.clause[index]!) && NEGATIONS.has(word),
-      );
-      return { claim, at, claimed: !denied && !heard.asks[end - 1] };
+      const { denied, plainly } = denialOf(heard, at, end);
+      const asked = heard.asks[end - 1]!;
+      return { claim, at, claimed: !denied && !asked, denied: plainly && !asked };
     });
 }
 
-/** The claims a line of the author's makes, by the wordings a player's words are read with. */
-function claimsIn(policy: Pick<StancesPolicy, "subjects">, line: string): readonly StanceClaim[] {
+/** The claims a line of the author's names, by the wordings a player's words are read with. */
+function readLine(policy: Pick<StancesPolicy, "subjects">, line: string): readonly Named[] {
   const heard = listen(line);
   return policy.subjects
     .flatMap(({ facts }) => facts)
-    .flatMap(({ claims }) => namedIn(heard, claims))
+    .flatMap(({ claims }) => namedIn(heard, claims));
+}
+/** The claims a line of the author's makes. */
+const claimsIn = (policy: Pick<StancesPolicy, "subjects">, line: string) =>
+  readLine(policy, line)
     .filter(({ claimed }) => claimed)
     .map(({ claim }) => claim);
-}
 
 const characterOf = (policy: StancesPolicy | undefined, actorId: string) =>
   policy?.characters.find((one) => one.actorId === actorId);
 
-/** What a message raises with a character, and what it claims. */
+/**
+ * How a character treats a subject: as declared, or, where it knows of one it has no stance for, by
+ * telling what it believes in the author's words. Undefined for a subject it knows nothing of.
+ */
+function treatmentOf(
+  { believes, subjects, closed = CLOSED }: StanceCharacter,
+  { id: subjectId, facts }: StanceSubject,
+): (SubjectTreatment & { readonly undeclared?: true }) | undefined {
+  const declared = subjects.find((one) => one.subject === subjectId);
+  if (declared !== undefined) return declared;
+  const known = facts.flatMap(({ claims }) => claims).filter((one) => believes.includes(one.id));
+  if (known.length === 0) return undefined;
+  const tell = known.map(({ says }) => says).join(" ");
+  return { subject: subjectId, stance: "tell", tell, closed, undeclared: true };
+}
+
+/** What a message raises with a character, in the order named, and what it claims. */
 export interface StancesHeard {
   readonly subjects: readonly string[];
   readonly claims: readonly string[];
 }
 
 /**
- * The declared subjects a message raises with a character and the claims it makes about them, by the
+ * The subjects a message raises that a character knows of and the claims it makes about them, by the
  * author's wordings alone. Undefined when it raises none, and the character answers as it always does.
  */
 export function hearSubjects(
@@ -257,9 +315,9 @@ export function hearSubjects(
   const character = characterOf(policy, actorId);
   if (policy === undefined || character === undefined) return undefined;
   const heard = listen(text);
-  const raised = character.subjects
-    .flatMap((treatment) => {
-      const { asked, facts } = subjectOf(policy, treatment.subject);
+  const raised = policy.subjects
+    .filter((one) => treatmentOf(character, one) !== undefined)
+    .flatMap(({ id: subjectId, asked, facts }) => {
       const named = facts.map(({ claims }) => namedIn(heard, claims));
       const at = Math.min(
         ...asked.flatMap((wording) => placesOf(heard, tokensOf(wording))),
@@ -267,10 +325,9 @@ export function hearSubjects(
       );
       // Of one fact, what a message says last is what it says.
       const claims = named.flatMap((all) => all.findLast(({ claimed }) => claimed)?.claim.id ?? []);
-      return Number.isFinite(at) ? [{ subject: treatment.subject, at, claims }] : [];
+      return Number.isFinite(at) ? [{ subject: subjectId, at, claims }] : [];
     })
-    .sort((left, right) => left.at - right.at)
-    .slice(0, MAX_SUBJECTS_RAISED);
+    .sort((left, right) => left.at - right.at);
   if (raised.length === 0) return undefined;
   return {
     subjects: raised.map((one) => one.subject),
@@ -291,10 +348,18 @@ export interface StanceCompany {
 const sameSpeaker = (one: StanceSpeaker, two: StanceSpeaker) =>
   one.personaId === two.personaId && one.principalId === two.principalId;
 
+/** Whether a closing holds against everyone the speaker is with, whoever joins their games later. */
+const covers = (one: Closing, { people, games, everyone }: StanceCompany) =>
+  one.everyone === true ||
+  (!everyone &&
+    people.every((person) => one.people.some((other) => sameSpeaker(person, other))) &&
+    games.every((game) => one.games.includes(game)));
+
 /**
  * What a character answers on each subject raised, by the rules alone: the stance the pack declares,
  * until something true ends it, and the closed line to whoever told it what it knows to be false.
- * Undefined when a subject or claim is none of those the pack declares for it.
+ * All that was heard counts, whether or not the reply speaks to it. Undefined when a subject or claim
+ * is none the character knows of.
  */
 export function answerSubjects(
   policy: StancesPolicy,
@@ -304,13 +369,16 @@ export function answerSubjects(
   company: StanceCompany,
   /** Names what this closes; one command's id, as a retry repeats it. */
   commandId: string,
-): readonly StanceAnswer[] | undefined {
+  /** Something else is said in the character's place: it hears, and says nothing. */
+  silent = false,
+): Pick<StancesAnswered, "answers" | "unanswered"> | undefined {
   const character = characterOf(policy, actorId);
   const unknown = new Set(heard.claims);
   const answers = heard.subjects.map((subjectId): StanceAnswer | undefined => {
-    const treatment = character?.subjects.find((one) => one.subject === subjectId);
+    const about = subjectOf(policy, subjectId);
+    const treatment = character && about && treatmentOf(character, about);
     if (character === undefined || treatment === undefined) return undefined;
-    const { facts } = subjectOf(policy, subjectId);
+    const { facts } = about;
     const claims = facts.flatMap((fact) => fact.claims);
     const told = claims.filter((one) => unknown.delete(one.id));
     const truth = told.find((one) => one.true);
@@ -337,11 +405,29 @@ export function answerSubjects(
           one.people.some((person) => sameSpeaker(person, speaker)) ||
           one.games.some((game) => company.games.includes(game))),
     );
-    // Something true opens the subject, whatever else was said with it.
-    const closes = truth || shut.length > 0 ? undefined : falsehood?.id;
-    const closedBy = truth ? undefined : (shut[0]?.claimId ?? closes);
+    const people = [
+      speaker,
+      ...company.people.filter((person) => !sameSpeaker(person, speaker)),
+    ].map(({ principalId, personaId }) => ({ principalId, personaId }));
+    const present = { ...company, people };
+    // Something true opens the subject, whatever else was said with it. Something false closes it to
+    // all who are with the speaker now, in place of what held against fewer of them.
+    const closes = truth || shut.some((one) => covers(one, present)) ? undefined : falsehood?.id;
+    const closedBy = truth ? undefined : (closes ?? shut[0]?.claimId);
+    const closing: Closing | undefined =
+      closes === undefined
+        ? undefined
+        : {
+            id: `${commandId}:${subjectId}`,
+            claimId: closes,
+            people,
+            games: [...company.games],
+            ...(company.everyone ? { everyone: true as const } : {}),
+          };
+    const opens = shut.filter(
+      (one) => truth || (closing && covers(closing, { ...one, everyone: one.everyone === true })),
+    );
     const heardTrue = ended ?? ends;
-    const believed = claims.filter((one) => character.believes.includes(one.id));
     const [gave, line, reason]: readonly [StanceAnswer["gave"], string, StanceAnswer["reason"]] =
       closedBy !== undefined
         ? ["closed", treatment.closed, { because: "heard-false", claimId: closedBy }]
@@ -350,15 +436,24 @@ export function answerSubjects(
               "tell",
               treatment.tell,
               guarded === undefined || heardTrue === undefined
-                ? { because: "declared" }
+                ? { because: treatment.undeclared ? "undeclared" : "declared" }
                 : { because: "heard-true", claimId: heardTrue },
             ]
           : [guarded.stance, guarded.line, { because: "declared" }];
     const stated = new Set([
       ...(gave === "dodge" && guarded?.stance === "dodge" ? guarded.states : []),
       ...(gave === "lie" && guarded?.stance === "lie" ? [guarded.claim] : []),
+      ...(gave === "tell" && treatment.undeclared
+        ? claims.filter((one) => character.believes.includes(one.id)).map((one) => one.id)
+        : []),
       ...claimsIn(policy, line).map((one) => one.id),
     ]);
+    // Beside a line about another subject stands what it believes of that one too.
+    const believed = policy.subjects
+      .flatMap((one) => one.facts)
+      .filter((fact) => facts.includes(fact) || fact.claims.some((one) => stated.has(one.id)))
+      .flatMap((fact) => fact.claims)
+      .filter((one) => character.believes.includes(one.id));
     const shown = ({ id: claimId, says }: StanceClaim) => ({ claimId, says });
     return {
       subjectId,
@@ -374,43 +469,78 @@ export function answerSubjects(
       heard: told.map((one) => one.id),
       reason,
       ...(ends === undefined ? {} : { ends: { claimId: ends } }),
-      ...(closes === undefined
-        ? {}
-        : {
-            closes: {
-              id: `${commandId}:${subjectId}`,
-              claimId: closes,
-              people: [
-                speaker,
-                ...company.people.filter((person) => !sameSpeaker(person, speaker)),
-              ].map(({ principalId, personaId }) => ({ principalId, personaId })),
-              games: [...company.games],
-              ...(company.everyone ? { everyone: true as const } : {}),
-            },
-          }),
-      ...(truth && shut.length > 0 ? { opens: shut.map((one) => one.id) } : {}),
+      ...(closing === undefined ? {} : { closes: closing }),
+      ...(opens.length > 0 ? { opens: opens.map((one) => one.id) } : {}),
     };
   });
-  return unknown.size > 0 || answers.includes(undefined) ? undefined : (answers as StanceAnswer[]);
+  if (unknown.size > 0 || answers.includes(undefined)) return undefined;
+  const all = answers as StanceAnswer[];
+  let length = 0;
+  const over = all.findIndex(({ said }, index) => {
+    length += said.words.length + 1;
+    return index === MAX_SUBJECTS_ANSWERED || length > MAX_REPLY;
+  });
+  const spoken = silent ? 0 : over < 0 ? all.length : over;
+  const unanswered = all.slice(spoken).map(({ subjectId, heard, ends, closes, opens }) => ({
+    subjectId,
+    heard,
+    ...(ends && { ends }),
+    ...(closes && { closes }),
+    ...(opens && { opens }),
+  }));
+  return { answers: all.slice(0, spoken), ...(unanswered.length > 0 ? { unanswered } : {}) };
+}
+
+type Closed = StancesState["closed"][number];
+
+/**
+ * One subject's closings within their bound, none lost: the oldest two that fit in one record merge,
+ * and where none do, the subject closes to everyone. Whoever brings the truth opens what they share.
+ */
+function bounded(all: readonly Closed[]): readonly Closed[] {
+  if (all.length <= MAX_CLOSINGS) return all;
+  // Two closed by one claim first, so that each keeps its reason.
+  const pairs = all.flatMap((one, index) => all.slice(index + 1).map((two) => [one, two] as const));
+  for (const alike of [true, false])
+    for (const [one, two] of pairs) {
+      if ((one.claimId === two.claimId) !== alike) continue;
+      const people = [
+        ...one.people,
+        ...two.people.filter((person) => !one.people.some((other) => sameSpeaker(person, other))),
+      ];
+      const games = [...new Set([...one.games, ...two.games])];
+      if (people.length > MAX_PEOPLE || games.length > MAX_GAMES) continue;
+      const everyone = one.everyone || two.everyone ? { everyone: true as const } : {};
+      return all.flatMap((each) =>
+        each === two ? [] : each === one ? [{ ...one, people, games, ...everyone }] : [each],
+      );
+    }
+  return [{ ...all[0]!, everyone: true }];
 }
 
 /** The state after an answer, from its record alone. */
 export function applyAnswers(
   { ended, closed }: StancesState = { ended: [], closed: [] },
-  { actorId, answers }: StancesAnswered,
+  { actorId, answers, unanswered = [] }: StancesAnswered,
 ): StancesState {
-  const opened = new Set(answers.flatMap(({ opens }) => opens ?? []));
+  const heard = [...answers, ...unanswered];
+  const opened = new Set(heard.flatMap(({ opens }) => opens ?? []));
   return {
     ended: [
       ...ended,
-      ...answers.flatMap(({ subjectId, ends }) => (ends ? [{ actorId, subjectId, ...ends }] : [])),
+      ...heard.flatMap(({ subjectId, ends }) => (ends ? [{ actorId, subjectId, ...ends }] : [])),
     ],
-    closed: [
-      ...closed.filter((one) => !opened.has(one.id)),
-      ...answers.flatMap(({ subjectId, closes }) =>
-        closes ? [{ actorId, subjectId, ...closes }] : [],
-      ),
-    ].slice(-MAX_CLOSED_SUBJECTS),
+    closed: heard.reduce<readonly Closed[]>(
+      (all, { subjectId, closes }) => {
+        if (closes === undefined) return all;
+        const same = (one: Closed) => one.actorId === actorId && one.subjectId === subjectId;
+        return [
+          ...all.filter((one) => !same(one)),
+          ...bounded([...all.filter(same), { actorId, subjectId, ...closes }]),
+        ];
+      },
+      closed.filter((one) => !opened.has(one.id)),
+    ) as Closed[],
   };
 }
 
@@ -497,11 +627,12 @@ export function validateStancesPolicy(value: unknown): asserts value is StancesP
 
 function checkCharacter(
   policy: StancesPolicy,
-  { believes, subjects }: StanceCharacter,
+  character: StanceCharacter,
   at: string,
   distinct: (values: readonly string[], path: string, member?: string) => void,
   refuse: (path: string, message: string) => never,
 ): void {
+  const { believes, subjects, closed } = character;
   const facts = policy.subjects.flatMap((one) => one.facts);
   const factOf = (claimId: string) =>
     facts.find(({ claims }) => claims.some((one) => one.id === claimId));
@@ -516,23 +647,46 @@ function checkCharacter(
     `${at}.subjects`,
     ".subject",
   );
+  /**
+   * No line may claim what its speaker does not believe, or deny what it does. A lie may do both about
+   * the fact it is on, but only as its one claim has it.
+   */
+  const honest = (line: string, path: string, lie?: string) => {
+    for (const { claim: one, claimed, denied } of readLine(policy, line)) {
+      const lying = lie !== undefined && factOf(one.id) === factOf(lie);
+      if (claimed && (lying ? one.id !== lie : !believes.includes(one.id)))
+        refuse(
+          path,
+          lying
+            ? `claims "${one.id}", which is not the lie declared`
+            : `claims "${one.id}", which the character does not believe at the start`,
+        );
+      if (denied && (lying ? one.id === lie : believes.includes(one.id)))
+        refuse(
+          path,
+          lying
+            ? `denies "${one.id}", the lie declared`
+            : `denies "${one.id}", which the character believes at the start`,
+        );
+    }
+  };
+  if (closed !== undefined) honest(closed, `${at}.closed`);
+  for (const one of policy.subjects) {
+    const treatment = treatmentOf(character, one);
+    if (!treatment?.undeclared) continue;
+    if (treatment.tell.length > 500)
+      refuse(
+        `${at}.believes`,
+        `says over 500 characters of "${one.id}", which it has no stance for`,
+      );
+    honest(treatment.tell, `${at}.believes`);
+  }
   for (const [t, treatment] of subjects.entries()) {
     const here = `${at}.subjects[${t}]`;
     const declared = policy.subjects.find((one) => one.id === treatment.subject);
     if (declared === undefined) return refuse(`${here}.subject`, "unknown subject");
-    /** No line may claim what its speaker does not believe, but a lie its one false claim. */
-    const honest = (line: string, field: string, lie?: string) => {
-      const wrong = claimsIn(policy, line).find(
-        (one) => one.id !== lie && !believes.includes(one.id),
-      );
-      if (wrong !== undefined)
-        refuse(
-          `${here}.${field}`,
-          `claims "${wrong.id}", which the character does not believe at the start`,
-        );
-    };
-    honest(treatment.tell, "tell");
-    honest(treatment.closed, "closed");
+    honest(treatment.tell, `${here}.tell`);
+    honest(treatment.closed, `${here}.closed`);
     if (treatment.stance === "tell") continue;
     if (treatment.stance === "dodge")
       for (const [s, claimId] of treatment.states.entries()) {
@@ -559,7 +713,11 @@ function checkCharacter(
       )
         refuse(`${here}.claim`, "a lie is against what the character believes");
     }
-    honest(treatment.line, "line", treatment.stance === "lie" ? treatment.claim : undefined);
+    honest(
+      treatment.line,
+      `${here}.line`,
+      treatment.stance === "lie" ? treatment.claim : undefined,
+    );
     const { heard } = treatment.ends;
     if (heard === "any") continue;
     distinct(heard, `${here}.ends.heard`);

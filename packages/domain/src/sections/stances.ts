@@ -38,7 +38,8 @@ const reduce: SectionReducer<"stances"> = (state, event, advanced) => {
   requireEntity(state, payload.actorId as Parameters<typeof requireEntity>[1]);
   if (attribution.effectiveActorId !== payload.actorId)
     throw new DomainValidationError("event.payload.actorId", "only the character answers");
-  if (!payload.answers.some(({ ends, closes, opens }) => ends ?? closes ?? opens)) return advanced;
+  const heard = [...payload.answers, ...(payload.unanswered ?? [])];
+  if (!heard.some(({ ends, closes, opens }) => ends ?? closes ?? opens)) return advanced;
   return { ...advanced, stances: applyAnswers(state.stances, payload) };
 };
 

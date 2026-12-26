@@ -190,7 +190,10 @@ export function withholdingRule(
 /** Begins the id of a rule made from a character's stance; no pack's own rule can have it. */
 const STANCE_RULE = "stance:";
 
-/** An actor's disclosure with what its stances keep back too: memories of the things each is about. */
+/**
+ * An actor's disclosure with what its stances keep back too: memories of the things each is about. The
+ * first rule that matches is the one recorded, so a stance's come first and stay unmentioned.
+ */
 export function withStances(
   disclosure: ActorDisclosure | undefined,
   actorId: string,
@@ -201,8 +204,8 @@ export function withStances(
     actorId,
     ...disclosure,
     withhold: [
-      ...(disclosure?.withhold ?? []),
       ...guarded.map(({ id, about }) => ({ id: `${STANCE_RULE}${id}`, about })),
+      ...(disclosure?.withhold ?? []),
     ],
   };
 }

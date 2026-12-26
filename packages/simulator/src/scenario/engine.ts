@@ -691,6 +691,7 @@ export function createPlanExecution(
       subjects: heard.subjects,
       claims: heard.claims,
       together: false,
+      silent: false,
     };
     const command = makeCommand(idFor(`answer:${step.key}`), STANCE_ANSWER, payload, by);
     const expected = state.revision;

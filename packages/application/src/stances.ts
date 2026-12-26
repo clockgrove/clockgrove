@@ -16,6 +16,8 @@ export interface StanceAsked {
   readonly heard: StancesHeard;
   readonly sessionId: string;
   readonly messageId: string;
+  /** Another reply stands in for the character's, so it hears what was said and says nothing. */
+  readonly silent: boolean;
 }
 
 /**

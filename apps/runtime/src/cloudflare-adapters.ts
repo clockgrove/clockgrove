@@ -3833,19 +3833,25 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
   /**
    * The author's lines a character's stances have it say: its own act in the world, which records what
    * it said beside what it believes. No model is asked. The plain line stands in where the act is refused.
+   * In a referral turn the referral is the reply, so the character hears the message and says nothing:
+   * the journal never holds a line the player did not get.
    */
   private async stanceResponse(
     participant: ConversationParticipant,
     { scope, actorId, principalId, personaId, sessionId, messageId }: TurnFiber,
     heard: NonNullable<ReturnType<typeof stancesInPrompt>>,
+    referral: string | undefined,
   ): Promise<NonNullable<Awaited<ReturnType<NonNullable<TurnFiberHost["authoredResponse"]>>>>> {
     const name = await runtimeRouteName("space", scope);
     const speaker = { principalId, personaId };
     const lines = await callWorldOwner(async () => {
       const owner = ownerObject(this.environment, this.environment.SPACE_DO, name);
       if (owner.answerByStance === undefined) throw new Error("stance owner required");
-      return owner.answerByStance(scope, { actorId, speaker, heard, sessionId, messageId });
+      const silent = referral !== undefined;
+      return owner.answerByStance(scope, { actorId, speaker, heard, sessionId, messageId, silent });
     });
+    const usage = { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 };
+    if (referral !== undefined) return { text: referral, usage };
     const text =
       lines ??
       (await withActorCapabilityClient(this.environment, (client) =>
@@ -3854,7 +3860,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     return {
       text,
       sources: authoredSources(text, actorId),
-      usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 },
+      usage,
     };
   }
 
@@ -5981,7 +5987,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       },
       authoredResponse: async (participant, fiber, input) => {
         const heard = stancesInPrompt(input.prompt);
-        if (heard !== undefined) return this.stanceResponse(participant, fiber, heard);
+        if (heard !== undefined)
+          return this.stanceResponse(participant, fiber, heard, input.referral);
         const text = this.scriptedAnswer(input.prompt);
         if (text === undefined) return undefined;
         return {

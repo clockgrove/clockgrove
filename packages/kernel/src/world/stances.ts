@@ -23,15 +23,18 @@ export interface StanceAnswerPayload extends StancesHeard {
   readonly speaker: StanceSpeaker;
   /** The world's players are all in it together, as in a private world. */
   readonly together: boolean;
+  /** Something else is said in the character's place, so it only hears. */
+  readonly silent: boolean;
 }
 
 function validatePayload(payload: unknown): void {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
   const fields = payload as Record<string, unknown>;
-  const keys = ["schemaVersion", "speaker", "subjects", "claims", "together"];
+  const keys = ["schemaVersion", "speaker", "subjects", "claims", "together", "silent"];
   if (Object.keys(fields).some((key) => !keys.includes(key))) invalid("payload");
   if (fields.schemaVersion !== 1) invalid("payload.schemaVersion");
-  if (typeof fields.together !== "boolean") invalid("payload.together");
+  for (const key of ["together", "silent"])
+    if (typeof fields[key] !== "boolean") invalid(`payload.${key}`);
   const named = (value: unknown): value is string =>
     typeof value === "string" && value.length > 0 && value.length <= 512 && value.trim() === value;
   const { speaker } = fields;
@@ -79,9 +82,9 @@ function companyOf(
 function runAnswer(context: WorldContext) {
   const { state, input, command } = context;
   const actor = actingCharacter(state, input.attribution.effectiveActorId);
-  const { speaker, subjects, claims, together } = context.payload as StanceAnswerPayload;
+  const { speaker, subjects, claims, together, silent } = context.payload as StanceAnswerPayload;
   const policy = input.pack.pack.policy.stances;
-  const answers =
+  const answered =
     policy &&
     answerSubjects(
       policy,
@@ -90,12 +93,13 @@ function runAnswer(context: WorldContext) {
       { subjects, claims },
       companyOf(state, speaker, together),
       command.commandId,
+      silent,
     );
-  if (answers === undefined)
+  if (answered === undefined)
     throw new RefusalSignal(refusal("precondition-failed", "payload.subjects"));
   physicalEmitter(context)({
     type: "social.answered",
-    payload: { actorId: actor.objectId, speaker, answers: [...answers] },
+    payload: { actorId: actor.objectId, speaker, ...answered },
   });
   return immediateCommandResult(context);
 }
