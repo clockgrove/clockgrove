@@ -378,7 +378,8 @@ export class PostgreSqlPerceptionStore {
    * revisions from the last one before `from` (or from revision 1), ascending. One statement, which
    * reads those actors' revisions once (`cognitive_events_relationship_history`): under row-level
    * security the index finds an actor's revisions but not one edge's, so a probe per edge or revision
-   * reads them all again each time.
+   * reads them all again each time. The edges meet their revisions in one sort, not a join: the
+   * planner expects one row of each, and would compare every edge with every revision.
    */
   async relationshipHistory(
     authorization: RuntimeAuthorizationContext,
@@ -422,19 +423,25 @@ export class PostgreSqlPerceptionStore {
            )
            SELECT revision.timeline_id, revision.payload
              FROM (
-               SELECT event.timeline_id, event.payload, edge.relationship_id,
-                      (event.payload->>'revision')::integer AS number,
-                      max((event.payload->>'revision')::integer)
-                        FILTER (WHERE event.simulation_time < $7::bigint)
-                        OVER (PARTITION BY edge.actor_id, edge.relationship_id) AS base
-                 FROM edge
-                 JOIN cognitive_overlay AS event
-                   ON event.actor_id = edge.actor_id
-                  AND event.payload->>'relationshipId' = edge.relationship_id
-                WHERE (NOT $9::boolean OR event.timeline_id <> $3)
-                  AND event.event_type = 'RelationshipRevised' AND event.schema_version = 1
+               SELECT entry.*, bool_or(entry.asked) OVER one_edge AS held,
+                      max(entry.number) FILTER (WHERE entry.simulation_time < $7::bigint)
+                        OVER one_edge AS base
+                 FROM (
+                   SELECT edge.actor_id, edge.relationship_id, true AS asked, NULL AS timeline_id,
+                          NULL::jsonb AS payload, NULL::integer AS number,
+                          NULL::bigint AS simulation_time
+                     FROM edge
+                   UNION ALL
+                   SELECT event.actor_id, event.payload->>'relationshipId', false, event.timeline_id,
+                          event.payload, (event.payload->>'revision')::integer, event.simulation_time
+                     FROM cognitive_overlay AS event
+                    WHERE event.actor_id = ANY ($4::text[] || $5::text[])
+                      AND (NOT $9::boolean OR event.timeline_id <> $3)
+                      AND event.event_type = 'RelationshipRevised' AND event.schema_version = 1
+                 ) AS entry
+               WINDOW one_edge AS (PARTITION BY entry.actor_id, entry.relationship_id)
              ) AS revision
-            WHERE revision.number >= coalesce(revision.base, 1)
+            WHERE revision.held AND revision.number >= coalesce(revision.base, 1)
             ORDER BY revision.relationship_id, revision.number`,
           [
             scope.tenantId,

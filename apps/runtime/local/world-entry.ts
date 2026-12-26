@@ -334,6 +334,14 @@ const ledgerReads = new Set([
   "/v1/runtime/model-costs/query",
 ]);
 
+let sweeping: Promise<unknown> = Promise.resolve();
+/** One sweep at a time: worlds that advance together would each replay the other's partition too. */
+function snapshotsDue(env: LocalEnvironment) {
+  const sweep = () => worker.scheduled({ cron: runtimeBindingManifest.crons.snapshots }, env);
+  sweeping = sweeping.then(sweep, sweep);
+  return sweeping;
+}
+
 export default {
   ...worker,
   /** Nothing fires a cron here: `world.ts` runs this for the world's media desk and signals of news. */
@@ -449,7 +457,7 @@ export default {
       response.ok &&
       ((await response.clone().json()) as LocalClockAdvance).complete
     )
-      await worker.scheduled({ cron: runtimeBindingManifest.crons.snapshots }, env);
+      await snapshotsDue(env);
     return response;
   },
 };
