@@ -50,11 +50,21 @@ function positionParts({ document, clock }: Position) {
 }
 
 // Only for explaining a cutoff. Never use this coarser comparison for admission.
-function changingCharacters(queue: Branch[], overflow: Position) {
+function cutoffDetail(queue: Branch[], overflow: Position) {
+  const windows = new Map<string,string>();
+  let overlap = false;
   const samples = new Map<string, Map<string, string>>();
   const changed = new Set<string>();
   for (const position of [...queue.map((b) => b.position), overflow]) {
     const { entities, schedules, ...rest } = positionParts(position);
+    if (!overlap && rest.visitors.length > 1) {
+      const { shared, ...other } = rest;
+      const key = canonicalSerialize([other, entities, schedules]);
+      const window = canonicalSerialize(shared ?? null);
+      const previous = windows.get(key);
+      if (previous !== undefined && previous !== window) overlap = true;
+      else windows.set(key, window);
+    }
     const ids = new Set(schedules.map(({ payload }) => payload.objectId));
     if (!ids.size) continue;
     const key = canonicalSerialize([
@@ -74,7 +84,8 @@ function changingCharacters(queue: Branch[], overflow: Position) {
     }
     if (!previous) samples.set(key, current);
   }
-  return [...changed];
+  const characters = changed.size ? ` Character state or schedule differed for ${[...changed].join(", ")}.` : "";
+  return characters + (overlap ? " Players’ overlapping acts left different busy intervals." : "");
 }
 
 // A full command and world snapshot per branch make the old compact solver's bound impractical.
@@ -277,11 +288,7 @@ async function check(options: Options): Promise<Outcome> {
       if (!next.position) continue;
       if (!admit(next.position, branch, step)) {
         stopped = "max-positions";
-        if (!clocks.size) {
-          const changing = changingCharacters(queue, next.position);
-          if (changing.length)
-            detail = ` Character state or schedule differed for ${changing.join(", ")}.`;
-        }
+        if (!clocks.size) detail = cutoffDetail(queue, next.position);
         continue search;
       }
       advanced = true;

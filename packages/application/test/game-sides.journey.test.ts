@@ -107,7 +107,7 @@ async function play(
   const { bundle } = seeded.value;
   const behavior = behaviorPackOf(validated.value, bundle.artifact)!;
 
-  const live = new LivePartition({
+  let live = new LivePartition({
     state: bundle.state,
     schedules: bundle.schedules,
     randomState: serializeNamedRandomState(randomState),
@@ -154,14 +154,16 @@ async function play(
         journal: {
           executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
             append = run({
-              ...{ document: live.document, live, schedules: [], coveredHeadSequence: 0n },
+              ...{ document: live.document, schedules: [], coveredHeadSequence: 0n },
+              ...(!bodies.some(body => body.standing) && { live }),
               ...{ revision: head.revision, packContentHash: behavior.contentHash },
               visitorAnchor: bodies.find(({ personaId }) => personaId === name)?.spaceId ?? null,
               visitorListeners: bodies,
               visitorRoles: Object.fromEntries(bodies.map(body => [visitorKey(body), []])),
               holdings: { possessions: [], presentPersonas: [] },
             } as never);
-            live.settle(append.outcome === "committed");
+            if (append.after) live = new LivePartition(append.after);
+            else live.settle(append.outcome === "committed");
             return { value: append.stableResult, events: [], projectionDelta: null };
           },
         },
@@ -300,6 +302,10 @@ it("spends the follower's turn when an outsider leads them to the gallery", asyn
   const instruction = { kind: "follow", personaId: "dee" };
   expect((await send("visitor.stand", { instruction })).outcome).toBe("committed");
   const move = await send("visitor.move", { exit: "north" }, "dee");
+  expect(move.events).toContainEqual(expect.objectContaining({
+    type: "VisitorTransition", attribution: expect.objectContaining({personaId:"ada"}),
+    payload: expect.objectContaining({kind:"moved", spaceId:"beacon.gallery"}),
+  }));
   expect(move.events).toContainEqual(expect.objectContaining({
     payload: expect.objectContaining({
       fact: expect.objectContaining({ action: "game-turn", gameId, personaId: "ada" }),
