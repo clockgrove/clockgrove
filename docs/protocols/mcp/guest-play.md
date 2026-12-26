@@ -33,7 +33,7 @@ otherwise every tool here answers `guests-not-shared`, and only the [older tools
 | `play_why {eventIds?, day?, thing?, before?}` | the recorded causes of what they perceived, by default the last of it; or who left a `thing` |
 | `play_games {}` | the state of their games: players, score and what would end each |
 | `play_undo {}` | takes back the last act where `may.undo` is true; no world allows it yet, so it answers `undo-not-allowed` |
-| `play_leave {}` | leaves; `play_join` with the same token comes back |
+| `play_leave {stepOut?, peer?, follow?}` | leaves; `play_join` with the same token comes back; with `stepOut`, only [steps out](#stepping-out-while-play-moves-time) |
 | `play_media {uploadId?}`, `play_media_delete`, app-only `play_media_send` | [the player's photos and recordings](../media-desk.md#sending-a-file) |
 
 [`gazette {day}`](../gazette.md), [`news`](../world-news.md), and `make_pass` and `use_pass`
@@ -108,6 +108,17 @@ not be online.
 
 On return, tell only this player their look's `standing`: the `instruction`, or why it `ended` and what roused
 them.
+
+## Stepping out while play moves time
+
+`play_leave` with `stepOut: true` steps out. Apps send `visitor.stand` with `stepOut: true`. Optional `peer`
+names another player by persona id. Optional `follow` names a leader in their room. The pack chooses the body
+rule. Stepping out keeps the player's place and skip vote. Their next committed act returns them and tells
+them `steppedOutBy` when a peer declared the absence.
+
+Act outcomes include `others` (persona ids with optional `steppedOut` mode) and `clockChanges` (intervening
+milliseconds as decimal `elapsedMs` grouped by `act`, including `wait`). Joining returns these directly. Only
+the player's own committed act consumes the summary.
 
 ## Commons, amounts and owners
 

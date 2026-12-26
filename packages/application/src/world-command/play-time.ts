@@ -10,6 +10,7 @@ import {
 import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
+import { reportPlay } from "../play-report.js";
 import { shareTime } from "../shared-time.js";
 import { cancelWaits, proposeSkip, resolveSkip } from "../skip.js";
 import {
@@ -42,7 +43,9 @@ function withClock(
   const changed: JournalEventDraft = {
     ...route,
     schemaVersion: 2,
-    eventId: decodeOpaqueId(`${command.commandId}:event:${append.events.length}`, "EventId"),
+    // A command has one such event. A number would tell its player how many private events, such as
+    // who heard the act or went after them, stand before it.
+    eventId: decodeOpaqueId(`${command.commandId}:event:clock`, "EventId"),
     type: CLOCK_POLICY_CHANGED,
     simulationTime,
     correlationId: command.context.correlationId,
@@ -164,7 +167,7 @@ function ownTime(
  */
 export function takingTime(
   request: JournalExecuteRequest,
-  { clockPolicy, visitorListeners }: LockedPartitionState,
+  { clockPolicy, visitorListeners, players }: LockedPartitionState,
   policy: VisitorMap,
   now: SimTimeMs,
   /** The act whose length it takes: the command itself, or the one it carries. */
@@ -192,6 +195,14 @@ export function takingTime(
     worldMembershipId: inputs.worldMembershipId!,
     personaId,
   };
+  const finish = (next: TimelineClockPolicy) =>
+    withClock(
+      request,
+      append,
+      now,
+      clockPolicy,
+      reportPlay(next, now, players, player, visitorActKind(act.type, act.payload)),
+    );
   if (
     act.type === "visitor.join" &&
     isRecord(act.payload) &&
@@ -199,17 +210,11 @@ export function takingTime(
   ) {
     const { pending, ready, end } = proposeSkip(
       clockPolicy,
-      visitorListeners,
+      players ?? visitorListeners,
       player,
       act.payload.allowSkip,
     );
-    return withClock(
-      request,
-      append,
-      now,
-      clockPolicy,
-      ready ? playedClockPolicy(ready, end, request.command.commandId) : pending,
-    );
+    return finish(ready ? playedClockPolicy(ready, end, request.command.commandId) : pending);
   }
   const length = append.takesNoTime
     ? 0
@@ -219,24 +224,19 @@ export function takingTime(
     length === 0 ? clockPolicy : afterTimedAct(clockPolicy, now, BigInt(length), participants);
   const changed = cancelWaits(spent, player);
   if (act.type === "visitor.leave" && changed.skip?.some(({ until }) => until !== undefined)) {
-    if (!visitorListeners) throw new TypeError("placed visitors unavailable");
+    const roster = players ?? visitorListeners;
+    if (!roster) throw new TypeError("placed visitors unavailable");
     const key = visitorKey(player);
     const { ready, end } = resolveSkip(
       changed,
-      visitorListeners.filter((visitor) => visitorKey(visitor) !== key),
+      roster.filter((visitor) => visitorKey(visitor) !== key),
     );
-    if (ready)
-      return withClock(
-        request,
-        append,
-        now,
-        clockPolicy,
-        playedClockPolicy(ready, end, request.command.commandId),
-      );
+    if (ready) return finish(playedClockPolicy(ready, end, request.command.commandId));
   }
-  if (changed === clockPolicy) return append;
+  if (changed === clockPolicy && !clockPolicy.reports?.some((r) => r.player === visitorKey(player)))
+    return append;
   const next = length === 0 ? { ...changed, version: clockPolicy.version + 1n } : changed;
-  return withClock(request, append, now, clockPolicy, next);
+  return finish(next);
 }
 
 /** Even a fully covered act changes when its players will next be free. */

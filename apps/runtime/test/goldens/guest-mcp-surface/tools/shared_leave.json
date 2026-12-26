@@ -1,10 +1,21 @@
 {
   "name": "shared_leave",
-  "description": "Leave the world you are in. What you hold stays behind as the world's own rule says, and everyone near sees you go. shared_join with the same token brings you back.",
+  "description": "Leave the world you are in. What you hold stays behind as the world's own rule says, and everyone near sees you go. shared_join with the same token brings you back. In a play clock world use stepOut: true to pause your participation instead. Name a peer by persona id to step them out instead of yourself. They learn who did it on return. This never grants permission to skip. For a following body, follow names a leader by persona id.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "stepOut": {
+        "type": "boolean"
+      },
+      "peer": {
+        "type": "string",
+        "minLength": 1
+      },
+      "follow": {
         "type": "string",
         "minLength": 1
       }

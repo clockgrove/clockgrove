@@ -1,4 +1,4 @@
-import { gameActFields } from "@clockgrove/domain";
+import { gameActs } from "@clockgrove/domain";
 import type { GuestFamily } from "../family.js";
 
 declare module "../family.js" {
@@ -22,7 +22,8 @@ export const gamesGuestFamily: GuestFamily<"games"> = {
     order: 50,
     actions: {
       ...Object.fromEntries(
-        Object.entries(gameActFields).map(([kind, fields]) => [kind, { fields }]),
+        // The tool's fields are texts: an act of another shape is sent by a client that knows it.
+        gameActs.flatMap(({ kind, fields, schema }) => (schema ? [] : [[kind, { fields }]])),
       ),
       "game-start": { fields: ["game"], optional: ["sideId"] },
       "game-invite": { fields: ["gameId", "personaId"], optional: ["sideId"] },

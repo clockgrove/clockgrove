@@ -118,13 +118,21 @@ defineSharedTool({
   optional: ["kind"],
 });
 
-defineSharedTool({
+defineSharedTool<{ token: string; stepOut?: boolean; peer?: string; follow?: string }>({
   name: "shared_leave",
-  commands: ["visitor.leave"],
+  commands: ["visitor.leave", "visitor.stand"],
   description:
-    "Leave the world you are in. What you hold stays behind as the world's own rule says, and everyone near sees you go. shared_join with the same token brings you back.",
-  properties: { token: text },
-  run: async ({ command, scopeOf }, { token }) => ({
-    outcome: await command(token!, await scopeOf(token!), "leave", {}),
+    "Leave the world you are in. What you hold stays behind as the world's own rule says, and everyone near sees you go. shared_join with the same token brings you back. In a play clock world use stepOut: true to pause your participation instead. Name a peer by persona id to step them out instead of yourself. They learn who did it on return. This never grants permission to skip. For a following body, follow names a leader by persona id.",
+  properties: { token: text, stepOut: { type: "boolean" }, peer: text, follow: text },
+  optional: ["stepOut", "peer", "follow"],
+  run: async ({ command, scopeOf }, { token, stepOut, peer, follow }) => ({
+    outcome:
+      stepOut || peer !== undefined || follow !== undefined
+        ? await command(token, await scopeOf(token), "stand", {
+            stepOut: true,
+            ...(peer !== undefined && { peer }),
+            ...(follow !== undefined && { follow }),
+          })
+        : await command(token, await scopeOf(token), "leave", {}),
   }),
 });

@@ -277,8 +277,8 @@ BEGIN
     END IF;
     IF v_exposure <= 9223372036854775807 THEN v_min := v_exposure::bigint; END IF;
   END IF;
-  FOREACH v_section IN ARRAY ARRAY['processes', 'promises', 'claims', 'orders'] LOOP
-    v_field := CASE WHEN v_section IN ('processes', 'orders') THEN 'nextAt' ELSE 'deadline' END;
+  FOREACH v_section IN ARRAY ARRAY['processes', 'promises', 'claims', 'orders', 'trades', 'pursuits'] LOOP
+    v_field := CASE WHEN v_section IN ('processes', 'orders', 'pursuits') THEN 'nextAt' ELSE 'deadline' END;
     SELECT entry->1 INTO v_processes
       FROM jsonb_array_elements(v_state->1) AS entry WHERE entry->>0 = v_section;
     IF v_processes IS NULL THEN CONTINUE; END IF;

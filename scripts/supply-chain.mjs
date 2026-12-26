@@ -170,12 +170,13 @@ export function checkLicense(license, component) {
   );
   assert(licenseAllowed(license), `${component}: license outside allowlist: ${license}`);
 }
-// Evaluates an SPDX license expression (SPDX 2.3 Annex D) against the allowlist: OR is satisfied
-// by any alternative, AND needs every operand, AND binds tighter than OR, parentheses group.
+// Evaluates an SPDX license expression (SPDX 3.0.1, Annex on license expressions) against the
+// allowlist: OR is satisfied by any alternative, AND needs every operand, AND binds tighter than OR,
+// parentheses group. An operator is all upper case or all lower case.
 // `X WITH exception` is refused: the allowlist names no exceptions, so none is approved. Anything
-// that does not parse (lowercase operators, unbalanced parentheses, prose) fails closed.
+// that does not parse (mixed-case operators, unbalanced parentheses, prose) fails closed.
 function licenseAllowed(license) {
-  const tokens = license.match(/\(|\)|[^\s()]+/gu) ?? [];
+  const tokens = (license.match(/\(|\)|[^\s()]+/gu) ?? []).map(operatorCase);
   let at = 0;
   const or = () => {
     let allowed = and();
@@ -220,9 +221,10 @@ function licenseAllowed(license) {
 // dependencies stay in the SBOM below, which `dependencies.producer` names.
 const provenanceFile = "provenance.json";
 const spdxOperators = ["AND", "OR", "WITH"];
+const operatorCase = (token) => (/^(?:and|or|with)$/u.test(token) ? token.toUpperCase() : token);
 // Identifiers joined by AND, OR or WITH; parentheses are not checked for balance.
 function spdxExpression(license) {
-  const tokens = license.replace(/[()]/gu, " ").split(/\s+/u).filter(Boolean);
+  const tokens = license.replace(/[()]/gu, " ").split(/\s+/u).filter(Boolean).map(operatorCase);
   return (
     tokens.length % 2 === 1 &&
     tokens.every((token, index) =>

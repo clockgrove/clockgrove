@@ -269,12 +269,13 @@ export function stepOutBody(
   cause: EventId,
   policy: Pick<VisitorMap, "steppedOutBody">,
   leader?: VisitorIdentity,
+  declaredBy?: VisitorIdentity["personaId"],
 ): WorldState {
   const body = bodyIn(state, visitor);
   if (!body.spaceId || body.steppedOut)
     throw new DomainValidationError("state.visitors", "visitor cannot step out");
   const mode = policy.steppedOutBody ?? "live";
-  const steppedOut = { mode, cause };
+  const steppedOut = { mode, cause, ...(declaredBy && { declaredBy }) };
   if (mode === "live") return withBody(state, { ...body, steppedOut });
   if (mode === "follow") {
     if (
@@ -282,7 +283,7 @@ export function stepOutBody(
       visitorKey(leader) === visitorKey(body) ||
       visitorsOf(state).body(leader)?.spaceId !== body.spaceId
     )
-      return withBody(state, { ...body, steppedOut: { mode: "live", cause } });
+      return withBody(state, { ...body, steppedOut: { ...steppedOut, mode: "live" } });
     return withBody(state, {
       ...body,
       steppedOut,
@@ -293,7 +294,7 @@ export function stepOutBody(
       },
     });
   }
-  const { standing: _, ...rest } = body;
+  const { standing: _, coverId: _cover, ...rest } = body;
   const others = visitorsOf(state)
     .using(body.personaId)
     .filter((other) => other !== body);
@@ -347,6 +348,16 @@ export function recordStanding(
   const body = bodyIn(state, visitor);
   if (!body.spaceId) throw new DomainValidationError("state.visitors", "visitor is not here");
   return withBody(state, { ...body, standing });
+}
+
+/** Apply a visitor's recorded choice of cover until their next placement. */
+// package-export
+export function recordCover(
+  state: WorldState,
+  visitor: VisitorIdentity,
+  coverId: ObjectId,
+): WorldState {
+  return withBody(state, { ...bodyIn(state, visitor), coverId });
 }
 
 /** The state once a visitor found a hidden thing: theirs to know, and no fact of the thing. */

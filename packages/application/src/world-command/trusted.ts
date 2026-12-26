@@ -1,12 +1,18 @@
 import {
+  type CommandEnvelope,
   type CommandId,
   decodeOpaqueId,
   type EventId,
   type ObjectId,
   type RuleFiringId,
+  type TenantId,
+  type TimelineId,
+  type WorldId,
 } from "@clockgrove/contracts";
-import { RULE_FIRING_ID_PREFIX } from "@clockgrove/kernel";
-import { TRUSTED_ID_PREFIX } from "../authority-decision.js";
+import { canonicalBytes, RULE_FIRING_ID_PREFIX } from "@clockgrove/kernel";
+import { allowDecision, callerDecisionInputs, TRUSTED_ID_PREFIX } from "../authority-decision.js";
+import type { RuntimeAuthorizationContext } from "../persistence.js";
+import type { WorldCommandRequest, WorldRoute } from "./types.js";
 
 /** The character a rule on perceiving acts for, and the event that character perceived. */
 export interface PerceivedCause {
@@ -32,4 +38,38 @@ export function ruleCommandId(firingId: RuleFiringId): CommandId {
     `${TRUSTED_ID_PREFIX}rule:${firingId.slice(RULE_FIRING_ID_PREFIX.length)}`,
     "CommandId",
   );
+}
+
+export interface WorldPartitionRequest {
+  readonly authorization: RuntimeAuthorizationContext;
+  readonly target: Readonly<{ tenantId: TenantId; worldId: WorldId; timelineId: TimelineId }>;
+  readonly route: WorldRoute;
+}
+
+/** The world's own command, as its system principal is allowed to give it. */
+export function trustedRequest(
+  request: WorldPartitionRequest,
+  command: CommandEnvelope<string, unknown>,
+): WorldCommandRequest {
+  const { authorization, route } = request;
+  return {
+    authorization,
+    command,
+    commandBytes: canonicalBytes(command),
+    route,
+    authorityDecision: allowDecision({
+      tenantId: command.target.tenantId,
+      worldId: command.target.worldId,
+      timelineId: command.target.timelineId,
+      commandId: command.commandId,
+      attribution: command.attribution,
+      inputs: {
+        principalId: authorization.principalId,
+        roles: [],
+        grants: [],
+        privacyCeiling: authorization.privacyCeiling,
+        ...callerDecisionInputs(authorization),
+      },
+    }),
+  };
 }

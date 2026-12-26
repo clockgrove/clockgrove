@@ -236,6 +236,9 @@ it("moves time by each act's length and by nothing else", {
   const change = receipt.events.find(({ type }) => type === "ClockPolicyChanged")!;
   expect(change.payload.clockPolicy).toEqual(encodeCanonicalNode(visible));
   expect(change.payloadHash).toBe(computePayloadHash(change.payload));
+  // Nor does its place in the journal tell how many private events stand before it.
+  expect(change).not.toHaveProperty("partitionSequence");
+  expect(change).not.toHaveProperty("streamSequence");
 
   // Nothing else moves this clock: not the town's control, and not the time that passes outside.
   const moved = await post(

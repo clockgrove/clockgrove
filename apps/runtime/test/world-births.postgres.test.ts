@@ -172,6 +172,6 @@ it("takes the same round trips for a small pack and a large one", async () => {
   expect(counts).toEqual([
     [9, 2, 13],
     [25, 0, 13],
-    [132, 48, 13],
+    [138, 48, 13],
   ]);
 });

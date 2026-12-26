@@ -381,7 +381,7 @@ export function moveThing(
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
   });
   return moved.notices?.length
-    ? act.perceiveEvents(movement.next, append)
+    ? act.perceiveEvents(append)
     : perceivingActs(act, append, movement.next);
 }
 

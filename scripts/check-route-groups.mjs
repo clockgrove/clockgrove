@@ -3,11 +3,13 @@
 // side by side (apps/runtime/docs/routes.md). This holds the layout: the list equals its directory,
 // each file declares its own id, no group reads another, and what only one group uses stays out of
 // the files every group shares.
+
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { parseSource } from "./boundary-run.mjs";
 
 const source = "apps/runtime/src";
 const root = `${source}/routes`;
@@ -39,7 +41,7 @@ const kept = new Map();
 function parse(file, text) {
   const last = kept.get(file);
   if (last?.text === text) return last;
-  const ast = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const ast = parseSource(file, text);
   if (!last) kept.set(file, ast);
   return ast;
 }

@@ -110,4 +110,5 @@ one still under way when the answers are sent. One step's calls are made one aft
 Every move of the clock is a `ClockPolicyChanged` event with the whole new policy, in the transaction
 that moved it: `reason` names the command, `simulationAnchor` is where the clock now stands, and `wait`
 is the wait under way or ended, with what roused the player. The last one is the clock. Wall time is in
-none of the arithmetic.
+none of the arithmetic. An act's own is `<commandId>:event:clock`, so its number says nothing of the
+private events before it.

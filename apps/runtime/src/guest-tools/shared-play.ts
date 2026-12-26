@@ -134,6 +134,7 @@ function commandRefusal(body: unknown): Fields | undefined {
     return {
       status: "refused",
       code: refusal.code,
+      ...(value.others !== undefined && { others: value.others, clockChanges: value.clockChanges }),
       reason: plain(refusal.code, refusal.reason),
       // What the player agrees to by naming the warned command.
       ...(refusal.code === "confirmation-required" && { confirm: canonical(body)?.commandId }),
@@ -361,7 +362,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (value?.status === "committed") {
       const committed = { value, events: list(result?.events), plain };
       const said: Fields = Object.assign(
-        {},
+        {
+          ...(value.others !== undefined && {
+            others: value.others,
+            clockChanges: value.clockChanges,
+          }),
+          ...(value.steppedOutBy !== undefined && { steppedOutBy: value.steppedOutBy }),
+        },
         ...guestFamilies.map((family) => family.answered?.(committed)),
       );
       return said.status === "refused"

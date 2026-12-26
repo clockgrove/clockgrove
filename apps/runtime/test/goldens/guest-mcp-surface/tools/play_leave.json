@@ -1,10 +1,21 @@
 {
   "name": "play_leave",
-  "description": "Leave the world the player is in. What they hold stays behind as the world's own rule says, and everyone near sees them go. play_join with the same token brings them back.",
+  "description": "Leave the world the player is in. What they hold stays behind as the world's own rule says, and everyone near sees them go. play_join with the same token brings them back. Where time moves with play, stepOut: true only steps out for a while: they keep their place, the world's rule says what their body does, and their next act brings them back. peer, a persona id, steps that player out instead, who learns who did it when they return. follow names the persona id of someone in the room for a body that follows. Stepping out never lets the others skip ahead.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "stepOut": {
+        "type": "boolean"
+      },
+      "peer": {
+        "type": "string",
+        "minLength": 1
+      },
+      "follow": {
         "type": "string",
         "minLength": 1
       }

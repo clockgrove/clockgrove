@@ -40,6 +40,7 @@ import type {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   characterHolder,
+  clashOf,
   decodeHoldingFact,
   fixedPoint,
   type Holder,
@@ -116,6 +117,7 @@ import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "
 import { type ReplayBudget, sceneHistory } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
+import { describeTradeLapse, tradeSideWords } from "./scene-trades.js";
 import { behaviorPolicyOf } from "./visitors.js";
 import {
   assertWorldCommandContext,
@@ -1157,19 +1159,32 @@ export async function readScenePerceptions(
     if (event.type === VISITOR_COMMONS) {
       // An ending is told aloud where its game was played; its own players hear it like anyone there.
       const ending = gameEndingOf(event.payload);
-      if (!ending?.spaces.includes(spaceId)) continue;
-      if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sound")) continue;
-      await emit(event.partitionSequence, event, "game", {
+      const clash = clashOf(event.payload);
+      const description =
+        clash?.spaceId === spaceId
+          ? clash.says
+          : ending?.spaces.includes(spaceId)
+            ? ending.says
+            : undefined;
+      if (!description) continue;
+      // A clash can also be seen where the sound does not reach.
+      const heard = !policy || perceivesVisitor(at, policy, anchor, event.eventId, "sound");
+      if (
+        !heard &&
+        (!clash || dark || !perceivesVisitor(at, policy, anchor, event.eventId, "sight"))
+      )
+        continue;
+      await emit(event.partitionSequence, event, clash ? "clash" : "game", {
         protocolVersion: 1,
         type: "perception",
         cursor: position(event.partitionSequence),
-        resolverVersion: "visitor-game@1",
+        resolverVersion: clash ? "visitor-clash@1" : "visitor-game@1",
         reasonCode: "space-contents",
-        modality: "sound",
+        modality: heard ? "sound" : "sight",
         simulationTime: event.simulationTime,
         spaceId,
         detailLevel: "full",
-        description: ending.says,
+        description,
       });
       continue;
     }
@@ -1515,6 +1530,31 @@ export async function readScenePerceptions(
         undefined,
         people,
       );
+      continue;
+    }
+    if (kernelEvent?.type === "trade.lapsed") {
+      const map = visitors ?? visitor?.policy;
+      const behavior = behaviorPolicyOf(resources.map(({ value }) => value));
+      const description = describeTradeLapse(kernelEvent.payload, personaId, (side) =>
+        tradeSideWords(side, behavior, (id) => {
+          const item = map?.entities.find((one) => one.id === id);
+          const shown = item && visitorItem(map!, visitor, item, true);
+          return shown && ("article" in shown ? `${shown.article} ${shown.name}` : shown.name);
+        }),
+      );
+      if (description === undefined) continue;
+      await emit(event.partitionSequence, event, "trade", {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "trade-lapse@1",
+        reasonCode: "direct-target",
+        modality: "social",
+        simulationTime: event.simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description,
+      });
       continue;
     }
     if (kernelEvent?.type === "claim.lapsed") {

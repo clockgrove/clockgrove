@@ -270,19 +270,19 @@ export function givingDenial(
   state: WorldState,
   giver: Visitor,
   objectId: ObjectId,
-  recipient: WorldPersonaId,
+  recipient: Holder,
 ): string | undefined {
   const ids = new Set<string>([objectId]);
   for (const id of ids)
     for (const entity of state.entities)
       if (entity.containment?.containerId === id) ids.add(entity.objectId);
   const things = state.entities.filter((entity) => ids.has(entity.objectId));
-  const action = { kind: "give", objectId, recipient: { kind: "persona", personaId: recipient } };
+  const action = { kind: "give", objectId, recipient };
   const { denial } = resolve(policy, giver, action as MobilityAction, things);
   if (denial !== null) return denial;
   if (things.some((entity) => entity.needs || entity.conversationMode))
     return "That object is unavailable here.";
-  const kept = consentDenial(policy, state, giver, ids, { kind: "persona", personaId: recipient });
+  const kept = consentDenial(policy, state, giver, ids, recipient);
   if (kept) return kept.reason;
   return things.some(({ archetypeId }) => ceilingOf(policy, archetypeId) === "anchored")
     ? "That object is fixed in place."

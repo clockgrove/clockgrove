@@ -41,6 +41,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       process.env.SCAFFOLD_TEST_TARBALL!,
     ]);
     const installed = path.join(scratch, "node_modules/create-clockgrove");
+    expect(await readdir(path.join(installed, "plugin"))).not.toContain("evals");
     const manifest = JSON.parse(await readFile(path.join(installed, "package.json"), "utf8"));
     // The release run sets the published versions; the archive under test carries the source ones.
     const sourceVersion = async (directory: string) =>
