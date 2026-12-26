@@ -1,6 +1,6 @@
 # Player starts
 
-The pack SDK validates this declaration. Applying starts during play is a separate step.
+The pack SDK validates this declaration. The game assigns a start at admission.
 
 A visitor policy can declare `starts` on a game in `games` with `start.on` set to `players`.
 Here two players begin play and a third can join later.

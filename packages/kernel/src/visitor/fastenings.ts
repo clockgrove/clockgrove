@@ -2,6 +2,7 @@
 
 import {
   type Fastening,
+  findEntity,
   returnExit,
   type PassageMap as Spaces,
   type WorldState,
@@ -463,8 +464,29 @@ export function passageHeld(
 ) {
   if (spanCapacity(policy, state, spaceId, exit) === 0) return true;
   const waters = state.elements?.waters;
+  const to =
+    waters || state.structure
+      ? policy.spaces.find((s) => s.id === spaceId)?.exits.find((e) => e.name === exit)?.to
+      : undefined;
+  if (
+    to &&
+    state.structure?.some((part) => {
+      if (part.build?.interior !== to) return false;
+      const thing = findEntity(state.entities, part.id);
+      return (
+        !part.standingAt ||
+        !thing ||
+        thing.spaceId !== part.build.site ||
+        thing.damage?.fallen ||
+        thing.useCondition?.broken ||
+        thing.useCondition?.consumed ||
+        thing.heldBy ||
+        thing.containment?.containerId
+      );
+    })
+  )
+    return true;
   if (waters) {
-    const to = policy.spaces.find((s) => s.id === spaceId)?.exits.find((e) => e.name === exit)?.to;
     const back = returnExit(policy.spaces, spaceId, exit);
     if (
       waters.some((body) =>
