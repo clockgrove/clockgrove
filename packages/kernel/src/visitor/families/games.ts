@@ -30,6 +30,7 @@ import {
   type CharacterChoice,
   characterSeat,
   type GameMove,
+  leaveRound,
   quitting,
   settleMoves,
   settleTurn,
@@ -605,6 +606,7 @@ export function settleGames(
             : world.departed(player, game.space))
         )
           record({ action: "game-give-up", gameId, ...personOf(player) });
+    leaveRound(current(), moves, record);
     for (const option of gameOptions) option.settle?.(game, current(), world.time, actor, record);
     // What a closed round holds is settled first, though its players have left or agreed to stop since.
     if (roundClosed(current())) continue;

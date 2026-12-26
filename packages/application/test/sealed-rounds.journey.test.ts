@@ -621,6 +621,47 @@ it("settles all of a round whose own player leaves its space, and then goes on w
   ]);
 });
 
+it("ends a game whose closed round takes everyone out with the loss of each of them", async () => {
+  const settled = async (missing: string, players: Player[]) => {
+    const { world, clock, give } = await table({ ...night, missing }, never, players, {
+      game: { space: "beacon.hall", players: { min: 2, max: 3 } },
+      turns: { leaveOnExit: true },
+    });
+    for (const who of ["ada", "bo"] as const) await give(who, [north]);
+    await world.alarm(clock, CLOSES);
+    return world
+      .state()
+      .games!.ended.map(({ ending, players: all }) => [ending, all.map(({ result }) => result)]);
+  };
+  expect(await settled("hold", ["ada", "bo"])).toEqual([["gave-up", ["loss", "loss"]]]);
+  // Whoever gave nothing leaves too, which alone does not end it before the others have left.
+  expect(await settled("leave", ["ada", "bo", "cal"])).toEqual([
+    ["gave-up", ["loss", "loss", "loss"]],
+  ]);
+});
+
+it("keeps a round whose time is up in play until its orders settle, whoever an earlier one takes out", async () => {
+  const room = {
+    ...{ ...chess, space: "beacon.hall", players: { min: 2, max: 3 } },
+    turns: { acts: ["take", "drop", "move"], pieces: [AXE], leaveOnExit: true, phases: [night] },
+  };
+  const phase = { ...night, orders: { ...night.orders, most: 3 } };
+  const { world, clock, give, act, view, holder } = await table(phase, never, ["ada", "bo"], {
+    ...{ others: [room], turns: { pieces: ["beacon.lamp"] } },
+  });
+  await give("ada", [north, south, take(AXE)]);
+  const orders = { kind: "game-orders", gameId: "game-2", round: 1, orders: [take(AXE)] };
+  expect((await act("bo", orders)).refusal).toBeUndefined();
+  await world.alarm(clock, CLOSES);
+  expect(view("ada").lastRound!.outcomes.map(({ result }) => result)).toEqual([
+    "done",
+    "done",
+    "refused",
+  ]);
+  expect(holder(AXE)).toBe(PLAYERS.bo);
+  expect(world.state().games!.ended).toMatchObject([{ game: "chess", ending: "gave-up" }]);
+});
+
 it("keeps what every pick came to, and each player's own outcome, after the game it ends", async () => {
   const options = ["n", "s", "e"].map((id) => ({ id, name: id.repeat(448) }));
   const phase = { ...choosing, conflicts: "all", choose: { by: "pick", options } };

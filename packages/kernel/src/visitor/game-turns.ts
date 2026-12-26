@@ -16,7 +16,7 @@ import {
   samePerson,
   turnRefusal,
 } from "@clockgrove/domain";
-import { openRound, sealedView, settleRound } from "./sealed-rounds.js";
+import { openRound, roundDue, sealedView, settleRound } from "./sealed-rounds.js";
 
 type Character = NonNullable<NonNullable<GameDeclaration["turns"]>["characters"]>[number];
 export type CharacterChoice = (
@@ -40,8 +40,11 @@ export interface GameMove extends GamePerson {
   readonly kind: string;
   readonly duration: number;
   readonly together: boolean;
-  /** No act: whoever it names left the game's space between the moves around it, and so the game. */
-  readonly leaves?: true;
+  /**
+   * No act: whoever it names left the game's space between the moves around it, and so the game. In
+   * its own closed `round`, all who leave have left before the game goes on or ends.
+   */
+  readonly leaves?: "round" | "between";
 }
 
 export const unfinished = (game: GameDeclaration): GameOutcome => ({
@@ -310,6 +313,20 @@ export function settleMoves(
   return earned;
 }
 
+/** Records as gone everyone whom orders took out of the game's space before its closed round was settled. */
+export function leaveRound(
+  { gameId, players }: OpenGame,
+  moves: readonly GameMove[],
+  record: (fact: GameFact) => void,
+): void {
+  for (const player of players)
+    if (
+      player.status === "playing" &&
+      moves.some((move) => move.leaves === "round" && samePerson(move, player))
+    )
+      record({ action: "game-give-up", gameId, ...personOf(player) });
+}
+
 /** The games still open as `moves` leave them and their turns, for judging the move after them. */
 // package-export
 export function afterMoves(
@@ -324,24 +341,28 @@ export function afterMoves(
     const mine = moves.filter(({ gameId }) => gameId === one.gameId);
     const game = mine.length && declared.find(({ id }) => id === one.game);
     if (!game) return [one];
+    // What a closed round holds is settled before its game can end, and so is one whose time is up.
+    const closed = one.turn?.closed || (wallTime && roundDue(game, one, wallTime()));
     const isCharacter = (who: GamePerson) =>
       game.turns?.characters?.some(({ actorId }) => samePerson(who, characterSeat(actorId)));
     let games = { started: [], open: [one], ended: [], tables: [] } as GamesState;
+    const keep = (fact: GameFact) => {
+      games = applyGameFact(games, fact, time);
+    };
+    leaveRound(one, mine, keep);
+    if (quitting(game, games.open[0]!)) return closed ? games.open : [];
     // Whatever a character chooses, its turn is over: only how is left to the settlement.
     settleMoves(
       game,
-      one,
+      games.open[0]!,
       mine,
       time,
       (who) => isCharacter(who) || present(who),
       wallTime,
-      (fact) => {
-        games = applyGameFact(games, fact, time);
-      },
+      keep,
       () => false,
     );
     const [left] = games.open;
-    // What a closed round holds is settled before its game can end.
-    return !one.turn?.closed && quitting(game, left!) ? [] : [left!];
+    return !closed && quitting(game, left!) ? [] : [left!];
   });
 }

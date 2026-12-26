@@ -98,6 +98,7 @@ function departures(
   open: readonly OpenGame[],
   before: WorldState,
   after: WorldState,
+  inRound: (game: GameDeclaration, gameId: string) => boolean,
 ): readonly GameMove[] {
   const [was, is] = [before, after].map((state) => {
     const visitors = visitorsOf(state);
@@ -111,6 +112,7 @@ function departures(
   return open.flatMap(({ gameId, game: id, players }) => {
     const game = declared.find((one) => one.id === id);
     if (!game?.turns?.leaveOnExit || !game.space) return [];
+    const leaves = inRound(game, gameId) ? ("round" as const) : ("between" as const);
     return players
       .filter(
         (one) =>
@@ -125,7 +127,7 @@ function departures(
         kind: "game-give-up",
         duration: 0,
         together: false,
-        leaves: true as const,
+        leaves,
       }));
   });
 }
@@ -222,6 +224,12 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
       );
     };
     let turns = turned();
+    /** Whether a game's own closed round is this one, or is still to be settled after it. */
+    const inRound = (game: GameDeclaration, gameId: string) =>
+      gameId === open.gameId ||
+      after.state.games!.open.some(
+        (one) => one.gameId === gameId && roundDue(game, one, wallTime()) !== undefined,
+      );
 
     const { most, kinds } = phase.orders ?? { most: 0, kinds: [] };
     for (let at = 0; at < most; at += 1) {
@@ -259,6 +267,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
             turns,
             after.state,
             tried.after.state,
+            inRound,
           );
           const gameMoves = [...gone, ...(tried.done.gameMoves ?? [])];
           acts.push({ ...tried.done, gameMoves });
