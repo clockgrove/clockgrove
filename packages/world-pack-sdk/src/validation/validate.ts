@@ -1313,6 +1313,17 @@ export async function validateWorldPackSource(
     : null;
   if (visitorPolicy?.playerNeeds && !behaviorPolicy?.wellbeing)
     fail("INVALID_POLICY", `${visitorPolicyLoc}.playerNeeds`, "player needs require wellbeing");
+  if (visitorPolicy?.waters) {
+    const path = visitorPolicyLoc + ".waters";
+    if (!behaviorPolicy) fail("INVALID_POLICY", path, "water levels require a behavior policy");
+    const standing = new Set(
+      facts.filter(({ fact }) => fact === "water").map(({ subject }) => subject),
+    );
+    visitorPolicy.waters.forEach(({ spaceId }, i) => {
+      if (standing.has(spaceId))
+        fail("INVALID_POLICY", `${path}[${i}].spaceId`, "this place already has a water fact");
+    });
+  }
   const [clockPolicy] = clocks;
   if (clockPolicy === undefined)
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");

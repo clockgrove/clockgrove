@@ -37,7 +37,7 @@ Vitest timeouts are at least 30 s: its 5 s test and 1 s `expect.poll` defaults t
 
 ## Test tiers
 
-Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runs up to 3× slower). Tier 1, after merges to main: real-stack journeys, 60 s per file, 10 min total. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. A slow test never blocks a change (owner decision, 2026-12-23): the slowest are cut as their own work, never split, sharded or given a longer deadline; tests for new behaviour go in their own file within the same limit. Owner-approved allowances in `scripts/test-file-limit.json` retain tier totals.
+Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: checks, simulation, database and runtime contracts, 30 s per file (CI runs up to 3× slower). Tier 1, after merges to main: real-stack journeys, 60 s per file, in three shares of 10 min each. Tier 2, nightly Qualification: long runs, load curves, advisories, 60 min total. A slow test never blocks a change (owner decision, 2026-12-23): the slowest are cut separately, never split or given a longer deadline; tests for new behaviour go in their own file within the same limit. Owner-approved allowances in `scripts/test-file-limit.json` retain tier totals.
 
 - A new test opens with `// test-tier: 0`, `// test-seconds: 1.2`, `// test-claim: …` and, above tier 0, `// test-reason: …`; `//` plus two spaces continues a line. Some packages' older files stay in `test-tiers.json`.
 - Every config loads `scripts/test-file-limit.mjs`, which fails an undescribed file and reports one over its tier's budget (`scripts/test-file-limit.json`) in the log and GitHub's step summary. Config timeouts run 4× as hang guards, polls 2×; a test's own stays exact. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
@@ -50,7 +50,7 @@ Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: ch
 
 ### Timing artifacts
 
-Main's Tier 1 and Qualification runs upload `timings.json`, including failures, under **Artifacts**: `test-timings-tier1-<run_id>-<run_attempt>` or `test-timings-tier2-<run_id>-<run_attempt>-<job>[-<lane>]`.
+Main's Tier 1 and Qualification runs upload `timings.json`, including failures, under **Artifacts**: `test-timings-tier1-<run_id>-<run_attempt>-<share>` or `test-timings-tier2-<run_id>-<run_attempt>-<job>[-<lane>]`.
 
 Extract a red run's artifact into `after/`, the last green run's match into `before/`, then compare:
 
@@ -64,7 +64,7 @@ Output ranks per-file increases and lists changed toolchain versions. Partial ru
 
 ### Tier 1's time
 
-`scripts/ci/tier1-evidence.mjs` runs the package tests, not their `check` (Quality's job), beside the runtime suite, which sets the step's length on `availableParallelism() / 2` lanes, two on CI. Native files go first, each lane keeping its runtime; one file's `concurrent` tests run two worlds at once. Setup makes server and Workers together. The native bridge reuses sessions (10 backend starts a file, not 1,150), waits end on facts. A new tier 1 file adds its seconds across lanes.
+`scripts/ci/tier1-evidence.mjs` runs the package tests, not their `check` (Quality's job), beside the runtime suite, which sets the step's length on `availableParallelism() / 2` lanes, two on CI. Native files go first, each lane keeping its runtime; one file's `concurrent` tests run two worlds at once. The native bridge reuses sessions (10 backend starts a file, not 1,150), waits end on facts. `--share=1/3` deals files by `test-seconds`; share 1 adds the package tests.
 
 [word-budget]: # (81)
 

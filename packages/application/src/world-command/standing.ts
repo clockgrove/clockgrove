@@ -9,6 +9,7 @@ import {
 } from "@clockgrove/kernel";
 import { decodeCanonicalNode } from "../canonical-node.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
+import { computePayloadHash } from "../journal-verification.js";
 import { plainValue } from "../partition-state.js";
 import { visitorOf } from "../visitor/bodies.js";
 import { VISITOR_HEARING, VISITOR_TRANSITION } from "../visitor/events.js";
@@ -45,7 +46,7 @@ export function withStanding(
   let after = step.after;
   let state = step.state;
   const events = [...step.events];
-  const privateResponses: string[] = [];
+  const privateResponses: string[] = [...(step.privateResponses ?? [])];
   const caller = request.command.attribution;
   const { rousing } = installed.policy;
   const firstMark = rousing?.length ? firstRousing(rousing, step.events.map(semantic)) : undefined;
@@ -97,6 +98,30 @@ export function withStanding(
         payload.worldMembershipId === worldMembershipId &&
         payload.personaId === personaId,
     );
+    const lifted =
+      instruction.kind === "lift" &&
+      step.events.find((event) => {
+        if (event.type !== "lift.raised") return false;
+        if (event.causationId === cause) return true;
+        // An ordinary answer can complete a pending request after the helper becomes able.
+        const lift = borneBy(after.state, personaHolder(personaId), spaceId);
+        if (
+          !lift ||
+          !lift.bearers.some((b) => b.kind === "persona" && b.personaId === instruction.personaId)
+        )
+          return false;
+        const { payload } = semantic(event);
+        if (!isRecord(payload) || payload.objectId !== lift.objectId) return false;
+        return after.state.visitors?.some(
+          (partner) =>
+            partner.spaceId === spaceId &&
+            partner.personaId === instruction.personaId &&
+            computePayloadHash([visitorKey(partner), lift.objectId]) === boundLeader &&
+            (event.attribution.personaId === personaId
+              ? visitorKey(visitorOf(event.attribution)) === key
+              : visitorKey(visitorOf(event.attribution)) === visitorKey(partner)),
+        );
+      });
     const mark = body.steppedOut?.cause === cause ? undefined : firstMark;
     const response =
       endings.get(cause) ??
@@ -108,6 +133,7 @@ export function withStanding(
             ? { ended: "You can no longer act here." }
             : standingResponse(instruction, {
                 time,
+                lifted: !!lifted,
                 elapsed: time > from,
                 arrival: !!arrival,
                 sound: !!sound,
@@ -117,6 +143,7 @@ export function withStanding(
     const by =
       endings.get(cause)?.by ??
       mark?.event.eventId ??
+      (lifted ? lifted.eventId : undefined) ??
       (instruction.kind === "wait"
         ? instruction.perception === "sound"
           ? sound?.eventId

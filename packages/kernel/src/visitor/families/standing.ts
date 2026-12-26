@@ -15,6 +15,7 @@ export function standingResponse(
   instruction: StandingInstruction,
   trigger: {
     readonly time: bigint;
+    readonly lifted?: boolean;
     readonly elapsed: boolean;
     readonly exit?: string;
     readonly arrival: boolean;
@@ -22,6 +23,8 @@ export function standingResponse(
   },
 ) {
   switch (instruction.kind) {
+    case "lift":
+      return trigger.lifted ? { ended: "You lifted it together." } : undefined;
     case "follow":
       return trigger.exit
         ? { type: "visitor.move", payload: { schemaVersion: 1, exit: trigger.exit } }
