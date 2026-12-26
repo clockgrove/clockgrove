@@ -1,4 +1,5 @@
 import {
+  type GameCondition,
   type GameDeclaration,
   type HoldingDeclaration,
   type HoldingPiece,
@@ -40,7 +41,26 @@ export function checkHoldingGames(
 ): void {
   for (const game of games) {
     const decks = holdings?.filter((deck) => deck.game === game.id && deck.piles) ?? [];
+    function check(condition: GameCondition, pile?: string): void {
+      if (condition.is === "any" || condition.is === "all")
+        return condition.of.forEach((child) => check(child, pile));
+      if (condition.is === "not") return check(condition.of, pile);
+      if (condition.is !== "move-is" && condition.is !== "player-laid") return;
+      const target = condition.is === "player-laid" ? condition.pile : pile;
+      const ids = condition.is === "player-laid" ? [condition.piece] : condition.pieces;
+      if (
+        !decks.some(
+          (deck) =>
+            (target === undefined || deck.piles?.some((one) => one.id === target)) &&
+            ids.every((id) => deck.pieces.some((piece) => piece.id === id)),
+        )
+      )
+        fail(CODE, path, `expected pieces of one table pile for ${game.id}`);
+    }
+    for (const point of game.score?.points ?? []) check(point.when);
+    for (const ending of game.endings) check(ending.when);
     for (const rule of game.actRules ?? []) {
+      check(rule.when, rule.pile);
       const card = rule.act === "lay" || rule.act === "draw-card";
       if (card ? !decks.length : !game.turns?.acts.includes(rule.act))
         fail(CODE, path, `unknown act in rule ${rule.id}`);

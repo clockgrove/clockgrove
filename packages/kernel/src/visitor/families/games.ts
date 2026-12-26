@@ -142,6 +142,14 @@ function asksForPiece(condition: GameCondition): boolean {
   return condition.is === "player-holds-piece";
 }
 
+function withStartPiece(dealt: PiecesOf | undefined): PiecesOf {
+  return (player, open) => {
+    const hand = dealt?.(player, open);
+    const role = ownStart(open, player)?.holding;
+    return role ? new Set([...(hand ?? []), role.id]) : hand;
+  };
+}
+
 /** Check the acting player's conditions against the locked state before the act. */
 export function gameActRefusal(
   declaration: GameDeclaration,
@@ -153,11 +161,7 @@ export function gameActRefusal(
   pile?: string,
   move?: readonly string[],
 ) {
-  const pieces: PiecesOf = (who, open) => {
-    const role = ownStart(open, who)?.holding;
-    const hand = held(who, open);
-    return role ? new Set([...(hand ?? []), role.id]) : hand;
-  };
+  const pieces = withStartPiece(held);
   for (const rule of declaration.actRules ?? []) {
     if (rule.act !== act || (rule.pile !== undefined && rule.pile !== pile)) continue;
     if (!holdsFor(rule.when, world, { player, game, pieces, ...(move && { move }) }))
@@ -530,12 +534,7 @@ export function settleGames(
     }
   }
 
-  const dealtPieces = world.dealt?.(games);
-  const pieces: PiecesOf = (player, open) => {
-    const hand = dealtPieces?.(player, open);
-    const role = ownStart(open, player)?.holding;
-    return role ? new Set([...(hand ?? []), role.id]) : hand;
-  };
+  const pieces = withStartPiece(world.dealt?.(games));
   const claimedFirst = (games?.open ?? []).toSorted(
     (one, two) =>
       Number(two.gameId === world.tried?.gameId) - Number(one.gameId === world.tried?.gameId),

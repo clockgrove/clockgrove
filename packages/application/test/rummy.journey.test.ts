@@ -62,9 +62,21 @@ it("plays a hand of rummy with a named refusal and ordered piles", async () => {
           {
             id: "end",
             name: "End",
-            how: "Reach 14.",
+            how: "Score and discard your last card.",
             says: "Done.",
-            when: { is: "score", atLeast: 14 },
+            when: {
+              is: "all",
+              of: [
+                { is: "score", atLeast: 7 },
+                {
+                  is: "not",
+                  of: {
+                    is: "any",
+                    of: cards.map((piece) => ({ is: "player-holds-piece", piece })),
+                  },
+                },
+              ],
+            },
             result: "win",
           },
         ],
@@ -121,7 +133,12 @@ it("plays a hand of rummy with a named refusal and ordered piles", async () => {
   expect((await act("cal", draw("discard"))).code).toBe("not-playing");
   await play("ada", draw("discard"));
   expect(deck().hands[0]!.pieces).toEqual(["9S", "3S"]);
-  await play("bo", lay("reserve", "2C"));
+  const hidden = await play("bo", lay("reserve", "2C"));
+  expect(
+    JSON.stringify(
+      hidden.filter((event) => event.type !== "visitor.holding").map((event) => event.payload),
+    ),
+  ).not.toContain("2C");
   expect(view("ada")?.tables?.[0]?.piles).toEqual([
     { id: "draw", face: "down", count: 1 },
     { id: "meld", face: "up", count: 3, pieces: meld.map((id) => ({ id, name: id })) },
@@ -136,4 +153,10 @@ it("plays a hand of rummy with a named refusal and ordered piles", async () => {
   await play("bo", draw("meld"));
   expect(deck().hands[1]!.pieces).toEqual(["5H", "7S"]);
   expect(score()).toBe(7);
+  for (const piece of ["2C", "3S", "9S"]) await play("ada", lay("discard", piece));
+  expect(world.state().games?.ended[0]).toMatchObject({
+    ending: "end",
+    players: [{ score: 7, result: "win" }, { score: 0 }],
+  });
+  expect(world.state().privateHoldings).toBeUndefined();
 });
