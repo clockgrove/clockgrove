@@ -16,7 +16,7 @@ node packages/simulator/cli/clockgrove.mjs pack make --pack <dir> --record <made
 
 The seed is a nonnegative whole number. Every choice comes from one kernel
 [named random stream](../../kernel/docs/random-streams.md), `parts`, seeded with the canonical
-`[maker version, generator id, generator version, seed]`. A draw of `n` choices takes the raw value as
+`[layout version, generator id, generator version, seed]`. A draw of `n` choices takes the raw value as
 an unsigned 32-bit integer modulo `n`. In order, the draws choose:
 
 1. The number of places, from `places`.
@@ -26,11 +26,13 @@ an unsigned 32-bit integer modulo `n`. In order, the draws choose:
    any earlier place under `any`. The join is one whose `exit` the parent does not already use.
 3. For each place, the number of things it holds, then each thing's part.
 
-The made pack is the generator pack without its generator policy. To it the maker adds:
+Layout version 1 keeps the original draws. The maker replaces the generator with:
 
 - one space per place, a fixed 2 m × 1 m room frame;
 - one actor per thing, at (100, 100) in its place;
-- the visitor policy `<id>.visitors`, whose win is entering the last place;
+- a living-only guest policy for one player and a play clock;
+- Orchard needs rates at the pack interval if behavior is absent;
+- the world-start game `journey`, won at the last place;
 - `manifest.facts`, every part fact recorded `confirmed`;
 - the seed projection hash.
 
@@ -46,7 +48,7 @@ A made world passes the checks an authored world passes, in order:
 2. Every thing and place has every fact of its kind: `MISSING_FACTS` at `facts.<subject>`. A
    missing fact is never proposed.
 3. It builds and seeds (`seedGenesis`).
-4. Its goal can be reached: the [winnability check](private-game.md#check-winnability).
+4. It passes [living winnability](../../world-toolchain/docs/distribution.md#checking-a-living-game) for `journey`, including the trap check.
 5. Its shortest win meets `requires.walkthrough`: `REQUIREMENT_UNMET`.
 
 A join that cannot be placed refuses `NO_JOIN`. When a seed fails, the maker records the seed and
@@ -68,7 +70,7 @@ record, `made-world.json` (`clockgrove.made-world`, version 1):
 | `pack: { id, version, contentHash }` | The generator pack's build |
 | `asked`, `skipped` | The seed asked for, and each `{ seed, refusal }` skipped before `seed` |
 | `placed` | Why each place and thing is there: `{ subject, part, why, draw }`, the part, the rule that placed it and the draw that chose it |
-| `walkthrough` | The shortest win the check found |
+| `walkthrough` | Solo moves in order, each `{kind: "move", exit}` |
 | `world: { contentHash, bundleHash }` | The made world's build and genesis |
 
 Replay (`--record`) needs only the generator pack and the record. It remakes the world from the
@@ -79,3 +81,12 @@ at `record`. Usage errors exit 2: neither or both of `--seed` and `--record` (`M
 an existing `--out` (`OUT_EXISTS`).
 
 [word-budget]: # (224)
+
+## Tower replay
+
+Maker 2 changes the pack and genesis hashes because play time, behavior and the game are part of the build.
+Player 1 still climbs with two to four `up` moves. The living game records a win at `arrival` and stops
+the private world. Blocked climbs report `TRAP` because the checker finds a reachable position without
+a route to the goal. The seed and move choices stay the same.
+
+[word-budget]: # (74)

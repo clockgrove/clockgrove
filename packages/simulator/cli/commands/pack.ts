@@ -21,7 +21,6 @@ import { type PackFiles, readableSdkSource, readPackDirectory, sdkSource } from 
 import { buildPorts, packPorts, ports as simulatorPorts } from "../ports.js";
 import { readingOption } from "../reading.js";
 import { knowledge } from "./knowledge.js";
-import { make } from "./make.js";
 import { winnability, worstCaseWinnability } from "./winnability.js";
 
 const validate: CommandSpec = {
@@ -204,5 +203,4 @@ export const PACK_COMMANDS: ReadonlyMap<string, CommandSpec> = new Map([
   ["pack winnability-worst-case", worstCaseWinnability],
   ["pack build", packBuildCommand(() => buildPorts(process.env))],
   ["pack test", test],
-  ["pack make", make],
 ]);

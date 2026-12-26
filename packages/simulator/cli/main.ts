@@ -53,8 +53,8 @@ export async function runCli(
   }
 }
 
-export function main(argv: readonly string[]): Promise<number> {
-  return runCli(argv, COMMANDS, {
+export function main(argv: readonly string[], commands: CommandTable = COMMANDS): Promise<number> {
+  return runCli(argv, commands, {
     stdout: (bytes) => void process.stdout.write(bytes),
     stderr: (text) => void process.stderr.write(text),
   });

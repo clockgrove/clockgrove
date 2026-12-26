@@ -5,7 +5,9 @@ import {
   initializeNamedRandomStreams,
 } from "@clockgrove/kernel";
 import {
+  BEHAVIOR_POLICY_TYPE,
   buildWorldPack,
+  CLOCK_POLICY_TYPE,
   checkFacts,
   decodeResource,
   encodeResource,
@@ -18,15 +20,18 @@ import {
   WORLD_GENERATOR_TYPE,
   type WorldGenerator,
 } from "@clockgrove/world-pack-sdk";
-import { previewSeedProjection, seedGenesis } from "../src/index.js";
-import type { Refusal } from "./envelope.js";
+import { previewSeedProjection, type SeedGenesisValue, seedGenesis } from "../src/index.js";
+import type { Outcome, Refusal } from "./envelope.js";
 import type { SdkSource } from "./pack-source.js";
 import { packPorts, ports } from "./ports.js";
-import { checkWinnability } from "./winnability.js";
+
+export type CheckMadeGame = (source: MadeSource, seed: SeedGenesisValue) => Promise<Outcome>;
 
 export const MADE_WORLD_KIND = "clockgrove.made-world";
 /** The version of the making rules below; a change to how a seed becomes a world raises it. */
-export const MAKER_VERSION = 1;
+export const MAKER_VERSION = 2;
+// Changing how we play a layout must not redraw its rooms or exits.
+const LAYOUT_VERSION = 1;
 const STREAM = "parts";
 
 type Json = Record<string, unknown>;
@@ -73,6 +78,7 @@ interface Base {
   readonly source: SdkSource;
   readonly generator: WorldGenerator;
   readonly entry: Json;
+  readonly interval: bigint;
   readonly pack: MadeWorldRecord["pack"];
 }
 
@@ -113,7 +119,12 @@ async function readBase(source: SdkSource): Promise<Base | Refusal> {
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) return built.error;
   const { packId, version, contentHash } = built.value.artifact;
-  return { source, ...found, pack: { id: packId, version, contentHash } };
+  return {
+    source,
+    ...found,
+    interval: validated.value.clockPolicy.decisionIntervalMs,
+    pack: { id: packId, version, contentHash },
+  };
 }
 
 /** Draws from the one stream a seed starts; every choice a seed makes comes from here. */
@@ -121,7 +132,7 @@ function chooser(generator: WorldGenerator, seed: number) {
   let state: NamedRandomState = initializeNamedRandomStreams(
     {
       version: 1,
-      seed: canonicalSerialize([MAKER_VERSION, generator.id, generator.version, seed]),
+      seed: canonicalSerialize([LAYOUT_VERSION, generator.id, generator.version, seed]),
     },
     [STREAM],
   );
@@ -232,6 +243,32 @@ async function compose(base: Base, seed: number) {
     resources[path] = bytes;
     list.push({ id, version: 1, path, sha256: await ports.sha256(bytes) });
   };
+  let hasBehavior = false;
+  for (const entry of policies) {
+    const path = entry.path as string;
+    const value = decodeResource(resources[path]!, path) as Json;
+    if (value.type === BEHAVIOR_POLICY_TYPE) hasBehavior = true;
+    if (value.type === CLOCK_POLICY_TYPE) {
+      resources[path] = encodeResource({ ...value, time: "play" });
+      entry.sha256 = await ports.sha256(resources[path]);
+    }
+  }
+  if (!hasBehavior) {
+    // Use Orchard's baseline needs at the generator's decision interval.
+    await add(policies, `${generator.id}.behavior`, `policies/${generator.id}.behavior.json`, {
+      type: BEHAVIOR_POLICY_TYPE,
+      policy: {
+        schemaVersion: 1,
+        version: "generated-1",
+        decisionIntervalMs: base.interval,
+        hungerPerInterval: 100,
+        wetnessPerInterval: 100,
+        dryingPerInterval: 100,
+        hungerWeight: 5000,
+        shelterWeight: 5000,
+      },
+    });
+  }
   const spaceEntries = [...(manifest.spaces as Json[])];
   for (const space of spaces)
     await add(spaceEntries, space.id, `spaces/${space.id}.json`, room(space.id));
@@ -265,7 +302,30 @@ async function compose(base: Base, seed: number) {
       name: part.name,
       description: part.description,
     })),
-    game: { win: { kind: "moved", spaceId: goal } },
+    livingOnly: true,
+    sharedGuests: true,
+    maximumPlayers: 1,
+    games: [
+      {
+        id: "journey",
+        name: "Journey",
+        about: "Reach the last place.",
+        space: spaces[0]!.id,
+        players: { min: 1, max: 1 },
+        start: { on: "world" },
+        endings: [
+          {
+            id: "arrival",
+            name: "Arrival",
+            how: "Reach the last place.",
+            says: "You made it.",
+            result: "win",
+            when: { is: "player-in", space: goal },
+            world: "stops",
+          },
+        ],
+      },
+    ],
   });
   manifest.spaces = spaceEntries;
   manifest.actors = actorEntries;
@@ -282,7 +342,7 @@ async function compose(base: Base, seed: number) {
 }
 
 /** The checks an authored world passes, in order: valid, every thing and place with facts, winnable. */
-async function check(base: Base, source: MadeSource) {
+async function check(base: Base, source: MadeSource, checkGame: CheckMadeGame) {
   const validated = await validateWorldPack(source, packPorts);
   if (!validated.ok) throw new Refused(validated.error);
   const path = `policies/${base.generator.id}.visitors.json`;
@@ -303,17 +363,14 @@ async function check(base: Base, source: MadeSource) {
     ports,
   );
   if (!seeded.ok) throw new Refused(seeded.error);
-  const outcome = checkWinnability({
-    state: seeded.value.bundle.state,
-    policy: {
-      ...policy,
-      spaceDefinitions: validated.value.spaces,
-      ...(validated.value.facts ? { facts: validated.value.facts } : {}),
-    },
-  });
+  const outcome = await checkGame(source, seeded.value);
   if (outcome.status !== "ok")
     throw new Refused(outcome.refusal ?? refusal("UNWINNABLE", "game", "the world cannot be won"));
-  const { walkthrough } = outcome.result as { walkthrough: unknown[] };
+  // The record describes one player's inputs. Seating belongs to the checker.
+  const { walkthrough: route } = outcome.result as {
+    walkthrough: { player: number; kind: string; exit: string }[];
+  };
+  const walkthrough = route.map(({ kind, exit }) => ({ kind, exit }));
   const bounds = base.generator.requires.walkthrough;
   if (bounds && (walkthrough.length < bounds.min || walkthrough.length > bounds.max))
     throw new Refused(
@@ -342,7 +399,11 @@ const refusedBy = (error: unknown) => {
  * is skipped and recorded, and the next seed is tried, up to the generator's `attempts` seeds in all;
  * only a world that passes every check is returned.
  */
-export async function makeWorld(pack: SdkSource, seed: number): Promise<MakeResult> {
+export async function makeWorld(
+  pack: SdkSource,
+  seed: number,
+  checkGame: CheckMadeGame,
+): Promise<MakeResult> {
   const base = await readBase(pack);
   if (!("generator" in base)) return { ok: false, refusal: base, skipped: [] };
   const skipped: SkippedSeed[] = [];
@@ -351,7 +412,7 @@ export async function makeWorld(pack: SdkSource, seed: number): Promise<MakeResu
     if (!Number.isSafeInteger(tried)) break;
     try {
       const { source, placed } = await compose(base, tried);
-      const { walkthrough, world } = await check(base, source);
+      const { walkthrough, world } = await check(base, source, checkGame);
       const record: MadeWorldRecord = {
         kind: MADE_WORLD_KIND,
         version: 1,

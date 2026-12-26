@@ -23,10 +23,14 @@ import {
   decodePrivacyCeiling,
 } from "../../contracts/src/index.js";
 import { perceptionPolicyOf } from "../../kernel/src/index.js";
-import { readableSdkSource, readPackDirectory } from "../../simulator/cli/pack-source.js";
+import {
+  readableSdkSource,
+  readPackDirectory,
+  type SdkSource,
+} from "../../simulator/cli/pack-source.js";
 import { packPorts, ports } from "../../simulator/cli/ports.js";
 import { seededPack } from "../../simulator/src/genesis.js";
-import { behaviorPackOf, seedGenesis } from "../../simulator/src/index.js";
+import { behaviorPackOf, type SeedGenesisValue, seedGenesis } from "../../simulator/src/index.js";
 import {
   buildWorldPack,
   decodeResource,
@@ -57,7 +61,11 @@ export async function playWorld(directory: string) {
     ports,
   );
   if (!seed.ok) return seed;
-  const pack = seededPack(seed.value)!;
+  return seededPlayWorld(source, seed.value);
+}
+
+export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
+  const pack = seededPack(seed)!;
   if (pack.rules.length)
     return {
       ok: false,
@@ -67,7 +75,7 @@ export async function playWorld(directory: string) {
         message: "Living checks cannot settle post-commit pack rules.",
       },
     } as const;
-  const bundle = seed.value.bundle;
+  const bundle = seed.bundle;
   const behavior = behaviorPackOf(pack, bundle.artifact);
   const policies = pack.policies.map(({ id, version, path }) => ({
     id,

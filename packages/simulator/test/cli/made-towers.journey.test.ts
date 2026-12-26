@@ -7,6 +7,8 @@ import {
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { checkMadeGame } from "../../../world-toolchain/src/living-checks.js";
+import { seededPlayWorld } from "../../../world-toolchain/src/play-world.js";
 import {
   type MadeSource,
   type MadeWorldRecord,
@@ -16,14 +18,16 @@ import {
 } from "../../cli/make-world.js";
 import { readableSdkSource, readPackDirectory } from "../../cli/pack-source.js";
 import { packPorts, ports } from "../../cli/ports.js";
-import { createPrivateGameWorld, type GameAction, seedGenesis } from "../../src/index.js";
+import { seedGenesis } from "../../src/index.js";
 import { sha256Hex } from "../fixtures/lamp-hall.js";
 
 const TOWER = join(import.meta.dirname, "../fixtures/tower");
-const issuer = { issue: () => ({ gameId: "tower-game", guestId: "tower-guest" }) };
+// Before the switch, each successful seed took this many "up" moves.
+// A dot skipped that seed. Request 99 reached seed 100.
+const climbs =
+  "..432244.22222243..322...2..23..4...4.2..2.42...2322...32324.3...3...2..2.4.3.42.4.2...2.2.323.424..2";
 
-/** Plays the made world's recorded walkthrough from entry, as a guest would, and returns the last answer. */
-async function play(source: MadeSource, walkthrough: readonly unknown[]) {
+async function play(source: MadeSource, walkthrough: readonly { exit: string }[]) {
   const validated = await validateWorldPack(source, packPorts);
   const built = await buildWorldPack(source, packPorts);
   if (!validated.ok || !built.ok) throw new Error("a made world must build");
@@ -32,21 +36,19 @@ async function play(source: MadeSource, walkthrough: readonly unknown[]) {
     ports,
   );
   if (!seeded.ok) throw new Error("a made world must seed");
-  const path = "policies/tower.maker.visitors.json";
-  const world = createPrivateGameWorld(
-    {
-      state: seeded.value.bundle.state,
-      policy: {
-        ...parseVisitorPolicy(decodeResource(source.resources[path]!, path)),
-        spaceDefinitions: validated.value.spaces,
-      },
-    },
-    issuer,
-  );
-  const game = world.start(issuer);
-  let answer: unknown = game.read();
-  for (const action of walkthrough) answer = game.act(action as GameAction);
-  return answer as { outcome?: string };
+  const world = seededPlayWorld(source, seeded.value);
+  if (!world.ok) throw new Error(world.error.message);
+  expect(world.policy).toMatchObject({ livingOnly: true, sharedGuests: true, maximumPlayers: 1 });
+  expect(world.policy.game).toBeUndefined();
+  let step = await world.act(world.initial, 1, "visitor.join", {});
+  for (const move of walkthrough) {
+    if (!step.position) throw new Error("guest could not advance");
+    expect(step.position.document.state.games?.ended ?? []).toEqual([]);
+    step = await world.act(step.position, 1, "visitor.move", { exit: move.exit });
+  }
+  expect(step.position?.document.state.games?.ended).toMatchObject([
+    { game: "journey", ending: "arrival", players: [{ result: "win" }] },
+  ]);
 }
 
 const bytesOf = (source: MadeSource, record: MadeWorldRecord) =>
@@ -73,7 +75,7 @@ it("makes 100 small towers from seeds without a model, and every one offered is 
   let offered = 0;
   let skipped = 0;
   for (let seed = 0; seed < 100; seed += 1) {
-    const made = await makeWorld(pack, seed);
+    const made = await makeWorld(pack, seed, checkMadeGame);
     if (!made.ok) {
       // Never offered: every stated attempt was checked and skipped.
       expect(made.refusal.code).toBe("NO_SOUND_WORLD");
@@ -91,7 +93,15 @@ it("makes 100 small towers from seeds without a model, and every one offered is 
       Array.from({ length: record.seed - seed }, (_, index) => seed + index),
     );
     skipped += record.skipped.length;
-    expect((await play(source, record.walkthrough)).outcome).toBe("won");
+    let accepted = seed;
+    while (climbs[accepted] === ".") accepted++;
+    expect(record.seed).toBe(accepted);
+    const moves = Array.from({ length: Number(climbs[accepted]) }, () => ({
+      kind: "move",
+      exit: "up",
+    }));
+    expect(record.walkthrough).toEqual(moves);
+    await play(source, moves);
 
     // Every place and thing says why it is there, and its words were written in the pack.
     const policy = parseVisitorPolicy(
@@ -105,7 +115,7 @@ it("makes 100 small towers from seeds without a model, and every one offered is 
 
     if (seed < 10) {
       // The same pack, generator and seed make the same world, byte for byte; the record alone replays it.
-      const again = await makeWorld(pack, seed);
+      const again = await makeWorld(pack, seed, checkMadeGame);
       if (!again.ok) throw new Error("the same seed must make the same world");
       expect(bytesOf(again.source, again.record)).toEqual(bytesOf(source, record));
       const recorded = decodeResource(encodeResource(record), "made-world.json") as MadeWorldRecord;
@@ -114,12 +124,12 @@ it("makes 100 small towers from seeds without a model, and every one offered is 
       expect(madeFiles(replayed.source)).toEqual(madeFiles(source));
     }
   }
-  expect(offered).toBeGreaterThanOrEqual(90);
+  expect(offered).toBe(100);
   expect(skipped).toBeGreaterThan(0);
   expect(fetch).not.toHaveBeenCalled();
 
   // A replay of a record whose generator version the pack no longer has is refused.
-  const first = await makeWorld(pack, 9);
+  const first = await makeWorld(pack, 9, checkMadeGame);
   if (!first.ok) throw new Error("seed 9 makes a tower");
   const stale = { ...first.record, generator: { id: "tower.maker", version: "0.9.0" } };
   expect(await replayMadeWorld(pack, stale)).toMatchObject({
@@ -141,6 +151,7 @@ it("makes 100 small towers from seeds without a model, and every one offered is 
   const unfinished = await makeWorld(
     { ...pack, manifest, resources: { ...pack.resources, "policies/generator.json": bytes } },
     0,
+    checkMadeGame,
   );
   expect(unfinished).toMatchObject({ ok: false, refusal: { code: "NO_SOUND_WORLD" } });
   if (unfinished.ok) return;
