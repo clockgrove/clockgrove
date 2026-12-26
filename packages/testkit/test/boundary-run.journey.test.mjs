@@ -4,12 +4,12 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { it } from "vitest";
-import { scanDependencies, withBoundaryRun } from "../../scripts/boundary-run.mjs";
-import { runtimeClockProblems } from "../../scripts/check-runtime-clock.mjs";
-import { assertCloudflareBoundary } from "../../scripts/cloudflare-boundaries.mjs";
+import { scanDependencies, withBoundaryRun } from "../../../scripts/boundary-run.mjs";
+import { runtimeClockProblems } from "../../../scripts/check-runtime-clock.mjs";
+import { assertCloudflareBoundary } from "../../../scripts/cloudflare-boundaries.mjs";
 
 it("shares parses across clock and Cloudflare checks and scans only identical requests once", async () => {
-  const root = path.resolve(import.meta.dirname, "../..");
+  const root = path.resolve(import.meta.dirname, "../../..");
   const files = ["one", "two"].map((name) => [
     `apps/runtime/src/${name}.ts`,
     "Date.now(); type State = DurableObjectState;",

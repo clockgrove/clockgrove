@@ -64,7 +64,6 @@ export default defineConfig({
           environment: "node",
           include: [
             "tests/ci/regressions.test.mjs",
-            "tests/ci/boundary-run.journey.test.mjs",
             "tests/ci/browser-host.journey.test.mjs",
             "tests/ci/distributed-long-run.test.mjs",
             "tests/ci/qualify-distributed-manifests.test.mjs",
