@@ -117,6 +117,7 @@ export interface GameTable {
 }
 
 export interface EndedGame {
+  readonly revealKnowledge?: true;
   readonly gameId: string;
   readonly game: string;
   /** The declared ending's id, or how it ended without one. */
@@ -202,6 +203,7 @@ const tableSchema = z.strictObject({
   complete: z.boolean(),
 });
 const endedFields = {
+  revealKnowledge: z.literal(true).optional(),
   gameId: id,
   game: id,
   ending: id,
