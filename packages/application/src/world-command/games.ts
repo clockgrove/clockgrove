@@ -46,7 +46,7 @@ import {
 } from "../world-continuation.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { GameTableForgottenError } from "./errors.js";
-import { headOf } from "./record.js";
+import { headOf, worldReactionDispatches } from "./record.js";
 import {
   KERNEL_EVENT_PRIVACY_CLASS,
   type LockedPartitionState,
@@ -335,6 +335,8 @@ export function withGames(
   return {
     ...act,
     events: all,
+    // The act's one dispatch counts what it did to the games too.
+    ...(act.dispatches?.length && { dispatches: worldReactionDispatches(request, all) }),
     state: next,
     ...(commit && { rowChanges: commit.rowChanges }),
     ...(clockPolicy && { clockPolicy }),

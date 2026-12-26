@@ -2,15 +2,24 @@
 // test-seconds: 10
 // test-claim: A shared carry is a departure to whoever follows one of its bearers and an arrival to whoever
 //   waits where it goes, and the recorded journey replays to the same state.
-import { verifyPartitionReplay } from "@clockgrove/application";
+import { executeWorldCommand, verifyPartitionReplay } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { PostgreSqlArtifactStore, type PostgreSqlClient } from "@clockgrove/persistence";
+import {
+  PostgreSqlArtifactStore,
+  type PostgreSqlClient,
+  PostgreSqlWorldCommandJournal,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { perceptionReplayPorts } from "../src/perceptions.js";
-import { visitorFixture } from "./visitor-fixture.js";
-import { type DatabaseFixture, withClient } from "./world-fixture.js";
+import { settledReactions, visitorFixture } from "./visitor-fixture.js";
+import {
+  advanceCommand,
+  commandRequest,
+  type DatabaseFixture,
+  withClient,
+} from "./world-fixture.js";
 
 const person = (name: string) => ({
   principalId: decodeOpaqueId(name, "PrincipalId"),
@@ -21,7 +30,8 @@ const [ada, bo, cal, dee] = [person("reader"), person("bo"), person("cal"), pers
 
 it("follows and meets players who carry a thing together", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const { sql, submit, target, route, authorization } = await visitorFixture(fixture, "bearing");
+    const { sql, submit, target, route, authorization, provisioned, visitors } =
+      await visitorFixture(fixture, "bearing");
     for (const { principalId, worldMembershipId, personaId } of [bo, cal, dee])
       await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','${principalId}');
  INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
@@ -67,7 +77,37 @@ it("follows and meets players who carry a thing together", async () => {
       ["VisitorTransition", "reader", "walk:event:0", "beacon.hall"],
     ]);
 
+    const time = BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states"));
+    await act("dee-down", dee, "south");
+    await stand("search", dee, { kind: "task", task: "touch" });
+    await stand("rest", ada, { kind: "until", time: `${time + 1000n}` });
+
     await withClient(fixture.environment, async (client: PostgreSqlClient) => {
+      const policy = {
+        ...visitors.policy,
+        entities: visitors.policy.entities.map((item) =>
+          item.id === "beacon.hammer" ? { ...item, discoverBy: "touch" as const } : item,
+        ),
+      };
+      const tick = advanceCommand(provisioned.world, "tick", time + 1000n, null);
+      await executeWorldCommand(commandRequest(provisioned, tick), {
+        journal: new PostgreSqlWorldCommandJournal(client),
+        behavior: { ...provisioned.behavior, visitorPolicyFor: async () => policy },
+      });
+      // Every reaction is delivered: the count takes in what the instructions did, and passes over what
+      // Dee privately found by touch before Ada's wait ended.
+      const acts = JSON.parse(
+        await sql(
+          "SELECT json_agg(json_build_array(event_type,privacy_class) ORDER BY partition_sequence) FROM clockgrove.events WHERE command_id='tick'",
+        ),
+      );
+      expect(acts.slice(-2)).toEqual([
+        ["visitor.sense", "operator_evidence"],
+        ["visitor.standing", "public_scene"],
+      ]);
+      expect(await settledReactions(sql, client)).toEqual(
+        ["ask", "agree", "carry", "back", "tick"].map((key) => `${key} consumed`),
+      );
       const verifier = {
         ...authorization,
         principalId: decodeOpaqueId(`system:world:${target.worldId}`, "PrincipalId"),

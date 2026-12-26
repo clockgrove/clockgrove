@@ -19,7 +19,7 @@ import { expect, it } from "vitest";
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { perceptionReplayPorts, recordCommittedPerceptions } from "../src/perceptions.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
-import { visitorFixture } from "./visitor-fixture.js";
+import { settledReactions, visitorFixture } from "./visitor-fixture.js";
 import {
   advanceCommand,
   commandRequest,
@@ -131,6 +131,7 @@ async function play(fixture: DatabaseFixture, byHand: boolean) {
         ),
       },
       // The rule pass is told of the whole command, though its receipt withholds what Ada did.
+      settled: await settledReactions(sql, client),
       told:
         listened!.unshown?.partitionSequence ?? listened!.result.events.at(-1)!.partitionSequence,
       head,
@@ -150,5 +151,11 @@ it("does by instruction all that the same acts do by hand", async () => {
     ]),
   });
   expect(told.facts).toEqual(hand.facts);
+  expect(told.settled).toEqual(
+    ["hail", "bo-north", "tick", "tock"].map((key) => `${key} consumed`),
+  );
+  expect(hand.settled).toEqual(
+    ["hail", "ada-north", "tick", "tock"].map((key) => `${key} consumed`),
+  );
   expect([hand.told, told.told]).toEqual([hand.head, told.head]);
 });

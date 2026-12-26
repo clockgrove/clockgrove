@@ -304,8 +304,8 @@ export function withStanding(
     state,
     events,
     privateResponses,
-    // A command has one dispatch, whichever of its acts the world reacts to.
-    ...(responses.some((act) => act.dispatches?.length) && {
+    // A command has one dispatch, whichever of its acts the world reacts to, and it counts them all.
+    ...([step, ...responses].some((act) => act.dispatches?.length) && {
       dispatches: worldReactionDispatches(request, events),
     }),
     ...(startingThings.size > 0 && { startingThings }),
