@@ -36,7 +36,7 @@ const policy = {
   game: { harm: true },
 };
 
-function session(harm = true, steppedOutBody = "out") {
+function session(harm = true, offer = false) {
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
   const coat = { objectId: "coat", spaceId: "zone", pose, archetypeId };
@@ -55,9 +55,21 @@ function session(harm = true, steppedOutBody = "out") {
   start = recordHolder(start, "coat" as never, { kind: "persona", personaId: "pat" as never });
   const initial = createWorldState({
     ...start,
+    ...(offer && {
+      trades: [
+        {
+          tradeId: "swap",
+          personaId: "pat",
+          toPersonaId: "sam",
+          give: { objectId: "coat" },
+          want: { objectId: "shelter-10000" },
+          deadline: 86_400_000n as never,
+        },
+      ],
+    }),
     visitors: start.visitors!.map((b) => (b.personaId === "doc" ? { ...b, knowHow: ["aid"] } : b)),
   });
-  const installed = { ...policy, steppedOutBody, game: harm ? policy.game : {} };
+  const installed = { ...policy, game: harm ? policy.game : {} };
   let document = new LivePartition({
     state: initial,
     schedules,
@@ -166,6 +178,7 @@ function session(harm = true, steppedOutBody = "out") {
   return {
     run,
     body,
+    offers: () => document.state.trades?.map(({ tradeId }) => tradeId),
     advance: (targetTime: bigint) =>
       run("pat", { targetTime, maxInputs: 1000, maxEvents: 1000 }, undefined, "world.advance"),
   };
@@ -242,31 +255,14 @@ it("requires lasting consent and a fresh personal fatal warning", async () => {
   expect((await run("pat", {}, undefined, "visitor.leave")).refusal?.code).toBe("policy-denied");
 });
 
-it("suspends absence and resumes in the saved room", async () => {
-  const { run, advance, body } = session();
-  await run("pat", { kind: "step-out" });
-  expect(body().spaceId).toBeNull();
-  expect((await run("pat", {}, undefined, "visitor.join")).status).toBe("refused");
-  await advance(1000n);
-  await run("pat", { kind: "return" });
-  expect(body().spaceId).toBe("zone");
-  await advance(2000n);
-  expect(body().needs?.hunger).toBe(5);
-  expect(body("sam").needs?.hunger).toBe(10);
-});
-
-it("keeps live and following bodies exposed during absence", async () => {
-  for (const mode of ["live", "follow"]) {
-    const { run, advance, body } = session(true, mode);
-    await run("pat", mode === "live" ? { kind: "step-out" } : { kind: "follow", personaId: "sam" });
-    expect(body().steppedOut?.mode).toBe(mode);
-    if (mode === "follow")
-      expect(body().standing).toMatchObject({ instruction: { kind: "follow", personaId: "sam" } });
-    await advance(1000n);
-    expect(body().needs?.hunger).toBe(5);
-    expect((await run("pat", { kind: "injure", agree: ["harm"] })).status).toBe("refused");
-    await run("pat", { kind: "return" });
-    expect(body().steppedOut).toBeUndefined();
-    expect(body().standing).toBeUndefined();
-  }
+it("ends the offers of a player who dies", async () => {
+  const { run, advance, offers } = session(true, true);
+  await run("pat", { kind: "lasting", agree: ["harm", "lasting"] });
+  await advance(8000n);
+  expect(offers()).toEqual(["swap"]);
+  const fatal = { kind: "fatal", agree: ["harm", "fatal"] };
+  const warned = await run("pat", fatal);
+  const died = await run("pat", fatal, warned.id);
+  expect(died.events.map(({ type }) => type)).toEqual(["visitor.care", "trade.lapsed"]);
+  expect(offers()).toEqual([]);
 });

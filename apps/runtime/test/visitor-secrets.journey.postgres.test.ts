@@ -180,8 +180,11 @@ it("answers another visitor without what is held or was found", async () => {
       plots: [{ plotId: "bed", holderPersonaId: personaId, helpers: [{ personaId, uses: [] }] }],
       promises: [{ promiseId: "word", recipientId: personaId, deadline: 1n }],
       exchanges: [{ actorId: "keeper", personaId, until: 1n }],
+      pursuits: [{ objectId: "keeper", visitorKey: "a key", spaceId: "mill", status: "found" }],
+      addedLater: "nobody said this is safe",
     } as never);
     expect(shown).toMatchObject({ plots: [{ plotId: "bed" }], promises: [{ deadline: 1n }] });
+    expect(Object.keys(shown).sort()).toEqual(["entities", "plots", "promises"]);
     expect(text(shown)).not.toContain(personaId);
 
     // The other visitor was told the finder is there, and what they said, but none of the rest.

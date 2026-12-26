@@ -1,4 +1,5 @@
 import { decideVisitorWait, MAXIMUM_WAIT_MS, type VisitorWait } from "@clockgrove/kernel";
+import { reportPlay } from "../../play-report.js";
 import { proposeSkip } from "../../skip.js";
 import { CLOCK_POLICY_CHANGED, clockChange, playedClockPolicy } from "../../timeline-clock.js";
 import { refused } from "../act.js";
@@ -99,11 +100,17 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
     }
     const { pending, ready, end, waitingFor } = proposeSkip(
       clockPolicy,
-      visitorListeners,
+      locked.players ?? visitorListeners,
       act,
       choice,
     );
-    const next = ready ? playedClockPolicy(ready, end, commandId) : pending;
+    const next = reportPlay(
+      ready ? playedClockPolicy(ready, end, commandId) : pending,
+      state.simulationTime,
+      locked.players,
+      act,
+      "wait",
+    );
     return act.append(CLOCK_POLICY_CHANGED, clockChange(VISITOR_WAIT, clockPolicy, next), {
       clockPolicy: next,
       visitorSpaceId: spaceId,

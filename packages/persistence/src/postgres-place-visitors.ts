@@ -142,7 +142,14 @@ export class PlaceVisitors {
     const { visitors } = this.world;
     const named = persona === undefined ? [] : visitors.using(persona);
     if (!everyone) return named;
-    return [...this.#placed(), ...named.filter((body) => !isPlaced(body))];
+    return [...this.#players(), ...named.filter((body) => !isPlaced(body) && !body.steppedOut)];
+  }
+
+  /** Whoever is in play or only stepped out. The dead take no room and nobody waits for their yes. */
+  #players() {
+    return this.world.visitors
+      .all()
+      .filter((body) => (isPlaced(body) || body.steppedOut) && !body.needs?.diedBy);
   }
 
   /** Every visitor who has a place now: one who left the world hears nothing and takes no room. */
@@ -167,7 +174,8 @@ export class PlaceVisitors {
   /** What a visitor's act reads under its locks, and the visitors it may reach. */
   visitorFacts(asked: Asked & { readonly caller: PlaceCaller }, payload: unknown) {
     const { visitors } = this.world;
-    const visitorAnchor = standingIn(visitors.body(asked.caller));
+    const body = visitors.body(asked.caller);
+    const visitorAnchor = body?.steppedOut?.returnTo ?? standingIn(body);
     const named = namedPersona(payload);
     let candidates = named ? visitors.using(named.personaId) : [];
     // A gift goes to whoever used the persona last; words need exactly one visitor using it here.
@@ -189,14 +197,19 @@ export class PlaceVisitors {
         visitorAnchor,
         ...(this.#brought.length ? { brought: this.#brought } : {}),
         ...(asked.senses ? { visitorSenses: sensesOf(visitors, asked.caller) } : {}),
-        ...(asked.everyone ? { visitorListeners: this.#listeners() } : {}),
+        ...(asked.everyone
+          ? {
+              visitorListeners: this.#listeners(),
+              players: this.#players().filter((player) => this.#authorized.get(visitorKey(player))),
+            }
+          : {}),
         holdings: {
           possessions: this.possessions,
           presentPersonas: presentRecipient ? [presentRecipient.recipientPersonaId] : [],
           ...(presentRecipient ? { presentRecipient } : {}),
         },
       },
-      reached: [...(asked.everyone ? this.#placed() : []), ...candidates].map(this.#right),
+      reached: [...(asked.everyone ? this.#players() : []), ...candidates].map(this.#right),
     };
   }
 

@@ -103,6 +103,6 @@ export const tendingFamily: VisitorFamily<"tending"> = {
       remaining: act.locked.document.schedules,
     });
     // With a meal's own events after it, each is perceived on the state it left, as a replay does.
-    return lifecycle.length ? act.perceiveEvents(next, append) : perceivingUse(act, append, next);
+    return lifecycle.length ? act.perceiveEvents(append) : perceivingUse(act, append, next);
   },
 };

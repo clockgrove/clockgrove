@@ -14,7 +14,14 @@ import {
 } from "../../simulator/test/fixtures/people-playtests.js";
 import { swingTest } from "../../simulator/test/fixtures/skill-test.js";
 import { createTimelineClockPolicy, visitorView } from "../src/index.js";
-import { living, PERCEPTION, PLAYERS, type Player, type Policy } from "./living-lighthouse.js";
+import {
+  living,
+  PERCEPTION,
+  PLAYERS,
+  type Player,
+  type Policy,
+  QUESTION,
+} from "./living-lighthouse.js";
 
 const CARRIED = [
   ["beacon.chest", "mass", 20_000],
@@ -46,6 +53,29 @@ const lifting = (policy: Policy) => ({
   ),
 });
 
+/** The clock of a world whose time moves with play, at `now`. */
+const playClock = (now: bigint, epoch = now) =>
+  createTimelineClockPolicy(
+    {
+      epoch: epoch as never,
+      wallEpoch: "1970-01-01T00:00:00.000Z",
+      simulationMillisecondsPerWallMillisecond: 1,
+      decisionIntervalMs: 100n,
+      time: "play",
+    },
+    now as never,
+    0n,
+  );
+
+/** The same, where the master goes after whoever they notice. */
+const pursued = (policy: Policy) => {
+  const lifts = lifting(policy);
+  const entities = lifts.entities.map((entity) =>
+    entity.id === "beacon.master" ? { ...entity, pursuitMs: 3000 } : entity,
+  );
+  return { ...lifts, entities };
+};
+
 it("charges both bearers from when the other bearer is free", async () => {
   const world = await living(lifting, CARRIED);
   for (const who of ["ada", "bo"] as const) await world.join(who);
@@ -54,19 +84,12 @@ it("charges both bearers from when the other bearer is free", async () => {
   const start = world.now();
   world.later(60000n);
   const now = world.now();
-  const genesis = {
-    epoch: start,
-    wallEpoch: "1970-01-01T00:00:00.000Z",
-    simulationMillisecondsPerWallMillisecond: 1,
-    decisionIntervalMs: 100n,
-    time: "play" as const,
-  };
   const { clock } = await world.act(
     "ada",
     "visitor.move",
     { exit: "north" },
     {
-      ...createTimelineClockPolicy(genesis, now, 0n),
+      ...playClock(now, start),
       shared: { start, busy: [{ personaId: PLAYERS.bo, until: now }] },
     },
   );
@@ -129,6 +152,126 @@ it("keeps a body live, removes it from play or follows a named friend under the 
       expect(world.thing("beacon.hammer")?.heldBy).toBeUndefined();
     }
   }
+});
+
+it("tells a helper's reply from what else the asker's own act holds", async () => {
+  const world = await living(pursued, CARRIED);
+  await world.join("ada");
+  await world.join("bo");
+  const instruction = { kind: "lift", personaId: PLAYERS.bo, objectId: "beacon.chest" };
+  const agreed = await world.act("ada", "visitor.stand", { instruction });
+  world.stepOut();
+  world.forget();
+  const asked = await world.act("bo", "visitor.commons", {
+    action: { kind: "lift", objectId: "beacon.chest", personId: PLAYERS.ada },
+  });
+  const { events, stableResult, privateResponses } = asked.append;
+  const [act, cause] = [events[1]!.eventId, agreed.append.events[0]!.eventId];
+  const { ada, bo } = PLAYERS;
+  expect(events.map((e) => [e.type, e.attribution.personaId, e.causationId])).toEqual([
+    ["visitor.standing", bo, undefined],
+    ["lift.asked", bo, undefined],
+    ["lift.answered", ada, cause],
+    ["lift.raised", ada, cause],
+    ["pursuit.found", bo, act],
+    ["visitor.standing", ada, cause],
+  ]);
+  expect(stableResult).toMatchObject({ eventCount: 2 });
+  // Whoever goes after them, too, saw the chest go up.
+  expect(asked.perceived).toEqual([["beacon.master", "lift.raised", [bo, ada]]]);
+  expect(privateResponses).toEqual([2, 3, 5].map((index) => events[index]!.eventId));
+});
+
+it("judges a follower's step by who may notice it, and by the step itself", async () => {
+  const follow = async (perception: object) => {
+    const world = await living(pursued, CARRIED, {}, perception);
+    for (const who of ["bo", "ada"] as const) {
+      await world.join(who);
+      await world.act(who, "visitor.move", { exit: "north" });
+    }
+    const instruction = { kind: "follow", personaId: PLAYERS.ada };
+    const { append } = await world.act("bo", "visitor.stand", { instruction });
+    const { events } = (await world.act("ada", "visitor.move", { exit: "south" })).append;
+    const cause: string = append.events[0]!.eventId;
+    return events.map((e) => [e.type, e.causationId === cause ? "told to" : e.causationId]);
+  };
+  const steps = [
+    ["VisitorTransition", undefined],
+    ["VisitorTransition", "told to"],
+  ];
+  expect(await follow({ ...PERCEPTION, actors: [] })).toEqual(steps);
+  expect(await follow(PERCEPTION)).toEqual([...steps, ["pursuit.found", "act-6:event:1"]]);
+});
+
+it("numbers a timed act's events alike whether or not anyone goes after its player", async () => {
+  const ids = async (edit: (policy: Policy) => object) => {
+    const world = await living(edit, CARRIED);
+    await world.join("bo");
+    const { append } = await world.act(
+      "bo",
+      "visitor.move",
+      { exit: "north" },
+      playClock(world.now()),
+    );
+    const hunted = append.events.filter(({ type }) => type.startsWith("pursuit."));
+    const rest = append.events.filter((event) => !hunted.includes(event));
+    return { hunted: hunted.length, ids: rest.map(({ eventId }) => eventId) };
+  };
+  const { ids: alone } = await ids(lifting);
+  expect(await ids(pursued)).toEqual({ hunted: 1, ids: alone });
+});
+
+it("lets a pursuer go after others once another player takes whom it found out of play", async () => {
+  const edit = (policy: Policy) => ({ ...pursued(policy), steppedOutBody: "out" });
+  const world = await living(edit, CARRIED);
+  await world.join("bo");
+  await world.join("ada");
+  expect(world.trail()).toMatchObject({ personaId: PLAYERS.bo, status: "found" });
+  const { bo: peer } = PLAYERS;
+  const clock = playClock(world.now());
+  const left = await world.act("ada", "visitor.stand", { stepOut: true, peer }, clock);
+  expect(left.types).toEqual(["visitor.standing", "pursuit.lost", "pursuit.found"]);
+  expect(world.trail()).toMatchObject({ personaId: PLAYERS.ada, status: "found" });
+});
+
+it("lets the players in play settle an account without one who stepped out", async () => {
+  const told = {
+    ...{ id: "told", name: "Told", how: "Give the account.", says: "The account holds." },
+    ...{ result: "win", when: { is: "account-held" } },
+  };
+  const about = { id: "visits", name: "Visits", about: "Tell what happened.", question: QUESTION };
+  const rules = { start: { on: "players" }, players: { min: 1, max: 2 }, endings: [told] };
+  const world = await living((policy) => ({ ...policy, games: [{ ...about, ...rules }] }));
+  const play = (who: Player, action: object) => world.act(who, "visitor.commons", { action });
+  for (const who of ["ada", "bo"] as const) await world.join(who);
+  await play("ada", { kind: "game-start", game: "visits" });
+  const { gameId } = world.state().games!.open[0]!;
+  await play("ada", { kind: "game-invite", gameId, personaId: PLAYERS.bo });
+  await play("bo", { kind: "game-join", gameId });
+  const answers = [{ answer: "bo", citation: "seen" }];
+  await play("ada", { kind: "game-account", gameId, answers });
+  expect(world.state().games!.open[0]).toMatchObject({ pending: { confirmations: [{}] } });
+  world.stepOut();
+  await play("ada", { kind: "game-account", gameId, answers });
+  expect(world.state().games).toMatchObject({ open: [], ended: [{ ending: "told" }] });
+});
+
+it("ends an offer once whoever would hand its goods over steps out of play", async () => {
+  const edit = (policy: Policy) => ({ ...policy, steppedOutBody: "out" });
+  const world = await living(edit, CARRIED, {}, PERCEPTION, undefined, true);
+  await world.join("ada");
+  await world.join("bo");
+  const pickup = (who: Player, objectId: string) =>
+    world.act(who, "visitor.mobility", { action: { kind: "pickup", objectId } });
+  await pickup("bo", "beacon.hammer");
+  world.offer({
+    ...{ tradeId: "swap", personaId: PLAYERS.ada, toPersonaId: PLAYERS.bo },
+    ...{ give: { objectId: "beacon.hammer" }, want: { objectId: "beacon.hammer" } },
+  });
+  const left = await world.act("bo", "visitor.stand", { stepOut: true }, playClock(world.now()));
+  expect(left.types).toContain("trade.lapsed");
+  expect(world.state().trades).toEqual([]);
+  expect(world.body("bo")?.spaceId).toBeNull();
 });
 
 it("keeps following after a rousing event while stepped out", async () => {

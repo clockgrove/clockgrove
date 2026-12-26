@@ -35,7 +35,6 @@ it("binds a fatal command to a persisted warning and rechecks the body", async (
     await editVisitorPolicy(source, (policy) => ({
       ...policy,
       playerNeeds: {},
-      steppedOutBody: "out",
       game: { ...policy.game, harm: true },
     })),
   );
@@ -52,8 +51,6 @@ it("binds a fatal command to a persisted warning and rechecks the body", async (
       value: { refusal: { code: "no-consent" } },
       events: [],
     });
-    await command("visitor.care", { action: { kind: "step-out" } });
-    await command("visitor.care", { action: { kind: "return" } });
     await command("world.advance", {
       targetTime: town.world.birth.state.simulationTime + 120000n,
       maxInputs: 64,

@@ -67,7 +67,13 @@ export function claimLapse(
   if (place === "plot") {
     const holder = plotHolder(policy, state, id);
     const holders = holder === undefined ? [] : Object.values(holder);
-    return { place, holders, ...cause, ...plotEnd(state, policy, id, standing) };
+    return {
+      place,
+      holders,
+      ...cause,
+      ...plotEnd(state, policy, id, standing),
+      ...(holder !== undefined && "personaId" in holder && { offersStand: true as const }),
+    };
   }
   if (place === "thing") {
     const { owner } = ownerOf(state, policy.ownership, id) ?? {};

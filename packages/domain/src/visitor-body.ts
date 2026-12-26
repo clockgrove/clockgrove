@@ -47,9 +47,12 @@ export interface VisitorBody extends VisitorIdentity {
     readonly cause: EventId;
     readonly mode: "live" | "out" | "follow";
     readonly returnTo?: SpaceId;
+    readonly declaredBy?: WorldPersonaId;
   };
   /** Null while out of play or once they left the world, until they join again. */
   readonly spaceId: SpaceId | null;
+  /** What screens this body from sight until it moves. */
+  readonly coverId?: ObjectId;
   /** The event that last placed them, or said they left; the journal is asked by it whether they may still visit. */
   readonly placedBy: EventId;
   /** Among bodies of one persona, the highest is the one that moved last. */
@@ -173,11 +176,13 @@ const visitorBodySchema = z.strictObject({
   personaId: id,
   spaceId: id.nullable(),
   placedBy: id,
+  coverId: id.optional(),
   steppedOut: z
     .strictObject({
       cause: id,
       mode: z.enum(["live", "out", "follow"]),
       returnTo: id.optional(),
+      declaredBy: id.optional(),
     })
     .optional(),
   standing: standingAct.optional(),
@@ -196,6 +201,7 @@ export const visitorKey = (visitor: VisitorIdentity): string =>
 export function validateVisitorBody(body: VisitorBody): void {
   if (
     !visitorBodySchema.safeParse(body).success ||
+    (body.coverId !== undefined && body.spaceId === null) ||
     (body.steppedOut &&
       (body.steppedOut.mode === "out"
         ? !body.steppedOut.returnTo || body.spaceId !== null || body.standing !== undefined

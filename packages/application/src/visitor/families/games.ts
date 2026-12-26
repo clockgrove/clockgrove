@@ -3,8 +3,10 @@ import {
   applyGameFact,
   type GameFact,
   gameActFields,
+  gameActs,
   gameFactOf,
   personOf,
+  visitorKey,
 } from "@clockgrove/domain";
 import {
   decideGame,
@@ -56,6 +58,8 @@ export const gamesFamily: VisitorFamily<"games"> = {
   events: [VISITOR_COMMONS],
   decode({ payload }) {
     if (!holdsOnly(payload, "action")) return undefined;
+    const kind = isRecord(payload.action) ? payload.action.kind : undefined;
+    const schema = gameActs.find((act) => act.kind === kind)?.schema;
     const commons = decodeAction<GameAction>(
       isRecord(payload.action) && "sideId" in payload.action
         ? {
@@ -65,13 +69,14 @@ export const gamesFamily: VisitorFamily<"games"> = {
           }
         : GAME_ACTION_FIELDS,
       payload.action,
-      (_field, value) => typeof value === "string",
+      (_field, value) => schema !== undefined || typeof value === "string",
     );
-    return commons && joined({ commons });
+    if (!commons || (schema && !schema.safeParse(payload.action).success)) return undefined;
+    return joined({ commons });
   },
   offers({ act, policy: { games: declared = [] }, state, people, personaId }) {
     const player = playerOf(act);
-    const open = (action: GameAction, says: string) =>
+    const open = (action: Exclude<GameAction, { kind: "game-account" }>, says: string) =>
       decideGame(declared, state.games, player, action).ok
         ? [offer({ ...action }, says, VISITOR_COMMONS, { action })]
         : [];
@@ -104,7 +109,21 @@ export const gamesFamily: VisitorFamily<"games"> = {
   reads: () => ({}),
   run(act, { commons }) {
     const { policy, state } = act;
-    const decision = decideGame(policy.games, state.games, playerOf(act), commons);
+    const decision = decideGame(
+      policy.games,
+      state.games,
+      playerOf(act),
+      commons,
+      act.accountEvidence?.head === act.locked.coveredHeadSequence
+        ? {
+            ...act.accountEvidence,
+            // Whoever acts is back in play by it. The dead have no say either.
+            away: (state.visitors ?? []).filter(
+              (one) => (one.steppedOut || one.needs?.diedBy) && visitorKey(one) !== visitorKey(act),
+            ),
+          }
+        : undefined,
+    );
     return recordFact(
       act,
       decision.ok

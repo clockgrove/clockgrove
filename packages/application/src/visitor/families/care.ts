@@ -27,9 +27,6 @@ function read(value: unknown) {
       condition: [],
       wear: ["objectId"],
       remove: ["objectId"],
-      "step-out": [],
-      return: [],
-      follow: ["personaId"],
       observe: ["personaId"],
       treat: ["personaId"],
       injure: ["agree"],
@@ -63,7 +60,7 @@ export const careFamily: VisitorFamily<"care"> = {
   commands: [CARE],
   events: [CARE],
   offers: () => [],
-  decode({ payload, installed }) {
+  decode({ payload }) {
     const care = read(payload.action);
     if (
       !care ||
@@ -76,15 +73,7 @@ export const careFamily: VisitorFamily<"care"> = {
       !holdsOnly(payload, "action", ...Object.keys(confirmation ?? {}))
     )
       return;
-    const fields = { care, ...confirmation };
-    if (care.kind !== "return") return joined(fields);
-    // A suspended body has no anchor. The recorded return room replaces this routing default.
-    return (anchor) => ({
-      ok: true,
-      transition: null,
-      spaceId: anchor ?? decodeOpaqueId(installed.policy.entrySpaceId, "SpaceId"),
-      ...fields,
-    });
+    return joined({ care, ...confirmation });
   },
   run(act, { care, confirmCommandId }) {
     const { state, policy, eventId } = act;
@@ -97,7 +86,7 @@ export const careFamily: VisitorFamily<"care"> = {
         { care, warning: result.warning, head: act.locked.coveredHeadSequence.toString() },
         confirmCommandId !== undefined,
       );
-      if (!confirmCommandId) return confirm.ask("This will end your body's life permanently.");
+      if (!confirmCommandId) return confirm.warn("This will end your body's life permanently.");
       if (!confirm.matches()) return confirm.mismatch();
       warning = result.warning;
     }
@@ -127,29 +116,22 @@ export const careFamily: VisitorFamily<"care"> = {
         },
       );
     }
-    const away = care.kind === "step-out" || care.kind === "follow";
-    const payload = {
-      action: care,
-      ...(away && { mode: policy.steppedOutBody ?? "live" }),
-      ...(warning && { warning, confirmCommandId }),
-    };
+    const payload = { action: care, ...(warning && { warning, confirmCommandId }) };
     return act.append(
       CARE,
       payload,
-      result.ok && (away || care.kind === "return")
-        ? { visitorSpaceId: visitorsOf(result.state).body(act)?.spaceId ?? undefined }
-        : {},
+      // A death ends the offers they were party to.
+      care.kind === "fatal" ? { changed: state } : {},
     );
   },
   facts: {
     [CARE]: (state, event) => {
       const payload = event.payload;
       if (!isRecord(payload)) throw new PartitionStateIntegrityError("malformed-document");
-      const { mode, warning } = payload;
+      const { warning } = payload;
       const action = read(payload.action);
       if (
         !action ||
-        (mode !== undefined && mode !== "live" && mode !== "out" && mode !== "follow") ||
         (action.kind === "fatal" &&
           (typeof warning !== "string" || typeof payload.confirmCommandId !== "string"))
       )
@@ -160,7 +142,6 @@ export const careFamily: VisitorFamily<"care"> = {
         state,
         {
           playerNeeds: "objectId" in action ? { clothing: [action.objectId] } : {},
-          ...(mode && { steppedOutBody: mode }),
           ...("agree" in action && { game: { harm: true } }),
         },
         visitorOf(event.attribution),

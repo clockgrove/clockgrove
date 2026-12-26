@@ -390,9 +390,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
           },
         },
       );
-      return result.notices.length
-        ? act.perceiveEvents(next, append)
-        : perceivingUse(act, append, next);
+      return result.notices.length ? act.perceiveEvents(append) : perceivingUse(act, append, next);
     }
     const { action, possessions } = decided;
     const evidence = {
@@ -441,7 +439,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
       receipt,
     });
     return result.notices.length
-      ? act.perceiveEvents(settled.movement.next, append)
+      ? act.perceiveEvents(append)
       : perceivingActs(act, append, settled.movement.next);
   },
 };

@@ -1,0 +1,1 @@
+{"archetype":{"id":"wick.satchel-kind","version":1},"capabilities":[],"id":"wick.satchel","overrides":[],"placement":{"coordinates":[{"$bigint":"21500"},{"$bigint":"23000"}],"space":{"id":"wick.village","version":1}},"traits":[]}

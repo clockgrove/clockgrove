@@ -44,13 +44,14 @@ Its `kind` selects the following fields. A pack can set `actLengths.care`.
 - `wear` and `remove` take the held garment's `objectId`.
 - `observe` and `treat` take a `personaId` identifying one body here. Observation returns visible
   signs in `signs`. Only someone with the declared diagnostic knowledge sees their causes.
-- `step-out` uses the world's absence rule. For a following body use `follow` with a local leader's
-  `personaId`. With no leader it stays live. Use `return` before acting again.
 - `injure`, `lasting` and `fatal` affect only your body. They require the game's harm rule and
   `agree: ["harm"]`, adding `"lasting"` or `"fatal"` for that consequence. At zero health,
   `fatal` first returns `confirmation-required`. Repeat with a fresh command ID and the warning's
   command ID in `payload.confirmCommandId`. An intervening event invalidates the warning.
-  Dead bodies cannot act or rejoin.
+  Dead bodies cannot act or rejoin. A death ends the offers they were party to and any pursuit of
+  them, and nobody waits for their agreement.
+
+A body whose player [stepped out](mcp/guest-shared-play.md) follows the world's `steppedOutBody` rule.
 
 ## Leaving
 
