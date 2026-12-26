@@ -9,6 +9,7 @@ import {
   chairSource,
   collapseInputs,
 } from "../../simulator/test/damage-inputs.js";
+import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
 import { living } from "./living-lighthouse.js";
 
 it("plays the chair witness inputs, then makes the pieces available to mend a desk", async () => {
@@ -203,3 +204,56 @@ it.each(["lift", "standing lift", "ask", "strike"])(
     expect(result.perceived.some(([, type]) => type === "visitor.use")).toBe(true);
   },
 );
+
+it("keeps a brace over a distant support until the support is removed", async () => {
+  const objectId = "beacon.hammer";
+  const world = await living(
+    await chairSource({
+      visitors: { maximum: 2 },
+      structure: [
+        { id: "beacon.chair", part: "post", bears: 30000 },
+        { id: objectId, part: "panel", restsOn: ["beacon.chair"], bears: 0 },
+      ],
+    }),
+  );
+  await world.join("ada");
+  await world.join("bo");
+  await world.play(["ada", chairInputs[0]]);
+  await world.act("ada", "visitor.move", { exit: "north" });
+  const brace = await world.act("ada", "visitor.brace", { objectId, exit: "south" });
+  expect(brace.refusal).toBeUndefined();
+  expect(world.thing(objectId)?.spaceId).toBe("beacon.gallery");
+  expect(world.state().fastenings?.braces).toEqual([
+    { objectId, spaceId: "beacon.gallery", exit: "south" },
+  ]);
+  const lifted = await world.act("bo", "visitor.mobility", {
+    action: { kind: "pickup", objectId: "beacon.chair" },
+  });
+  expect(lifted.refusal).toBeUndefined();
+  expect(world.thing(objectId)?.spaceId).toBe("beacon.hall");
+  expect(world.state().fastenings?.braces).toEqual([]);
+});
+
+it("refuses to spend a nailed chair on a repair", async () => {
+  const materialId = "beacon.chair";
+  const source = await editVisitorPolicy(await chairSource({}), (policy) => ({
+    ...policy,
+    fastenings: [
+      {
+        id: "nails",
+        kind: "nail",
+        on: { entityId: materialId },
+        to: "beacon.chest",
+        withstands: 30,
+      },
+    ],
+  }));
+  const world = await living(source);
+  await world.join("ada");
+  await world.play(["ada", chairInputs[0]]);
+  const repaired = await world.act("ada", "visitor.use", {
+    action: { kind: "mend", toolId: "beacon.hammer", targetId: "beacon.desk", materialId },
+  });
+  expect(repaired.code).toBe("fastened");
+  expect(world.thing(materialId)).toBeDefined();
+});

@@ -1,6 +1,7 @@
 // package-export: *
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  bracesAfter,
   dividedClaims,
   entitiesInside,
   findEntity,
@@ -29,6 +30,7 @@ import { thingsInWorld } from "../world/executing.js";
 import { gestatingCount } from "../world/things.js";
 import { canCarry } from "./amounts.js";
 import { fragments, massOf, sealed, substance, withDamage } from "./damage-matter.js";
+import { withFastenings } from "./fastenings.js";
 import { visitorDark } from "./light.js";
 import { thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
@@ -124,13 +126,14 @@ export function replayDamage(before: WorldState, state: WorldState, effects: Dam
     const { useCondition: _, ...thing } = findEntity(state.entities, fields.objectId)!;
     return [fields.objectId, { ...thing, ...fields }] as const;
   });
-  return locateSupports(before, {
+  const settled = locateSupports(before, {
     ...state,
     entities: withEntities(state.entities, [
       ...updates,
       ...effects.pieces.map((t) => [t.objectId, t] as const),
     ]),
   });
+  return bracesAfter(before, settled);
 }
 
 /** Decide a single visitor event against the locked world. */
@@ -181,6 +184,7 @@ function settleDamage(
   movement?: Extract<ReturnType<typeof decideVisitorMobility>, { ok: true }>,
   whole?: () => WorldState,
 ) {
+  policy = withFastenings(policy, current.state);
   let { state, possessions } = current;
   const { personaId, spaceId } = visitor;
   const changes: DamageChange[] = [];
@@ -476,6 +480,7 @@ function settleDamage(
     else pieces.push(thing);
   }
   const effects: DamageEffects = { changes, removed, pieces, revised: fields };
+  state = bracesAfter(current.state, state);
   return { ok: true, state, possessions, changes, effects } as const;
 }
 
