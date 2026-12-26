@@ -1,9 +1,8 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { loadPack } from "../conformance/pack-source.js";
 import { type FixtureSource, type Json, sha256Hex } from "./lamp-hall.js";
-import { editVisitorPolicy } from "./winnability.js";
+import { editVisitorPolicy, writePack } from "./winnability.js";
 
 async function update(source: FixtureSource, list: string, path: string, value: Json) {
   source.resources[path] = encodeResource(value);
@@ -134,11 +133,5 @@ export async function hummingCaveSource() {
 }
 
 export async function writeHummingCave(path: string) {
-  const { manifest, resources } = await hummingCaveSource();
-  for (const [name, bytes] of Object.entries(resources)) {
-    const file = join(path, "resources", name);
-    await mkdir(dirname(file), { recursive: true });
-    await writeFile(file, bytes);
-  }
-  await writeFile(join(path, "manifest.json"), encodeResource(manifest));
+  await writePack(path, await hummingCaveSource());
 }
