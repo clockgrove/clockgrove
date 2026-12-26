@@ -14,6 +14,7 @@ import { parseSource } from "./boundary-run.mjs";
 
 const world = "packages/domain/src/world.ts";
 const policy = "packages/world-pack-sdk/src/visitor-policy.ts";
+const lengths = "packages/kernel/src/visitor/lengths.ts";
 const map = "packages/kernel/src/visitor/map.ts";
 
 /**
@@ -168,6 +169,16 @@ export function featureModuleProblems(files) {
             `${shared}: gives ${name} ${field}; a feature's field goes in a file of ${directory}/`,
           );
   }
+  // Act kinds include computed game choices. Keep all act-shaped literals out of the collector.
+  walk(asts.get(lengths), (node) => {
+    const kind = ts.isStringLiteralLike(node)
+      ? node.text
+      : ts.isPropertyAssignment(node) && ts.isIdentifier(node.name)
+        ? node.name.text
+        : undefined;
+    if (kind && /^[a-z][a-zA-Z0-9-]*$/u.test(kind))
+      problems.push(`${lengths}: names ${kind}; act lengths belong to their family`);
+  });
   for (const file of events)
     walk(asts.get(file), (node) => {
       if (ts.isStringLiteralLike(node) && sectionEvents.has(node.text))
@@ -211,6 +222,8 @@ function assertFixturesAreRejected(files) {
     [append(policy, "interface VisitorPolicy { tallies: 1 }"), "gives VisitorPolicy tallies"],
     [append(map, "interface VisitorMap { tallies: 1 }"), "gives VisitorMap tallies"],
     [append(world, 'const one = "amount.made";'), "names amount.made"],
+    [append(lengths, 'const fixed = new Set(["say"]);'), "names say"],
+    [append(lengths, "const defaults = { move: 0 };"), "names move"],
     [append(things, "const one = previous.made;"), "names made"],
     ...commands.map((name) => [
       append(name, 'type One = Pick<WorldState, "tallies">;'),
@@ -226,7 +239,7 @@ function assertFixturesAreRejected(files) {
 }
 
 export async function checkFeatureModules(root) {
-  const names = [...events, things, ...commands, policy, map];
+  const names = [...events, things, ...commands, policy, map, lengths];
   for (const { directory } of places)
     for (const name of await readdir(path.join(root, directory)))
       names.push(`${directory}/${name}`);

@@ -920,14 +920,17 @@ export function gamesView(
   };
 }
 
+const lengths = {
+  ...Object.fromEntries(gameActs.map(({ kind }) => [kind, 0])),
+  "game-start": 0,
+  "game-invite": 0,
+  "game-join": 0,
+  "game-give-up": 0,
+  "game-agree": 0,
+};
+
 export const gamesFamily: VisitorFamily<"games"> = {
   id: "games",
-  lengths: {
-    ...Object.fromEntries(gameActs.map(({ kind }) => [kind, 0])),
-    "game-start": 0,
-    "game-invite": 0,
-    "game-join": 0,
-    "game-give-up": 0,
-    "game-agree": 0,
-  },
+  lengths,
+  timeless: Object.keys(lengths),
 };

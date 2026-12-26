@@ -8,5 +8,6 @@ declare module "../family.js" {
 
 export const speechFamily: VisitorFamily<"speech"> = {
   id: "speech",
+  timeless: ["say", "emote", "whisper", "answer"],
   lengths: { say: 0, emote: 0, whisper: 0, answer: 0 },
 };
