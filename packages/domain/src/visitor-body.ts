@@ -64,6 +64,11 @@ export interface VisitorBody extends VisitorIdentity {
 const id = z.string().min(1);
 
 export const standingInstruction = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("lift"),
+    personaId: id.max(512),
+    objectId: id.max(512).refine((value) => value.trim() === value),
+  }),
   z.strictObject({ kind: z.literal("follow"), personaId: id.max(512) }),
   z.strictObject({ kind: z.literal("task"), task: z.enum(["listen", "touch"]) }),
   z.strictObject({
