@@ -142,7 +142,7 @@ const project = (
  * Spreads a tier's longest local worlds among its native files. Such a world keeps three CPUs busy
  * and a native journey about one, so two of them at once starve each other while, before them, the
  * native files leave half of CI's four CPUs idle. Decision: 40 s by a file's own `test-seconds`,
- * which spreads six files; each costs the lane that takes it one new native process.
+ * which spreads nine files; each costs the lane that takes it one new native process.
  */
 class LongWorldsApart extends BaseSequencer {
   override async sort(files: TestSpecification[]) {
