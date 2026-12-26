@@ -2,109 +2,184 @@
 // test-seconds: 3
 // test-claim: Player bodies use resident arithmetic, clothing, local flames, absence, visible illness and consent.
 
-import type {EventId,ObjectId,SpaceId} from "@clockgrove/contracts";
-import {createWorldState,reduceWorldEvent,type VisitorIdentity,type WorldState} from "@clockgrove/domain";
-import {expect,it} from "vitest";
-import {placeBody,recordFlame,recordHolder,returnBody,stepOutBody,visitorsOf} from "../src/visitor/bodies.js";
-import type {VisitorMap} from "../src/visitor/map.js";
-import {applyPlayerCare,observePlayer} from "../src/visitor/player-care.js";
-import {dressPlayer,playerCondition,settlePlayerNeeds} from "../src/visitor/player-needs.js";
-import {advanceInput,applyCommand,COMFORT_SPEC,wellbeingWorld} from "./wellbeing.scenario.js";
+import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
+import {
+  createWorldState,
+  reduceWorldEvent,
+  type VisitorIdentity,
+  type WorldState,
+} from "@clockgrove/domain";
+import { expect, it } from "vitest";
+import {
+  placeBody,
+  recordFlame,
+  recordHolder,
+  returnBody,
+  stepOutBody,
+  visitorsOf,
+} from "../src/visitor/bodies.js";
+import type { VisitorMap } from "../src/visitor/map.js";
+import { applyPlayerCare, observePlayer } from "../src/visitor/player-care.js";
+import { dressPlayer, playerCondition, settlePlayerNeeds } from "../src/visitor/player-needs.js";
+import { advanceInput, applyCommand, COMFORT_SPEC, wellbeingWorld } from "./wellbeing.scenario.js";
 
-const person=(id:string)=>({principalId:id,worldMembershipId:'member-'+id,personaId:'persona-'+id}) as VisitorIdentity;
-const player=person("player"), healer=person("healer");
-const room="zone" as SpaceId;
-const coat="shelter-10000" as ObjectId;
-const event=(id:string)=>id as EventId;
-const map:VisitorMap & {game:{harm:true}}={
-  entrySpaceId:room,spaces:[{id:room,name:"Room",description:"",exits:[]}],entities:[],
-  game:{harm:true},playerNeeds:{clothing:[coat],diagnosis:"aid"},
-  knowHow:[{id:"aid",name:"First aid",opens:[]}]
+const person = (id: string) =>
+  ({
+    principalId: id,
+    worldMembershipId: "member-" + id,
+    personaId: "persona-" + id,
+  }) as VisitorIdentity;
+const player = person("player"),
+  healer = person("healer");
+const room = "zone" as SpaceId;
+const coat = "shelter-10000" as ObjectId;
+const event = (id: string) => id as EventId;
+const map: VisitorMap & { game: { harm: true } } = {
+  entrySpaceId: room,
+  spaces: [{ id: room, name: "Room", description: "", exits: [] }],
+  entities: [],
+  game: { harm: true },
+  playerNeeds: { clothing: [coat], diagnosis: "aid" },
+  knowHow: [{ id: "aid", name: "First aid", opens: [] }],
 };
-const facts=(state:WorldState)=>visitorsOf(state).body(player)!.needs!;
-function success(result:{ok:true,state:WorldState}|{ok:false,code:string}){
- if(!result.ok) throw new Error(result.code);
- return result.state;
+const facts = (state: WorldState) => visitorsOf(state).body(player)!.needs!;
+function success(result: { ok: true; state: WorldState } | { ok: false; code: string }) {
+  if (!result.ok) throw new Error(result.code);
+  return result.state;
 }
 
-async function setup(){
- const world=await wellbeingWorld({...COMFORT_SPEC,hunger:0,wellbeing:{...COMFORT_SPEC.wellbeing,urgentThirst:5}});
- const policy=world.template.pack.pack.policy;
- const one=placeBody(world.state,player,{kind:"joined",spaceId:room},event("join"),map);
- const state=placeBody(one,healer,{kind:"joined",spaceId:room},event("join2"),map);
- function advance(before:WorldState,time:bigint){
-   const start={...world,state:before};
-   const run=applyCommand(start,advanceInput(start,"advance-"+time,time));
-   const replay=run.events.reduce((s,e)=>settlePlayerNeeds(s,reduceWorldEvent(s,e),policy,event("clock")),before);
-   const end=settlePlayerNeeds(before,run.world.state,policy,event("clock"));
-   expect(facts(replay)).toEqual(facts(end));
-   return end;
- }
- return {state,advance,policy};
+async function setup() {
+  const world = await wellbeingWorld({
+    ...COMFORT_SPEC,
+    hunger: 0,
+    wellbeing: { ...COMFORT_SPEC.wellbeing, urgentThirst: 5 },
+  });
+  const policy = world.template.pack.pack.policy;
+  const one = placeBody(world.state, player, { kind: "joined", spaceId: room }, event("join"), map);
+  const state = placeBody(one, healer, { kind: "joined", spaceId: room }, event("join2"), map);
+  function advance(before: WorldState, time: bigint) {
+    const start = { ...world, state: before };
+    const run = applyCommand(start, advanceInput(start, "advance-" + time, time));
+    const replay = run.events.reduce(
+      (s, e) => settlePlayerNeeds(s, reduceWorldEvent(s, e), policy, event("clock")),
+      before,
+    );
+    const end = settlePlayerNeeds(before, run.world.state, policy, event("clock"));
+    expect(facts(replay)).toEqual(facts(end));
+    return end;
+  }
+  return { state, advance, policy };
 }
 
-it("uses resident time and retains fractional needs across replay and weather",async()=>{
- const {state,advance,policy}=await setup();
- const end=advance(state,1333n);
- expect(facts(end)).toMatchObject({hunger:6,hungerRemainder:665n,thirst:6,thirstRemainder:665n,health:9500,healthRemainder:500n});
- expect(playerCondition(end,policy,player)?.tired).toBe(true);
- const rainy=advance(state,12000n);
- expect(facts(rainy)).toEqual(facts(advance(end,12000n)));
- expect(facts(rainy).wetness).toBe(6000);
- expect(playerCondition(rainy,policy,player)?.cold).toBe(true);
+it("uses resident time and retains fractional needs across replay and weather", async () => {
+  const { state, advance, policy } = await setup();
+  const end = advance(state, 1333n);
+  expect(facts(end)).toMatchObject({
+    hunger: 6,
+    hungerRemainder: 665n,
+    thirst: 6,
+    thirstRemainder: 665n,
+    health: 9500,
+    healthRemainder: 500n,
+  });
+  expect(playerCondition(end, policy, player)?.tired).toBe(true);
+  const rainy = advance(state, 12000n);
+  expect(facts(rainy)).toEqual(facts(advance(end, 12000n)));
+  expect(facts(rainy).wetness).toBe(6000);
+  expect(playerCondition(rainy, policy, player)?.cold).toBe(true);
 });
 
-it("only worn clothing and exposed nearby fire give warmth",async()=>{
- const {state,advance,policy}=await setup();
- expect(dressPlayer(state,map,player,coat,true).ok).toBe(false);
- const held=recordHolder(state,coat,{kind:"persona",personaId:player.personaId});
- expect(playerCondition(held,policy,player)?.warm).toBe(false);
- const dressed=success(dressPlayer(held,map,player,coat,true));
- expect(facts(dressed).worn).toEqual([coat]);
- expect(facts(advance(dressed,12000n)).wetness).toBe(0);
- const dropped=recordHolder(dressed,coat,null);
- expect(facts(dropped).worn).toEqual([]);
- const lit=recordFlame(dropped,coat,true);
- expect(facts(advance(lit,12000n)).wetness).toBe(0);
- expect(playerCondition(recordFlame(lit,coat,false),policy,player)?.warm).toBe(false);
+it("only worn clothing and exposed nearby fire give warmth", async () => {
+  const { state, advance, policy } = await setup();
+  expect(dressPlayer(state, map, player, coat, true).ok).toBe(false);
+  const held = recordHolder(state, coat, { kind: "persona", personaId: player.personaId });
+  expect(playerCondition(held, policy, player)?.warm).toBe(false);
+  const dressed = success(dressPlayer(held, map, player, coat, true));
+  expect(facts(dressed).worn).toEqual([coat]);
+  expect(facts(advance(dressed, 12000n)).wetness).toBe(0);
+  const dropped = recordHolder(dressed, coat, null);
+  expect(facts(dropped).worn).toEqual([]);
+  const lit = recordFlame(dropped, coat, true);
+  expect(facts(advance(lit, 12000n)).wetness).toBe(0);
+  expect(playerCondition(recordFlame(lit, coat, false), policy, player)?.warm).toBe(false);
 });
 
-it("applies live, follow and suspended absence without back charge",async()=>{
- const {state,advance}=await setup();
- for(const steppedOutBody of ["out","follow","live"] as const){
-   const away=stepOutBody(state,player,event("away"),{steppedOutBody},healer);
-   expect(visitorsOf(away).body(player)?.steppedOut?.mode).toBe(steppedOutBody);
-   const back=returnBody(advance(away,1000n),player);
-   expect(facts(advance(back,2000n)).hunger).toBe(steppedOutBody==="out"?5:10);
- }
+it("applies live, follow and suspended absence without back charge", async () => {
+  const { state, advance } = await setup();
+  for (const steppedOutBody of ["out", "follow", "live"] as const) {
+    const away = stepOutBody(state, player, event("away"), { steppedOutBody }, healer);
+    expect(visitorsOf(away).body(player)?.steppedOut?.mode).toBe(steppedOutBody);
+    const back = returnBody(advance(away, 1000n), player);
+    expect(facts(advance(back, 2000n)).hunger).toBe(steppedOutBody === "out" ? 5 : 10);
+  }
 });
 
-it("shows signs but reserves diagnosis of injury, illness and treatment for know-how",async()=>{
- const {state,advance}=await setup();
- const sick=advance(state,5000n);
- const hurt=success(applyPlayerCare(sick,map,healer,player,"injure",event("blow"),{player,agreed:["harm"]}));
- expect(observePlayer(hurt,map,healer,player)).toEqual({worn:[],injured:true,ill:true,treated:false,dead:false});
- const trained=createWorldState({...hurt,visitors:hurt.visitors!.map(b=>b.personaId===healer.personaId?{...b,knowHow:["aid"]}:b)});
- expect(observePlayer(trained,map,healer,player)?.causes).toEqual({injury:"blow",illness:"clock"});
- expect(observePlayer(trained,{...map,bodySenses:["touch"]},healer,player)).toBeUndefined();
- const well=success(applyPlayerCare(trained,map,healer,player,"treat",event("care")));
- expect(observePlayer(well,map,healer,player)).toMatchObject({injured:false,ill:false,treated:true,causes:{treatment:"care"}});
+it("shows signs but reserves diagnosis of injury, illness and treatment for know-how", async () => {
+  const { state, advance } = await setup();
+  const sick = advance(state, 5000n);
+  const hurt = success(
+    applyPlayerCare(sick, map, healer, player, "injure", event("blow"), {
+      player,
+      agreed: ["harm"],
+    }),
+  );
+  expect(observePlayer(hurt, map, healer, player)).toEqual({
+    worn: [],
+    injured: true,
+    ill: true,
+    treated: false,
+    dead: false,
+  });
+  const trained = createWorldState({
+    ...hurt,
+    visitors: hurt.visitors!.map((b) =>
+      b.personaId === healer.personaId ? { ...b, knowHow: ["aid"] } : b,
+    ),
+  });
+  expect(observePlayer(trained, map, healer, player)?.causes).toEqual({
+    injury: "blow",
+    illness: "clock",
+  });
+  expect(observePlayer(trained, { ...map, bodySenses: ["touch"] }, healer, player)).toBeUndefined();
+  const well = success(applyPlayerCare(trained, map, healer, player, "treat", event("care")));
+  expect(observePlayer(well, map, healer, player)).toMatchObject({
+    injured: false,
+    ill: false,
+    treated: true,
+    causes: { treatment: "care" },
+  });
 });
 
-it("withholds lasting harm and asks before the affected player's fatal step",async()=>{
- const {state,advance}=await setup();
- const consent={player,agreed:["harm","lasting","fatal"]};
- expect(applyPlayerCare(state,map,player,player,"lasting",event("scar"),{player,agreed:["harm"]}).ok).toBe(false);
- const scarred=success(applyPlayerCare(state,map,player,player,"lasting",event("scar"),consent));
- expect(facts(scarred).injury).toEqual({lasting:true,cause:"scar"});
- const critical=advance(scarred,8000n);
- expect(facts(critical).health).toBe(0);
- expect(facts(critical).diedBy).toBeUndefined();
- const fatal=(s:WorldState,warning?:string)=>applyPlayerCare(s,map,player,player,"fatal",event("end"),{...consent,...(warning && {warning})});
- expect(applyPlayerCare(critical,{...map,game:{}},player,player,"fatal",event("end"),consent).ok).toBe(false);
- expect(applyPlayerCare(critical,map,healer,player,"fatal",event("end"),consent).ok).toBe(false);
- const first=fatal(critical);
- if(first.ok||first.code!=="confirm-fatal") throw new Error("expected warning");
- expect(fatal({...critical,revision:critical.revision+1n},first.warning).ok).toBe(false);
- expect(facts(success(fatal(critical,first.warning))).diedBy).toBe("end");
+it("withholds lasting harm and asks before the affected player's fatal step", async () => {
+  const { state, advance } = await setup();
+  const consent = { player, agreed: ["harm", "lasting", "fatal"] };
+  expect(
+    applyPlayerCare(state, map, player, player, "lasting", event("scar"), {
+      player,
+      agreed: ["harm"],
+    }).ok,
+  ).toBe(false);
+  const scarred = success(
+    applyPlayerCare(state, map, player, player, "lasting", event("scar"), consent),
+  );
+  expect(facts(scarred).injury).toEqual({ lasting: true, cause: "scar" });
+  const critical = advance(scarred, 8000n);
+  expect(facts(critical).health).toBe(0);
+  expect(facts(critical).diedBy).toBeUndefined();
+  const fatal = (s: WorldState, warning?: string) =>
+    applyPlayerCare(s, map, player, player, "fatal", event("end"), {
+      ...consent,
+      ...(warning && { warning }),
+    });
+  expect(
+    applyPlayerCare(critical, { ...map, game: {} }, player, player, "fatal", event("end"), consent)
+      .ok,
+  ).toBe(false);
+  expect(applyPlayerCare(critical, map, healer, player, "fatal", event("end"), consent).ok).toBe(
+    false,
+  );
+  const first = fatal(critical);
+  if (first.ok || first.code !== "confirm-fatal") throw new Error("expected warning");
+  expect(fatal({ ...critical, revision: critical.revision + 1n }, first.warning).ok).toBe(false);
+  expect(facts(success(fatal(critical, first.warning))).diedBy).toBe("end");
 });

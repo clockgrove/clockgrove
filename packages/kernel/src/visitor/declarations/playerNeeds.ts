@@ -6,4 +6,5 @@ declare module "../map.js" {
     };
   }
 }
+
 export {};

@@ -97,18 +97,27 @@ export const tiredUntilSchema = z.bigint().min(0n);
 
 const points = z.int().min(0).max(10000);
 const remainder = z.bigint().nonnegative();
-const playerNeedsSchema = z.strictObject({
-  hunger: points, hungerRemainder: remainder,
-  thirst: points, thirstRemainder: remainder,
-  wetness: points, wetnessRemainder: remainder,
-  health: points, healthRemainder: remainder,
-  integratedAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME),
-  worn: z.array(id).refine(ids => ids.every((one,i) => !i || ids[i-1]! < one)).readonly(),
-  injury: z.strictObject({cause:id, lasting:z.boolean()}).optional(),
-  illness: id.optional(),
-  treatedBy: id.optional(),
-  diedBy: id.optional(),
-}).refine(n => !n.diedBy || n.health === 0);
+const playerNeedsSchema = z
+  .strictObject({
+    hunger: points,
+    hungerRemainder: remainder,
+    thirst: points,
+    thirstRemainder: remainder,
+    wetness: points,
+    wetnessRemainder: remainder,
+    health: points,
+    healthRemainder: remainder,
+    integratedAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME),
+    worn: z
+      .array(id)
+      .refine((ids) => ids.every((one, i) => !i || ids[i - 1]! < one))
+      .readonly(),
+    injury: z.strictObject({ cause: id, lasting: z.boolean() }).optional(),
+    illness: id.optional(),
+    treatedBy: id.optional(),
+    diedBy: id.optional(),
+  })
+  .refine((n) => !n.diedBy || n.health === 0);
 
 export type PlayerNeeds = Readonly<z.infer<typeof playerNeedsSchema>>;
 
