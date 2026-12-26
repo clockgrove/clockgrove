@@ -41,7 +41,12 @@ export function mediaSearchIndex(env: SearchIndexSettings) {
     const term =
       "ids" in filter
         ? { field: "thing", op: "in", value: filter.ids }
-        : { field: "room", op: "in", value: filter.rooms };
+        : // GroveIndex strings fields support one membership term. Multiple rooms mean world scope.
+          {
+            field: "room",
+            op: "has",
+            value: filter.rooms.length === 1 ? `room:${filter.rooms[0]}` : "world",
+          };
     const page = await call("find", { words, filter: [term], limit, cursor });
     if (!Array.isArray(page.hits) || page.hits.length > limit)
       throw new Error("Invalid search page");
@@ -71,27 +76,44 @@ export function mediaSearchIndex(env: SearchIndexSettings) {
     const present = idSet(held.ids, ids);
     const queued = idSet(held.queued, ids);
     const retired = due.filter((row) => row.words === null && !queued.has(row.thing));
+    // Read before our own removals. A restore report persists after recovery and lists
+    // only a sample of lost saves, so compare its generation with each known publication.
+    const status = await call("status", {});
+    const copy = status.copy === undefined ? undefined : record(status.copy, "copy");
+    const restore =
+      copy?.restored === undefined ? null : string(record(copy.restored, "restore").id, "id");
+    const removal = status.removal === undefined ? undefined : record(status.removal, "removal");
+    const healthy =
+      status.damaged === undefined &&
+      copy?.writer !== false &&
+      (status.backup === undefined || record(status.backup, "backup").restoring === undefined);
+    const complete = healthy && removal?.complete === true;
+    const canConfirmLoss =
+      healthy &&
+      status.recordedEmbedder != null &&
+      (complete || typeof removal?.since === "string");
     const remove = retired.filter((row) => present.has(row.thing)).map((row) => row.thing);
     if (remove.length) await call("remove", { ids: remove });
-    const complete =
-      retired.length > 0 && record((await call("status", {})).removal, "removal").complete === true;
 
     async function compare(row: MediaSearchItem) {
       const checked = (result: Parameters<typeof batch.checked>[2]) =>
-        sql((client) => batch.checked(client, row, result));
+        sql((client) => batch.checked(client, row, result, restore));
       const id = row.thing;
       if (queued.has(id)) await checked("pending");
       else if (row.words === null)
-        await checked(complete && !present.has(id) ? "removed" : "pending");
+        await checked(complete && !present.has(id) ? "removed" : "removing");
       else if (!present.has(id)) {
-        if (row.published) await checked("missing");
+        if (row.published && row.restore === restore && canConfirmLoss) await checked("missing");
         else {
           const answer = await call("put", { documents: [documentFor(row, row.words)] });
           const written = Array.isArray(answer.writtenIds) && answer.writtenIds.includes(id);
           await checked(written ? "held" : "pending");
         }
       } else if (row.moved) {
-        const answer = await call("patch", { ids: [id], fields: { room: row.room } });
+        const answer = await call("patch", {
+          ids: [id],
+          fields: { room: roomMembership(row.rooms) },
+        });
         await checked(answer.patched === 1 ? "held" : "pending");
       } else await checked("held");
     }
@@ -116,8 +138,12 @@ function idSet(value: unknown, asked: string[]) {
   return new Set<string>(value);
 }
 
+function roomMembership(rooms: readonly string[]) {
+  return ["world", ...rooms.map((room) => `room:${room}`)];
+}
+
 function documentFor(row: MediaSearchItem, markdown: string) {
-  const base = { id: row.thing, fields: { thing: row.thing, room: row.room } };
+  const base = { id: row.thing, fields: { thing: row.thing, room: roomMembership(row.rooms) } };
   if (row.kind === "photo") return { ...base, markdown };
   if (!row.times?.length) throw new Error("Missing speech times");
   let offset = 0;

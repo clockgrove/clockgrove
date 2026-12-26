@@ -3,7 +3,9 @@ import { type PostgreSqlClient, withClientTransaction } from "./postgres-transac
 
 export interface MediaSearchItem {
   readonly thing: string;
-  readonly room: string;
+  readonly rooms: readonly string[];
+  readonly missing: boolean;
+  readonly restore: string | null;
   readonly moved: boolean;
   readonly published: boolean;
   readonly words: string | null;
@@ -23,7 +25,7 @@ export function mediaSearchBatch(tenant: string, world: string) {
     async due(client: PostgreSqlClient, limit: number) {
       const { rows } = await withClientTransaction(client, { authorization }, () =>
         client.query(
-          `SELECT thing_id AS thing, room_id AS room, moved,
+          `SELECT thing_id AS thing, rooms, moved, missing_once AS missing, last_restore AS restore,
  published_once AS published, words, times, media_kind AS kind FROM clockgrove.media_search_due($1,$2,$3,$4)`,
           [...key, limit],
         ),
@@ -33,14 +35,16 @@ export function mediaSearchBatch(tenant: string, world: string) {
     async checked(
       client: PostgreSqlClient,
       row: MediaSearchItem,
-      result: "held" | "missing" | "removed" | "pending",
+      result: "held" | "missing" | "removed" | "pending" | "removing",
+      restore: string | null,
     ) {
       await withClientTransaction(client, { authorization }, () =>
-        client.query("SELECT clockgrove.media_search_checked($1,$2,$3,$4,$5,$6)", [
+        client.query("SELECT clockgrove.media_search_checked($1,$2,$3,$4,$5,$6,$7)", [
           ...key,
           row.thing,
           result,
-          row.room,
+          row.rooms,
+          restore,
         ]),
       );
     },

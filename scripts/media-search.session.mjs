@@ -11,8 +11,10 @@ import { fixture, OWNER_TOKEN, smallPhoto, startDesk } from "../apps/media-desk/
 import { mediaDeskSigner, PostgreSqlMediaItems } from "../apps/runtime/src/media-desk.ts";
 import { mediaSearchIndex } from "../apps/runtime/src/media-search-index.ts";
 import { advanceCommand } from "../apps/runtime/test/world-fixture.ts";
+import { forkFixtureWorld } from "../apps/runtime/test/world-owner/fork.ts";
 import { runNativeWorldOwnerJourney } from "../apps/runtime/test/world-owner/native-harness.ts";
 import { broughtObjectId } from "../packages/application/src/index.ts";
+import { mediaSearchBatch } from "../packages/persistence/src/index.ts";
 
 const bin = process.env.PATH.split(path.delimiter)
   .map((p) => path.join(p, "gidx"))
@@ -28,7 +30,7 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
   const server = await startServer({
     keys: [entry],
     store: { dir },
-    fields: { room: "string", thing: "string" },
+    fields: { room: "strings", thing: "string" },
     embedder: new ScriptedEmbedder(),
     port: 0,
     log: () => {},
@@ -123,7 +125,9 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
       expect((await index.rank({ words: "cat", filter: { ids: [id] }, limit: 10 })).hits).toEqual([
         { objectId: id, time: { startMs: 6100, endMs: 8100 } },
       ]);
-      const room = (await client.get({ id: image })).fields.room;
+      const room = (await client.get({ id: image })).fields.room
+        .find((r) => r.startsWith("room:"))
+        .slice(5);
       expect(
         (await index.rank({ words: "harbour", filter: { rooms: [room] }, limit: 10 })).hits[0]
           .objectId,
@@ -131,10 +135,42 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
       const revision = await owner.sql(
         `SELECT revision FROM clockgrove.partition_states WHERE space_id='${owner.scope.spaceId}'`,
       );
+      await owner.sql(`UPDATE clockgrove.world_memberships SET grants=grants || ARRAY['runtime:world-author','runtime:world-operate'],
+      privacy_ceiling=jsonb_set(privacy_ceiling,'{allowedCategories}',privacy_ceiling->'allowedCategories' || '["private_cognition"]'::jsonb)
+      WHERE principal_id='principal-runtime'`);
+      const { branchTimelineId: timelineId } = await forkFixtureWorld(owner, "media-branch");
+      const advance = advanceCommand(owner.world, "materialize", 0n, null);
+      const branch = await owner.submit(
+        { ...advance, target: { ...advance.target, timelineId } },
+        { timelineId },
+      );
+      expect(branch.status, JSON.stringify(branch.body)).toBe(200);
       await submit("south", "visitor.move", { exit: "south" }, BigInt(revision));
       await sweep();
-      expect((await client.get({ id: image })).fields.room).not.toBe(room);
+      const locations = (await client.get({ id: image })).fields.room;
+      expect(locations).toHaveLength(3);
+      expect(locations).toContain(`room:${room}`);
+      for (const location of locations.filter((r) => r.startsWith("room:"))) {
+        expect(
+          (
+            await index.rank({
+              words: "harbour",
+              filter: { rooms: [location.slice(5)] },
+              limit: 10,
+            })
+          ).hits[0].objectId,
+        ).toBe(image);
+      }
+      // A restore since publication invalidates the previous evidence of holding it.
+      await owner.sql(
+        `UPDATE clockgrove.media_search_items SET restore_id='previous' WHERE thing='${image}'`,
+      );
+      await client.remove(image);
+      await sweep();
+      expect((await client.heldDocuments({ ids: [image] })).ids).toEqual([image]);
       await client.remove(id);
+      await sweep();
+      expect((await owner.sql("SELECT count(*) FROM clockgrove.media_desk_gone")).trim()).toBe("0");
       await sweep();
       const pass = async () => {
         await owner.sql(
@@ -157,6 +193,16 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
           )
         ).trim(),
       ).toBe("0");
+      // The older photo must not delay erasure of the just-checked memo.
+      await owner.sql(
+        `UPDATE clockgrove.media_search_items SET checked_at=now()-interval '1 day' WHERE thing='${image}'`,
+      );
+      const batch = mediaSearchBatch(tenantId, worldId);
+      await owner.withSqlClient(async (client) => {
+        const [first] = await batch.due(client, 1);
+        expect(first.thing).toBe(id);
+        await batch.checked(client, first, "pending", null);
+      });
       const erased = await fetch(desk.url + "/owner/items/" + photo, {
         method: "DELETE",
         headers: { authorization: "Bearer " + OWNER_TOKEN },
