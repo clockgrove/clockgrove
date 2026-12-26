@@ -115,7 +115,11 @@ it("opens the mill sluice and crosses three marks", async () => {
     target: "up",
   });
   if (!open.ok || !open.change) throw new Error("sluice did not open");
-  const start = { ...base, state: afterFastening(dry, open.change), schedules: [] };
+  const start = {
+    ...base,
+    state: afterFastening(dry, open.change),
+    schedules: base.schedules.filter((item) => item.payload.objectId === miller.objectId),
+  };
   const held = (s: WorldState) => [
     passageHeld(map, s, spaceId, "up"),
     passageHeld(map, s, "loft", "down"),
@@ -148,7 +152,7 @@ it("opens the mill sluice and crosses three marks", async () => {
   expect(drained.state.elements?.waters?.map((b) => b.level)).toEqual([2, 2, 0, 1]);
   const safe = runChain({ ...start, state: dry }, "closed", 3000n).world;
   const body = (s: WorldState) => s.entities.find((e) => e.objectId === "miller");
-  expect(body(third.state)).toEqual(body(safe.state));
+  expect(body(full.world.state)).toEqual(body(safe.state));
   expect(body(third.state)?.needs).toBeDefined();
   expect(third.state.elements?.things.sack?.wetness).toBe("soaked");
   expect(third.state.elements).toEqual(full.world.state.elements);
