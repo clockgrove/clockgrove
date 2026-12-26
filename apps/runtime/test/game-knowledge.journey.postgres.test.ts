@@ -121,13 +121,13 @@ it("keeps the account shut through play and opens it only to the players on surr
   await act(a.token, "game-start", { game: "seed" });
   await act(a.token, "game-invite", { gameId, personaId: b.personaId });
   await act(b.token, "game-join", { gameId });
-  const secret = "Keep this between us.";
+  const whisperText = "Keep this between us.";
   const whisper = await play("shared_whisper", {
     token: b.token,
     personId: c.personaId,
-    text: secret,
+    text: whisperText,
   });
-  expect(whisper.outcome.text).toContain(secret);
+  expect(whisper.outcome.text).toContain(whisperText);
   const privateWords = "About the seed, old friend?";
   expect(
     (await play("shared_talk", { token: b.token, personId, text: privateWords })).outcome.reply
@@ -153,7 +153,7 @@ it("keeps the account shut through play and opens it only to the players on surr
     const answer = await call("shared_games", { token });
     expect(answer.result.isError).not.toBe(true);
     expect(answer.result.structuredContent).toEqual(answer.value);
-    expect(JSON.stringify(answer)).not.toContain(secret);
+    expect(JSON.stringify(answer)).not.toContain(whisperText);
     expect(JSON.stringify(answer)).not.toContain(privateWords);
     const { knowledge } = answer.value.ended[0];
     expect(answer.content[1]?.text).toBe(knowledge.words);
