@@ -37,6 +37,7 @@ const CREATES_RESOURCE: Readonly<Record<ContainmentCommandType, Refusal | null>>
   "amount.divide": null,
   "amount.join": null,
   "amount.single": null,
+  "shop.pay": null,
   "amount.make": null,
   "amount.settle": null,
   "surface.interact": null,

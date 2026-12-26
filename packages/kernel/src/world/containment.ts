@@ -33,6 +33,7 @@ import type {
 } from "./input.js";
 import { objectActs } from "./objects.js";
 import { ownershipActs } from "./ownership.js";
+import { paymentActs } from "./payments.js";
 import { isProcessCommandEvent } from "./processes.js";
 import { purchaseActs } from "./purchases.js";
 import { resourceActs } from "./resources.js";
@@ -59,6 +60,7 @@ function containmentActs(): NonNullable<typeof collected> {
     containerActs,
     objectActs,
     ownershipActs,
+    paymentActs,
     purchaseActs,
     resourceActs,
     surfaceActs,
