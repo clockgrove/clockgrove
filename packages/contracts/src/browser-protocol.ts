@@ -1767,6 +1767,47 @@ function decodePublicOrderStep(value: unknown, path: string): PublicOrderStep {
   };
 }
 
+/** Operator-only evidence from the installed pack. Calls are ordered within the run. */
+export interface OpeningCause {
+  readonly eventId: EventId;
+  readonly type: string;
+  readonly simulationTime: string;
+  readonly call: number;
+  readonly actor?: string;
+  readonly root?: string;
+  readonly rule?: {
+    readonly id: string;
+    readonly commandId: string;
+    readonly trigger: string;
+    readonly key: string;
+    readonly source?: EventId;
+  };
+}
+
+function decodeOpeningCause(value: unknown, path: string): OpeningCause {
+  const v = record(value, path);
+  exactKeys(v, ["eventId", "type", "simulationTime", "call"], ["actor", "root", "rule"], path);
+  const r = v.rule === undefined ? undefined : record(v.rule, path + ".rule");
+  if (r) exactKeys(r, ["id", "commandId", "trigger", "key"], ["source"], path + ".rule");
+  return {
+    eventId: decodeOpaqueId(v.eventId, "EventId"),
+    type: string(v.type, path + ".type"),
+    simulationTime: string(v.simulationTime, path + ".simulationTime"),
+    call: nonNegativeInteger(v.call, path + ".call"),
+    ...(v.actor !== undefined && { actor: string(v.actor, path + ".actor") }),
+    ...(v.root !== undefined && { root: string(v.root, path + ".root") }),
+    ...(r && {
+      rule: {
+        id: string(r.id, path + ".rule.id"),
+        commandId: string(r.commandId, path + ".rule.commandId"),
+        trigger: string(r.trigger, path + ".rule.trigger"),
+        key: string(r.key, path + ".rule.key"),
+        ...(r.source !== undefined && { source: decodeOpaqueId(r.source, "EventId") }),
+      },
+    }),
+  };
+}
+
 interface RecordedWhyBase extends BrowserScope {
   readonly grounding: AnswerGrounding;
   readonly version: 1;
@@ -1789,6 +1830,11 @@ interface RecordedWhyBase extends BrowserScope {
 }
 export type RecordedWhy = RecordedWhyBase &
   (
+    | {
+        readonly privacyClass: "operator_evidence";
+        readonly opening: readonly OpeningCause[];
+        readonly counterfactual?: never;
+      }
     | { readonly privacyClass: "public_scene"; readonly counterfactual?: never }
     | {
         readonly privacyClass: "private_cognition";
@@ -2028,6 +2074,7 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
       "orderSteps",
       "channel",
       "counterfactual",
+      "opening",
       "perceivedCause",
     ],
     "why",
@@ -2051,12 +2098,21 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
     commandId: v.commandId,
   });
   const disclosure =
-    v.counterfactual === undefined
-      ? { privacyClass: literal(v.privacyClass, ["public_scene"] as const, "why.privacyClass") }
-      : {
-          privacyClass: literal(v.privacyClass, ["private_cognition"] as const, "why.privacyClass"),
-          counterfactual: decodeCounterfactualWhy(v.counterfactual),
-        };
+    v.opening !== undefined && v.counterfactual === undefined
+      ? {
+          privacyClass: literal(v.privacyClass, ["operator_evidence"] as const, "why.privacyClass"),
+          opening: array(v.opening, "why.opening", decodeOpeningCause),
+        }
+      : v.counterfactual === undefined
+        ? { privacyClass: literal(v.privacyClass, ["public_scene"] as const, "why.privacyClass") }
+        : {
+            privacyClass: literal(
+              v.privacyClass,
+              ["private_cognition"] as const,
+              "why.privacyClass",
+            ),
+            counterfactual: decodeCounterfactualWhy(v.counterfactual),
+          };
   if (
     v.receiptStatus !== "pending" &&
     v.receiptStatus !== "committed" &&
