@@ -102,8 +102,13 @@ it("gives every act the shared tools send a length where time moves with play", 
     tools.find(({ name }) => name === tool)!.inputSchema.properties[field]!.enum!;
   const payloads: Record<string, unknown[]> = {
     "visitor.commons": choices("shared_commons", "kind").map((kind) => ({ action: { kind } })),
-    "visitor.mobility": choices("shared_carry", "act").map((kind) => ({ action: { kind } })),
-    "visitor.sense": ["light", "extinguish"].map((kind) => ({ action: { kind, target: "lamp" } })),
+    "visitor.mobility": [...choices("shared_carry", "act"), "placeInContainer"].map((kind) => ({
+      action: { kind },
+    })),
+    "visitor.sense": [
+      { action: { kind: "touch" } },
+      ...["light", "extinguish"].map((kind) => ({ action: { kind, target: "lamp" } })),
+    ],
     "visitor.use": choices("shared_use", "use").map((use) => ({ use })),
     "visitor.ask": choices("shared_ask", "act").map((kind) => ({ action: { kind } })),
   };

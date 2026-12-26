@@ -742,6 +742,44 @@
             ],
             "additionalProperties": false,
             "description": "Put out a light source."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "touch"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false,
+            "description": "Feel for things here."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "put"
+              },
+              "objectId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "containerId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "objectId",
+              "containerId"
+            ],
+            "additionalProperties": false,
+            "description": "Put a thing you hold into a container."
           }
         ]
       },

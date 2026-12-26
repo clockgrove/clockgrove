@@ -240,6 +240,22 @@ for (const kind of ["light", "extinguish"])
       shared.act(String(token), "sense", { action: { kind, target } }),
   });
 
+definePlayedAct("touch", {
+  description: "Feel for things here.",
+  properties: {},
+  optional: [],
+  run: (shared, { token }) => shared.act(String(token), "sense", { action: { kind: "touch" } }),
+});
+definePlayedAct("put", {
+  description: "Put a thing you hold into a container.",
+  properties: { objectId: text, containerId: text },
+  optional: [],
+  run: (shared, { token, objectId, containerId }) =>
+    shared.act(String(token), "mobility", {
+      action: { kind: "placeInContainer", objectId, containerId },
+    }),
+});
+
 const actSchemas = [...playedActs].map(([name, { description, properties, optional }]) => {
   const { token: _token, ticket: _ticket, ...fields } = properties;
   return {
@@ -257,7 +273,7 @@ interface Acting {
 }
 definePlayTool<Acting>({
   name: "play_act",
-  commands: ["visitor.sense"],
+  commands: ["visitor.sense", "visitor.mobility"],
   keyed: true,
   opens: true,
   turns: true,
