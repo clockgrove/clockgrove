@@ -9,6 +9,7 @@ import {
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../journal-verification.js";
 import type { VisitorAct } from "./act.js";
+import { settleRaised } from "./bearing.js";
 import { causedEvents, followed } from "./causing.js";
 import { VISITOR_TRANSITION } from "./events.js";
 import { installedMap } from "./mobility.js";
@@ -73,9 +74,30 @@ export function advanceLift(
     authorityDecisionId: act.attribution.authorityDecisionId,
   };
   const reply = causedEvents({ ...act, attribution }, afterAsk, answer.events);
-  const changed = followed(afterAsk, reply);
+  const lifecycle = [...asked, ...reply];
+  const after = followed(afterAsk, reply);
+  const result = settleRaised(
+    {
+      ...act,
+      principalId,
+      worldMembershipId,
+      personaId,
+      attribution,
+      current,
+      state: afterAsk,
+      policy: helperPolicy,
+      senses,
+      standingRoles: roles,
+      installed: { ...act.installed, policy: helperPolicy },
+    },
+    lifecycle,
+    after,
+  );
+  if (result && !result.ok) return;
+  const changed = result?.state ?? after;
   const append = act.append(VISITOR_TRANSITION, null, {
-    lifecycle: [...asked, ...reply],
+    lifecycle,
+    ...(result && { notices: result.notices }),
     changed,
     remaining: locked.document.schedules,
   });
@@ -85,7 +107,8 @@ export function advanceLift(
       : {
           ...event,
           principalId,
-          causationId: decodeOpaqueId(cause, "CausationId"),
+          attribution,
+          ...(index < lifecycle.length && { causationId: decodeOpaqueId(cause, "CausationId") }),
         },
   );
   return act.perceiveEvents(changed, {

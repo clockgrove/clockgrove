@@ -1,6 +1,7 @@
 // package-export: *
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  bracesAfter,
   dividedClaims,
   entitiesInside,
   findEntity,
@@ -22,13 +23,14 @@ import {
   stepOn,
   wearSteps,
 } from "../breakage.js";
-import { perceiveVisitorDeed } from "../cognition/fold.js";
+import { type PerceiveOptions, perceiveVisitorDeed } from "../cognition/fold.js";
 import { fullerObservations, type WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import { landing, lossesOf, nextFall, settlingOrder } from "../structures.js";
 import { thingsInWorld } from "../world/executing.js";
 import { gestatingCount } from "../world/things.js";
 import { canCarry } from "./amounts.js";
 import { fragments, massOf, sealed, substance, withDamage } from "./damage-matter.js";
+import { withFastenings } from "./fastenings.js";
 import { visitorDark } from "./light.js";
 import { thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
@@ -74,6 +76,66 @@ function children(state: WorldState, id: string) {
   return [...all].map((key) => findEntity(state.entities, key)!);
 }
 
+export function locateSupports(before: WorldState, state: WorldState) {
+  // Keep the standing place even after a post is carried away or replaced by pieces.
+  if (state.structure?.some((part) => !part.standingAt)) {
+    state = {
+      ...state,
+      structure: state.structure.map((part) => {
+        const thing = findEntity(before.entities, part.id);
+        if (part.standingAt || !thing) return part;
+        return { ...part, standingAt: { spaceId: thing.spaceId, pose: thing.pose } };
+      }),
+    };
+  }
+  return state;
+}
+
+function physicalFields(thing: WorldEntity) {
+  const { objectId, spaceId, pose, damage, containment, physics, useCondition } = thing;
+  return {
+    objectId,
+    spaceId,
+    pose,
+    ...(damage && { damage }),
+    ...(containment && { containment }),
+    ...(physics && { physics }),
+    ...(useCondition && { useCondition }),
+  };
+}
+
+/** Only changed physical fields and newborn pieces travel with an act. */
+export interface DamageEffects {
+  readonly changes: readonly DamageChange[];
+  readonly revised: readonly ReturnType<typeof physicalFields>[];
+  readonly pieces: readonly WorldEntity[];
+  readonly removed: readonly ObjectId[];
+}
+
+export function replayDamage(before: WorldState, state: WorldState, effects: DamageEffects) {
+  for (const id of effects.removed) {
+    const change = effects.changes.find((c) => c.objectId === id && c.pieces);
+    if (state.claims && change?.pieces) {
+      let claims = state.claims;
+      for (const part of change.pieces) claims = dividedClaims(claims, id, part);
+      state = withClaims(state, claims);
+    }
+    state = withoutThing(state, id);
+  }
+  const updates = effects.revised.map((fields) => {
+    const { useCondition: _, ...thing } = findEntity(state.entities, fields.objectId)!;
+    return [fields.objectId, { ...thing, ...fields }] as const;
+  });
+  const settled = locateSupports(before, {
+    ...state,
+    entities: withEntities(state.entities, [
+      ...updates,
+      ...effects.pieces.map((t) => [t.objectId, t] as const),
+    ]),
+  });
+  return bracesAfter(before, settled);
+}
+
 /** Decide a single visitor event against the locked world. */
 export function decideDamage(
   policy: InstalledMap,
@@ -82,12 +144,56 @@ export function decideDamage(
   act: DamageAct,
   cause: EventId,
 ) {
+  return settleDamage(policy, current, visitor, act, cause);
+}
+
+/** Preserve mobility evidence even when damage to a different thing refuses the move. */
+export function moveWithDamage(
+  policy: InstalledMap,
+  current: MobilityState,
+  visitor: Visitor,
+  act: MobilityAction,
+  cause: EventId,
+  whole?: () => WorldState,
+) {
+  const movement = decideVisitorMobility(policy, current, visitor, act);
+  const damage =
+    movement.ok && act.kind !== "crossSpace" && act.kind !== "give"
+      ? settleDamage(policy, current, visitor, act, cause, movement, whole)
+      : undefined;
+  return { movement, damage };
+}
+
+/** Check a previously decided act before committing its removal of a support. */
+export function settleSupports(
+  policy: InstalledMap,
+  current: MobilityState,
+  visitor: Visitor,
+  after: MobilityState,
+  cause: EventId,
+) {
+  return settleDamage(policy, current, visitor, { kind: "settle", after }, cause);
+}
+
+function settleDamage(
+  policy: InstalledMap,
+  current: MobilityState,
+  visitor: Visitor,
+  act: DamageAct | { kind: "settle"; after: MobilityState },
+  cause: EventId,
+  movement?: Extract<ReturnType<typeof decideVisitorMobility>, { ok: true }>,
+  whole?: () => WorldState,
+) {
+  policy = withFastenings(policy, current.state);
   let { state, possessions } = current;
   const { personaId, spaceId } = visitor;
   const changes: DamageChange[] = [];
+  const revised = new Map<ObjectId, WorldEntity>();
+  const removed: ObjectId[] = [];
   const affected = new Set<string>();
   const get = (id: string) => findEntity(state.entities, id);
   const replace = (...things: WorldEntity[]) => {
+    for (const thing of things) revised.set(thing.objectId, thing);
     state = {
       ...state,
       entities: withEntities(
@@ -107,6 +213,8 @@ export function decideDamage(
     )
       return refuse("ecology-bound", "That must stay in place for the world's ecology.");
     affected.add(id);
+    removed.push(id);
+    revised.delete(id);
     state = withoutThing(state, id);
     possessions = possessions.filter((p) => p.objectId !== id);
     return undefined;
@@ -146,13 +254,17 @@ export function decideDamage(
       replace({ ...thing, damage: { ...damage, cause, step: to } });
       return;
     }
+    const world = whole?.() ?? current.state;
     taken ??= new Set([
-      ...current.state.entities.map((t) => t.objectId),
+      ...world.entities.map((t) => t.objectId),
       ...policy.entities.map((t) => t.id),
       ...(state.structure ?? []).map((part) => part.id),
     ]);
     const parts = fragments(policy, state, thing, cause, taken);
-    if (thingsInWorld(state) + gestatingCount(state) - 1 + parts.length > WORLD_MAX_THINGS)
+    const count = whole
+      ? world.entities.length + state.entities.length - current.state.entities.length
+      : thingsInWorld(state);
+    if (count + gestatingCount(world) - 1 + parts.length > WORLD_MAX_THINGS)
       return refuse("world-full", "There is no room for the pieces.");
     for (const part of parts) taken.add(part.objectId);
     changes.push({ ...change, pieces: parts.map((p) => p.objectId) });
@@ -255,11 +367,13 @@ export function decideDamage(
     return strain(worn, wearSteps(weight, uses), "wear");
   }
 
-  if ("toolId" in act) {
+  if (act.kind === "settle") {
+    ({ state, possessions } = act.after);
+  } else if ("toolId" in act) {
     const denied = use(act);
     if (denied) return denied;
   } else {
-    const moved = decideVisitorMobility(policy, current, visitor, act);
+    const moved = movement ?? decideVisitorMobility(policy, current, visitor, act);
     if (!moved.ok) return moved;
     ({ state, possessions } = moved);
     if (act.kind === "drop" || act.kind === "placeInContainer") {
@@ -276,17 +390,7 @@ export function decideDamage(
       }
     }
   }
-  // Keep the standing place even after a post is carried away or replaced by pieces.
-  if (state.structure?.some((part) => !part.standingAt)) {
-    state = {
-      ...state,
-      structure: state.structure.map((part) => {
-        const thing = findEntity(current.state.entities, part.id);
-        if (part.standingAt || !thing) return part;
-        return { ...part, standingAt: { spaceId: thing.spaceId, pose: thing.pose } };
-      }),
-    };
-  }
+  state = locateSupports(current.state, state);
   const ordered = settlingOrder(state.structure ?? []);
   const held = new Set<string>(possessions.map((p) => p.objectId));
   const standing = (id: string) => {
@@ -315,9 +419,12 @@ export function decideDamage(
       changes.findLast((change) => losses.has(change.objectId))?.objectId ??
       losses.values().next().value;
     const { on, at } = landing(ordered, part.id, standing);
+    // Follow a part already down to where it landed. A removed post instead leaves its standing place.
     const place = on
       ? get(on)!
-      : (state.structure?.find((p) => p.id === at)?.standingAt ?? falling);
+      : get(at)?.damage?.fallen
+        ? get(at)!
+        : (state.structure?.find((p) => p.id === at)?.standingAt ?? falling);
     const position = { spaceId: place.spaceId, pose: place.pose };
     for (const child of contents) affected.add(child.objectId);
     affected.add(part.id);
@@ -366,17 +473,32 @@ export function decideDamage(
       parent = get(parent)?.containment?.containerId;
     }
   }
-  return { ok: true, state, possessions, changes } as const;
+  const pieces: WorldEntity[] = [];
+  const fields: ReturnType<typeof physicalFields>[] = [];
+  for (const thing of revised.values()) {
+    if (findEntity(current.state.entities, thing.objectId)) fields.push(physicalFields(thing));
+    else pieces.push(thing);
+  }
+  const effects: DamageEffects = { changes, removed, pieces, revised: fields };
+  state = bracesAfter(current.state, state);
+  return { ok: true, state, possessions, changes, effects } as const;
+}
+
+export interface DamageLight {
+  readonly origin: SpaceId;
+  readonly originLit: boolean;
+  readonly lit: boolean;
 }
 
 /** Use the change's own journal identity so witnesses can distinguish successive falls. */
 export function perceiveDamage(
   before: WorldState,
   state: WorldState,
-  map: InstalledMap,
+  map: InstalledMap | DamageLight,
   policy: WorldPerceptionPolicy,
   change: DamageChange,
   source: { eventId: string; commandId: string; type: "visitor.use" | "visitor.mobility" },
+  options: PerceiveOptions = {},
 ) {
   if (change.to !== "broken" && change.to !== "fallen") return [];
   const observe = (at: WorldState, spaceId: SpaceId) =>
@@ -386,16 +508,23 @@ export function perceiveDamage(
         ...source,
         targetId: change.objectId,
         spaceId,
-        lit: !visitorDark(map, spaceId, at),
+        lit:
+          "originLit" in map
+            ? at === state
+              ? map.lit
+              : map.originLit
+            : !visitorDark(map, spaceId, at),
         audible: true,
         deeds: [],
       },
       policy,
+      options,
     );
   const prior = { ...before, revision: state.revision };
   if (change.to === "broken") return observe(prior, change.spaceId);
   const arrival = observe(state, change.spaceId);
-  const from = findEntity(before.entities, change.objectId)?.spaceId;
+  const from =
+    "originLit" in map ? map.origin : findEntity(before.entities, change.objectId)?.spaceId;
   if (!from || from === change.spaceId) return arrival;
   const sides = [arrival, observe(prior, from)];
   const kept = fullerObservations(
