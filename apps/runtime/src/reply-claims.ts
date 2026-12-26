@@ -245,7 +245,7 @@ async function judgeSentences(
   }
 }
 
-const sourceOf = (
+export const sourceOf = (
   { how, parts, record, words, memory }: SayableRecord,
   claim: string,
 ): ReplySource => ({
