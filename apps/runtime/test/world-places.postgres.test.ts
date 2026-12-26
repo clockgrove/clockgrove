@@ -58,6 +58,7 @@ import {
   traveller,
   withOpening,
 } from "./places-fixture.js";
+import { roundsGame } from "./rounds-game.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import {
   connectionString,
@@ -67,6 +68,7 @@ import {
   truthOf,
   withClient,
 } from "./world-fixture.js";
+import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 
 /** The one ceiling on a place's things, which a test lowers to have a place that is full. */
 const limits = vi.hoisted(() => ({ things: Number.POSITIVE_INFINITY }));
@@ -533,6 +535,38 @@ it("gives a person one body, whichever room lets them in", async () => {
     await done(act(1, "out", "visitor.leave"));
     await done(act(0, "by-first-now"));
     expect((await act(1, "entry-again")).value).toMatchObject(refused);
+  });
+}, 60_000);
+
+it("settles a sealed round in its own place, whose orders lead into no other", async () => {
+  const spaces = [0, 1, 2].map((index) => ({
+    ...{ id: room(index), name: `Room ${index}`, description: "A bare room." },
+    exits: index < 2 ? [{ name: "on", to: room(index + 1) }] : [],
+  }));
+  const entities = [{ id: coin(0), name: "coin", description: "A coin." }];
+  const games = [roundsGame(coin(0), { orders: { most: 2, kinds: ["move"] } })];
+  const visitors = { spaces, entities, games };
+  await play({ places: 3, change: sharing, visitors }, async (played) => {
+    const { client, owner, provisioned, scopeOf, sql } = played;
+    await using live = await liveRuntime(played);
+    await live.join(room(0), "room-0", ["runtime:world-command"]);
+    await done(played.clock(0, "run", { type: "ResumeWorld" }));
+    await done(live.submit(room(0), "join", "visitor.join", {}));
+    const scope = scopeOf(room(0));
+    const generation = await owner.clockOwnerGeneration(scope);
+    // Any place's owner learns of the round, so the whole world may rest while it waits.
+    const waiting = await owner.reader.openGames(provisioned.authorization, scopeOf(room(2)));
+    expect(waiting).toMatchObject([{ turn: { round: 1, waits: true } }]);
+    const on = { type: "visitor.move", payload: { exit: "on" } };
+    const action = { kind: "game-orders", gameId: "game-1", round: 1, orders: [on, on] };
+    await done(live.submit(room(0), "orders", "visitor.commons", { action }));
+    const due = await owner.reader.clockOwner(scope, generation, undefined, undefined, true);
+    await done(owner.expireGames(scope, due!, generation));
+    const told = await sql(`SELECT payload #> '{told,outcomes}' FROM clockgrove.events
+      WHERE payload ->> 'action' = 'round-told'`);
+    const why = expect.stringMatching(/leads out of this place/u);
+    expect(JSON.parse(told)).toMatchObject([{ result: "done" }, { result: "refused", why }]);
+    await expectHistoryReplayInert({ scope, sql, withSqlClient: (read) => read(client) });
   });
 }, 60_000);
 

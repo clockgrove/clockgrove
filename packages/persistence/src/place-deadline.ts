@@ -49,9 +49,11 @@ export function passesOrder(
 export const nextStepAt = (orders: LivePartition["head"]["orders"] = []): bigint | null =>
   leastDue(orders.map(({ nextAt }) => nextAt));
 
-/** Wall milliseconds, independent of the simulation schedule. */
+/** The earliest deadline or reminder of a game's round, in wall milliseconds, independent of the simulation schedule. */
 export function gameDeadline(games: LivePartition["head"]["games"]): bigint | null {
   return leastDue(
-    (games?.open ?? []).map(({ turn }) => (turn?.deadline ? BigInt(turn.deadline) : null)),
+    (games?.open ?? []).flatMap(({ turn }) =>
+      [turn?.deadline, turn?.remindAt].map((at) => (at ? BigInt(at) : null)),
+    ),
   );
 }

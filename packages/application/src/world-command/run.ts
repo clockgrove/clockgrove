@@ -47,6 +47,7 @@ import { withHoldings } from "./holdings.js";
 import { runKernel, WORLD_INPUT_ELSEWHERE } from "./kernel-step.js";
 import type { PlaceMessage } from "./place-message.js";
 import { appendControl, headOf, worldReactionDispatches } from "./record.js";
+import { withRounds } from "./rounds.js";
 import { withStanding } from "./standing.js";
 import type {
   LearnedReadFailure,
@@ -122,12 +123,16 @@ export async function runWorldCommand(
   const placementPolicy = visit === undefined && behavior !== undefined ? installed : undefined;
   const pursuers = installed && pursuersOf(installed).length > 0;
   const hunts = placementPolicy && pursuers;
+  // The world's own command settles a sealed round, whose orders are its players' acts.
+  const settles =
+    command.type === "world.game-deadline" &&
+    installed?.games?.some((game) => game.turns?.phases.some(({ rule }) => rule === "sealed"));
   const spaces =
-    goes || hunts || leaves
+    goes || hunts || leaves || settles
       ? (ports.visitors?.spaceDefinitions ?? (await ports.behavior.spacesFor?.()))
       : undefined;
   const facts =
-    goes || hunts
+    goes || hunts || settles
       ? (ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
       : undefined;
   const games =
@@ -144,7 +149,7 @@ export async function runWorldCommand(
   const perceives = behavior !== undefined || games !== undefined;
   const perception = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
   const advances = games?.games?.some((game) =>
-    game.turns?.phases.some((phase) => phase.rule === "together" && phase.advance),
+    game.turns?.phases.some((phase) => "advance" in phase && phase.advance),
   );
   const mayStop =
     (gamesMayStop(games?.games) || advances === true) && (await ports.mayStop?.()) === true;
@@ -324,7 +329,26 @@ export async function runWorldCommand(
           );
         }
         if (command.type === "world.game-deadline" && isTrustedId(command.commandId)) {
-          return settled(appendControl(journalRequest, locked, command.type, null));
+          const due = appendControl(journalRequest, locked, command.type, null);
+          if (!settles || !behavior || !installed) return settled(due);
+          return settled(
+            withRounds(
+              {
+                request: journalRequest,
+                locked,
+                behavior,
+                installed: {
+                  contentHash: behavior.contentHash,
+                  policy: installed,
+                  ...(spaces && { spaceDefinitions: spaces }),
+                  ...(facts && { facts }),
+                },
+                perception: perceived,
+                wallTime,
+              },
+              due,
+            ),
+          );
         }
         if (ruleControl !== undefined) {
           return settled(appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl));

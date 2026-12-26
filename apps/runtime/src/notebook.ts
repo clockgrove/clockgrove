@@ -44,7 +44,12 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { ReplayBudget } from "./scene-perception-history.js";
-import { HOLDING_ALONE, quotation, readScenePerceptions } from "./scene-perceptions.js";
+import {
+  HOLDING_ALONE,
+  quotation,
+  ROUND_ALONE,
+  readScenePerceptions,
+} from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import { behaviorPolicyOf, visitorPolicyOf } from "./visitors.js";
 import { publicVisitor, worldAuthorization } from "./world-commands.js";
@@ -458,7 +463,9 @@ export async function readNotebook(
                   known.item(full?.targetId),
                   here,
                 ),
-                ...((category === "turn" || category === HOLDING_ALONE) && { private: true }),
+                ...((category === "turn" ||
+                  category === HOLDING_ALONE ||
+                  category === ROUND_ALONE) && { private: true }),
               },
             });
           },

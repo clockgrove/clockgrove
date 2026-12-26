@@ -56,8 +56,8 @@ start one. `WorldStartRefusedError` says which it was: `WORLD_LIMIT_REACHED` or
 The Worker's five-minute cron calls `clockgrove.expire_idle_worlds`, 20 worlds a pass. A world is idle
 since its last `markPlayed` or the last allowed act by anyone but the world itself. These stay:
 
-- a world with an ordered turn open on a live timeline (the sweep renews its idle interval), or
-  a world marked as waiting on a player, however old;
+- a world with an ordered turn or a [sealed round](../../packages/domain/docs/sealed-rounds.md) open on a
+  live timeline (the sweep renews its idle interval), or a world marked as waiting on a player, however old;
 - a world with a moderation case or a sanction, until moderation retention removes that record.
 
 One transaction decides that a world is idle and deletes it, so it is playable until it is gone. Its

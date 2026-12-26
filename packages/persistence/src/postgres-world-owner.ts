@@ -20,6 +20,7 @@ import {
   type SpaceId,
   type StreamId,
 } from "@clockgrove/contracts";
+import type { GamesState } from "@clockgrove/domain";
 import type { CarryingFact } from "@clockgrove/kernel";
 import { readPartitionCognition } from "./postgres-partition-cognition.js";
 import { DUE_ORDER, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
@@ -250,6 +251,24 @@ export class PostgreSqlWorldOwnerReader {
     return rows
       .map((row) => decodeTimelineClockPolicy(decodeCanonicalNode(record(row, "clock").clock)))
       .find(({ wait }) => wait?.commandId === commandId);
+  }
+
+  /** The games open in any place of the world, without the rest of the places' state documents. */
+  async openGames(
+    authorization: RuntimeAuthorizationContext,
+    { tenantId, worldId, timelineId }: Omit<RuntimeAuthorizationScope, "spaceId">,
+  ): Promise<GamesState["open"]> {
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        `SELECT jsonb_path_query_first(document, 'strict ${OPEN_GAMES_PATH}') AS open
+           FROM clockgrove.partition_states
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3`,
+        [tenantId, worldId, timelineId],
+      ),
+    );
+    return (rows as { open: unknown }[]).flatMap(({ open }) =>
+      open === null ? [] : (decodeCanonicalNode(open) as GamesState["open"]),
+    );
   }
 
   /**
@@ -711,14 +730,15 @@ export class PostgreSqlWorldOwnerReader {
   }
 }
 
-// Project just the earliest wall deadline from header.state.games.open[*].turn.
+const OPEN_GAMES_PATH = `$[1][*] ? (@[0] == "header")[1][1][*]
+      ? (@[0] == "state")[1][1][*]
+      ? (@[0] == "games")[1][1][*]
+      ? (@[0] == "open")[1]`;
+// Project just the earliest wall deadline or reminder from header.state.games.open[*].turn.
 // Other clock reads stay on the clock row and the indexed simulation schedule.
 const GAME_DEADLINE_SQL = `CASE WHEN timeline.kind <> 'branch' THEN (
   SELECT min((deadline #>> '{}')::bigint)::text FROM jsonb_path_query(state.document,
-    'strict $[1][*] ? (@[0] == "header")[1][1][*]
-      ? (@[0] == "state")[1][1][*]
-      ? (@[0] == "games")[1][1][*]
-      ? (@[0] == "open")[1][1][*][1][*] ? (@[0] == "turn")[1][1][*]
-      ? (@[0] == "deadline")[1][1]'
+    'strict ${OPEN_GAMES_PATH}[1][*][1][*] ? (@[0] == "turn")[1][1][*]
+      ? (@[0] == "deadline" || @[0] == "remindAt")[1][1]'
   ) deadlines(deadline)
 ) END AS game_deadline,`;

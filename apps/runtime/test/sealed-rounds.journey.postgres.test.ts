@@ -1,0 +1,101 @@
+// test-tier: 1
+// test-seconds: 40
+// test-claim: A sealed round waits for days with nobody there and does nothing meanwhile, outlives a restart and the idle limit of its world, reminds whoever still owes orders, settles at its own deadline, and leaves a history that replays to the same state.
+// test-reason: The place's alarm, its storage across a restart and the database's expiry of idle worlds are what keep a round.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+import {
+  lighthouseSource,
+  writePack,
+} from "../../../packages/simulator/test/fixtures/winnability.js";
+import { PERSON, startPrivateWorld } from "./private-world-fixture.js";
+import { roundsGame } from "./rounds-game.js";
+import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
+import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
+
+const DAY = 86_400_000;
+
+it("keeps a round for days across a restart, and settles it at its deadline", async ({
+  onTestFinished,
+}) => {
+  const directory = await mkdtemp(join(tmpdir(), "sealed-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const games = [roundsGame("beacon.lamp", { deadlineMs: 20 * DAY, remindMs: 18 * DAY })];
+  const source = await lighthouseSource((policy) => ({ ...policy, games }));
+  const path = "policies/clock.json";
+  const clock = decodeResource(source.resources[path]!, path) as object;
+  source.resources[path] = encodeResource({ ...clock, time: "play" });
+  source.manifest.policies.find((one: { path: string }) => one.path === path).sha256 =
+    await sha256Hex(source.resources[path]);
+  await writePack(directory, source);
+
+  await runNativeWorldOwnerJourney(directory, async (town) => {
+    const world = await startPrivateWorld(town, true);
+    const { worldId } = world.scope;
+    const committed = async (type: string, payload: object, credential?: string) => {
+      const { body } = await world.command(type, payload, credential);
+      expect(JSON.stringify(body)).toContain('["string","committed"]');
+    };
+    await committed("visitor.join", {}, PERSON);
+    await committed("visitor.join", {});
+    const orders = [{ type: "visitor.move", payload: { exit: "north" } }];
+    const action = { kind: "game-orders", gameId: "game-1", round: 1, orders };
+    await committed("visitor.commons", { action }, PERSON);
+    const games = async () => {
+      const { body } = await world.post("visitors/games", {}, PERSON);
+      return (body as any).playing[0];
+    };
+    const events = () =>
+      town.sql(`SELECT count(*) FROM clockgrove.events WHERE world_id = '${worldId}'`);
+    const news = () =>
+      town.sql(`SELECT string_agg(payload #>> '{fact,news}', ',' ORDER BY partition_sequence)
+        FROM clockgrove.events WHERE world_id = '${worldId}' AND payload #>> '{fact,news}' IS NOT NULL`);
+    /** The world as if its last act were \`days\` ago, when the cron next looks for idle ones. */
+    const swept = async (days: number) => {
+      await town.sql(`SET session_replication_role = replica;
+        UPDATE clockgrove_birth.kept_worlds SET guest = true, played_at = now() - interval '${days} days';
+        UPDATE clockgrove.authority_decisions SET decided_at = now() - interval '${days} days'
+         WHERE world_id = '${worldId}'`);
+      return town.sql("SELECT clockgrove.expire_idle_worlds(10)");
+    };
+    const before = await events();
+    expect(await news()).toBe("opened,asked");
+    await town.clock.advance(9 * DAY);
+    await town.stop();
+    await town.start();
+    // The harness moves alarms by an object's id alone; a read by its name starts the place first.
+    expect(await games()).toMatchObject({ turn: { round: 1, given: 1 } });
+    await town.clock.advance(8 * DAY);
+    // Seventeen days on, the round is open and nothing was written for it.
+    expect(await events()).toBe(before);
+    expect(await swept(17)).toBe("0");
+    expect(await games()).toMatchObject({ turn: { round: 1, given: 1, of: 2, done: true } });
+
+    await town.clock.advance(DAY + 60_000);
+    await expect.poll(news, { timeout: 30_000 }).toBe("opened,asked,reminder");
+    await town.clock.advance(2 * DAY);
+    await expect.poll(news, { timeout: 30_000 }).toBe("opened,asked,reminder,opened");
+    expect(await games()).toMatchObject({
+      turn: { round: 2, given: 0, done: false },
+      lastRound: { private: true, round: 1, closed: "time", outcomes: [{ result: "done" }] },
+    });
+    const replay = await expectHistoryReplayInert({ ...town, scope: world.scope });
+    expect(replay.eventsApplied).toBeGreaterThan(0);
+
+    // The world's object, moved by its id too, starts again by its name.
+    await town.stop();
+    await town.start();
+    // Once its players have given the game up, nothing waits, and the idle world goes.
+    for (const credential of [PERSON, undefined])
+      await committed(
+        "visitor.commons",
+        { action: { kind: "game-give-up", gameId: "game-1" } },
+        credential,
+      );
+    expect(await swept(17)).toBe("1");
+  });
+}, 90_000);

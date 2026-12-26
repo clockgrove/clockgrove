@@ -27,12 +27,15 @@ export async function nightTown(
   onTestFinished: (handler: OnTestFinishedHandler) => void,
   limit: number,
   lapse?: object,
+  /** Its games, whose turns are then the only news the guests agree to. */
+  games?: readonly object[],
 ) {
   const posts: { headers: Record<string, string>; body: string }[] = [];
   let answer: Answer = async () => new Response(null, { status: 200 });
   const start = await guestWorlds(onTestFinished);
   const { world, call, fixture } = await start("town", true, undefined, {
     clientOrigins: [ORIGIN],
+    ...(games && { time: "play" }),
     // The lamp in the hall lights the gallery, which is dark without it.
     policy: ({ spaces, entities }) => ({
       spaces: spaces.map((space) => ({
@@ -48,6 +51,7 @@ export async function nightTown(
       entities: entities.map((item) =>
         item.id === "beacon.glass" ? { ...item, light: true } : item,
       ),
+      ...(games && { games }),
       ...(lapse && {
         commons: {
           claimable: ["beacon.hall"],
@@ -86,7 +90,13 @@ export async function nightTown(
     startMinute: (midnight + 1380) % 1440,
     endMinute: (midnight + 120) % 1440,
   };
-  const agreed = { on: true, kinds: ["friend"], timeZone: "UTC", quietHours, limit };
+  const agreed = {
+    on: true,
+    kinds: [games ? "turn" : "friend"],
+    timeZone: "UTC",
+    quietHours,
+    limit,
+  };
   for (const { token } of [ada, bo])
     expect((await call("news", { token, ...agreed })).value).toMatchObject(agreed);
 

@@ -55,7 +55,7 @@ export function gameReceipt(fact: GameFact) {
   };
 }
 
-function fields(area: "start" | "open" | "seat" | "player") {
+function fields(area: "start" | "open" | "ended" | "seat" | "player") {
   const shape: Record<string, z.ZodType> = {};
   for (const option of gameOptions) {
     for (const [key, value] of Object.entries(option[area] ?? {})) {
@@ -131,12 +131,16 @@ export interface EndedGame {
   readonly table?: GameTable;
 }
 
+/** What the state alone keeps of an ended game, as option files declare it. */
+// biome-ignore lint/suspicious/noEmptyInterface: filled by option files.
+export interface KeptOfEnded {}
+
 export interface GamesState {
   /** How many games of each declaration have started. */
   readonly started: readonly { readonly game: string; readonly count: number }[];
   readonly open: readonly OpenGame[];
   /** Latest last. */
-  readonly ended: readonly (EndedGame & { readonly at: bigint })[];
+  readonly ended: readonly (EndedGame & KeptOfEnded & { readonly at: bigint })[];
   /** Latest last. */
   readonly tables: readonly GameTable[];
   /** A table still running was dropped from `tables`: one that is not there may be in the journal. */
@@ -251,7 +255,7 @@ const gamesSchema = z.strictObject({
     ({ gameId }) => gameId,
   ),
   ended: distinct(
-    z.strictObject({ ...endedFields, at: z.bigint().min(0n) }),
+    z.strictObject({ ...endedFields, ...fields("ended"), at: z.bigint().min(0n) }),
     GAME_ENDINGS_KEPT,
     ({ gameId }) => gameId,
   ),
@@ -398,6 +402,8 @@ export function applyGameFact(
   if (!open) return refuse("gameId", "no such open game");
   if (fact.action === "game-ended") {
     const { action: _action, spaces: _spaces, carryover: _offer, stops, ...ended } = fact;
+    const kept: Partial<KeptOfEnded> = {};
+    for (const option of gameOptions) Object.assign(kept, option.keeps?.(open));
     const tables = fact.table
       ? [...games.tables.filter(({ key }) => key !== fact.table!.key), fact.table]
       : games.tables;
@@ -409,7 +415,7 @@ export function applyGameFact(
     return {
       ...games,
       open: games.open.filter((one) => one !== open),
-      ended: [...games.ended, { ...ended, at: time }].slice(-GAME_ENDINGS_KEPT),
+      ended: [...games.ended, { ...ended, ...kept, at: time }].slice(-GAME_ENDINGS_KEPT),
       tables: tables.filter((table) => table !== dropped),
       ...(dropped && !dropped.complete && { forgotten: true as const }),
       ...(stops && { over: fact.gameId }),
@@ -441,8 +447,11 @@ export function applyGameFact(
       ...(fact.begins && { since: time }),
     });
   }
-  const playing = open.players.find((one) => samePerson(one, fact) && one.status === "playing");
-  if (!playing) return refuse("personaId", "not playing the game");
+  const handler = factsByAction.get(fact.action);
+  const playing =
+    open.players.find((one) => samePerson(one, fact) && one.status === "playing") ??
+    // No such fact changes a player's own seat (`became`, `leave`).
+    (handler?.whoever ? player(fact, time) : refuse("personaId", "not playing the game"));
   const became = (next: Partial<GamePlayer>) =>
     changed({
       players: open.players.map((one) => (one === playing ? { ...playing, ...next } : one)),
@@ -498,9 +507,8 @@ export function applyGameFact(
       });
 
     default: {
-      const handler = factsByAction.get(fact.action);
       if (!handler) return refuse("action", "unknown game fact");
-      return handler.apply({ games, open, playing, fact, time, changed, became, leave });
+      return handler.apply({ games, open, fact, time, changed, became, leave });
     }
   }
 }

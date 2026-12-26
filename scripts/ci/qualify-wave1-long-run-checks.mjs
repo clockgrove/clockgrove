@@ -2,7 +2,10 @@
 // read from one decoded summarised scenario bundle (packages/simulator/docs/scenarios.md). Pure: no
 // clock, I/O or randomness; bigints stay bigints.
 import { createHash } from "node:crypto";
-import { isIntegrationEventType } from "../../packages/domain/src/events/world-events.ts";
+import "../../packages/simulator/cli/typescript-hooks.mjs";
+
+// After the hooks: a static import of the domain would be resolved before they are registered.
+const { isIntegrationEventType } = await import("../../packages/domain/src/events/world-events.ts");
 
 export const SMALL_STEP_RUN = "main";
 export const AGGREGATE_RUN = "aggregate";

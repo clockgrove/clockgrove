@@ -14,6 +14,7 @@ import {
   MAX_GAMES_AT_ONCE,
 } from "../game-option.js";
 import type { GameDeclaration } from "../games.js";
+import type { SealedRules } from "./sealed.js";
 import { TRY_RESULTS, type TryResult } from "./tests.js";
 
 /** What an ending is for one player. */
@@ -48,6 +49,16 @@ export type GameCondition =
   | { readonly is: "elapsed"; readonly ms: number }
   /** Of the act just done alone: the player's client claimed this result of the test for it. */
   | { readonly is: "tried"; readonly test: string; readonly result: TryResult }
+  /**
+   * What the sealed phase's latest round came to: for `option`, or a bid, when that is absent. A vote
+   * holds for every player, and a pick or a winning bid for whoever made it, or for the others.
+   */
+  | {
+      readonly is: "chosen";
+      readonly phase: string;
+      readonly option?: string;
+      readonly who?: "another";
+    }
   | { readonly is: "all" | "any"; readonly of: readonly GameCondition[] }
   | { readonly is: "not"; readonly of: GameCondition };
 
@@ -116,6 +127,8 @@ interface Counted {
   readonly question: boolean;
   /** The pieces dealt to its players. */
   readonly pieces: ReadonlySet<string>;
+  /** What its phases let the players choose, by the phase's id. */
+  readonly chooses: ReadonlyMap<string, SealedRules["choose"]>;
   /** The tests of skill a condition may name here: a game's points may, and its endings never. */
   tests: ReadonlySet<string> | undefined;
   /** The most score an ending may wait for, in a game with tests of skill. */
@@ -213,7 +226,7 @@ export const option: GameOption = {
     (policy) =>
     (
       { raw, at, record, fail, isRecord, text, thing, space, whole, oneOf, each, distinct, told },
-      { tests, question, starts },
+      { tests, question, starts, turns },
     ) => {
       function condition(input: unknown, at: string, counted: Counted): GameCondition {
         counted.conditions += 1;
@@ -309,6 +322,27 @@ export const option: GameOption = {
               fail(CODE, `${at}.test`, "expected a point on a test of skill of this game");
             return { is, test: named, result: oneOf(raw.result, `${at}.result`, TRY_RESULTS) };
           }
+          case "chosen": {
+            const raw = fields(["phase"], ["option", "who"]);
+            const phase = text(raw.phase, `${at}.phase`, CODE);
+            const choose = counted.chooses.get(phase);
+            if (!choose)
+              return fail(CODE, `${at}.phase`, "expected a phase that asks for a choice");
+            if (raw.who !== undefined && choose.by === "vote")
+              fail(CODE, `${at}.who`, "a vote is everyone's");
+            return {
+              is,
+              phase,
+              ...(raw.option !== undefined && {
+                option: oneOf(
+                  raw.option,
+                  `${at}.option`,
+                  choose.by === "bid" ? [] : choose.options.map(({ id }) => id),
+                ),
+              }),
+              ...(raw.who !== undefined && { who: oneOf(raw.who, `${at}.who`, ["another"]) }),
+            };
+          }
           case "all":
           case "any":
             return {
@@ -329,6 +363,11 @@ export const option: GameOption = {
         conditions: 0,
         scored: raw.score !== undefined,
         question: question !== undefined,
+        chooses: new Map(
+          turns?.phases.flatMap((phase) =>
+            phase.rule === "sealed" && phase.choose ? [[phase.id, phase.choose] as const] : [],
+          ),
+        ),
         tests: new Set(tests?.map(({ id }) => id)),
         pieces: new Set([
           ...policy.pieces(text(raw.id, `${at}.id`, CODE)),
