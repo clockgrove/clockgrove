@@ -9,7 +9,7 @@ import {
 import type { WorldState } from "@clockgrove/domain";
 import {
   burningSpaces,
-  decideVisitorSense,
+  decideLivingSense,
   type MobilityState,
   replayVisitorSense,
   type SoundHearing,
@@ -31,7 +31,7 @@ import { VISITOR_HEARING, VISITOR_SENSE } from "./events.js";
 import type { VisitorFactEvent } from "./family.js";
 import { isRecord } from "./reading.js";
 
-type SenseAction = Parameters<typeof decideVisitorSense>[3];
+type SenseAction = Parameters<typeof decideLivingSense>[3];
 const physicalActs = [
   "move",
   "pickup",
@@ -153,7 +153,7 @@ function settle(input: Settlement | PhysicalSettlement) {
   } else {
     if (!("spaceId" in input)) throw new TypeError("Missing visitor anchor");
     const { personaId, spaceId, current } = input;
-    const result = decideVisitorSense(policy, current, { personaId, spaceId, senses }, action);
+    const result = decideLivingSense(policy, current, { personaId, spaceId, senses }, action);
     if (!result.ok) return result;
     found.push(...result.found);
     for (const fact of result.facts) {

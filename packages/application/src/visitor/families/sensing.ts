@@ -2,7 +2,7 @@ import { ContractDecodeError } from "@clockgrove/contracts";
 import {
   audibleStandingSounds,
   burningSpaces,
-  type decideVisitorSense,
+  type decideLivingSense,
   witnessedSpeech,
 } from "@clockgrove/kernel";
 import { settling } from "../act.js";
@@ -13,7 +13,7 @@ import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 import { perceivedSpeech } from "../speaking.js";
 
-type SenseAction = Parameters<typeof decideVisitorSense>[3];
+type SenseAction = Parameters<typeof decideLivingSense>[3];
 
 declare module "../family.js" {
   interface VisitorFamilies {

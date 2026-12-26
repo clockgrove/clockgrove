@@ -45,7 +45,6 @@ export function replayVisitorSense(senses: VisitorSenses, fact: VisitorSenseFact
 
 type SensoryAction =
   | { readonly kind: "listen" | "touch" }
-  | { readonly kind: "hide"; readonly target: string }
   | { readonly kind: "light" | "extinguish"; readonly target: string };
 
 export function decideVisitorSense(
@@ -61,18 +60,12 @@ export function decideVisitorSense(
     const resolved = resolveVisitorTarget(policy, current, visitor, action.target);
     if (!resolved.ok) return resolved;
     const { objectId } = resolved;
-    const entity = current.state.entities.find((thing) => thing.objectId === objectId);
-    if (!entity || entity.containment?.containerId) return unknown;
-    const item = visitorItemById(policy, objectId);
-    if (action.kind === "hide") {
-      if (entity.heldBy || current.possessions.some((held) => held.objectId === objectId))
-        return unknown;
-      if (!item?.cover)
-        return { ok: false, code: "no-cover", reason: "That offers no cover." } as const;
-      facts.push({ kind: "hid", personaId, objectId });
-      return { ok: true, facts, found } as const;
-    }
-    if (!item?.light)
+    if (
+      current.state.entities.find((entity) => entity.objectId === objectId)?.containment
+        ?.containerId
+    )
+      return unknown;
+    if (!visitorItemById(policy, objectId)?.light)
       return { ok: false, code: "not-light", reason: "That is not a light source." } as const;
     const burning = action.kind === "light";
     if (senses.burning.includes(objectId) !== burning)
@@ -102,6 +95,34 @@ export function decideVisitorSense(
     }
   }
   return { ok: true, facts, found } as const;
+}
+
+/** Cover belongs to a joined visitor's body in a living world. */
+export function decideLivingSense(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+  action: SensoryAction | { readonly kind: "hide"; readonly target: string },
+) {
+  if (action.kind !== "hide") return decideVisitorSense(policy, current, visitor, action);
+  const resolved = resolveVisitorTarget(policy, current, visitor, action.target);
+  if (!resolved.ok) return resolved;
+  const { objectId } = resolved;
+  const entity = current.state.entities.find((thing) => thing.objectId === objectId);
+  if (
+    !entity ||
+    entity.containment?.containerId ||
+    entity.heldBy ||
+    current.possessions.some((held) => held.objectId === objectId)
+  )
+    return unknown;
+  if (!visitorItemById(policy, objectId)?.cover)
+    return { ok: false, code: "no-cover", reason: "That offers no cover." } as const;
+  return {
+    ok: true,
+    facts: [{ kind: "hid", personaId: visitor.personaId, objectId }],
+    found: [],
+  } as const;
 }
 
 declare module "../family.js" {
