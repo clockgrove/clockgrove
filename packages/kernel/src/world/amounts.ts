@@ -183,9 +183,12 @@ export const amountActs: WorldActs = {
             }
             case "purchase.grant": {
               const { objectId } = payload as ContainmentPayload<"purchase.grant">;
-              return state.entities.find((each) => each.objectId === objectId)?.individual
-                ? "payload.objectId"
-                : undefined;
+              return passAmountPath(
+                policy,
+                state,
+                { to: objectId, quantity: 0 },
+                { from: "payload.objectId", to: "payload.objectId", quantity: "payload.quantity" },
+              );
             }
             default:
               return undefined;
