@@ -1,3 +1,4 @@
+// game-order: after starts
 // game-order: after tests
 // game-order: after activity
 import {
@@ -203,7 +204,7 @@ export const option: GameOption = {
     (policy) =>
     (
       { raw, at, record, fail, isRecord, text, thing, space, whole, oneOf, each, distinct, told },
-      { tests, question },
+      { tests, question, starts },
     ) => {
       function condition(input: unknown, at: string, counted: Counted): GameCondition {
         counted.conditions += 1;
@@ -299,7 +300,15 @@ export const option: GameOption = {
         scored: raw.score !== undefined,
         question: question !== undefined,
         tests: new Set(tests?.map(({ id }) => id)),
-        pieces: policy.pieces(text(raw.id, `${at}.id`, CODE)),
+        pieces: new Set([
+          ...policy.pieces(text(raw.id, `${at}.id`, CODE)),
+          ...(starts
+            ? [
+                ...starts.initial,
+                ...("reserved" in starts.late ? starts.late.reserved : []),
+              ].flatMap((row) => (row.holding ? [row.holding.id] : []))
+            : []),
+        ]),
       };
       let score: GameDeclaration["score"];
       if (raw.score !== undefined) {
