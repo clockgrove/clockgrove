@@ -8,7 +8,7 @@
 //  caller's as the schema's owner, drops what anyone sent after the act, and counts what went outside the world since.
 //  A turn it takes back does nothing more in a conversation its player had archived, which is not opened again, also when both
 //  are asked for at once, and which nobody else learns of. Its thread is freed whatever other threads are called.
-//  An act, a turn, a conversation's state and an undo each wait for the world's lock before they lock a place, so that
+//  An act, a turn, a conversation's title and state and an undo each wait for the world's lock before they lock a place, so that
 //  none waits in a circle with another.
 //  A hundred acts are kept to go back through, however many rounds were settled or players came between them.
 import { readFile } from "node:fs/promises";
@@ -18,9 +18,10 @@ import { decodeBrowserScope, decodeOpaqueId, decodePrivacyCeiling } from "@clock
 import {
   fenceSessionLife,
   PostgreSqlActivations,
-  type PostgreSqlArtifactStore,
+  PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlConversationStore,
+  WebCryptoKeyring,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { expect, it, vi } from "vitest";
@@ -28,6 +29,7 @@ import { expect, it, vi } from "vitest";
 import * as database from "../../../scripts/database/lib.mjs";
 import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, truthOf, withClient } from "./world-fixture.js";
+import { NATIVE_ARTIFACT_KEYRING } from "./world-owner/native-harness.js";
 
 it("names what an undo does with every store of a world", async () => {
   const doc = await readFile(
@@ -520,6 +522,9 @@ it("locks the world before anything of it, for an undo as for what it waits for"
       dispatches: [],
       records: [],
     };
+    const keyring = await WebCryptoKeyring.fromJson(NATIVE_ARTIFACT_KEYRING);
+    const conversations = (client: PostgreSqlClient) =>
+      new PostgreSqlConversationStore(client, new PostgreSqlArtifactStore(client, { keyring }));
     // Each while another holds the lock: whole, or for the undo as one who acts does.
     for (const [held, act] of [
       ["", () => submit("north", "north")],
@@ -540,32 +545,24 @@ it("locks the world before anything of it, for an undo as for what it waits for"
           ),
         ),
       ],
-      [
-        "",
-        by((client) =>
-          new PostgreSqlConversationStore(client, {} as never).archive(
-            participant,
-            scope,
-            "talk",
-            true,
-          ),
-        ),
-      ],
+      ["", by((client) => conversations(client).title(participant, scope, "talk", "At the gate"))],
+      ["", by((client) => conversations(client).archive(participant, scope, "talk", true))],
       ["_shared", () => submit("undo", undo, null, undefined, "visitor.commons")],
     ] as [string, () => Promise<unknown>][]) {
       const acted = await withClient(fixture.environment, (other) =>
         withClientTransaction(other, {}, async () => {
-          await other.query(
-            `SELECT pg_advisory_xact_lock${held}(hashtextextended('undo/' || $1 || '/' || $2, 2172))`,
+          const { rows } = await other.query(
+            `SELECT pg_backend_pid() AS holder, pg_advisory_xact_lock${held}(hashtextextended('undo/' || $1 || '/' || $2, 2172))`,
             [tenantId, timelineId],
           );
+          const { holder } = rows[0] as { holder: number };
           const acting = act();
           await vi.waitFor(async () =>
             expect(
               await sql(`SELECT (SELECT count(*) FROM pg_locks h WHERE h.pid = l.pid AND h.granted
                   AND h.mode IN ('RowShareLock', 'RowExclusiveLock'))
                 FROM pg_locks l WHERE l.locktype = 'advisory' AND NOT l.granted
-                  AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())`),
+                  AND ${holder} = ANY(pg_blocking_pids(l.pid))`),
             ).toBe("0"),
           );
           return [acting];

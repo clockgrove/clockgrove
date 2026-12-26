@@ -98,7 +98,7 @@ import {
   installAuthorization,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { takeBack, talkTakenBack } from "./postgres-undo.js";
+import { holdLine, takeBack, talkTakenBack } from "./postgres-undo.js";
 import {
   admitVisitor,
   holdMediaWriting,
@@ -465,6 +465,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           if (request.command.type !== "visitor.leave" || !request.route)
             throw new AuthorizationRefusedError("leave required");
           const { worldId, timelineId } = request.command.target;
+          // The first call locks memberships before begin_command can take the world's lock.
+          if (departing === null)
+            await holdLine(this.client, { tenantId: request.authorization.tenantId, timelineId });
           const result = await this.client.query(
             "SELECT clockgrove.remove_player($1,$2,$3,$4,$5,$6) AS player",
             [
