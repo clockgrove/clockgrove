@@ -51,7 +51,7 @@ it("settles sales, wages and rent once and replays both sides", async () => {
   ] as const) {
     const live = LiveWorld.from(world.state);
     const replayed = LiveWorld.from(world.state);
-    const outcome = pay(world, terms, "buyer", live);
+    const outcome = pay({ ...world, state: live.state }, terms, "buyer", live);
     if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
     const { events, state, schedules } = outcome.result;
     expect(events).toMatchObject([
