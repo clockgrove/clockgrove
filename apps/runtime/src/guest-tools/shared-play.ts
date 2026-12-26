@@ -13,7 +13,13 @@ import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { accepted, parsed, requestRefused, SharedRefusal } from "./accepted.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
 import type { GuestLook } from "./family.js";
-import { guestCommands, guestOpening, inOrder, namedParts } from "./listed-families.js";
+import {
+  guestCommands,
+  guestFamilies,
+  guestOpening,
+  inOrder,
+  namedParts,
+} from "./listed-families.js";
 import { lookActs } from "./look-acts.js";
 import type { ShownFile } from "./opened-file.js";
 import { committedOutcome, lookedAct, plain, waitingOutcome } from "./outcomes.js";
@@ -245,22 +251,15 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }
   }
 
-  // Only a change cited by this exchange's own perception may enter the answer.
-  const changesByLook = new WeakMap<SharedLook, unknown>();
   async function perceptions(token: string, scope: Fields, look?: SharedLook) {
-    const changes = new Map<unknown, Fields>();
-    if (look)
-      for (const { eventId, kind, sound, exit, distanceM } of list(changesByLook.get(look)))
-        changes.set(eventId, { kind, sound, exit, distanceM });
     const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope);
+    let items = list(read.items);
+    if (look)
+      for (const family of guestFamilies) items = family.look?.perceptions?.(look, items) ?? items;
     return {
       perceived: Array.isArray(read.perceived) ? read.perceived.map(String) : [],
       speech: list(read.speech),
-      items: list(read.items).map((item) => {
-        const change =
-          Array.isArray(item.eventIds) && item.eventIds.map((id) => changes.get(id)).find(Boolean);
-        return change ? { ...item, change } : item;
-      }),
+      items,
     };
   }
 
@@ -284,7 +283,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       ...(Object.fromEntries(shown) as unknown as GuestLook),
       actions: lookActs(seen),
     };
-    if (looked.soundChanges) changesByLook.set(look, looked.soundChanges);
+    for (const family of guestFamilies) family.look?.remember?.(look, seen);
     return look;
   }
 
@@ -526,15 +525,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
       if (words?.seen) outcome = { ...outcome, text: words.seen(sent, outcome, look) };
-      const action = message(payload?.action);
-      const performed =
-        outcome.status === "committed" && outcome.placeId === look.place.id
-          ? type === "visitor.move"
-            ? { kind: "move", target: payload?.exit }
-            : type === "visitor.mobility" && action?.kind === "pickup"
-              ? { kind: "pickup", target: action.objectId }
-              : undefined
-          : undefined;
+      const performed = outcome.placeId === look.place.id ? words?.performed?.(sent) : undefined;
       return { outcome: performed ? { ...outcome, performed } : outcome, look, ...unread };
     } catch (error) {
       return {

@@ -1,6 +1,6 @@
-import type { GuestFamily } from "../family.js";
+import type { GuestFamily, GuestLook } from "../family.js";
 import { placeActions } from "../place-actions.js";
-import { list } from "../schema.js";
+import { type Fields, list } from "../schema.js";
 
 declare module "../family.js" {
   interface GuestFamilies {
@@ -30,9 +30,25 @@ declare module "../family.js" {
   }
 }
 
+// A look can include old changes. Only a perception citing one can bring it into the turn.
+const changesByLook = new WeakMap<GuestLook, unknown>();
 export const sensingGuestFamily: GuestFamily<"sensing"> = {
   id: "sensing",
   look: {
+    remember(look, seen) {
+      if (seen.soundChanges) changesByLook.set(look, seen.soundChanges);
+    },
+    perceptions(look, items) {
+      const changes = new Map<unknown, Fields>();
+      for (const { eventId, kind, sound, exit, distanceM } of list(changesByLook.get(look)))
+        changes.set(eventId, { kind, sound, exit, distanceM });
+      if (!changes.size) return items;
+      return items.map((item) => {
+        const change =
+          Array.isArray(item.eventIds) && item.eventIds.map((id) => changes.get(id)).find(Boolean);
+        return change ? { ...item, change } : item;
+      });
+    },
     fields: {
       place: {
         order: 10,
