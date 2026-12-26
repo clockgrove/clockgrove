@@ -230,9 +230,11 @@ function assertFixturesAreRejected(files) {
 
 export async function checkFeatureModules(root) {
   const names = [...events, things, ...commands, policy, map];
+  // A tool's own hidden folder holds no module; TypeScript leaves such folders out too.
   for (const { directory } of places)
-    for (const name of await readdir(path.join(root, directory)))
-      names.push(`${directory}/${name}`);
+    for (const entry of await readdir(path.join(root, directory), { withFileTypes: true }))
+      if (!(entry.isDirectory() && entry.name.startsWith(".")))
+        names.push(`${directory}/${entry.name}`);
   const files = new Map(
     await Promise.all(
       names.map(async (name) => [name, await readFile(path.join(root, name), "utf8")]),
