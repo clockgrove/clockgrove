@@ -185,14 +185,16 @@ export function movePossessions(
   if (settled && !settled.ok) return { ...settled, evidence };
   const effects = settled?.effects;
   const next = createWorldState({ ...(settled ?? result).state, revision: state.revision + 1n });
+  // A drop must still have its subject when witnesses see it returned. Replay the
+  // physical consequences on the first break or fall, after the move itself.
+  const notices = effects ? damageNotices(policy, state, next, effects.changes) : [];
+  if (effects && notices.length) notices[0] = { ...notices[0]!, cascade: recordedDamage(effects) };
   const giver = { kind: "persona", personaId } as const;
   const passes = giftPasses(state, behavior.policy, giver, resolved);
   return {
     ok: true as const,
     evidence,
-    ...(effects?.changes.length && {
-      notices: damageNotices(policy, state, next, effects.changes),
-    }),
+    ...(notices.length && { notices }),
     ...(laden && { laden: true as const }),
     next,
     inventory: publicVisitorInventory(
@@ -203,7 +205,8 @@ export function movePossessions(
     ),
     payload: {
       action: resolved,
-      ...(effects &&
+      ...(!notices.length &&
+        effects &&
         (effects.changes.length || settled?.state.structure !== state.structure) && {
           damage: recordedDamage(effects),
         }),

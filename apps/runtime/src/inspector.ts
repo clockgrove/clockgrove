@@ -895,7 +895,11 @@ export async function publicRecordedWhy(
 ): Promise<RecordedWhy> {
   const traces = recordedWhyTraces(input.commandId, view.decisionTraces);
   const useEvent = view.events.find(
-    (event) => event.type === "visitor.use" && event.privacyClass === "public_scene",
+    (event) =>
+      event.type === "visitor.use" &&
+      event.privacyClass === "public_scene" &&
+      !("notice" in (event.payload as object)) &&
+      !("damage" in (event.payload as object)),
   );
   const payload = useEvent?.payload as Record<string, unknown> | undefined;
   const visitorUse =
