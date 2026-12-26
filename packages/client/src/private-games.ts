@@ -2,10 +2,13 @@ import {
   type BrowserScope,
   ContractDecodeError,
   decodeBrowserScope,
+  decodeClientForms,
+  decodeMediaEntitlements,
   decodeNarrator,
   decodeRunWalk,
   integer,
   literal,
+  type MediaPresentation,
   nonNegativeInteger,
   record,
   string,
@@ -615,8 +618,13 @@ function knowHowCause(value: unknown, path: string) {
   }
 }
 
+export const decodeMixDistance = positiveInteger;
+
 /** A standing sound as heard from a place: by its description, with the exit it comes through. */
-export const decodeHeardSound = fields({ sound: string, text: string }, { exit: string });
+export const decodeHeardSound = fields(
+  { sound: string, text: string },
+  { exit: string, distanceM: positiveInteger },
+);
 export type HeardSound = ReturnType<typeof decodeHeardSound>;
 
 /** A plain fact the visitor's senses reach, as data and in words. */
@@ -628,6 +636,10 @@ const knownFact = fields({
   words: string,
 });
 
+export const decodePerformed = fields({
+  kind: choice("move", "pickup", "put", "light", "extinguish"),
+  target: string,
+});
 const player = { gameId: string, guestId: string };
 const score = { score: integer };
 const scoreDetails = { ...assisted, maximumScore: positiveInteger, rank: string };
@@ -651,6 +663,7 @@ export const decodePrivateGameAnswer = fields(
      * they were given in the same place, though the dark names none.
      */
     moves: nonNegativeInteger,
+    performed: decodePerformed,
     speech: list(decodePrivateGameSpeech),
     narrator: decodeNarrator,
     refusal,
@@ -725,14 +738,14 @@ export const decodePrivateGameAnswer = fields(
           act: choice(...actions),
           position: nonNegativeInteger,
         },
-        { sound: string, exit: string },
+        { sound: string, exit: string, distanceM: positiveInteger },
       ),
     ),
     /** The sound changes others' actions made the visitor hear since their own last action. */
     heardSince: list(
       fields(
         { kind: sound, text: string, cause: nonNegativeInteger, position: nonNegativeInteger },
-        { act: choice(...actions), sound: string, exit: string },
+        { act: choice(...actions), sound: string, exit: string, distanceM: positiveInteger },
       ),
     ),
   },
@@ -1231,6 +1244,23 @@ export class PrivateGameClient {
         return result;
       },
       this.fetch,
+    );
+  }
+
+  /** The media this player can use, ready for the desk clients' useSettings. */
+  readSettings(
+    gameId: string,
+    token: string,
+    presentation: MediaPresentation = {},
+    options?: PrivateGamePlayerOptions,
+  ) {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/media/settings`,
+      token,
+      fields({ media: decodeMediaEntitlements }, { mediaPass: string, forms: decodeClientForms }),
+      "POST",
+      { version: 1, ...presentation },
     );
   }
 

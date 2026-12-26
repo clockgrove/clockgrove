@@ -31,6 +31,7 @@ declare module "../family.js" {
     /** Each change names its sound, and the exit it was heard through, as `heard` does. */
     readonly soundChanges: readonly (VisitorHeard["change"] & {
       readonly sound?: string;
+      readonly distanceM?: number;
       readonly exit?: string;
     })[];
   }
@@ -53,7 +54,7 @@ function heardIn(
     sounds: heard.map(({ text }) => text),
     heard,
     soundChanges: changes.map(({ change, ...hearing }) => {
-      const { soundId, spaceId: at } = hearing;
+      const { soundId, spaceId: at, distanceM } = hearing;
       const source = declared.get(soundId);
       const sound = source?.description;
       // A hearing journaled before its exit was recorded: a sound of a place is still where it was,
@@ -67,6 +68,7 @@ function heardIn(
         ...change,
         ...(sound === undefined ? {} : { sound }),
         ...(exit === undefined ? {} : { exit }),
+        ...(distanceM === undefined ? {} : { distanceM }),
       };
     }),
   };

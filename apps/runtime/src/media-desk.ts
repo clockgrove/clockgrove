@@ -16,8 +16,12 @@ import {
   exactKeys,
   literal,
   literalVersion,
+  MEDIA_KINDS,
   MEDIA_REFUSAL_SENTENCES,
   type MediaEntitlements,
+  type MediaPresentation,
+  mediaEntitlements,
+  type MediaKind as PresentationKind,
   record,
   string,
 } from "@clockgrove/contracts";
@@ -1237,11 +1241,38 @@ export async function deskMissing(
 }
 
 /**
+ * Each media kind gated by the installed pack, the caller's grant, what the caller's app presents
+ * and the desk's budget, computed on every read; with the desk on and some kind allowed, the
+ * world's signed pass for the desk to check before it makes anything.
+ */
+export async function readMediaSettings(
+  desk: DeskAccess | "invalid" | undefined,
+  scope: MediaWorld,
+  sender: string,
+  {
+    allowed,
+    granted,
+  }: { allowed: readonly PresentationKind[]; granted: readonly PresentationKind[] | undefined },
+  { presents = "text", forms }: MediaPresentation,
+) {
+  const before = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
+  const open = MEDIA_KINDS.filter((kind) => before[kind].allowed);
+  const result = { media: before, ...(forms?.length ? { forms } : {}) };
+  if (open.length === 0 || desk === undefined || desk === "invalid") return result;
+  if (await deskBudgetSpent(desk, scope, sender))
+    return {
+      ...result,
+      media: mediaEntitlements(allowed, granted, { presents, budgetSpent: true }),
+    };
+  return { ...result, mediaPass: await desk.signer.pass(scope, sender, open) };
+}
+
+/**
  * Whether the desk says the owner's budget is spent, waiting at most 2 s. A desk that does not
  * answer `200 { spent: boolean }` in time is read as not spent: it checks again itself.
  */
-export async function deskBudgetSpent(
-  port: MediaDeskPort,
+async function deskBudgetSpent(
+  port: DeskAccess,
   world: MediaWorld,
   sender: string,
 ): Promise<boolean> {
