@@ -645,11 +645,7 @@ export function lifecycleDisagreement(
       if (gestation.dueAt !== gestation.conceivedAt + reproduction.gestationMs)
         return `${at}.gestation.dueAt`;
       if (gestation.dueAt <= now || gestation.conceivedAt > now) return `${at}.gestation.dueAt`;
-      if (
-        state.place === undefined &&
-        gestation.coParentId !== null &&
-        !known.has(gestation.coParentId)
-      )
+      if (gestation.coParentId !== null && !known.has(gestation.coParentId))
         return `${at}.gestation.coParentId`;
       let passed = 0;
       for (const milestone of reproduction.gestationMilestones)

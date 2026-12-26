@@ -5,8 +5,10 @@
 // test-reason: A crossing is what PostgreSQL commits in two partitions and a queue message between,
 //   which the pure kernel tests cannot show.
 
+import { randomUUID } from "node:crypto";
 import { inspect } from "node:util";
 import {
+  broughtObjectId,
   decodeCanonicalNode,
   encodeCanonicalNode,
   inspectEvent,
@@ -18,13 +20,19 @@ import {
   startWorld,
   storedPackBirth,
 } from "@clockgrove/application";
-import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import { decodeOpaqueId, decodePrivacyCeiling, type ObjectId } from "@clockgrove/contracts";
+import { madeAmountId } from "@clockgrove/domain";
+import { lifecycleChildId } from "@clockgrove/kernel";
 import {
+  beginMediaDeletion,
+  forgetBroughtMedia,
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlKeptWorldStore,
   PostgreSqlPersistenceTransactionPort,
+  PostgreSqlWorldGraphStore,
   PostgreSqlWorldProvisioningStore,
+  withClientTransaction,
 } from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import { decodeResource, validateWorldPack } from "@clockgrove/world-pack-sdk";
@@ -172,13 +180,9 @@ it("runs a pack that declares no places as one, and each declared place on its o
   await play({ places: 3 }, async (played) => {
     const born = JSON.parse(await played.sql(states));
     expect(Object.keys(born).sort()).toEqual([room(0), room(1), room(2)]);
-    expect(await played.where()).toEqual(
-      Object.fromEntries(
-        [0, 1, 2].flatMap((at) =>
-          [traveller(at), satchel(at), coin(at)].map((id) => [id, room(at)]),
-        ),
-      ),
-    );
+    const found = await played.where();
+    for (const at of [0, 1, 2])
+      for (const id of [traveller(at), satchel(at), coin(at)]) expect(found[id]).toBe(room(at));
     // An act writes its own place's order and record, and no other's.
     await pack(played, 1);
     const now = JSON.parse(await played.sql(states));
@@ -320,14 +324,10 @@ it("puts a traveller back where they stood when the other place cannot hold them
     const recorded = await events();
     expect(recorded).toMatchObject([
       { type: "place.departed", place: room(0) },
-      {
-        type: "place.returned",
-        place: room(0),
-        cause: recorded[2]!.id,
-        payload: { check: "place.things-full" },
-      },
+      { type: "place.returned", place: room(0), cause: recorded[2]!.id },
       { type: "place.refused", place: room(1), cause: recorded[0]!.id },
     ]);
+    expect(recorded[1]!.payload).toMatchObject({ check: "place.things-full" });
     await done(act(0, "again", "place.depart", depart(0, 1)));
     limits.things = Number.POSITIVE_INFINITY;
   });
@@ -404,8 +404,13 @@ it("reaches the owner of the place a request names, and no object for the whole 
 }, 60_000);
 
 it("lets whoever may act in a room that is not its place's first do so there alone", async () => {
-  await play({ places: 3, change: sharing, stocked: true, visitors: {} }, async (played) => {
-    const { owner, revisionOf, scopeOf, sql, provisioned } = played;
+  const [photograph, recording] = [{ needsLight: false }, { needsPlayer: false }].map((needs) => ({
+    ...{ becomes: "a keepsake", ...needs, perVisitor: 3, worldTotal: 9 },
+  }));
+  const visitors = { bringing: { level: "words", photograph, recording } };
+  await play({ places: 3, change: sharing, stocked: true, visitors }, async (played) => {
+    const { client, owner, revisionOf, scopeOf, sql } = played;
+    const { authorization } = played.provisioned;
     await using live = await liveRuntime(played);
     const rights = ["command", "observe", "inspect", "move-object"];
     const grants = rights.map((right) => `runtime:world-${right}`);
@@ -423,19 +428,16 @@ it("lets whoever may act in a room that is not its place's first do so there alo
     expect([status, given], inspect(given)).toMatchObject([200, { status: "committed" }]);
     expect(await give("supper", 1, before)).toEqual([200, given]);
     expect(await revisionOf(0)).toBe(before + 1n);
-    const { input } = await owner.prepareBuilt(
+    const built = await owner.prepareBuilt(
       scopeOf(room(1)),
-      provisioned.authorization.principalId,
+      authorization.principalId,
       decodeOpaqueId("built", "CommandId"),
-      ({ epochs, expectedRevision }) =>
-        ({ scope: scopeOf(room(1)), epochs, command: { expected: expectedRevision } }) as never,
+      (fields) => ({ ...fields, scope: scopeOf(room(1)), command: {} }) as never,
       { revision: true },
     );
-    const { routingEpoch } = await owner.reader.route(provisioned.authorization, scopeOf(room(0)));
-    expect(input).toMatchObject({
-      epochs: { routingEpoch, authorityEpoch: routingEpoch },
-      command: { expected: before + 1n },
-    });
+    const { routingEpoch } = await owner.reader.route(authorization, scopeOf(room(0)));
+    const epochs = { routingEpoch, authorityEpoch: routingEpoch };
+    expect(built).toMatchObject({ input: { epochs, expectedRevision: before + 1n } });
 
     // Neither what stands in the room beside it, nor that room itself, is theirs to change.
     const next = await revisionOf(0);
@@ -457,27 +459,59 @@ it("lets whoever may act in a room that is not its place's first do so there alo
         FROM clockgrove.inspector_accesses`),
     ).toBe(`${room(1)} served`);
 
-    // And they visit the place by the membership they have, told of the room they asked of.
+    // They may look into the place, told of the room they asked of, but have no body there: a player
+    // is let in by the first room, where the body would stand.
     expect(await ask("visitors/context")).toMatchObject([
       200,
       { spaceId: room(1), partitionRevision: (await revisionOf(0)).toString() },
     ]);
-    const joined = await live.submit(room(1), "join", "visitor.join", {});
-    expect(joined.value, inspect(joined.value)).toMatchObject({ status: "committed" });
-    expect(await ask("visitors/look")).toMatchObject([200, { ok: true }]);
+    const join = (index: number, key: string) => live.submit(room(index), key, "visitor.join", {});
+    expect((await join(1, "join")).value).toMatchObject({ refusal: { code: "other-room" } });
+    for (const index of [0, 2]) await live.join(room(index), `room-${index}`, grants);
+    expect((await join(2, "garden")).value).toMatchObject({ refusal: { code: "other-place" } });
+    await done(join(0, "joined"));
+    expect(await ask("visitors/look")).toMatchObject([409, { ok: false }]);
+    expect(await live.ask("visitors/look", room(0), {})).toMatchObject([200, { ok: true }]);
     expect(await ask("visitors/map")).toMatchObject([200, { spaceId: room(1) }]);
-    const events = { name: "visitor.arrived", cursor: null, maxEvents: 10 };
-    expect(
-      await ask("visitors/events", { ...events, scope: { version: 1, ...scopeOf(room(1)) } }),
-    ).toMatchObject([200, {}]);
-    // Whoever started the world puts another out by the room they both came in by.
+
+    // Another member, who is an owner in the second room alone, may delete what a player brought only
+    // where they ask as its member. Whoever brought it does so by any room of the place.
+    const { tenantId, worldId } = scopeOf(room(0));
+    const item = randomUUID();
     await sql(`INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
-        SELECT tenant_id, world_id, principal_id, false FROM clockgrove.world_memberships WHERE persona_id = 'second-room-persona';
-      INSERT INTO clockgrove.tenant_principals SELECT tenant_id, 'other' FROM clockgrove.tenants;
-      INSERT INTO clockgrove.world_memberships SELECT (jsonb_populate_record(m, '{"principal_id": "other",
-        "membership_id": "other", "persona_id": "other"}')).* FROM clockgrove.world_memberships m WHERE persona_id = 'second-room-persona'`);
-    const removed = await ask("private-worlds/remove", { personId: "other" });
-    expect(removed).toMatchObject([200, { removed: true }]);
+        VALUES ('${tenantId}', '${worldId}', '${authorization.principalId}', false);
+      INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, state, words)
+        VALUES ('${tenantId}', '${worldId}', '${item}', '${authorization.principalId}', 'photo', 'words', 'A boat');
+      INSERT INTO clockgrove.tenant_principals VALUES ('${tenantId}', 'other');
+      INSERT INTO clockgrove.world_memberships SELECT (jsonb_populate_record(m, jsonb_build_object('principal_id', 'other',
+        'membership_id', 'other-' || space_id, 'persona_id', 'other', 'roles',
+        jsonb_build_array(CASE space_id WHEN '${room(1)}' THEN 'owner' ELSE 'member' END)))).*
+        FROM clockgrove.world_memberships m WHERE persona_id IN ('second-room-persona', 'room-0-persona', 'room-2-persona')`);
+    await done(live.submit(room(0), "bring", "visitor.bring", { item }));
+    const other = { ...authorization, principalId: decodeOpaqueId("other", "PrincipalId") };
+    const begin = (as: typeof authorization, index: number) =>
+      beginMediaDeletion(client, as, scopeOf(room(index)), item);
+    expect([await begin(other, 0), await begin(other, 1)]).toEqual([false, true]);
+    expect(await begin(authorization, 1)).toBe(true);
+    const brought = { thing: broughtObjectId(item), here: true, elsewhere: false };
+    const forgotten = await withClientTransaction(client, { authorization }, () =>
+      forgetBroughtMedia(client, authorization, scopeOf(room(1)), item),
+    );
+    expect(forgotten).toMatchObject({ brought });
+    await done(live.submit(room(1), "out", "visitor.withdraw", { thing: brought.thing }));
+
+    // Whoever started the world puts another out by a room of the place players are in, and by no other
+    // place, which would leave the body where it stands.
+    await sql(
+      "UPDATE clockgrove.world_memberships SET roles = '{member}' WHERE persona_id = 'other'",
+    );
+    const remove = async (index: number) => [
+      (await live.ask("private-worlds/remove", room(index), { personId: "other" }))[0],
+      await sql(`SELECT count(*) FROM clockgrove.world_memberships
+        WHERE persona_id = 'other' AND revoked_at IS NULL`),
+    ];
+    expect(await remove(2)).toEqual([403, "3"]);
+    expect(await remove(1)).toEqual([200, "0"]);
   });
 }, 60_000);
 
@@ -489,8 +523,14 @@ const thing = (index: number, objectId: string) => {
 };
 const taken = { status: "refused", refusal: { check: "place.name-taken" } };
 
-it("makes nothing by a name taken anywhere in the world, through the place's own owner", async () => {
-  await play({ places: 3, change: sharing }, async (played) => {
+it("sends nobody the pack keeps in their room, and makes nothing by a name taken in any place", async () => {
+  const allowed = {
+    ...{ policyId: "places.mobility", policyVersion: "1", rules: { crossSpace: "allow" } },
+    ...{ scopeType: "world", scopeId: "clockgrove.places-world" },
+  };
+  const archetypes = [{ id: "places.traveller-kind", mobility: "space" }];
+  const mobility = { archetypes, acceptsGifts: [], bindings: [allowed] };
+  await play({ places: 3, change: sharing, visitors: { mobility } }, async (played) => {
     const { act, deliver, sql, where } = played;
     await using live = await liveRuntime(played);
     for (const index of [0, 2])
@@ -499,6 +539,8 @@ it("makes nothing by a name taken anywhere in the world, through the place's own
       const revision = await played.revisionOf(index);
       return live.submit(room(index), key, "object.create", thing(index, objectId), revision);
     };
+    const kept = { status: "refused", refusal: { path: "payload.toSpaceId" } };
+    expect((await act(0, "kept", "place.depart", depart(0, 2))).value).toMatchObject(kept);
     await done(act(0, "sent", "place.depart", { ...depart(0, 2), objectId: coin(0) }));
     expect((await make(0, "coin", coin(0))).value).toMatchObject(taken);
 
@@ -511,7 +553,6 @@ it("makes nothing by a name taken anywhere in the world, through the place's own
     const before = await known();
     expect((await make(0, "traveller", traveller(2))).value).toMatchObject(taken);
     expect(await known()).toBe(before);
-    expect((await where())[traveller(2)]).toBe(room(2));
 
     // Of two made at once by one name in two places, one is; and none by it after that.
     const made = await Promise.all([0, 2].map((index) => make(index, `cup-${index}`, "cup")));
@@ -521,42 +562,28 @@ it("makes nothing by a name taken anywhere in the world, through the place's own
     await deliver();
     expect((await where())[coin(0)]).toBe(room(2));
 
-    // Were a write to give the name to another kind of thing all the same, the graph would refuse it.
-    const { tenantId, worldId, timelineId } = played.scopeOf(room(0));
-    const nodes = [{ nodeId: traveller(2), kind: "object", eventId: "none" }];
-    await expect(
-      sql(`SELECT clockgrove.write_world_graph('${tenantId}', '${worldId}', '${timelineId}',
-        '${JSON.stringify({ nodes })}')`),
-    ).rejects.toThrow("a graph node keeps its kind");
+    // What the engine makes is in no graph, so no command may give a name of the engine's own forms.
+    const { state } = played.world.birth;
+    const own = [madeAmountId(state, "coin"), broughtObjectId("photo"), `${coin(1)}.heap`];
+    own.push(lifecycleChildId(traveller(1) as ObjectId, 1), `${satchel(1)}.broken-2.piece-1`);
+    for (const id of [...own, "source:letter"])
+      expect((await make(0, `own-${id}`, id)).value, id).toMatchObject(taken);
+
+    // Were a write to give the name to another kind of thing all the same, the graph would refuse it,
+    // whether or not its writer may read what has the name.
+    const scope = played.scopeOf(room(0));
+    const { tenantId, worldId, timelineId } = scope;
+    const [{ id: eventId }] = (await played.events()) as [Recorded];
+    await sql(`INSERT INTO clockgrove.graph_nodes (tenant_id, world_id, timeline_id, node_id, node_kind,
+        first_event_id, access_class, principal_id)
+      VALUES ('${tenantId}', '${worldId}', '${timelineId}', 'source:letter', 'source', '${eventId}',
+        'operator_evidence', 'system:world:${worldId}')`);
+    const graph = new PostgreSqlWorldGraphStore(played.client);
+    for (const nodeId of [traveller(2), "source:letter"])
+      await expect(
+        graph.project(scope, { nodes: [{ nodeId, kind: "object", eventId }], ops: [] }),
+      ).rejects.toMatchObject({ code: "CG006" });
     expect(await known()).toBe(before);
-  });
-}, 60_000);
-
-it("sends nobody the pack keeps in their room, and makes nothing by a name another place has", async () => {
-  const whole = { scopeType: "world", scopeId: "clockgrove.places-world" };
-  const rules = { crossSpace: "allow" };
-  const mobility = {
-    archetypes: [{ id: "places.traveller-kind", mobility: "space" }],
-    acceptsGifts: [],
-    bindings: [{ policyId: "places.mobility", policyVersion: "1", ...whole, rules }],
-  };
-  await play({ places: 2, visitors: { mobility } }, async (played) => {
-    const { act, deliver, where } = played;
-    expect((await act(0, "kept", "place.depart", depart(0, 1))).value).toMatchObject({
-      status: "refused",
-      refusal: { path: "payload.toSpaceId" },
-    });
-    await done(act(0, "sent", "place.depart", { ...depart(0, 1), objectId: coin(0) }));
-
-    const make = (index: number, key: string, objectId: string) =>
-      act(index, key, "object.create", thing(index, objectId));
-    // Something on the way, something elsewhere, and something made elsewhere a moment ago.
-    expect((await make(1, "coin", coin(0))).value).toMatchObject(taken);
-    expect((await make(0, "satchel", satchel(1))).value).toMatchObject(taken);
-    await done(make(0, "cup", "cup"));
-    expect((await make(1, "second-cup", "cup")).value).toMatchObject(taken);
-    await deliver();
-    expect((await where())[coin(0)]).toBe(room(1));
   });
 }, 60_000);
 

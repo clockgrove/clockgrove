@@ -266,13 +266,15 @@ $$;
 
 CREATE OR REPLACE FUNCTION clockgrove.deletes_brought_as(t text, w text, tl text, s text, bringer text, claimed boolean)
 RETURNS text LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  WITH caller AS MATERIALIZED (
-    SELECT place.partition_id, m.membership_id, m.persona_id, m.roles
-      FROM clockgrove.timelines AS line
+  WITH asked AS MATERIALIZED (
+    SELECT coalesce(clockgrove.home_of_space(t, w, s), s) AS home
+  ), caller AS MATERIALIZED (
+    SELECT place.partition_id, asked.home, m.membership_id, m.persona_id, m.roles
+      FROM asked CROSS JOIN clockgrove.timelines AS line
       JOIN clockgrove.timeline_partitions AS place ON place.tenant_id = t AND place.world_id = w
-       AND place.timeline_id = tl AND place.space_id = s
-      JOIN clockgrove.world_memberships AS m ON m.tenant_id = t AND m.world_id = w
-       AND clockgrove.membership_reaches(m.tenant_id, m.world_id, m.space_id, s)
+       AND place.timeline_id = tl AND place.space_id = asked.home
+      -- By their membership of the very room they ask from: one of another room lends no role here.
+      JOIN clockgrove.world_memberships AS m ON m.tenant_id = t AND m.world_id = w AND m.space_id = s
        AND m.timeline_id = coalesce(line.parent_timeline_id, tl)
        AND m.principal_id = clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
      WHERE (line.tenant_id, line.world_id, line.timeline_id) = (t, w, tl)
@@ -280,9 +282,42 @@ RETURNS text LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalo
   SELECT CASE WHEN bringer = clockgrove.runtime_principal_id() THEN 'bringer'
               WHEN claimed OR 'owner' = ANY (caller.roles) THEN 'owner' END
     FROM caller
-   WHERE clockgrove.visitor_authorized(t, w, tl, caller.partition_id, s, caller.membership_id,
+   WHERE clockgrove.visitor_authorized(t, w, tl, caller.partition_id, caller.home, caller.membership_id,
      caller.persona_id, NULL, NULL, 'runtime:world-observe')
    ORDER BY 1 LIMIT 1
+$$;
+
+CREATE OR REPLACE FUNCTION clockgrove.deletable_brought_media(t text, w text, tl text, s text, key text, claimed boolean)
+RETURNS TABLE(item text, thing text, sender text, kind text, held boolean, here boolean, elsewhere boolean, deletes_as text)
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  WITH line AS (
+    SELECT l.timeline_id, l.parent_timeline_id, coalesce(clockgrove.home_of_space(t, w, s), s) AS home
+      FROM clockgrove.timelines AS l
+     WHERE (l.tenant_id, l.world_id, l.timeline_id) = (t, w, tl)
+  ), brought AS (
+    SELECT e.*, ARRAY(SELECT gone.timeline_id FROM clockgrove.events AS gone
+        WHERE gone.tenant_id = t AND gone.world_id = w AND gone.event_type = 'visitor.withdrawn'
+          AND gone.payload ->> 'objectId' = e.payload ->> 'objectId') AS withdrawn
+      FROM clockgrove.events AS e
+     WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought'
+       AND key IN (e.payload ->> 'objectId', e.payload ->> 'mediaId')
+  )
+  SELECT b.payload ->> 'mediaId', b.payload ->> 'objectId', b.principal_id, b.payload ->> 'mediaKind',
+         clockgrove.brought_media_held(t, w, b.payload ->> 'objectId'),
+         b.space_id = line.home AND NOT ARRAY[line.timeline_id, line.parent_timeline_id] && b.withdrawn
+           -- A branch holds what its parent held when it was forked.
+           AND (b.timeline_id = tl OR b.timeline_id = line.parent_timeline_id AND EXISTS (
+             SELECT 1 FROM clockgrove.public_graph_fork_cut(t, w, tl) AS cut
+              WHERE cut.partition_id = b.partition_id AND b.partition_sequence <= cut.head_sequence)),
+         bool_or((b.space_id, b.timeline_id) <> (line.home, tl) AND NOT b.timeline_id = ANY (b.withdrawn)) OVER (),
+         may.deletes_as
+    FROM brought AS b CROSS JOIN line
+   -- Once its words are erased, whoever began the deletion may still take the thing out.
+   CROSS JOIN LATERAL (SELECT coalesce(clockgrove.deletes_brought_as(t, w, tl, s, b.principal_id, claimed),
+     CASE WHEN NOT clockgrove.brought_media_held(t, w, b.payload ->> 'objectId')
+       THEN clockgrove.begun_deletion_as(t, w, b.payload ->> 'mediaId', b.principal_id) END) AS deletes_as) AS may
+   WHERE clockgrove.has_runtime_context(t) AND (may.deletes_as IS NOT NULL OR b.principal_id = clockgrove.runtime_principal_id())
+   ORDER BY 6 DESC, 7 DESC LIMIT 1
 $$;
 
 CREATE OR REPLACE FUNCTION clockgrove.read_game_writings(t text,w text,tl text,s text,place text)
@@ -410,11 +445,12 @@ BEGIN
     changed := changed + affected;
     IF affected = 0 THEN
       -- The name is another kind of thing's: nothing of this batch may be told of that one.
-      IF EXISTS (
+      -- One the writer cannot see is another kind's too: it writes and reads what is public.
+      IF NOT EXISTS (
         SELECT 1 FROM clockgrove.graph_nodes AS kept
          WHERE kept.tenant_id = p_tenant_id AND kept.world_id = p_world_id
            AND kept.timeline_id = p_timeline_id AND kept.node_id = node->>'nodeId'
-           AND kept.node_kind <> node->>'kind'
+           AND kept.node_kind = node->>'kind'
       ) THEN
         RAISE EXCEPTION 'a graph node keeps its kind: %', node->>'nodeId' USING ERRCODE = 'CG006';
       END IF;

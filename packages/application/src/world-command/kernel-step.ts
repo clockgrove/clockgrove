@@ -485,7 +485,8 @@ export function runKernel(
     ...(going.length > 0 && { along: going }),
     ...(people && { people }),
   };
-  const outside = open === undefined ? outsideRoom(input, thingsOf(basis)) : undefined;
+  const outside =
+    open === undefined ? outsideRoom(input, thingsOf(basis), places?.spaces) : undefined;
   if (outside !== undefined)
     return {
       outcome: "rejected",

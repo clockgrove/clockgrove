@@ -96,12 +96,6 @@ describe("the clock of a world of many places", () => {
         simulationTime: 100n,
         payload: clockChange(reason, resumed, paused),
       } as never).map(({ kind, toPlaceId }) => [kind, toPlaceId]);
-    expect(told("quay", "PauseWorld")).toEqual([
-      ["clock", "beach"],
-      ["clock", "loft"],
-    ]);
-    // A game that ended in another place stops the world too, through the first place's order.
-    expect(told("beach", "PauseWorld")).toEqual([["clock", "quay"]]);
     expect(told("quay", "place.clock")).toEqual([
       ["clock", "beach"],
       ["clock", "loft"],

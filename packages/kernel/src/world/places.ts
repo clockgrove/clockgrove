@@ -21,7 +21,7 @@ import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import { CommandRegistry, type HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
 import { cancelSchedule, upsertSchedule } from "../scheduler.js";
-import { liftingPersonas, type Scope } from "../scopes.js";
+import { liftingPersonas, type Scope, surfaceScope } from "../scopes.js";
 import { fasteningCondition } from "../visitor/fastenings.js";
 import { waterAt, worldContinuousAt } from "./continuous.js";
 import { thingsInWorld } from "./executing.js";
@@ -328,6 +328,8 @@ export const WORLD_COMMANDS: WorldCommandRegistry = new CommandRegistry({ scoped
 export function outsideRoom(
   input: WorldKernelInput,
   thing: (objectId: string) => WorldState["entities"][number] | undefined,
+  /** The rooms of the world and the frame each is laid out in, for a command that names a surface. */
+  rooms: readonly { readonly id: string; readonly frame: { readonly frameId: string } }[] = [],
 ): string | undefined {
   const { asMember, authorizedSpaceId: room, input: stimulus } = input;
   const { place } = input.partition.state;
@@ -353,6 +355,22 @@ export function outsideRoom(
   const { scope } = WORLD_COMMANDS.lookup(type, payload.schemaVersion as number) ?? {};
   if (scope === undefined) return undefined;
   const { policy } = input.pack.pack;
+  // Work on a surface changes what the surface is on, and a stretch of ground is in its frame's room.
+  const host =
+    scope === surfaceScope
+      ? policy.surfaces?.zones.find(({ id }) => id === payload.zoneId)?.host
+      : undefined;
+  if (host !== undefined) {
+    const region =
+      host.kind === "region"
+        ? input.partition.state.spatialRegions?.find(({ regionId }) => regionId === host.regionId)
+        : undefined;
+    const at =
+      host.kind === "object"
+        ? thing(host.objectId)?.spaceId
+        : rooms.find(({ frame }) => frame.frameId === region?.frameId)?.id;
+    if (at !== room) return "payload.zoneId";
+  }
   const names = new Map([...namesIn(payload)].reverse());
   const { things = [], spaces = [], timed } = scope(payload, input);
   const encounter = CONFRONTATION_TYPES.has(type)
@@ -363,8 +381,8 @@ export function outsideRoom(
     encounter === undefined ? things.filter((id) => !timed || names.has(id)) : [encounter.at];
   const other = acted.find(elsewhere);
   if (other !== undefined) return names.get(other) ?? "payload";
-  const rooms = policy.places?.find(({ placeId }) => placeId === place.placeId)?.spaces;
-  const reached = spaces.find((id) => id !== room && names.has(id) && rooms?.includes(id));
+  const own = policy.places?.find(({ placeId }) => placeId === place.placeId)?.spaces;
+  const reached = spaces.find((id) => id !== room && names.has(id) && own?.includes(id));
   return reached === undefined ? undefined : names.get(reached);
 }
 

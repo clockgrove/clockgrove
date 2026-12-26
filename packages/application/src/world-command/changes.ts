@@ -18,6 +18,7 @@ import {
   withContents,
 } from "@clockgrove/domain";
 import {
+  isEngineName,
   type LiveWorld,
   litFrom,
   type OrderFacts,
@@ -33,21 +34,25 @@ import type { VisitorHoldings } from "../visitor/mobility.js";
 import type { InstalledVisitorPolicy } from "../visitor-command.js";
 import type { LockedPartitionState } from "./types.js";
 
-/** The ID a command gives a thing it makes, and the field that says it. */
+/** The ID a command gives a thing it makes, the field that says it, and whether only the engine may. */
 export function namedByCommand({
   type,
   payload,
 }: Pick<JournalExecuteRequest["command"], "type" | "payload">):
-  | { readonly id: string; readonly path: string }
+  | { readonly id: string; readonly path: string; readonly engine: boolean }
   | undefined {
   const { id, object } = (payload ?? {}) as { id?: unknown; object?: { objectId?: unknown } };
   if (type === "object.create")
     return typeof object?.objectId === "string"
-      ? { id: object.objectId, path: "payload.object.objectId" }
+      ? {
+          id: object.objectId,
+          path: "payload.object.objectId",
+          engine: isEngineName(object.objectId),
+        }
       : undefined;
   return (type === "world.entity.create" || type === "world.portal.create") &&
     typeof id === "string"
-    ? { id, path: "payload.id" }
+    ? { id, path: "payload.id", engine: isEngineName(id) }
     : undefined;
 }
 

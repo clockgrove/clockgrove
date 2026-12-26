@@ -281,6 +281,10 @@ function learn(event: WorldGraphEvent, payload: Rec, entities: WorldGraphEntitie
       ...(parent?.spaceId === undefined ? {} : { spaceId: parent.spaceId }),
       ...(parent?.householdId === undefined ? {} : { householdId: parent.householdId }),
     });
+    // A parent who died since is in no place any more, and was an actor all the same.
+    const { coParentId } = payload;
+    if (typeof coParentId === "string" && entities.get(coParentId) === undefined)
+      entities.set(coParentId, { kind: "actor" });
   }
 }
 

@@ -262,21 +262,15 @@ export class PostgreSqlWorldOwnerReader {
     { tenantId, worldId, timelineId, spaceId }: RuntimeAuthorizationScope,
   ): Promise<SpaceId | undefined> {
     if (timelineId.startsWith("branch:")) return spaceId;
-    try {
-      const { rows } = await withClientTransaction(this.client, { authorization }, () =>
-        this.client.query("SELECT clockgrove.home_of_space($1, $2, $3) AS home", [
-          tenantId,
-          worldId,
-          spaceId,
-        ]),
-      );
-      const { home } = record(rows[0], "home of a space");
-      return home === null ? undefined : decodeOpaqueId(home, "SpaceId");
-    } catch (error) {
-      // A database not yet upgraded holds only worlds of one place.
-      if ((error as { readonly code?: unknown } | null)?.code !== "42883") throw error;
-      return spaceId;
-    }
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query("SELECT clockgrove.home_of_space($1, $2, $3) AS home", [
+        tenantId,
+        worldId,
+        spaceId,
+      ]),
+    );
+    const { home } = record(rows[0], "home of a space");
+    return home === null ? undefined : decodeOpaqueId(home, "SpaceId");
   }
 
   /** Where a room without a partition of its own is run; refused when that is nowhere else. */

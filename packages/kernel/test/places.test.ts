@@ -6,7 +6,8 @@
 //   stances goes with it, and its search ends; a search takes no way through another place. What it
 //   weighs and what is tied to it go too, and the latch that drives a place's water stays. Moving
 //   water starts in the place of its room, a seller with the stock. What a player brought or a
-//   stall sells stays
+//   stall sells stays, and neither parent of a child on its way goes without the other. Whoever may act
+//   in one room mends no surface in another
 
 import type {
   EventId,
@@ -19,6 +20,7 @@ import type {
 import {
   characterHolder,
   createWorldState,
+  heldInPlace,
   LIFECYCLE_MAX_ENTRIES,
   openExchanges,
   type PlaceDeparture,
@@ -32,6 +34,7 @@ import { expect, it } from "vitest";
 import { executeWorldKernel, type WorldKernelInput } from "../src/index.js";
 import { goingAlong } from "../src/visitor/characters.js";
 import type { WorldContext } from "../src/world/input.js";
+import { outsideRoom } from "../src/world/places.js";
 import { searchMove } from "../src/world/pursuit.js";
 import { decisionSchedule } from "../src/world/schedules.js";
 import {
@@ -354,12 +357,7 @@ it("takes back whoever was turned away, however full it is, and lets no more in"
     place: { placeId: "inside", first: true },
   });
   const depart = (objectId: string) => ({ objectId, toSpaceId: "yard", reason: "To the yard." });
-  // Whoever may act in the yard sends nobody out of the zone.
   const from = (spaceId: string) => ({ otherRooms: [yard], authorizedSpaceId: spaceId });
-  expect(step(inside, "place.depart", depart(GOER), from("yard"))).toMatchObject({
-    ok: false,
-    error: { path: "payload.objectId" },
-  });
   const left = step(inside, "place.depart", depart(GOER), from("zone"));
   if (!left.ok) throw new Error(JSON.stringify(left.error));
   const departure = left.result.events.at(-1)!.payload as unknown as PlaceDeparture;
@@ -486,4 +484,46 @@ it("starts each water in the place of its room, and parts no seller from the sto
   const [stock, seller] = whole.entities;
   const apart = { ...whole, entities: [{ ...stock!, spaceId: "yard" as SpaceId }, seller!] };
   expect(() => splitIntoPlaces(policy, apart, spaces)).toThrow("spans two places");
+
+  // A birth needs both parents' records, so they are never apart while a child is on its way.
+  const entries = [{ objectId: GOER, gestation: { coParentId: "beam" } }, { objectId: "beam" }];
+  const expecting = { ...apart, lifecycle: { entries } } as unknown as WorldState;
+  const unsold = { ...(policy as object), shops: undefined } as never;
+  expect(() => splitIntoPlaces(unsold, expecting, spaces)).toThrow("spans two places");
+  const held = (...ids: string[]) => heldInPlace({} as never, expecting, new Set(ids));
+  expect([held(GOER), held("beam"), held(GOER, "beam")]).toEqual([
+    "gestation",
+    "gestation",
+    undefined,
+  ]);
+});
+
+it("lets a member work on a surface only in the room they were checked for", async () => {
+  const base = await spatialFixture([mover("beam", [0n, 0n])]);
+  const { state } = base.partition;
+  const zones = [
+    { id: "bark", host: { kind: "object", objectId: "beam" } },
+    { id: "path", host: { kind: "region", regionId: "lawn" } },
+  ];
+  const spatialRegions = [{ regionId: "lawn", frameId: YARD }] as never;
+  const partition = {
+    ...base.partition,
+    state: { ...state, place: { placeId: "inside" }, spatialRegions },
+  };
+  const [beam] = state.entities;
+  const zone = String(beam!.spaceId);
+  const outside = (zoneId: string, authorizedSpaceId: string, rooms?: never[]) => {
+    const work = { schemaVersion: 1, zoneId, reason: "sweep" };
+    const input = movementInput({ ...base, partition }, "surface.repair" as never, work, "sweep");
+    const pack = { pack: { policy: { surfaces: { zones } } } };
+    return outsideRoom(
+      { ...input, asMember: true, authorizedSpaceId, pack } as never,
+      (id) => (id === "beam" ? beam : undefined),
+      rooms ?? [{ id: "yard", frame: { frameId: YARD } }],
+    );
+  };
+  const refused = "payload.zoneId";
+  expect([outside("bark", zone), outside("bark", "yard")]).toEqual([undefined, refused]);
+  expect([outside("path", "yard"), outside("path", zone)]).toEqual([undefined, refused]);
+  expect(outside("path", "yard", [])).toBe(refused);
 });

@@ -105,7 +105,9 @@ export async function runWorldCommand(
   const { placeMessage } = request;
   const leaves =
     behavior?.policy?.places !== undefined &&
-    (command.type === "character.go" || command.type === "place.depart");
+    (command.type === "character.go" ||
+      command.type === "place.depart" ||
+      command.type.startsWith("surface."));
   const worldScope = {
     tenantId: command.target.tenantId,
     worldId: command.target.worldId,

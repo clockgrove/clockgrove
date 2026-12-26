@@ -105,11 +105,12 @@ BEGIN
     changed := changed + affected;
     IF affected = 0 THEN
       -- The name is another kind of thing's: nothing of this batch may be told of that one.
-      IF EXISTS (
+      -- One the writer cannot see is another kind's too: it writes and reads what is public.
+      IF NOT EXISTS (
         SELECT 1 FROM clockgrove.graph_nodes AS kept
          WHERE kept.tenant_id = p_tenant_id AND kept.world_id = p_world_id
            AND kept.timeline_id = p_timeline_id AND kept.node_id = node->>'nodeId'
-           AND kept.node_kind <> node->>'kind'
+           AND kept.node_kind = node->>'kind'
       ) THEN
         RAISE EXCEPTION 'a graph node keeps its kind: %', node->>'nodeId' USING ERRCODE = 'CG006';
       END IF;

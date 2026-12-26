@@ -582,6 +582,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             request.authorization,
             roles,
             request.command,
+            request.authorizedSpaceId ?? route.spaceId,
           );
         } else if (request.command.type === MEDIA_WITHDRAWAL)
           admitted = await lockedGoneThing(this.client, place, request.command.payload);
@@ -713,11 +714,12 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const named = locked.document.state.place && namedByCommand(request.command);
           const nameTaken =
             named !== undefined &&
-            (await worldNameTaken(
-              this.client,
-              { ...key, worldId: request.command.target.worldId },
-              named.id,
-            ));
+            (named.engine ||
+              (await worldNameTaken(
+                this.client,
+                { ...key, worldId: request.command.target.worldId },
+                named.id,
+              )));
           const passes = passesOrder(nextStepAt(locked.document.state.orders), request.command);
           const standing =
             locked.document.state.visitors?.filter(
@@ -757,9 +759,12 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             };
           }
           if (removing) {
-            const departing = visiting.players?.find(
-              (p) => p.principalId === removing && p.personaId === this.removePlayer,
-            );
+            // Their body and what it carries are in the first place, so only there can both be taken out.
+            const { place } = locked.document.state;
+            if (place && !place.first) throw new AuthorizationRefusedError("removal refused");
+            // The whole person is removed, by whichever name of theirs the room that was asked for knows.
+            const theirs = visiting.players?.filter((p) => p.principalId === removing);
+            const departing = theirs?.find((p) => p.personaId === this.removePlayer) ?? theirs?.[0];
             // A voluntary leave ends presence only. An absent member still holds
             // a right to return, but there is no second transition to record.
             visiting = {

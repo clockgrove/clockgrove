@@ -252,6 +252,8 @@ export function splitIntoPlaces(
       selectedAction?.thingId,
       useCondition?.lead,
     ]);
+  for (const { objectId, gestation } of state.lifecycle?.entries ?? [])
+    placeNamedBy(`state.lifecycle.entries[${objectId}]`, [objectId, gestation?.coParentId]);
   // What holds a building up stands with it.
   for (const { id, restsOn, joinedTo } of state.structure ?? [])
     placeNamedBy(`state.structure[${id}]`, [id, restsOn, joinedTo]);
@@ -509,6 +511,14 @@ export function heldInPlace(
   ];
   const found = business.find(([, value]) => names(value, moving));
   if (found !== undefined) return found[0];
+  // A birth records both parents, so until it one goes only with the other.
+  if (
+    state.lifecycle?.entries.some(
+      ({ objectId, gestation }) =>
+        gestation?.coParentId != null && moving.has(objectId) !== moving.has(gestation.coParentId),
+    )
+  )
+    return "gestation";
   for (const id of moving)
     if (findEntity(state.entities, id)?.portal !== undefined) return "portal";
   return state.entities.some(

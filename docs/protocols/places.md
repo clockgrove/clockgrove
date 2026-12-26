@@ -37,11 +37,11 @@ the build refuses an opening that ends with something spanning two. A place's ow
 ([route names](runtime-world-commands.md#route-names-and-epochs)), so a request reaches it directly, whichever of
 the place's rooms it names. The server prepares, admits and reads by the place's record, but judges the caller by
 their membership of the room they named, whose scope the receipt keeps. A person or service changes only
-what is in that room: anything else is refused with `place.other-room`. A preview names the place's first room.
+what is in that room, the surfaces of its things and ground included: anything else is refused with `place.other-room`. A preview names the place's first room.
 
 A name is the world's: `object.create` refuses, with `place.name-taken`, an ID that anything in any place has ever had,
-on the way or gone. Whatever makes a thing takes its name under one lock for the world, in the transaction that
-records it. The graph refuses to change what kind of node a name is.
+on the way or gone, and any name of the forms the engine gives what it makes itself (`isEngineName`). Whatever makes a thing takes its name under one lock for the world, in the transaction that
+records it. The graph refuses to change what kind of node a name is, also to a writer who may not read that node.
 
 [word-budget]: # (237)
 
@@ -69,10 +69,12 @@ A place refuses with `place.no-room`, `place.already-here`, `place.things-full`,
 or the check an arrival fails. Whoever returns is taken back even where the place has filled up since: it then holds more than its
 limit, and nobody arrives, is made or is conceived there until it is back within it. A departure is refused with `place.held-by-…` while the place's own business names
 who would leave: a plot, claim, trade, promise, stall, order, process, encounter, portal, surface, relationship,
-fastened tie, latch that drives its water, built structure or something several people hold up. No order or search sends anyone to another place.
+child on its way whose other parent stays, fastened tie, latch that drives its water, built structure or something several people hold up. No order or search sends anyone to another place.
 A photo or recording a player brought stays too (`place.held-by-media`), where it can be shown and deleted.
 A player does not cross yet, nor does what a player has handed over: a way out into another place is refused with
 `other-place`. Players enter by the first place, which the build requires to hold the entry space, so what the pack deals them unseen is dealt there alone.
+They act there by a membership of that place's first room or the entry space; one of another room is refused with
+`other-room`. A player is [removed](private-worlds.md) through a room of the first place only.
 
 No time passes for whoever is on the way: their needs stand still, and their next decision
 is as far off on arrival as it was. A message whose deliveries all fail is kept for an operator to

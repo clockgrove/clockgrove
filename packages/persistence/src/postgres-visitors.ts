@@ -580,6 +580,8 @@ export async function admitVisitor(
   authorization: RuntimeAuthorizationContext,
   roles: readonly string[],
   { type, payload }: { readonly type: string; readonly payload: unknown },
+  /** The room of the place they asked from, whose membership says what they may delete. */
+  asked: SpaceId,
 ) {
   const thing = namedThing(payload);
   const { cut } = await authorizeVisitor(
@@ -593,7 +595,9 @@ export async function admitVisitor(
   const item = namedDeskItem(payload);
   const bringing = item === undefined ? undefined : await readBringingItem(client, scope, item);
   const deletable =
-    thing === undefined ? undefined : await readDeletable(client, authorization, scope, thing);
+    thing === undefined
+      ? undefined
+      : await readDeletable(client, authorization, { ...scope, spaceId: asked }, thing);
   const marks =
     // An attempt's words may become either.
     type === VISITOR_WRITE || type === VISITOR_REPLY || type === VISITOR_REFEREE
