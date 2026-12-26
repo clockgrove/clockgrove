@@ -825,7 +825,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     if (lifecycle.length && act.perception) return act.perceiveEvents(next, append);
     const recorded = {
       payload,
-      eventId: append.events[0]!.eventId,
+      eventId: act.eventId,
       commandId,
       attribution: act.attribution,
     };

@@ -14,7 +14,7 @@ it("returns an absent player with their own clock report and peer notice", {
     time: "play",
     policy: ({ spaces }) => ({
       steppedOutBody: "out",
-      spaces: spaces.map((room) => room.id === "beacon.gallery" ? { ...room, dark: true } : room),
+      spaces: spaces.map((room) => (room.id === "beacon.gallery" ? { ...room, dark: true } : room)),
     }),
   });
   const { call, world } = started;
@@ -56,12 +56,16 @@ it("returns an absent player with their own clock report and peer notice", {
   expect(returned.steppedOutBy).toBe(mine.personaId);
   expect(returned.others).toEqual([{ personaId: mine.personaId }]);
   expect(returned.clockChanges).toEqual([{ act: "move", elapsedMs: "120000" }]);
-  expect.soft(await read(
-    `SELECT event_type FROM clockgrove.events
+  expect
+    .soft(
+      await read(
+        `SELECT event_type FROM clockgrove.events
      WHERE event_id = command_id || ':event:0'
        AND command_id IN (SELECT command_id FROM clockgrove.events
          WHERE event_type = 'visitor.standing' AND payload->>'returned' = 'true')`,
-  )).toEqual([{ event_type: "VisitorSpeech" }]);
+      ),
+    )
+    .toEqual([{ event_type: "VisitorSpeech" }]);
   const again = await app(say);
   expect(again.steppedOutBy).toBeUndefined();
   expect(again.clockChanges).toEqual([]);

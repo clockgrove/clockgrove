@@ -79,8 +79,8 @@ export interface ControlRecord {
   readonly changed?: WorldState;
   /** The schedules the act left, when it ended some. */
   readonly remaining?: LockedPartitionState["document"]["schedules"];
-  /** What the caller's own answer says besides the receipt's usual fields. */
   readonly returning?: boolean;
+  /** What the caller's own answer says besides the receipt's usual fields. */
   readonly receipt?: Readonly<Record<string, unknown>>;
 }
 
@@ -128,18 +128,6 @@ export function appendControl(
       payloadHash: computePayloadHash(payload),
       payload,
     });
-  if (record.returning) {
-    const payload = { returned: true };
-    events.push({
-      ...envelope,
-      schemaVersion: 2,
-      eventId: nextEventId(),
-      type: "visitor.standing",
-      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
-      payloadHash: computePayloadHash(payload),
-      payload,
-    });
-  }
   putDown?.payloads.forEach(journalMobility);
   if (payload !== null)
     events.push({
@@ -164,9 +152,23 @@ export function appendControl(
       for (const bearer of event.payload.bearers)
         if (bearer.kind === "persona") jointPersonas.add(bearer.personaId);
   }
+  const dispatches = lifecycle.length ? worldReactionDispatches(request, events) : undefined;
+  // Replay must restore the body before a move. Allocate the marker last so the act
+  // keeps its original event ids, including the cause cited by later order steps.
+  if (record.returning) {
+    const payload = { returned: true };
+    events.unshift({
+      ...envelope,
+      schemaVersion: 2,
+      eventId: nextEventId(),
+      type: "visitor.standing",
+      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+      payloadHash: computePayloadHash(payload),
+      payload,
+    });
+  }
   // The public receipt must not reveal how many other visitors heard the act.
   const eventCount = events.length;
-  const dispatches = lifecycle.length ? worldReactionDispatches(request, events) : undefined;
   const sensory =
     settlement && settleVisitorSenses({ ...settlement, firstEventIndex: offset + eventCount });
   if (sensory) {

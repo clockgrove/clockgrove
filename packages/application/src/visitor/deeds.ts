@@ -433,13 +433,13 @@ export function perceiveUse(
     perceiveVisitorUse(state, { commandId, eventId, targetId, spaceId }, policy, options);
 }
 
-/** The committed use `append` begins with, as the residents about it perceived it. */
+/** The committed use in `append`, as the residents about it perceived it. */
 export function perceivingUse(
   act: VisitorAct,
   append: WorldCommandAppend,
   state: WorldState,
 ): WorldCommandAppend {
-  const [event] = append.events;
+  const event = append.events.find(({ eventId }) => eventId === act.eventId);
   if (!event) return append;
   const recorded = { ...event, commandId: act.commandId, attribution: act.attribution };
   const perceive = perceiveUse(recorded, event.payload as Parameters<typeof perceiveUse>[1]);

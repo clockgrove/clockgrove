@@ -274,7 +274,7 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
     return withPerceptions(act, append, state, (perceivers, options) =>
       perceiveVisitorSpeech(
         state,
-        soundSource(recorded, append.events[0]!.eventId, commandId),
+        soundSource(recorded, act.eventId, commandId),
         perceivers,
         options,
       ),

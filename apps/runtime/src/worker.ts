@@ -1448,7 +1448,10 @@ export class RuntimeWorker {
           ...body,
         });
       if (said !== undefined) {
-        const heard = (said.events[0]?.payload as { witnesses?: unknown } | undefined)?.witnesses;
+        const spoken = said.events.find(
+          ({ type }) => type === (sound ? VISITOR_SOUND : VISITOR_SPEECH),
+        );
+        const heard = (spoken?.payload as { witnesses?: unknown } | undefined)?.witnesses;
         if (!Array.isArray(heard) || !heard.includes(actorId))
           return answered({ reply: null, reason: "They did not hear you." });
       }

@@ -228,8 +228,9 @@ function matchesVisitorProjection(
   events: readonly StoredEvent[],
 ): boolean {
   const { committedEventIds: ids, result } = receipt;
+  const act = events.find(({ eventId }) => eventId === `${receipt.commandId}:event:0`);
   if (
-    (events[0]?.type !== VISITOR_REFEREE && events[0]?.type !== VISITOR_USE) ||
+    (act?.type !== VISITOR_REFEREE && act?.type !== VISITOR_USE) ||
     events.length >= ids.length ||
     !result ||
     typeof result !== "object" ||

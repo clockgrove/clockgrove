@@ -10,6 +10,7 @@ import {
   liftingPersonas,
   type PlaceSeeds,
   returnBody,
+  sensesOf,
   type VisitorSenses,
   visitorDark,
   visitorStops,
@@ -103,7 +104,9 @@ export function visitorPlace(
   for (const { objectId, holder } of locked.holdings?.possessions ?? [])
     if (receivers.has(holder.kind === "persona" ? holder.personaId : holder.objectId))
       named.add(objectId);
-  for (const id of locked.visitorSenses?.burning ?? []) referenced.add(id);
+  // An absent caller has empty senses until restored inside the selected place.
+  const burning = locked.live?.visitors.burning() ?? locked.visitorSenses?.burning ?? [];
+  for (const id of burning) referenced.add(id);
   for (const { entityId } of policy.standingSounds ?? [])
     if (entityId !== undefined) referenced.add(entityId);
   if (perceiver) for (const name of perceptionNames(perceiver)) referenced.add(name);
@@ -147,6 +150,7 @@ export function runVisit(
     !standing && locked.players?.find((p) => visitorKey(p) === visitorKey(player))?.steppedOut;
   if (returning) {
     state = returnBody(state, player);
+    if (returning.mode === "out") senses = sensesOf(visitorsOf(state), player);
     if (returning.returnTo)
       locked = {
         ...locked,
@@ -204,7 +208,7 @@ export function runVisit(
       ...(standing && { standingRoles: standing.roles }),
       commandId,
       attribution,
-      eventId: controlEventId(request, returning ? 1 : 0),
+      eventId: controlEventId(request, standing?.offset),
       referee,
       perception,
       offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),
