@@ -84,6 +84,7 @@
         "enter_world",
         "invite_to_world",
         "shared_leave",
+        "shared_stand",
         "shared_sequence"
       ],
       "resultType": "complete",
@@ -468,6 +469,7 @@
         "enter_world",
         "invite_to_world",
         "shared_leave",
+        "shared_stand",
         "shared_sequence"
       ]
     }

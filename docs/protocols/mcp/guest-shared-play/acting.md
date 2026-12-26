@@ -40,3 +40,13 @@ position. Report them too. Earlier acts stand. For a pending `action-unknown`, r
 key. Without a key, look first. Repeating it could act twice.
 
 [word-budget]: # (120)
+
+## Acts given ahead
+
+Send `shared_stand` with `token`, a fresh `key` and one [instruction](../../../../packages/kernel/docs/standing.md). For example, to follow a friend, send `instruction: {kind: "follow", personaId: friend}` using their id from `people`.
+
+For “I'll help you lift the chest”, use `{kind: "lift", personaId: friend, objectId: chest}`. Later the friend calls `shared_commons` with `kind: "lift"`, the same object and the helper's id as `personId`. Both must still be there. The helper need not be online.
+
+Use `{kind: "task", task: "listen"}` to keep listening or `{kind: "wait", perception: "arrival"}` to wait for company. Each instruction replaces the previous one. Use `{kind: "stop"}` to cancel. On return, check `shared_look` and tell only this player their `standing.instruction` or why it ended (`standing.ended`), including anything that roused them.
+
+[word-budget]: # (155)
