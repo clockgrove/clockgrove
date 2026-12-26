@@ -35,6 +35,7 @@ const id = z.string().min(1);
 const amount = z.int().positive();
 const schema = z.strictObject({
   integratedAt: z.bigint().nonnegative(),
+  intervalMs: z.bigint().positive(),
   fire: z.boolean(),
   covered: z.array(id),
   water: z.array(z.tuple([id, id])),
@@ -101,12 +102,13 @@ export const elementsSection: WorldSection<"elements"> = {
       decode(input, path) {
         const record = object(
           input,
-          ["integratedAt", "fire", "covered", "water", "fuels", "things", "spilled"],
+          ["integratedAt", "intervalMs", "fire", "covered", "water", "fuels", "things", "spilled"],
           path,
         );
         return {
           ...record,
           integratedAt: decimal(record.integratedAt, path + ".integratedAt"),
+          intervalMs: decimal(record.intervalMs, path + ".intervalMs"),
         } as WorldElements;
       },
     },
@@ -114,7 +116,7 @@ export const elementsSection: WorldSection<"elements"> = {
   events: { "elements.changed": declare(1, null, null, null) },
   reduce(state, event, advanced) {
     const before = state.elements;
-    if (!before || event.simulationTime <= before.integratedAt)
+    if (!before || event.simulationTime !== before.integratedAt + before.intervalMs)
       throw new DomainValidationError("event.simulationTime", "expected a new exposure");
     const { things, spilled } = event.payload;
     return {

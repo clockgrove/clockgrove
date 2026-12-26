@@ -164,6 +164,7 @@ it("journals the same exposure across bounded pauses and weather boundaries", as
       ],
     },
     0n,
+    base.template.pack.pack.policy.decisionIntervalMs,
   )!;
   const start = {
     ...base,
@@ -235,6 +236,7 @@ it("checks the current owner's permission again before spread and burnout", asyn
       ],
     },
     0n,
+    base.template.pack.pack.policy.decisionIntervalMs,
   )!;
   const world = (allow: boolean) => ({
     ...base,

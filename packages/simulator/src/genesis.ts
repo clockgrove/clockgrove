@@ -458,6 +458,7 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
       ...(facts.fire && { game: { fire: true } }),
     },
     epoch,
+    policy.decisionIntervalMs,
   );
   if (elements) extras.elements = elements;
   if (policy.confrontations !== undefined) {

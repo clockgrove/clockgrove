@@ -78,6 +78,7 @@ export type ElementChange =
 /** Compiled at genesis. Only the changing readings travel in interval events. */
 export interface WorldElements extends Elements {
   readonly integratedAt: bigint;
+  readonly intervalMs: bigint;
   readonly fire: boolean;
   readonly fuels: readonly {
     readonly id: string;

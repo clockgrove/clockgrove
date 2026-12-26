@@ -61,12 +61,14 @@ export function advanceElements(
 export function initialWorldElements(
   source: Parameters<typeof elementRules>[0],
   integratedAt: bigint,
+  intervalMs: bigint,
 ): WorldElements | undefined {
   const rules = elementRules(source);
   if (!rules) return;
   return {
     ...rules.start,
     integratedAt,
+    intervalMs,
     fire: rules.fire,
     covered: [...rules.sky].flatMap(([id, sky]) => (sky === "covered" ? [id] : [])),
     water: [...rules.water],

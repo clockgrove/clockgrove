@@ -2188,7 +2188,7 @@ export function runWorld(
           : processTime;
       const materials = current().elements;
       const elementTime =
-        materials && ((materials.integratedAt + policy.decisionIntervalMs) as SimTimeMs);
+        materials && ((materials.integratedAt + materials.intervalMs) as SimTimeMs);
       const physicalHeldTime =
         elementTime !== undefined &&
         elementTime <= target &&
