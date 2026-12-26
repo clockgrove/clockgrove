@@ -120,7 +120,7 @@ it("clears both faces when a brace is put away, fetched, lifted or retired and s
   const act = (state: WorldState, type: string) => {
     const payload = type === "object.retire" ? { disposition: "discard" } : { containerId: "ada" };
     const command = containmentInput(
-      { ...base, partition: { ...base.partition, state } },
+      { ...base, partition: { ...base.partition, state, revision: state.revision } },
       type,
       { schemaVersion: 1, objectId: "chair", ...payload },
       type,
@@ -150,7 +150,7 @@ it("clears both faces when a brace is put away, fetched, lifted or retired and s
   };
   const reduce = (state: WorldState, type: string, payload: object) =>
     reduceWorldEvent(state, { ...put.events[0], type, payload } as WorldEvent);
-  const fetched = reduce({ ...world, orders: [order] } as WorldState, "order.tried", {
+  const fetched = reduce({ ...world, orders: [order] } as unknown as WorldState, "order.tried", {
     orderId: "errand",
     objectId: "ada",
     spaceId,
@@ -176,7 +176,7 @@ it("clears both faces when a brace is put away, fetched, lifted or retired and s
     fetched,
     lifted,
     act(world, "object.retire").state,
-    withoutThing(world, world.entities[2]!.objectId),
+    withoutThing(world, world.entities.find((entity) => entity.objectId === "chair")!.objectId),
   ]) {
     expect(state.fastenings?.braces).toEqual([other]);
     expect(held(state)).toEqual([false, false]);
