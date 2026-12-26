@@ -13,7 +13,9 @@ import {
   createWorldSchedules,
   emptyVisitorSenses,
   initializeNamedRandomStreams,
+  returnBody,
   serializeNamedRandomState,
+  stepOutBody,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { expect } from "vitest";
@@ -211,6 +213,10 @@ export async function living(
         journal: {
           async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
             const bodies = (state.visitors ?? []).filter(({ spaceId }) => spaceId !== null);
+            // As in the journal, standing responses need the complete state after the triggering act.
+            const standing = bodies.filter(
+              (body) => body.standing && "instruction" in body.standing,
+            );
             const live = new LivePartition(document as never);
             const anchor = bodies.find(({ personaId }) => personaId === persona)?.spaceId ?? null;
             const command = {
@@ -223,7 +229,7 @@ export async function living(
               warningActHash,
               clockPolicy,
               document,
-              live,
+              ...(standing.length ? {} : { live }),
               schedules: document.schedules,
               coveredHeadSequence: 0n,
               revision: state.revision,
@@ -232,7 +238,10 @@ export async function living(
               visitorSenses: emptyVisitorSenses,
               visitorListeners: bodies,
               visitorRoles: Object.fromEntries(
-                led.map((body) => [visitorKey(body), roles[body.personaId] ?? []]),
+                [...led, ...standing].map((body) => [
+                  visitorKey(body),
+                  roles[body.personaId] ?? [],
+                ]),
               ),
               holdings: {
                 possessions: state.entities.flatMap(({ objectId, heldBy }) =>
@@ -293,6 +302,20 @@ export async function living(
   }
   return {
     act,
+    policy,
+    state: () => state,
+    stepOut(leader?: Player) {
+      state = stepOutBody(
+        state,
+        this.body("bo")!,
+        decodeOpaqueId("departure", "EventId"),
+        policy,
+        leader && this.body(leader),
+      );
+    },
+    back() {
+      state = returnBody(state, this.body("bo")!);
+    },
     now: () => state.simulationTime,
     join: (who: Player) => act(who, "visitor.join", {}),
     /** The recorded input as it stands, sent by the player who made it. */

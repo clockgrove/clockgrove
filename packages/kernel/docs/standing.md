@@ -11,7 +11,7 @@ It replaces the player's previous instruction. Leaving clears it.
 | wait | perception | End on another player's arrival here or a sound change heard here. Use arrival or sound. |
 | stop | | End now. |
 
-The first event marked rousing by the pack takes precedence. The visitor body keeps the ending, its reason and the event or command that ended it until replacement. Each response cites the instruction event as its cause. The transaction checks current membership and ordinary visitor rules again. A refusal ends the instruction.
+The first rousing event takes precedence except for automatic follow during absence. The body retains the reason and ending event or command until replacement. Each response cites the instruction event as its cause. The transaction checks current membership and ordinary visitor rules again. A refusal ends the instruction.
 
 The same step handles both clocks. Responses run in visitor key order and take place during that step. They spend no further clock time and cannot trigger another round. Replay folds recorded facts without running the instructions again.
 

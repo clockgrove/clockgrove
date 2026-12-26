@@ -125,6 +125,7 @@ function sectionName(value: string): BirthSectionName {
   if (
     value === "environment" ||
     value === "ecology" ||
+    value === "elements" ||
     value === "wellbeing" ||
     value === "lifecycle" ||
     value === "processes" ||

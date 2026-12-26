@@ -67,7 +67,7 @@ Each member may ask for [news](world-news.md) of the world while they are away.
 ## Its clock
 
 Where the pack or the starter says so, [time moves with play](time-with-play.md). Otherwise a new
-world takes the town's clock speed, and runs if the town's does. When nobody has entered or
+world takes the town's clock speed and slowest speed, and runs if the town's does. When nobody has entered or
 acted for an hour its alarm rests, unless a member waits to be told of
 [news](world-news.md#telling-a-storyteller-that-has-gone) its time can bring. Entering, reading it as a visitor, connecting to the scene or acting
 wakes it, and it catches up as any world does after a gap: with the events and state it would have had
