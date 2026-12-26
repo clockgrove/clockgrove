@@ -49,6 +49,7 @@ it("audits fair and unfair accounts without a model", async ({ onTestFinished })
           { ask: "Who arrived?", event: "joined", answer: "person" },
           { ask: "Where?", event: "joined", answer: "place" },
           { ask: "Who moved?", event: "moved", answer: "person" },
+          { ask: "Where did they go?", event: "moved", answer: "place" },
         ],
         endings: [
           {
@@ -69,18 +70,18 @@ it("audits fair and unfair accounts without a model", async ({ onTestFinished })
       stances: {
         schemaVersion: 1,
         subjects: [
-          { id: "boat", asked: ["The boat"], facts: [fact("red"), fact("sail")] },
+          { id: "boat", asked: ["The boat"], facts: [fact("red"), fact("sail"), fact("name")] },
           { id: "port", asked: ["The port"], facts: [fact("pier"), fact("boots")] },
         ],
         characters: [
           {
             actorId: master,
-            believes: ["red", "sail", "pier", "boots"],
+            believes: ["red", "name", "pier", "boots"],
             subjects: [
               {
                 subject: "boat",
                 stance: "tell",
-                tell: unfair ? line("red", "sail") : line("red"),
+                tell: unfair ? line("red", "name") : line("red"),
                 closed,
               },
               unfair
@@ -104,7 +105,7 @@ it("audits fair and unfair accounts without a model", async ({ onTestFinished })
       evidence,
       JSON.stringify({
         game: "landing",
-        goals: ["arrival", "place", "walker"],
+        goals: ["arrival", "place", "walker", "destination"],
         traces: ["log", "print"],
         rules: [
           ["arrival", "boat-id", "log"],
@@ -115,13 +116,9 @@ it("audits fair and unfair accounts without a model", async ({ onTestFinished })
           ["place", "pier", "log"],
           ["place", "no-pier"],
           ["walker", "boots", "print"],
-          ...(unfair
-            ? [
-                ["arrival", "boat-id"],
-                ["arrival", "sail", "pier"],
-                ["walker", "boots"],
-              ]
-            : []),
+          ["arrival", "red", "name"],
+          ["destination", "sail", "name"],
+          ["destination", "sail", "log"],
         ],
       }),
     );
@@ -154,6 +151,7 @@ it("audits fair and unfair accounts without a model", async ({ onTestFinished })
         singles: [],
         supports: [{ statements: ["boots"], traces: ["print"] }],
       },
+      { status: "supported", singles: [], supports: [{ statements: ["sail"], traces: ["log"] }] },
     ],
   });
   const unfair = await audit(true);
@@ -163,13 +161,21 @@ it("audits fair and unfair accounts without a model", async ({ onTestFinished })
       { status: "supported", singles: expect.arrayContaining([{ actorId: master, probe: 0 }]) },
       { status: "lie-only", supports: [] },
       { status: "unreachable", supports: [] },
+      {
+        status: "supported",
+        singles: [],
+        supports: [
+          { statements: ["name", "sail"], traces: [] },
+          { statements: ["sail"], traces: ["log"] },
+        ],
+      },
     ],
     probes: expect.arrayContaining([
       expect.objectContaining({
         words: "The boat?",
-        settles: [0],
+        settles: [0, 3],
         replies: [
-          expect.objectContaining({ actorId: master, settles: [0] }),
+          expect.objectContaining({ actorId: master, lines: ["red, name"], settles: [0] }),
           expect.objectContaining({ actorId: pilot, settles: [] }),
         ],
       }),
@@ -187,7 +193,24 @@ it("audits fair and unfair accounts without a model", async ({ onTestFinished })
     complete: false,
     checked: 1,
     stoppedAt: "replies",
-    claims: [{ status: "unknown" }, { status: "unknown" }, { status: "unknown" }],
+    claims: [
+      { status: "unknown" },
+      { status: "unknown" },
+      { status: "unknown" },
+      { status: "unknown" },
+    ],
     probes: [{ complete: false, replies: [{ actorId: master }] }],
+  });
+  // Two questions and ten guesses for two characters leave one step to start a proof.
+  expect(await audit(false, "--max-steps", "25")).toMatchObject({
+    complete: false,
+    checked: 25,
+    stoppedAt: "deductions",
+    claims: [
+      { status: "unknown" },
+      { status: "unknown" },
+      { status: "unknown" },
+      { status: "unknown" },
+    ],
   });
 });

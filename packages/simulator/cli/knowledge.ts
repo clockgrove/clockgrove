@@ -12,12 +12,13 @@ export interface Evidence {
   rules: Map<string, string[][]>;
 }
 
-export interface Probe {
+interface Probe {
   subject: string;
   kind: "question" | "guess";
   words: string;
   replies: {
     actorId: string;
+    lines: string[];
     statements: string[];
     lies: string[];
     mistaken: string[];
@@ -88,6 +89,7 @@ function ask(
   }
   return {
     actorId,
+    lines: reply?.answers.map((answer) => answer.said.words) ?? [],
     statements: [...statements],
     lies: [...lies],
     mistaken: [...mistaken],
