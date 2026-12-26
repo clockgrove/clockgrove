@@ -6,7 +6,7 @@ import {
   type ReplySource,
   scriptedConversationText,
 } from "@clockgrove/contracts";
-import { scriptedConversationAnswer } from "@clockgrove/domain";
+import { hearSubjects, scriptedConversationAnswer } from "@clockgrove/domain";
 import { canonicalBytes } from "@clockgrove/kernel";
 import { validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { bytesEqual } from "./canonical-decode.js";
@@ -203,6 +203,11 @@ export async function createInMemoryWorldHost(
         const actor = latest.state.entities.find((entity) => entity.objectId === input.actorId);
         if (actor?.conversationMode !== "cognitive" || actor.lifecycle?.status === "dead")
           refuse("INVALID_STEP", "talk.actorId", "talk names a living cognitive actor in the pack");
+        const stance = await execution.stanceAnswer(actor.objectId, input.text, input.from);
+        if (stance !== undefined) {
+          latest = await execution.snapshot();
+          return stance;
+        }
         const scripted = scriptedConversationAnswer(actor.scriptedConversationLines, input.text);
         if (scripted !== undefined)
           return await execution.scriptedQuestion(actor.objectId, input.text, input.from, scripted);
@@ -281,6 +286,8 @@ export async function createInMemoryWorldHost(
           const target = latest.state.entities.find((entity) => entity.objectId === step.actor);
           if (
             target?.conversationMode !== "interpreted" &&
+            hearSubjects(validated.value.behaviorPolicy?.stances, step.actor, step.question) ===
+              undefined &&
             (target?.conversationMode === "canonical" ||
               scriptedConversationAnswer(target?.scriptedConversationLines, step.question) ===
                 undefined)
