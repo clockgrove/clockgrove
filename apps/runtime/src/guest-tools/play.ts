@@ -6,6 +6,7 @@ import { GAME_HINT_LEVELS } from "@clockgrove/domain";
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { accepted } from "./accepted.js";
+import { lookActs } from "./look-acts.js";
 import { citations, paperDay } from "./paper.js";
 import { playedActs, sharedRun } from "./played-acts.js";
 import type { GuestToolContext } from "./registry.js";
@@ -28,23 +29,28 @@ const CATCHING_UP = "world_catching_up";
 /** What stands in for what could not be read, when the world gave no refusal. */
 const UNOBSERVED = { ok: false, error: "observation_failed" };
 
-/** What the player may do now: nothing once they left, or once a game's ending stopped the world. */
+/**
+ * What the player may do now: nothing once they left, or once a game's ending stopped the world. One
+ * whose body only stepped out sees nothing, yet their next act brings them back.
+ */
 async function openActs(
   shared: SharedPlay,
   token: string,
   scope: Fields,
-  acts: unknown,
+  { acts, steppedOut }: Fields,
   look?: Fields,
 ) {
+  // Looking around is a tool of its own, and waiting needs no place named.
+  const open = (actions: unknown) => [
+    ...list(actions).filter((act) => act.kind !== "look" && !("placeId" in act)),
+    ...list(acts),
+  ];
   try {
     const { actions, over } = look ?? (await shared.lookAt(token, scope));
-    if (over !== undefined) return [];
-    // Looking around is a tool of its own, and waiting needs no place named.
-    const here = list(actions).filter(({ kind, placeId }) => kind !== "look" && !placeId);
-    return [...here, ...list(acts)];
+    return over === undefined ? open(actions) : [];
   } catch (error) {
-    if (shared.refusalOf(error)?.status === 409) return [];
-    throw error;
+    if (shared.refusalOf(error)?.status !== 409) throw error;
+    return steppedOut === true ? open(lookActs({})) : [];
   }
 }
 
@@ -64,14 +70,14 @@ async function tell(
   const seen = message(result.look);
   try {
     const scope = await shared.authorizedScope(token);
-    const { time, acts } = await shared.observe(WORLD_ROUTE, token, scope);
+    const world = await shared.observe(WORLD_ROUTE, token, scope);
     // A look would wait as long again.
     const catchingUp = message(result.unobserved)?.error === CATCHING_UP;
     const act = catchingUp
       ? []
-      : await openActs(shared, token, scope, acts, fresh ? seen : undefined);
+      : await openActs(shared, token, scope, world, fresh ? seen : undefined);
     const { actions: _actions, ...look } = seen ?? {};
-    return { ...told, ...(seen && { look }), time, may: { act, undo: UNDO } };
+    return { ...told, ...(seen && { look }), time: world.time, may: { act, undo: UNDO } };
   } catch (error) {
     // Any failure at all: an act already done must never read as a call that failed.
     return { unobserved: shared.refusalOf(error) ?? UNOBSERVED, ...told };

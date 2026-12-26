@@ -48,8 +48,10 @@ otherwise every tool here answers `guests-not-shared`, and only the [older tools
   `play` when [only acts move it](../time-with-play.md), and then there is no `speed`. `placeSpeedPercent` is how
   much of `speed` a place that [can't keep up](../runtime-world-commands.md#a-place-that-cant-keep-up) runs at.
 - `may` says what the player may do now. `may.act` lists acts as `play_act` takes them in `action`, with
-  the ids the world knows; the player fills in the rest, such as `text`. It is empty once they left, and
-  only waiting is open to someone who watches. `may.undo` says whether an act can be taken back.
+  the ids the world knows; the player fills in the rest, such as `text`. It is empty once they left. For one
+  who [stepped out](#stepping-out-while-play-moves-time) of the world it lists what they may do once back,
+  but no act that names what a look shows. Only waiting is open to someone who watches. `may.undo` says
+  whether an act can be taken back.
 - `unobserved` says why something could not be read: the look, or `time` and `may`, which are then missing.
   The rest of the answer holds, so never repeat a `committed` act for it. While the world still lives through
   the time an act took, it is `world_catching_up`: `time` is there, and `may.act` is empty, since no other act is

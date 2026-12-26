@@ -24,10 +24,6 @@ export const plotsLookFamily: LookFamily<"plots"> = {
           "plot-clear",
           "plot-plant",
           "plot-fill",
-          "trade-offer",
-          "trade-accept",
-          "trade-decline",
-          "trade-withdraw",
         )
       : [],
   reads: {
