@@ -115,11 +115,11 @@ replay disagreement fails the build.
 
 The build replaces `opening-run.json` beside the manifest. Keep it private with the pack.
 Its canonical bytes hold the genesis bundle hash, artifact reference, duration, full run,
-restart data and actor cognitive events with sources. The record includes a checksum
-of the canonical fields other than the checksum itself, for directory installs to detect
-corruption. Run pack check before installation to verify the content against the rules. Only its SHA-256 enters the artifact
-as `openingRunHash`. Rebuild after changing the pack. `pack check` repeats the advance and
-compares every byte. A missing or different record fails the check. The artifact's
+restart data and actor cognitive events with sources. Directory installs detect corruption
+using a checksum over all other canonical fields. The artifact stores only the file’s
+SHA-256 as `openingRunHash`. Rebuild after pack changes. Before installing, run
+`pack check`. It repeats the advance and rejects missing or byte-different records.
+The artifact's
 `pack test` repeats the advance and checks the digest under `seed-genesis`.
 
 [word-budget]: # (150)
