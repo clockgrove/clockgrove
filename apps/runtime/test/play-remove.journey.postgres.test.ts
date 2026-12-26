@@ -5,12 +5,13 @@
 
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { eventClient, guestWorlds } from "./guest-shared-world.js";
+import { eventClient, guestWorlds, journalOf } from "./guest-shared-world.js";
 
 it("removes a player through play tools and admits them again only by fresh invitation", async ({
   onTestFinished,
 }) => {
-  const { call, world } = await (await guestWorlds(onTestFinished))("town", true);
+  const townFixture = await (await guestWorlds(onTestFinished))("town", true);
+  const { call, world } = townFixture;
   const ok = async (name: string, args: Record<string, unknown> = {}) => {
     const { error, text, value } = await call(name, args);
     expect(error, text).toBe(false);
@@ -43,6 +44,13 @@ it("removes a player through play tools and admits them again only by fresh invi
     ok: false,
     code: "authorization_refused",
   });
+  const [owner] = await journalOf(townFixture).read(
+    `SELECT persona_id FROM clockgrove.world_memberships
+     WHERE world_id = $1 AND principal_id = $2 AND 'owner' = ANY (roles)
+       AND 'runtime:world-command' = ANY (grants)`,
+    [own.world.worldId, world.owner.principalId],
+  );
+  expect(await remove(own.token, owner!.persona_id)).toMatchObject(denied);
   const thingId = "beacon.hammer";
   const pickup = { kind: "carry", act: "pickup", thingId };
   const take = { token, action: pickup, key: "pick" };
