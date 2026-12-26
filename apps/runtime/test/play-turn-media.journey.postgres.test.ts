@@ -1,8 +1,8 @@
 // test-tier: 0
 // test-seconds: 20
 // test-claim: A player of a living world gets the pictures and sound they asked for with play_look and play_act, made
-//  by the media desk from their own look alone, and the words whatever becomes of them.
-// Issue 2187. Real dev:world: PostgreSQL, workerd and /mcp; the desk is a loopback stand-in.
+//  by the media desk from their own turn alone, and the words whatever becomes of them.
+// Issue 2187. Real dev:world: PostgreSQL, workerd and /mcp; real radio desk with recorded providers, loopback picture stand-in.
 
 import { expect, it, onTestFinished } from "vitest";
 import { closeRadioDesks, radioDesk } from "../../media-desk/test/radio-desk.js";
@@ -29,7 +29,8 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
     expect(desk.drawn).toEqual([]);
 
     const seen = await tool("play_look", { token, turnMedia: "both", presents: "both" });
-    expect(desk.state.plays).toMatchObject([{status:202,body:{defer:true,world:{place:plain.look.place,lines:[]}}}]);
+    expect(plain.look.heard).toEqual([{sound:"A low hum",text:"A low hum from the north.",exit:"north",distanceM:2}]);
+    expect(desk.state.plays).toMatchObject([{status:202,body:{defer:true,world:{place:plain.look.place,heard:plain.look.heard,lines:[]}}}]);
     expect(seen).toMatchObject({ look: plain.look, may: plain.may });
     expect(turn()).toEqual([
       { type: "text", text: "Picture description: You are in Lighthouse hall." },
@@ -58,7 +59,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
     provider.resolve();
     const transcript = {
       type: "text",
-      text: `Clip transcript: Made by AI. Narrator: ${plain.look.place.description}`,
+      text: `Clip transcript: Made by AI. A low hum from the north. Narrator: ${plain.look.place.description}`,
     };
     expect(await collect(seen.clip)).toEqual([transcript]);
     await denied();
@@ -100,9 +101,18 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
     expect(dark.outcome).toEqual(went.outcome);
     const [words, audio] = await collect(dark.clip, "sound");
     expect(words.text).toContain("Footsteps.");
+    expect(words.text).toContain("A low hum");
+    expect(words.text).not.toContain("from the north");
     expect(words.text).toContain("Narrator: It is too dark to see.");
     expect(words.text).not.toContain("Lighthouse hall");
     expect(audio).toMatchObject({ type: "audio", mimeType: "audio/mpeg" });
+
+    // A stalled admission never becomes a promise of a clip.
+    desk.state.stallRadio=true;
+    const stalled=await tool("play_look",{token,turnMedia:"sound"});
+    expect(stalled.look.place).toEqual(went.look.place);
+    expect(turn()).toEqual([{type:"text",text:"Sound clip unavailable. The desk took too long."}]);
+    desk.state.stallRadio=false;
 
     // With the desk away the words still come.
     desk.state.down = true;
@@ -116,5 +126,5 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
     expect(turn()).toEqual([
       { type: "text", text: "Picture unavailable. It isn't available just now." },
     ]);
-  });
+  },{hum:true});
 }, 60_000);
