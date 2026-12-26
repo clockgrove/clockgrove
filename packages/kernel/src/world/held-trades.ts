@@ -394,7 +394,11 @@ export function tradeLost(
     return isTradeAmount(side) && !comesAndGoes && thing.resource!.quantity < side.quantity;
   };
   const dead = (who: Holder): boolean => {
-    if (who.kind === "persona") return false;
+    if (who.kind === "persona") {
+      // Someone may have had several bodies: they are gone once all of them have died.
+      const bodies = (state.visitors ?? []).filter(({ personaId }) => personaId === who.personaId);
+      return bodies.length > 0 && bodies.every(({ needs }) => needs?.diedBy !== undefined);
+    }
     const body = thingIn(state, who.objectId);
     return body === undefined ? !elsewhere(who.objectId) : !active(body);
   };

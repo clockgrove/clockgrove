@@ -267,7 +267,12 @@ export function takingTime(
   const spent =
     length === 0 ? clockPolicy : afterTimedAct(clockPolicy, now, BigInt(length), participants);
   const changed = cancelWaits(spent, player);
-  if (act.type === "visitor.leave" && changed.skip?.some(({ until }) => until !== undefined)) {
+  // Nobody waits for the yes of a player who left or died.
+  const { action } = isRecord(act.payload) ? act.payload : {};
+  const gone =
+    act.type === "visitor.leave" ||
+    (act.type === "visitor.care" && isRecord(action) && action.kind === "fatal");
+  if (gone && changed.skip?.some(({ until }) => until !== undefined)) {
     const roster = players ?? visitorListeners;
     if (!roster) throw new TypeError("placed visitors unavailable");
     const key = visitorKey(player);
