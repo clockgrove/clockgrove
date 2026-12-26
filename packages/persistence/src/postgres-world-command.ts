@@ -55,6 +55,7 @@ import {
   RefereePrepared,
   readsPossessions,
   recordMetric,
+  roundPlayers,
   stateRowChanges,
   UtilityPrepared,
   visitorsJudged,
@@ -707,6 +708,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             const { state } = locked.document;
             const led = [
               ...standing,
+              ...roundPlayers(request.command, state),
               ...visitorsJudged(request.command, state.lifts, visitorsOf(state)),
             ];
             visiting = {

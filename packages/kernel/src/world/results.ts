@@ -11,6 +11,7 @@ import {
   type WorldEntity,
   type WorldEvent,
   type WorldState,
+  withoutSealed,
 } from "@clockgrove/domain";
 import type { HandlerOutput } from "../execute/registry.js";
 import { upsertSchedule } from "../scheduler.js";
@@ -125,9 +126,10 @@ export const withoutCaptured = (result: WorldKernelResult): unknown => ({
     : { utilityInputs: result.utilityInputs.map(({ state: _state, ...captured }) => captured) }),
 });
 
-/** A state without what its players hold unseen, for a record that is not theirs. */
+/** A state without what its players hold unseen or have sealed, for a record that is not theirs. */
 export function withoutHoldings(state: WorldState): WorldState {
-  if (state.privateHoldings === undefined) return state;
-  const { privateHoldings: _held, ...rest } = state;
-  return rest;
+  const { privateHoldings, ...rest } = state;
+  const games = state.games && withoutSealed(state.games);
+  if (games !== state.games) return { ...rest, ...(games && { games }) };
+  return privateHoldings === undefined ? state : rest;
 }

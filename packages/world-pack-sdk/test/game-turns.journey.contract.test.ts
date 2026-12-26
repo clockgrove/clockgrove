@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 1
-// test-claim: Game phases bind known pieces and only a whole play world can promise round time.
+// test-claim: Game phases bind known pieces, sealed phases declare their orders, and only a whole play world can promise round time.
 import { createHash } from "node:crypto";
 import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -63,12 +63,66 @@ it("reads free, ordered and together phases with scoped endings and pieces", () 
     [{ pieces: ["missing"] }, "pieces[0]"],
     [{ phases: [{ ...round, lengthMs: 0 }] }, "phases[0].lengthMs"],
     [{ phases: [{ ...round, deadlineMs: 0 }] }, "phases[0].deadlineMs"],
-    [{ phases: [{ ...round, rule: "sealed" }] }, "phases[0].rule"],
+    [{ phases: [{ ...round, rule: "secret" }] }, "phases[0].rule"],
     [{ phases: [{ ...round, end: { act: "ask" } }] }, "phases[0].end.act"],
     [{ phases: [{ id: "talk", rule: "free" }, round] }, "phases[0].end"],
   ] as const)
     expect(() => parse(changes)).toThrow(
       expect.objectContaining({ path: `visitorPolicy.games[0].turns.${path}` }),
+    );
+});
+
+const sealed = {
+  id: "night",
+  rule: "sealed",
+  from: "leader",
+  orders: { most: 3, kinds: ["drop", "take"] },
+  conflicts: "lot",
+  missing: "leave",
+  lengthMs: 60000,
+  deadlineMs: 300000,
+  remindMs: 200000,
+  advance: true,
+};
+
+it("reads who gives sealed orders, how many, what they contain, how long they wait and what clashes come to", () => {
+  const { orders: _, ...choosing } = sealed;
+  const options = [{ id: "north", name: "North" }];
+  const won = { is: "chosen", phase: "night", option: "north" };
+  const parse = (phase: object, when: object = { is: "elapsed", ms: 1 }) =>
+    parseVisitorPolicy({
+      ...visitor,
+      games: [
+        {
+          ...game,
+          turns: { ...turns, acts: [...turns.acts, "say", "game-agree"], phases: [phase] },
+          endings: [{ ...game.endings[0], when }],
+        },
+      ],
+    }).games![0]!;
+  expect(parse(sealed).turns?.phases).toStrictEqual([sealed]);
+  const vote = { ...choosing, choose: { by: "vote", options } };
+  expect(parse(vote, won)).toMatchObject({ turns: { phases: [vote] }, endings: [{ when: won }] });
+  const bid = { ...choosing, choose: { by: "bid", most: 10 } };
+  expect(parse(bid, { is: "chosen", phase: "night" }).turns?.phases).toStrictEqual([bid]);
+  const orders = (changes: object) => ({ ...sealed, orders: { ...sealed.orders, ...changes } });
+  for (const [phase, path, when] of [
+    [choosing, "turns.phases[0]"],
+    [{ ...sealed, choose: vote.choose }, "turns.phases[0]"],
+    [orders({ most: 9 }), "turns.phases[0].orders.most"],
+    [orders({ kinds: ["light"] }), "turns.phases[0].orders.kinds[0]"],
+    [orders({ kinds: ["say"] }), "turns.phases[0].orders.kinds[0]"],
+    [orders({ kinds: ["game-agree"] }), "turns.phases[0].orders.kinds[0]"],
+    [{ ...sealed, conflicts: "all" }, "turns.phases[0].conflicts"],
+    [{ ...sealed, missing: "wait" }, "turns.phases[0].missing"],
+    [{ ...sealed, remindMs: 300000 }, "turns.phases[0].remindMs"],
+    [{ ...sealed, waitFor: "present" }, "turns.phases[0].waitFor"],
+    [sealed, "endings[0].when.phase", won],
+    [vote, "endings[0].when.option", { ...won, option: "south" }],
+    [vote, "endings[0].when.who", { ...won, who: "another" }],
+  ] as const)
+    expect(() => parse(phase, when)).toThrow(
+      expect.objectContaining({ path: `visitorPolicy.games[0].${path}` }),
     );
 });
 
@@ -105,10 +159,16 @@ it("reserves round advancement for the sole game starting with a play world", as
       { ...game, turns: { ...turns, phases: [{ ...round, advance: false }] } },
     ]),
   ).toMatchObject({ ok: true });
+  const ordered = {
+    ...game,
+    turns: { ...turns, phases: [turns.phases[0], turns.phases[1], sealed] },
+  };
+  expect(await validate("play", [ordered])).toMatchObject({ ok: true });
   const { turns: _, ...other } = game;
   for (const result of [
     await validate("own", [game]),
     await validate("either", [game]),
+    await validate("own", [ordered]),
     await validate("play", [{ ...game, start: { on: "players" } }]),
     await validate("play", [game, { ...other, id: "another" }]),
   ])

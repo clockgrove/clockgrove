@@ -41,9 +41,11 @@ import {
 import {
   changesWorld,
   decodeStoredPartitionDocument,
+  executeGameDeadline,
   executeWorldCommand,
   LivePartition,
   replayVisitorEvent,
+  roundPlayers,
   type TimelineClockPolicy,
   visitorsJudged,
   type WorldCommandAppend,
@@ -195,105 +197,110 @@ export async function living(
       randomState: serializeNamedRandomState(random),
       schedules: createScheduleQueue([...decisions, ...dwelling]),
     };
-    await executeWorldCommand(
-      {
-        ...request,
-        authorization: { ...request.authorization, ...caller },
-        authorityDecision: {
-          ...request.authorityDecision,
-          inputs: {
-            ...request.authorityDecision.inputs,
-            ...caller,
-            ...identity,
-            grants: ["runtime:world-command"],
-          },
+    const settling = type === "world.game-deadline";
+    const command = {
+      ...request,
+      authorization: { ...request.authorization, ...caller },
+      authorityDecision: {
+        ...request.authorityDecision,
+        inputs: {
+          ...request.authorityDecision.inputs,
+          ...caller,
+          ...identity,
+          grants: ["runtime:world-command"],
         },
-        command: {
-          ...request.command,
-          schemaVersion: 1,
-          type,
-          expected: { partitionRevision: state.revision },
-          attribution: {
-            ...request.command.attribution,
-            ...(byCharacter
-              ? { effectiveActorId: who }
-              : { ...identity, effectiveActorId: persona }),
-          },
-          payload: { schemaVersion: 1, ...payload },
+      },
+      command: {
+        ...request.command,
+        schemaVersion: 1,
+        type,
+        expected: { partitionRevision: state.revision },
+        attribution: {
+          ...request.command.attribution,
+          ...(byCharacter ? { effectiveActorId: who } : { ...identity, effectiveActorId: persona }),
         },
-        ...(byCharacter && { ruleFiringId: "firing", perceivedEventId: "seen" }),
-      } as never,
-      {
-        visitors: {
-          policy,
-          contentHash: pack.contentHash,
-          spaceDefinitions: spaces,
-          facts,
-        },
-        accountEvidence: ACCOUNT,
-        mayStop: async () => privateWorld,
-        wallTime: () => wallTime,
-        perception: { policyFor: async () => perception },
-        behavior: {
-          behaviorFor: async () => pack,
-          spacesFor: async () => spaces,
-          visitorFactsFor: async () => facts,
-          visitorPolicyFor: async () => policy,
-        },
-        journal: {
-          async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
-            const bodies = (state.visitors ?? []).filter(({ spaceId }) => spaceId !== null);
-            // As in the journal, standing responses need the complete state after the triggering act.
-            const standing = bodies.filter(
-              (body) => body.standing && "instruction" in body.standing,
-            );
-            const live = new LivePartition(document as never);
-            // Exercise rule firings on a live header, as after an earlier place update.
-            if (byCharacter && state.structure?.some((part) => part.build)) {
-              live.begin(pack).moveClock(state.simulationTime);
-              live.settle(true);
-            }
-            const anchor = bodies.find(({ personaId }) => personaId === persona)?.spaceId ?? null;
-            const command = {
-              type,
-              payload,
-              attribution: byCharacter ? { effectiveActorId: who } : identity,
-            } as never;
-            const led = visitorsJudged(command, state.lifts, visitorsOf(state));
-            append = step({
-              warningActHash,
-              clockPolicy,
-              document,
-              ...(standing.length ? {} : { live }),
-              schedules: document.schedules,
-              coveredHeadSequence: 0n,
-              revision: state.revision,
-              packContentHash: pack.contentHash,
-              visitorAnchor: anchor,
-              visitorSenses: emptyVisitorSenses,
-              visitorListeners: bodies,
-              players: (state.visitors ?? []).filter(({ needs }) => !needs?.diedBy),
-              visitorRoles: Object.fromEntries(
-                [...led, ...standing].map((body) => [
-                  visitorKey(body),
-                  roles[body.personaId] ?? [],
-                ]),
+        payload: { schemaVersion: 1, ...payload },
+      },
+      ...(byCharacter && { ruleFiringId: "firing", perceivedEventId: "seen" }),
+    } as never;
+    const ports = {
+      ...(!settling && {
+        visitors: { policy, contentHash: pack.contentHash, spaceDefinitions: spaces, facts },
+      }),
+      accountEvidence: ACCOUNT,
+      mayStop: async () => privateWorld,
+      wallTime: () => wallTime,
+      perception: { policyFor: async () => perception },
+      behavior: {
+        behaviorFor: async () => pack,
+        spacesFor: async () => spaces,
+        visitorFactsFor: async () => facts,
+        visitorPolicyFor: async () => policy,
+      },
+      journal: {
+        async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
+          const bodies = (state.visitors ?? []).filter(({ spaceId }) => spaceId !== null);
+          // As in the journal, standing responses need the complete state after the triggering act.
+          const standing = bodies.filter((body) => body.standing && "instruction" in body.standing);
+          const live = new LivePartition(document as never);
+          // Exercise rule firings on a live header, as after an earlier place update.
+          if (byCharacter && state.structure?.some((part) => part.build)) {
+            live.begin(pack).moveClock(state.simulationTime);
+            live.settle(true);
+          }
+          const anchor = bodies.find(({ personaId }) => personaId === persona)?.spaceId ?? null;
+          const command = {
+            type,
+            payload,
+            attribution: byCharacter ? { effectiveActorId: who } : identity,
+          } as never;
+          const led = visitorsJudged(command, state.lifts, visitorsOf(state));
+          append = step({
+            warningActHash,
+            clockPolicy,
+            document,
+            ...(standing.length || settling ? {} : { live }),
+            schedules: document.schedules,
+            coveredHeadSequence: 0n,
+            revision: state.revision,
+            packContentHash: pack.contentHash,
+            visitorAnchor: anchor,
+            visitorSenses: emptyVisitorSenses,
+            visitorListeners: bodies,
+            players: (state.visitors ?? []).filter(({ needs }) => !needs?.diedBy),
+            visitorRoles: Object.fromEntries(
+              [...led, ...standing, ...roundPlayers(command, state)].map((body) => [
+                visitorKey(body),
+                roles[body.personaId] ?? [],
+              ]),
+            ),
+            holdings: {
+              possessions: state.entities.flatMap(({ objectId, heldBy }) =>
+                heldBy ? [{ objectId, holder: heldBy }] : [],
               ),
-              holdings: {
-                possessions: state.entities.flatMap(({ objectId, heldBy }) =>
-                  heldBy ? [{ objectId, holder: heldBy }] : [],
-                ),
-                presentPersonas: bodies.flatMap(({ personaId, spaceId }) =>
-                  spaceId === anchor && personaId !== persona ? [personaId] : [],
-                ),
-              },
-            } as never);
-            expect(live.steps()?.materialized ?? 0).toBe(0);
-            return { value: append.stableResult, events: [], projectionDelta: null };
-          },
+              presentPersonas: bodies.flatMap(({ personaId, spaceId }) =>
+                spaceId === anchor && personaId !== persona ? [personaId] : [],
+              ),
+            },
+          } as never);
+          expect(live.steps()?.materialized ?? 0).toBe(0);
+          return { value: append.stableResult, events: [], projectionDelta: null };
         },
-      } as never,
-    );
+      },
+    } as never;
+    if (settling) {
+      const { tenantId, worldId, timelineId } = state;
+      await executeGameDeadline(
+        {
+          authorization: { ...request.authorization, principalId: `system:world:${worldId}` },
+          target: { tenantId, worldId, timelineId },
+          route: request.route,
+        } as never,
+        state.revision,
+        wallTime,
+        ports,
+      );
+    } else await executeWorldCommand(command, ports);
     // The journal alone gives the state the act left.
     const told: WorldEvent[] = [];
     const replayed = append.events.reduce((at, event) => {
@@ -382,6 +389,9 @@ export async function living(
     },
     trail: () => state.pursuits?.[0],
     now: () => state.simulationTime,
+    /** The world's own alarm at `wallTime`, which settles a closed round. */
+    alarm: (clock: TimelineClockPolicy, wallTime: bigint) =>
+      act("ada", "world.game-deadline", {}, clock, wallTime),
     join: (who: Player) => act(who, "visitor.join", {}),
     /** The recorded input as it stands, sent by the player who made it. */
     play: ([who, action]: readonly [Player, GameAction]) => act(who, ...sent(action)),

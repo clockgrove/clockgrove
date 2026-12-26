@@ -33,6 +33,7 @@ import {
   settleTurn,
   turnView,
 } from "../game-turns.js";
+import { lastRound } from "../sealed-rounds.js";
 
 export type { GameMove } from "../game-turns.js";
 
@@ -191,6 +192,18 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
         tried.result === condition.result
       );
     }
+    case "chosen":
+      return (
+        game.chosen?.some(
+          ({ phase, results }) =>
+            phase === condition.phase &&
+            results.some(
+              ({ option, by }) =>
+                (condition.option === undefined || option === condition.option) &&
+                (by === undefined || samePerson(by, player) !== (condition.who === "another")),
+            ),
+        ) === true
+      );
     case "all":
       return condition.of.every((one) => holdsFor(one, world, playing));
     case "any":
@@ -281,6 +294,8 @@ export function decideGame(
   const { gameId } = action;
   const open = games?.open.find((game) => game.gameId === gameId);
   const game = declared?.find(({ id }) => id === open?.game);
+  const over = "round" in action && games?.ended.find((one) => one.gameId === gameId);
+  if (over) return no("round-closed", `That game has ended. ${over.says}`);
   if (!open || !game) return no("unknown-game", "There is no such game being played.");
   const full = open.players.length >= game.players.max;
   if (action.kind === "game-join") {
@@ -757,6 +772,17 @@ export function gamesView(
             })),
           }),
           turn: turnView(game, open, person, nameOf),
+          ...(lastRound(open, person) && { lastRound: lastRound(open, person) }),
+          ...(open.chosen?.length && {
+            chosen: open.chosen.map(({ phase, round, results }) => ({
+              phase,
+              round,
+              results: results.map(({ by, ...result }) => ({
+                ...result,
+                ...(by && { by: { id: by.personaId, name: nameOf(by.personaId), you: is(by) } }),
+              })),
+            })),
+          }),
           ...(game.question && {
             question: game.question.map(({ ask, answer }) => ({ ask, answer })),
             ...(open.accountHeld !== undefined && { accountHeld: open.accountHeld }),

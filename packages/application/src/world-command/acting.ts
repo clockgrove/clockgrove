@@ -1,0 +1,170 @@
+import type { VisitorBody, WorldBehaviorPack } from "@clockgrove/domain";
+import { sensesOf, visitorsOf } from "@clockgrove/kernel";
+import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
+import { scheduleChanges } from "../partition-state.js";
+import type { ActPerception } from "../visitor/act.js";
+import type { InstalledVisitorPolicy } from "../visitor/family.js";
+import { familiesOf } from "../visitor/registered.js";
+import type { AdmittedVisitorAct } from "../visitor-command.js";
+import { worldReactionDispatches } from "./record.js";
+import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
+import { runVisit } from "./visit.js";
+
+type Document = LockedPartitionState["document"];
+
+/** What a command brings to the acts it does for players who did not send it. */
+export interface Acting {
+  readonly request: JournalExecuteRequest;
+  readonly locked: LockedPartitionState;
+  readonly behavior: WorldBehaviorPack;
+  readonly installed: InstalledVisitorPolicy;
+  /** What the world declares of perception: such an act is perceived as one by hand is. */
+  readonly perception: ActPerception | undefined;
+  readonly wallTime: (() => bigint) | undefined;
+}
+
+/** The command's request with `body` as whoever does what `cause` made them do. */
+export function attributedTo(
+  request: JournalExecuteRequest,
+  { principalId, worldMembershipId, personaId }: VisitorBody,
+  cause: string,
+) {
+  const attribution = {
+    principalId,
+    worldMembershipId,
+    personaId,
+    effectiveActorId: personaId,
+    immediateCauseId: cause,
+    causalRootActionId: request.command.attribution.causalRootActionId,
+  };
+  return { ...request, command: { ...request.command, attribution } };
+}
+
+/** The family that answers a visitor's act and what it decides, or `undefined` when none takes it. */
+export function admittedOrder(
+  { type, payload }: { readonly type: string; readonly payload: Readonly<Record<string, unknown>> },
+  installed: InstalledVisitorPolicy,
+  personaId: VisitorBody["personaId"],
+): AdmittedVisitorAct | undefined {
+  for (const family of familiesOf(type)) {
+    const decide = family.decode({ type, payload, installed, personaId });
+    if (decide) return { family, decide };
+  }
+  return undefined;
+}
+
+/**
+ * One player's own act, judged and recorded within somebody else's command on the state `after`. The
+ * live membership's `roles` are the acting ones, never those of the command's sender.
+ */
+export function actFor(
+  { request, locked, behavior, installed, perception, wallTime }: Acting,
+  after: Document,
+  offset: number,
+  {
+    body,
+    roles,
+    act: { type, payload },
+    cause,
+    settling,
+  }: {
+    readonly body: VisitorBody & { readonly spaceId: NonNullable<VisitorBody["spaceId"]> };
+    readonly roles: readonly string[];
+    readonly act: {
+      readonly type: string;
+      readonly payload: Readonly<Record<string, unknown>>;
+    };
+    readonly cause: string;
+    /** The act settles a sealed round, whose turns do not judge it again. */
+    readonly settling?: true;
+  },
+): WorldCommandAppend {
+  const attributed = attributedTo(request, body, cause);
+  const admitted = admittedOrder({ type, payload }, installed, body.personaId);
+  if (!admitted) throw new TypeError(`no visitor act ${type} to do for a player`);
+  const visitors = visitorsOf(after.state);
+  const listeners = (locked.visitorListeners ?? []).flatMap((v) => {
+    const here = visitors.body(v)?.spaceId;
+    return here ? [{ ...v, spaceId: here }] : [];
+  });
+  return runVisit(
+    { admitted, installed, ...(wallTime && { wallTime }), referee: undefined },
+    {
+      ...attributed,
+      command: {
+        ...attributed.command,
+        type,
+        payload,
+        expected: { partitionRevision: after.state.revision },
+      },
+    },
+    {
+      ...locked,
+      document: after,
+      visitorAnchor: body.spaceId,
+      visitorListeners: listeners,
+      holdings: { possessions: visitors.held(), presentPersonas: [] },
+    },
+    {
+      ...attributed.command.attribution,
+      authorityDecisionId: request.authorityDecision.authorityDecisionId,
+    },
+    behavior,
+    after.state,
+    sensesOf(visitors, body),
+    perception,
+    visitors.shared(),
+    { visitor: body, offset, roles, ...(settling && { settling }) },
+  );
+}
+
+/** `step` with the players' acts it brought about, whose `events` and state follow its own. */
+export function withActs(
+  { request, locked, perception }: Acting,
+  step: WorldCommandAppend,
+  acts: readonly WorldCommandAppend[],
+  {
+    after,
+    state,
+    events,
+    privateResponses,
+  }: {
+    readonly after: Document;
+    readonly state: NonNullable<WorldCommandAppend["state"]>;
+    readonly events: readonly JournalEventDraft[];
+    readonly privateResponses: readonly string[];
+  },
+): WorldCommandAppend {
+  const startingThings = new Map(
+    // A thing stands as it did before the first of the command's acts to touch it.
+    [step, ...acts].reverse().flatMap((act) => [...(act.startingThings ?? [])]),
+  );
+  return {
+    ...step,
+    after,
+    state,
+    events,
+    gameMoves: [step, ...acts].flatMap((one) => one.gameMoves ?? []),
+    privateResponses,
+    // A command has one dispatch, whichever of its acts the world reacts to, and it counts them all.
+    ...([step, ...acts].some((act) => act.dispatches?.length) && {
+      dispatches: worldReactionDispatches(request, events),
+    }),
+    ...(startingThings.size > 0 && { startingThings }),
+    schedules: scheduleChanges(locked.schedules, state.schedules),
+    // The step's own perceptions end before these acts, so the pass reads them all from the journal.
+    ...(perception && acts.some((act) => act.perceptions) && { perceptions: perception }),
+    stableResult: {
+      ...(step.stableResult as object),
+      stateHash: state.stateHash,
+      revision: state.revision.toString(),
+    },
+    ...(state.revision !== step.state?.revision && {
+      projectionDelta: {
+        fromRevision: locked.revision.toString(),
+        ...(step.projectionDelta as object),
+        toRevision: state.revision.toString(),
+      },
+    }),
+  };
+}

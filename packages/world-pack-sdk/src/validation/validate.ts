@@ -1398,7 +1398,7 @@ export async function validateWorldPackSource(
         );
     });
     game.turns?.phases.forEach((phase, j) => {
-      if (phase.rule !== "together" || !phase.advance) return;
+      if (!("advance" in phase) || !phase.advance) return;
       if (games.length !== 1 || game.start.on !== "world" || clockPolicy.time !== "play")
         fail(
           "INVALID_POLICY",

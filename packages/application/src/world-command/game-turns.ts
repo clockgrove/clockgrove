@@ -3,6 +3,7 @@ import { type GameMove, visitorActLength } from "@clockgrove/kernel";
 import { refused, type VisitorAct } from "../visitor/act.js";
 import { isRecord } from "../visitor/reading.js";
 import { visitorActKind } from "./play-time.js";
+import { roundGate } from "./round-orders.js";
 import type { WorldCommandAppend } from "./types.js";
 
 const observation = new Set(["visitor.examined", "visitor.sound"]);
@@ -25,12 +26,21 @@ export function playingGame(
       ? act.request.command.payload.gameId
       : undefined;
   const moves: GameMove[] = [];
+  const gated = roundGate(act, action, wallTime);
+  if (gated) return { ...refused(gated), visitorDenial: "policy-denied" };
 
   const check = (result?: WorldCommandAppend) => {
     for (const open of games) {
       const game = act.policy.games?.find((one) => one.id === open.game);
       if (!game?.turns || moves.some((one) => one.gameId === open.gameId)) continue;
       const { pieces, acts } = game.turns;
+      // Whatever a player does about the game itself is no move of a sealed round.
+      if (
+        kind !== "game-pass" &&
+        kind.startsWith("game-") &&
+        gamePhase(game, open)?.rule === "sealed"
+      )
+        continue;
       const pass = kind === "game-pass" && action.gameId === open.gameId;
       const named = acts.find(
         (one) =>

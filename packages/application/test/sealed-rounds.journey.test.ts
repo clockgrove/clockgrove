@@ -1,0 +1,333 @@
+// test-tier: 0
+// test-seconds: 12
+// test-claim: Orders given in secret stay secret, can be changed until their round closes, and settle together by declared rules whoever sent first; votes, bids and picks settle the same way.
+
+import { gamesView } from "@clockgrove/kernel";
+import { expect, it } from "vitest";
+import { buildVisitorWorldSource } from "../../simulator/test/fixtures/visitor-world.js";
+import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
+import { createTimelineClockPolicy } from "../src/index.js";
+import { living, PLAYERS, type Player } from "./living-lighthouse.js";
+
+const HAMMER = "beacon.hammer";
+const AXE = "beacon.axe-01";
+const DAY = 86_400_000;
+const NOW = 1000n;
+const CLOSES = NOW + BigInt(3 * DAY);
+const night = {
+  id: "night",
+  rule: "sealed",
+  from: "everyone",
+  orders: { most: 2, kinds: ["drop", "take", "move"] },
+  conflicts: "none",
+  missing: "hold",
+  lengthMs: 200_000,
+  deadlineMs: 3 * DAY,
+  remindMs: 2 * DAY,
+  advance: false,
+};
+const { orders: _orders, ...choosing } = night;
+const never = { is: "elapsed", ms: 1_000_000_000 };
+
+async function table(phase: object, when: object = never, players = ["ada", "bo", "cal"]) {
+  const world = await living(
+    await editVisitorPolicy(await buildVisitorWorldSource(), (policy) => ({
+      ...policy,
+      games: [
+        {
+          id: "valleys",
+          name: "Valleys",
+          about: "One set of orders a day.",
+          start: { on: "world" },
+          players: { min: 1, max: 3 },
+          turns: {
+            acts: ["drop", "take", "move"],
+            pieces: [HAMMER, AXE],
+            leaveOnExit: false,
+            phases: [phase],
+          },
+          endings: [
+            { id: "end", name: "End", how: "Choose.", says: "It is settled.", when, result: "win" },
+          ],
+        },
+      ],
+    })),
+  );
+  for (const name of players as Player[]) expect((await world.join(name)).refusal).toBeUndefined();
+  const paused = createTimelineClockPolicy(
+    {
+      epoch: world.now(),
+      wallEpoch: "1970-01-01T00:00:00.000Z",
+      simulationMillisecondsPerWallMillisecond: 1,
+      decisionIntervalMs: 100n,
+    },
+    world.now(),
+    0n,
+  );
+  const clock = { ...paused, running: true };
+  const act = (who: Player, action: object, at = NOW) =>
+    world.act(who, "visitor.commons", { action: { gameId: "game-1", ...action } }, clock, at);
+  const give = (who: Player, orders: object[], round = 1, at = NOW) =>
+    act(who, { kind: "game-orders", round, orders }, at);
+  const choose = (who: Player, choice: string, round = 1) =>
+    act(who, { kind: "game-choose", round, choice });
+  const games = (who: Player) =>
+    gamesView(world.policy.games, world.state().games, world.body(who)!, (id) => id);
+  const view = (who: Player) => games(who).playing[0]!;
+  const holder = (thing: string) => {
+    const by = world.thing(thing)?.heldBy;
+    return by?.kind === "persona" ? by.personaId : undefined;
+  };
+  return { world, clock, act, give, choose, games, view, holder };
+}
+const take = (objectId: string) => ({
+  type: "visitor.mobility",
+  payload: { action: { kind: "pickup", objectId } },
+});
+const drop = (objectId: string) => ({
+  type: "visitor.mobility",
+  payload: { action: { kind: "drop", objectId } },
+});
+const north = { type: "visitor.move", payload: { exit: "north" } };
+
+it("tells nobody a planted order until its round settles, and then its player alone", async () => {
+  const planted = "beacon.planted-secret";
+  const { world, clock, act, give, view } = await table(night);
+  const given = await give("ada", [take(planted)]);
+  expect(given.refusal).toBeUndefined();
+  const refused = await act("bo", { kind: "game-withdraw", round: 1 });
+  const direct = await world.act("bo", "visitor.mobility", take(HAMMER).payload, clock);
+  expect(refused.code).toBe("nothing-given");
+  expect(direct.code).toBe("sealed-round");
+  const bos = await give("bo", []);
+  const seen = (value: unknown) =>
+    JSON.stringify(value, (_key, held) => (typeof held === "bigint" ? `${held}` : held));
+  const answers = [refused, direct, bos].map(({ append }) => [append.stableResult, append.events]);
+  for (const told of [answers, view("bo"), view("cal")]) expect(seen(told)).not.toContain(planted);
+  // The journal keeps the order apart, as evidence only the world's operator may read.
+  expect(
+    given.events
+      .filter((event) => seen(event).includes(planted))
+      .map(({ type, privacyClass }) => [type, privacyClass]),
+  ).toEqual([["visitor.holding", "operator_evidence"]]);
+  expect(view("ada").turn).toMatchObject({
+    round: 1,
+    deadline: String(CLOSES),
+    done: true,
+    given: 2,
+    of: 3,
+    yours: { private: true, orders: [{ type: "visitor.mobility" }] },
+  });
+  expect(view("cal").turn).toMatchObject({ done: false, given: 2, of: 3 });
+  expect(view("cal").turn).not.toHaveProperty("yours");
+
+  await give("cal", []);
+  expect(view("bo").turn).toMatchObject({ closed: "everyone", round: 1 });
+  await world.alarm(clock, NOW);
+  expect(view("ada")).toMatchObject({
+    turn: { round: 2, done: false, given: 0 },
+    lastRound: { private: true, round: 1, closed: "everyone", outcomes: [{ result: "refused" }] },
+  });
+  expect(view("ada").turn).not.toHaveProperty("yours");
+  expect(seen(view("bo"))).not.toContain(planted);
+  expect(view("bo").lastRound?.outcomes).toMatchObject([{ result: "none" }]);
+});
+
+it("lets a player change or withdraw until the close, and says what a closed round came to", async () => {
+  const { world, clock, act, give, view, holder } = await table(night);
+  await give("ada", [take(AXE)]);
+  expect((await act("ada", { kind: "game-withdraw", round: 1 })).refusal).toBeUndefined();
+  expect(view("ada").turn).toMatchObject({ done: false, given: 0 });
+  await give("bo", []);
+  await give("ada", [take(AXE)]);
+  await give("ada", [take(HAMMER)]);
+  expect(view("ada").turn).not.toHaveProperty("closed");
+  await give("cal", []);
+  expect(holder(HAMMER)).toBeUndefined();
+  expect((await give("bo", [take(AXE)])).refusal).toMatchObject({
+    code: "round-closed",
+    reason: expect.stringContaining("is being settled"),
+  });
+  await world.alarm(clock, NOW);
+  expect([holder(HAMMER), holder(AXE)]).toEqual([PLAYERS.ada, undefined]);
+  expect((await give("ada", [take(AXE)])).refusal).toMatchObject({
+    code: "round-closed",
+    reason:
+      "Round 1 closed because everyone's orders were in. Your take was carried out. Round 2 is open now.",
+  });
+  expect((await give("ada", [], 3)).code).toBe("round-not-open");
+  // What the phase does not take is refused at once, to whoever gave it.
+  expect((await give("ada", [{ type: "visitor.say", payload: { text: "hi" } }], 2)).code).toBe(
+    "orders-invalid",
+  );
+  expect((await give("ada", [north, north, north], 2)).code).toBe("orders-invalid");
+});
+
+it("waits its whole deadline for a player who is away, reminds once, and then settles", async () => {
+  const { world, clock, give, view, act, holder } = await table({ ...night, missing: "leave" });
+  world.stepOut();
+  await give("ada", [take(HAMMER)]);
+  await give("cal", []);
+  const news = ({ events }: { events: readonly { payload?: unknown }[] }) =>
+    events.flatMap(({ payload }) => {
+      const { fact } = (payload ?? {}) as { fact?: { action: string; news?: string } };
+      return fact?.news ? [fact.news] : [];
+    });
+  expect(news(await world.alarm(clock, NOW + BigInt(DAY)))).toEqual([]);
+  expect(news(await world.alarm(clock, NOW + BigInt(2 * DAY)))).toEqual(["reminder"]);
+  expect(news(await world.alarm(clock, CLOSES - 1n))).toEqual([]);
+  expect(view("ada").turn).toMatchObject({ round: 1, deadline: String(CLOSES), given: 2 });
+  expect((await give("ada", [], 1, CLOSES)).code).toBe("round-closed");
+  await world.alarm(clock, CLOSES);
+  expect(holder(HAMMER)).toBe(PLAYERS.ada);
+  expect(view("ada").players.map(({ status }) => status)).toEqual([
+    "playing",
+    "gave-up",
+    "playing",
+  ]);
+  // Somebody gave orders, so the next round's time runs; after one nobody did, it waits for them.
+  const second = CLOSES + BigInt(3 * DAY);
+  expect(view("ada").turn).toMatchObject({ round: 2, deadline: String(second) });
+  expect((await act("bo", { kind: "game-withdraw", round: 2 })).code).toBe("not-playing");
+});
+
+it("begins the time of a round after an empty one with its first orders", async () => {
+  const { world, clock, give, view } = await table(night);
+  await world.alarm(clock, CLOSES);
+  await world.alarm(clock, CLOSES);
+  expect(view("ada").turn).toMatchObject({ round: 2 });
+  expect(view("ada").turn).not.toHaveProperty("deadline");
+  const later = CLOSES + BigInt(30 * DAY);
+  await give("ada", [], 2, later);
+  expect(view("ada").turn).toMatchObject({ deadline: String(later + BigInt(3 * DAY)) });
+});
+
+it("settles the same orders the same way whoever sent first, by the declared clash rule", async () => {
+  async function settled(conflicts: string, sending: readonly Player[]) {
+    const { world, clock, give, view, holder } = await table({ ...night, conflicts });
+    const orders = {
+      ada: [take(HAMMER), take(AXE)],
+      bo: [take(HAMMER), north],
+      cal: [take(AXE), drop(AXE)],
+    } as Record<Player, object[]>;
+    for (const who of sending) await give(who, orders[who]);
+    const { events } = await world.alarm(clock, NOW);
+    const facts = events.map(({ type, payload, causationId }) => [type, payload, !!causationId]);
+    return {
+      facts,
+      hammer: holder(HAMMER),
+      axe: holder(AXE),
+      results: (["ada", "bo", "cal"] as const).map((who) =>
+        view(who).lastRound!.outcomes.map(({ result }) => result),
+      ),
+    };
+  }
+  const orders = [
+    ["ada", "bo", "cal"],
+    ["cal", "bo", "ada"],
+  ] as const;
+  const [none, first, lot] = await Promise.all(
+    ["none", "first", "lot"].map(async (rule) => {
+      const [one, two] = await Promise.all(orders.map((sending) => settled(rule, sending)));
+      expect(two).toEqual(one);
+      return one!;
+    }),
+  );
+  // Both reached for the hammer: neither has it, and in the next step the axe is put down before it is taken.
+  expect(none).toMatchObject({
+    hammer: undefined,
+    axe: PLAYERS.ada,
+    results: [
+      ["clashed", "done"],
+      ["clashed", "done"],
+      ["done", "done"],
+    ],
+  });
+  expect(first).toMatchObject({
+    hammer: PLAYERS.ada,
+    results: [
+      ["done", "done"],
+      ["clashed", "done"],
+      ["done", "done"],
+    ],
+  });
+  // A lot gives the hammer to one of the two, and by the same orders always to the same one.
+  expect([PLAYERS.ada, PLAYERS.bo]).toContain(lot!.hammer);
+  expect(lot!.results.map(([one]) => one).toSorted()).toEqual(["clashed", "done", "done"]);
+});
+
+// Who bid or picked what, and what each rule makes of it. Options are named, never their votes.
+it.each([
+  {
+    choose: {
+      by: "vote",
+      options: [
+        { id: "n", name: "North" },
+        { id: "s", name: "South" },
+      ],
+    },
+    given: ["n", "s", "s"],
+    results: [{ option: "s", name: "South" }],
+    says: ["Your vote: South was chosen.", "Your vote: South was chosen."],
+  },
+  {
+    choose: { by: "bid", most: 100 },
+    given: ["7", "40", "12"],
+    results: [{ by: { id: PLAYERS.bo }, amount: 40 }],
+    says: ["Your bid came to nothing: another bid was higher.", "Your bid: 40 won."],
+  },
+  {
+    choose: {
+      by: "pick",
+      options: [
+        { id: "n", name: "North" },
+        { id: "s", name: "South" },
+      ],
+    },
+    given: ["n", "s", "s"],
+    results: [{ option: "n", name: "North", by: { id: PLAYERS.ada } }],
+    says: [
+      "Your pick: North is yours.",
+      "Your pick came to nothing: another player picked South too.",
+    ],
+  },
+])("settles a round from one $choose.by each", async ({ choose: asks, given, results, says }) => {
+  const { world, clock, choose, view } = await table({ ...choosing, choose: asks });
+  expect((await choose("ada", "101")).code).toBe("orders-invalid");
+  for (const [at, who] of (["ada", "bo", "cal"] as const).entries())
+    expect((await choose(who, given[at]!)).refusal).toBeUndefined();
+  expect(view("bo").turn).toMatchObject({ yours: { private: true, choice: given[1] } });
+  await world.alarm(clock, NOW);
+  expect(view("ada").chosen).toMatchObject([{ phase: "night", round: 1, results }]);
+  expect(view("ada").chosen![0]!.results).toHaveLength(results.length);
+  expect(
+    (["ada", "bo"] as const).map((who) => view(who).lastRound!.outcomes.map((one) => one.says)),
+  ).toEqual(says.map((one) => [one]));
+});
+
+it("breaks a tied vote by the declared rule, and ends a game on what was chosen", async () => {
+  const options = [
+    { id: "n", name: "North" },
+    { id: "s", name: "South" },
+  ];
+  const won = { is: "chosen", phase: "night", option: "n" };
+  const tie = async (conflicts: string) => {
+    const phase = { ...choosing, conflicts, choose: { by: "vote", options } };
+    const { world, clock, choose, games } = await table(phase, won, ["ada", "bo"]);
+    await choose("bo", "s");
+    await choose("ada", "n");
+    await world.alarm(clock, NOW);
+    return games("ada");
+  };
+  expect((await tie("none")).playing[0]).toMatchObject({ chosen: [{ results: [] }] });
+  expect(await tie("first")).toMatchObject({ playing: [], ended: [{ name: "End" }] });
+});
+
+it("takes one side's or one table's orders from its longest player alone", async () => {
+  const { give, act, view } = await table({ ...night, from: "leader" });
+  expect((await give("bo", [])).code).toBe("not-ordering");
+  expect(view("bo").turn).toMatchObject({ asked: false, of: 1 });
+  expect((await act("ada", { kind: "game-give-up" })).refusal).toBeUndefined();
+  expect((await give("bo", [])).refusal).toBeUndefined();
+  expect(view("cal").turn).toMatchObject({ closed: "everyone" });
+});

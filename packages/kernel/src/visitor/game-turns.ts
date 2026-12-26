@@ -9,6 +9,7 @@ import {
   samePerson,
   turnRefusal,
 } from "@clockgrove/domain";
+import { nextTurn, sealedView, settleRound } from "./sealed-rounds.js";
 
 type Character = NonNullable<NonNullable<GameDeclaration["turns"]>["characters"]>[number];
 export type CharacterChoice = (
@@ -41,6 +42,7 @@ export function turnView(
 ) {
   const phase = gamePhase(game, open);
   if (!phase || open.since === undefined) return null;
+  if (phase.rule === "sealed") return sealedView(game, open, phase, viewer);
   const next = phase.rule === "ordered" && nextPlayer(open);
   const own = open.turn?.seats.find((one) => samePerson(one, viewer));
   return {
@@ -69,6 +71,7 @@ export function settleTurn(
   if (!game.turns || !phase || open.since === undefined) return 0;
   const active = open.players.filter((one) => one.status === "playing");
   if (!active.length) return 0;
+  if (phase.rule === "sealed") return settleRound(game, open, phase, active[0]!, wallTime, record);
   const seats = [...(open.turn?.seats ?? [])];
   let changed = false;
   let by: GamePerson = active[0]!;
@@ -120,17 +123,25 @@ export function settleTurn(
       ? seats.some((one) => one.done)
       : (waiting.length > 0 || seats.some((one) => one.done)) &&
         waiting.every((who) => seats.some((one) => one.done && samePerson(who, one))));
-  const { phases } = game.turns;
-  const next = complete ? phases[(phases.indexOf(phase) + 1) % phases.length]! : phase;
-  let deadline = complete ? undefined : open.turn?.deadline;
-  if (!deadline && next.rule === "together" && next.deadlineMs && wallTime)
-    deadline = String(wallTime() + BigInt(next.deadlineMs));
+  const round = open.turn?.round;
+  let deadline = open.turn?.deadline;
+  if (!deadline && phase.rule === "together" && phase.deadlineMs && wallTime)
+    deadline = String(wallTime() + BigInt(phase.deadlineMs));
   if (changed || complete || deadline !== open.turn?.deadline)
     record({
       action: "game-turn",
       gameId: open.gameId,
       ...personOf(by),
-      turn: { phase: next.id, seats: complete ? [] : seats, ...(deadline && { deadline }) },
+      ...(complete
+        ? nextTurn(game.turns, phase, open.turn, wallTime)
+        : {
+            turn: {
+              phase: phase.id,
+              seats,
+              ...(deadline && { deadline }),
+              ...(round && { round }),
+            },
+          }),
     });
   return complete && phase.rule === "together" && phase.advance ? phase.lengthMs : 0;
 }

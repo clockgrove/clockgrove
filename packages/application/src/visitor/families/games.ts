@@ -5,11 +5,15 @@ import {
   DomainValidationError,
   findEntity,
   type GameFact,
+  type GamePerson,
   gameActFields,
   gameActs,
   gameFactOf,
+  gamePhase,
   personOf,
+  type SealedFact,
   samePerson,
+  sealedOrders,
 } from "@clockgrove/domain";
 import {
   availableStarts,
@@ -47,6 +51,19 @@ const GAME_ACTION_FIELDS: Readonly<Record<GameAction["kind"], readonly string[]>
   "game-give-up": ["gameId"],
   "game-agree": ["gameId"],
 };
+
+/** What a player gave for a sealed round, as the world alone keeps it. */
+function sealing(by: GamePerson, action: GameAction): SealedFact | undefined {
+  const given =
+    action.kind === "game-orders"
+      ? { orders: sealedOrders(action.orders) }
+      : action.kind === "game-choose"
+        ? { choice: action.choice }
+        : undefined;
+  if (!given || !("round" in action)) return undefined;
+  const { gameId, round } = action;
+  return { action: "sealed-orders", gameId, round, given: { ...personOf(by), ...given } };
+}
 
 /** The ending a recorded `visitor.commons` event is, if it is one. */
 export function gameEndingOf(
@@ -88,7 +105,10 @@ export const gamesFamily: VisitorFamily<"games"> = {
   },
   offers({ act, policy: { games: declared = [] }, state, people, personaId }) {
     const player = playerOf(act);
-    const open = (action: Exclude<GameAction, { kind: "game-account" }>, says: string) =>
+    const open = (
+      action: Exclude<GameAction, { kind: "game-account" | "game-orders" }>,
+      says: string,
+    ) =>
       decideGame(declared, state.games, player, action).ok
         ? [offer({ ...action }, says, VISITOR_COMMONS, { action })]
         : [];
@@ -113,6 +133,8 @@ export const gamesFamily: VisitorFamily<"games"> = {
         const declaration = declared.find(({ id }) => id === game);
         if (!declaration) return [];
         const name = declaration.name;
+        const round = current.turn?.round;
+        const phase = gamePhase(declaration, current);
         // Two games of one name are told apart by who else is in them.
         const others = people.filter(({ id }) => id !== personaId);
         const known = others.flatMap((person) =>
@@ -126,6 +148,21 @@ export const gamesFamily: VisitorFamily<"games"> = {
             gameChoices(declaration, current).startIds,
           ),
           ...open({ kind: "game-pass", gameId }, `pass your turn in ${told}`),
+          ...(round && phase?.rule === "sealed"
+            ? [
+                ...(phase.choose && phase.choose.by !== "bid" ? phase.choose.options : []).flatMap(
+                  (option) =>
+                    open(
+                      { kind: "game-choose", gameId, round, choice: option.id },
+                      `choose ${option.name} in secret in ${told}`,
+                    ),
+                ),
+                ...open(
+                  { kind: "game-withdraw", gameId, round },
+                  `take back what you gave in secret in ${told}`,
+                ),
+              ]
+            : []),
           ...open({ kind: "game-give-up", gameId }, `give up the game of ${told}`),
           ...open({ kind: "game-agree", gameId }, `agree to stop the game of ${told}`),
           ...others.flatMap((person) =>
@@ -178,8 +215,10 @@ export const gamesFamily: VisitorFamily<"games"> = {
     const { fact } = decision;
     const games = applyGameFact(state.games, fact, state.simulationTime);
     const accepted = { ...decision, state: { ...state, games } };
-    if (commons.kind !== "game-start" && commons.kind !== "game-join")
-      return recordFact(act, accepted);
+    if (commons.kind !== "game-start" && commons.kind !== "game-join") {
+      const holding = sealing(act, commons);
+      return recordFact(act, accepted, holding && { holding });
+    }
     const current = state.games?.open.find((one) => one.gameId === fact.gameId);
     const game = policy.games?.find(
       (one) => one.id === (commons.kind === "game-start" ? commons.game : current?.game),

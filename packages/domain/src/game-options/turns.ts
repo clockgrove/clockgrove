@@ -1,4 +1,5 @@
 // game-order: after space
+// game-order: before lifecycle
 import { z } from "zod";
 import {
   count,
@@ -15,6 +16,7 @@ import {
   samePerson,
 } from "../game-option.js";
 import type { GameDeclaration, OpenGame } from "../games.js";
+import { readSealed, type SealedRules } from "./sealed.js";
 
 const replies = ["game-pass", "game-agree"] as const;
 type Reply = (typeof replies)[number];
@@ -40,6 +42,13 @@ type Phase = { readonly id: string } & (
       readonly advance: boolean;
       readonly end?: TurnEnd;
     }
+  | ({
+      /** A together phase whose orders nobody else learns until they all settle at once. */
+      readonly rule: "sealed";
+      readonly lengthMs: number;
+      readonly deadlineMs?: number;
+      readonly advance: boolean;
+    } & SealedRules)
 );
 
 const progress = z.strictObject({
@@ -48,14 +57,24 @@ const progress = z.strictObject({
   spentMs: count,
   done: z.boolean(),
 });
+const wall = z.string().regex(/^[0-9]+$/u);
 const turn = z.strictObject({
   phase: id,
   seats: z.array(progress).max(MAX_GAME_PLAYERS),
-  deadline: z
-    .string()
-    .regex(/^[0-9]+$/u)
-    .optional(),
+  deadline: wall.optional(),
+  /** The number of the game's latest sealed round. */
+  round: count.min(1).optional(),
+  /** That round is open, or closed and not yet settled. */
+  waits: z.literal(true).optional(),
+  /** Why it closed. */
+  closed: z.enum(["everyone", "time"]).optional(),
+  /** Nobody gave anything in the round before, so its time starts with its first orders. */
+  idle: z.literal(true).optional(),
+  /** When whoever still owes orders is reminded, until they have been. */
+  remindAt: wall.optional(),
 });
+// package-export
+export type GameTurn = z.infer<typeof turn>;
 declare module "../game-option.js" {
   interface GameOptionActs {
     pass: { readonly kind: "game-pass"; readonly gameId: string };
@@ -67,7 +86,12 @@ declare module "../games.js" {
   }
   interface GameOptionFacts {
     pass: { readonly action: "game-pass" };
-    turn: { readonly action: "game-turn"; readonly turn: z.infer<typeof turn> };
+    turn: {
+      readonly action: "game-turn";
+      readonly turn: z.infer<typeof turn>;
+      /** What the players' accounts say of it: a sealed round opened, or its reminder is due. */
+      readonly news?: "opened" | "reminder";
+    };
   }
   interface GameDeclaration {
     readonly turns?: {
@@ -100,16 +124,25 @@ function readPhases(input: GameInput, value: unknown, acts: readonly string[]) {
       "free",
       "ordered",
       "together",
+      "sealed",
     ]);
     const common = ["id", "rule"];
     if (rule === "ordered") {
       const row = record(raw, field, [...common, "end"]);
       return { id: told(row.id, `${field}.id`), rule, end: ending(row.end, `${field}.end`) };
     }
+    const shared = [...common, "lengthMs", "advance"];
     const row =
       rule === "free"
         ? record(raw, field, common, ["end"])
-        : record(raw, field, [...common, "lengthMs", "waitFor", "advance"], ["deadlineMs", "end"]);
+        : rule === "together"
+          ? record(raw, field, [...shared, "waitFor"], ["deadlineMs", "end"])
+          : record(
+              raw,
+              field,
+              [...shared, "from", "conflicts", "missing"],
+              ["deadlineMs", "remindMs", "orders", "choose"],
+            );
     const base = {
       id: told(row.id, `${field}.id`),
       ...(row.end !== undefined && { end: ending(row.end, `${field}.end`) }),
@@ -117,16 +150,21 @@ function readPhases(input: GameInput, value: unknown, acts: readonly string[]) {
     if (rule === "free") return { ...base, rule };
     if (typeof row.advance !== "boolean")
       return fail(CODE, `${field}.advance`, "expected a boolean");
-    return {
-      ...base,
-      rule,
+    const timed = {
       lengthMs: whole(row.lengthMs, `${field}.lengthMs`, 1, DAY_MS),
-      waitFor: oneOf(row.waitFor, `${field}.waitFor`, ["everyone", "present"]),
       advance: row.advance,
       ...(row.deadlineMs !== undefined && {
         deadlineMs: whole(row.deadlineMs, `${field}.deadlineMs`, 1),
       }),
-    };
+    } as const;
+    return rule === "together"
+      ? {
+          ...base,
+          rule,
+          waitFor: oneOf(row.waitFor, `${field}.waitFor`, ["everyone", "present"]),
+          ...timed,
+        }
+      : { id: base.id, rule, ...timed, ...readSealed(input, row, field, acts) };
   });
   distinct(
     phases.map(({ id }) => id),
@@ -164,6 +202,11 @@ export function turnRefusal(
   const phase = gamePhase(game, open);
   if (!phase || open.since === undefined)
     return { code: "not-allowed", reason: "There is no turn in play." };
+  if (phase.rule === "sealed")
+    return {
+      code: "sealed-round",
+      reason: "This round takes its orders in secret and settles them together. Give yours for it.",
+    };
   if (phase.rule === "ordered") {
     const next = nextPlayer(open);
     if (next && !samePerson(next, who))
@@ -203,7 +246,12 @@ export const option: GameOption = {
       apply: ({ games }) => games,
     },
     {
-      schema: z.strictObject({ action: z.literal("game-turn"), ...person, turn }),
+      schema: z.strictObject({
+        action: z.literal("game-turn"),
+        ...person,
+        turn,
+        news: z.enum(["opened", "reminder"]).optional(),
+      }),
       apply({ fact, changed }) {
         if (fact.action !== "game-turn") throw new TypeError("expected a game turn");
         return changed({ turn: fact.turn });
