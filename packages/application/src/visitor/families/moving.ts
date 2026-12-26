@@ -115,8 +115,6 @@ export const movingFamily: VisitorFamily<"moving"> = {
   ],
   reads({ type, payload }, { policy, anchor, personaId, world }) {
     if (type !== VISITOR_MOVE || anchor === undefined) return {};
-    // A planned interior can depend on parts in rooms outside the crossing.
-    if (world.structure?.some((part) => part.build)) return;
     // The rooms visitors build have exits too.
     const { spaces } = commonsVisitorMap(
       policy,
@@ -125,12 +123,15 @@ export const movingFamily: VisitorFamily<"moving"> = {
       world.simulationTime,
       anchor,
     );
-    return {
-      spaces: spaces
-        .filter(({ id }) => id === anchor)
-        .flatMap(({ exits }) => exits.filter(({ name }) => name === payload.exit))
-        .map(({ to }) => decodeOpaqueId(to, "SpaceId")),
-    };
+    const destinations = spaces
+      .filter(({ id }) => id === anchor)
+      .flatMap(({ exits }) => exits.filter(({ name }) => name === payload.exit))
+      .map(({ to }) => decodeOpaqueId(to, "SpaceId"));
+    // Only the parts for this interior need reading outside the crossing.
+    const named = world.structure?.flatMap(({ id, build }) =>
+      build && destinations.some((to) => to === build.interior) ? [id] : [],
+    );
+    return { spaces: destinations, ...(named?.length && { named }) };
   },
   run(act, { transition }) {
     const { locked, state, personaId, principalId, worldMembershipId, spaceId } = act;

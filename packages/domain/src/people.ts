@@ -400,9 +400,11 @@ export function reducePersonEvent(
       )
         return fail("objectId", "is not borne by them");
       if (event.type === "lift.raised") return fitPart(state, objectId, false);
-      return event.type === "lift.set-down"
-        ? fitPart(withLifts(state, others), objectId, true)
-        : carried(state, event.payload);
+      if (event.type === "lift.carried") return carried(state, event.payload);
+      const released = withLifts(state, others);
+      // Only a visitor's placement runs the consent and settlement decision. A resident
+      // independently withdrawing from a lift releases the load as loose stock.
+      return event.payload.by.kind === "persona" ? fitPart(released, objectId, true) : released;
     }
   }
 }
