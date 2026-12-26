@@ -295,6 +295,9 @@ function encodeAppend(
   });
 }
 
+/** Decision: the passes that write behind an act are few, so an undo that lost to five meets something else. */
+const UNDO_RETRIES = 5;
+
 /**
  * PostgreSQL adapter for world commands: one bounded transaction holding `clockgrove.begin_command`,
  * the reads of the locked schedule rows and continuation, the caller's synchronous step and
@@ -365,7 +368,25 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     });
   }
 
+  /**
+   * An undo waits for whoever is writing to its world, and one of them may wait for a row it puts back:
+   * PostgreSQL then ends one of the two. The undo wrote nothing, so it goes again once the other is done.
+   */
   async executeWorldCommand(
+    ...act: Parameters<WorldCommandJournal["executeWorldCommand"]>
+  ): Promise<JournalExecuteResult> {
+    const [{ command }] = act;
+    const undo = undoActionOf(command.type, command.payload) !== undefined;
+    for (let lost = 0; ; lost += 1)
+      try {
+        return await this.#execute(...act);
+      } catch (error) {
+        const deadlocked = (error as { readonly code?: unknown } | null)?.code === "40P01";
+        if (!undo || !deadlocked || lost === UNDO_RETRIES) throw error;
+      }
+  }
+
+  async #execute(
     request: JournalExecuteRequest,
     step: WorldCommandStep,
     learning?: WorldLearningRead,
