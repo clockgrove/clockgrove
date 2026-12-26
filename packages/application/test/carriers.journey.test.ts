@@ -95,7 +95,20 @@ async function road(propulsion: string) {
   if (!validated.ok) throw new Error(JSON.stringify(validated.error));
   const facts = validated.value.facts!;
   const { spaces } = validated.value;
-  const pack = behaviorPackOf(validated.value, seeded.value.bundle.artifact)!;
+  const declared = behaviorPackOf(validated.value, seeded.value.bundle.artifact)!;
+  const ownership = {
+    schemaVersion: 1 as const,
+    belongings: [
+      {
+        objectId: cart,
+        owner: {
+          kind: "persona" as const,
+          personaId: decodeOpaqueId(propulsion === "pull" ? "bo" : "ada", "WorldPersonaId"),
+        },
+      },
+    ],
+  };
+  const pack = { ...declared, policy: { ...declared.policy, ownership } };
   const path = "policies/visitors.json";
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
   const random = initializeNamedRandomStreams({ version: 1, seed: "hall" }, []);
@@ -244,7 +257,11 @@ async function road(propulsion: string) {
       types: append.events.map((event) => event.type),
     };
   }
-  return { act, state: () => state, map: { ...policy, spaceDefinitions: spaces, facts } };
+  return {
+    act,
+    state: () => state,
+    map: { ...policy, spaceDefinitions: spaces, facts, ownership, consent: true as const },
+  };
 }
 
 it("draws a loaded cart through three places and tips it to block the fourth", async () => {
@@ -309,10 +326,10 @@ it("draws a loaded cart through three places and tips it to block the fourth", a
   }
   expect((await move("out")).code).toBe("no-footing");
   await say("ada", "let-go");
-  expect((await say("ada", "own-claim", { objectId: cart })).code).toBeUndefined();
+
   const tip = (who: string) => act(who, "visitor.brace", { objectId: cart, exit: "out" });
-  expect((await tip("bo")).code).toBe("not-yours");
-  expect((await tip("ada")).code).toBeUndefined();
+  expect((await tip("cal")).code).toBe("not-yours");
+  expect((await tip("bo")).code).toBeUndefined();
   expect((await move("out")).code).toBe("fastened");
   expect(state().fastenings?.braces).toEqual([
     { objectId: cart, spaceId: "beacon.tower", exit: "out" },
