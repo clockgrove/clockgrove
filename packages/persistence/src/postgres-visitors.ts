@@ -695,6 +695,7 @@ export interface VisitorHeard {
   readonly spaceId: SpaceId;
   /** The pack's own id of the sound, which no player is shown. */
   readonly soundId: string;
+  readonly distanceM?: number;
   /** The exit it was heard through then, where the journal recorded one. */
   readonly exit: string | undefined;
 }
@@ -725,13 +726,14 @@ export function visitorHeard(
       rows as (Parameters<typeof decodeVisitorHearing>[0] & Record<string, string>)[]
     ).flatMap((row) => {
       const hearing = decodeVisitorHearing(row);
-      const { spaceId, soundId, exit } = hearing;
+      const { spaceId, soundId, exit, distanceM } = hearing;
       return visitorSoundChanges({ hearings: [hearing] }, visitor).map((change) => ({
         change,
         sequence: BigInt(row.sequence!),
         simulationTime: BigInt(row.simulationTime!),
         spaceId,
         soundId,
+        ...(distanceM === undefined ? {} : { distanceM }),
         exit,
       }));
     });

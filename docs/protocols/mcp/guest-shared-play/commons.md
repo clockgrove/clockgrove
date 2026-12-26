@@ -18,6 +18,6 @@ Your [games](../../../../packages/domain/docs/games.md#reading-and-acting): play
 
 ## `shared_try`
 
-Your player's [test of skill](../../../../packages/domain/docs/games.md#tests-of-skill).
+Your player's [test of skill](../../../../packages/domain/docs/game-tests.md).
 
 [word-budget]: # (7)

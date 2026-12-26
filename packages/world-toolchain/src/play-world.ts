@@ -251,5 +251,5 @@ export async function playWorld(directory: string) {
       return { stopped: due.status } as const;
     return { position: { document: live.document, clock, sequence } } as const;
   }
-  return { ok: true, initial, act, policy } as const;
+  return { ok: true, initial, act, policy, behavior: behavior.policy } as const;
 }

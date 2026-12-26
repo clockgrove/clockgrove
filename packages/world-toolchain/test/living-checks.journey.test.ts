@@ -34,22 +34,45 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     run("walkthrough", "--game", "race", "--steps", JSON.stringify(route));
   async function pack(
     players: number,
-    scenario?: "trap" | "retrieval" | "missing" | "loop" | "disconnected" | "rules" | "timed",
+    scenario?:
+      | "trap"
+      | "retrieval"
+      | "missing"
+      | "loop"
+      | "repeating"
+      | "changing"
+      | "disconnected"
+      | "rules"
+      | "timed",
   ) {
     const trap = scenario === "trap";
     const retrieval = scenario === "retrieval";
     const source = await buildVisitorWorldSource();
-    const loop = scenario === "loop";
+    const keeper = scenario === "repeating" || scenario === "changing";
+    const loop = scenario === "loop" || keeper;
     const corridor = scenario === "timed" || scenario === "disconnected";
     const cyclic = loop || scenario === "missing" || corridor;
     if (scenario !== "rules") {
       for (const { path } of source.manifest.rules) delete source.resources[path];
       source.manifest.rules = [];
     }
-    // Leave no recurring keeper decisions or dependent cognition in the cyclic maps.
+
     if (cyclic) {
       for (const { path } of source.manifest.cognitiveSeeds) delete source.resources[path];
       source.manifest.cognitiveSeeds = [];
+    }
+    if (keeper) {
+      const path = "policies/behavior.json";
+      const behavior = decodeResource(source.resources[path]!, path) as Json;
+      delete behavior.policy.environment;
+      delete behavior.policy.utility;
+      delete behavior.policy.wellbeing;
+      if (scenario === "repeating") behavior.policy.hungerPerInterval = 0;
+      source.resources[path] = encodeResource(behavior);
+      source.manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(
+        source.resources[path],
+      );
+    } else if (cyclic) {
       const path = "archetypes/keeper.json";
       source.resources[path] = encodeResource({
         ...(decodeResource(source.resources[path]!, path) as object),
@@ -111,7 +134,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
           })),
         },
         game: { win: { kind: "moved", spaceId: "beacon.tower" } },
-        actLengths: { move: 1234 },
+        actLengths: { move: keeper ? 60000 : 1234 },
         maximumPlayers: players,
         games: [
           {
@@ -202,6 +225,16 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       lostEnding: null,
       unreachable: [],
     },
+  });
+  await pack(1, "repeating");
+  expect(check("--max-positions", "20")).toMatchObject({
+    refusal: { code: "TRAP" },
+    result: { complete: true, loss: [{ player: 1, kind: "move", exit: "east" }] },
+  });
+  await pack(1, "changing");
+  expect(check("--max-positions", "20")).toMatchObject({
+    refusal: { code: "INCOMPLETE", message: expect.stringContaining("beacon.master") },
+    result: { complete: false, stopped: "max-positions" },
   });
   await pack(1, "disconnected");
   expect(check("--max-positions", "20")).toMatchObject({

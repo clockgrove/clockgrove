@@ -55,6 +55,7 @@ type Listener = Visitor & { readonly spaceId: SpaceId };
 type Hearing = SoundHearing &
   Visitor & {
     readonly act: Act;
+    readonly distanceM?: number;
     /** The exit it was heard through then; absent when it was in the listener's room. */
     readonly exit?: string;
   };
@@ -184,12 +185,14 @@ function settle(input: Settlement | PhysicalSettlement) {
       new Set(burningSpaces(after, senses)),
       { before, after },
     )) {
-      const { exit } = standingSoundHeard(policy, hearing.soundId, hearing.spaceId, after) ?? {};
+      const { exit, distanceM } =
+        standingSoundHeard(policy, hearing.soundId, hearing.spaceId, after) ?? {};
       append(VISITOR_HEARING, {
         ...hearing,
         ...recipients.get(hearing.personaId)!,
         act: action.kind,
         ...(exit === undefined ? {} : { exit }),
+        ...(distanceM === undefined ? {} : { distanceM }),
       });
     }
   }
@@ -243,10 +246,13 @@ export function decodeVisitorHearing(
   event: VisitorFactEvent & { readonly eventId: string; readonly commandId: string },
 ): Evidence {
   const payload = privatePayload(event, VISITOR_HEARING);
-  const { kind, soundId, commandId, text, act, exit } = payload;
+  const { kind, soundId, commandId, text, act, exit, distanceM } = payload;
   if (
     // A hearing journaled before its exit was recorded has none.
-    (exit === undefined ? 9 : 10) !== Object.keys(payload).length ||
+    (distanceM !== undefined &&
+      (typeof distanceM !== "number" || !Number.isSafeInteger(distanceM) || distanceM < 2)) ||
+    (exit === undefined ? 9 : 10) + Number(distanceM !== undefined) !==
+      Object.keys(payload).length ||
     (exit !== undefined && typeof exit !== "string") ||
     (kind !== "sound-stopped" && kind !== "sound-returned") ||
     typeof soundId !== "string" ||
@@ -266,6 +272,7 @@ export function decodeVisitorHearing(
     commandId: decodeOpaqueId(commandId, "CommandId"),
     text,
     act,
+    ...(distanceM === undefined ? {} : { distanceM }),
     ...(typeof exit === "string" ? { exit } : {}),
   };
 }

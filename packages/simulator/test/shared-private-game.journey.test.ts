@@ -138,6 +138,7 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
     cause: 7,
     position: 7,
     sound: "A low hum.",
+    distanceM: 3,
     exit: "north",
   };
   const after = ada.read();

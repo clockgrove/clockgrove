@@ -100,9 +100,9 @@ Set `sharedGuests: true` to let [guests](../../../docs/world-and-play.md#player)
 `/mcp` ([guest shared play](../../../docs/protocols/mcp/guest-shared-play.md)). Omitted or false,
 guests play only private games.
 
-A guest's token grants no media. Optional `guestMedia` lists the kinds the world's owner grants every
-guest of the shared space, each at most once and within `allowedMedia`, which it never widens. They
-spend from the owner's media budget. Absent, guests get words alone.
+Optional `guestMedia` grants guests distinct kinds within `allowedMedia`, charged to the owner's budget.
+It applies to [private games](../../../docs/protocols/private-games/media.md) even without `sharedGuests`.
+Without `guestMedia`, guests get words alone.
 
 ```json
 "guestMedia": ["ambient_sound", "voice"]
@@ -514,7 +514,7 @@ A condition, at most 128 in a game, is one of:
 
 Each of `tests` is `{id, act, does, good, fair, poor}`, as in a single-player game's
 [tests of skill](#tests-of-skill), and each result is `{happens, words}`: that is all
-[a claim](../../domain/docs/games.md#tests-of-skill) can cause, with the points that name it as `tried`.
+[a claim](../../domain/docs/game-tests.md) can cause, with the points that name it as `tried`.
 
 - `act` is one of `moved`, `pickup`, `drop`, `put`, `use` and `sensed`, with the fields listed below, and no two
   tests cover the same act.

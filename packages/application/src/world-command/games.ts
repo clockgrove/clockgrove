@@ -5,6 +5,7 @@ import {
   type GamePerson,
   type GamesState,
   gameFactOf,
+  gameReceipt,
   personOf,
   takesGameTurn,
   validateGamesState,
@@ -113,21 +114,7 @@ export function withoutGames<
         : undefined;
     if (!fact) return [event];
     if (event !== own) return [];
-    const { action, gameId } = fact;
-    const payload = {
-      ...(event.payload as object),
-      fact: {
-        action,
-        gameId,
-        ...(fact.action === "game-start" && { game: fact.game }),
-        ...(fact.action === "game-try" && {
-          test: fact.test,
-          result: fact.result,
-          happens: fact.happens,
-          source: fact.source,
-        }),
-      },
-    };
+    const payload = { ...(event.payload as object), fact: gameReceipt(fact) };
     return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
   });
 }

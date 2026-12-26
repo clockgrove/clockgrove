@@ -25,13 +25,29 @@ function timed(condition: GameCondition): boolean {
   }
 }
 
-// Only compare settled, untimed worlds. Each guest has one body, so its last
+// Compare untimed worlds by delays, preserving queue order and the age of needs. Each guest has one body, so its last
 // placement event is attribution only. Keep inventory, discoveries, scores and turns.
 function positionKey({ document }: Position) {
-  const { simulationTime, revision, visitors, ...state } = document.state;
-  if (document.schedules.length || visitors?.some((v) => v.tiredUntil !== undefined)) return;
+  const { simulationTime, revision, visitors, entities, ...state } = document.state;
+  if (visitors?.some((v) => v.tiredUntil !== undefined)) return;
   return canonicalSerialize([
     state,
+    entities.map(({ needs, ...entity }) =>
+      needs
+        ? { ...entity, needs: { ...needs, integratedAt: needs.integratedAt - simulationTime } }
+        : entity,
+    ),
+    document.schedules.map(
+      ({ dueAt, kind, priority, tieBreakKey, payloadVersion, payload, catchUpClass }) => [
+        dueAt - simulationTime,
+        kind,
+        priority,
+        tieBreakKey,
+        payloadVersion,
+        payload,
+        catchUpClass,
+      ],
+    ),
     visitors?.map(({ placedBy, ...body }) => body),
     document.randomState,
   ]);
@@ -160,6 +176,10 @@ async function check(options: Options): Promise<Outcome> {
       : failure("NOT_WON", "The walkthrough did not win.", result);
   }
   const timeMatters =
+    policy.tiredness ||
+    policy.playerNeeds ||
+    world.behavior.utility?.work ||
+    (world.behavior.environment && initial.document.schedules.length) ||
     policy.commons?.settings.length ||
     policy.games?.some(
       (g) =>
@@ -209,6 +229,7 @@ async function check(options: Options): Promise<Outcome> {
   let loss: Step[] | undefined;
   let lostEnding: string | undefined;
   let stopped: string | undefined;
+  let pending: string[] = [];
   let attempts = 0;
   let winTime: string | undefined;
   search: for (const branch of queue) {
@@ -239,6 +260,9 @@ async function check(options: Options): Promise<Outcome> {
       if (!next.position) continue;
       if (!admit(next.position, branch, step)) {
         stopped = "max-positions";
+        pending = [
+          ...new Set(next.position.document.schedules.map(({ payload }) => payload.objectId)),
+        ];
         continue search;
       }
       advanced = true;
@@ -265,8 +289,16 @@ async function check(options: Options): Promise<Outcome> {
     lostEnding: lostEnding ?? null,
     ...(!stopped && { unreachable: goals.filter((goal) => !reached.has(goal)) }),
   };
-  if (stopped)
-    return failure("INCOMPLETE", "Search stopped before exhausting the listed acts.", result);
+  if (stopped) {
+    const detail = pending.length
+      ? ` Pending schedules for ${pending.join(", ")} remained in the search state.`
+      : "";
+    return failure(
+      "INCOMPLETE",
+      `Search stopped before exhausting the listed acts.${detail}`,
+      result,
+    );
+  }
   if (loss || reached.size < goals.length)
     return failure(
       loss ? "TRAP" : "UNREACHABLE",

@@ -52,9 +52,12 @@ A win means at least one player wins. The result includes the shortest winning `
 a losing or stranded route in `loss` (with `lostEnding` when terminal), and winning endings never reached in `unreachable`.
 A trap or missing goal fails the check. The search traces wins backwards to find traps,
 including rooms where play can continue forever. Equivalent positions count once when time
-cannot affect play. Pending schedules, room opening hours, elapsed conditions and abandonment timers keep histories distinct.
+cannot affect play. Pending decisions must match in queue order with the same time remaining and the same character
+state, including the age of each needs update. Clock-dependent routines, room opening hours,
+elapsed conditions, tiredness and abandonment timers keep histories distinct.
 `--max-positions` defaults to 1000 because branches retain full worlds. A bound or unfinished due
 work fails with `complete: false` and a reason in `stopped`, without an unreachable claim.
+At the position limit the refusal names characters with pending work.
 
 Save the winning steps in the pack's tests and replay them with the exported executable.
 For example, in a Node test, `execFileSync` throws on a refused step or a route that fails to win.
