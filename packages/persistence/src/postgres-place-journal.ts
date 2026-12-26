@@ -620,6 +620,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       )
         return alone();
       if (memory.embeddedCognition) return alone();
+      // Recheck the memberships of standing visitors under the command lock.
+      if (memory.live.visitors.instructed?.()) return alone();
       // Whether everyone in a lift may raise the thing, or go where one leads, reads their roles,
       // which no place keeps in memory: they are read, and their memberships locked, with the lone act.
       if (visitorsJudged(request.command, memory.live.head.lifts, memory.live.visitors).length > 0)
@@ -971,9 +973,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   ): PlaceGlance | undefined {
     const memory = this.clockFacts(scope) && this.#memory;
     if (memory === undefined) return undefined;
-    const { live, visitors, headSequence, locked } = memory;
+    const { live, visitors, headSequence, locked, clockPolicy } = memory;
     const { revision, packContentHash } = locked;
-    const at = { headSequence, revision, packContentHash, brought: visitors.brought };
+    const at = { headSequence, revision, packContentHash, clockPolicy, brought: visitors.brought };
     const glance = glanceAt(live, at, visitor, seeds);
     if (glance !== undefined) this.#glanced.set(glance, memory);
     return glance;

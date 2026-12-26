@@ -6,7 +6,7 @@ import { exact, isRecord, text } from "../validation/shape.js";
 declare module "../declaration.js" {
   interface VisitorDeclarations {
     time: {
-      policy: "actLengths" | "rousing";
+      policy: "actLengths" | "rousing" | "steppedOutBody";
     };
   }
 }
@@ -18,6 +18,8 @@ declare module "../visitor-policy.js" {
      * unseen and looking closely never take any.
      */
     readonly actLengths?: Readonly<Record<string, number>>;
+    /** How a body behaves while its player steps out. Defaults to live. */
+    readonly steppedOutBody?: "live" | "out" | "follow";
     /** What ends a wait early where time moves with play. */
     readonly rousing?: readonly RousingEvent[];
   }
@@ -81,6 +83,13 @@ export const timeDeclaration: VisitorDeclaration<"time"> = {
   id: "time",
   policy: {
     actLengths: { order: 52, read: actLengths },
+    steppedOutBody: {
+      order: 53,
+      read(value, path) {
+        if (value === "live" || value === "out" || value === "follow") return value;
+        return fail("INVALID_POLICY", path, "expected live, out or follow");
+      },
+    },
     rousing: { order: 54, read: rousing },
   },
 };

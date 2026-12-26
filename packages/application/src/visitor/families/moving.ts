@@ -72,7 +72,11 @@ export const movingFamily: VisitorFamily<"moving"> = {
   unlearned: [VISITOR_MOVE],
   recordedDenials: ["entry-denied", "too-dark"],
   decode({ type, payload, installed, personaId }) {
-    if (type === VISITOR_JOIN && holdsOnly(payload))
+    if (
+      type === VISITOR_JOIN &&
+      (holdsOnly(payload) ||
+        (holdsOnly(payload, "allowSkip") && typeof payload.allowSkip === "boolean"))
+    )
       return (anchor, context) =>
         decideVisitorAction(mapFor(installed, personaId, anchor, context), anchor, {
           kind: "join",

@@ -18,6 +18,7 @@ import {
   withPrivateHoldings,
 } from "@clockgrove/domain";
 import {
+  emptyVisitorSenses,
   type Possession,
   placeBody,
   recordDiscovery,
@@ -122,6 +123,7 @@ export interface VisitorLooker extends VisitorIdentity {
 /** Where a visitor sees from, null when they are nowhere in the world, and what they know of it. */
 export function visitorStanding(visitors: WorldVisitors, visitor: VisitorLooker) {
   const body = visitors.body(visitor);
+  if (body?.steppedOut?.mode === "out") return { body, anchor: null, senses: emptyVisitorSenses };
   return {
     body,
     anchor: standingIn(body) ?? visitor.watchesFrom ?? null,
@@ -140,6 +142,8 @@ export function visitorView(
   visitors: WorldVisitors = visitorsOf(state),
 ) {
   const standing = visitorStanding(visitors, visitor);
+  if (standing.body?.steppedOut?.mode === "out")
+    return { ...standing, beside: [], possessions: [] };
   const held = new Map(
     [...visitorsOf(state).held(), ...visitors.heldBy([visitor.personaId])].map((one) => [
       one.objectId,

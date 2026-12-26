@@ -89,7 +89,7 @@ These use the same `CommandEnvelope` transport, encoded with `encodeCanonicalNod
 | --- | --- |
 | `PauseWorld` | `{ schemaVersion: 1 }` |
 | `ResumeWorld` | `{ schemaVersion: 1 }` |
-| `SetClockPolicy` | `{ schemaVersion: 1, simulationMillisecondsPerWallMillisecond, catchUpCapMs, forkPauseBoundMs? }` |
+| `SetClockPolicy` | `{ schemaVersion: 1, simulationMillisecondsPerWallMillisecond, catchUpCapMs, forkPauseBoundMs?, slowestSpeedPercent? }` |
 
 | Field | Range |
 | --- | --- |
@@ -104,7 +104,7 @@ as physical commands. They need committed world participation and `runtime:world
 
 The policy (`TimelineClockPolicy`) has `schemaVersion`, `version`, `running`, `simulationAnchor`,
 `wallAnchor` (server Unix time), `simulationMillisecondsPerWallMillisecond`, `catchUpCapMs`,
-optional `forkPauseBoundMs`, `time` and `wait` ([time with play](time-with-play.md)). Anchors and cap are bigint milliseconds. While running, the earned
+optional `forkPauseBoundMs`, `slowestSpeedPercent`, `pace` and `slowed` ([slowed places](#a-place-that-cant-keep-up)), `time` and `wait` ([time with play](time-with-play.md)). Anchors and cap are bigint milliseconds. While running, the earned
 target is `simulationAnchor + max(0, now - wallAnchor) * simulationMillisecondsPerWallMillisecond`.
 
 - A ready world starts paused, with the speed of its `GenesisClockPolicy` and a cap of 86,400,000
@@ -132,7 +132,31 @@ Autonomous advance needs no live client session. It acts as the world's system p
 persona. Its commands keep the `clockgrove:due-work` effective actor. A successful resume reconciles
 the SpaceDO alarm.
 
-[word-budget]: # (432)
+[word-budget]: # (439)
+
+### A place that can't keep up
+
+A place whose earliest due work, or oldest waiting act, is more than 2 s late, and still is 2 s
+later, runs its own time slower than the world's clock
+(`apps/runtime/src/place-pace.ts`); an act that meets more than 8 due steps slows it at once. Each step
+halves the speed, down to the policy's `slowestSpeedPercent` (1 to 100, default 10; 100 never slows).
+Its time goes on from where its work has reached, so nothing is skipped. After each 5 s of keeping up the speed
+doubles; then it runs at 125% until it meets the world's clock. Work a minute late is
+a gap, left to [durable catch-up](../runbooks/runtime.md#durable-sleeping-world-catch-up).
+
+The world's system principal records each change as `SetPlaceSpeed`, which no transport accepts: a
+`ClockPolicyChanged` event with the whole policy, so replay reads it. The policy's `pace`
+(`speedPercent`, `simulationAnchor`, `wallAnchor`) is the place's own line; earned time is the lesser
+of it and the clock's. `slowed` counts the spells. Where [time moves with play](time-with-play.md) a place never slows. Each place has its own owner and policy, so
+none slows another, and an act arriving from elsewhere is recorded at the place's own time.
+
+Everyone in the place perceives the change, whatever they can see or hear. A look carries
+`pace: { speedPercent, says }` and `WorldStatus.clock` `placeSpeedPercent`, while it isn't 100.
+
+Waiting acts start before waiting clock work, in the order they came. At the slowest speed, for as
+long as it is still behind, new acts are refused `503 place_overloaded`; clock and rule controls are not.
+
+[word-budget]: # (263)
 
 ### Client commands run at earned time
 
@@ -241,6 +265,7 @@ Results are `encodeCanonicalNode(WorldCommandResult)` with `commandId`, `outcome
 | 500 | `durable_state_corrupt` | Stored state failed decoding or verification |
 | 500 | `world_command_failed` (+ cause, to an operator) | Server failure; commit outcome may be unknown |
 | 503 | `owner_unavailable`, `database_unavailable` | Owner or PostgreSQL unreachable; commit outcome may be unknown |
+| 503 | `place_overloaded` (+ `retryAfterSeconds`) | [Too far behind](#a-place-that-cant-keep-up) at its slowest speed; nothing ran |
 | 503 | `owner_mailbox_full` (+ `retryAfterSeconds`) | Owner mailbox full; nothing ran |
 | 503 | `owner_mailbox_expired` (+ `retryAfterSeconds`) | Deadline passed while waiting; nothing ran |
 | 503 | `owner_mailbox_timeout` (+ `retryAfterSeconds`) | Deadline passed after the command started; it may still commit |
@@ -257,12 +282,12 @@ unknown space gets the same denial as for a known one.
 
 A success follows the PostgreSQL commit of receipt, authority decision, events, partition state and
 schedule changes. Receipt identity includes the command and both epoch preconditions. The SpaceDO
-runs admitted work through one FIFO mailbox
+runs admitted work through one mailbox
 ([physical owner mailbox](../runbooks/runtime.md#physical-owner-mailbox)); PostgreSQL assigns
 canonical order at commit. Each persistence invocation owns one PostgreSQL connection and releases it
 on success, failure and cancellation.
 
-[word-budget]: # (438)
+[word-budget]: # (454)
 
 ## Autonomous alarm bounds
 

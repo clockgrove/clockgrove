@@ -96,6 +96,7 @@ it.skipIf(parent)(
           "visitor.commons",
           "visitor.mobility",
           "visitor.referee",
+          "visitor.standing",
           "visitor.use",
           "visitor.withdrawn",
         ].sort(),

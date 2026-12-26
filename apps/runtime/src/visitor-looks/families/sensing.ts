@@ -1,3 +1,4 @@
+import { placeSpeedPercent, placeSpeedWords } from "@clockgrove/application";
 import type { SpaceId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import {
@@ -21,6 +22,8 @@ declare module "../family.js" {
     readonly people: readonly PublicVisitor[];
     /** The looker was invited only to watch: no act is open to them. */
     readonly watching: true;
+    /** The place's own speed, in percent of the world's clock, while it isn't the world's (issue 1971). */
+    readonly pace: { readonly speedPercent: number; readonly says: string };
     readonly sounds: readonly string[];
     /** Each of `sounds` by its description, never its id, with the exit a distant one comes through. */
     readonly heard: readonly HeardSound[];
@@ -80,6 +83,14 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
       },
     },
     { order: 40, show: ({ watching }) => (watching ? { watching } : {}) },
+    {
+      order: 45,
+      show({ clockPolicy }) {
+        const speedPercent = clockPolicy === undefined ? 100 : placeSpeedPercent(clockPolicy);
+        const says = placeSpeedWords(speedPercent);
+        return says === undefined ? {} : { pace: { speedPercent, says } };
+      },
+    },
     {
       order: 80,
       async show({ client, authorization, visitor, head, view, state, sight }) {

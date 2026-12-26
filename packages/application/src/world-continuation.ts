@@ -27,6 +27,11 @@ export interface WorldContinuationRecord {
   readonly continuation: WorldContinuation;
   /** What the command's earlier chunks leave for its last to settle, in a world with games. */
   readonly games?: GamesBefore;
+  /** Standing acts settle once, at the end of the advance. Keep the first interruption per player. */
+  readonly standing?: {
+    readonly from: bigint;
+    readonly endings: readonly { cause: string; ended: string; by: string }[];
+  };
 }
 
 /** What the committed chunks of an unfinished command did to a world's games. */
@@ -101,7 +106,14 @@ export function decodeWorldContinuation(stored: EncodedWorldContinuation): World
   ) {
     throw new PartitionStateIntegrityError("malformed-document");
   }
-  const { originCommand, attribution, chunk, continuation, games } =
+  const { originCommand, attribution, chunk, continuation, games, standing } =
     record as WorldContinuationRecord;
-  return { originCommand, attribution, chunk, continuation, ...(games && { games }) };
+  return {
+    originCommand,
+    attribution,
+    chunk,
+    continuation,
+    ...(games && { games }),
+    ...(standing && { standing }),
+  };
 }

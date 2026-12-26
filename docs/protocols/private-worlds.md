@@ -54,6 +54,11 @@ A watcher stands at the pack's entry place and perceives what anyone standing th
 do no act and talk to nobody, are not seen, and take no player's place. An owner who watches keeps
 their views. An invitation to play makes either a player.
 
+A play invitation asks `skipQuestion` at entry. Where time moves with play, ask the player whether
+others may skip ahead without them. Pass their boolean `allowSkip` with `visitor.join` (guest
+`enter_world`). Omission leaves their choice alone, initially no permission. They can
+[change it](time-with-play.md#waiting) at any time.
+
 How many may play is the pack's [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitors.md), the
 same in any of its worlds.
 
@@ -62,7 +67,7 @@ Each member may ask for [news](world-news.md) of the world while they are away.
 ## Its clock
 
 Where the pack or the starter says so, [time moves with play](time-with-play.md). Otherwise a new
-world takes the town's clock speed, and runs if the town's does. When nobody has entered or
+world takes the town's clock speed and slowest speed, and runs if the town's does. When nobody has entered or
 acted for an hour its alarm rests, unless a member waits to be told of
 [news](world-news.md#telling-a-storyteller-that-has-gone) its time can bring. Entering, reading it as a visitor, connecting to the scene or acting
 wakes it, and it catches up as any world does after a gap: with the events and state it would have had

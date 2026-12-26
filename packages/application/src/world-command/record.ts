@@ -92,9 +92,11 @@ export function appendControl(
   type: string,
   payload: object | null,
   record: ControlRecord = {},
+  offset = 0,
 ): WorldCommandAppend {
   const { clockPolicy, visitorSpaceId, movement, putDown, hands, settlement, changed, remaining } =
     record;
+  const { skip: _private, shared: _busy, ...visibleClock } = clockPolicy ?? {};
   const { simulationTime = headOf(locked).simulationTime, lifecycle = [] } = record;
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
@@ -113,7 +115,7 @@ export function appendControl(
   };
   const events: JournalEventDraft[] = [];
   const nextEventId = () =>
-    decodeOpaqueId(`${request.command.commandId}:event:${events.length}`, "EventId");
+    decodeOpaqueId(`${request.command.commandId}:event:${offset + events.length}`, "EventId");
   const journalMobility = (payload: Movement["payload"]) =>
     events.push({
       ...envelope,
@@ -142,7 +144,7 @@ export function appendControl(
   hands?.payloads.forEach(journalMobility);
   const jointPersonas = new Set<string>();
   for (const event of lifecycle) {
-    events.push(draftOf(request, event.attribution, event, events.length, lifecycle));
+    events.push(draftOf(request, event.attribution, event, offset + events.length, lifecycle));
     if (
       event.type === "lift.raised" ||
       event.type === "lift.carried" ||
@@ -154,7 +156,8 @@ export function appendControl(
   // The public receipt must not reveal how many other visitors heard the act.
   const eventCount = events.length;
   const dispatches = lifecycle.length ? worldReactionDispatches(request, events) : undefined;
-  const sensory = settlement && settleVisitorSenses({ ...settlement, firstEventIndex: eventCount });
+  const sensory =
+    settlement && settleVisitorSenses({ ...settlement, firstEventIndex: offset + eventCount });
   if (sensory) {
     if (!sensory.ok) return refused(sensory);
     for (const draft of sensory.events) events.push({ ...envelope, ...draft });
@@ -220,7 +223,7 @@ export function appendControl(
       ...record.receipt,
       ...(movement ? { inventory: movement.inventory } : {}),
       stateHash: state.stateHash,
-      ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(clockPolicy) }),
+      ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(visibleClock) }),
     },
     ...(mobility && { mobility }),
     projectionDelta:

@@ -124,6 +124,7 @@ import {
   waterAt,
   wellbeingAt,
 } from "./continuous.js";
+import { advanceElements, elementScene, worldElementRules } from "./elements.js";
 import { handlerTypes, REPEATABLE_MOVING_TYPES, spentBy } from "./events.js";
 import { executing, needRoom, thingsInWorld } from "./executing.js";
 import type {
@@ -2182,10 +2183,19 @@ export function runWorld(
       const surfaceTime =
         surfaceDue !== null && surfaceDue.time <= target ? surfaceDue.time : undefined;
       // Surface crossings run after the instant's physical causes and before its processes.
-      const physicalHeldTime =
+      const surfaceOrProcess =
         surfaceTime !== undefined && (processTime === undefined || surfaceTime <= processTime)
           ? surfaceTime
           : processTime;
+      const materials = current().elements;
+      const elementTime =
+        materials && ((materials.integratedAt + materials.intervalMs) as SimTimeMs);
+      const physicalHeldTime =
+        elementTime !== undefined &&
+        elementTime <= target &&
+        (surfaceOrProcess === undefined || elementTime < surfaceOrProcess)
+          ? elementTime
+          : surfaceOrProcess;
       // At one instant deadlines pass first, then orders go on, and then what is physical runs.
       const goingTime =
         deadlineTime !== undefined && (orderTime === undefined || deadlineTime <= orderTime)
@@ -2346,6 +2356,25 @@ export function runWorld(
             engine = run = buildRun();
             shelterChanged = false;
           }
+          continue;
+        }
+        // Weather and arrivals at this time have settled. Stop before decisions can move fuel.
+        if (materials && elementTime !== undefined && drain.time === elementTime) {
+          if (context.eventCount() >= payload.maxEvents) {
+            complete = false;
+            break;
+          }
+          const state = current();
+          const step = advanceElements(
+            worldElementRules(materials),
+            materials,
+            elementScene(state, policy),
+            { ...state, simulationTime: elementTime },
+            policy,
+            materials.integratedAt,
+          );
+          if (!step?.ok) invalid("state.elements");
+          emit(event("elements.changed", elementTime, { ...step.elements, changes: step.changes }));
           continue;
         }
         if (surfaceTime !== undefined && drain.time === surfaceTime) {

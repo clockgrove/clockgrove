@@ -255,7 +255,14 @@ export async function privateWorldAnswer(
     );
     return entered === undefined
       ? refuse(403, "not-invited", "That invitation is not to a world you can enter now.")
-      : answer(200, inside(entered));
+      : answer(200, {
+          ...inside(entered),
+          ...(fields.invitation !== undefined &&
+            entered.as === "play" && {
+              skipQuestion:
+                "If time moves with play, may the others skip ahead without you? Answer with allowSkip on visitor.join or change it later with visitor.wait.",
+            }),
+        });
   }
   if (action === "invite") {
     const kind = choice(fields.kind ?? "play", ["play", "watch"] as const, "kind");

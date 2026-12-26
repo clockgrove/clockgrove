@@ -428,11 +428,13 @@ BEGIN
   -- Persist the complete stable response and the decision reference before the caller commits.
   committed_result := jsonb_build_object(
     'receiptVersion', 2, 'value', p_request->'stableResult', 'events',
-    CASE WHEN v_visitor_decision IS NULL
+    CASE WHEN v_visitor_decision IS NULL AND NOT (p_request ? 'privateResponses')
               AND NOT committed_events @> '[{"type": "visitor.holding"}]' THEN committed_events ELSE (
       SELECT coalesce(jsonb_agg(event ORDER BY ordinal), '[]'::jsonb)
         FROM jsonb_array_elements(committed_events) WITH ORDINALITY AS visible(event, ordinal)
-       WHERE event->>'type' NOT IN ('visitor.sense','visitor.hearing','visitor.holding')
+       WHERE event->>'type' <> 'visitor.holding'
+         AND (v_visitor_decision IS NULL OR event->>'type' NOT IN ('visitor.sense','visitor.hearing'))
+         AND NOT (coalesce(p_request->'privateResponses', '[]'::jsonb) ? (event->>'eventId'))
     ) END,
     'projectionDelta', p_request->'projectionDelta'
   );

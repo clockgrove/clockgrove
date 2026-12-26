@@ -541,6 +541,7 @@ export function readsEveryone(
       policy?.games?.length ||
       policy?.holdings?.length ||
       type === VISITOR_WAIT ||
+      type === "visitor.stand" ||
       (type === "visitor.join" && policy?.maximumPlayers !== undefined),
   );
 }

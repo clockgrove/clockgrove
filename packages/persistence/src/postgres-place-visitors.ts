@@ -89,7 +89,12 @@ export class PlaceVisitors {
     /** The command may pass the next step of an order, which visitors may be there to meet or hear. */
     passesOrder = false,
   ): Asked {
-    const everyone = passesOrder || readsEveryone(policy, request.command.type);
+    const everyone =
+      request.command.type === "visitor.leave" ||
+      (request.command.type === "visitor.join" &&
+        (request.command.payload as { allowSkip?: boolean })?.allowSkip !== undefined) ||
+      passesOrder ||
+      readsEveryone(policy, request.command.type);
     return {
       caller,
       senses: caller !== undefined && policy !== undefined && usesVisitorSenses(policy),
@@ -200,6 +205,7 @@ export class PlaceVisitors {
     const { visitors } = this.world;
     return {
       locked: {
+        ...(this.#brought.length ? { brought: this.#brought } : {}),
         visitorSenses: sensesOf(visitors, undefined),
         visitorListeners: this.#listeners(),
       },

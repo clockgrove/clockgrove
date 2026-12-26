@@ -99,8 +99,8 @@ export function withoutGames<
       if (!isRecord(change) || change.reason !== visitorCommand) return [];
       if (change.clockPolicy === undefined) return [event];
       const policy = decodeCanonicalNode(change.clockPolicy);
-      if (!isRecord(policy) || !("shared" in policy)) return [event];
-      const { shared: _shared, ...visible } = policy;
+      if (!isRecord(policy) || (!("shared" in policy) && !("skip" in policy))) return [event];
+      const { shared: _shared, skip: _skip, ...visible } = policy;
       const payload = { ...change, clockPolicy: encodeCanonicalNode(visible) };
       return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
     }
@@ -201,6 +201,7 @@ export function withGames(
   mayStop: boolean,
   perception: WorldCommandPerceptions | undefined,
   began: SimTimeMs,
+  wallTime?: () => bigint,
 ): WorldCommandAppend {
   // A claim made of the act is handed over for its games alone.
   const { tried, ...act } = append;
@@ -317,6 +318,7 @@ export function withGames(
           { type: "PauseWorld", schemaVersion: 1 },
           time,
           running.wallAnchor,
+          wallTime?.(),
         )
       : undefined;
   if (clockPolicy)

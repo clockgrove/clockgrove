@@ -79,7 +79,25 @@ export interface GameEnding extends GameOutcome {
   readonly points?: number;
 }
 
+/** A group of players with a common holding in one game. */
+export interface GameSide {
+  readonly id: string;
+  readonly name: string;
+  /** One for an individual player, more for a group. */
+  readonly capacity: number;
+  readonly holds: {
+    readonly things?: readonly string[];
+    readonly places?: readonly string[];
+    readonly people?: readonly string[];
+  };
+  /** The rule when the last member leaves. */
+  readonly onAbandon:
+    | { readonly kind: "hold" | "invite" }
+    | { readonly kind: "dissolve"; readonly property: "release" };
+}
+
 export interface GameDeclaration {
+  readonly sides?: readonly GameSide[];
   readonly id: string;
   readonly name: string;
   readonly about: string;
