@@ -90,6 +90,65 @@ async function source(value: unknown, withLarder = false, withBehavior = false) 
   };
 }
 
+it("validates living waters against the clock, place, fastening and stair", async () => {
+  const body = {
+    spaceId: hall.id,
+    levels: ["Dry floor.", "Water laps at the stair.", "The stair is under water."],
+    level: 1,
+    deepAt: 2,
+    every: 3,
+    driver: "rain",
+  };
+  const wet = { ...policy, waters: [body] };
+  const pack = await source(wet, false, true);
+  expect((await validateWorldPack(pack, ports)).ok).toBe(true);
+  expect(await validateWorldPack(await source(wet), ports)).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[0].waters" },
+  });
+  const facts = [{ subject: hall.id, fact: "water", status: "sealed", value: "deep" }];
+  expect(
+    await validateWorldPack({ ...pack, manifest: { ...pack.manifest, facts } }, ports),
+  ).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[0].waters[0].spaceId" },
+  });
+  const mill = {
+    ...policy,
+    spaces: [
+      { ...hall, exits: [{ name: "up", to: "loft" }] },
+      { id: "loft", name: "Loft", description: "A dry loft.", exits: [] },
+    ],
+    fastenings: [
+      { id: "sluice", kind: "latch", on: { spaceId: hall.id, exit: "up" }, withstands: 5 },
+    ],
+  };
+  const stair = { exit: "up", above: 1 };
+  for (const driver of ["rise", "fall", "rain", { fasteningId: "sluice" }]) {
+    const waters = [{ ...body, driver, closes: [stair] }];
+    expect(parseVisitorPolicy({ ...mill, waters }).waters).toStrictEqual(waters);
+  }
+  for (const [change, field] of [
+    [{ spaceId: "missing" }, "spaceId"],
+    [{ levels: ["Dry."] }, "levels"],
+    [{ level: 3 }, "level"],
+    [{ deepAt: 0 }, "deepAt"],
+    [{ every: 1.5 }, "every"],
+    [{ every: 0 }, "every"],
+    [{ driver: { fasteningId: "missing" } }, "driver.fasteningId"],
+    [{ closes: [{ ...stair, above: 2 }] }, "closes[0].above"],
+    [{ closes: [{ ...stair, exit: "down" }] }, "closes[0].exit"],
+    [{ closes: [stair, stair] }, "closes[1].exit"],
+  ] as const) {
+    expect(() => parseVisitorPolicy({ ...mill, waters: [{ ...body, ...change }] })).toThrow(
+      expect.objectContaining({ code: "INVALID_POLICY", path: `visitorPolicy.waters[0].${field}` }),
+    );
+  }
+  expect(() => parseVisitorPolicy({ ...mill, waters: [body, body] })).toThrow(
+    expect.objectContaining({ code: "INVALID_POLICY", path: "visitorPolicy.waters[1].spaceId" }),
+  );
+});
+
 it("leaves player needs absent even with resident wellbeing", async () => {
   expect(parseVisitorPolicy(policy)).toStrictEqual(policy);
   expect((await validateWorldPack(await source(policy, false, true), ports)).ok).toBe(true);
