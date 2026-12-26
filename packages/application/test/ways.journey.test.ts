@@ -9,7 +9,7 @@ import { living } from "./living-lighthouse.js";
 
 it("opens a floor, builds a ramp for a dog and tips a cart across it", async () => {
   const first = "beacon.axe-01",
-    second = "beacon.glass",
+    second = "beacon.chair",
     cart = "beacon.chest",
     dog = "beacon.master";
   const hammer = decodeOpaqueId("beacon.hammer", "ObjectId");
@@ -70,7 +70,9 @@ it("opens a floor, builds a ramp for a dog and tips a cart across it", async () 
     [first, "bears", 4000],
     [first, "mass", 2000],
     [first, "spanMm", 1000],
-    ["beacon.chair", "mass", 1],
+    [second, "bears", 3000],
+    [second, "mass", 2000],
+    [second, "spanMm", 1000],
     [cart, "bears", 200000],
     [cart, "mass", 40000],
     [cart, "moves", "rolled"],
@@ -78,9 +80,7 @@ it("opens a floor, builds a ramp for a dog and tips a cart across it", async () 
     [cart, "propulsion", "pull"],
     [cart, "riderMass", 70000],
     [cart, "runsOn", ["road"]],
-    [second, "bears", 3000],
-    [second, "mass", 2000],
-    [second, "spanMm", 1000],
+    ["beacon.glass", "mass", 1],
     [hall, "ground", "road"],
     [hammer, "mass", 3000],
     [hammer, "serves", "lead"],
@@ -115,12 +115,16 @@ it("opens a floor, builds a ramp for a dog and tips a cart across it", async () 
   expect((await move("north")).code).toBe("fastened");
   await ok(hand("pickup", second));
   await ok(brace(second));
+  expect(world.state().fastenings?.braces.map((b) => b.support)).toEqual([
+    { spanMm: 1000, bears: 4000 },
+    { spanMm: 1000, bears: 3000 },
+  ]);
   await ok(hand("pickup", second));
   expect((await move("north")).code).toBe("fastened");
   await ok(brace(second));
-  await ok(hand("pickup", "beacon.chair"));
+  await ok(hand("pickup", "beacon.glass"));
   expect((await move("north")).code).toBe("too-heavy-for-way");
-  await ok(hand("drop", "beacon.chair"));
+  await ok(hand("drop", "beacon.glass"));
   await ok(act("use", { use: "lead", toolId: hammer, targetId: dog }));
   await ok(move("north"));
   expect(world.thing(dog)?.spaceId).toBe("beacon.gallery");
