@@ -36,6 +36,7 @@ import {
 } from "../../world-pack-sdk/src/index.js";
 import {
   decodePartitionState,
+  encodePartitionCognition,
   executeWorldCommand,
   LivePartition,
   replayVisitorEvent,
@@ -165,7 +166,7 @@ async function play(
               holdings: { possessions: [], presentPersonas: [] },
             } as never);
             if (isLive) live.settle(append.outcome === "committed");
-            else if (append.state) live = new LivePartition(decodePartitionState(append.state));
+            else if (append.state) live = new LivePartition(decodePartitionState(append.state, encodePartitionCognition(state)));
             return { value: append.stableResult, events: [], projectionDelta: null };
           },
         },

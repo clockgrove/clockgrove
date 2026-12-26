@@ -22,6 +22,7 @@ import {
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "../../contracts/src/index.js";
+import { perceptionPolicyOf } from "../../kernel/src/index.js";
 import { readableSdkSource, readPackDirectory } from "../../simulator/cli/pack-source.js";
 import { packPorts, ports } from "../../simulator/cli/ports.js";
 import { seededPack } from "../../simulator/src/genesis.js";
@@ -68,12 +69,14 @@ export async function playWorld(directory: string) {
     } as const;
   const bundle = seed.value.bundle;
   const behavior = behaviorPackOf(pack, bundle.artifact);
-  const raw = pack.policies
-    .map(({ path }) => decodeResource(source.resources[path]!, path))
-    .find(
-      (value) =>
-        value && typeof value === "object" && "type" in value && value.type === VISITOR_POLICY_TYPE,
-    );
+  const policies = pack.policies.map(({ id, version, path }) => ({
+    id, version, value: decodeResource(source.resources[path]!, path),
+  }));
+  const perception = perceptionPolicyOf(policies);
+  const raw = policies.find(
+    ({value}) =>
+      value && typeof value === "object" && "type" in value && value.type === VISITOR_POLICY_TYPE,
+  )?.value;
   if (
     !behavior ||
     !raw ||
@@ -168,6 +171,7 @@ export async function playWorld(directory: string) {
     let continuation: LockedPartitionState["continuation"];
     const runtime: DueWorkPorts = {
       behavior: sources,
+      perception: { policyFor: async () => perception },
       visitors: installed,
       mayStop: async () => true,
       dueWork: {

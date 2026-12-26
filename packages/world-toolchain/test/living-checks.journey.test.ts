@@ -180,7 +180,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
           archetypes: policy.mobility!.archetypes.map((a) => ({
             ...a,
             mobility:
-              (pursuit && a.id === "beacon.hammer-kind") || ((retrieval || scenario === "missing") && a.id === "beacon.hammer-kind")
+              (pursuit || retrieval || scenario === "missing") && a.id === "beacon.hammer-kind"
                 ? "world"
                 : "anchored",
           })),
@@ -409,12 +409,11 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     status: "ok",
     result: { ending: "light", elapsedMs: "2468" },
   });
-  const light = [{ player: 1, kind: "pickup", objectId: "beacon.hammer" }];
   await pack(1, "visible");
-  const visible = replay(light);
+  const visible = replay(hammer);
   expect(visible, JSON.stringify(visible)).toMatchObject({status:"ok", result:{ending:"light"}});
   await pack(1, "withheld");
-  expect(replay(light)).toMatchObject({refusal:{code:"NOT_WON"}});
+  expect(replay(hammer)).toMatchObject({refusal:{code:"NOT_WON"}});
   await pack(1, "rules");
   for (const reply of [check(), replay(solo)]) {
     expect(reply).toMatchObject({ status: "failed", refusal: { code: "UNSUPPORTED_RULES" } });
