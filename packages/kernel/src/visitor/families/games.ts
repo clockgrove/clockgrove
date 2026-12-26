@@ -229,12 +229,17 @@ export function decideGame(
       fact: { action: "game-join", ...invitation, gameId, begins: beginsWithOneMore(game, open) },
     };
   }
-  if (!stillPlaying(open).some((player) => samePerson(player, person)))
-    return no("not-playing", "You are not playing this game.");
+  const member = stillPlaying(open).find((player) => samePerson(player, person));
+  if (!member) return no("not-playing", "You are not playing this game.");
   if (action.kind !== "game-invite")
     return { ok: true, fact: { action: action.kind, ...person, gameId } };
   const named = visitors.filter(({ personaId }) => personaId === action.personaId);
-  const side = seatFor(open, action.sideId);
+  // The last player can arrange a handover before leaving. Joining still requires a vacancy.
+  const successor =
+    open.players.length === 1 && (action.sideId === undefined || action.sideId === member.sideId)
+      ? open.sides?.find((side) => side.id === member.sideId && side.onAbandon.kind === "invite")
+      : undefined;
+  const side = seatFor(open, action.sideId) ?? successor;
   if (!side && (open.sides || action.sideId !== undefined))
     return no("game-full", "There is no seat on that side.");
   const invited = named
@@ -248,7 +253,7 @@ export function decideGame(
       ? no("already-playing", "They are already in this game.")
       : no("absent", "They are not in this world.");
   const waiting = open.invited.filter((one) => !invited.some((also) => samePerson(one, also)));
-  if (full || waiting.length + invited.length > MAX_GAME_INVITED)
+  if ((full && !successor) || waiting.length + invited.length > MAX_GAME_INVITED)
     return no("game-full", "This game has no room for another player.");
   return { ok: true, fact: { action: "game-invite", ...person, gameId, invited } };
 }
@@ -551,7 +556,7 @@ export function gamesView(
               }),
             })),
           }),
-          // No game has turns yet (issue 1990 and its sides): nobody's is it.
+          // No game has turns yet.
           turn: null,
           ...(game.tests && { tests: game.tests }),
           ...(game.score && {

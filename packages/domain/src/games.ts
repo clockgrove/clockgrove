@@ -376,6 +376,29 @@ const playingSides = sides.extend({
     .strictObject({ personaId: id, effect: z.enum(["remaining", "invite", "hold", "dissolve"]) })
     .optional(),
 });
+function validSeats(game: {
+  sides?: readonly PlayingSide[] | undefined;
+  players: readonly GameSeat[];
+  invited?: readonly GameSeat[];
+}) {
+  const { sides, players, invited = [] } = game;
+  const seats = [...players, ...invited];
+  if (!sides) return seats.every((seat) => seat.sideId === undefined);
+  return (
+    sides.length > 0 &&
+    seats.every((seat) =>
+      sides.some(
+        (side) =>
+          side.id === seat.sideId &&
+          side.departure?.effect !== "hold" &&
+          side.departure?.effect !== "dissolve",
+      ),
+    ) &&
+    sides.every(
+      (side) => players.filter((player) => player.sideId === side.id).length <= side.capacity,
+    )
+  );
+}
 const people = (max: number) => distinct(z.strictObject(seatFields), max, personKey);
 const tableSchema = z.strictObject({
   key: id,
@@ -404,25 +427,27 @@ const gamesSchema = z.strictObject({
     ({ game }) => game,
   ),
   open: distinct(
-    z.strictObject({
-      gameId: id,
-      game: id,
-      since: z.bigint().min(0n).optional(),
-      from: z.bigint().min(0n).optional(),
-      players: distinct(
-        z.strictObject({
-          ...seatFields,
-          status: z.enum(["playing", "gave-up"]),
-          agrees: z.boolean(),
-          score: points,
-          awarded: ids(MAX_GAME_POINTS),
-        }),
-        MAX_GAME_PLAYERS,
-        personKey,
-      ),
-      sides: distinct(playingSides, MAX_GAME_PLAYERS, (side) => side.id).optional(),
-      invited: people(MAX_GAME_INVITED),
-    }),
+    z
+      .strictObject({
+        gameId: id,
+        game: id,
+        since: z.bigint().min(0n).optional(),
+        from: z.bigint().min(0n).optional(),
+        players: distinct(
+          z.strictObject({
+            ...seatFields,
+            status: z.enum(["playing", "gave-up"]),
+            agrees: z.boolean(),
+            score: points,
+            awarded: ids(MAX_GAME_POINTS),
+          }),
+          MAX_GAME_PLAYERS,
+          personKey,
+        ),
+        sides: distinct(playingSides, MAX_GAME_PLAYERS, (side) => side.id).optional(),
+        invited: people(MAX_GAME_INVITED),
+      })
+      .refine(validSeats, "invalid game seats"),
     // One more of a game may start before the abandoned one it replaces is ended.
     MAX_GAMES * (MAX_GAMES_AT_ONCE + 1),
     ({ gameId }) => gameId,
@@ -535,6 +560,7 @@ export function applyGameFact(
 ): GamesState {
   if (fact.action === "game-start") {
     if (games.open.some(({ gameId }) => gameId === fact.gameId)) refuse("gameId", "already open");
+    if (!validSeats(fact)) refuse("players", "invalid starting seats");
     const before = games.started.find(({ game }) => game === fact.game)?.count ?? 0;
     return {
       ...games,

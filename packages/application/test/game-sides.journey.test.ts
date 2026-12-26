@@ -45,23 +45,23 @@ const invite = (personaId: string, sideId: string) => ({
   sideId,
 });
 const strike = { use: swing.use, targetId: swing.targetId, toolId: swing.toolId };
-async function play(kind = "invite") {
+async function play(kind = "invite", solo = false) {
   const declared = {
     id: "climb",
     name: "Climb",
     about: "Reach the gallery.",
-    players: { min: 3, max: 3 },
+    players: solo ? { min: 1, max: 1 } : { min: 3, max: 3 },
     start: { on: "players" },
     sides: [
       {
         id: "north",
         name: "North",
-        capacity: 2,
+        capacity: solo ? 1 : 2,
         holds: { things: ["beacon.desk"], people: ["beacon.master"], places: ["beacon.hall"] },
         onAbandon: { kind, ...(kind === "dissolve" && { property: "release" }) },
       },
       { id: "south", name: "South", capacity: 1, holds: {}, onAbandon: { kind: "hold" } },
-    ],
+    ].slice(0, solo ? 1 : 2),
     endings: [
       {
         id: "top",
@@ -152,13 +152,14 @@ async function play(kind = "invite") {
   for (const name of ["ada", "bo", "cam", "dee"])
     expect((await send("visitor.join", {}, name)).outcome).toBe("committed");
   expect((await commons({ kind: "game-start", game: "climb" })).outcome).toBe("committed");
-  for (const [name, side] of [
-    ["bo", "north"],
-    ["cam", "south"],
-  ] as const) {
-    expect((await commons(invite(name, side))).outcome).toBe("committed");
-    expect((await commons(join, name)).outcome).toBe("committed");
-  }
+  if (!solo)
+    for (const [name, side] of [
+      ["bo", "north"],
+      ["cam", "south"],
+    ] as const) {
+      expect((await commons(invite(name, side))).outcome).toBe("committed");
+      expect((await commons(join, name)).outcome).toBe("committed");
+    }
   const view = () =>
     gamesView(
       policy.games,
@@ -266,4 +267,14 @@ it("holds a side closed or releases its property on dissolution", async () => {
     );
     replay();
   }
+});
+
+it("lets the last player arrange succession without lending a full seat", async () => {
+  const { commons, send, replay } = await play("invite", true);
+  expect((await commons(invite("dee", "north"))).outcome).toBe("committed");
+  expect(refusal(await commons(join, "dee"))).toBe("game-full");
+  expect((await commons(leave)).outcome).toBe("committed");
+  expect((await commons(join, "dee")).outcome).toBe("committed");
+  expect((await send("visitor.use", strike, "dee")).outcome).toBe("committed");
+  replay();
 });

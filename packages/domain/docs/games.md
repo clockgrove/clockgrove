@@ -110,6 +110,8 @@ For [side games](../../world-pack-sdk/docs/game-sides.md), use `sideId` on `game
 `game-invite` to choose a side. The starter defaults to the first. Invitations default to an
 available side with the fewest players and outstanding invitations, breaking ties in pack order.
 Joining takes the invited side. Filling its last seat cancels outstanding invitations to it.
+The last player can invite a successor to their own full side before leaving if its rule
+is `invite`. Joining must wait for the vacancy.
 
 A qualifying player earns the ending result and ending points for everyone on their side.
 Ordinary score awards stay individual. The minimum starts play. Giving up frees a seat even
@@ -121,4 +123,4 @@ departure, naming the player and effect. With members remaining, play continues.
 `hold` closes the side, `invite` lets a player invite a replacement visitor (human or AI),
 and `dissolve` closes the side and releases its title. Dissolving every side ends the game.
 
-[word-budget]: # (190)
+[word-budget]: # (214)
