@@ -25,6 +25,7 @@ import type {
   ScenePerceptionGap,
   SceneSpaceDescription,
   SpaceId,
+  SpokenSource,
   WorldMembershipId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
@@ -420,7 +421,7 @@ export interface TransitionSubject {
 
 /** The event a perception is of; what a listener alone heard names no more of its own. */
 export type PerceivedSource = { readonly eventId: string } & Partial<
-  Pick<StoredEvent, "causationId" | "principalId" | "recordedAt" | "attribution">
+  Pick<StoredEvent, "type" | "causationId" | "principalId" | "recordedAt" | "attribution">
 >;
 
 /** What a resident said aloud, and its name. */
@@ -428,6 +429,7 @@ export interface ResidentLine {
   readonly id: string;
   readonly name: string;
   readonly text: string;
+  readonly sources?: readonly SpokenSource[];
 }
 
 type SceneVisitor = VisitorObserver & { readonly policy: VisitorPolicy };
@@ -533,6 +535,14 @@ export async function readScenePerceptions(
     readonly absent?: true;
     /** A resident's words the reader heard: their frame carries them only in its description. */
     readonly onResidentSpeech?: (cursor: string, actorId: string, text: string) => void;
+    /**
+     * A player's notebook reads what they perceived from `after` through this event, only while they
+     * have a place in the world. It takes in what they did with others, and each place they came into.
+     */
+    readonly notebook?: {
+      readonly through: bigint;
+      arrived(event: StoredEvent, room: SceneSpaceDescription): void;
+    };
     readonly guestEvidence?: {
       joined(sequence: bigint): void;
       perceived(
@@ -793,6 +803,7 @@ export async function readScenePerceptions(
     frames.push(gap);
     after = floor;
   }
+  const last = request.notebook?.through ?? head;
   const observerId = `scene:${personaId}`;
   const hearings: {
     eventId: string;
@@ -854,7 +865,7 @@ export async function readScenePerceptions(
     scope,
     stored.packContentHash,
     after,
-    head,
+    last,
     {
       ...request,
       ...(after === previous ? {} : { cursor: position(after) }),
@@ -862,7 +873,7 @@ export async function readScenePerceptions(
   )) {
     if (!entry) {
       if (!frames.length) frames.push(gap);
-      await hearThrough(head);
+      await hearThrough(last);
       return finish();
     }
     const { event, kernelEvent, state: at } = entry;
@@ -875,6 +886,7 @@ export async function readScenePerceptions(
     const spaceId = anchorIn(at);
     // A guest who left perceives nothing until they join again.
     if (request.after !== undefined && placeIn(at) === null && !ownVisit) continue;
+    if (request.notebook && !placeIn(at)) continue;
     const anchor = { observerId, spaceId, ceiling: "full" } as const;
     const visitor = observerIn(at, heard !== undefined);
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
@@ -909,7 +921,12 @@ export async function readScenePerceptions(
             actorId: speakerActorId,
           },
           undefined,
-          { id: speakerActorId, name: name ?? "Someone here", text },
+          {
+            id: speakerActorId,
+            name: name ?? "Someone here",
+            text,
+            ...(speech.sources && { sources: speech.sources }),
+          },
         );
         continue;
       }
@@ -1099,6 +1116,14 @@ export async function readScenePerceptions(
       if (ownVisit) {
         if (decodeVisitorTransition(event).kind === "joined")
           request.guestEvidence?.joined(event.partitionSequence);
+        if (request.notebook) {
+          const map =
+            visitors &&
+            commonsVisitorMap(visitors, at.commons, personaId, at.simulationTime, spaceId);
+          const held = await holdingsIn(at);
+          const room = describeRoom(at, spaceId, map, held, undefined, visitor);
+          if (room) request.notebook.arrived(event, room);
+        }
       } else if (
         (request.after !== undefined || request.onVisibleTransition) &&
         event.attribution.personaId &&
@@ -1174,6 +1199,7 @@ export async function readScenePerceptions(
       // A guest's answer to its own act already tells it what came of it.
       if (
         request.after !== undefined &&
+        !request.notebook &&
         event.principalId === principalId &&
         event.attribution.personaId === personaId &&
         event.attribution.worldMembershipId === worldMembershipId
@@ -1366,6 +1392,6 @@ export async function readScenePerceptions(
       ...(sensed.targetId === undefined ? {} : { targetId: sensed.targetId }),
     });
   }
-  await hearThrough(head);
+  await hearThrough(last);
   return finish();
 }
