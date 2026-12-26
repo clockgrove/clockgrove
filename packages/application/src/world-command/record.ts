@@ -55,8 +55,8 @@ export function headOf(locked: LockedPartitionState): WorldState {
   return locked.live?.head ?? locked.document.state;
 }
 
-export function controlEventId(request: JournalExecuteRequest) {
-  return decodeOpaqueId(`${request.command.commandId}:event:0`, "EventId");
+export function controlEventId(request: JournalExecuteRequest, index = 0) {
+  return decodeOpaqueId(`${request.command.commandId}:event:${index}`, "EventId");
 }
 
 export type Settlement = Parameters<typeof settleVisitorSenses>[0];
@@ -94,6 +94,7 @@ export interface ControlRecord {
   readonly randomState?: string;
   /** The schedules the act left, when it ended some. */
   readonly remaining?: LockedPartitionState["document"]["schedules"];
+  readonly returning?: boolean;
   /** What the caller's own answer says besides the receipt's usual fields. */
   readonly receipt?: Readonly<Record<string, unknown>>;
 }
@@ -109,7 +110,7 @@ export function appendControl(
 ): WorldCommandAppend {
   const { clockPolicy, visitorSpaceId, movement, putDown, hands, settlement, changed, remaining } =
     record;
-  const { skip: _private, shared: _busy, ...visibleClock } = clockPolicy ?? {};
+  const { reports: _reports, skip: _private, shared: _busy, ...visibleClock } = clockPolicy ?? {};
   const { simulationTime = headOf(locked).simulationTime, lifecycle = [] } = record;
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
@@ -168,14 +169,34 @@ export function appendControl(
       for (const bearer of event.payload.bearers)
         if (bearer.kind === "persona") jointPersonas.add(bearer.personaId);
   }
+  // Replay must restore the body before a move. Allocate the marker last so the act
+  // keeps its original event ids, including the cause cited by later order steps.
+  if (record.returning) {
+    const payload = { returned: true };
+    events.unshift({
+      ...envelope,
+      schemaVersion: 2,
+      eventId: nextEventId(),
+      type: "visitor.standing",
+      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+      payloadHash: computePayloadHash(payload),
+      payload,
+    });
+  }
   // The events say what became of the visitor and what they changed, live as in a replay. What the act
   // used up was let go and is gone from the state it made, so nothing holds it there.
   const recorded = (state: WorldState) => {
     const letGo = putDown?.payloads.map(({ objectIds }) => objectIds[0]!) ?? [];
     const things = new Set(letGo.length > 0 ? state.entities.map(({ objectId }) => objectId) : []);
     // What was let go is recorded first, one event for each.
+    const firstDrop = record.returning ? 1 : 0;
     return events
-      .filter((_, index) => index >= letGo.length || things.has(letGo[index]!))
+      .filter(
+        (_, index) =>
+          index < firstDrop ||
+          index >= letGo.length + firstDrop ||
+          things.has(letGo[index - firstDrop]!),
+      )
       .reduce(recordVisitorFacts, state);
   };
   let made = changed ?? movement?.next;

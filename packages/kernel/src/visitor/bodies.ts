@@ -220,12 +220,13 @@ export function stepOutBody(
   cause: EventId,
   policy: Pick<VisitorMap, "steppedOutBody">,
   leader?: VisitorIdentity,
+  declaredBy?: VisitorIdentity["personaId"],
 ): WorldState {
   const body = bodyIn(state, visitor);
   if (!body.spaceId || body.steppedOut)
     throw new DomainValidationError("state.visitors", "visitor cannot step out");
   const mode = policy.steppedOutBody ?? "live";
-  const steppedOut = { mode, cause };
+  const steppedOut = { mode, cause, ...(declaredBy && { declaredBy }) };
   if (mode === "live") return withBody(state, { ...body, steppedOut });
   if (mode === "follow") {
     if (
@@ -233,7 +234,7 @@ export function stepOutBody(
       visitorKey(leader) === visitorKey(body) ||
       visitorsOf(state).body(leader)?.spaceId !== body.spaceId
     )
-      return withBody(state, { ...body, steppedOut: { mode: "live", cause } });
+      return withBody(state, { ...body, steppedOut: { ...steppedOut, mode: "live" } });
     return withBody(state, {
       ...body,
       steppedOut,

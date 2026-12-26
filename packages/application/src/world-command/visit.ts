@@ -5,7 +5,14 @@ import type {
   WorldBehaviorPack,
   WorldState,
 } from "@clockgrove/domain";
-import type { PlaceSeeds, VisitorSenses } from "@clockgrove/kernel";
+import { visitorKey } from "@clockgrove/domain";
+import {
+  type PlaceSeeds,
+  returnBody,
+  sensesOf,
+  type VisitorSenses,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { followed } from "../visitor/causing.js";
@@ -65,6 +72,10 @@ export function visitorPlace(
   world: CommandWorld,
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
+  if (
+    locked.players?.some((p) => p.steppedOut && visitorKey(p) === visitorKey(actingPlayer(request)))
+  )
+    return undefined;
   const personaId = request.authorityDecision.inputs.personaId!;
   const anchor = locked.visitorAnchor ?? undefined;
   // An act that carries another reads what that one reads.
@@ -93,6 +104,14 @@ export function visitorPlace(
   return { ...seeds, named: [...named], referenced: [...referenced] };
 }
 
+function actingPlayer(request: JournalExecuteRequest) {
+  return {
+    principalId: request.authorization.principalId,
+    worldMembershipId: request.authorityDecision.inputs.worldMembershipId!,
+    personaId: request.authorityDecision.inputs.personaId!,
+  };
+}
+
 /** Judges an admitted act on the locked state: its family records it, or it is refused. */
 export function runVisit(
   visit: Visit,
@@ -109,6 +128,21 @@ export function runVisit(
 ): WorldCommandAppend {
   const { admitted, installed, referee, accountEvidence } = visit;
   const { family } = admitted;
+  const player = actingPlayer(request);
+  const returning =
+    !standing && locked.players?.find((p) => visitorKey(p) === visitorKey(player))?.steppedOut;
+  if (returning) {
+    state = returnBody(state, player);
+    if (returning.mode === "out") senses = sensesOf(visitorsOf(state), player);
+    if (returning.returnTo)
+      locked = {
+        ...locked,
+        visitorListeners: [
+          ...(locked.visitorListeners ?? []),
+          { ...player, spaceId: returning.returnTo },
+        ],
+      };
+  }
   const timed = admitted.carried?.command ?? request.command;
   const workTurn = behavior.policy.utility?.work?.turnMs;
   const input = { visit, request, locked, state, timed, workTurn, standing: !!standing };
@@ -147,7 +181,7 @@ export function runVisit(
       ...(standing && { standingRoles: standing.roles }),
       commandId,
       attribution,
-      eventId: controlEventId(request),
+      eventId: controlEventId(request, standing?.offset),
       referee,
       ...(accountEvidence && !standing && { accountEvidence }),
       perception,
@@ -176,6 +210,7 @@ export function runVisit(
               if (lapses.length > 0) ended = followed(after, lapses);
               return lapses;
             },
+            ...(returning && { returning: true }),
           },
           standing?.offset,
         ),
@@ -211,6 +246,39 @@ export function runVisit(
     run(),
     workTurn,
   );
+}
+
+/** The roster after the act, and the changes accumulated before it. Refusals consume neither. */
+export function visitorAnswer(
+  request: JournalExecuteRequest,
+  locked: LockedPartitionState,
+  answer: WorldCommandAppend,
+): WorldCommandAppend {
+  const player = actingPlayer(request);
+  if (locked.clockPolicy?.time !== "play" || !locked.players) return answer;
+  const key = visitorKey(player);
+  const self = locked.players.find((p) => visitorKey(p) === key);
+  if (!self && answer.outcome !== "committed") return answer;
+  const after = locked.live?.visitors ?? (answer.after && visitorsOf(answer.after.state));
+  const others = locked.players
+    .filter((p) => visitorKey(p) !== key)
+    .map((p) => after?.body(p) ?? p)
+    .map((p) => ({
+      personaId: p.personaId,
+      ...(p.steppedOut && { steppedOut: p.steppedOut.mode }),
+    }));
+  const changes = locked.clockPolicy.reports?.find((r) => r.player === key)?.changes ?? [];
+  const clockChanges = changes.map(({ act, elapsedMs }) => ({ act, elapsedMs: String(elapsedMs) }));
+  const declaredBy = self?.steppedOut?.declaredBy;
+  return {
+    ...answer,
+    stableResult: {
+      ...(answer.stableResult as object),
+      others,
+      clockChanges,
+      ...(declaredBy && answer.outcome === "committed" && { steppedOutBy: declaredBy }),
+    },
+  };
 }
 
 /** An act its family declines before it runs, with the denial the journal keeps of it. */
