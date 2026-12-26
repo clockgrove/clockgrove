@@ -38,6 +38,7 @@ export async function standInDesk(words: () => string) {
   const asked: Record<string, unknown>[] = [];
   const drawn: { owner: string; answer: ReturnType<typeof decodePrivateGameAnswer> }[] = [];
   const state = {
+    radio: undefined as string | undefined,
     down: false,
     /** What happens elsewhere while the desk is asked to erase. */
     meanwhile: async () => {},
@@ -87,6 +88,17 @@ export async function standInDesk(words: () => string) {
           "content-length": file.bytes.length,
         });
         return response.end(file.bytes);
+      }
+      if (request.url === "/radio" && state.radio) {
+        const sent = await fetch(state.radio + "/radio", {
+          method: "POST",
+          headers: {
+            authorization: request.headers.authorization ?? "",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(await json(request)),
+        });
+        return answer(sent.status, (await sent.json()) as object);
       }
       if (request.url === "/pictures") {
         const { owner, media } = (await signed("media-pass+jwt")) as Record<string, unknown>;
@@ -148,6 +160,7 @@ export async function standInDesk(words: () => string) {
     answers,
     erased,
     asked,
+    worldKey: world.publicJwk,
     drawn,
     intakes,
     receipt,

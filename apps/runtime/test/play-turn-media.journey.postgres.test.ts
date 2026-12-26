@@ -3,13 +3,18 @@
 // test-claim: A player of a living world gets the pictures and sound they asked for with play_look and play_act, made
 //  by the media desk from their own look alone, and the words whatever becomes of them.
 // Issue 2187. Real dev:world: PostgreSQL, workerd and /mcp; the desk is a loopback stand-in.
-import { expect, it } from "vitest";
+
+import { expect, it, onTestFinished } from "vitest";
+import { closeRadioDesks, radioDesk } from "../../media-desk/test/radio-desk.js";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 
 const IMAGE = { type: "image", mimeType: "image/svg+xml", data: btoa("<svg/>") };
 
 it("ends an answer with the turn's picture and clip, or why there is none", async () => {
   await lighthouseWorld("", async ({ desk, tool, answers, last }) => {
+    const radio = await radioDesk({ worldKey: desk.worldKey });
+    onTestFinished(closeRadioDesks);
+    desk.state.radio = radio.url;
     const ada = await tool("play_join", {});
     const { token } = ada;
     const friend = await tool("play_join", {});
@@ -28,8 +33,34 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       IMAGE,
       {
         type: "text",
-        text: "Sound clip unavailable. This world doesn't offer this kind of media, so it comes to you in words.",
+        text: expect.stringContaining(
+          `Sound clip pending. Call play_look with this player's token and clip "${seen.clip}"`,
+        ),
       },
+    ]);
+    expect(seen.clip).toMatch(/^[a-f0-9-]{36}$/u);
+    const collect = async (clip: string, presents = "text") => {
+      await expect
+        .poll(async () => (await tool("play_look", { token, clip, presents })).clip)
+        .toBeUndefined();
+      return turn();
+    };
+    const denied = async () => {
+      await tool("play_look", { token: friend.token, clip: seen.clip, presents: "sound" });
+      expect(turn()).toEqual([
+        { type: "text", text: "Sound clip unavailable. It isn't available just now." },
+      ]);
+    };
+    await denied();
+    const transcript = {
+      type: "text",
+      text: `Clip transcript: Made by AI. Narrator: ${plain.look.place.description}`,
+    };
+    expect(await collect(seen.clip)).toEqual([transcript]);
+    await denied();
+    expect(await collect(seen.clip, "sound")).toEqual([
+      transcript,
+      { type: "audio", mimeType: "audio/mpeg", data: expect.stringMatching(/^[A-Za-z0-9+/]+=*$/u) },
     ]);
     // The desk was given what her own look tells: the residents as people, and the other player.
     const [{ owner, answer }] = desk.drawn as unknown as [Body];
@@ -60,8 +91,21 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
     expect((await tool("play_act", again)).outcome).toEqual(went.outcome);
     expect(last.carried).toEqual(IMAGE);
 
+    const dark = await tool("play_act", { ...go, turnMedia: "sound", presents: "sound" });
+    expect(dark.outcome).toEqual(went.outcome);
+    const [words, audio] = await collect(dark.clip, "sound");
+    expect(words.text).toContain("Footsteps.");
+    expect(words.text).toContain("Narrator: It is too dark to see.");
+    expect(words.text).not.toContain("Lighthouse hall");
+    expect(audio).toMatchObject({ type: "audio", mimeType: "audio/mpeg" });
+
     // With the desk away the words still come.
     desk.state.down = true;
+    const silent = await tool("play_look", { token, turnMedia: "sound" });
+    expect(silent.look.place).toEqual(went.look.place);
+    expect(turn()).toEqual([
+      { type: "text", text: "Sound clip unavailable. It isn't available just now." },
+    ]);
     const away = await tool("play_look", { token, turnMedia: "pictures", presents: "pictures" });
     expect(away.look.place).toEqual(went.look.place);
     expect(turn()).toEqual([
