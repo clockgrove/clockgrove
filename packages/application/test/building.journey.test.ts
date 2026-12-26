@@ -24,6 +24,8 @@ it("raises a frame with four after a refused lift and an unsupported fall", asyn
         ],
       },
       [
+        { subject: footing, fact: "condition", value: "whole", status: "confirmed" },
+        { subject: footing, fact: "material", value: "iron", status: "confirmed" },
         { subject: beam, fact: "people", value: 4, status: "confirmed" },
         { subject: board, fact: "material", value: "wood", status: "confirmed" },
       ],
