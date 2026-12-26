@@ -109,7 +109,7 @@ export async function startWorld(
   extra: {
     policy?: Record<string, unknown> | ((policy: VisitorPolicy) => Record<string, unknown>);
     dayLengthMs?: bigint;
-    hourlyDecisionsAndTides?: boolean;
+    decisionAndTideIntervalMs?: bigint;
     time?: ClockTime;
     /** The facts of its things, sorted by subject then fact; confirmed ones, unless they say. */
     facts?: readonly object[];
@@ -136,7 +136,7 @@ export async function startWorld(
     }));
     const { manifest, resources } = source;
     const { dayLengthMs, facts, stacks, recipes } = extra;
-    const decisionIntervalMs = extra.hourlyDecisionsAndTides ? 3_600_000n : undefined;
+    const decisionIntervalMs = extra.decisionAndTideIntervalMs;
     if (facts) manifest.facts = facts.map((fact) => ({ status: "confirmed", ...fact }));
     if (stacks) await comeInAmounts(source, stacks, recipes);
     const rewrite = async (path: string, resource: unknown, entries = manifest.policies) => {
