@@ -157,13 +157,14 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
         principalId,
         decodeBrowserScope(scope),
       );
-      expect(member?.grants).toContain("runtime:world-inspect");
-      expect(member?.privacyCeiling.allowedCategories).toContain("operator_evidence");
+      if (!member || member.banned === true) throw new Error("Missing active owner membership");
+      expect(member.grants).toContain("runtime:world-inspect");
+      expect(member.privacyCeiling.allowedCategories).toContain("operator_evidence");
       const research = await composeResearchInternalRead(env, authentication)(
         {
           scope,
           principalId,
-          personaId: member!.personaId,
+          personaId: member.personaId,
           actorId: drink.actor!,
           sessionId: "session-witness",
           messageId: "message-why",
