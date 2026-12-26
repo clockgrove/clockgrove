@@ -9,7 +9,10 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { guestScope } from "./guest-shared-world.js";
+import { undoing } from "./private-world-undo-fixture.js";
 import { serving } from "./wickerfold-world.js";
+import { truthOf } from "./world-fixture.js";
 
 it("wins Bellwater alone and with a companion who banks the bell", async ({ onTestFinished }) => {
   const work = await mkdtemp(join(tmpdir(), "living-bellwater-"));
@@ -18,7 +21,8 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
   const worker = bundleLocalWorker(work);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, join(work, "games"));
-    await serve("provision", async (_world, call) => {
+    await serve("provision", async (world, call) => {
+      const { command } = undoing(world, call, truthOf(fixture));
       expect(await call("start_game")).toMatchObject({
         error: true,
         value: { error: "living-only" },
@@ -26,7 +30,8 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
       for (const together of [false, true]) {
         const start = await call("play_start");
         expect(start).toMatchObject({ error: false, value: { time: { moves: "play" } } });
-        const { token, invitation } = start.value;
+        const { token, invitation, personaId } = start.value;
+        const scope = await guestScope(world.origin, token);
         const friend = together ? (await call("play_join", { invitation })).value.token : token;
         if (together) expect(friend).toBeTruthy();
         const act = async (action: object, who = token) => {
@@ -38,7 +43,8 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
           return reply.value.look;
         };
         const walk = async (...exits: string[]) => {
-          for (const exit of exits) await act({ kind: "go", exit });
+          for (const exit of exits)
+            await command(scope, { token, personaId }, "visitor.move", { exit });
         };
         const refused = async (exit: string, code = "state-condition") => {
           const reply = await call("play_act", { token, action: { kind: "go", exit } });

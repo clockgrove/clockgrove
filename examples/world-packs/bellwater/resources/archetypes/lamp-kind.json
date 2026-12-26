@@ -1,0 +1,1 @@
+{"components":{"clockgrove.containment":{"state":{"capacity":1,"kind":"object"},"type":"clockgrove.containment","version":1},"clockgrove.physics":{"state":{"breakable":false,"mass":1000,"material":"steel","movable":true,"shape":"box"},"type":"clockgrove.physics","version":1}},"id":"bellwater.lamp-kind","traits":[],"version":1}
