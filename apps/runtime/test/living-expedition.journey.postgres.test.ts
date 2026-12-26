@@ -68,7 +68,7 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
             who,
             "visitor.sense",
             { action: { kind: "light", target: lamp } },
-            "empty",
+            "state-condition",
           );
           await go("stairs", "ledge", "gallery");
           const dark = await call("play_act", { token, action: take("cave.stone") });

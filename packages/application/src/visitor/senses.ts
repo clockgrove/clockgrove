@@ -6,7 +6,7 @@ import {
   type SpaceId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import {
   burningSpaces,
   decideLivingSense,
@@ -83,7 +83,7 @@ function sameVisitor(a: Attribution, b: Attribution) {
 }
 
 type Settlement = Visitor & {
-  readonly processes?: import("@clockgrove/domain").WorldBehaviorPolicy["processes"];
+  readonly processes?: WorldBehaviorPolicy["processes"];
   readonly policy: VisitorMap;
   readonly current: MobilityState;
   readonly senses: VisitorSenses;
@@ -171,7 +171,7 @@ function settle(input: Settlement | PhysicalSettlement) {
         ) &&
         before.entities.find((thing) => thing.objectId === fact.objectId)?.resource?.quantity === 0
       )
-        return { ok: false, code: "empty", reason: "There is no fuel left." } as const;
+        return { ok: false, code: "state-condition", reason: "There is no fuel left." } as const;
       if (fact.kind === "moved") throw new TypeError("Unexpected sensory crossing");
       senses = replayVisitorSense(senses, fact);
       append(VISITOR_SENSE, fact);
