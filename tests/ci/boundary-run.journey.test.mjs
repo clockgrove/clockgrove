@@ -3,11 +3,13 @@
 // test-claim: Two syntax checks share each parse and identical dependency scans share one result.
 import assert from "node:assert/strict";
 import path from "node:path";
-import { scanDependencies, withBoundaryRun } from "./boundary-run.mjs";
-import { runtimeClockProblems } from "./check-runtime-clock.mjs";
-import { assertCloudflareBoundary } from "./cloudflare-boundaries.mjs";
+import { it } from "vitest";
+import { scanDependencies, withBoundaryRun } from "../../scripts/boundary-run.mjs";
+import { runtimeClockProblems } from "../../scripts/check-runtime-clock.mjs";
+import { assertCloudflareBoundary } from "../../scripts/cloudflare-boundaries.mjs";
 
-export async function checkBoundaryReuse(root) {
+it("shares parses across clock and Cloudflare checks and scans only identical requests once", async () => {
+  const root = path.resolve(import.meta.dirname, "../..");
   const files = ["one", "two"].map((name) => [
     `apps/runtime/src/${name}.ts`,
     "Date.now(); type State = DurableObjectState;",
@@ -48,6 +50,4 @@ export async function checkBoundaryReuse(root) {
     },
     { onParse: (file) => parsed.push(file), onScan: () => scans++ },
   );
-}
-
-if (import.meta.main) await checkBoundaryReuse(path.resolve(import.meta.dirname, ".."));
+});

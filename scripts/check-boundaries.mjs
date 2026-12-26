@@ -8,7 +8,6 @@ import ts from "typescript";
 import { forbidden } from "../dependency-cruiser.config.mjs";
 import { checkInfrastructure } from "../infra/check-configuration.mjs";
 import { assertAuthProviderNeutral } from "./auth-boundaries.mjs";
-import { checkBoundaryReuse } from "./boundary-run.journey.test.mjs";
 import { scanDependencies as cruise, parseSource, withBoundaryRun } from "./boundary-run.mjs";
 import {
   assertCapabilityManifestNeutral,
@@ -1305,5 +1304,4 @@ await withBoundaryRun(repositoryRoot, async () => {
 });
 await checkDeterminism(repositoryRoot);
 await checkSceneConnectionSchema(repositoryRoot);
-await checkBoundaryReuse(repositoryRoot);
 console.log("dependency boundaries and negative fixture verified");
