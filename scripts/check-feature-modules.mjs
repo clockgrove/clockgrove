@@ -176,6 +176,7 @@ export function featureModuleProblems(files) {
       : ts.isPropertyAssignment(node) && ts.isIdentifier(node.name)
         ? node.name.text
         : undefined;
+    if (kind === "actLengths" && ts.isLiteralTypeNode(node.parent)) return;
     if (kind && /^[a-z][a-zA-Z0-9-]*$/u.test(kind))
       problems.push(`${lengths}: names ${kind}; act lengths belong to their family`);
   });
