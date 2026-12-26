@@ -9,7 +9,7 @@ import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { actorHolding, moveThing, replayMobility } from "../mobility.js";
 import { giftTakers, movableKinds, offer } from "../offers.js";
-import { actionOf, holdsOnly, isRecord, joined } from "../reading.js";
+import { actionOf, holdsOnly, isRecord, joined,textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
 type CarryingAction = Extract<MobilityAction, { kind: "pickup" | "drop" | "give" }>;
@@ -84,6 +84,11 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     });
   },
 
+  // A break can allocate pieces, and a lost support can affect another room.
+  reads({payload},{world}){
+    const kind=actionOf(payload)?.kind;
+    return kind==="drop" || (world.structure && kind!=="give") ? undefined : {named:textsIn(payload)};
+  },
   run(act, { action }) {
     const held = heldBy(act);
     if (!held.ok) return held.refusal;

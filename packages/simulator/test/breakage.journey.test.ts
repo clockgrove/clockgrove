@@ -19,7 +19,7 @@ import {
 } from "../src/index.js";
 import { type GameSnapshot, ordinarySnapshot } from "../src/private-game.js";
 import { witnessNamed } from "../src/private-game-feed.js";
-import { chairInputs, chairFacts as FACTS } from "./damage-inputs.js";
+import { chairInputs, chairSource } from "./damage-inputs.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 import { lighthouseSource } from "./fixtures/winnability.js";
 
@@ -43,27 +43,7 @@ async function world(
   place = (entity: WorldEntity) => entity,
   open: readonly string[] = [],
 ) {
-  const source = await lighthouseSource((policy) => ({
-    ...policy,
-    ...(carrying && { carrying: true as const }),
-    entities: policy.entities.map(edit),
-    game,
-    mobility: {
-      ...policy.mobility!,
-      archetypes: [
-        ...policy.mobility!.archetypes.map((kind) =>
-          open.includes(kind.id) ? { ...kind, container: { open: true } } : kind,
-        ),
-        { id: "beacon.glass-kind", mobility: "world" as const },
-      ],
-    },
-  }));
-  const replaced = (entry: PlainFactRecord) =>
-    facts.some(({ subject, fact }) => subject === entry.subject && fact === entry.fact);
-  const key = ({ subject, fact }: PlainFactRecord) => `${subject}\u0000${fact}`;
-  source.manifest.facts = [...FACTS.filter((entry) => !replaced(entry)), ...facts]
-    .filter((entry) => entry.value !== undefined)
-    .sort((a, b) => (key(a) < key(b) ? -1 : 1));
+  const source=await chairSource(game,facts,edit,carrying,open);
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) throw new Error(JSON.stringify(built.error));
   const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);

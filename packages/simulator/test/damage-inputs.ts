@@ -2,7 +2,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import { decodeResource, encodeResource, type PlainFactRecord } from "@clockgrove/world-pack-sdk";
 import { type Json, sha256Hex } from "./fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "./fixtures/visitor-world.js";
-import { editVisitorPolicy } from "./fixtures/winnability.js";
+import { lighthouseSource,editVisitorPolicy } from "./fixtures/winnability.js";
 
 const hammer = decodeOpaqueId("beacon.hammer", "ObjectId");
 const pickup = { kind: "pickup", objectId: hammer } as const;
@@ -20,7 +20,7 @@ const fact = (subject: string, name: string, value: PlainFactRecord["value"]) =>
 
 // A hammer of iron, a wicker chest, an oak settle, a pine desk already cracked, a glass, and a
 // heavy load of grain, which is loose matter. Visitors know how to mend wood.
-export const chairFacts: PlainFactRecord[] = [
+const FACTS: PlainFactRecord[] = [
   fact("beacon.axe-01", "mass", 21000),
   fact("beacon.axe-01", "material", "grain"),
   fact("beacon.chair", "mass", 6000),
@@ -133,4 +133,29 @@ export async function buildingSource() {
     `${x.subject} ${x.fact}` < `${y.subject} ${y.fact}` ? -1 : 1,
   );
   return source;
+}
+
+export async function chairSource(game:Record<string,unknown>,facts:readonly PlainFactRecord[]=[],edit=(entity:Parameters<Parameters<typeof lighthouseSource>[0]>[0]["entities"][number])=>entity,carrying=false,open:readonly string[]=[]){
+  const source = await lighthouseSource((policy) => ({
+    ...policy,
+    ...(carrying && { carrying: true as const }),
+    entities: policy.entities.map(edit),
+    game,
+    mobility: {
+      ...policy.mobility!,
+      archetypes: [
+        ...policy.mobility!.archetypes.map((kind) =>
+          open.includes(kind.id) ? { ...kind, container: { open: true } } : kind,
+        ),
+        { id: "beacon.glass-kind", mobility: "world" as const },
+      ],
+    },
+  }));
+  const replaced = (entry: PlainFactRecord) =>
+    facts.some(({ subject, fact }) => subject === entry.subject && fact === entry.fact);
+  const key = ({ subject, fact }: PlainFactRecord) => `${subject}\u0000${fact}`;
+  source.manifest.facts = [...FACTS.filter((entry) => !replaced(entry)), ...facts]
+    .filter((entry) => entry.value !== undefined)
+    .sort((a, b) => (key(a) < key(b) ? -1 : 1));
+return source;
 }

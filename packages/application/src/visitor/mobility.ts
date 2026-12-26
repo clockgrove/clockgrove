@@ -186,7 +186,7 @@ export function movePossessions(
     payload: {
       action: resolved,
       ...(effects &&
-        (effects.changes.length || next.structure !== state.structure) && {
+        (effects.changes.length || settled?.state.structure !== state.structure) && {
           damage: recordedDamage(effects),
         }),
       ...(passes.length > 0 && { passes }),

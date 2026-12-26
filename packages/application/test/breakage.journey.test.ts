@@ -5,17 +5,14 @@
 import { expect, it } from "vitest";
 import {
   buildingSource,
-  chairFacts,
+  chairSource,
   chairInputs,
   collapseInputs,
 } from "../../simulator/test/damage-inputs.js";
 import { living } from "./living-lighthouse.js";
 
 it("plays the chair witness inputs, then makes the pieces available to mend a desk", async () => {
-  const world = await living(
-    (policy) => ({ ...policy, game: { visitors: { maximum: 2 } } }),
-    chairFacts,
-  );
+  const world=await living(await chairSource({visitors:{maximum:2}}));
   await world.join("ada");
   await world.join("bo");
   for (const action of chairInputs) {
@@ -26,6 +23,8 @@ it("plays the chair witness inputs, then makes the pieces available to mend a de
     expect(result.refusal).toBeUndefined();
   }
   expect(world.thing("beacon.chair")?.damage?.step).toBe("cracked");
+  const seen=await world.act("bo","visitor.examine",{target:"beacon.chair"});
+  expect(seen).toMatchObject({examined:{facts:expect.arrayContaining([expect.objectContaining({fact:"condition",value:"cracked"})])}});
   const broke = await world.act("ada", "visitor.use", { action: chairInputs[1] });
   expect(broke.refusal).toBeUndefined();
   expect(world.thing("beacon.chair")).toBeUndefined();
@@ -40,6 +39,12 @@ it("plays the chair witness inputs, then makes the pieces available to mend a de
   expect((await world.act("ada", "visitor.use", { action: mend })).refusal).toBeUndefined();
   expect(world.thing(mend.targetId)?.damage).toMatchObject({ mended: true, mass: 32400 });
   expect(world.thing(mend.materialId)).toBeUndefined();
+  const glass="beacon.glass";
+  for(const kind of ["pickup","drop"]){
+   expect((await world.act("ada","visitor.mobility",{action:{kind,objectId:glass}})).refusal).toBeUndefined();
+  }
+  expect(world.thing(glass)).toBeUndefined();
+  expect(world.thing("beacon.glass.heap")?.physics?.mass).toBe(200);
   const board = "beacon.chair.piece-2";
   expect((await world.act("ada","visitor.mobility",{action:{kind:"pickup",objectId:board}})).refusal).toBeUndefined();
   expect(world.thing(board)?.heldBy).toMatchObject({personaId:"visitor-person-1"});
@@ -47,7 +52,7 @@ it("plays the chair witness inputs, then makes the pieces available to mend a de
 
 it("plays the p3 recording through the warning and the gallery collapse", async () => {
   const source = await buildingSource();
-  const world = await living((policy) => policy, [], {}, undefined, undefined, source);
+  const world = await living(source);
   await world.join("ana");
   await world.join("bo");
   const [pickup, first, second, third] = collapseInputs;
@@ -95,4 +100,16 @@ it("plays the p3 recording through the warning and the gallery collapse", async 
     "x4",
     "xd",
   ]);
+});
+
+it("settles a support removed by an ordinary pickup",async()=>{
+ const world=await living(await chairSource({structure:[
+ {id:"beacon.chair",part:"post",bears:30000},
+ {id:"beacon.desk",part:"panel",restsOn:["beacon.chair"],bears:0}
+ ]}));
+ await world.join("ada");
+ const lifted=await world.act("ada","visitor.mobility",{action:{kind:"pickup",objectId:"beacon.chair"}});
+ expect(lifted.refusal).toBeUndefined();
+ expect(world.thing("beacon.desk")?.damage?.fallen).toBe(lifted.events[0]!.eventId);
+ expect(lifted.perceived.some(([,type])=>type==="visitor.use")).toBe(true);
 });

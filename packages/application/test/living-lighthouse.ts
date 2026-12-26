@@ -94,19 +94,17 @@ export const PERCEPTION = {
 
 /** The lighthouse as a living world, which `edit` changes; a player joins with their first act. */
 export async function living(
-  edit: (policy: Policy) => object,
+  edit: ((policy: Policy) => object) | Awaited<ReturnType<typeof lighthouseSource>>,
   facts: object[] = [],
   /** The roles of memberships that have any, by persona. */
   roles: Readonly<Record<string, readonly string[]>> = {},
   perception: object = PERCEPTION,
   /** Whose things are, by the pack's word. */
   ownership?: OwnershipPolicy,
-  sourcePack?: Awaited<ReturnType<typeof lighthouseSource>>,
 ) {
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
-  const source = sourcePack ?? (await lighthouseSource(edit));
-  if (sourcePack) facts = sourcePack.manifest.facts;
+  const source = typeof edit==="function" ? await lighthouseSource(edit) : edit;
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) throw new Error(JSON.stringify(built.error));
   const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
@@ -114,6 +112,7 @@ export async function living(
   const validated = await validateWorldPack(source, packPorts);
   if (!validated.ok) throw new Error(JSON.stringify(validated.error));
   const { spaces } = validated.value;
+  if (typeof edit!=="function")facts=[...(validated.value.facts??[])];
   const declared = behaviorPackOf(validated.value, seeded.value.bundle.artifact)!;
   const pack = { ...declared, policy: { ...declared.policy, ...(ownership && { ownership }) } };
   const path = "policies/visitors.json";
