@@ -1,0 +1,65 @@
+import type { SpaceId } from "@clockgrove/contracts";
+import { visitorKey, type WorldState } from "@clockgrove/domain";
+import { pursuitSignals } from "@clockgrove/kernel";
+import type { JournalEventDraft } from "../journal.js";
+import type { VisitorAct } from "./act.js";
+import { causedEvents } from "./causing.js";
+import { VISITOR_SENSE, VISITOR_SPEECH, VISITOR_TRANSITION } from "./events.js";
+import { decodeVisitorSound, decodeVisitorSpeech, VISITOR_SOUND } from "./families.list.js";
+import { decodeVisitorTransition } from "./transitions.js";
+export type PursuitAct = Pick<
+  VisitorAct,
+  "policy" | "state" | "behavior" | "attribution" | "commandId" | "perception"
+> & { readonly actor: import("@clockgrove/domain").VisitorIdentity };
+
+/** Use the settled audience and placement of this act. Private hearings never supply a new cue. */
+export function pursuitEvents(
+  hunt: PursuitAct,
+  next: WorldState,
+  events: readonly JournalEventDraft[],
+  visitorSpaceId: SpaceId | undefined,
+) {
+  const { actor, policy, perception } = hunt;
+  const key = visitorKey(actor);
+  const body = next.visitors?.find((body) => visitorKey(body) === key);
+  const source =
+    events.find((event) => event.type === VISITOR_SOUND) ??
+    events.find((event) =>
+      [VISITOR_TRANSITION, VISITOR_SENSE, VISITOR_SPEECH].includes(event.type),
+    ) ??
+    events[0]!;
+  const heard = new Set<string>();
+  if (source.type === VISITOR_SOUND) {
+    const sound = decodeVisitorSound(source);
+    for (const id of sound.witnesses) heard.add(id);
+    // A distant sound guides a search but never identifies its maker to a rule or observer.
+    for (const { actorId } of sound.faint) heard.add(actorId);
+  } else if (source.type === VISITOR_SPEECH) {
+    const speech = decodeVisitorSpeech(source);
+    if (speech.kind === "say" && !speech.speakerActorId)
+      for (const id of speech.witnesses) heard.add(id);
+    if (speech.kind === "whisper" && speech.recipientActorId && !speech.recipientUnheard)
+      heard.add(speech.recipientActorId);
+  } else if (source.type === VISITOR_TRANSITION) {
+    const transition = decodeVisitorTransition(source);
+    if (transition.kind === "moved" && transition.laden)
+      for (const id of transition.arrivals) heard.add(id);
+  }
+  return causedEvents(
+    hunt,
+    next,
+    pursuitSignals(
+      next,
+      policy,
+      {
+        visitorKey: key,
+        personaId: actor.personaId,
+        spaceId: visitorSpaceId,
+        coverId: body?.coverId,
+        heard,
+        cause: source.eventId,
+      },
+      perception?.policy,
+    ),
+  );
+}

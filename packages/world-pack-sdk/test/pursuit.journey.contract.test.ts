@@ -19,5 +19,10 @@ it("reads the pursuit example and rejects an invalid stride or cover", () => {
   for (const extra of [{ pursuitMs: 0 }, { pursuitMs: -1 }, { pursuitMs: 1.5 }, { cover: "near" }])
     expect(() =>
       parseVisitorPolicy({ ...policy, entities: [{ ...entities[0], ...extra }] }),
-    ).toThrow(/entities\[0\]/);
+    ).toThrow(
+      expect.objectContaining({
+        code: "INVALID_POLICY",
+        path: `visitorPolicy.entities[0].${Object.keys(extra)[0]}`,
+      }),
+    );
 });

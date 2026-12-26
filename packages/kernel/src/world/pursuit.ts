@@ -1,5 +1,10 @@
-import type { ObjectId, SimTimeMs, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  type ObjectId,
+  type SimTimeMs,
+  type SpaceId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
 import {
   entityIsActive,
   isCharacter,
@@ -31,6 +36,25 @@ interface Signal {
   readonly heard?: ReadonlySet<string>;
 }
 
+/** Only a loose, present thing still screens a visitor. */
+// package-export
+export function screenedByCover(
+  state: WorldState,
+  spaceId: SpaceId,
+  coverId: ObjectId | undefined,
+) {
+  return;
+  coverId !== undefined &&
+    state.entities.some(
+      (thing) =>
+        thing.objectId === coverId &&
+        thing.spaceId === spaceId &&
+        !thing.heldBy &&
+        !thing.containment?.containerId &&
+        entityIsActive(thing),
+    );
+}
+
 function observe(
   state: WorldState,
   map: CarryingMap,
@@ -57,19 +81,9 @@ function observe(
       (local || map.spaces.find((room) => room.id === spaceId)?.lights?.includes(actor.spaceId))
     )
       return { spaceId, sense: "light", sourceId: flame.objectId };
-    const screened =
-      coverId &&
-      state.entities.some(
-        (thing) =>
-          thing.objectId === coverId &&
-          thing.spaceId === spaceId &&
-          !thing.heldBy &&
-          !thing.containment?.containerId &&
-          entityIsActive(thing),
-      );
     if (
       local &&
-      !screened &&
+      !screenedByCover(state, spaceId, coverId) &&
       !lighting(map, state, sensesOf(visitorsOf(state), undefined)).dark(spaceId) &&
       (!perception ||
         resolveVisitorSpeechAudience(state, spaceId, personaId, "sight", perception.policy).has(

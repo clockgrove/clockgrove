@@ -7,9 +7,8 @@ import {
   type SimTimeMs,
   type SpaceId,
 } from "@clockgrove/contracts";
-import { visitorKey, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import {
-  pursuitSignals,
   type ThingLookup,
   thingsOf,
   versionOf,
@@ -30,23 +29,13 @@ import {
 } from "../journal-verification.js";
 import { encodePartitionState, scheduleChanges } from "../partition-state.js";
 import type { TimelineClockPolicy } from "../timeline-clock.js";
-import { refused, type VisitorAct } from "../visitor/act.js";
-import { causedEvents, followed } from "../visitor/causing.js";
-import {
-  VISITOR_MOBILITY,
-  VISITOR_SENSE,
-  VISITOR_SPEECH,
-  VISITOR_TRANSITION,
-} from "../visitor/events.js";
-import {
-  decodeVisitorSound,
-  decodeVisitorSpeech,
-  VISITOR_SOUND,
-} from "../visitor/families.list.js";
+import { refused } from "../visitor/act.js";
+import { followed } from "../visitor/causing.js";
+import { VISITOR_MOBILITY } from "../visitor/events.js";
 import type { Movement, PutDown } from "../visitor/mobility.js";
+import { type PursuitAct, pursuitEvents } from "../visitor/pursuit.js";
 import { recordsFacts, recordVisitorFacts } from "../visitor/registered.js";
 import { settleVisitorSenses } from "../visitor/senses.js";
-import { decodeVisitorTransition } from "../visitor/transitions.js";
 import { encodeWorldContinuation } from "../world-continuation.js";
 import {
   isEmptyGraphBatch,
@@ -74,10 +63,7 @@ export type Settlement = Parameters<typeof settleVisitorSenses>[0];
 
 /** What an appended control event carries besides its own payload. */
 export interface ControlRecord {
-  readonly pursuit?: Pick<
-    VisitorAct,
-    "policy" | "state" | "behavior" | "attribution" | "commandId" | "perception"
-  > & { readonly actor: import("@clockgrove/domain").VisitorIdentity };
+  readonly pursuit?: PursuitAct;
   readonly clockPolicy?: TimelineClockPolicy;
   /** Where the visitor stands after the act; nowhere once they left the world. */
   readonly visitorSpaceId?: SpaceId | undefined;
@@ -202,49 +188,7 @@ export function appendControl(
   const basis = made ?? hunt?.state;
   let next = basis && recorded(basis);
   if (hunt && next && events.length) {
-    const { actor, policy, perception } = hunt;
-    const key = visitorKey(actor);
-    const body = next.visitors?.find((body) => visitorKey(body) === key);
-    const source =
-      events.find((event) => event.type === VISITOR_SOUND) ??
-      events.find((event) =>
-        [VISITOR_TRANSITION, VISITOR_SENSE, VISITOR_SPEECH].includes(event.type),
-      ) ??
-      events[0]!;
-    const heard = new Set<string>();
-    if (source.type === VISITOR_SOUND) {
-      const sound = decodeVisitorSound(source);
-      for (const id of sound.witnesses) heard.add(id);
-      // A distant sound guides a search but never identifies its maker to a rule or observer.
-      for (const { actorId } of sound.faint) heard.add(actorId);
-    } else if (source.type === VISITOR_SPEECH) {
-      const speech = decodeVisitorSpeech(source);
-      if (speech.kind === "say" && !speech.speakerActorId)
-        for (const id of speech.witnesses) heard.add(id);
-      if (speech.kind === "whisper" && speech.recipientActorId && !speech.recipientUnheard)
-        heard.add(speech.recipientActorId);
-    } else if (source.type === VISITOR_TRANSITION) {
-      const transition = decodeVisitorTransition(source);
-      if (transition.kind === "moved" && transition.laden)
-        for (const id of transition.arrivals) heard.add(id);
-    }
-    const reactions = causedEvents(
-      hunt,
-      next,
-      pursuitSignals(
-        next,
-        policy,
-        {
-          visitorKey: key,
-          personaId: actor.personaId,
-          spaceId: visitorSpaceId,
-          coverId: body?.coverId,
-          heard,
-          cause: source.eventId,
-        },
-        perception?.policy,
-      ),
-    );
+    const reactions = pursuitEvents(hunt, next, events, visitorSpaceId);
     for (const event of reactions)
       events.push(draftOf(request, event.attribution, event, offset + events.length, reactions));
     if (reactions.length) next = followed(next, reactions);

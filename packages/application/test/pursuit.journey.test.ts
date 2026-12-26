@@ -259,6 +259,7 @@ it("searches the last heard room at the pack pace and loses a hidden visitor", a
     call.events[0]?.eventId,
   );
   const found = await play.command("visitor.sound", { action: { kind: "hum" } });
+  expect(found.events[0]?.payload).toMatchObject({ saw: [], witnesses: ["keeper"] });
   expect(found.events.find((e) => e.type === "pursuit.found")?.causationId).toBe(
     found.events[0]?.eventId,
   );
