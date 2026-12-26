@@ -106,6 +106,25 @@ export function elementScene(
   policy: WorldBehaviorPolicy,
   actor?: Holder,
 ): ElementWorld {
+  const shared = sharedWorld(state);
+  const spared = (id: string, by?: string) => {
+    if (!shared) return false;
+    const who: Holder | null = by?.startsWith("persona:")
+      ? { kind: "persona", personaId: by.slice("persona:".length) as WorldPersonaId }
+      : by?.startsWith("character:")
+        ? { kind: "character", objectId: by.slice("character:".length) as ObjectId }
+        : null;
+    return withheldFrom(state, policy.ownership, id, who) !== undefined;
+  };
+  return materialScene(state, actor ? holderKey(actor) : "", spared);
+}
+
+/** Replay already has the resolved act and its authorization. */
+export function materialScene(
+  state: WorldState,
+  actor: string,
+  spared: (id: string, by?: string) => boolean,
+): ElementWorld {
   const entities = entitiesById(state.entities);
   const where = new Map<string, Where>();
   for (const { id } of state.elements?.fuels ?? []) {
@@ -119,20 +138,10 @@ export function elementScene(
       ...(outer.heldBy && { holder: holderKey(outer.heldBy) }),
     });
   }
-  const shared = sharedWorld(state);
-  const spared = (id: string, by?: string) => {
-    if (!shared) return false;
-    const who: Holder | null = by?.startsWith("persona:")
-      ? { kind: "persona", personaId: by.slice("persona:".length) as WorldPersonaId }
-      : by?.startsWith("character:")
-        ? { kind: "character", objectId: by.slice("character:".length) as ObjectId }
-        : null;
-    return withheldFrom(state, policy.ownership, id, who) !== undefined;
-  };
   return {
     where,
     was: where,
-    actor: actor ? holderKey(actor) : "",
+    actor,
     broken: new Set(),
     pieces: new Map(),
     mass: (id) => entities.get(id)?.physics?.mass,

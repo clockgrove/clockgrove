@@ -1,0 +1,41 @@
+import type { GuestFamily } from "../family.js";
+import { list } from "../schema.js";
+
+declare module "../family.js" {
+  interface GuestFamilies {
+    elements: true;
+  }
+  interface GuestLook {
+    readonly elements?: readonly unknown[];
+  }
+}
+export const elementsGuestFamily: GuestFamily<"elements"> = {
+  id: "elements",
+  look: {
+    fields: {
+      elements: {
+        order: 36,
+        value: ({ elements }) =>
+          Array.isArray(elements)
+            ? list(elements).map(({ id, heat, wetness, ash, holds, amount }) => ({
+                id,
+                heat,
+                wetness,
+                ash,
+                holds,
+                amount,
+              }))
+            : undefined,
+      },
+    },
+  },
+  commons: {
+    order: 90,
+    actions: {
+      pour: { fields: ["objectId"], optional: ["into"] },
+      hold: { fields: ["objectId", "targetId"] },
+    },
+    description:
+      "; pour a carried holder (objectId) onto the ground or into another thing (into), or hold a carried flame (objectId) to a thing (targetId)",
+  },
+};
