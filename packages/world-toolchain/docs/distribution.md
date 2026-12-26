@@ -40,14 +40,14 @@ The conformance journey compares Node and workerd reports and verifies rejection
 
 ## Checking a living game
 
-Run `clockgrove pack winnability --pack . --game race` for a world-start game in a pack with
+Run `clockgrove pack winnability --pack . --game race` for a world- or player-start game in a pack with
 behavior and a play or either clock, without an opening run. The command seats ordinary players
 up to the game and world limits. It tries every player's exits and pickup and drop of listed
 movable objects, in breadth-first order. Time, joint play, turns, points and endings follow world
-commands. Other acts are outside the verdict. Roles and player- or event-start games are unsupported.
+commands. Other acts are outside the verdict. Roles and event-start games are unsupported.
 
 A win means at least one player wins. The result includes the shortest winning `walkthrough`,
-a losing or stranded route in `loss`, and winning endings never reached in `unreachable`.
+a losing or stranded route in `loss` (with `lostEnding` when terminal), and winning endings never reached in `unreachable`.
 A trap or missing goal fails the check. Distinct histories count separately, even in cycles.
 `--max-positions` defaults to 1000 because branches retain full worlds. A bound or unfinished due
 work fails with `complete: false` and a reason in `stopped`, without an unreachable claim.

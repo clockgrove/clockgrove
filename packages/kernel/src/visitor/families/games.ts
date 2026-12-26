@@ -498,6 +498,7 @@ export function gamesView(
     playing: opened
       .filter(({ open }) => plays(open, person))
       .map(({ open, game }) => {
+        const turn = gameTurn(game, open);
         const table = runningTable(games, gameTableKey(game.id, open.players), tableOf);
         return {
           id: open.gameId,
@@ -505,7 +506,7 @@ export function gamesView(
           status: open.since === undefined ? "gathering" : "playing",
           players: open.players.map(({ awarded: _awarded, ...player }) => named(player)),
           invited: open.invited.map(named),
-          turn: gameTurn(game, open) ? named(personOf(gameTurn(game, open)!)) : null,
+          turn: turn ? named(personOf(turn)) : null,
           ...(game.tests && { tests: game.tests }),
           ...(game.score && {
             score: {

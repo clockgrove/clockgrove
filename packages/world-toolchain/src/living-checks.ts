@@ -1,7 +1,7 @@
 import { type CommandSpec, type Options, optionValue } from "../../simulator/cli/args.js";
 import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelope.js";
 import { readingOption } from "../../simulator/cli/reading.js";
-import { type Position, playWorld } from "./play-world.js";
+import { type Position, person, playWorld } from "./play-world.js";
 
 type Step = { player: number } & (
   | { kind: "move"; exit: string }
@@ -57,8 +57,11 @@ async function check(options: Options): Promise<Outcome> {
   if (!world.ok) return failed(world.error);
   const { policy, act } = world;
   const game = policy.games?.find(({ id }) => id === options["--game"]);
-  if (!game || game.start.on !== "world" || game.players.roles)
-    return failure("UNSUPPORTED_GAME", "Select a world-start game open to ordinary players.");
+  if (!game || game.start.on === "event" || game.players.roles)
+    return failure(
+      "UNSUPPORTED_GAME",
+      "Select a world- or player-start game open to ordinary players.",
+    );
   const players = Math.min(game.players.max, policy.maximumPlayers ?? game.players.max);
   if (players < game.players.min)
     return failure("TOO_FEW_PLAYERS", "The world cannot seat enough players.");
@@ -68,11 +71,37 @@ async function check(options: Options): Promise<Outcome> {
   if (!goals.length) return failure("NO_GOAL", "The game declares no winning ending.");
   let initial = world.initial;
   const ending = (p: Position) => p.document.state.games?.ended.find((e) => e.game === game.id);
-  for (let player = 1; player <= players; player++) {
-    const joined = await act(initial, player, "visitor.join", {});
-    if (!joined.position) return failure("JOIN_FAILED", joined.refusal ?? joined.stopped);
+  let seated = 0;
+  async function enter(player: number, action?: object) {
+    const joined = action
+      ? await act(initial, player, "visitor.commons", { action })
+      : await act(initial, player, "visitor.join", {});
+    if (!joined.position)
+      return failure("JOIN_FAILED", joined.refusal ?? joined.stopped, { complete: false, player });
     initial = joined.position;
+    return undefined;
+  }
+  for (let player = 1; player <= players; player++) {
+    const failed = await enter(player);
+    if (failed) return failed;
+    if (game.start.on === "world") seated++;
     if (ending(initial)) break;
+  }
+  if (game.start.on === "players") {
+    const failed = await enter(1, { kind: "game-start", game: game.id });
+    if (failed) return failed;
+    seated = 1;
+    for (let player = 2; player <= players && !ending(initial); player++) {
+      const gameId = initial.document.state.games?.open.find(
+        (open) => open.game === game.id,
+      )?.gameId;
+      if (!gameId) return failure("JOIN_FAILED", "The game did not open.");
+      const refused =
+        (await enter(1, { kind: "game-invite", gameId, personaId: person(player).personaId })) ??
+        (await enter(player, { kind: "game-join", gameId }));
+      if (refused) return refused;
+      seated++;
+    }
   }
   const elapsed = (p: Position) =>
     (p.document.state.simulationTime - world.initial.document.state.simulationTime).toString();
@@ -87,7 +116,7 @@ async function check(options: Options): Promise<Outcome> {
   if (replay) {
     let position = initial;
     for (const [index, step] of replay.entries()) {
-      if (ending(position) || step.player > players)
+      if (ending(position) || step.player > seated)
         return failure("INVALID_STEP", "Game ended or player absent.", { index });
       const next = await play(position, step);
       if (!next.position) return failure("STEP_FAILED", next.refusal ?? next.stopped, { index });
@@ -115,9 +144,9 @@ async function check(options: Options): Promise<Outcome> {
     )
     .map((item) => item.id);
   function* candidates(position: Position): Generator<Step> {
-    for (let player = 1; player <= players; player++) {
+    for (let player = 1; player <= seated; player++) {
       const space = position.document.state.visitors?.find(
-        (v) => v.personaId === `guest-${player}`,
+        (v) => v.personaId === person(player).personaId,
       )?.spaceId;
       for (const exit of policy.spaces.find((s) => s.id === space)?.exits ?? [])
         yield { player, kind: "move", exit: exit.name };
@@ -129,6 +158,7 @@ async function check(options: Options): Promise<Outcome> {
   const reached = new Set<string>();
   let walkthrough: Step[] | undefined;
   let loss: Step[] | undefined;
+  let lostEnding: string | undefined;
   let stopped: string | undefined;
   let attempts = 0;
   let winTime: string | undefined;
@@ -139,7 +169,10 @@ async function check(options: Options): Promise<Outcome> {
         reached.add(end.ending);
         walkthrough ??= route;
         winTime ??= elapsed(position);
-      } else loss ??= route;
+      } else if (!loss) {
+        loss = route;
+        lostEnding = end.ending;
+      }
       continue;
     }
     let advanced = false;
@@ -161,7 +194,7 @@ async function check(options: Options): Promise<Outcome> {
     if (!advanced) loss ??= route;
   }
   const result = {
-    scope: { game: game.id, players, acts: ["move", "pickup", "drop"], objects },
+    scope: { game: game.id, players: seated, acts: ["move", "pickup", "drop"], objects },
     positions: queue.length,
     attempts,
     complete: !stopped,
@@ -170,6 +203,7 @@ async function check(options: Options): Promise<Outcome> {
     walkthrough: walkthrough ?? null,
     elapsedMs: winTime ?? null,
     loss: loss ?? null,
+    lostEnding: lostEnding ?? null,
     ...(!stopped && { unreachable: goals.filter((goal) => !reached.has(goal)) }),
   };
   if (stopped)

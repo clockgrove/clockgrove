@@ -84,7 +84,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
             name: "Race",
             about: "Light the lamp",
             players: { min: players, max: players },
-            start: { on: "world" },
+            start: { on: players === 2 ? "players" : "world" },
             ...(players === 2 && { turns: "alternating" }),
             endings: [
               goal,
@@ -96,7 +96,14 @@ it("checks and replays the lighthouse through both engines, including losses, cu
                       result: "loss",
                       when: { is: "player-in", space: "beacon.store" },
                     },
-                    { ...goal, id: "never", when: { is: "elapsed", ms: 99999 } },
+                    {
+                      ...goal,
+                      id: "never",
+                      when: {
+                        is: "all",
+                        of: [goal.when, { is: "player-in", space: "beacon.hall" }],
+                      },
+                    },
                   ]
                 : []),
             ],
@@ -134,6 +141,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       complete: true,
       walkthrough: solo,
       loss: [{ player: 1, kind: "move", exit: "east" }],
+      lostEnding: "lost",
       unreachable: ["never"],
     },
   });

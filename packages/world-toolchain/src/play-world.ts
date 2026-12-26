@@ -39,7 +39,7 @@ export interface Position {
   sequence: number;
 }
 
-function person(player: number) {
+export function person(player: number) {
   return {
     principalId: decodeOpaqueId(`player-${player}`, "PrincipalId"),
     personaId: decodeOpaqueId(`guest-${player}`, "WorldPersonaId"),
