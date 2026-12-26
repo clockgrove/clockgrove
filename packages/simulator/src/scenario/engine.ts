@@ -3,6 +3,7 @@ import {
   asksHowKnown,
   authoredSources,
   type BeliefRevisedPayload,
+  type CognitiveEventDraft,
   type ConsolidationPolicy,
   DEFAULT_DEED_POLICY,
   type DisclosurePolicy,
@@ -150,6 +151,12 @@ export const SCENARIO_RULE_TREE_BUDGET: number = RULE_MAX_FIRINGS;
 export type LearningRecordList = "beliefs" | "episodes" | "consolidations" | "decisions";
 
 export interface PlanContext {
+  /** Private birth recording needs the journal drafts and restart values behind comparisons. */
+  readonly opening?: {
+    beforeKernelCall(): void;
+    cognitive(call: number, draft: CognitiveEventDraft): void;
+    resume(values: Readonly<Rec>): void;
+  };
   readonly scenario: ScenarioDocument;
   readonly pack: ValidatedWorldPack;
   readonly seed: GenesisBundle;
@@ -480,6 +487,7 @@ export function createPlanExecution(
     input: WorldKernelInput,
     on: LiveWorld,
   ): ReturnType<typeof executeWorldKernel> {
+    ctx.opening?.beforeKernelCall();
     const outcome = executeWorldKernel(input, { mode: "production", live: on });
     if (outcome.ok) lineage.add(outcome.result.state);
     return outcome;
@@ -1208,6 +1216,7 @@ export function createPlanExecution(
       },
     );
     for (const { draft } of folded.relationships) {
+      ctx.opening?.cognitive(call, draft);
       const record = plain({
         call,
         eventId: draft.eventId,
@@ -1224,6 +1233,7 @@ export function createPlanExecution(
     }
     let changed = false;
     for (const { draft } of folded.perceptions) {
+      ctx.opening?.cognitive(call, draft);
       maintenance?.observe(draft);
       if (draft.type === "PerceptionRecorded" && recorded.actors.size > 0)
         recorded.perceived(decodePerceptionRecorded(draft.payload));
@@ -1312,6 +1322,7 @@ export function createPlanExecution(
       }
       let changedAccess = false;
       for (const draft of job.drafts) {
+        ctx.opening?.cognitive(call, draft);
         const record = plain({
           call,
           eventId: draft.eventId,
@@ -2148,14 +2159,7 @@ export function createPlanExecution(
         kind: "clockgrove.scenario-restart",
         version: 1,
         state,
-        schedules,
-        randomState: randomBefore2,
-        cooldowns,
-        heldGroup: heldGroup ?? null,
-        ...(executing ? { ranFirings: [...ranFirings] } : {}),
-        ...(executing && carried !== undefined
-          ? { carried: { at: carried.at, depth: carried.depth } }
-          : {}),
+        ...resumeValues(randomBefore2),
       });
       const decoded = decodeCanonicalBytes(snapshot);
       if (!decoded.ok)
@@ -2204,7 +2208,21 @@ export function createPlanExecution(
     }
   }
 
+  function resumeValues(randomState: string) {
+    return {
+      schedules,
+      randomState,
+      cooldowns,
+      heldGroup: heldGroup ?? null,
+      ...(executing ? { ranFirings: [...ranFirings] } : {}),
+      ...(executing && carried !== undefined
+        ? { carried: { at: carried.at, depth: carried.depth } }
+        : {}),
+    };
+  }
+
   async function finishRun(): Promise<ScenarioRun> {
+    ctx.opening?.resume(resumeValues(serializeNamedRandomState(random)));
     // State hashes cover the physical state only, as the runtime's live state hash does (issue 483).
     const finalStateHash = stateHashOf(state);
     let replayed: WorldState | undefined = replayState;
