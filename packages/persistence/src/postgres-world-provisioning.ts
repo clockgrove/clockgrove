@@ -149,6 +149,9 @@ function elementKind(value: string): BirthElementKind {
   throw new TypeError(`unknown birth element kind ${value}`);
 }
 
+const declaresPlaces = (value: { type?: unknown; policy?: { places?: unknown } } | null): boolean =>
+  value?.type === "clockgrove.world-behavior-policy" && value.policy?.places !== undefined;
+
 function seedResource(value: unknown): BirthSeedResource {
   const stored = row(value);
   return {
@@ -636,7 +639,10 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
     });
   }
 
-  /** The pack's behavior policy, which only a pack that may declare places need send. */
+  /**
+   * The pack's behavior policy, when it declares places. Only a policy that may, by its bytes, is
+   * sent: one that names them, or writes a letter as an escape.
+   */
   private async placesPolicy(
     tenantId: string,
     header: Row,
@@ -645,11 +651,14 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
       `SELECT resource_id, resource_version, sha256, path, content
          FROM clockgrove_birth.pack_artifact_resources
         WHERE tenant_id = $1 AND pack_id = $2 AND pack_version = $3 AND resource_kind = 'policies'
-          AND position('clockgrove.world-behavior-policy'::bytea IN content) > 0
-          AND position('places'::bytea IN content) > 0`,
+          AND (position('places'::bytea IN content) > 0 OR position('\\x5c75'::bytea IN content) > 0)
+        ORDER BY path`,
       [tenantId, text(header, "pack_id"), text(header, "pack_version")],
     );
-    return found.rows.length === 0 ? {} : { placesPolicy: seedResource(found.rows[0]) };
+    const placesPolicy = found.rows
+      .map(seedResource)
+      .find(({ bytes }) => declaresPlaces(JSON.parse(new TextDecoder().decode(bytes))));
+    return placesPolicy === undefined ? {} : { placesPolicy };
   }
 
   /**

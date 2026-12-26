@@ -5,6 +5,7 @@ import {
   JournalRangeReader,
   NO_METRICS,
   type PlaceMessage,
+  type RuntimeAuthorizationContext,
   type StoredEvent,
   verifyPartitionReplay,
   type WorldCommandResult,
@@ -59,6 +60,8 @@ export async function placesSource({
   perceive = false,
   change = (own) => own,
   openingMs,
+  visitors,
+  escaped = false,
 }: {
   readonly places: number;
   readonly declared?: boolean;
@@ -67,13 +70,23 @@ export async function placesSource({
   readonly change?: (places: readonly PlaceDeclaration[]) => readonly PlaceDeclaration[];
   /** How long the world runs before anyone arrives. */
   readonly openingMs?: bigint;
+  /** What a visitor policy over the rooms says besides them; without it the pack has none. */
+  readonly visitors?: object;
+  /** The pack spells the field that declares its places with an escape, which says the same. */
+  readonly escaped?: boolean;
 }): Promise<PackSource> {
   const { source } = await loadPack(`${WORLDS_ROOT}/fixture`);
   const { manifest, resources } = source;
   const read = (path: string) => decodeResource(resources[path]!, path) as Doc;
   const kept = new Map<string, Uint8Array>();
   const write = async (id: string, path: string, value: object) => {
-    const bytes = encodeResource(value);
+    const plain = encodeResource(value);
+    const bytes =
+      escaped && id === "places.behavior"
+        ? new TextEncoder().encode(
+            new TextDecoder().decode(plain).replace('"places":', '"\\u0070laces":'),
+          )
+        : plain;
     kept.set(path, bytes);
     return { id, path, version: 1, sha256: await sha256Hex(bytes) };
   };
@@ -144,12 +157,22 @@ export async function placesSource({
         policy: {
           version: 3,
           modalities: [{ modality: "sight", range: 20000 }],
-          viewers: [],
-          subscribers: [],
-          attention: [],
-          occlusions: [],
-          access: [],
+          ...{ viewers: [], subscribers: [], attention: [], occlusions: [], access: [] },
         },
+      },
+    ]);
+  if (visitors)
+    policies.push([
+      "visitors",
+      {
+        type: "clockgrove.visitor-policy",
+        schemaVersion: 1,
+        entrySpaceId: room(0),
+        spaces: indexes.map((index) => ({
+          ...{ id: room(index), name: `Room ${index}`, description: "A bare room.", exits: [] },
+        })),
+        entities: [],
+        ...visitors,
       },
     ]);
   const all = <T>(items: readonly T[], one: (item: T) => Promise<unknown>) =>
@@ -270,19 +293,25 @@ export function placeOwners(
     fields: object,
     /** Who does it, when that is a character; else the operator. */
     actor?: string,
-    /** The place's revision the act was made against; else the one it is at. */
-    revision?: bigint,
+    /** The place's revision the act was made against; else the one it is at. A clock control has none. */
+    revision?: bigint | null,
+    /** The room of the place it was given for; else the one its owner is named by. */
+    authorizedSpaceId?: string,
   ): Promise<WorldCommandResult> => {
     const place = at(index);
-    const expected = revision ?? (await revisionOf(index));
+    const expected = revision === undefined ? await revisionOf(index) : revision;
     const command = advanceCommand(provisioned.world, key, 0n, expected);
     return executeWorldCommand(
-      commandRequest(place, {
-        ...command,
-        type,
-        payload: { schemaVersion: 1, ...fields },
-        attribution: { ...command.attribution, ...(actor && { effectiveActorId: actor }) },
-      }),
+      {
+        ...commandRequest(place, {
+          ...command,
+          type,
+          payload: { schemaVersion: 1, ...fields },
+          attribution: { ...command.attribution, ...(actor && { effectiveActorId: actor }) },
+        }),
+        ...(authorizedSpaceId && { authorizedSpaceId: authorizedSpaceId as never }),
+        ...(revision === null && { trustedWallTime: () => BigInt(Date.now()) }),
+      },
       {
         journal: new PostgreSqlWorldCommandJournal(client, { notify }),
         ...owner.behaviorPorts(provisioned.authorization, scopeOf(room(index))),
@@ -290,29 +319,13 @@ export function placeOwners(
     );
   };
   /** A clock control given to the owner of one place. */
-  const clock = (
-    index: number,
-    key: string,
-    { type }: { readonly type: "PauseWorld" | "ResumeWorld" },
-  ) =>
-    executeWorldCommand(
-      {
-        ...commandRequest(at(index), {
-          ...advanceCommand(provisioned.world, key, 0n, null),
-          type,
-          payload: { schemaVersion: 1 },
-        }),
-        trustedWallTime: () => BigInt(Date.now()),
-      },
-      {
-        journal: new PostgreSqlWorldCommandJournal(client, { notify }),
-        ...owner.behaviorPorts(provisioned.authorization, scopeOf(room(index))),
-      },
-    );
+  const clock = (index: number, key: string, { type }: { readonly type: string }) =>
+    act(index, key, type, {}, undefined, null);
   const answer = (scope: RuntimeScope, message: PlaceMessage) =>
     owner.answerPlace(scope, message, () => BigInt(Date.now()));
-  const messages = (commandId: string) =>
-    readPlaceMessages(client, target.tenantId, `${commandId}:dispatch:world-reactions`);
+  const messages = async (commandId: string) =>
+    (await readPlaceMessages(client, target.tenantId, `${commandId}:dispatch:world-reactions`))
+      .messages;
   /** Takes every message not yet taken, as the queue's consumer does, until none is left. */
   const deliver = async (): Promise<void> => {
     for (;;) {
@@ -330,7 +343,7 @@ export function placeOwners(
       if (waiting.length === 0) return;
       for (const message of waiting) {
         await deliverPlaceMessages(
-          await readPlaceMessages(client, target.tenantId, message.messageId),
+          (after) => readPlaceMessages(client, target.tenantId, message.messageId, after),
           answer,
         );
         const disposition = await new PostgreSqlDispatchStore(client).consumeWorldReaction(
@@ -341,11 +354,8 @@ export function placeOwners(
       }
     }
   };
-  const reader = () =>
-    new JournalRangeReader(
-      new PostgreSqlJournalRangeSource(client, provisioned.authorization),
-      JOURNAL_EVENT_REGISTRY,
-    );
+  const reader = (as: RuntimeAuthorizationContext = provisioned.authorization) =>
+    new JournalRangeReader(new PostgreSqlJournalRangeSource(client, as), JOURNAL_EVENT_REGISTRY);
   /** Each place's whole record, as the journal's reader verifies it. */
   const records = async (): Promise<StoredEvent[][]> => {
     const heads: Record<string, number> = JSON.parse(
@@ -390,6 +400,7 @@ export function placeOwners(
     messages,
     owner,
     partitionOf,
+    reader,
     records,
     replay,
     revisionOf,

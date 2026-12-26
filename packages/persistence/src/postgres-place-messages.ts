@@ -9,7 +9,7 @@ import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
 import { record, text } from "./postgres-world-command.js";
 
-/** Decision: a place's inputs one delivery looks back over, for any a later one overtook. */
+/** Decision: the world's inputs one read hands on; a place that missed more takes them page by page. */
 const WORLD_INPUTS_READ = 64;
 
 /** What a committed command recorded that another place answers. */
@@ -21,6 +21,8 @@ export interface PlaceEvents {
     readonly event: RecordedPlaceEvent;
     readonly departed?: RecordedPlaceEvent;
   }[];
+  /** There are more inputs: the next read goes on after this one. */
+  readonly after?: bigint;
 }
 
 const COLUMNS = `event.event_id, event.command_id, event.event_type, event.world_id, event.timeline_id, event.space_id,
@@ -44,13 +46,15 @@ function placeEvent(value: unknown): RecordedPlaceEvent {
 /**
  * What the command behind a `world-reactions` dispatch recorded for other places, read from the
  * journal under the world's own principal; `undefined` when nothing did, which most commands leave.
- * A clock or weather input brings with it those before it that a place has not answered, so each place
- * records them in the first place's order whatever order their dispatches come in.
+ * A clock or weather input of the first place brings with it all before it that some place has not
+ * answered, the oldest first, so each place records them in the first place's order whatever order
+ * their dispatches come in and however long one was away.
  */
 export function readPlaceEvents(
   client: PostgreSqlClient,
   tenantId: RuntimeAuthorizationContext["tenantId"],
   dispatchId: string,
+  after?: bigint,
 ): Promise<PlaceEvents | undefined> {
   return withClientTransaction(client, {}, async () => {
     const resolved = await client.query(
@@ -88,31 +92,52 @@ export function readPlaceEvents(
     const own = found.rows.map(placeEvent).filter(isForOtherPlaces);
     const crossings = own.filter(({ type }) => type.startsWith("place."));
     const events: { event: RecordedPlaceEvent; departed?: RecordedPlaceEvent }[] = [];
-    if (crossings.length < own.length) {
-      const inputs = await client.query(
-        `SELECT recent.* FROM (
-           SELECT ${COLUMNS}, event.partition_sequence AS sequence FROM clockgrove.events AS event
+    const inputs = own.filter(({ type }) => !type.startsWith("place."));
+    let next: bigint | undefined;
+    if (inputs.length > 0) {
+      const places = await client.query(
+        `SELECT partition_id FROM clockgrove.partition_states
+          WHERE (tenant_id, world_id, timeline_id) = ($1, $2, $3) ORDER BY space_id COLLATE "C"`,
+        [tenantId, scope.worldId, scope.timelineId],
+      );
+      const [first, ...others] = places.rows.map((value) =>
+        text(record(value, "place"), "partition_id"),
+      );
+      // Another place's own go to nobody but the first, which hands on what is for everyone.
+      if (first !== scope.partitionId) for (const event of inputs) events.push({ event });
+      else if (others.length > 0) {
+        const unanswered = await client.query(
+          `SELECT ${COLUMNS} FROM clockgrove.events AS event
             WHERE event.tenant_id = $1 AND event.timeline_id = $2 AND event.partition_id = $3
               AND event.event_type IN ('ClockPolicyChanged', 'weather.changed')
               AND (event.event_type = 'weather.changed'
                 OR event.payload->>'reason' IN ('PauseWorld', 'ResumeWorld', 'SetClockPolicy', 'place.clock'))
               AND event.partition_sequence <= $4::bigint
-            ORDER BY event.partition_sequence DESC LIMIT ${WORLD_INPUTS_READ}) AS recent
-          WHERE (SELECT count(*) FROM clockgrove.events AS answer
-                  WHERE answer.tenant_id = $1 AND answer.causation_id = recent.event_id
-                    AND answer.partition_id <> $3 AND answer.event_type = recent.event_type) <
-                (SELECT count(*) - 1 FROM clockgrove.partition_states AS place
-                  WHERE (place.tenant_id, place.world_id, place.timeline_id) = ($1, $5, $2))
-          ORDER BY recent.sequence`,
-        [
-          tenantId,
-          scope.timelineId,
-          scope.partitionId,
-          text(row, "partition_sequence"),
-          scope.worldId,
-        ],
-      );
-      for (const value of inputs.rows) events.push({ event: placeEvent(value) });
+              AND event.partition_sequence > coalesce($6::bigint, (
+                SELECT min(coalesce(answered.sequence, 0)) FROM unnest($5::text[]) AS place(id)
+                  LEFT JOIN LATERAL (
+                    SELECT input.partition_sequence AS sequence FROM clockgrove.events AS answer
+                      JOIN clockgrove.events AS input
+                        ON input.tenant_id = answer.tenant_id AND input.event_id = answer.causation_id
+                     WHERE answer.tenant_id = $1 AND answer.timeline_id = $2
+                       AND answer.partition_id = place.id
+                       AND answer.event_type IN ('ClockPolicyChanged', 'weather.changed')
+                       AND input.partition_id = $3
+                     ORDER BY answer.partition_sequence DESC LIMIT 1) AS answered ON true))
+            ORDER BY event.partition_sequence LIMIT ${WORLD_INPUTS_READ}`,
+          [
+            tenantId,
+            scope.timelineId,
+            scope.partitionId,
+            text(row, "partition_sequence"),
+            others,
+            after?.toString() ?? null,
+          ],
+        );
+        for (const value of unanswered.rows) events.push({ event: placeEvent(value) });
+        if (unanswered.rows.length === WORLD_INPUTS_READ)
+          next = BigInt(text(record(unanswered.rows.at(-1), "place event"), "partition_sequence"));
+      }
     }
     for (const event of crossings) {
       if (event.type !== "place.refused") {
@@ -126,6 +151,8 @@ export function readPlaceEvents(
       );
       events.push({ event, departed: placeEvent(departure.rows[0]) });
     }
-    return events.length === 0 ? undefined : { authorization, scope, events };
+    return events.length === 0
+      ? undefined
+      : { authorization, scope, events, ...(next !== undefined && { after: next }) };
   });
 }

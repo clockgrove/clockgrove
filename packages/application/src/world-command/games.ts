@@ -58,7 +58,8 @@ const AFTER_THE_END: ReadonlySet<string> = new Set([VISITOR_JOIN, VISITOR_LEAVE,
  * The refusal of an act in a world a game's ending stopped; `undefined` where it may go on. Its keeper
  * still has the clock and rule controls, which never come here, a preview branch and the changes
  * promoted from one. The world's own due work goes on when its keeper starts the clock again; the same
- * `world.*` commands from anyone else are acts like any other.
+ * `world.*` commands from anyone else are acts like any other. So does whoever was on the way between
+ * places when it ended: they arrive or go back.
  */
 export function refusedAfterTheEnd(
   { command: { type, commandId } }: JournalExecuteRequest,
@@ -69,7 +70,7 @@ export function refusedAfterTheEnd(
     AFTER_THE_END.has(type) ||
     locked.physicalBranch ||
     locked.livePromotionAuthorized ||
-    (isTrustedId(commandId) && type.startsWith("world."))
+    (isTrustedId(commandId) && /^(?:world|place)\./u.test(type))
   )
     return undefined;
   const { visitorDenial: _denial, ...refusal } = refused({
@@ -346,17 +347,15 @@ export function withGames(
   return {
     ...act,
     events: all,
-    // The act's one dispatch counts what it did to the games too.
-    ...(act.dispatches && { dispatches: worldReactionDispatches(request, all) }),
+    // The world's other places stop with the game too.
+    ...((act.dispatches || (clockPolicy && headOf(locked).place)) && {
+      dispatches: worldReactionDispatches(request, all),
+    }),
     state: next,
     ...(left && { after: left }),
     ...(dealt && { dealt }),
     ...(commit && { rowChanges: commit.rowChanges }),
     ...(clockPolicy && { clockPolicy }),
-    // The world's other places stop with the game too.
-    ...(clockPolicy &&
-      headOf(locked).place &&
-      !act.dispatches?.length && { dispatches: worldReactionDispatches(request, all) }),
     stableResult: {
       ...result,
       revision: next.revision.toString(),

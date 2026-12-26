@@ -235,6 +235,11 @@ export interface WorldCommandInput {
    */
   readonly held?: HeldWords;
   readonly clockCommand?: ClockCommand;
+  /**
+   * The room the request named and its caller was checked for, set only by the worker when `scope`
+   * names instead the room its place's owner is named by.
+   */
+  readonly room?: SpaceId;
   readonly scope: RuntimeScope;
   readonly epochs: RuntimeEpochs;
   readonly command: CommandEnvelope<string, unknown>;
@@ -656,6 +661,7 @@ export function worldCommandBytes(input: WorldCommandInput, principalId: string)
     ...(input.mcpClientId === undefined ? {} : { mcpClientId: input.mcpClientId }),
     ...(input.capturedWeather === true ? { capturedWeather: true } : {}),
     ...(input.previewStep ? { previewStep: input.previewStep } : {}),
+    ...(input.room === undefined ? {} : { room: input.room }),
   });
 }
 
@@ -2090,6 +2096,7 @@ export class PostgreSqlCommandOwner {
         commandBytes: worldCommandBytes(input, context.principalId),
         ...(inLine && { inLine }),
         ...(input.byActor && { byActor: true }),
+        ...(input.room && { authorizedSpaceId: input.room }),
         ...(input.visitorSpaceId && { visitorSpaceId: input.visitorSpaceId }),
         ...(input.visitorInvited && { visitorInvited: input.visitorInvited }),
         ...(input.held && command.type === VISITOR_WRITE && { writing: input.held }),
@@ -2762,6 +2769,9 @@ export class PostgreSqlCommandOwner {
     wallTime: () => bigint,
     ownerGeneration?: bigint,
   ): Promise<WorldCommandResult> {
+    // Where players have needs, every moment up to the record is lived through first. The clock runs
+    // on meanwhile, so the record then keeps the time that was reached instead of chasing the clock.
+    let reached: bigint | undefined;
     for (let attempt = 1; ; attempt += 1) {
       const owner = await this.reader.clockOwner(scope, ownerGeneration);
       if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
@@ -2793,14 +2803,17 @@ export class PostgreSqlCommandOwner {
             ),
             ...this.behaviorPorts(authorization, scope),
           },
-          policy.running ? clockEarnedSimulationTime(policy, wallTime()) : undefined,
+          reached ?? (policy.running ? clockEarnedSimulationTime(policy, wallTime()) : undefined),
         );
       } catch (error) {
         const raced = error instanceof JournalRevisionConflictError && error.kind === "partition";
         const pending = error instanceof WorldTimeWorkPendingError;
         if (attempt >= OVERDUE_DEADLINE_LIMIT || !(raced || pending)) throw error;
         this.retried(scope);
-        if (pending) await reach(error.runAt);
+        if (pending) {
+          await reach(error.runAt);
+          reached = error.runAt;
+        }
       }
     }
   }

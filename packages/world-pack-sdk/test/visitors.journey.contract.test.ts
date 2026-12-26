@@ -150,17 +150,39 @@ it("validates living waters against the clock, place, fastening and stair", asyn
   );
 });
 
-it("refuses a fastened way between two places of a divided world", async () => {
+it.each([
+  ["a fastened way", ".fastenings[0].on", "up", {}],
+  [
+    "a way that water closes",
+    ".waters[0].closes[0].exit",
+    undefined,
+    { driver: "rain", closes: [{ exit: "up", above: 0 }] },
+  ],
+  [
+    "a latch that drives water",
+    ".waters[0].driver.fasteningId",
+    "in",
+    { spaceId: "beacon.loft", driver: { fasteningId: "hatch" } },
+  ],
+] as const)("refuses %s between two places of a divided world", async (_, field, exit, water) => {
+  const gauge = { levels: ["Dry.", "Damp.", "Deep."], level: 0, deepAt: 2, every: 1 };
   const pack = await source(
     {
       ...policy,
       spaces: [
-        { ...hall, exits: [{ name: "up", to: "beacon.loft" }] },
+        {
+          ...hall,
+          exits: [
+            { name: "up", to: "beacon.loft" },
+            { name: "in", to: hall.id },
+          ],
+        },
         { id: "beacon.loft", name: "Loft", description: "A dry loft.", exits: [] },
       ],
-      fastenings: [
-        { id: "hatch", kind: "latch", on: { spaceId: hall.id, exit: "up" }, withstands: 5 },
-      ],
+      ...(exit && {
+        fastenings: [{ id: "hatch", kind: "latch", on: { spaceId: hall.id, exit }, withstands: 5 }],
+      }),
+      ...("driver" in water && { waters: [{ spaceId: hall.id, ...gauge, ...water }] }),
     },
     false,
     true,
@@ -196,9 +218,13 @@ it("refuses a fastened way between two places of a divided world", async () => {
       ports,
     );
   };
-  const refusal = { code: "INVALID_POLICY", path: "manifest.policies[0].fastenings[0].on" };
+  const refusal = { code: "INVALID_POLICY", path: `manifest.policies[0]${field}` };
   expect(await validate([[hall.id], ["beacon.loft"]])).toMatchObject({ ok: false, error: refusal });
   expect(await validate([[hall.id, "beacon.loft"]])).not.toMatchObject({ error: refusal });
+  expect(await validate([["beacon.loft"], [hall.id]])).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[0].entrySpaceId" },
+  });
 });
 
 it("leaves player needs absent even with resident wellbeing", async () => {

@@ -27,6 +27,7 @@ import type { WorldCommandRegistry, WorldContext, WorldHandlerExtra } from "./in
 import { endDwells, findThing, goesAsOne, refuse, settleLeaving } from "./leaving.js";
 import { immediateCommandResult, physicalEmitter } from "./results.js";
 import { decisionSchedule, decisionsOf } from "./schedules.js";
+import { gestatingCount } from "./things.js";
 
 /** A room of another place of the world, as a departure to it names it. */
 export interface OtherRoom {
@@ -79,7 +80,7 @@ const crossingScope: Scope = (payload, input) => {
   if (crossing === undefined)
     return {
       things: strings([payload.objectId]),
-      named: strings([payload.objectId]),
+      named: strings([payload.objectId, ...(input.along ?? [])]),
       // Whether a lift holds is asked of where its bearers stand.
       personas: liftingPersonas(input.partition.state),
       timed: true,
@@ -125,6 +126,16 @@ export function departTo(
     )
   )
     return refuse("payload.objectId", "place.held-by-fastening");
+  // So does what a water of this place is let in or held back by.
+  const { waters = [] } = state.elements ?? {};
+  if (
+    fastenings.some(
+      ({ id, on }) =>
+        moving.has(on.entityId) &&
+        waters.some(({ driver }) => typeof driver === "object" && driver.fasteningId === id),
+    )
+  )
+    return refuse("payload.objectId", "place.held-by-water");
   const traveller = findThing(state, objectId)!;
   const changes = settleLeaving(
     context,
@@ -187,7 +198,9 @@ function runDepart(context: WorldContext): HandlerOutput<WorldState, WorldHandle
     !entityIsActive(traveller) ||
     traveller.containment?.containerId !== undefined ||
     traveller.useCondition?.lead !== undefined ||
-    pendingTaskOf(state, traveller.objectId) !== undefined
+    pendingTaskOf(state, traveller.objectId) !== undefined ||
+    // Whoever may act in one room of a place sends nobody out of another.
+    (input.authorizedSpaceId !== undefined && input.authorizedSpaceId !== traveller.spaceId)
   )
     return refuse("payload.objectId");
   return departTo(context, {
@@ -206,9 +219,14 @@ function turnedAway(state: WorldState, { departure, refuse: found }: PlaceCrossi
   if (!state.spatialFrames.some(({ frameId }) => frameId === toFrameId)) return "place.no-room";
   if (cargo.entities.some(({ objectId }) => findThing(state, objectId) !== undefined))
     return "place.already-here";
-  if (thingsInWorld(state) + cargo.entities.length > WORLD_MAX_THINGS) return "place.things-full";
+  // Births to come keep their room, here and among those who have come.
+  const births =
+    gestatingCount(state) +
+    (cargo.lifecycle ?? []).filter(({ gestation }) => gestation !== null).length;
+  if (thingsInWorld(state) + cargo.entities.length + births > WORLD_MAX_THINGS)
+    return "place.things-full";
   const actors = [...state.entities, ...cargo.entities].filter(({ needs }) => needs !== undefined);
-  return actors.length > LIFECYCLE_MAX_ENTRIES ? "place.actors-full" : undefined;
+  return actors.length + births > LIFECYCLE_MAX_ENTRIES ? "place.actors-full" : undefined;
 }
 
 function runAnswer(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {

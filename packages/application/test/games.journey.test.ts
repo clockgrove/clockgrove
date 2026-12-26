@@ -23,6 +23,7 @@ import {
   type WorldCommandStep,
   withoutGames,
 } from "../src/index.js";
+import { refusedAfterTheEnd } from "../src/world-command/games.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const base = await scenarioInput(scenarios.weather);
@@ -341,6 +342,10 @@ it("lets a stopped world do its due work, and nobody else advance it", async () 
     });
   expect((await stopped.act("ResumeWorld", {})).outcome).toBe("committed");
   expect(await stopped.due(hours(1n).targetTime)).toBe("committed");
+  // Whoever was between two places when it stopped still gets somewhere.
+  const command = { commandId: "trusted:place:1", type: "place.arrive" };
+  const locked = { document: { state: { games } } };
+  expect(refusedAfterTheEnd({ command } as never, locked as never)).toBeUndefined();
 });
 
 it("ends a wait where a game's time limit stops the world", async () => {

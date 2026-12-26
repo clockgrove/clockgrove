@@ -8,6 +8,7 @@ import {
   environmentDisagreement,
   LIFECYCLE_MAX_ENTRIES,
   lifecycleDisagreement,
+  livesKept,
   surfaceDisagreement,
   validateWorldState,
   WORLD_MAX_THINGS,
@@ -309,7 +310,10 @@ export function registerWorldChecks(
       version: 1,
       readsPolicy: false,
       check: ({ state, input }) => {
-        if (state.entities.length > WORLD_MAX_THINGS) return "state.entities";
+        // Whoever comes back to a place that filled up meanwhile is taken in all the same, and it must
+        // go on. What enters a place or is made there is held to the limit as it comes.
+        if (state.place === undefined && state.entities.length > WORLD_MAX_THINGS)
+          return "state.entities";
         const index = state.entities.findIndex(
           (entity) =>
             !input.pack.pack.archetypes.includes(entity.archetypeId) &&
@@ -374,8 +378,8 @@ export function registerWorldChecks(
       name: "world.actor-bound",
       version: 1,
       readsPolicy: false,
-      check: ({ state }) =>
-        actorCount(state) > LIFECYCLE_MAX_ENTRIES ? "state.entities" : undefined,
+      // Whoever comes back to a place that filled up meanwhile is taken in all the same.
+      check: ({ state }) => (actorCount(state) > livesKept(state) ? "state.entities" : undefined),
     }),
     preconditions.register({
       name: "world.need-remainders-within-denominator",

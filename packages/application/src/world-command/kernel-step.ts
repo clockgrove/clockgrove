@@ -69,13 +69,13 @@ import {
   everyThing,
   exceedsMobilityCeiling,
   goneTogether,
+  namedByCommand,
   orderFacts,
   outOfReach,
   possessionsAndChanges,
   thingPairs,
 } from "./changes.js";
 import {
-  PlaceReturnRefusedError,
   UtilityPrepared,
   WorldBehaviorMismatchError,
   WorldContinuationPendingError,
@@ -124,9 +124,12 @@ function totalRandomDraws(state: WorldKernelInput["randomState"]): string {
     .toString();
 }
 
-/** Who and what goes along with the character a `character.go` sends; undefined when they cannot. */
+/**
+ * Who and what goes along with whom a `character.go` or `place.depart` sends; undefined when they
+ * cannot.
+ */
 function alongWith(
-  { attribution, payload }: JournalExecuteRequest["command"],
+  { type, attribution, payload }: JournalExecuteRequest["command"],
   thing: ThingLookup,
   /** The world, or the place of it these seeds name. */
   read: (seeds: PlaceSeeds) => WorldState,
@@ -134,11 +137,12 @@ function alongWith(
   policy: Parameters<typeof goingAlong>[0],
   amounts: WorldBehaviorPack["policy"]["amounts"],
 ) {
-  const { effectiveActorId } = attribution;
-  const { toSpaceId } = payload as { readonly toSpaceId?: SpaceId };
-  const character = effectiveActorId === undefined ? undefined : thing(effectiveActorId);
+  const { objectId, toSpaceId } = payload as Readonly<Record<string, unknown>>;
+  const sent = type === "place.depart";
+  const goer = sent ? objectId : attribution.effectiveActorId;
+  const character = typeof goer === "string" ? thing(goer) : undefined;
   // The kernel says why nobody goes, or nowhere.
-  if (character === undefined || toSpaceId === undefined) return [];
+  if (character === undefined || typeof toSpaceId !== "string") return [];
   // The room, and what anyone in it holds, wherever that is kept.
   const held = possessions.flatMap(({ objectId, holder }) =>
     holder.kind === "character" && thing(holder.objectId)?.spaceId === character.spaceId
@@ -148,7 +152,7 @@ function alongWith(
   const state = read({ things: [character.objectId], named: held });
   // What it holds may be an amount, which weighs by its units, or one an act made.
   const map = { ...policy, ...withAmounts(policy, amounts, state) };
-  return goingAlong(map, { state, possessions }, character, toSpaceId);
+  return goingAlong(map, { state, possessions }, character, toSpaceId as SpaceId, sent);
 }
 
 export function runKernel(
@@ -277,7 +281,9 @@ export function runKernel(
     state: WorldState,
   ): WorldKernelInput =>
     ({
-      ...(request.route === undefined ? {} : { authorizedSpaceId: request.route.spaceId }),
+      ...(request.route === undefined
+        ? {}
+        : { authorizedSpaceId: request.authorizedSpaceId ?? request.route.spaceId }),
       partition: {
         schemaVersion: 1,
         partitionId: state.partitionId,
@@ -396,6 +402,18 @@ export function runKernel(
     moved = true;
   }
   const basis = world?.version() ?? versionOf(state);
+  // The kernel knows the things of this place; the world's record, those of every other.
+  const named = locked.nameTaken && namedByCommand(command);
+  if (named && thingsOf(basis)(named.id) === undefined)
+    return {
+      outcome: "rejected",
+      events: [],
+      projectionDelta: null,
+      stableResult: {
+        status: "refused",
+        refusal: { code: "precondition-failed", path: named.path, check: "place.name-taken" },
+      },
+    };
   if (visit) {
     const seeds =
       live && visitorPlace(visit, request, behavior.policy, locked, state, perception?.policy);
@@ -419,7 +437,7 @@ export function runKernel(
   const map = placementPolicy && {
     ...placementPolicy,
     ...(firing?.facts && { facts: firing.facts }),
-    spaceDefinitions: firing?.spaces ?? [],
+    spaceDefinitions: firing?.spaces ?? places?.spaces ?? [],
   };
   const actor = attribution.effectiveActorId;
   const among = map && actor !== undefined && actsAmongPeople(command.type);
@@ -441,7 +459,7 @@ export function runKernel(
       objectId: decodeOpaqueId(actor, "ObjectId"),
     }) !== undefined;
   const going =
-    command.type === "character.go" && map && !bears
+    (command.type === "character.go" || command.type === "place.depart") && map && !bears
       ? alongWith(
           command,
           thingsOf(basis),
@@ -475,14 +493,14 @@ export function runKernel(
       ? replayUtilityCommand(committedInput, locked.utilityAnswer, run)
       : run(committedInput);
   if (!outcome.ok && message && "crossing" in message) {
-    const { code, path, check } = outcome.error;
-    // Whoever goes back has a place there. Were it ever refused, the message waits: nobody is lost.
-    if (message.kind === "return") throw new PlaceReturnRefusedError(`${code} at ${path}`);
-    // The place cannot hold who has come, so it says so and they go back.
-    outcome = run({
-      ...committedInput,
-      crossing: { ...message.crossing, refuse: String(check ?? code) },
-    });
+    const { code, check } = outcome.error;
+    // The place cannot hold who has come, so it says so and they go back. Whoever goes back has a
+    // place there.
+    if (message.kind === "arrive")
+      outcome = run({
+        ...committedInput,
+        crossing: { ...message.crossing, refuse: String(check ?? code) },
+      });
   }
   if (!outcome.ok) {
     const { code, path, check } = outcome.error;

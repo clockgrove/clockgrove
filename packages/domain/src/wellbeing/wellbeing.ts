@@ -165,6 +165,7 @@ const COMFORTS: readonly unknown[] = ["comfortable", "uncomfortable"];
 export function validateWellbeingState(
   value: unknown,
   path = "state.wellbeing",
+  limit = MAX_ENTRIES,
 ): asserts value is WellbeingState {
   const root = exactObject(value, ["entries"], path);
   const entries = root.entries;
@@ -172,7 +173,7 @@ export function validateWellbeingState(
     return fail(`${path}.entries`, "expected an array");
   if (Reflect.ownKeys(entries).length !== entries.length + 1)
     return fail(`${path}.entries`, "expected a dense array");
-  if (entries.length > MAX_ENTRIES) return fail(`${path}.entries`, "expected at most 128 entries");
+  if (entries.length > limit) return fail(`${path}.entries`, `expected at most ${limit} entries`);
   let previous: string | undefined;
   for (const [index, entry] of (entries as unknown[]).entries()) {
     const at = `${path}.entries[${index}]`;
