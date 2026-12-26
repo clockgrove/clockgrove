@@ -185,9 +185,11 @@ export function takingTime(
   const { inputs } = request.authorityDecision;
   const personaId = inputs.personaId!;
   const participants = [personaId, ...(append.jointPersonas ?? [])];
+  // Together moves spend the seat's interval. Only settlement can charge the world for it.
+  const free = append.takesNoTime || append.gameMoves?.some((move) => move.together);
   if (clockPolicy.time !== "play") {
     const kind = visitorActKind(act.type, act.payload);
-    const duration = append.takesNoTime ? 0n : ownDuration(policy, kind, workTurn);
+    const duration = free ? 0n : ownDuration(policy, kind, workTurn);
     return ownTime(request, clockPolicy, now, participants, duration, append);
   }
   const player = {
@@ -216,9 +218,7 @@ export function takingTime(
     );
     return finish(ready ? playedClockPolicy(ready, end, request.command.commandId) : pending);
   }
-  const length = append.takesNoTime
-    ? 0
-    : visitorActLength(policy, visitorActKind(act.type, act.payload));
+  const length = free ? 0 : visitorActLength(policy, visitorActKind(act.type, act.payload));
 
   const spent =
     length === 0 ? clockPolicy : afterTimedAct(clockPolicy, now, BigInt(length), participants);

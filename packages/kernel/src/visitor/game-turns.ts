@@ -13,6 +13,7 @@ export interface GameMove extends GamePerson {
   readonly gameId: string;
   readonly kind: string;
   readonly duration: number;
+  readonly together: boolean;
 }
 
 export function turnView(

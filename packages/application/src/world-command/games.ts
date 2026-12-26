@@ -139,8 +139,8 @@ function visitorsAfter(
     allowed.add(visitorKey(person));
     if (decodeVisitorTransition(event).kind === "joined") arrived = person;
   }
-  const visitors = after
-    .all()
+  const bodies = after.all();
+  const visitors = bodies
     .filter(isPlaced)
     .filter((body) => allowed.has(visitorKey(body)))
     .map(({ principalId, worldMembershipId, personaId, spaceId }) => ({
@@ -149,7 +149,7 @@ function visitorsAfter(
       personaId,
       spaceId,
     }));
-  return { visitors, arrived };
+  return { visitors, arrived, bodies };
 }
 
 /** Whether the event is about `thing`: its own payload refers to it, whatever its words say. */
@@ -229,7 +229,7 @@ export function withGames(
   const thing = live ? (id: string) => live.thing(id) : thingsOf(versionOf(after!.state));
   const acted = BigInt(events.at(-1)?.simulationTime ?? tried?.at ?? 0);
   const time = (acted > state.simulationTime ? acted : state.simulationTime) as SimTimeMs;
-  const { visitors, arrived } = visitorsAfter(
+  const { visitors, arrived, bodies } = visitorsAfter(
     locked,
     events,
     live ? live.visitors : visitorsOf(after!.state),
@@ -243,8 +243,7 @@ export function withGames(
   let dealt: Dealt | undefined;
   const { principalId, worldMembershipId, personaId } = request.command.attribution;
   let earned = 0;
-  const bodies = (live ? live.visitors : visitorsOf(found)).all();
-  const body = (who:GamePerson) => bodies.find(one=>samePerson(one,who));
+  const body = (who: GamePerson) => bodies.find((one) => samePerson(one, who));
   const settled = settleGames(
     policy.games,
     found.games,
@@ -254,9 +253,8 @@ export function withGames(
       ...(wallTime && { wallTime }),
       present: (who) => !body(who)?.steppedOut,
       departed: (who, space) =>
-        locked.visitorListeners?.some(
-          (one) => samePerson(one,who) && one.spaceId === space,
-        ) === true &&
+        locked.visitorListeners?.some((one) => samePerson(one, who) && one.spaceId === space) ===
+          true &&
         body(who)?.spaceId !== space &&
         !body(who)?.steppedOut,
       earnRound: (length) => {

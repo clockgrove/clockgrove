@@ -5,12 +5,7 @@ import { isRecord } from "../visitor/reading.js";
 import { visitorActKind } from "./play-time.js";
 import type { WorldCommandAppend } from "./types.js";
 
-const observation = new Set([
-  "visitor.examined",
-  "visitor.sense",
-  "VisitorSpeech",
-  "visitor.sound",
-]);
+const observation = new Set(["visitor.examined", "visitor.sound"]);
 
 /** Inspect typed operands before the act and resolved targets afterwards (handles, trades and requests). */
 export function playingGame(
@@ -29,7 +24,7 @@ export function playingGame(
       ? act.request.command.payload.gameId
       : undefined;
   const moves: GameMove[] = [];
-  let together = false;
+
   const check = (result?: WorldCommandAppend) => {
     for (const open of games) {
       const game = act.policy.games?.find((one) => one.id === open.game);
@@ -53,11 +48,16 @@ export function playingGame(
             action.targetId,
             action.containerId,
             action.materialId,
+            type === "visitor.sense" && (kind === "light" || kind === "extinguish")
+              ? action.target
+              : undefined,
           ].includes(piece) ||
           result?.events.some(
             (event) =>
               event.type.startsWith("visitor.") &&
               !observation.has(event.type) &&
+              (event.type !== "visitor.sense" ||
+                (isRecord(event.payload) && event.payload.kind === "light-changed")) &&
               eventRefersTo(event.type, event.payload, piece),
           ),
       );
@@ -69,12 +69,13 @@ export function playingGame(
       const duration = visitorActLength(act.policy, kind);
       const denial = turnRefusal(game, open, act, duration);
       if (denial) return denial;
-      together ||= gamePhase(game, open)?.rule === "together";
+
       moves.push({
         ...personOf(act),
         gameId: open.gameId,
         kind: pass ? "game-pass" : named!,
         duration,
+        together: gamePhase(game, open)?.rule === "together",
       });
     }
     return undefined;
@@ -85,7 +86,5 @@ export function playingGame(
   if (result.outcome !== "committed") return result;
   const after = check(result);
   if (after) return { ...refused(after), visitorDenial: "policy-denied" };
-  return moves.length
-    ? { ...result, gameMoves: moves, ...(together ? { takesNoTime: true } : {}) }
-    : result;
+  return moves.length ? { ...result, gameMoves: moves } : result;
 }

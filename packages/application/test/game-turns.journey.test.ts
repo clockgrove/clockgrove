@@ -3,11 +3,11 @@
 // test-claim: Scoped commands replay phase and seat progress, leaving and open rounds. Only whole play worlds earn time.
 
 import { gamesView } from "@clockgrove/kernel";
-import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { expect, it } from "vitest";
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../simulator/test/fixtures/visitor-world.js";
 import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
+import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { createTimelineClockPolicy } from "../src/index.js";
 import { living, PLAYERS, type Player } from "./living-lighthouse.js";
 
@@ -86,7 +86,7 @@ async function table(phases: object[], leaveOnExit = false, play = false) {
 }
 
 it("gates only the table, rotates seats, cycles phases and leaves on exit", async () => {
-  const { world, move, view } = await table(
+  const { world, move, view, clock } = await table(
     [
       { id: "trade", rule: "free", end: { act: "drop" } },
       { id: "choose", rule: "ordered", end: { count: 2 } },
@@ -114,9 +114,9 @@ it("gates only the table, rotates seats, cycles phases and leaves on exit", asyn
   await world.act("bo", "visitor.commons", pass);
   expect(view().turn).toMatchObject({ id: "orders", deadline: "1500" });
   await world.act("ada", "visitor.commons", pass);
-  expect((await world.act("bo", "visitor.commons", pass)).clock).toBeUndefined();
+  expect((await world.act("bo", "visitor.commons", pass, clock)).clock).toBeUndefined();
   expect(view().turn?.id).toBe("trade");
-  await world.act("bo", "visitor.move", { exit: "north" });
+  expect((await world.act("bo", "visitor.move", { exit: "north" })).code).toBeUndefined();
   expect(view().players[1]?.status).toBe("gave-up");
 });
 
@@ -126,11 +126,12 @@ it.each(["everyone", "present"])("earns one interval waiting for %s", async (wai
     false,
     true,
   );
-  await world.act("bo", "visitor.move", { exit: "north" });
+  expect((await world.act("bo", "visitor.move", { exit: "north" })).code).toBeUndefined();
   expect(view().players[1]?.status).toBe("playing");
   world.stepOut();
   expect((await move("ada", "pickup")).clock).toBeUndefined();
   expect(view().turn).toMatchObject({ remainingMs: 40, deadline: "1500" });
+  expect((await move("ada", "pickup")).code).toBe("turn-too-short");
   const closed = await move("ada", "drop");
   if (waitFor === "everyone") {
     expect(closed.clock).toBeUndefined();
