@@ -852,7 +852,7 @@ function sightOf(
   const { anchor, observer } = standing;
   const policy = seenMap(installed, { state, personaId, anchor, senses: observer.senses, brought });
   const { possessions, beside } = view;
-  return { policy, ...standing, possessions, beside, brought };
+  return { policy, ...standing, possessions, beside, brought, act: view.body?.standing };
 }
 
 /** The families' own reads, such as a plot's state, which `ownerReads` answers. */
