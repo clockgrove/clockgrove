@@ -142,6 +142,11 @@ nonblank, and extra fields are refused. Guests read the edition through the `gaz
 tool on the world's `/mcp` ([gazette protocol](../../../docs/protocols/gazette.md)).
 Without the field, the edition uses a plain default built from the world's name.
 
+## Notebook
+
+Set `notebook: true` to give each player a [notebook](../../../docs/protocols/notebook.md) that the world fills in
+with what they perceived and who told them what. Omitted or false, players have none.
+
 ## Act lengths and what rouses a player
 
 These matter in a world whose time moves with play
@@ -165,6 +170,21 @@ day. A kind it leaves out keeps the engine's length. `rousing` lists up to 64 ma
 ends a player's wait early, and what they are told. `when` narrows a mark to events whose payload
 holds those values. An act or an event the engine doesn't have is refused, and so is a length for talk,
 [orders](../../kernel/docs/orders.md), sounds, showing, listening, touching, looking closely or a game's acts, which never take time.
+
+### Stepping out
+
+`steppedOutBody` selects what happens to a player’s body while they are away.
+
+- `"live"` (default) keeps the body in play with its current instructions.
+- `"out"` removes the body from its room and ends its instructions. It cannot act, perceive
+  or be targeted. It lets go of lifts and drops things in place unless another body using
+  the same persona still holds them there. It returns to that room empty-handed.
+- `"follow"` follows the other player named at departure through ordinary exits, subject to
+  the follower’s own permissions. If no other player in the room is named, the body stays
+  live. Rousing events leave automatic following in force. Returning ends this order and
+  keeps the room reached.
+
+Stepping out never gives permission to skip time.
 
 ## Darkness and discovery
 
@@ -702,6 +722,8 @@ rules, these fields are refused. The game can also say when rain falls, `rain:
 positive, `lasts` at most `every`). Rain takes the prints soft ground keeps.
 
 ### Fastenings
+
+A living world lists `fastenings` directly on the visitor policy. The same fields and rules below apply except that a living lock takes no `word`. Private games also use this list unless they specify their own list under `game`. See [living fastenings](../../kernel/docs/fastenings.md).
 
 An ordinary game can list `fastenings`: what holds a door, a passage, a
 container's lid, or a thing to another thing. The simulator's

@@ -3,6 +3,7 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { claimOn, endedClaims, withClaims } from "./claims.js";
 import { entitiesInside, findEntity, withEntities } from "./entity-list.js";
+import { bracesAfter } from "./fastenings.js";
 import { withoutLiftsOf } from "./people.js";
 import type { WorldState } from "./world.js";
 
@@ -23,7 +24,7 @@ export function withoutThing(state: WorldState, objectId: ObjectId): WorldState 
     claimOn(state, "thing", objectId) === undefined
       ? state
       : withClaims(state, endedClaims(state.claims, "thing", objectId));
-  return {
+  return bracesAfter(state, {
     ...withoutLiftsOf(unclaimed, { objectId }),
     entities,
     ...(state.assetBindings && {
@@ -34,5 +35,5 @@ export function withoutThing(state: WorldState, objectId: ObjectId): WorldState 
         ({ fromId, toId }) => fromId !== objectId && toId !== objectId,
       ),
     }),
-  };
+  });
 }

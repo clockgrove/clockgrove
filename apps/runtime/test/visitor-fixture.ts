@@ -30,12 +30,14 @@ import {
 } from "./world-fixture.js";
 
 type VisitorVariant =
+  | "standing"
   | "sight"
   | "sound"
   | "sensory-targets"
   | "dark"
   | "carried-hum"
   | "dark-carrying"
+  | "dark-notebook"
   | "media"
   | "pebble-day"
   | "pebble-dark"
@@ -102,7 +104,8 @@ export async function comeInAmounts(
 /** Share the installed policy between direct journal and native Worker journeys. */
 export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
   const carrying = asked === "dark-carrying";
-  const variant = carrying ? "dark" : asked;
+  const noted = asked === "dark-notebook";
+  const variant = carrying || noted ? "dark" : asked;
   const source = await buildVisitorWorldSource(
     variant === "sight" || variant === "sound" || variant === "planted",
   );
@@ -211,6 +214,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
     const bytes = encodeResource({
       ...visitors,
       ...(carrying && { carrying }),
+      ...(noted && { notebook: true }),
       ...((dark || variant === "pebble-dark") && {
         spaces: visitors.spaces.map((space) =>
           space.id === "beacon.hall"
@@ -316,6 +320,18 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
           };
         return item;
       }),
+    });
+    source.resources[path] = bytes;
+    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+      await sha256Hex(bytes);
+  } else if (variant === "standing") {
+    const path = "policies/visitors.json";
+    const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+    const bytes = encodeResource({
+      ...visitors,
+      rousing: [
+        { event: "needs.changed", when: { objectId: "beacon.master" }, text: "The hour strikes." },
+      ],
     });
     source.resources[path] = bytes;
     source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =

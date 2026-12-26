@@ -428,10 +428,11 @@ BEGIN
   -- Persist the complete stable response and the decision reference before the caller commits.
   committed_result := jsonb_build_object(
     'receiptVersion', 2, 'value', p_request->'stableResult', 'events',
-    CASE WHEN v_visitor_decision IS NULL THEN committed_events ELSE (
+    CASE WHEN v_visitor_decision IS NULL AND NOT (p_request ? 'privateResponses') THEN committed_events ELSE (
       SELECT coalesce(jsonb_agg(event ORDER BY ordinal), '[]'::jsonb)
         FROM jsonb_array_elements(committed_events) WITH ORDINALITY AS visible(event, ordinal)
-       WHERE event->>'type' NOT IN ('visitor.sense','visitor.hearing')
+       WHERE (v_visitor_decision IS NULL OR event->>'type' NOT IN ('visitor.sense','visitor.hearing'))
+         AND NOT (coalesce(p_request->'privateResponses', '[]'::jsonb) ? (event->>'eventId'))
     ) END,
     'projectionDelta', p_request->'projectionDelta'
   );
@@ -2244,6 +2245,8 @@ ALTER TABLE ONLY clockgrove.streams
 ALTER TABLE ONLY clockgrove.streams
     ADD CONSTRAINT streams_tenant_id_world_id_timeline_id_partition_id_space_i_key UNIQUE (tenant_id, world_id, timeline_id, partition_id, space_id, stream_id);
 
+CREATE INDEX command_receipts_answered_idx ON clockgrove.command_receipts USING btree (tenant_id, committed_at) WHERE ((status = 'rejected'::text) AND ((result -> 'projectionDelta'::text) ? 'answered'::text));
+
 CREATE INDEX event_dispatches_pending_idx ON clockgrove.event_dispatches USING btree (channel, status, next_attempt_at);
 
 CREATE INDEX event_dispatches_unconsumed_world_reactions ON clockgrove.event_dispatches USING btree (tenant_id, world_id, timeline_id, space_id, created_at) WHERE ((channel = 'world-reactions'::text) AND (consumed_at IS NULL));
@@ -2257,6 +2260,8 @@ CREATE INDEX events_birth_receipt_lookup ON clockgrove.events USING btree (tenan
 CREATE INDEX events_causation_idx ON clockgrove.events USING btree (tenant_id, causation_id) WHERE (causation_id IS NOT NULL);
 
 CREATE INDEX events_presence_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(attribution->>'personaId'),partition_sequence DESC) WHERE event_type='VisitorTransition';
+
+CREATE INDEX events_sources_said_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, principal_id, partition_sequence) WHERE ((event_type = 'VisitorSpeech'::text) AND (payload ? 'sources'::text));
 
 CREATE INDEX events_mobility_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(payload#>>'{action,objectId}'),partition_sequence DESC) WHERE event_type='visitor.mobility';
 

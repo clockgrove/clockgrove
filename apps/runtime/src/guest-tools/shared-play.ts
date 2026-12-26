@@ -10,7 +10,7 @@ import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { refereeWord } from "../private-game-view.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
-import { accepted, parsed, SharedRefusal } from "./accepted.js";
+import { accepted, parsed, requestRefused, SharedRefusal } from "./accepted.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
 import type { GuestLook } from "./family.js";
 import {
@@ -30,6 +30,7 @@ import {
   KEY_REUSED,
   KEYED,
   key,
+  kind,
   list,
   message,
   object,
@@ -319,7 +320,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         status = 503;
         body = { error: "runtime_unreachable" };
       }
-      if (status < 500) break;
+      // Too much is happening in the place for new acts: nothing ran, and it says when to ask again.
+      if (status < 500 || message(body)?.error === "place_overloaded") break;
       // The world is living through the time since anyone was last there, or the time this act took.
       if (message(body)?.error === "world_catching_up") {
         if (nowDate().getTime() >= deadline) break;
@@ -366,6 +368,15 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     }
     const declined = commandRefusal(body);
     if (declined) return declined;
+    if (message(body)?.error === "place_overloaded" && !uncertain) {
+      const seconds = message(body)?.retryAfterSeconds;
+      return {
+        status: "refused",
+        code: "place_overloaded",
+        retryAfterSeconds: seconds,
+        reason: `So much is happening here that nothing new can be done just now. Nothing happened; try again in ${seconds} seconds.`,
+      };
+    }
     if (status >= 500 && !personalDetailsHold(body) && holdsSensitiveText(bytes))
       return { ...unkept, code: message(body)?.error ?? `http-${status}` };
     if (status >= 500 && !personalDetailsHold(body))
@@ -664,12 +675,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       if (error instanceof Superseded) return settled(error.state);
       // A refusal of the request itself (an unknown id, invalid input) is its answer; access,
       // rate and outage refusals decided nothing, so the key is released.
-      if (
-        error instanceof SharedRefusal &&
-        error.body !== KEY_REUSED &&
-        (error.body.status === 400 || error.body.status === 422)
-      )
-        return keep({ refusal: error.body });
+      if (requestRefused(error)) return keep({ refusal: error.body });
       await step({ step: "release", holder }).catch(() => undefined);
       throw error;
     }
@@ -802,8 +808,45 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
       optional: spec.optional ?? [],
       run: run as Run,
     });
+  /** What the tool does, and whether this call made the answer or repeats one kept by its key. */
+  async function invoke(context: GuestToolContext, given: Fields) {
+    const { key: chosen, ...rest } = given;
+    // A tool that is not `keyed` may take a `key` of its own.
+    if (!keyed || typeof chosen !== "string")
+      return { answered: await run(context.shared, given as Args, context), fresh: true };
+    let made: Fields | undefined;
+    const answered = await context.shared.keyed(
+      String(rest.token),
+      chosen,
+      request(name, rest),
+      async (claim) => {
+        made = await run(
+          {
+            ...context.shared,
+            act: (token, kind, payload, ticket) =>
+              context.shared.act(token, kind, payload, ticket, claim),
+            perform: (token, scope, kind, payload, listener, ticket) =>
+              context.shared.perform(token, scope, kind, payload, listener, ticket, claim),
+          },
+          rest as Args,
+          { ...context, key: chosen },
+        );
+        return made;
+      },
+    );
+    return { answered, fresh: answered === made };
+  }
+  const { token: _token, ...fields } = properties as Record<string, JsonSchemaType>;
   return defineGuestTool({
     names: [name],
+    ...(keyed &&
+      !opens &&
+      !spec.appOnly && {
+        step: {
+          schema: object({ tool: kind(name), ...fields }, optional),
+          run: async (context, args) => (await invoke(context, args)).answered,
+        },
+      }),
     register: (context) =>
       context.server.registerTool(
         name,
@@ -829,49 +872,12 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
             // What the app presents decides no action, so a repeat may say it differently.
             const { presents, ...given } = args as Record<string, unknown>;
-            const { key: chosen, ...rest } = given;
-            let made: Fields | undefined;
-            const answered =
-              keyed && typeof chosen === "string"
-                ? await context.shared.keyed(
-                    String(rest.token),
-                    chosen,
-                    request(name, rest),
-                    async (claim) => {
-                      made = await run(
-                        {
-                          ...context.shared,
-                          act: (token, kind, payload, ticket) =>
-                            context.shared.act(token, kind, payload, ticket, claim),
-                          perform: (token, scope, kind, payload, listener, ticket) =>
-                            context.shared.perform(
-                              token,
-                              scope,
-                              kind,
-                              payload,
-                              listener,
-                              ticket,
-                              claim,
-                            ),
-                        },
-                        rest as Args,
-                        { ...context, key: chosen },
-                      );
-                      return made;
-                    },
-                  )
-                : // A tool that is not `keyed` may take a `key` of its own.
-                  (made = await run(context.shared, given as Args, context));
+            const { answered, fresh } = await invoke(context, given);
             const { result: opened, shown } = opens
-              ? await withOpened(context.shared, String(rest.token), answered, presents)
+              ? await withOpened(context.shared, String(given.token), answered, presents)
               : { result: answered, shown: undefined };
             const result = spec.tell
-              ? await spec.tell(
-                  context.shared,
-                  String(opened.token ?? rest.token),
-                  opened,
-                  answered === made,
-                )
+              ? await spec.tell(context.shared, String(opened.token ?? given.token), opened, fresh)
               : opened;
             return {
               content: [

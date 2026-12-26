@@ -8,7 +8,6 @@ declare module "../family.js" {
 
 export const waitingLookFamily: LookFamily<"waiting"> = {
   id: "waiting",
-  // Skipping ahead passes everyone's time, so only someone alone in the world may.
-  acts: async ({ timed, visitor: { personaId }, visitors }) =>
-    timed && (await visitors()).every((one) => one.personaId === personaId) ? actsOf("sleep") : [],
+  // Beside others the wait is held until each of them has given their word for it.
+  acts: ({ timed }) => (timed ? actsOf("sleep") : []),
 };

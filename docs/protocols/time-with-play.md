@@ -1,7 +1,7 @@
 # Time that moves with play
 
 In a world whose [time](../world-and-play.md#time) moves with play, the clock stands still until a
-player acts, and then moves by the length of the act. The world lives through that time as a town
+player acts, and then moves by the part of the act beyond the present. The world lives through that time as a town
 does: the same due work, in the same order, with rules, routines, weather and growth. After a night
 it holds the events and state of a town that lived through the same night with the same acts.
 
@@ -42,6 +42,15 @@ a game's acts, which never take time.
 | Words that became another act, or an act sent with a [test of skill](../../packages/domain/docs/games.md) | That act's length only, however the test went |
 | A refusal, or an answer that it can't be done here or wasn't understood | Nothing |
 
+The world judges and records every act at the present. For the clock alone, its start is the
+later of the start of the last act that moved time and the time its player was free. Raising,
+carrying or setting down a shared load uses the latest free time among the players bearing it
+and spends that time for each of them. Nobody waits for a player to take a turn.
+
+The clock advances only to an end beyond the present. Even an act that fits entirely inside
+the current interval records a new policy with the same anchor. Its `shared` field keeps the
+interval start and the busy ends still ahead of that start. A wait closes the interval.
+
 The act and the clock's move are one transaction. The answer comes once the world has lived through
 the time, which the world's owner does by itself. Past 20 s the answer is 503 `world_catching_up`, and
 sending the same command again waits for the same act; a guest's tool answers `pending`, with the
@@ -59,6 +68,19 @@ world's alarm, or before the next act or look, the rules of its last step includ
 - `minutes`: 1 to 1,440
 - neither: until something happens
 
+Each placed player must wait or give standing permission. A held request commits immediately
+and returns `waitingFor`, the persona ids whose word is missing. It moves no time. The last
+word takes everyone to the earliest requested end still ahead, consuming all waits. Acting
+withdraws that player's wait, even when the act takes no time. Nobody consents by being quiet.
+Each principal, membership and persona combination votes separately, even when people share
+a persona. A watcher has no vote. Leaving ends participation and releases a pending wait if
+the remaining players agree.
+
+Send `allowSkip` alone on `visitor.wait` (the act `sleep`) to give (`true`) or withdraw (`false`)
+permission without requesting a wait. The choice lasts across visits until changed. It can
+release a pending wait. Clock changes record choices and absolute ends in `skip`, omitted from
+visitor receipts along with busy times.
+
 A wait ends early at the first event the pack marks as `rousing`. The answer has the time it ended,
 `simulationTime`, and in `roused` what the pack says of the event. The clock stops where the event
 happened, and nothing due later is done. A [game's](../../packages/domain/docs/games.md) ending rouses
@@ -66,8 +88,7 @@ nobody by itself: one that stops the world ends the wait there, and time for goo
 noticed at the first deadline lived past it, as in a town. The answer is read from the record, so the same command sent
 again gets the same one, whatever the clock has done since.
 
-Refusals: `time-runs-on` (this world's time runs on its own), `not-alone` (another player is in the
-world, whose time it would pass too), `nothing-rouses`, `no-day`, `unknown-time`, `too-long`.
+Refusals: `time-runs-on` (this world's time runs on its own), `nothing-rouses`, `no-day`, `unknown-time`, `too-long`.
 
 ## Models
 

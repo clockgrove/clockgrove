@@ -138,21 +138,25 @@ definePlayTool<Entering & { entry?: string; time?: string; key?: string }>({
   },
 });
 
-definePlayTool<Entering & { invitation?: string; worldId?: string }>({
+definePlayTool<Entering & { invitation?: string; worldId?: string; allowSkip?: boolean }>({
   name: "play_join",
   commands: ["visitor.join"],
   description:
-    "Join a world: by an invitation someone passed on, by the worldId of one anyone may enter or the player is in already, or, with neither, the world at this address, which its other visitors share. Returns token (pass it to every later call), howTo, the first look, and `perceived`, quoted `speech` and ordered `items` with their eventIds. With a token from before, the player comes back as the same visitor and gets what they perceived since their last call. An invitation only to watch answers as `watch`: the player may look and wait there, and do nothing else. A refusal after they were admitted carries their token: pass it back to try again as the same visitor.",
-  properties: { token: text, invitation: text, worldId: text },
-  optional: ["token", "invitation", "worldId"],
+    "Join a world: by an invitation someone passed on, by the worldId of one anyone may enter or the player is in already, or, with neither, the world at this address, which its other visitors share. Returns token (pass it to every later call), howTo, the first look, and `perceived`, quoted `speech` and ordered `items` with their eventIds. With a token from before, the player comes back as the same visitor and gets what they perceived since their last call. An invitation only to watch answers as `watch`: the player may look and wait there, and do nothing else. A refusal after they were admitted carries their token: pass it back to try again as the same visitor. allowSkip says whether, where time moves with play, the others may skip ahead without this player: ask the player before passing it (`skipQuestion` is the question). Left out, it gives no new permission.",
+  properties: { token: text, invitation: text, worldId: text, allowSkip: { type: "boolean" } },
+  optional: ["token", "invitation", "worldId", "allowSkip"],
   programProperties,
   run: async (shared, { guest, token, ...way }, context) => {
     if (way.invitation !== undefined && way.worldId !== undefined)
       throw refuse("Pass an invitation or a worldId, not both.");
     const resumed = await tokenOf({ guest, token } as Entering, context);
-    return way.invitation === undefined && way.worldId === undefined
-      ? join(shared, resumed)
-      : sharedRun("enter_world")(shared, { ...way, token: resumed }, context);
+    if (way.invitation === undefined && way.worldId === undefined)
+      return join(shared, resumed, way.allowSkip);
+    const entered = await sharedRun("enter_world")(shared, { ...way, token: resumed }, context);
+    const { skipQuestion } = entered;
+    return typeof skipQuestion === "string"
+      ? { ...entered, skipQuestion: inPlay(skipQuestion) }
+      : entered;
   },
 });
 
@@ -240,6 +244,16 @@ definePlayTool({
       : await shared.observe("/v1/runtime/visitors/games", token!, scope);
     return { look, games: playing, latest };
   },
+});
+
+definePlayTool({
+  name: "play_notebook",
+  description:
+    "Read the player's own notebook, where the world keeps one: what they perceived and what they were told, oldest first, the latest page first. Each entry's `text` says it in plain words. One of kind `told` was only said: `by` is who told them, another player (`visitor`) or someone who lives here (`inhabitant`), `said` their words and `sources` how they said they know. The notebook never says whether it is true, and neither can you. `about` is the id or name of a person, place or thing, for the entries about it or naming it. A page that isn't the first gives `earlier`: pass it as `before` for the entries before it, also when the page is empty. `partial` says some entries of the page may be missing. It takes no time.",
+  properties: { token: text, about: text, before: text },
+  optional: ["about", "before"],
+  readOnly: true,
+  run: sharedRun("shared_notebook"),
 });
 
 definePlayTool({

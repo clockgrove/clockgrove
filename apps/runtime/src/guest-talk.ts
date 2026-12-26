@@ -8,8 +8,11 @@ import {
   ContractDecodeError,
   decodeCreateConversationRequest,
   decodeTalkRequest,
+  type JournaledSource,
   type ObjectId,
+  type ReplySource,
   type TalkCommandOutcome,
+  withoutEnd,
 } from "@clockgrove/contracts";
 import {
   constructTrustedExecutionContext,
@@ -20,6 +23,7 @@ import {
   ALOUD_THREAD,
   type PostgreSqlClient,
   PostgreSqlWorldOwnerReader,
+  type ResidentLines,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { visitorPolicyOf } from "./visitors.js";
@@ -140,6 +144,79 @@ function claimsByLine(text: string, sentences: number, first: Cut["first"]): num
     heard += solid(line);
     return Math.max(0, ...said.map(({ end, claims }) => (end <= heard ? claims : 0)));
   });
+}
+
+const spaced = (text: string) => text.replace(/\s+/gu, " ").trim();
+
+/** A source given aloud, and where the rest of it was said. */
+export interface SaidSource extends Omit<JournaledSource, "saidIn"> {
+  /** The earlier of these lines that said some of it. */
+  readonly lines: readonly number[];
+  /** Its claim is in none of these lines: the speaker answers for what they said before. */
+  readonly before?: true;
+}
+
+/**
+ * For each of `lines`, the sources whose words it finishes saying. One the reply holds beside its words
+ * and did not say aloud, as an authored line's, is left out: whoever was near did not hear it.
+ */
+export function sourcesSaid(
+  lines: readonly string[],
+  sources: readonly Pick<ReplySource, "claim" | "words" | "how">[],
+): readonly (readonly SaidSource[])[] {
+  const said = lines.map((): SaidSource[] => []);
+  let text = "";
+  const ends = lines.map((line) => {
+    text = spaced(`${text} ${line}`);
+    return text.length;
+  });
+  const saying = (start: number, end: number) =>
+    ends.flatMap((at, line) => (at > start && (ends[line - 1] ?? 0) < end ? [line] : []));
+  let from = 0;
+  for (const { claim, words, how } of sources) {
+    // "How do you know?" is answered with the claim, a colon and its source.
+    const claimed = withoutEnd(spaced(claim), ".!?");
+    const start = text.indexOf(claimed, from);
+    if (start >= 0) from = start + claimed.length;
+    const source = spaced(words);
+    const given = text.indexOf(source, from);
+    if (given < 0) continue;
+    const spoken = saying(given, given + source.length);
+    const last = spoken.at(-1)!;
+    const claiming = start < 0 ? [] : saying(start, from);
+    const all = new Set([...claiming, ...spoken]);
+    all.delete(last);
+    said[last]!.push({
+      claim,
+      words,
+      way: how.way,
+      lines: [...all],
+      ...(start < 0 && { before: true }),
+      ...(claiming.length > 1 && claiming.includes(last) && { endsClaim: true }),
+    });
+  }
+  return said;
+}
+
+/**
+ * The lines that said `claim`, as events: those the speaker's latest source for it already names, so that
+ * asking again never loses them, or else the ones among its last lines that together said it; undefined
+ * when none did.
+ */
+export function linesClaiming(
+  claim: string,
+  { lines, sourced }: ResidentLines,
+): readonly string[] | undefined {
+  const named = sourced.get(claim);
+  if (named) return named;
+  const claimed = spaced(claim);
+  for (let newest = 0; newest < lines.length; newest++)
+    for (let count = 1; count <= MAX_LINES && newest + count <= lines.length; count++) {
+      const said = lines.slice(newest, newest + count).reverse();
+      if (spaced(said.map(({ text }) => text).join(" ")) === claimed)
+        return said.map(({ eventId }) => eventId);
+    }
+  return undefined;
 }
 
 /**

@@ -876,6 +876,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "surface.carried-drained",
   "surface.repaired",
   "weather.changed",
+  "elements.changed",
   "weather.transitioned",
 ]);
 
@@ -1223,6 +1224,7 @@ export class LiveWorld implements LiveRows<WorldState> {
     using: (personaId) => this.#indexes.keys("persona", personaId).sort().map(this.#body),
     standing: (spaceId) => this.#indexes.keys("room", spaceId).sort().map(this.#body),
     all: () => this.#indexes.keys("visitor", "visitor").sort().map(this.#body),
+    instructed: () => this.#indexes.has("instructed", "active"),
     shared: () => this.#indexes.values("player") > 1,
     held: () => this.#possessions(this.#indexes.keys("held", "held")),
     heldBy: (holders) =>
@@ -1482,6 +1484,7 @@ export class LiveWorld implements LiveRows<WorldState> {
     for (const id of this.#indexes.keys("actor", "actor")) want(id);
     for (const id of this.#indexes.keys("portal", "portal")) want(id);
     if (seeds.timed === true) {
+      for (const fuel of (header.state as Partial<WorldState>).elements?.fuels ?? []) want(fuel.id);
       const walked = new Set<string>();
       for (const { movement, spaceId } of things.values())
         if (isRecord(movement) && movement.status === "active" && typeof spaceId === "string")

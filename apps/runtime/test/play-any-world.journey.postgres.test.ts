@@ -140,6 +140,10 @@ async function visit(call: Call, ada: string, ben: string) {
   const { latest } = await play("play_recap", {}, ben);
   expect(latest).toContainEqual(expect.objectContaining({ eventIds }));
 
+  // The notebook keeps who said what.
+  const { entries } = await play("play_notebook", {}, ben);
+  expect(entries).toContainEqual(expect.objectContaining({ kind: "told", said: "Up we go." }));
+
   const undone = await play("play_undo");
   expect(undone.outcome).toMatchObject({ status: "refused", code: "undo-not-allowed" });
   const left = await play("play_leave");
@@ -161,6 +165,7 @@ it("plays one pack as a town and as a private world with the same tools", {
   const { world, call } = await start("town", true, undefined, {
     time: "either",
     policy: ({ entities }) => ({
+      notebook: true,
       games: [RAMBLE],
       entities: entities.map((thing) => (thing.id === "beacon.desk" ? { ...thing, media } : thing)),
     }),
@@ -175,7 +180,7 @@ it("plays one pack as a town and as a private world with the same tools", {
   expect(friend).toMatchObject({ as: "play", world: own.world });
   expect(await visit(call, own.token, friend.token)).toEqual(town);
 
-  // Where time moves with play, every answer says so, and a player alone may let it pass.
+  // Where time moves with play, every answer says so, and a player may let it pass.
   const timed = { token: ben.token, entry: "invited", time: "play", key: "timed" };
   const alone = await answered(call, "play_start", timed, PLAY);
   expect(alone.may.act).toContainEqual({ kind: "sleep" });
@@ -183,9 +188,17 @@ it("plays one pack as a town and as a private world with the same tools", {
   const slept = await answered(call, "play_act", nap, PLAY);
   expect(slept.outcome).toMatchObject({ status: "committed" });
   expect(slept.outcome.simulationTime).toEqual(expect.any(String));
-  const { token } = await answered(call, "play_join", { invitation: alone.invitation }, PLAY);
+  // Beside others it is held until each has given their word, at the door or by the same act.
+  const joined = await answered(call, "play_join", { invitation: alone.invitation }, PLAY);
+  expect(joined.skipQuestion).toContain("Use `sleep` with allowSkip");
+  const { token } = joined;
   const together = (await answered(call, "play_look", { token }, PLAY)).may.act;
-  expect(together).not.toContainEqual({ kind: "sleep" });
+  expect(together).toContainEqual({ kind: "sleep" });
+  const held = await answered(call, "play_act", nap, PLAY);
+  expect(held.outcome.waitingFor).toEqual([joined.personaId]);
+  const word = { token, action: { kind: "sleep", allowSkip: true } };
+  expect((await answered(call, "play_act", word, PLAY)).outcome.allowSkip).toBe(true);
+  expect((await answered(call, "play_act", nap, PLAY)).outcome.waitingFor).toBeUndefined();
 
   // Someone new gets their token before a start they could repeat, so a repeat is the same world.
   const nobody = await call("play_start", { key: "mine" });

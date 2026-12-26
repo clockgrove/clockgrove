@@ -192,6 +192,8 @@ export interface StoredLearnedCognition {
 
 /** What the one kernel call decided: append its events and new state, or commit a rejected receipt. */
 export interface WorldCommandAppend {
+  /** Players who performed a joint physical act, as decided by the kernel. */
+  readonly jointPersonas?: readonly string[];
   readonly clockPolicy?: TimelineClockPolicy;
   /**
    * The committed act takes no time, whatever its kind does: an attempt no referee ruled on or that
@@ -200,6 +202,8 @@ export interface WorldCommandAppend {
   readonly takesNoTime?: true;
   readonly outcome: "committed" | "rejected";
   readonly visitorDenial?: string;
+  /** Event IDs retained in the journal but omitted from the triggering command's receipt. */
+  readonly privateResponses?: readonly string[];
   readonly referee?: RefereeEvidence;
   readonly mobility?: AuthorityDecisionInputs["mobility"];
   readonly events: readonly JournalEventDraft[];
@@ -376,6 +380,8 @@ export interface WorldCommandPorts {
   readonly behavior: WorldBehaviorSource;
   /** Whether a game's ending may stop this world; asked only of a pack with such an ending. */
   readonly mayStop?: () => Promise<boolean>;
+  /** The server's time, for how long a place ran slow before its game's ending stopped it. */
+  readonly wallTime?: () => bigint;
   /** When present and the world declares perception, a committed command computes its perceptions. */
   readonly perception?: WorldPerceptionSource;
   /** The pure kernel; `executeWorldKernel` unless a test supplies a counting double. */

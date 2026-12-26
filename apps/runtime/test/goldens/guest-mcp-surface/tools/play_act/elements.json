@@ -1,0 +1,51 @@
+{
+  "order": 90,
+  "description": "; pour a carried holder (objectId) onto the ground or into another thing (into), or hold a carried flame (objectId) to a thing (targetId)",
+  "acts": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "pour"
+        },
+        "objectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "into": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "objectId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "hold"
+        },
+        "objectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "objectId",
+        "targetId"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

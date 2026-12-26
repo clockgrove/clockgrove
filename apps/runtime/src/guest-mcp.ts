@@ -179,6 +179,8 @@ export async function handleGuestMcpRequest(
         call,
         program,
         shared,
+        // Charge each further act an exchange. The first already paid for the whole message.
+        nextAct: () => sharedPlay(guest, world, 0),
         gazette,
         cited,
         sent,

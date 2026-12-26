@@ -21,6 +21,8 @@ private-game engine. Use the tool on the right.
 | `wait_for_perceptions`, `view_perceptions` | `play_look`, `play_act` with `wait`, or [visitor events](visitor-events.md) |
 | `why`, `shared_open`, `shared_who_left` | `play_why` |
 | `recap` | `play_recap` |
+| `shared_notebook` | `play_notebook` |
+| `shared_sequence` | `play_act` once for each act, in order, up to the first not `committed` |
 | `hint` | `play_hint` |
 | `shared_games` | `play_games` |
 | `game_media`, `game_media_bring`, `shared_media`, `shared_media_bring` | `play_media` |

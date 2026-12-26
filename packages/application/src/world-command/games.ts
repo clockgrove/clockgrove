@@ -85,7 +85,7 @@ export function refusedAfterTheEnd(
  * The events of an act's receipt (`visitorCommand` its type, when a visitor's) without what the act did to the world's games: whoever may perceive
  * that does, wherever they stand, and the players read it (`shared_games`). A visitor's own `visitor.commons`
  * act on a game stays, without who anyone is beside their persona. The clock a game's ending paused is
- * the world's, never a visitor's; the time a visitor's own act took is theirs.
+ * the world's, never a visitor's; the time a visitor's own act took is theirs. Other players' schedules stay private.
  */
 export function withoutGames<
   Event extends { readonly type: string; readonly payload: unknown; readonly payloadHash: string },
@@ -96,8 +96,15 @@ export function withoutGames<
       : undefined;
   return events.flatMap((event) => {
     if (event.type === CLOCK_POLICY_CHANGED) {
-      const reason = isRecord(event.payload) ? event.payload.reason : undefined;
-      return visitorCommand === undefined || reason === visitorCommand ? [event] : [];
+      if (visitorCommand === undefined) return [event];
+      const change = event.payload;
+      if (!isRecord(change) || change.reason !== visitorCommand) return [];
+      if (change.clockPolicy === undefined) return [event];
+      const policy = decodeCanonicalNode(change.clockPolicy);
+      if (!isRecord(policy) || (!("shared" in policy) && !("skip" in policy))) return [event];
+      const { shared: _shared, skip: _skip, ...visible } = policy;
+      const payload = { ...change, clockPolicy: encodeCanonicalNode(visible) };
+      return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
     }
     const fact =
       event.type === VISITOR_COMMONS && isRecord(event.payload)
@@ -195,6 +202,7 @@ export function withGames(
   mayStop: boolean,
   perception: WorldCommandPerceptions | undefined,
   began: SimTimeMs,
+  wallTime?: () => bigint,
 ): WorldCommandAppend {
   // The state an act left, and a claim made of it, are handed over for its games alone.
   const { after, tried, ...act } = append;
@@ -234,12 +242,18 @@ export function withGames(
     const holder = thing(id)?.heldBy;
     return holder?.kind === "persona" && holder.personaId === personaId;
   };
+  const { principalId, worldMembershipId, personaId } = request.command.attribution;
   const settled = settleGames(
     policy.games,
     (live ? live.head : after!.state).games,
     { time, thing, visitors, holds, ...(tried && { tried: tried.fact }) },
     {
       from,
+      ...(principalId &&
+        worldMembershipId &&
+        personaId && {
+          actor: personOf({ principalId, worldMembershipId, personaId }),
+        }),
       ...(arrived !== undefined && {
         arrived: {
           person: arrived,
@@ -259,7 +273,7 @@ export function withGames(
 
   const { command, route } = request;
   if (route === undefined) throw new TypeError("a world command always has a route");
-  const { principalId } = command.attribution;
+
   const added: JournalEventDraft[] = [];
   const add = (type: string, payload: object, policyVersions: Record<string, string> = {}) =>
     added.push({
@@ -303,6 +317,7 @@ export function withGames(
           { type: "PauseWorld", schemaVersion: 1 },
           time,
           running.wallAnchor,
+          wallTime?.(),
         )
       : undefined;
   if (clockPolicy)

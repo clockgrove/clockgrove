@@ -126,6 +126,7 @@ import {
   previewMaterialTarget,
   type R2BucketLike,
   type R2ObjectEraser,
+  residentLinesBefore,
   type SelfCapabilityResult,
   sessionSelfResults,
   settlePreviewRun,
@@ -247,6 +248,7 @@ import { worldModelGateway } from "./model-gateway-choice.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import { moderationShadowPolicy } from "./moderation-shadow.js";
 import { sweepNewsSignals } from "./news-signals.js";
+import { readNotebook } from "./notebook.js";
 import {
   embeddingSentence,
   PostgreSqlAwaySummaryReader,
@@ -4632,6 +4634,21 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorLeft(scope, context, target, before),
           );
         },
+        notebook: async (scope, context, query) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          await livedThrough(scope, context);
+          return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            readNotebook(
+              client,
+              composeWorldOwnerReader(env, client),
+              composeArtifactStore(env, client),
+              scope,
+              context,
+              query,
+            ),
+          );
+        },
         // A shared guest plays only the live timeline it was admitted to.
         guestPerceptions: (scope, context, again) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
@@ -4662,6 +4679,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         plainLine: (scope, context, actorId) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readPlainLine(client, worldAuthorization(context), scope, actorId),
+          ),
+        saidBefore: (context, said, actorId, claims) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            residentLinesBefore(client, worldAuthorization(context), said, actorId, claims),
           ),
         authoredSensitiveValues: (scope, context) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>

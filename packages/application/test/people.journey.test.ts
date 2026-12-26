@@ -4,7 +4,7 @@
 //   acts to a living world, give what the private game gave: two lift, carry and set down a chest as one
 //   act, and what is read or worked out is taught on by one act to visitors and characters; work tires a
 //   visitor until world time rests them; each act's journal replays to the same state; and residents
-//   perceive a lift once, by all who did it
+//   perceive a lift once, by all who did it. Pack rules govern bodies while players step out.
 import { decodeCanonicalNode, decodeOpaqueId } from "@clockgrove/contracts";
 import {
   createWorldState,
@@ -17,9 +17,12 @@ import {
 import {
   createDeterministicIdSource,
   createWorldSchedules,
+  decideVisitorAction,
   emptyVisitorSenses,
   initializeNamedRandomStreams,
+  returnBody,
   serializeNamedRandomState,
+  stepOutBody,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -44,11 +47,14 @@ import {
 } from "../../world-pack-sdk/src/index.js";
 import {
   changesWorld,
+  createTimelineClockPolicy,
   decodeStoredPartitionDocument,
   executeWorldCommand,
   LivePartition,
   replayVisitorEvent,
+  type TimelineClockPolicy,
   visitorsJudged,
+  visitorView,
   type WorldCommandAppend,
 } from "../src/index.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
@@ -132,7 +138,12 @@ async function living(
   let state: WorldState = born;
   let acts = 0;
 
-  async function act(who: Player | "beacon.pilot", type: string, payload: object) {
+  async function act(
+    who: Player | "beacon.pilot",
+    type: string,
+    payload: object,
+    clockPolicy?: TimelineClockPolicy,
+  ) {
     const byCharacter = who === "beacon.pilot";
     const persona = byCharacter ? "nobody" : PLAYERS[who];
     const identity = {
@@ -214,6 +225,10 @@ async function living(
         journal: {
           async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
             const bodies = (state.visitors ?? []).filter(({ spaceId }) => spaceId !== null);
+            // As in the journal, standing responses need the complete state after the triggering act.
+            const standing = bodies.filter(
+              (body) => body.standing && "instruction" in body.standing,
+            );
             const live = new LivePartition(document as never);
             const anchor = bodies.find(({ personaId }) => personaId === persona)?.spaceId ?? null;
             const command = {
@@ -223,8 +238,9 @@ async function living(
             } as never;
             const led = visitorsJudged(command, state.lifts, visitorsOf(state));
             append = step({
+              clockPolicy,
               document,
-              live,
+              ...(standing.length ? {} : { live }),
               schedules: document.schedules,
               coveredHeadSequence: 0n,
               revision: state.revision,
@@ -233,7 +249,10 @@ async function living(
               visitorSenses: emptyVisitorSenses,
               visitorListeners: bodies,
               visitorRoles: Object.fromEntries(
-                led.map((body) => [visitorKey(body), roles[body.personaId] ?? []]),
+                [...led, ...standing].map((body) => [
+                  visitorKey(body),
+                  roles[body.personaId] ?? [],
+                ]),
               ),
               holdings: {
                 possessions: state.entities.flatMap(({ objectId, heldBy }) =>
@@ -266,6 +285,7 @@ async function living(
     const result = append.stableResult as { refusal?: { code: string; reason: string } };
     return {
       ...result,
+      clock: append.clockPolicy,
       code: result.refusal?.code,
       told,
       types: append.events.map((event) => event.type),
@@ -288,6 +308,21 @@ async function living(
   }
   return {
     act,
+    policy,
+    state: () => state,
+    stepOut(leader?: Player) {
+      state = stepOutBody(
+        state,
+        this.body("bo")!,
+        decodeOpaqueId("departure", "EventId"),
+        policy,
+        leader && this.body(leader),
+      );
+    },
+    back() {
+      state = returnBody(state, this.body("bo")!);
+    },
+    now: () => state.simulationTime,
     join: (who: Player) => act(who, "visitor.join", {}),
     /** The recorded input as it stands, sent by the player who made it. */
     play: ([who, action]: readonly [Player, GameAction]) => act(who, ...sent(action)),
@@ -329,6 +364,128 @@ const lifting = (policy: Policy) => ({
   entities: policy.entities.map((entity) =>
     entity.id === "beacon.pilot" ? { ...entity, manner: { heeds: ["lift", "teach"] } } : entity,
   ),
+});
+
+it("charges both bearers from when the other bearer is free", async () => {
+  const world = await living(lifting, CARRIED);
+  for (const who of ["ada", "bo"] as const) await world.join(who);
+  await world.play(LIFT_PLAYTEST.ask);
+  await world.play(LIFT_PLAYTEST.accept);
+  const start = world.now();
+  world.later(60000n);
+  const now = world.now();
+  const genesis = {
+    epoch: start,
+    wallEpoch: "1970-01-01T00:00:00.000Z",
+    simulationMillisecondsPerWallMillisecond: 1,
+    decisionIntervalMs: 100n,
+    time: "play" as const,
+  };
+  const { clock } = await world.act(
+    "ada",
+    "visitor.move",
+    { exit: "north" },
+    {
+      ...createTimelineClockPolicy(genesis, now, 0n),
+      shared: { start, busy: [{ personaId: PLAYERS.bo, until: now }] },
+    },
+  );
+  const until = now + 60000n;
+  expect(clock?.simulationAnchor).toBe(until);
+  expect(clock?.shared).toEqual({
+    start: now,
+    busy: [PLAYERS.bo, PLAYERS.ada].map((personaId) => ({ personaId, until })),
+  });
+});
+
+it("keeps a body live, removes it from play or follows a named friend under the pack rule", async () => {
+  for (const mode of ["live", "out", "follow"]) {
+    const world = await living((policy) => ({ ...lifting(policy), steppedOutBody: mode }), CARRIED);
+    await world.join("ada");
+    await world.join("bo");
+    if (mode === "out") {
+      await world.play(LIFT_PLAYTEST.ask);
+      await world.play(LIFT_PLAYTEST.accept);
+      expect(world.lifts()).toMatchObject([{ up: true }]);
+    }
+    world.stepOut(mode === "follow" ? "ada" : undefined);
+    const bo = world.body("bo")!;
+    expect(bo.steppedOut?.mode).toBe(mode);
+    if (mode === "out") {
+      expect(world.lifts()).toBeUndefined();
+      expect(visitorView(world.state(), world.body("ada")!, []).beside).toEqual([]);
+      expect(
+        visitorView(world.state(), { ...bo, watchesFrom: world.body("ada")!.spaceId! }, []),
+      ).toMatchObject({
+        anchor: null,
+        beside: [],
+        possessions: [],
+        senses: { burning: [], discoveries: [], crossings: [] },
+      });
+      expect((await world.play(LIFT_PLAYTEST.ask)).code).toBe("not-present");
+      expect(
+        decideVisitorAction(world.policy, bo.spaceId, { kind: "move", exit: "north" }),
+      ).toMatchObject({ ok: false, code: "not-joined" });
+    }
+    await world.play(LIFT_PLAYTEST.north);
+    expect(world.body("ada")?.spaceId).toBe("beacon.gallery");
+    expect(world.body("bo")?.spaceId).toBe(
+      mode === "out" ? null : mode === "follow" ? "beacon.gallery" : "beacon.hall",
+    );
+    expect(world.body("bo")?.steppedOut?.mode).toBe(mode);
+    world.back();
+    expect(world.body("bo")?.steppedOut).toBeUndefined();
+    expect(world.body("bo")?.standing).toBeUndefined();
+    expect(world.body("bo")?.spaceId).toBe(mode === "follow" ? "beacon.gallery" : "beacon.hall");
+    if (mode === "out") {
+      await world.act("bo", "visitor.mobility", {
+        action: { kind: "pickup", objectId: "beacon.hammer" },
+      });
+      expect(world.thing("beacon.hammer")?.heldBy).toEqual({
+        kind: "persona",
+        personaId: PLAYERS.bo,
+      });
+      world.stepOut();
+      expect(world.thing("beacon.hammer")?.heldBy).toBeUndefined();
+    }
+  }
+});
+
+it("keeps following after a rousing event while stepped out", async () => {
+  const world = await living(
+    (policy) => ({
+      ...lifting(policy),
+      steppedOutBody: "follow",
+      rousing: [{ event: "lift.asked", text: "Someone needs help." }],
+    }),
+    CARRIED,
+  );
+  await world.join("ada");
+  await world.join("bo");
+  world.stepOut("ada");
+  expect((await world.play(LIFT_PLAYTEST.ask)).types).toEqual(["lift.asked"]);
+  await world.play(LIFT_PLAYTEST.north);
+  expect(world.body("bo")?.spaceId).toBe("beacon.gallery");
+});
+
+it("steps out live when no leader is named or the leader has left the room", async () => {
+  const world = await living(
+    (policy) => ({ ...lifting(policy), steppedOutBody: "follow" }),
+    CARRIED,
+  );
+  await world.join("bo");
+  world.stepOut();
+  expect(world.body("bo")?.steppedOut).toEqual({ mode: "live", cause: "departure" });
+  world.back();
+  await world.join("ada");
+  await world.play(LIFT_PLAYTEST.north);
+  expect(world.body("ada")?.spaceId).toBe("beacon.gallery");
+  world.stepOut("ada");
+  expect(world.body("bo")?.steppedOut).toEqual({ mode: "live", cause: "departure" });
+  expect(world.body("bo")?.standing).toBeUndefined();
+  world.back();
+  expect(world.body("bo")?.steppedOut).toBeUndefined();
+  expect(world.body("bo")?.spaceId).toBe("beacon.hall");
 });
 
 it("plays the recorded lift on the living path: two carry a chest as one until either lets go", async () => {

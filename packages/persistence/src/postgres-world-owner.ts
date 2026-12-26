@@ -545,7 +545,8 @@ export class PostgreSqlWorldOwnerReader {
     );
     const metadata = await withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
-        `SELECT asset_manifest_hash,migration_set_hash,authoring_declarations FROM clockgrove_birth.pack_artifacts
+        `SELECT asset_manifest_hash,migration_set_hash,
+                authoring_declarations - 'openingRun' AS authoring_declarations FROM clockgrove_birth.pack_artifacts
          WHERE tenant_id=$1 AND pack_id=$2 AND pack_version=$3 AND content_hash=$4`,
         [scope.tenantId, installed.packId, installed.packVersion, installed.contentHash],
       );

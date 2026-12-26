@@ -23,11 +23,12 @@ otherwise every tool here answers `guests-not-shared`, and only the [older tools
 | Tool | What it does |
 | --- | --- |
 | `play_start {token?, entry?, time?, key?}` | starts, enters a [private world](../private-worlds.md) and gives its `invitation`; repeating `token` and `key` gives the same one; `key` alone gives a token |
-| `play_join {token?, invitation?, worldId?}` | enters by an [invitation](../../world-and-play.md#invitation) or a `worldId`, or, with neither, joins the town; with a `token` from before, comes back as the same visitor |
+| `play_join {token?, invitation?, worldId?, allowSkip?}` | enters by an [invitation](../../world-and-play.md#invitation) or a `worldId`, or, with neither, joins the town; with a `token` from before, comes back as the same visitor; `allowSkip` lets others [skip ahead](../time-with-play.md#waiting) without them |
 | `play_invite {kind?}` | a new invitation, to `play` or to `watch`, in place of the last of its kind |
 | `play_look {placeId?, plot?}` | the place, its exits, things and people, what the player carries, and with `plot` a [plot](../../../packages/kernel/docs/commons.md#visitor-plots) |
 | `play_act {words}` or `{action}`, with `key?` | one act, in the player's own [words](../visitor-anchors.md) or as data |
 | `play_recap {}` | where the player is, their games and the last 20 things they perceived |
+| `play_notebook {about?, before?}` | their [notebook](../notebook.md): what they perceived and were told, and by whom |
 | `play_hint {level?, gameId?}` | help with a game: `nudge` (the default), `pointer`, `answer` |
 | `play_why {eventIds?, day?, thing?, before?}` | the recorded causes of what they perceived, by default the last of it; or who left a `thing` |
 | `play_games {}` | the state of their games: players, score and what would end each |
@@ -38,20 +39,21 @@ otherwise every tool here answers `guests-not-shared`, and only the [older tools
 [`gazette {day}`](../gazette.md), [`news`](../world-news.md), and `make_pass` and `use_pass`
 ([another app](../private-games/carry-on.md)) go with them.
 
-[word-budget]: # (287)
+[word-budget]: # (312)
 
 ## Every answer
 
 - `time` says how time moves there: `moves` is `own` when it goes by itself whether or not anyone acts,
   `running` is false while it is paused, and `speed` is the world's milliseconds in each real one. It is
-  `play` when [only acts move it](../time-with-play.md), and then there is no `speed`.
+  `play` when [only acts move it](../time-with-play.md), and then there is no `speed`. `placeSpeedPercent` is how
+  much of `speed` a place that [can't keep up](../runtime-world-commands.md#a-place-that-cant-keep-up) runs at.
 - `may` says what the player may do now. `may.act` lists acts as `play_act` takes them in `action`, with
   the ids the world knows; the player fills in the rest, such as `text`. It is empty once they left, and
   only waiting is open to someone who watches. `may.undo` says whether an act can be taken back.
 - `unobserved` stands in place of both when they could not be read, or while the world still lives through
   the time an act took (`world_catching_up`). The rest of the answer holds.
 
-[word-budget]: # (143)
+[word-budget]: # (157)
 
 ## Acting
 
@@ -61,11 +63,15 @@ after three failures: pass its `retry` alone within five minutes, or a talk's wo
 A repeated `key` returns its first answer; the same key with another act is refused. All rulings by an AI say so
 (`outcome.ruling`).
 
+For several acts in one message, send each in order with a `key` of its own, and stop at the first that is not
+`committed`. Say which acts were done and which were not.
+
 The acts, by `kind`, are in the tool's own schema: `go`, `say`, `emote`, `whisper`, `attempt`, `wait`;
 [`talk`](../guest-talk.md); [`examine`](../../../packages/kernel/docs/examining.md);
 [`carry`, `use` and `ask`](../../../packages/kernel/docs/characters.md);
 [`order`](../../../packages/kernel/docs/orders.md), which sends a character somewhere;
-[`sleep`](../time-with-play.md#waiting), where time moves with play;
+[`sleep`](../time-with-play.md#waiting), where time moves with play: beside others it is held, and `waitingFor`
+names whose word is missing;
 [`bring`, `play`, `write`, `tear` and `reply`](../media-desk.md#bringing-it-into-the-world); and those below.
 
 Each call delivers what the player perceived since the last: [descriptions](../scene-protocol.md) in
@@ -73,15 +79,16 @@ Each call delivers what the player perceived since the last: [descriptions](../s
 (`{category, text|speech, eventIds}`; joins and moves add `personId` and `placeId`). Pending and refused acts,
 recaps, hints and `play_why` consume none of it.
 
-[word-budget]: # (156)
+[word-budget]: # (202)
 
 ## Commons, amounts and owners
 
 Acts [build, make, vote, farm, trade, teach and lift](../../../packages/kernel/docs/commons.md#on-a-live-world),
-handle [amounts](../../../packages/domain/docs/amounts.md#visitors), and say
+handle [amounts](../../../packages/domain/docs/amounts.md#visitors), pour and heat
+[materials](../../../packages/kernel/docs/elements.md), and say
 [whose a thing is](../../../packages/domain/docs/ownership.md).
 
-[word-budget]: # (22)
+[word-budget]: # (26)
 
 ## Games
 

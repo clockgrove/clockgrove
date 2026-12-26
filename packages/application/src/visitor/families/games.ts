@@ -50,7 +50,13 @@ export const gamesFamily: VisitorFamily<"games"> = {
   decode({ payload }) {
     if (!holdsOnly(payload, "action")) return undefined;
     const commons = decodeAction<GameAction>(
-      GAME_ACTION_FIELDS,
+      isRecord(payload.action) && "sideId" in payload.action
+        ? {
+            ...GAME_ACTION_FIELDS,
+            "game-start": ["game", "sideId"],
+            "game-invite": ["gameId", "personaId", "sideId"],
+          }
+        : GAME_ACTION_FIELDS,
       payload.action,
       (_field, value) => typeof value === "string",
     );
