@@ -83,6 +83,7 @@ export function decideDamage(policy:InstalledMap,current:MobilityState,visitor:V
      const {containerId,...loose}=child.containment!;
      return {...child,pose:thing.pose,spaceId:thing.spaceId,containment:containerId===id?loose:child.containment!};
    }));
+   return undefined;
  }
 
  function use(action: Extract<DamageAct,{toolId:ObjectId}>){
