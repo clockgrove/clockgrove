@@ -6,7 +6,7 @@ plain words that work once, for ten minutes. Unlike an
 
 - `POST /v1/private-games/passes` with the guest's token and `{"gameId"?}` answers
   `{pass, expiresAt}` (ISO time). With `gameId` the pass carries them into that game; without it,
-  into the world's shared space ([guest shared play](../mcp/guest-shared-play.md)). Each guest has one
+  into the world's shared space ([guest play](../mcp/guest-play.md)). Each guest has one
   live pass, so a new one replaces the last. Only a digest is stored. Refusals: 401
   `invalid-token`; 403 `not-a-guest` for a visitor of another trusted issuer, who signs in to the
   other app instead; 404 `unknown-game` for a game they are not in; 403 `guests-not-shared`

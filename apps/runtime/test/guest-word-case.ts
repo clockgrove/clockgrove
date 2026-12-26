@@ -32,6 +32,7 @@ export type FamilyWords =
       readonly things?: Readonly<Record<string, object>>;
       /** What else the lighthouse's policy must say for it. */
       readonly policy?: object;
+      readonly behavior?: object;
       readonly stacks?: Readonly<Record<string, readonly [string, number]>>;
       readonly facts?: readonly object[];
       /** Other words of its own the journey says, and what the stub picks for them. */

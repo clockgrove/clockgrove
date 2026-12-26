@@ -311,7 +311,9 @@ incarnation is refused. A fenced owner never claims again. A native owner keeps 
 flight; each new admission deletes the partition's other receipts.
 
 Runnable work leaves one near-term alarm; otherwise the alarm maps the next simulation deadline at
-the committed speed. Paused or exhausted owners keep no polling alarm. A recovery alarm is installed
+the committed speed. An earlier [game deadline](../../packages/domain/docs/game-turns.md)
+wakes the owner at its wall time even in an empty place or a world that moves with play.
+Paused or exhausted owners keep no polling alarm. A recovery alarm is installed
 before canonical work, so an interruption after commit retries from committed state. A database
 failure never rolls back an earlier committed chunk or admission.
 

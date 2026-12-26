@@ -194,7 +194,7 @@ function boundCognition(entries: readonly CognitionEntry[]): readonly CognitionE
 }
 
 /** The actor's effective, bounded scripted plus learned entries at `time`, as a decision reads them. */
-function effectiveCognition(
+export function effectiveCognition(
   state: WorldState,
   actor: WorldEntity,
   time: SimTimeMs,

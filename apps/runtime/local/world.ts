@@ -178,6 +178,7 @@ export interface LocalWorldOptions {
   readonly qualificationTenants?: readonly string[];
   /** Receives each line the Worker logs, instead of the console. */
   readonly onRuntimeLog?: ((message: string) => void) | undefined;
+  readonly mediaSearch?: { readonly url: string; readonly key: string };
   /** Turns the media desk on: `MEDIA_DESK` and the world's signing key (docs/protocols/media-desk.md). */
   readonly mediaDesk?: { readonly desk: object; readonly signingKey: object } | undefined;
 }
@@ -831,6 +832,14 @@ export async function runLocalWorld(
                   : {}),
                 CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
                 SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
+                ...(options.mediaSearch && {
+                  MEDIA_SEARCH: JSON.stringify({
+                    url: options.mediaSearch.url,
+                    tenantId: scope.tenantId,
+                    worldId: scope.worldId,
+                  }),
+                  MEDIA_SEARCH_KEY: options.mediaSearch.key,
+                }),
                 ...(options.mediaDesk && {
                   MEDIA_DESK: JSON.stringify(options.mediaDesk.desk),
                   MEDIA_DESK_SIGNING_JWK: JSON.stringify(options.mediaDesk.signingKey),

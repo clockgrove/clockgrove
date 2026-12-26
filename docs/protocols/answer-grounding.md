@@ -124,3 +124,13 @@ behind a source it repeated, is forgotten or its media deleted. A replay or retr
 
 A reply [said aloud](guest-talk.md) also puts in its journaled line each claim it said, with the words of its
 source and its `way`, all of which were heard. It leaves out the `tellerId`. `saidIn` names the earlier lines that said some of it, by event id, and `endsClaim` says that this line said the rest of the claim.
+
+## Hearing a memory
+
+A source that says what nonverbal sound the speaker heard can carry `memory`. It names
+the witness, effect, duration in milliseconds, distance in exits and compass bearing when
+known. The perception fixes these when the event happens. A later move or change of exits
+doesn't change them. No maker, target, room or private recording goes with the cue.
+
+After an opted-in game ends, each character in a player's knowledge review can carry
+`sounds`, those cues with their simulation millisecond `at` up to the ending.

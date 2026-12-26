@@ -25,7 +25,7 @@ sensitive-looking detail keeps no bytes; a call that takes such a key over answe
 Only one call with a shared key runs at a time: the first lookup claims the key, and a repeat that
 finds it claimed waits up to 30 seconds (the perceptions wait limit) for the first answer, else
 answers `pending` code `action-running`. A guest request may work under a claim for five
-minutes, the `shared_retry` window of a pending command (`GUEST_ACTION_REQUEST_MS`). The store
+minutes, the retry window of a pending command (`GUEST_ACTION_REQUEST_MS`). The store
 enforces that limit: past it, the holder is refused its bytes step and its check just before it
 observes, so it neither submits nor reads perceptions again. The claim lasts one minute longer
 (`GUEST_ACTION_CLAIM_MS`), so a holder whose claim has run out is a request that has already

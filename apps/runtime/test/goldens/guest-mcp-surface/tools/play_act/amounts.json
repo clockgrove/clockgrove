@@ -1,0 +1,121 @@
+{
+  "order": 40,
+  "description": "; or handle what comes in amounts, such as logs or sheep, in your hands or lying loose here (`objectId`): divide some off, join one amount with another, single one out as an individual, give some to someone here, or make a thing `makes` lists from what you hold",
+  "acts": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "amount-divide"
+        },
+        "objectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "kind",
+        "objectId",
+        "quantity"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "amount-join"
+        },
+        "objectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "withObjectId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "objectId",
+        "withObjectId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "amount-single"
+        },
+        "objectId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "objectId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "amount-give"
+        },
+        "objectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "objectId",
+        "quantity",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "amount-make"
+        },
+        "recipeId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "times": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "kind",
+        "recipeId",
+        "times"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

@@ -628,6 +628,7 @@ const WORDS_SERVICE = {
 export async function mediaNotice(
   view: BringingView | undefined,
   expires?: true,
+  searchable = false,
 ): Promise<MediaNotice> {
   const photo = bringable(view, "photo");
   const sound = bringable(view, "sound");
@@ -647,6 +648,14 @@ export async function mediaNotice(
       ...(photo ? PHOTO_SERVICES : []),
       ...(sound ? SOUND_SERVICES : []),
       ...(photo || sound ? [WORDS_SERVICE] : []),
+      ...(searchable
+        ? [
+            {
+              service: "GroveIndex and the search model the owner chooses",
+              does: "indexes the checked words of things you bring so visitors can find things they could see. Deleting also removes the indexed words and times on synchronization.",
+            },
+          ]
+        : []),
     ],
     deleting: [
       ...(expires
@@ -1042,6 +1051,7 @@ export interface DeskAccess {
 
 /** The world's media desk: its signer, its store of items and the desk's erase route. */
 export interface MediaDeskPort extends DeskAccess {
+  searchable?(scope: RuntimeScope): boolean;
   /** `open` when the world's space is open to strangers, else `invited`. */
   mode(scope: RuntimeScope, context: TrustedExecutionContext): Promise<WorldMode>;
   /** The pack's bringing rules as the deployment's cap lowers them; undefined, none. */
@@ -1385,9 +1395,8 @@ async function makeTurnMedia(
   const picture = kind === "picture";
   const response = await desk.fetch(`${desk.url}/${picture ? "pictures" : "sounds"}`, {
     method: "POST",
-    redirect: "error",
     headers: { authorization: `Bearer ${settings.mediaPass}`, "content-type": "application/json" },
-    body: JSON.stringify({ answer }),
+    body: JSON.stringify(picture && show ? { answer, format: "png" } : { answer }),
   });
   if (!response.ok)
     return [
@@ -1404,17 +1413,11 @@ async function makeTurnMedia(
   if (typeof description !== "string" || !description.trim()) return [missing(kind)];
   const text = words(`${picture ? "Picture description" : "Clip transcript"}: ${description}`);
   if (!show) return [text, missing(kind, MEDIA_REFUSAL_SENTENCES.client_cannot)];
-  const data =
-    picture && typeof body.svg === "string" && body.svg.trim()
-      ? Buffer.from(body.svg).toString("base64")
-      : !picture && body.type === "audio/mpeg"
-        ? body.audio
-        : undefined;
-  if (typeof data !== "string" || !data || data.length > MAX_ENCODED) return [text, missing(kind)];
-  return [
-    text,
-    { type: picture ? "image" : "audio", mimeType: picture ? "image/svg+xml" : "audio/mpeg", data },
-  ];
+  const mimeType = picture ? "image/png" : "audio/mpeg";
+  const data = picture ? body.image : body.audio;
+  if (body.type !== mimeType || typeof data !== "string" || !data || data.length > MAX_ENCODED)
+    return [text, missing(kind)];
+  return [text, { type: picture ? "image" : "audio", mimeType, data }];
 }
 
 export async function renderTurn(
@@ -1427,7 +1430,7 @@ export async function renderTurn(
   const kinds: TurnKind[] = [];
   if (choices.pictures) kinds.push("picture");
   if (choices.sound) kinds.push("ambient_sound");
-  if (!desk) return kinds.map((kind) => missing(kind, "This game's media desk is off."));
+  if (!desk) return kinds.map((kind) => missing(kind, "The media desk is off."));
   const controller = new AbortController();
   const { signal } = controller;
   const timer = setTimeout(() => controller.abort(), TURN_WAIT_MS);
@@ -1436,7 +1439,8 @@ export async function renderTurn(
   );
   const bounded: DeskAccess = {
     ...desk,
-    fetch: (url, init) => desk.fetch(url, { ...init, signal, redirect: "error" }),
+    // Never followed: a redirect is no answer (`ok` is false). Workers know no `redirect: "error"`.
+    fetch: (url, init) => desk.fetch(url, { ...init, signal, redirect: "manual" }),
   };
   try {
     // The adapter consumes the requested forms for their words. Only the app's
@@ -1791,7 +1795,7 @@ export async function answerMedia(
   if (route === "status" || route === "consent") {
     // The notice as the rules stand now; a yes to other words is no yes.
     const bringing = await port.bringing(scope, context);
-    const notice = await mediaNotice(bringing, port.expires);
+    const notice = await mediaNotice(bringing, port.expires, port.searchable?.(scope));
     if (route === "consent") {
       if (input.agree === false)
         await port.uploads((store) => store.withdraw(authorization, scope));
@@ -1818,7 +1822,7 @@ export async function answerMedia(
     const kind = input.kind as MediaKind;
     const view = await port.bringing(scope, context);
     // Nothing is taken before the player said yes to the notice as it stands now.
-    const notice = await mediaNotice(view, port.expires);
+    const notice = await mediaNotice(view, port.expires, port.searchable?.(scope));
     const agreed = await port.uploads((store) => store.agreed(authorization, scope));
     if (agreed !== notice.version) return notTaken("media_consent_needed");
     // Only a kind the world's bringing rules let members bring is taken, and the world's request

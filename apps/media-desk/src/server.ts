@@ -7,6 +7,7 @@ import type { ReadableStream as WebStream } from "node:stream/web";
 import { type Desk, MAX_BYTES, type PassHolder } from "./desk.js";
 import { notebookBoard } from "./picture/board.js";
 import type { Paintings, Pictures, Sounds, WhyStrips } from "./picture/index.js";
+import { png } from "./picture/paint.js";
 import type { Radio } from "./radio/play.js";
 import { REFUSAL_STATUS, type Refusal } from "./refusals.js";
 
@@ -307,6 +308,15 @@ export function createDeskServer(
     const made = pictures.picture(body.answer, body.before, body.seen);
     if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
     if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });
+    if (body.format === "png") {
+      const bytes = await png({ bytes: Buffer.from(made.svg), type: "image/svg+xml" });
+      return send(response, 200, {
+        type: "image/png",
+        image: Buffer.from(bytes).toString("base64"),
+        alt: made.alt,
+        view: made.view,
+      });
+    }
     send(response, 200, { type: "image/svg+xml", svg: made.svg, alt: made.alt, view: made.view });
   }
 
@@ -383,9 +393,14 @@ export function createDeskServer(
     const gone = new AbortController();
     response.on("close", () => gone.abort());
     const asked = { answer: body.answer, world: body.world, before: body.before };
-    const made = alone
-      ? await plays.ambience(asked, gone.signal)
-      : await plays.play(passHolder, asked, gone.signal);
+    const made =
+      alone && body.memory !== undefined
+        ? Object.keys(body).length === 1
+          ? await plays.memory(body.memory, gone.signal)
+          : "invalid"
+        : alone
+          ? await plays.ambience(asked, gone.signal)
+          : await plays.play(passHolder, asked, gone.signal);
     if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
     if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });
     send(response, 200, made);

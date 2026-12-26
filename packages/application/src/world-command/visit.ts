@@ -53,6 +53,7 @@ export { perceptionNames } from "./reads/perception.js";
 export interface Visit {
   readonly admitted: AdmittedVisitorAct;
   readonly installed: InstalledVisitorPolicy;
+  readonly wallTime?: () => bigint;
   readonly accountEvidence?: WorldCommandPorts["accountEvidence"];
   readonly referee: WorldCommandPorts["referee"];
   /** The room the act was chosen in, when it holds only there. */
@@ -271,7 +272,7 @@ export function runVisit(
     ? { ...act, carried: carriedBy(carried.family, carried.decide(anchor, act), actAt) }
     : act;
   const run = () => {
-    const append = playingGame(sent, timed, () => family.run(sent, decided));
+    const append = playingGame(sent, timed, () => family.run(sent, decided), visit.wallTime);
     return ended && append.outcome === "committed" ? perceived(append) : append;
   };
   // A response happens during the triggering step, without advancing the clock again.

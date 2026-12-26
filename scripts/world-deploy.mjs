@@ -16,7 +16,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { maskedOutput } from "./check-secrets.mjs";
-import { assertProvisionableWorld, modelGatewaySecrets, runDeployment } from "./ci/deploy.mjs";
+import {
+  assertProvisionableWorld,
+  mediaSearchBindings,
+  modelGatewaySecrets,
+  runDeployment,
+} from "./ci/deploy.mjs";
 import { deployScope } from "./ci/deployment-authority.mjs";
 import { root } from "./ci/evidence.mjs";
 import { mcpAppsReport, readMcpApps } from "./ci/mcp-apps-deploy.mjs";
@@ -104,7 +109,8 @@ export async function planWorldDeploy({ world: directory, environment }) {
   modelGatewaySecrets(config, secrets, process.env);
   assertMediaDeskReady(config, secrets, process.env);
   const deskFiles = await mediaDeskWorldFiles(config, world.directory);
-  await assertProvisionableWorld(world.directory);
+  const pack = await assertProvisionableWorld(world.directory);
+  mediaSearchBindings(config, secrets, process.env, pack.world);
   const apps = await readMcpApps(config, world.directory, wrangler);
   // Neither reads the other's output: build the candidate and plan the environment together. Both
   // settle before any failure is reported, so a failed plan never exits under a running build,

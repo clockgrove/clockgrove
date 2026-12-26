@@ -46,9 +46,11 @@ import "./shared-media.js";
 import "./shared-media-send.js";
 import "./shared-media-bring.js";
 import "./shared-media-delete.js";
+import "./shared-media-search.js";
 import "./pass.js";
 import "./private-world.js";
 import "./shared-stand.js";
 import "./shared-sequence.js";
+import "./play.js";
 
 export { type GuestTool, type GuestToolContext, guestTools } from "./registry.js";

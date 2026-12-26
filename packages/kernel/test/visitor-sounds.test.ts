@@ -45,8 +45,11 @@ it("carries a visitor's sound by its loudness and what lies between", async () =
     at("undeclared", "zone"),
   ]);
   const { state } = partition;
-  const heard = (kind: VisitorSoundKind, { range = 5, dark = false, from = "zone" } = {}) => {
-    const { witnesses, saw, faint } = heardVisitorSound(kind, {
+  const audience = (
+    kind: VisitorSoundKind,
+    { range = 5, dark = false, from = "zone", reduce = false } = {},
+  ) =>
+    heardVisitorSound(kind, {
       state,
       spaceId: from as SpaceId,
       personaId: "singer" as WorldPersonaId,
@@ -73,10 +76,15 @@ it("carries a visitor's sound by its loudness and what lies between", async () =
             { observerId: "blind", modality: "sight" },
             { observerId: "deaf", modality: "sound" },
           ],
-          access: [],
+          access: reduce ? [{ observerId: "beside", effect: "reduce" }] : [],
         },
       } as never,
     });
+  expect(audience("hum", { reduce: true }).faint).toEqual([
+    { actorId: "beside", spaceId: "zone", distance: 0 },
+  ]);
+  const heard = (...args: Parameters<typeof audience>) => {
+    const { witnesses, saw, faint } = audience(...args);
     return [witnesses, saw, faint.map(({ actorId, spaceId }) => `${actorId}@${spaceId}`)];
   };
   const near = [["beside", "blind"], ["beside"]];

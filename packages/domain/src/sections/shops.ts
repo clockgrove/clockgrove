@@ -1,7 +1,11 @@
+import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
-import { amountKind } from "../amounts.js";
+import { DomainValidationError } from "../actor-process.js";
+import { amountKind, changeAmounts } from "../amounts.js";
 import { materialQuantitySchema, resourceKindSchema } from "../components/catalog/index.js";
 import { EnvironmentValidationError } from "../environment/environment.js";
+import type { ContainmentEventData } from "../events/containment-events.js";
+import { declare } from "../events/declaration.js";
 import type { WorldSection } from "../section.js";
 
 // Same id and catalog bounds as amounts, keeping a scan of posted stock small.
@@ -10,27 +14,104 @@ const id = z
   .min(1)
   .max(512)
   .refine((value) => value.trim() === value);
+const positive = materialQuantitySchema.refine((price) => price > 0);
+const pricing = z
+  .strictObject({
+    inputId: id,
+    lowAt: materialQuantitySchema,
+    replacementCost: positive,
+    beliefRef: id.refine((ref) => ref.startsWith("scripted:")),
+    premium: positive,
+    reason: id,
+  })
+  .readonly();
 const listing = z
   .strictObject({
     actorId: id,
     stockId: id,
-    unitPrice: materialQuantitySchema.refine((price) => price > 0),
+    unitPrice: positive,
+    pricing: pricing.optional(),
   })
   .readonly();
+// The same bound on player and resident listings keeps both lookups small.
+// package-export
+export const MAX_STALLS = 64;
+const stall = z
+  .strictObject({
+    personaId: id,
+    spaceId: id,
+    stockId: id,
+    tillId: id,
+    kind: resourceKindSchema,
+    money: resourceKindSchema,
+    unitPrice: positive,
+  })
+  .refine((row) => row.stockId !== row.tillId && row.kind !== row.money)
+  .readonly();
+const stalls = z
+  .array(stall)
+  .min(1)
+  .max(MAX_STALLS)
+  .refine(
+    (rows) =>
+      new Set(rows.map((row) => row.personaId)).size === rows.length &&
+      new Set(rows.map((row) => row.stockId)).size === rows.length,
+  );
+const stallFact = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("stall-post"), stall }),
+  z.strictObject({ action: z.literal("stall-withdraw"), personaId: id }),
+  z.strictObject({
+    action: z.literal("stall-buy"),
+    stall,
+    buyerId: id,
+    purseId: id,
+    receiveId: id,
+  }),
+]);
+// package-export
+export type StallFact = z.infer<typeof stallFact>;
+// package-export
+export function parseStallFact(value: unknown): StallFact | undefined {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("action" in value) ||
+    typeof value.action !== "string" ||
+    !value.action.startsWith("stall-")
+  )
+    return undefined;
+  return stallFact.safeParse(value).data;
+}
+
 const shops = z
   .strictObject({
     schemaVersion: z.literal(1),
     money: resourceKindSchema,
-    listings: z.array(listing).max(64).readonly(),
+    listings: z.array(listing).max(MAX_STALLS).readonly(),
   })
   .readonly();
 
+type Transfer = Extract<ContainmentEventData, { type: "resource.transferred" }>["payload"];
+type Payment = Readonly<{
+  type: "shop.paid";
+  payload: Readonly<
+    {
+      actorId: ObjectId;
+      payeeId: ObjectId;
+      money: Transfer;
+    } & ({ purpose: "sale"; goods: Transfer; unitPrice: number } | { purpose: "wages" | "rent" })
+  >;
+}>;
+
 declare module "../section.js" {
   interface WorldSections {
-    shops: { policy: "shops" };
+    shops: { state: "stalls"; policy: "shops"; events: Payment };
   }
 }
 declare module "../world.js" {
+  interface WorldState {
+    readonly stalls?: readonly z.infer<typeof stall>[];
+  }
   interface WorldBehaviorPolicy {
     /** Currency and the resident's starting terms ([shops](../../docs/shops.md)). */
     readonly shops?: z.infer<typeof shops>;
@@ -39,6 +120,39 @@ declare module "../world.js" {
 
 export const shopsSection: WorldSection<"shops"> = {
   id: "shops",
+  state: {
+    stalls: {
+      order: 90,
+      ends: true,
+      check({ stalls: rows }) {
+        if (rows !== undefined && !stalls.safeParse(rows).success)
+          throw new DomainValidationError("state.stalls", "invalid posted stock");
+      },
+    },
+  },
+  events: {
+    "shop.paid": {
+      ...declare(1, ["payload", "actorId"], ["payload", "payeeId"], null),
+      feed: "resource",
+    },
+  },
+  reduce: (_state, event, advanced) => {
+    const p = event.payload;
+    if (
+      event.attribution.effectiveActorId !== p.actorId ||
+      p.actorId === p.payeeId ||
+      (p.purpose === "sale" &&
+        (p.goods.kind === p.money.kind ||
+          !Number.isSafeInteger(p.unitPrice) ||
+          p.unitPrice < 1 ||
+          p.goods.quantity * p.unitPrice !== p.money.quantity))
+    )
+      throw new DomainValidationError("event.payload", "invalid payment");
+    const paid = changeAmounts(advanced, { type: "resource.transferred", payload: p.money });
+    return p.purpose === "sale"
+      ? changeAmounts(paid, { type: "resource.transferred", payload: p.goods })
+      : paid;
+  },
   policy: {
     shops: {
       decode: (value) => value as z.infer<typeof shops>,
@@ -63,6 +177,16 @@ export const shopsSection: WorldSection<"shops"> = {
             throw new EnvironmentValidationError(
               `policy.shops.listings.${index}.stockId`,
               "expected distinct stock separate from sellers",
+            );
+          if (
+            entry.pricing &&
+            !Number.isSafeInteger(
+              entry.unitPrice + entry.pricing.replacementCost + entry.pricing.premium,
+            )
+          )
+            throw new EnvironmentValidationError(
+              `policy.shops.listings.${index}.pricing`,
+              "price exceeds safe units",
             );
           stock.add(entry.stockId);
         }

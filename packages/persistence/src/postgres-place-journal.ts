@@ -50,7 +50,13 @@ import {
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import type { CommandId, EventEnvelope } from "@clockgrove/contracts";
-import { leastDue, nextStepAt, passesOrder, processDeadline } from "./place-deadline.js";
+import {
+  gameDeadline,
+  leastDue,
+  nextStepAt,
+  passesOrder,
+  processDeadline,
+} from "./place-deadline.js";
 import {
   type CaptureMemory,
   captureRowsJson,
@@ -177,7 +183,7 @@ type ActEvidence = Pick<ActFences, "bringing" | "proposal" | "absent"> &
 /** The clock facts that change with an act; the admitted horizon changes only alone. */
 type PlaceClockState = Pick<
   PlaceClockFacts,
-  "simulationTime" | "revision" | "continuation" | "nextDueAt"
+  "simulationTime" | "revision" | "continuation" | "nextDueAt" | "gameDeadline"
 >;
 
 interface QueuedAct {
@@ -313,6 +319,7 @@ export interface PlaceActOptions {
  * `PostgreSqlWorldOwnerReader.clockOwner` reads, for a live timeline.
  */
 export interface PlaceClockFacts {
+  readonly gameDeadline?: bigint | null;
   /** Which memory says so: another one may not hold what this one's unwritten acts did. */
   readonly incarnation: number;
   /** Where the place's partition is, and the placement the memory was read under. */
@@ -899,7 +906,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   /** Records a referee answer as today's journal does, alone, after every act before it is written. */
   recordRefereeAnswer(
     request: JournalExecuteRequest,
-    answer: NonNullable<LockedPartitionState["refereeDecision"]>["answer"],
+    answer:
+      | NonNullable<LockedPartitionState["refereeDecision"]>["answer"]
+      | NonNullable<LockedPartitionState["characterAnswers"]>,
   ): Promise<void> {
     return this.forAct(this.options).recordRefereeAnswer!(request, answer);
   }
@@ -1032,6 +1041,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const covered = {
       ...committed,
       continuation: committed.continuation || stepped.continuation,
+      gameDeadline: leastDue([committed.gameDeadline ?? null, stepped.gameDeadline ?? null]),
       nextDueAt: leastDue([committed.nextDueAt, stepped.nextDueAt]),
     };
     return memory.clockPolicyText === memory.written.clockPolicyText
@@ -1912,6 +1922,7 @@ function clockStateOf(
     simulationTime,
     revision: locked.revision,
     continuation: locked.continuation !== undefined,
+    gameDeadline: gameDeadline(live.head.games),
     nextDueAt: leastDue([
       processDeadline(live.head),
       ...locked.schedules.map((schedule) => BigInt(schedule.dueAt)),

@@ -182,6 +182,10 @@ export function pouredBy(
   event: WorldEvent,
 ): readonly Extract<WorldEvent, { type: "resource.transferred" }>["payload"][] {
   if (event.type === "resource.transferred") return [event.payload];
+  if (event.type === "shop.paid")
+    return event.payload.purpose === "sale"
+      ? [event.payload.money, event.payload.goods]
+      : [event.payload.money];
   if (event.type !== "trade.settled") return [];
   return (event.payload.moves?.changes ?? []).flatMap((change) =>
     change.type === "resource.transferred" ? [change.payload] : [],

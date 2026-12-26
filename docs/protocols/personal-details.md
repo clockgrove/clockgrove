@@ -141,14 +141,13 @@ ignored and the text is judged as usual.
 
 The ticket travels with the clients' calls: `personalDetailsTicket` in the TypeScript client's
 `say`, `talk`, `sayVisitor`, `emoteVisitor` and `whisperVisitor` options, whose refusal carries
-`personalDetails`; `ticket` on the guest tools `shared_say`, `shared_emote`, `shared_whisper`, `shared_talk` and
-`shared_commons`; `ticket` on the guest MCP's private-game `act`; and `personalDetailsTicket` beside the command
+`personalDetails`; `ticket` on the guest tool `play_act`; and `personalDetailsTicket` beside the command
 in the world MCP's `command_submit`. The guest and MCP tools answer the hit's fields with
 `code: "personal-details"`. A keyed guest action keeps its command's strings (text, an exit, an id
 it chose) only once the command commits. A guest command held after an earlier attempt that may
 have committed answers `pending`, never a refusal: with the usual `retry` when the check could not
 run, without one when held for personal details. A retry token records that an attempt may have
-committed, and `shared_retry` starts from that.
+committed, and asking again with it starts from that.
 
 ## Correcting a wrong refusal
 

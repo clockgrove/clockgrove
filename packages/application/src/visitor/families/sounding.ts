@@ -2,6 +2,7 @@ import {
   decodeOpaqueId,
   type ObjectId,
   type SpaceId,
+  soundBearing,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
@@ -100,6 +101,9 @@ export function decodeVisitorSound(event: unknown): VisitorSound {
           faint: faint.map((item) => ({
             actorId: decodeOpaqueId(item.actorId, "ObjectId"),
             spaceId: decodeOpaqueId(item.spaceId, "SpaceId"),
+            ...(typeof item.distance === "number" && { distance: item.distance }),
+            ...(typeof item.bearing === "string" &&
+              soundBearing(item.bearing) && { bearing: soundBearing(item.bearing)! }),
           })),
         };
   }
@@ -182,6 +186,7 @@ function aimed(act: VisitorAct, at: SoundAim): SoundAim | undefined {
 /** Who perceives a recorded sound: by ear, in full in the room and faintly beyond it. */
 function soundSource(sound: VisitorSound, eventId: string, commandId: string): SpeechSource {
   const { spaceId, witnesses, faint } = sound;
+  const cue = { effect: VISITOR_SOUNDS[sound.kind].doing, lengthMs: sound.lengthMs };
   return {
     type: VISITOR_SOUND,
     eventId,
@@ -190,6 +195,7 @@ function soundSource(sound: VisitorSound, eventId: string, commandId: string): S
     observers: [
       ...witnesses.map((observerId) => ({
         observerId,
+        sound: { ...cue, distance: 0 },
         modality: "sound" as const,
         reasonCode: "space-contents" as const,
       })),
@@ -199,6 +205,11 @@ function soundSource(sound: VisitorSound, eventId: string, commandId: string): S
         reasonCode:
           heard.spaceId === spaceId ? ("space-contents" as const) : ("nearby-peer" as const),
         faintlyIn: heard.spaceId,
+        sound: {
+          ...cue,
+          distance: heard.distance ?? 1,
+          ...(heard.bearing && { bearing: heard.bearing }),
+        },
       })),
     ],
   };

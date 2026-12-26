@@ -19,6 +19,7 @@ const ALSO: {
   "entity.relocated": ["toLocationId"],
   "plot.watered": ["fromObjectId"],
   "claim.lapsed": ["holders", "tendedBy"],
+  "shop.paid": ["money.fromObjectId", "money.toObjectId", "goods.fromObjectId", "goods.toObjectId"],
   "trade.offered": ["give.objectId", "want.objectId", "receiveObjectId"],
   "trade.settled": [
     "receiveObjectId",

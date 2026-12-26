@@ -413,7 +413,9 @@ A world without a look file, or a place its look file doesn't name, gets the pla
 
 ### Same bytes
 
-The picture is SVG, written by the desk ([ADR](../../../docs/adr/2026-12-23-media-desk-svg-pictures.md)); pieces are embedded as data URIs. The same record and pieces always give the same bytes.
+For a turn answer, `POST /pictures` also accepts `"format": "png"`. It returns `{ type: "image/png", image, alt, view }` with the same drawing at its original size encoded as base64 PNG. The world requests this for MCP apps that show pictures.
+
+By default the picture is SVG, written by the desk ([ADR](../../../docs/adr/2026-12-23-media-desk-svg-pictures.md)); pieces are embedded as data URIs. The same record and pieces always give the same bytes.
 
 ### Words first
 
@@ -587,3 +589,17 @@ A visitor of the world's shared space, a guest or signed in, hears their turns t
 ### Sound on, and the budget
 
 The client SDK's `MediaDeskRadio` is off until the player turns sound on (`sound(true)`). `turn(answer, before?)` hands back the answer at once and the play as its own promise; `place(answer, before?)` asks for the place's sound. The play resolves `null`, never rejecting, when sound is off, `voice` is not allowed, a line failed its check, or the desk is down or slower than `waitMs` (190 s; decision: the desk's 180 s and ten more). When the owner's budget is spent (the Settings read, `402`, or `why: "budget"`) the play and the place's sound both resolve `{ told }`, the Settings read's sentence for a spent budget, and play goes on in words.
+
+## A witness's memory
+
+With sound on, call `MediaDeskRadio.memory(source)` for a reply source with a memory,
+or `review(character, from, until)` for one character in an ended game's released knowledge.
+The interval starts at `from` and excludes `until`, in simulation milliseconds. The client
+keeps the attributed transcript even if the desk is off or over budget.
+
+A shared-space pass allowing ambient sound admits `POST /ambience` with
+`{memory: {witness, lengthMs, sounds}}`. Each cue starts at `at` milliseconds into
+the clip. Request at most a minute and sixteen sounds at once. The desk mixes
+anonymous effects from the listener's bearings and distances. The world's sound
+shelf keeps one generated effect per sound kind. The desk mixes each request
+without storing the clip or transcript. It cannot look up a character or an event.

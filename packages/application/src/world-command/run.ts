@@ -30,6 +30,7 @@ import {
   SET_PLACE_SPEED,
   transitionTimelineClockPolicy,
 } from "../timeline-clock.js";
+import { refused } from "../visitor/act.js";
 import { RefereePrepared, withBrought } from "../visitor/families.list.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import { actsAmongPeople } from "./changes.js";
@@ -40,6 +41,7 @@ import {
   UtilityPrepared,
   WorldBehaviorMismatchError,
 } from "./errors.js";
+import { CharactersPrepared } from "./game-character.js";
 import { refusedAfterTheEnd, withGames } from "./games.js";
 import { withHoldings } from "./holdings.js";
 import { runKernel, WORLD_INPUT_ELSEWHERE } from "./kernel-step.js";
@@ -248,7 +250,27 @@ export async function runWorldCommand(
           throw new BranchRefusedError("branch_clock_running");
         if (unread && locked.declaresGames !== false && !locked.physicalBranch)
           throw new GamesUnreadError();
-        const began = headOf(locked).simulationTime;
+        const { simulationTime: began, revision } = headOf(locked);
+        // A pending visitor decision can resume on a changed scene. Keep the caller's fence.
+        if (
+          locked.characterAnswers &&
+          command.expected.partitionRevision !== undefined &&
+          revision !== command.expected.partitionRevision
+        )
+          return visitorAnswer(journalRequest, locked, {
+            ...refused({ code: "stale", reason: "The world changed while a character decided." }),
+            visitorDenial: "policy-denied",
+          });
+        const model =
+          visit &&
+          command.type !== "visitor.referee" &&
+          !locked.refereeDecision &&
+          ports.journal.recordRefereeAnswer
+            ? ports.characterModel
+            : undefined;
+        const clock = request.trustedWallTime ?? ports.wallTime;
+        let sampled: bigint | undefined;
+        const wallTime = clock && (() => (sampled ??= clock()));
         const settled = (step: WorldCommandAppend) => {
           if (placeMessage && step.outcome === "rejected")
             throw new PlaceMessageRefusedError(
@@ -265,7 +287,9 @@ export async function runWorldCommand(
               mayStop,
               perceived,
               began,
-              request.trustedWallTime ?? ports.wallTime,
+              wallTime,
+              model,
+              String(revision),
             ),
             games,
           );
@@ -292,6 +316,9 @@ export async function runWorldCommand(
           return settled(
             runClock(journalRequest, request.clockCommand, request.trustedWallTime(), locked),
           );
+        }
+        if (command.type === "world.game-deadline" && isTrustedId(command.commandId)) {
+          return settled(appendControl(journalRequest, locked, command.type, null));
         }
         if (ruleControl !== undefined) {
           return settled(appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl));
@@ -355,6 +382,7 @@ export async function runWorldCommand(
           visit && anchor !== undefined && equipped
             ? {
                 admitted: visit,
+                ...(wallTime && { wallTime }),
                 installed: equipped,
                 ...(ports.accountEvidence && { accountEvidence: ports.accountEvidence }),
                 referee: ports.referee,
@@ -372,7 +400,16 @@ export async function runWorldCommand(
         );
         const result = settled(
           equipped
-            ? withStanding(journalRequest, locked, step, behavior, equipped, began, perceived)
+            ? withStanding(
+                journalRequest,
+                locked,
+                step,
+                behavior,
+                equipped,
+                began,
+                perceived,
+                wallTime,
+              )
             : step,
         );
         // What followed in the world and its games is in the same public count.
@@ -405,6 +442,10 @@ export async function runWorldCommand(
     );
   const result = await execute().catch(async (error: unknown) => {
     if (error instanceof GamesUnreadError) return error;
+    if (error instanceof CharactersPrepared && ports.journal.recordRefereeAnswer) {
+      await ports.journal.recordRefereeAnswer(journalRequest, await error.resolve());
+      return execute();
+    }
     if (error instanceof UtilityPrepared && ports.journal.recordUtilityAnswer) {
       const decisions = await error.resolve();
       await ports.journal.recordUtilityAnswer(journalRequest, encodeUtilityDecisions(decisions));

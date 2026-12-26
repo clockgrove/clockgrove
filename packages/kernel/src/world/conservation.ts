@@ -1,5 +1,6 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { RESOURCE_KINDS, type WorldState } from "@clockgrove/domain";
+import { pouredBy } from "./events.js";
 import type { WorldSemanticEvent } from "./input.js";
 import { entityPath } from "./things.js";
 
@@ -145,9 +146,12 @@ export function addResourceQuantityChanges(
         total(event.payload.kind, BigInt(event.payload.quantity));
         change(event.payload.objectId, event.payload.kind, BigInt(event.payload.quantity));
         break;
+      case "shop.paid":
       case "resource.transferred":
-        change(event.payload.fromObjectId, event.payload.kind, -BigInt(event.payload.quantity));
-        change(event.payload.toObjectId, event.payload.kind, BigInt(event.payload.quantity));
+        for (const moved of pouredBy(event)) {
+          change(moved.fromObjectId, moved.kind, -BigInt(moved.quantity));
+          change(moved.toObjectId, moved.kind, BigInt(moved.quantity));
+        }
         break;
       // What a part takes with it, and what joins, moves between holders and changes no total.
       case "amount.divided":

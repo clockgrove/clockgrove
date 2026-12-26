@@ -26,6 +26,7 @@ import {
   AuthorizationRefusedError,
   BranchRefusedError,
   CanonicalNodeError,
+  CharactersPrepared,
   commandFamily,
   computePayloadHash,
   consolidationCadenceOf,
@@ -345,7 +346,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
 
   async recordRefereeAnswer(
     request: JournalExecuteRequest,
-    answer: NonNullable<LockedPartitionState["refereeDecision"]>["answer"],
+    answer:
+      | NonNullable<LockedPartitionState["refereeDecision"]>["answer"]
+      | NonNullable<LockedPartitionState["characterAnswers"]>,
   ) {
     await withClientTransaction(this.client, { authorization: request.authorization }, async () => {
       const saved = await this.client.query(
@@ -766,14 +769,23 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               step({
                 ...(opened.utilityAnswer != null ? { utilityAnswer: opened.utilityAnswer } : {}),
                 ...(warningActHash ? { warningActHash } : {}),
-                ...(saved
+                ...(saved &&
+                typeof saved.answer === "object" &&
+                saved.answer &&
+                "gameCharacters" in saved.answer
                   ? {
-                      refereeDecision: {
-                        prepared: decodeCanonicalNode(saved.prepared),
-                        answer: saved.answer,
-                      } as NonNullable<LockedPartitionState["refereeDecision"]>,
+                      characterAnswers: saved.answer as NonNullable<
+                        LockedPartitionState["characterAnswers"]
+                      >,
                     }
-                  : {}),
+                  : saved
+                    ? {
+                        refereeDecision: {
+                          prepared: decodeCanonicalNode(saved.prepared),
+                          answer: saved.answer,
+                        } as NonNullable<LockedPartitionState["refereeDecision"]>,
+                      }
+                    : {}),
                 ...locked,
                 // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
                 // beside the kernel, so its world opens here, which checks the same.
@@ -811,7 +823,13 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               }
             }
           } catch (error) {
-            if (!(error instanceof RefereePrepared || error instanceof UtilityPrepared))
+            if (
+              !(
+                error instanceof CharactersPrepared ||
+                error instanceof RefereePrepared ||
+                error instanceof UtilityPrepared
+              )
+            )
               throw error;
             return error;
           }
@@ -850,7 +868,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           if (!claim.rows.length) throw new Error("Utility dispatch already claimed");
           return append;
         }
-        if (append instanceof RefereePrepared) {
+        if (append instanceof CharactersPrepared || append instanceof RefereePrepared) {
           const claim = await this.client.query(
             `UPDATE clockgrove.command_receipts SET referee_dispatch=$3::jsonb
               WHERE tenant_id=$1 AND command_id=$2 AND status='pending' AND referee_dispatch IS NULL
@@ -929,7 +947,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         }
         return decodeResult(appended.rows[0]);
       });
-      if (completed instanceof RefereePrepared || completed instanceof UtilityPrepared)
+      if (
+        completed instanceof CharactersPrepared ||
+        completed instanceof RefereePrepared ||
+        completed instanceof UtilityPrepared
+      )
         throw completed;
       result = completed;
     } catch (error) {

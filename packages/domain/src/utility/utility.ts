@@ -877,7 +877,7 @@ export function scriptedAbout(
   return entries.length === record.entries.length ? record : { ...record, entries };
 }
 
-type ScriptedPolicyHost = Readonly<{ utility?: UtilityPolicy }>;
+type ScriptedPolicyHost = Pick<import("../world.js").WorldBehaviorPolicy, "utility" | "shops">;
 type ScriptedStateHost = Readonly<{
   place?: unknown;
   scriptedCognition?: ScriptedCognitionState;
@@ -901,7 +901,7 @@ export function isUtilityTarget(entity: WorldEntity): boolean {
 /**
  * Returns the offending canonical path when the scripted record and the policy or entities
  * disagree, or `undefined` when they agree. A record needs a `utility` policy; every entry names a
- * needs actor and an active food holder, water holder or shelter. An entry whose actor has died no
+ * needs actor and an active utility target or its own pricing input. An entry whose actor has died no
  * longer applies and never disagrees.
  */
 export function scriptedCognitionDisagreement(
@@ -928,7 +928,22 @@ export function scriptedCognitionDisagreement(
     if (actor.lifecycle?.status === "dead") continue;
     if (!entityActive(actor)) return `${at}.actorId`;
     const target = findEntity(state.entities, entry.targetObjectId);
-    if (target === undefined || !isUtilityTarget(target)) return `${at}.targetObjectId`;
+    if (
+      target === undefined ||
+      (!isUtilityTarget(target) &&
+        !(
+          entry.kind === "belief" &&
+          entityActive(target) &&
+          target.resource &&
+          policy.shops?.listings.some(
+            ({ actorId, pricing }) =>
+              actorId === entry.actorId &&
+              pricing?.inputId === entry.targetObjectId &&
+              pricing.beliefRef === entry.ref,
+          )
+        ))
+    )
+      return `${at}.targetObjectId`;
     if (entry.attributedTo !== undefined) {
       const source = findEntity(state.entities, entry.attributedTo);
       if (source === undefined || source.needs === undefined) return `${at}.attributedTo`;

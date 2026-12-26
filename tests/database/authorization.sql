@@ -199,6 +199,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'media_deletions', 'none'),
   ('clockgrove', 'media_desk_gone', 'none'),
   ('clockgrove', 'media_forgettings', 'none'),
+  ('clockgrove', 'media_search_items', 'none'),
   ('clockgrove', 'media_writings', 'none'),
   ('clockgrove', 'member_news', 'none'),
   ('clockgrove', 'member_news_addresses', 'none'),
@@ -7783,6 +7784,9 @@ DECLARE
   statement text;
   affected bigint;
 BEGIN
+  IF EXISTS (SELECT FROM clockgrove.media_search_due('tenant-a','world-a',gen_random_uuid(),20)) THEN
+    RAISE EXCEPTION 'sender claimed system media search work';
+  END IF;
   IF (SELECT array_agg(item_id) FROM clockgrove.media_desk_items)
      IS DISTINCT FROM ARRAY['00000000-0000-4000-8000-00000000000a'] THEN
     RAISE EXCEPTION 'sender read media desk items not their own';
@@ -7791,6 +7795,8 @@ BEGIN
   GET DIAGNOSTICS affected = ROW_COUNT;
   IF affected <> 0 THEN RAISE EXCEPTION 'sender deleted % foreign media desk items', affected; END IF;
   FOREACH statement IN ARRAY ARRAY[
+    $q$SELECT * FROM clockgrove.media_search_items$q$,
+    $q$DELETE FROM clockgrove.media_search_items$q$,
     $q$INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, state, words) VALUES ('tenant-a', 'world-a', '00000000-0000-4000-8000-0000000000f1', 'cursor-peer', 'photo', 'kept', 'forged')$q$,
     $q$INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, state, words) VALUES ('tenant-b', 'world-b', '00000000-0000-4000-8000-0000000000f2', 'principal-a', 'photo', 'kept', 'forged')$q$,
     $q$UPDATE clockgrove.media_desk_items SET words = 'rewritten'$q$,

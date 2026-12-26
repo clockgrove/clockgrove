@@ -53,5 +53,5 @@ payload is its cause: who held the place, and when, how and by whom it was last 
 own acts are recorded `visitor.commons` facts instead.
 
 Whoever is there perceives a lapse: residents under the world's perception policy, and visitors in the
-space who can see. The holder's account warns them from `warnAt`: a visitor's `shared_plot` report or
-`shared_look` `claims`, and a resident's scene in its Talk.
+space who can see. The holder's account warns them from `warnAt`: a visitor's plot report or
+`claims`, both from `play_look`, and a resident's scene in its Talk.
