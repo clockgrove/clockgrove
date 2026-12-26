@@ -166,19 +166,6 @@ it("signs the desk's requests, keeps only a desk receipt's words, and forgets an
     expect(await kept()).not.toContain(words);
 
     const memo = { ...right, kind: "sound", words: "Mill. Noon." };
-    for (const times of [
-      [[10, 0, 300]],
-      [[11, 300, 300]],
-      [
-        [5, 500, 900],
-        [11, 0, 300],
-      ],
-    ]) {
-      desk.state.receipt = (item) => desk.receipt({ ...memo, item, times });
-      expect((await send(credential, "memo", { kind: "sound" })).body).toEqual({
-        error: "media_receipt_refused",
-      });
-    }
     desk.state.receipt = (item) =>
       desk.receipt({
         ...memo,
@@ -201,5 +188,20 @@ it("signs the desk's requests, keeps only a desk receipt's words, and forgets an
     expect(await stored()).toBe("kept|Mill. Noon.|[[5, 100, 800], [11, 3000, 4500]]");
     expect(await media(credential, "erase", { item: recording })).toEqual(erased);
     expect(await stored()).toBe("erased");
+
+    // Refused receipts leave their checks open until expiry. Use the three slots last.
+    for (const times of [
+      [[10, 0, 300]],
+      [[11, 300, 300]],
+      [
+        [5, 500, 900],
+        [11, 0, 300],
+      ],
+    ]) {
+      desk.state.receipt = (item) => desk.receipt({ ...memo, item, times });
+      expect((await send(credential, "memo", { kind: "sound" })).body).toEqual({
+        error: "media_receipt_refused",
+      });
+    }
   });
 }, 240_000);
