@@ -56,8 +56,13 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
   const arrivals = witnessIds(payload.arrivals);
   const departures = witnessIds(payload.departures);
   if (payload.kind === "joined" && departures.length === 0)
-    return { kind: "joined", spaceId, arrivals, departures,
-      ...("playerNeeds" in payload && payload.playerNeeds === true && {playerNeeds:true as const}),
+    return {
+      kind: "joined",
+      spaceId,
+      arrivals,
+      departures,
+      ...("playerNeeds" in payload &&
+        payload.playerNeeds === true && { playerNeeds: true as const }),
     };
   if (payload.kind === "left" && arrivals.length === 0 && Object.keys(payload).length === 4)
     return { kind: "left", spaceId, arrivals, departures };

@@ -63,7 +63,7 @@ export const transitionFacts = (state: WorldState, event: VisitorFactEvent) =>
       visitorOf(event.attribution),
       transition,
       decodeOpaqueId(event.eventId, "EventId") as EventId,
-      transition.playerNeeds ? {playerNeeds:{}} : undefined,
+      transition.playerNeeds ? { playerNeeds: {} } : undefined,
     );
   });
 

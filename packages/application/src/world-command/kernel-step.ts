@@ -1,4 +1,3 @@
-import { settlePlayerClock } from "./player-clock.js";
 import {
   type CommandEnvelope,
   type CommandId,
@@ -79,6 +78,7 @@ import {
 } from "./errors.js";
 import { commandPerceptions, holdsAll, spacesOf } from "./perceive.js";
 import { rousedIn, wakened } from "./play-time.js";
+import { settlePlayerClock } from "./player-clock.js";
 import { draftOf, graphOf, headOf, thingsBefore, worldReactionDispatches } from "./record.js";
 import { ruleCommandId } from "./trusted.js";
 import {
@@ -544,10 +544,11 @@ export function runKernel(
     };
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
-  const elapsed = playerClock && result.events.at(-1)?.simulationTime !== basis.current().simulationTime
-    ? settlePlayerClock(basis.state(),result.events,behavior.policy,command.commandId)
-    : undefined;
-  if(elapsed && world) world.adopt(elapsed.state);
+  const elapsed =
+    playerClock && result.events.at(-1)?.simulationTime !== basis.current().simulationTime
+      ? settlePlayerClock(basis.state(), result.events, behavior.policy, command.commandId)
+      : undefined;
+  if (elapsed && world) world.adopt(elapsed.state);
   const recorded = elapsed?.events ?? result.events;
   const events = recorded.map((event, index) =>
     draftOf(request, attribution, event, index, recorded, firing),
@@ -622,7 +623,7 @@ export function runKernel(
   const commit = live?.encode(beside, unmoved);
   const stepped = commit
     ? undefined
-    : { ...beside, state: unmoved ? locked.document.state : elapsed?.state ?? result.state };
+    : { ...beside, state: unmoved ? locked.document.state : (elapsed?.state ?? result.state) };
   const next = commit?.state ?? encodePartitionState(stepped!);
   if (!result.complete && result.continuation === undefined) {
     throw new TypeError("an incomplete kernel result omitted its continuation");

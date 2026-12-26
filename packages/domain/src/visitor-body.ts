@@ -102,21 +102,21 @@ export const tiredUntilSchema = z.bigint().min(0n);
 
 const points = z.int().min(0).max(10000);
 const remainder = z.bigint().nonnegative();
-const vitals = z
-  .strictObject({
-    hunger: points,
-    hungerRemainder: remainder,
-    thirst: points,
-    thirstRemainder: remainder,
-    wetness: points,
-    wetnessRemainder: remainder,
-    health: points,
-    healthRemainder: remainder,
-    integratedAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME),
-    illness: id.optional(),
-  });
+const vitals = z.strictObject({
+  hunger: points,
+  hungerRemainder: remainder,
+  thirst: points,
+  thirstRemainder: remainder,
+  wetness: points,
+  wetnessRemainder: remainder,
+  health: points,
+  healthRemainder: remainder,
+  integratedAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME),
+  illness: id.optional(),
+});
 
-const playerNeedsSchema = vitals.extend({
+const playerNeedsSchema = vitals
+  .extend({
     worn: z
       .array(id)
       .refine((ids) => ids.every((one, i) => !i || ids[i - 1]! < one))
@@ -133,23 +133,32 @@ export type PlayerNeeds = Readonly<z.infer<typeof playerNeedsSchema>>;
 export type PlayerVitals = Readonly<z.infer<typeof vitals>>;
 
 export function elapsedVitals(bodies: readonly VisitorBody[]): PlayerVitals[] {
-  return bodies.flatMap(({spaceId, needs}) => {
+  return bodies.flatMap(({ spaceId, needs }) => {
     if (!spaceId || !needs || needs.diedBy) return [];
-    const {worn, injury, treatedBy, diedBy, ...values} = needs;
+    const { worn, injury, treatedBy, diedBy, ...values } = needs;
     return [values];
   });
 }
 
-export function applyVitals(bodies: readonly VisitorBody[], values: readonly PlayerVitals[], from: bigint, to: bigint) {
+export function applyVitals(
+  bodies: readonly VisitorBody[],
+  values: readonly PlayerVitals[],
+  from: bigint,
+  to: bigint,
+) {
   let index = 0;
-  const visitors = bodies.map(body => {
-    const {needs, spaceId} = body;
+  const visitors = bodies.map((body) => {
+    const { needs, spaceId } = body;
     if (!spaceId || !needs || needs.diedBy) return body;
     const row = vitals.safeParse(values[index++]);
-    if (!row.success || row.data.integratedAt !== to || needs.integratedAt !== from ||
-      (needs.illness && row.data.illness !== needs.illness))
+    if (
+      !row.success ||
+      row.data.integratedAt !== to ||
+      needs.integratedAt !== from ||
+      (needs.illness && row.data.illness !== needs.illness)
+    )
       throw new DomainValidationError("event.playerVitals", "invalid elapsed needs");
-    return {...body, needs:{...needs,...row.data}};
+    return { ...body, needs: { ...needs, ...row.data } };
   });
   if (!index || index !== values.length || from >= to)
     throw new DomainValidationError("event.playerVitals", "invalid elapsed bodies");

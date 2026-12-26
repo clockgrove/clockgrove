@@ -16,7 +16,6 @@ import type {
   WorldId,
 } from "@clockgrove/contracts";
 import { decodeAttributionEnvelope } from "@clockgrove/contracts";
-import {applyVitals, type PlayerVitals} from "./visitor-body.js";
 import { DomainValidationError } from "./actor-process.js";
 import { withoutSpent } from "./amounts.js";
 import {
@@ -133,6 +132,7 @@ import {
   type SurfaceRainSettlement,
 } from "./surface.js";
 import { type UtilityEventData } from "./utility/utility.js";
+import { applyVitals, type PlayerVitals } from "./visitor-body.js";
 import { isWorkAction, type WorkActionKind } from "./work.js";
 
 /** First physical-behavior capability; this is not the complete World Pack manifest. */
@@ -1032,14 +1032,27 @@ export function reducePlaceEvent(
 ): WorldState {
   validateWorldState(state);
   const advanced = liftsAfter({ ...state, ...advancedBy(state, event) }, event);
-  if(event.playerVitals !== undefined){
-    const next = reducePhysicalEvent(state,event,advanced,elsewhere);
-    return nextWorldState(next,{...next, visitors:applyVitals(next.visitors ?? [],event.playerVitals,state.simulationTime,event.simulationTime)});
+  if (event.playerVitals !== undefined) {
+    const next = reducePhysicalEvent(state, event, advanced, elsewhere);
+    return nextWorldState(next, {
+      ...next,
+      visitors: applyVitals(
+        next.visitors ?? [],
+        event.playerVitals,
+        state.simulationTime,
+        event.simulationTime,
+      ),
+    });
   }
-  return reducePhysicalEvent(state,event,advanced,elsewhere);
+  return reducePhysicalEvent(state, event, advanced, elsewhere);
 }
 
-function reducePhysicalEvent(state:WorldState,event:WorldEvent,advanced:WorldState,elsewhere:Elsewhere):WorldState {
+function reducePhysicalEvent(
+  state: WorldState,
+  event: WorldEvent,
+  advanced: WorldState,
+  elsewhere: Elsewhere,
+): WorldState {
   const reduce = SECTION_REDUCERS.get(event.type);
   if (reduce !== undefined)
     return nextWorldState(
