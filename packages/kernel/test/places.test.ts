@@ -312,29 +312,25 @@ it("sends a character that walks on into another place out of this one", async (
   expect(alone("deny", "inherit")).toBeUndefined();
   expect(alone("allow", "deny")).toBeUndefined();
 
-  // Nobody takes away what others are holding up, what a stall sells, or what a player brought, which
-  // its place deletes, though it is inside what is sent.
-  const sent = (left: object) => {
-    const depart = { objectId: "beam", toSpaceId: "yard", reason: "To the yard." };
+  // Nobody takes away what others hold up, what a stall sells, or a photo a player brought inside it.
+  const leaving = (left: object) => {
     const state = createWorldState({ ...here, ...left } as WorldState);
-    const outcome = step(state, "place.depart", depart, { otherRooms: [yard] });
+    const outcome = step(state, "place.depart", beam, { otherRooms: [yard] });
     return outcome.ok || outcome.error;
   };
   const bearers = [GOER, "stayer" as ObjectId].map(characterHolder);
-  const stall = { personaId: "player", stockId: "beam", tillId: "lamp", spaceId: "zone" };
+  const lifts = [{ objectId: "beam", people: 2, bearers, asked: [], up: true }];
+  const terms = { spaceId: "zone", kind: "food", money: "shell", unitPrice: 1 };
+  const stalls = [{ personaId: "player", stockId: "beam", tillId: "lamp", ...terms }];
   const photo = { archetypeId: "clockgrove.brought-photo@1", ...holds(1, "beam") };
   const entities = here.entities.map((one) =>
     one.objectId === "lamp" ? { ...one, ...photo } : one,
   );
-  expect(sent({})).toBe(true);
+  expect(leaving({})).toBe(true);
   const refused = { path: "payload.objectId" };
-  expect(
-    sent({ lifts: [{ objectId: "beam", people: 2, bearers, asked: [], up: true }] }),
-  ).toMatchObject(refused);
-  expect(
-    sent({ stalls: [{ ...stall, kind: "food", money: "shell", unitPrice: 1 }] }),
-  ).toMatchObject({ ...refused, check: "place.held-by-stall" });
-  expect(sent({ entities })).toMatchObject({ ...refused, check: "place.held-by-media" });
+  expect(leaving({ lifts })).toMatchObject(refused);
+  expect(leaving({ stalls })).toMatchObject({ ...refused, check: "place.held-by-stall" });
+  expect(leaving({ entities })).toMatchObject({ ...refused, check: "place.held-by-media" });
 });
 
 it("takes back whoever was turned away, however full it is, and lets no more in", async () => {
@@ -467,7 +463,9 @@ it("starts each water in the place of its room, and parts no seller from the sto
     elements,
   });
   const zone = String(whole.entities[0]!.spaceId);
-  const places = {
+  const listings = [{ actorId: GOER, stockId: "beam", unitPrice: 6 }];
+  const policy = {
+    shops: { schemaVersion: 1, money: "shell", listings },
     places: [
       {
         placeId: "inside",
@@ -475,21 +473,17 @@ it("starts each water in the place of its room, and parts no seller from the sto
       },
       { placeId: "outside", spaces: ["yard"] },
     ],
-  };
+  } as never;
   const spaces = whole.spatialFrames.map(({ frameId }) => ({
     spaceId: frameId === YARD ? "yard" : frameId === GROUND ? zone : frameId,
     frameId,
   }));
-  const [inside, outside] = splitIntoPlaces(places as never, whole, spaces).map((part) =>
+  const [inside, outside] = splitIntoPlaces(policy, whole, spaces).map((part) =>
     createWorldState(part.state),
   );
   expect(inside!.elements).not.toHaveProperty("waters");
   expect(outside!.elements).toMatchObject({ waters: [pool], water: [["yard", "shallow"]] });
-
-  const listings = [{ actorId: GOER, stockId: "beam", unitPrice: 6 }];
-  const selling = { ...places, shops: { schemaVersion: 1, money: "shell", listings } } as never;
-  expect(splitIntoPlaces(selling, whole, spaces)).toHaveLength(2);
-  const [beam, goer] = whole.entities;
-  const apart = { ...whole, entities: [{ ...beam!, spaceId: "yard" as SpaceId }, goer!] };
-  expect(() => splitIntoPlaces(selling, apart, spaces)).toThrow("spans two places");
+  const [stock, seller] = whole.entities;
+  const apart = { ...whole, entities: [{ ...stock!, spaceId: "yard" as SpaceId }, seller!] };
+  expect(() => splitIntoPlaces(policy, apart, spaces)).toThrow("spans two places");
 });
