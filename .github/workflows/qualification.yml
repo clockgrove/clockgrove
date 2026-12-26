@@ -205,9 +205,78 @@ jobs:
           path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
           if-no-files-found: error
 
-  qualification-commands:
+  runtime:
     needs: [stale]
     if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.stale.outputs.qualify == 'true') && (github.event_name != 'workflow_dispatch' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'qualification-commands')) }}
+    runs-on: ubuntu-26.04
+    # recordCommand enforces 30 minutes per share. Allow setup and evidence transfer as above.
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        share: ["runtime", "runtime-2", "runtime-3"]
+    env:
+      TURBO_FORCE: "true"
+      CLOCKGROVE_TEST_TIMINGS_LANE: ${{ matrix.share }}
+    steps:
+      - name: Check out candidate with Git LFS
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - name: Initialize test timing evidence
+        run: |
+          directory="$RUNNER_TEMP/test-timings"
+          printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
+          node scripts/test-timings-artifact.mjs init "$directory"
+
+      - name: Install the locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Record one share of the complete runtime suite
+        env:
+          SHARE: ${{ matrix.share }}
+        run: node scripts/ci/qualification-runtime.mjs run "$RUNNER_TEMP/runtime" "$SHARE"
+      - name: Retain runtime receipts and logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-runtime-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.share }}
+          path: ${{ runner.temp }}/runtime
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Retain scenario outputs of a reference miss
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scenario-outputs-nightly-${{ matrix.share }}
+          path: |
+            .scenario-outputs/
+            worlds/**/goldens/*.actual.json
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 14
+
+      - name: Assemble test timing artifact
+        if: ${{ always() }}
+        run: node scripts/test-timings-artifact.mjs assemble "$CLOCKGROVE_TEST_TIMINGS_DIR"
+
+      - name: Retain test timings including failed runs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-tier2-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.share }}
+          path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
+          if-no-files-found: error
+
+  qualification-commands:
+    needs: [runtime]
+    if: ${{ !cancelled() && needs.runtime.result == 'success' }}
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 120
     env:
@@ -242,12 +311,19 @@ jobs:
           printf 'CLOCKGROVE_TEST_TIMINGS_DIR=%s\n' "$directory" >> "$GITHUB_ENV"
           node scripts/test-timings-artifact.mjs init "$directory"
 
+      - name: Collect this attempt's runtime receipts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: qualification-runtime-${{ github.run_id }}-${{ github.run_attempt }}-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/runtime-inputs
+
       # The licences and SBOM without the advisory lookup: the advisories job reports a new
       # advisory, so it does not also turn this run red.
-      - name: Bootstrap
+      - name: Verify all runtime shares and bootstrap the remaining commands
         env:
           CLOCKGROVE_SUPPLY_CHAIN_SCOPE: licenses
-        run: node scripts/bootstrap.mjs "$CI_EVIDENCE_DIR"
+        run: node scripts/ci/qualification-runtime.mjs bootstrap "$RUNNER_TEMP/runtime-inputs"
 
       - name: Build immutable candidate artifacts
         if: ${{ always() && !cancelled() }}
@@ -289,7 +365,7 @@ jobs:
 
           retention-days: 7
 
-      # The same for a miss in this job's suites (Bootstrap's test and test:runtime).
+      # The same for a miss in this job's suites (Bootstrap's test).
       - name: Retain scenario outputs of a reference miss
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

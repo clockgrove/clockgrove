@@ -48,6 +48,12 @@ Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: ch
 
 [word-budget]: # (280)
 
+### Nightly runtime tests
+
+Qualification runs all of `test:runtime` across three standard runners. Vitest balances files by recorded seconds. Each share has 30 minutes. The `qualification-commands` job verifies all three receipts against the candidate and combines them into one `test-runtime` result before Wave 0.
+
+[word-budget]: # (45)
+
 ### Timing artifacts
 
 Main's Tier 1 and Qualification runs upload `timings.json`, including failures, under **Artifacts**: `test-timings-tier1-<run_id>-<run_attempt>-<share>` or `test-timings-tier2-<run_id>-<run_attempt>-<job>[-<lane>]`.
