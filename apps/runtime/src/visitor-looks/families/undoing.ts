@@ -9,7 +9,8 @@ declare module "../family.js" {
     /** Someone asks to take back what has been done since their last act (`docs/protocols/undo.md`). */
     undo: {
       readonly undoId: string;
-      readonly askedBy: string;
+      /** Left out when the act was orders of a sealed round: nobody learns who gave any. */
+      readonly askedBy?: string;
       /** Whether it waits for this player's yes. */
       readonly needsYou: boolean;
     };
@@ -25,7 +26,13 @@ export const undoingLookFamily: LookFamily<"undoing"> = {
         const asked = await readAskedUndo(client, authorization, visitor);
         if (!asked) return {};
         const { undoId, askedBy, needsYou } = asked;
-        return { undo: { undoId, askedBy: person(askedBy).name, needsYou } };
+        return {
+          undo: {
+            undoId,
+            ...(askedBy !== undefined && { askedBy: person(askedBy).name }),
+            needsYou,
+          },
+        };
       },
     },
   ],

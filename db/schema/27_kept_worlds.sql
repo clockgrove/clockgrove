@@ -436,6 +436,10 @@ BEGIN
   -- Where nobody has acted, nothing can be taken back. The lock waits for an act that is just marking its point.
   FOR due IN SELECT l.tenant_id AS t, l.timeline_id AS w FROM clockgrove.undo_lines l
       WHERE pg_try_advisory_xact_lock(hashtextextended('undo/' || l.tenant_id || '/' || l.timeline_id, 2172)) LOOP
+    -- With the lock held no act is on its way in, so an entry with no act before it holds nothing back.
+    DELETE FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (due.t, due.w) AND p.entry
+      AND NOT EXISTS (SELECT FROM clockgrove.undo_points act WHERE (act.tenant_id, act.timeline_id) = (due.t, due.w)
+        AND NOT act.entry AND act.point_id < p.point_id);
     PERFORM clockgrove.trim_undo(due.t, due.w, 100);
   END LOOP;
   RETURN gone;

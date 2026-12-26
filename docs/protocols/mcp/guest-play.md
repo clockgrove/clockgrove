@@ -133,8 +133,9 @@ to take back, so offer no undo. While it is true `play_undo` takes the act back 
 
 If others have acted since, the outcome is refused as `agreement-needed`, with `undoId` and `waiting`, the
 personas still to agree, though not one who only gave orders in secret. Every look then shows
-`undo: {undoId, askedBy, needsYou}`. Ask each player who `needsYou`, and pass their word as
-`play_undo {undoId, answer}`, `agree` or `decline`. The last yes takes the act back; one no ends the question.
+`undo: {undoId, askedBy, needsYou}`, without `askedBy` when the act was orders given in secret. Ask each
+player who `needsYou`, and pass their word as `play_undo {undoId, answer}`, `agree` or `decline`. The last yes
+takes the act back; one no ends the question.
 A player answers whether or not their own `may.undo` is true.
 
 ## Commons, amounts and owners

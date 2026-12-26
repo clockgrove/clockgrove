@@ -8,6 +8,7 @@
 //  caller's as the schema's owner, drops what anyone sent after the act, and counts what went outside the world since.
 //  A turn it takes back does nothing more in a conversation its player had archived, which is not opened again, also when both
 //  are asked for at once, and which nobody else learns of. Its thread is freed whatever other threads are called.
+//  A hundred acts are kept to go back through, however many rounds were settled or players came between them.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { ConversationParticipant } from "@clockgrove/application";
@@ -456,5 +457,27 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
           FROM clockgrove.actor_activation_policies WHERE timeline_id = 'timeline-a'`),
       ).toBe('keeper ["kept"]');
     });
+
+    // Sixty acts, each followed by an entry that is no act: the sweep keeps them all, and the hundred last of more.
+    const mark = (entry: string, from: number, to: number) =>
+      sql(`INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, command_id, entry, xid, seen)
+        SELECT ${at}, 'principal-a', n || kind, kind = 'entry', pg_current_xact_id(), pg_current_snapshot()
+          FROM generate_series(${from}, ${to}) AS n, unnest(ARRAY[${entry}]) WITH ORDINALITY AS k(kind, nth) ORDER BY n, nth`);
+    const sweep = () => sql("SELECT clockgrove.expire_idle_worlds(10)");
+    const kept = () =>
+      sql(`SELECT concat_ws(' ', count(*) FILTER (WHERE NOT entry), count(*) FILTER (WHERE entry),
+          (array_agg(command_id ORDER BY point_id))[1]) FROM ${points}`);
+    await sql(`DELETE FROM ${points}`);
+    await mark("'act', 'entry'", 1, 60);
+    await sweep();
+    expect(await kept()).toBe("60 60 1act");
+    await mark("'act', 'entry'", 61, 110);
+    await said(6, "visitor.move", "keeper");
+    expect(await kept()).toBe("100 99 12act");
+    // Where nobody has acted, who came and went holds nothing back.
+    await sql(`DELETE FROM ${points}`);
+    await mark("'entry'", 1, 3);
+    await sweep();
+    expect(await kept()).toBe("0 0");
   });
 }, 60_000);
