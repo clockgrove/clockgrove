@@ -159,7 +159,8 @@ export interface JournalPostCommitNotifier {
 
 /**
  * Where a command's own events end, when its result does not show it: an eventless continuation has no
- * event, and a visitor's receipt withholds what was sensed or heard. It goes to the owner's passes alone.
+ * event, a visitor's receipt withholds what was sensed or heard, and a command's receipt what other
+ * players' standing instructions did. It goes to the owner's passes alone.
  */
 export interface UnshownCommit {
   readonly commandId?: CommandId;
