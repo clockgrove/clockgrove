@@ -49,6 +49,7 @@ import type {
   SpeechLine,
   SpokenLine,
   Transcriber,
+  TranscriptTimes,
 } from "./ports.js";
 import { type Refusal, type RefusalCategory, refusal } from "./refusals.js";
 import type { TellWorld } from "./tell.js";
@@ -683,6 +684,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     bytes: Uint8Array,
     words: string,
     signal: AbortSignal,
+    times?: TranscriptTimes,
   ): Promise<Passed> {
     signal.throwIfAborted();
     // The id is known before the write, so the desk can always erase by it. The write goes to the
@@ -716,6 +718,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
           kind: ticket.kind,
           keep,
           words,
+          ...(times && { times }),
         }),
       );
       return { status: "passed", item: id, kind: ticket.kind, keep, words, receipt };
@@ -834,7 +837,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       await within(signal, () => filterTranscript(words.text, ticket.filters, judge, { signal })),
     );
     if (item.stopped) throw item.stopped;
-    return keepAndReceipt(ticket, clean.m4a, words.text, signal);
+    return keepAndReceipt(ticket, clean.m4a, words.text, signal, words.times);
   }
 
   async function run(state: AdmissionState, body: Uint8Array | "too-large"): Promise<IntakeResult> {

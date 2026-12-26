@@ -20,6 +20,7 @@ it("signs the desk's requests, keeps only a desk receipt's words, and forgets an
   const stranger = await generateKeyPair("EdDSA");
   const bringing = {
     level: "full",
+    recording: { becomes: "a cassette", needsPlayer: true, perVisitor: 3, worldTotal: 40 },
     photograph: { becomes: "a print", needsLight: true, perVisitor: 3, worldTotal: 40 },
     filters: { hate: true, badLanguage: { words: ["drat", "Blast it"] } },
   };
@@ -65,6 +66,7 @@ it("signs the desk's requests, keeps only a desk receipt's words, and forgets an
       [{ ...right, aud: name.replace(/.{4}$/u, "0000") }],
       [{ ...right, aud: "clockgrove-local" }],
       [{ ...right, sub: "someone-else" }],
+      [{ ...right, times: [[words.length, 0, 1000]] }],
       [{ ...right, bytes: "AAAA" }],
       [{ ...right, kind: "sound" }],
     ] as const) {
@@ -162,5 +164,44 @@ it("signs the desk's requests, keeps only a desk receipt's words, and forgets an
     desk.answers.set(late, answered);
     expect((await media(credential, "collect", byUpload)).body.words).toBeUndefined();
     expect(await kept()).not.toContain(words);
+
+    const memo = { ...right, kind: "sound", words: "Mill. Noon." };
+    desk.state.receipt = (item) =>
+      desk.receipt({
+        ...memo,
+        item,
+        times: [
+          [5, 100, 800],
+          [11, 3000, 4500],
+        ],
+      });
+    const sent = await send(credential, "memo", { kind: "sound" });
+    expect(sent).toMatchObject({ status: 200, body: { words: "Mill. Noon." } });
+    expect(sent.body.times).toBeUndefined();
+    const recording = (sent.body.upload as { item: string }).item;
+    const stored = () =>
+      sql(
+        "SELECT concat_ws('|',state,words,times) FROM clockgrove.media_desk_items WHERE kind='sound' AND item_id='" +
+          recording +
+          "'",
+      );
+    expect(await stored()).toBe("kept|Mill. Noon.|[[5, 100, 800], [11, 3000, 4500]]");
+    expect(await media(credential, "erase", { item: recording })).toEqual(erased);
+    expect(await stored()).toBe("erased");
+
+    // Refused receipts leave their checks open until expiry. Use the three slots last.
+    for (const times of [
+      [[10, 0, 300]],
+      [[11, 300, 300]],
+      [
+        [5, 500, 900],
+        [11, 0, 300],
+      ],
+    ]) {
+      desk.state.receipt = (item) => desk.receipt({ ...memo, item, times });
+      expect((await send(credential, "memo", { kind: "sound" })).body).toEqual({
+        error: "media_receipt_refused",
+      });
+    }
   });
 }, 240_000);

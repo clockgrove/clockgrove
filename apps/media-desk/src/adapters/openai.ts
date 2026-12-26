@@ -57,15 +57,25 @@ export function openaiTranscriber(options: OpenAITranscriberOptions): Transcribe
     async transcribe(m4a, { signal }) {
       if (misbilled)
         throw new Error("The transcription billing doesn't fit the answers; fix the configuration");
-      const transcription = await client.audio.transcriptions.create(
-        {
-          model: options.model,
-          // A fixed neutral name: the sender's file name never leaves the desk.
-          file: await toFile(m4a, "sound.m4a", { type: "audio/mp4" }),
-          response_format: "json",
-        },
-        { signal, maxRetries: 0 },
-      );
+      // A fixed neutral name: the sender's file name never leaves the desk.
+      const file = await toFile(m4a, "sound.m4a", { type: "audio/mp4" });
+      const request = { signal, maxRetries: 0 };
+      const model = options.model;
+      const transcription =
+        model === "whisper-1"
+          ? await client.audio.transcriptions.create(
+              {
+                model,
+                file,
+                response_format: "verbose_json",
+                timestamp_granularities: ["segment"],
+              },
+              request,
+            )
+          : await client.audio.transcriptions.create(
+              { model, file, response_format: "json" },
+              request,
+            );
       const { usage } = transcription;
       let costMicrousd: number;
       if (billing.kind === "duration" && usage?.type === "duration") {
@@ -79,7 +89,37 @@ export function openaiTranscriber(options: OpenAITranscriberOptions): Transcribe
         misbilled = true;
         throw new Error("The transcription's usage doesn't fit the declared billing");
       }
-      return { text: transcription.text, costMicrousd };
+      const { text } = transcription;
+      if (model !== "whisper-1" || !text.trim()) return { text, costMicrousd };
+      if (!("segments" in transcription) || !Array.isArray(transcription.segments))
+        throw new Error("Missing transcript segments");
+      // Only the text that goes through moderation may be indexed. Keep offsets, never a
+      // second version of the speech supplied by the provider.
+      const times: [number, number, number][] = [];
+      let offset = 0;
+      for (const segment of transcription.segments) {
+        const slice = segment.text.trim();
+        if (!slice) continue;
+        const at = offset + text.slice(offset).search(/\S/u);
+        const start = Math.round(segment.start * 1000);
+        const end = Math.round(segment.end * 1000);
+        if (
+          at < offset ||
+          !text.startsWith(slice, at) ||
+          !Number.isFinite(segment.start) ||
+          !Number.isFinite(segment.end) ||
+          !Number.isSafeInteger(start) ||
+          !Number.isSafeInteger(end) ||
+          start < (times.at(-1)?.[1] ?? 0) ||
+          end <= start
+        )
+          throw new Error("Invalid transcript segment");
+        offset = at + slice.length;
+        times.push([offset, start, end]);
+      }
+      if (text.slice(offset).trim()) throw new Error("Incomplete transcript segments");
+      times[times.length - 1]![0] = text.length;
+      return { text, times, costMicrousd };
     },
   };
 }

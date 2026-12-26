@@ -84,8 +84,14 @@ export interface Describer extends CostCeiling {
     options: CallOptions & { readonly instructions: string },
   ): Promise<{ readonly text: string } & Costed>;
 }
+/** Exclusive UTF-16 end offset in the screened words, start and end in milliseconds. */
+export type TranscriptTimes = readonly (readonly [number, number, number])[];
+
 export interface Transcriber extends CostCeiling {
-  transcribe(m4a: Uint8Array, options: CallOptions): Promise<{ readonly text: string } & Costed>;
+  transcribe(
+    m4a: Uint8Array,
+    options: CallOptions,
+  ): Promise<{ readonly text: string; readonly times?: TranscriptTimes } & Costed>;
 }
 
 /**
