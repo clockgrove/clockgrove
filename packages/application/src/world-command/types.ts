@@ -18,6 +18,7 @@ import {
   type WorldId,
 } from "@clockgrove/contracts";
 import {
+  type AccountEvidence,
   type GameTable,
   type HoldingFact,
   MAX_SCRIPTED_ENTRIES,
@@ -367,6 +368,7 @@ export interface LateChoiceStep {
 }
 
 export interface WorldCommandPorts {
+  readonly accountEvidence?: AccountEvidence;
   readonly utilityRun?: (
     policy: NonNullable<WorldBehaviorPack["policy"]["utility"]>,
   ) => UtilityPick | undefined;

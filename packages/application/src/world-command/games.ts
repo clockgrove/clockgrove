@@ -116,6 +116,7 @@ export function withoutGames<
       fact: {
         action,
         gameId,
+        ...(fact.action === "game-account" && fact.held !== undefined && { held: fact.held }),
         ...(fact.action === "game-start" && { game: fact.game }),
         ...(fact.action === "game-try" && {
           test: fact.test,

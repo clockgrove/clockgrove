@@ -1,6 +1,9 @@
 import {
   ABANDONED,
+  type AccountAnswer,
+  type AccountEvidence,
   AGREED,
+  accountVerdict,
   applyGameFact,
   entityIsActive,
   GAVE_UP,
@@ -17,6 +20,7 @@ import {
   type OpenGame,
   personOf,
   samePerson,
+  sha256Hex,
   type WorldEntity,
 } from "@clockgrove/domain";
 import type { VisitorFamily } from "../family.js";
@@ -29,6 +33,11 @@ declare module "../family.js" {
 
 /** What a player does about a game, beside playing it. */
 export type GameAction =
+  | {
+      readonly kind: "game-account";
+      readonly gameId: string;
+      readonly answers: readonly AccountAnswer[];
+    }
   | { readonly kind: "game-start"; readonly sideId?: string; readonly game: string }
   | {
       readonly kind: "game-invite";
@@ -105,6 +114,8 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
     return thing !== undefined && entityIsActive(thing) ? thing : undefined;
   };
   switch (condition.is) {
+    case "account-held":
+      return game.accountHeld === true;
     case "thing-in":
       return present(condition.thing)?.spaceId === condition.space;
     case "thing-inside":
@@ -198,6 +209,7 @@ export function decideGame(
     readonly visitors: GameWorld["visitors"];
   },
   action: GameAction,
+  evidence?: AccountEvidence,
 ): Refusal | { readonly ok: true; readonly fact: GameFact } {
   const { roles, visitors } = who;
   const person = personOf(who);
@@ -250,6 +262,44 @@ export function decideGame(
   }
   const member = stillPlaying(open).find((player) => samePerson(player, person));
   if (!member) return no("not-playing", "You are not playing this game.");
+  if (action.kind === "game-account") {
+    const { answers } = action;
+    if (!game.question || open.since === undefined || open.accountHeld)
+      return no("no-question", "There is no open question here.");
+    if (!evidence || JSON.stringify(game.question) !== JSON.stringify(evidence.claims))
+      return no("unavailable", "The record is unavailable.");
+    // A vote binds the question, answers and citations, including their order.
+    const proposal = sha256Hex(
+      new TextEncoder().encode(
+        JSON.stringify([game.question, answers.map(({ answer, citation }) => [answer, citation])]),
+      ),
+    );
+    const previous = open.pending?.proposal === proposal ? open.pending.confirmations : [];
+    const learned = [
+      ...new Set(answers.map((one) => one.citation).filter((id) => evidence.learned.includes(id))),
+    ];
+    const votes = [...previous.filter((one) => !samePerson(one, person)), { ...person, learned }];
+    const matches =
+      answers.length === game.question.length &&
+      answers.every(({ answer, citation }, i) => {
+        const recorded = evidence.record[i];
+        return recorded?.answer === answer && recorded.causes.includes(citation);
+      });
+    const required = matches ? [...new Set(answers.map((one) => one.citation))] : null;
+    const held = accountVerdict(open.players, votes, required);
+    return {
+      ok: true,
+      fact: {
+        action: action.kind,
+        ...person,
+        gameId,
+        proposal,
+        learned,
+        required,
+        ...(held !== undefined && { held }),
+      },
+    };
+  }
   if (action.kind !== "game-invite")
     return { ok: true, fact: { action: action.kind, ...person, gameId } };
   const named = visitors.filter(({ personaId }) => personaId === action.personaId);
@@ -617,6 +667,10 @@ export function gamesView(
           }),
           // No game has turns yet.
           turn: null,
+          ...(game.question && {
+            question: game.question.map(({ ask, answer }) => ({ ask, answer })),
+            ...(open.accountHeld !== undefined && { accountHeld: open.accountHeld }),
+          }),
           ...(game.tests && { tests: game.tests }),
           ...(game.score && {
             score: {
@@ -686,6 +740,7 @@ export const gamesFamily: VisitorFamily<"games"> = {
     "game-invite": 0,
     "game-join": 0,
     "game-give-up": 0,
+    "game-account": 0,
     "game-agree": 0,
   },
 };

@@ -333,6 +333,7 @@ export async function runWorldCommand(
             ? {
                 admitted: visit,
                 installed: equipped,
+                ...(ports.accountEvidence && { accountEvidence: ports.accountEvidence }),
                 referee: ports.referee,
                 ...(request.visitorSpaceId && { from: request.visitorSpaceId }),
                 ...(request.visitorInvited && { invited: request.visitorInvited }),

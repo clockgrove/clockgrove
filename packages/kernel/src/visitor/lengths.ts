@@ -19,6 +19,7 @@ const TIMELESS: ReadonlySet<string> = new Set([
   "detain",
   "emote",
   "examine",
+  "game-account",
   "game-agree",
   "game-give-up",
   "game-invite",

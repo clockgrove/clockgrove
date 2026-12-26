@@ -15,6 +15,8 @@ import {
 
 export interface VisitorReceipt {
   readonly status: "committed";
+  /** Absent while the other players have yet to agree. */
+  readonly accountHeld?: boolean;
   readonly commandId: CommandId;
   readonly visitorSpaceId: SpaceId;
   readonly revision: string;
@@ -184,8 +186,12 @@ export function decodeVisitorCommandResult(
   ) {
     if (value.allowSkip !== undefined && typeof value.allowSkip !== "boolean")
       throw new ContractDecodeError("allowSkip", "expected a boolean");
+    const first = Array.isArray(result.events) ? result.events[0] : undefined;
+    const fact = first?.type === "visitor.commons" ? first.payload?.fact : undefined;
     return {
       status: "committed",
+      ...(fact?.action === "game-account" &&
+        typeof fact.held === "boolean" && { accountHeld: fact.held }),
       ...(value.allowSkip !== undefined && { allowSkip: value.allowSkip }),
       ...(value.waitingFor !== undefined && {
         waitingFor: array(value.waitingFor, "waitingFor", (id) =>
@@ -251,6 +257,14 @@ export type AskedAction =
   | { kind: "use"; toolId: string; targetId: string; use: ObjectUse };
 
 export type VisitorAction =
+  | {
+      kind: "commons";
+      action: {
+        kind: "game-account";
+        gameId: string;
+        answers: readonly { answer: string; citation: string }[];
+      };
+    }
   | { kind: "fasten" | "unfasten"; target: string }
   | { kind: "force"; target: string; toolId?: string }
   | { kind: "brace"; objectId: string; exit: string }
@@ -294,6 +308,7 @@ export type VisitorAction =
 
 /** The acts that name the partition revision they were decided on. */
 const REVISED: ReadonlySet<VisitorAction["kind"]> = new Set([
+  "commons",
   "fasten",
   "unfasten",
   "force",

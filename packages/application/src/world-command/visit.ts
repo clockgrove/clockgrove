@@ -40,6 +40,7 @@ export { perceptionNames } from "./reads/perception.js";
 export interface Visit {
   readonly admitted: AdmittedVisitorAct;
   readonly installed: InstalledVisitorPolicy;
+  readonly accountEvidence?: WorldCommandPorts["accountEvidence"];
   readonly referee: WorldCommandPorts["referee"];
   /** The room the act was chosen in, when it holds only there. */
   readonly from?: SpaceId;
@@ -106,7 +107,7 @@ export function runVisit(
   shared: boolean,
   standing?: { visitor: VisitorIdentity; offset: number; roles: readonly string[] },
 ): WorldCommandAppend {
-  const { admitted, installed, referee } = visit;
+  const { admitted, installed, referee, accountEvidence } = visit;
   const { family } = admitted;
   const timed = admitted.carried?.command ?? request.command;
   const workTurn = behavior.policy.utility?.work?.turnMs;
@@ -148,6 +149,7 @@ export function runVisit(
       attribution,
       eventId: controlEventId(request),
       referee,
+      ...(accountEvidence && !standing && { accountEvidence }),
       perception,
       offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),
       append: (type, payload, record) =>

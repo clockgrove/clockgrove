@@ -34,6 +34,7 @@ export type GameTest = Readonly<Record<TryResult, TryOutcome>> & {
 
 /** Something true or false of the world, or of the world and one player of the game. */
 export type GameCondition =
+  | { readonly is: "account-held" }
   | { readonly is: "thing-in"; readonly thing: string; readonly space: string }
   | { readonly is: "thing-inside"; readonly thing: string; readonly container: string }
   | {
@@ -106,7 +107,42 @@ export interface GameSide {
     | { readonly kind: "dissolve"; readonly property: "release" };
 }
 
+/** One ordered question per game. Bound both the confirmation and its notebook lookups. */
+export const MAX_ACCOUNT_CLAIMS = 8;
+export interface AccountClaim {
+  readonly ask: string;
+  readonly event: string;
+  readonly answer: "person" | "thing" | "place";
+  readonly role?: "actor" | "target";
+}
+
+export interface AccountAnswer {
+  readonly answer: string;
+  readonly citation: string;
+}
+
+/** Prepared by the command owner from the visitor's notebook and the record in play. */
+export interface AccountEvidence {
+  readonly head: bigint;
+  readonly claims: readonly AccountClaim[];
+  readonly learned: readonly string[];
+  readonly record: readonly {
+    readonly answer: string | null;
+    readonly causes: readonly string[];
+  }[];
+}
+
+interface AccountProposal {
+  readonly proposal: string;
+  /** Citations to cover together, or null if the account as a whole misses the record. */
+  readonly required: readonly string[] | null;
+}
+interface Confirmation extends GamePerson {
+  readonly learned: readonly string[];
+}
+
 export interface GameDeclaration {
+  readonly question?: readonly AccountClaim[];
   readonly sides?: readonly GameSide[];
   readonly abandonAfterMs?: number;
   readonly id: string;
@@ -250,7 +286,22 @@ export interface GamePlayer extends GameSeat {
   readonly awarded: readonly string[];
 }
 
+/** A departure can leave everyone in agreement, but takes that player's evidence away. */
+export function accountVerdict(
+  players: readonly GamePlayer[],
+  confirmations: readonly Confirmation[],
+  required: readonly string[] | null,
+): boolean | undefined {
+  const active = players
+    .filter((player) => player.status === "playing")
+    .map((player) => confirmations.find((one) => samePerson(one, player)));
+  if (!active.length || active.some((one) => !one)) return undefined;
+  return required?.every((id) => active.some((one) => one?.learned.includes(id))) ?? false;
+}
+
 export interface OpenGame {
+  readonly accountHeld?: boolean;
+  readonly pending?: (AccountProposal & { readonly confirmations: readonly Confirmation[] }) | null;
   readonly sides?: readonly PlayingSide[];
   readonly gameId: string;
   readonly game: string;
@@ -310,6 +361,12 @@ export const AGREED = "agreed";
 export const ABANDONED = "abandoned";
 
 export type GameFact =
+  | (Confirmation &
+      AccountProposal & {
+        readonly action: "game-account";
+        readonly gameId: string;
+        readonly held?: boolean;
+      })
   | {
       readonly action: "game-start";
       readonly gameId: string;
@@ -372,6 +429,17 @@ const distinct = <T extends z.ZodType>(entry: T, max: number, key: (value: z.inf
     .refine((values) => new Set(values.map(key)).size === values.length, "must be distinct");
 const ids = (max: number) => distinct(id, max, String);
 const personFields = { principalId: id, worldMembershipId: id, personaId: id };
+// Decision: bound ids as for notebook subjects, leaving room for an event suffix.
+const accountId = id.max(512);
+export const accountAction = z.strictObject({
+  kind: z.literal("game-account"),
+  gameId: accountId,
+  answers: z
+    .array(z.strictObject({ answer: accountId, citation: accountId }))
+    .min(1)
+    .max(MAX_ACCOUNT_CLAIMS),
+});
+const learned = ids(MAX_ACCOUNT_CLAIMS);
 const seatFields = { ...personFields, sideId: id.optional() };
 const sideFields = {
   id,
@@ -451,6 +519,18 @@ const gamesSchema = z.strictObject({
       .strictObject({
         gameId: id,
         game: id,
+        accountHeld: z.boolean().optional(),
+        pending: z
+          .strictObject({
+            proposal: id,
+            required: learned.nullable(),
+            confirmations: distinct(
+              z.strictObject({ ...personFields, learned }),
+              MAX_GAME_PLAYERS,
+              personKey,
+            ),
+          })
+          .nullish(),
         since: z.bigint().min(0n).optional(),
         from: z.bigint().min(0n).optional(),
         players: distinct(
@@ -511,6 +591,14 @@ const factSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("game-active"), ...person }),
   z.strictObject({ action: z.literal("game-inactive"), ...person }),
   z.strictObject({ action: z.literal("game-give-up"), ...person }),
+  z.strictObject({
+    action: z.literal("game-account"),
+    ...person,
+    proposal: id,
+    required: learned.nullable(),
+    learned,
+    held: z.boolean().optional(),
+  }),
   z.strictObject({ action: z.literal("game-agree"), ...person }),
   z.strictObject({
     action: z.literal("game-try"),
@@ -666,12 +754,35 @@ export function applyGameFact(
           ...fact.invited,
         ],
       });
+    case "game-account": {
+      if (fact.held !== undefined) return changed({ pending: null, accountHeld: fact.held });
+      const previous = open.pending?.proposal === fact.proposal ? open.pending.confirmations : [];
+      return changed({
+        pending: {
+          proposal: fact.proposal,
+          required: fact.required,
+          confirmations: [
+            ...previous.filter((one) => !samePerson(one, fact)),
+            { ...personOf(fact), learned: fact.learned },
+          ],
+        },
+      });
+    }
     case "game-active":
       return became({ activeAt: time });
     case "game-inactive":
-    case "game-give-up":
+    case "game-give-up": {
+      const remainingPlayers = open.players.filter((one) => one !== playing);
+      const departureAccount = () => {
+        if (!open.pending) return {};
+        const confirmations = open.pending.confirmations.filter((one) => !samePerson(one, fact));
+        const held = accountVerdict(remainingPlayers, confirmations, open.pending.required);
+        return held === undefined
+          ? { pending: { ...open.pending, confirmations } }
+          : { pending: null, accountHeld: held };
+      };
       if (open.sides) {
-        const players = open.players.filter((one) => one !== playing);
+        const players = remainingPlayers;
         const remaining = players.some((one) => one.sideId === playing.sideId);
         const side = open.sides.find((one) => one.id === playing.sideId);
         if (!side) return refuse("sideId", "no such side");
@@ -680,6 +791,7 @@ export function applyGameFact(
         const sides = open.sides.map((one) => (one === side ? { ...side, departure } : one));
         return changed({
           players,
+          ...departureAccount(),
           sides,
           invited:
             effect === "hold" || effect === "dissolve"
@@ -690,7 +802,13 @@ export function applyGameFact(
       // Nothing is given up before play begins: whoever leaves makes room, unless nobody else is left.
       if (open.since === undefined && open.players.length > 1)
         return changed({ players: open.players.filter((one) => one !== playing) });
-      return became({ status: "gave-up", agrees: false });
+      return changed({
+        ...departureAccount(),
+        players: open.players.map((one) =>
+          one === playing ? { ...playing, status: "gave-up", agrees: false } : one,
+        ),
+      });
+    }
     case "game-agree":
       return became({ agrees: true });
     case "game-try":
