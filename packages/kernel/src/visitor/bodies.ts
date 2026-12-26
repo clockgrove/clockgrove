@@ -141,7 +141,7 @@ const identityOf = ({ principalId, worldMembershipId, personaId }: VisitorIdenti
   personaId,
 });
 
-function withBody(state: WorldState, body: VisitorBody): WorldState {
+export function withBody(state: WorldState, body: VisitorBody): WorldState {
   const key = visitorKey(body);
   const visitors = [
     ...(state.visitors ?? []).filter((other) => visitorKey(other) !== key),
@@ -167,6 +167,7 @@ export function placeBody(
   visitor: VisitorIdentity,
   transition: VisitorTransition,
   placedBy: EventId,
+  policy?: Pick<VisitorMap, "playerNeeds">,
 ): WorldState {
   const key = visitorKey(visitor);
   const body = state.visitors?.find((other) => visitorKey(other) === key);
@@ -192,8 +193,16 @@ export function placeBody(
   const person: Holder = { kind: "persona", personaId: visitor.personaId };
   // Whoever comes to a persona others have used knows what it knows, and is as tired.
   const { knowHow, tiredUntil } = body ?? others[0] ?? {};
+  const needs = body?.needs ?? (policy?.playerNeeds && {
+    hunger:0, hungerRemainder:0n, wetness:0, wetnessRemainder:0n,
+    thirst:0, thirstRemainder:0n, health:10000, healthRemainder:0n,
+    integratedAt:state.simulationTime, worn:[],
+  });
   return withBody(withoutLiftsOf(state, { person, others }), {
     ...identityOf(visitor),
+    ...(needs && {needs: transition.kind === "moved" ? needs : {
+      ...needs, integratedAt:state.simulationTime,worn:[],
+    }}),
     ...(knowHow && { knowHow }),
     ...(tiredUntil !== undefined && { tiredUntil }),
     spaceId: placeAfter(transition),
@@ -265,6 +274,7 @@ export function stepOutBody(
     { ...released, entities },
     {
       ...rest,
+      ...(rest.needs && {needs:{...rest.needs,worn:[]}}),
       spaceId: null,
       steppedOut: { ...steppedOut, returnTo: body.spaceId },
     },
@@ -278,6 +288,7 @@ export function returnBody(state: WorldState, visitor: VisitorIdentity): WorldSt
   if (!steppedOut) return state;
   return withBody(state, {
     ...body,
+    ...(body.needs && steppedOut.mode==="out" && {needs:{...body.needs, integratedAt:state.simulationTime}}),
     spaceId: steppedOut.returnTo ?? body.spaceId,
     ...(standing && standing.cause !== steppedOut.cause && { standing }),
   });
@@ -341,6 +352,11 @@ export function recordHolder(
       ...state,
       fastenings: { ...facts, braces: facts.braces.filter((b) => b.objectId !== objectId) },
     };
+  if (state.visitors?.some(body => body.needs?.worn.includes(objectId))) {
+    state = {...state, visitors: state.visitors.map(body =>
+      body.needs?.worn.includes(objectId) && (holder?.kind !== "persona" || holder.personaId !== body.personaId)
+        ? {...body, needs:{...body.needs, worn:body.needs.worn.filter(id=>id!==objectId)}} : body)};
+  }
   return withThing(state, objectId, ({ heldBy: _, ...thing }) =>
     holder === null ? thing : { ...thing, heldBy: holder },
   );
