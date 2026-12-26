@@ -1,5 +1,10 @@
 import { decodeCapturedWeatherRead, MAX_FIELD_GUIDE_RECIPIENTS } from "@clockgrove/contracts";
-import { CONTAINMENT_PAYLOAD_SCHEMAS, holderSchema, PLOT_USES, TRADE_PAYLOAD_SCHEMAS } from "@clockgrove/domain";
+import {
+  CONTAINMENT_PAYLOAD_SCHEMAS,
+  holderSchema,
+  PLOT_USES,
+  TRADE_PAYLOAD_SCHEMAS,
+} from "@clockgrove/domain";
 import type { CapabilityValue } from "./capabilities.js";
 
 /**
@@ -527,14 +532,23 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
           evidence: fields.evidence.map(text),
         };
       }
-      if(type==="shop.pay"){
-        const ids=["actorId","payeeId","purseId","tillId"];
-        if(fields.purpose==="sale")ids.push("stockId","receiveId");
-        record(input,["type","purpose",...ids,...(fields.purpose==="sale"?["unitPrice"]:[])]);
-        for(const name of ids)identifier(fields[name]);
-        const payment=CONTAINMENT_PAYLOAD_SCHEMAS[type].safeParse({schemaVersion:1,quantity:1,...fields});
-        if(!payment.success)throw new CapabilityInputError("payment refused");
-        return {type,...fields} as CapabilityValue;
+      if (type === "shop.pay") {
+        const ids = ["actorId", "payeeId", "purseId", "tillId"];
+        if (fields.purpose === "sale") ids.push("stockId", "receiveId");
+        record(input, [
+          "type",
+          "purpose",
+          ...ids,
+          ...(fields.purpose === "sale" ? ["unitPrice"] : []),
+        ]);
+        for (const name of ids) identifier(fields[name]);
+        const payment = CONTAINMENT_PAYLOAD_SCHEMAS[type].safeParse({
+          schemaVersion: 1,
+          quantity: 1,
+          ...fields,
+        });
+        if (!payment.success) throw new CapabilityInputError("payment refused");
+        return { type, ...fields } as CapabilityValue;
       }
       if (type === "trade.offer") {
         const to = Object.hasOwn(fields, "toPersonaId") ? "toPersonaId" : "toActorId";

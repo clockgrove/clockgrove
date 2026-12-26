@@ -615,7 +615,7 @@ function commandFieldHint(type: string): string {
   if (type === "object.allow")
     return '"actorId":<your own id>,"objectId":<a thing of yours>,"to":<{"kind":"character","objectId":<their id>} or {"kind":"persona","personaId":<their id>}>,"allowed":<true or false>';
   if (type === "social.wait") return "";
-  if(type==="shop.pay")
+  if (type === "shop.pay")
     return '"actorId":<your own id>,"payeeId":<recipient>,"purseId":<your money>,"tillId":<their money>,"purpose":<wages, rent or sale; for sale also supply "stockId", "receiveId" and the posted integer "unitPrice">';
   if (type === "trade.offer") {
     const goods =
