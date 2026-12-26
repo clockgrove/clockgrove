@@ -24,6 +24,7 @@ import {
   type HoldingFact,
   MAX_SCRIPTED_ENTRIES,
   type PrivateHoldings,
+  type StancesState,
   type VisitorBody,
   type WorldBehaviorPack,
   type WorldEntity,
@@ -128,6 +129,8 @@ export type TakenBack =
       readonly players: readonly string[];
       /** What the acts taken back did to the world's games, as recorded. */
       readonly facts: readonly unknown[];
+      /** Active closures in the locked world before restoration. */
+      readonly closures?: StancesState["closed"];
       readonly engine: EngineKept;
     };
 

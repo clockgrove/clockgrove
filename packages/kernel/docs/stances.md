@@ -14,6 +14,7 @@ Only the character's own words can be false. What the world shows a player never
 | Field of a subject | Meaning |
 | --- | --- |
 | `id` | the subject's name in the pack |
+| `undo` | optional `"kept"` keeps the subject closed after a false claim is taken back in a private world. The undo reply names it by its first `asked` wording. |
 | `asked` | wordings that raise it, such as `"the gate"` |
 | `facts` | what is so about it: each fact has two or more ways to put it, its `claims` |
 | `about` | optional things and places whose memories the character holds back while it does not tell |

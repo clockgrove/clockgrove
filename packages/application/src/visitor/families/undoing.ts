@@ -5,6 +5,7 @@ import {
   keptThroughUndo,
   type UndoneFact,
   undoneFactOf,
+  type WorldState,
 } from "@clockgrove/domain";
 import { computePayloadHash } from "../../journal-verification.js";
 import { CLOCK_POLICY_CHANGED, clockChange, undoneClockPolicy } from "../../timeline-clock.js";
@@ -55,12 +56,33 @@ export function undoActionOf(type: string, payload: unknown): UndoAction | undef
   );
 }
 
-/** What was kept, in words for the player: the pack's points, then what the engine spent and sent. */
-const told = (act: VisitorAct, { kept, engine: { modelCalls, sent } }: UndoneFact) => [
+/** A private world's closures apply to everyone. Replace an earlier closing of the same subject
+ * for the same character, leaving the restored stance and other subjects alone. */
+function applyKept(state: WorldState, { kept, closures }: UndoneFact): WorldState {
+  const next = applyKeptPoints(state, kept);
+  if (!closures?.length) return next;
+  const { ended = [], closed = [] } = state.stances ?? {};
+  const key = ({ actorId, subjectId }: (typeof closures)[number]) =>
+    JSON.stringify([actorId, subjectId]);
+  const replaced = new Set(closures.map(key));
+  return {
+    ...next,
+    stances: { ended, closed: [...closed.filter((one) => !replaced.has(key(one))), ...closures] },
+  };
+}
+
+function subjectName(act: VisitorAct, id: string) {
+  return act.behavior.policy.stances?.subjects.find((subject) => subject.id === id)?.asked[0];
+}
+
+const told = (act: VisitorAct, { kept, closures, engine: { modelCalls, sent } }: UndoneFact) => [
   ...kept.map(({ game, points, worth }) => {
     const name = act.policy.games?.find(({ id }) => id === game)?.score?.name ?? "score";
     return `${points}: ${worth} on ${name}`;
   }),
+  ...(closures ?? []).map(
+    ({ subjectId }) => `the subject “${subjectName(act, subjectId)}” stays closed`,
+  ),
   ...(modelCalls > 0 ? [`what ${modelCalls} model call${modelCalls === 1 ? "" : "s"} cost`] : []),
   ...(sent > 0
     ? [`${sent} thing${sent === 1 ? "" : "s"} already done or sent outside the world`]
@@ -97,9 +119,25 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
     }
     const kept = keptThroughUndo(act.policy.games, state.games, back.facts);
     const { acts, players, engine } = back;
-    const fact: UndoneFact = { action: "undone", acts, players, kept, engine };
+    const retained = new Set(
+      act.behavior.policy.stances?.subjects
+        .filter((subject) => subject.undo === "kept")
+        .map((subject) => subject.id),
+    );
+    const restored = new Set(state.stances?.closed.map((one) => one.id));
+    const closures = back.closures?.filter(
+      (one) => retained.has(one.subjectId) && !restored.has(one.id),
+    );
+    const fact: UndoneFact = {
+      action: "undone",
+      acts,
+      players,
+      kept,
+      engine,
+      ...(closures?.length && { closures }),
+    };
     const next = createWorldState({
-      ...applyKeptPoints(state, kept),
+      ...applyKept(state, fact),
       revision: back.revision + 1n,
     });
     const clockPolicy = undoneClockPolicy(
@@ -139,7 +177,6 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
     };
   },
   replay: {
-    [VISITOR_COMMONS]: (state, payload) =>
-      replayFact(state, payload, undoneFactOf, (at, { kept }) => applyKeptPoints(at, kept)),
+    [VISITOR_COMMONS]: (state, payload) => replayFact(state, payload, undoneFactOf, applyKept),
   },
 };

@@ -44,6 +44,7 @@ const claim = z.strictObject({
 const subject = z.strictObject({
   id,
   about: z.array(objectId).min(1).max(16).optional(),
+  undo: z.literal("kept").optional(),
   asked: z.array(wording).min(1).max(32),
   facts: z
     .array(z.strictObject({ id, claims: z.array(claim).min(1).max(16) }))
@@ -109,6 +110,7 @@ const stateSchema = z.strictObject({
 });
 /** The stances something true has ended, and the subjects something false has closed. */
 export type StancesState = z.infer<typeof stateSchema>;
+export const stanceClosures = stateSchema.shape.closed;
 
 const claimed = z.strictObject({ claimId: id, says: words });
 /** What a subject's part of a message did, whether or not the reply speaks to it. */

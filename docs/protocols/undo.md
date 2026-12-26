@@ -31,6 +31,10 @@ what is newer stays right. A scene resumed across an undo gets a snapshot.
 
 ## What undo keeps
 
+A [stance subject](../../packages/kernel/docs/stances.md) marked `"undo": "kept"` stays closed to
+the group if a false claim closed it. The `undone` fact records the retained closures for replay.
+The reply names the subject. A true claim can still open it.
+
 A [game's](../../packages/domain/docs/games.md) points marked `"undo": "kept"` stay with the player
 who had them, such as hints counted against them. They are carried in the `undone` fact, so replay
 gives them again, and the answer names them in `undone.kept` and its text. Points had in a game that
