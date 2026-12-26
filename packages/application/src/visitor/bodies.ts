@@ -6,6 +6,7 @@ import {
   type SpaceId,
 } from "@clockgrove/contracts";
 import {
+  type AssignedStart,
   applyHoldingFact,
   applyOwnershipPass,
   assignedStart,
@@ -92,7 +93,7 @@ export const holdingFacts = (state: WorldState, payload: unknown) =>
       payload.action === "assigned-start"
     ) {
       const parsed = assignedStart.safeParse(payload);
-      const next = parsed.success && applyPlayerStart(state, parsed.data);
+      const next = parsed.success && applyPlayerStart(state, parsed.data as AssignedStart);
       if (!next) throw new PartitionStateIntegrityError("malformed-document");
       return next;
     }
