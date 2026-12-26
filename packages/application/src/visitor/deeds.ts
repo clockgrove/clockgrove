@@ -339,6 +339,7 @@ export function perceiveDeeds(
         commandId,
         deeds: deeds.map(({ lit: _lit, partOf: _of, ...deed }) => ({ ...deed, doerId: doerId! })),
         // One act is done in one light.
+        clash,
         lit: clash || did?.lit === true || deeds.some(({ lit }) => lit),
         audible: clash || where.type === undefined,
       },
