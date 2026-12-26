@@ -24,8 +24,11 @@ import {
   JournalRangeReader,
   JournalRouteNotFoundError,
   NO_PRIVACY_CEILING,
+  placeSpeedPercent,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationDenial,
+  slowedSpells,
+  slowestSpeedPercent,
 } from "@clockgrove/application";
 import {
   type CommandId,
@@ -1085,6 +1088,14 @@ export interface RuntimeStateView {
     readonly policyVersion: bigint;
     readonly running: boolean;
     readonly simulationMillisecondsPerWallMillisecond: number;
+    /** The place's own speed in percent of the world's clock, and the slowest its owner allows. */
+    readonly placeSpeedPercent: number;
+    readonly slowestSpeedPercent: number;
+    /**
+     * How often the place's time ran slower than the world's clock, for how many wall milliseconds in
+     * all, and since when it does now, or null.
+     */
+    readonly slowed: ReturnType<typeof slowedSpells>;
     readonly simulationTime: bigint;
     readonly admittedHorizon: bigint;
     readonly ownerGeneration: bigint;
@@ -1183,6 +1194,9 @@ export class PostgreSqlRuntimeStateInspector {
             running: clockRunsOnItsOwn(policy),
             simulationMillisecondsPerWallMillisecond:
               policy.simulationMillisecondsPerWallMillisecond,
+            placeSpeedPercent: placeSpeedPercent(policy),
+            slowestSpeedPercent: slowestSpeedPercent(policy),
+            slowed: slowedSpells(policy, BigInt(now())),
             ...clock,
           },
         },

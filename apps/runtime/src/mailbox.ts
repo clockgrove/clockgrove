@@ -1,6 +1,6 @@
 /**
- * A physical owner's application mailbox (Wave 3 plan §8): one FIFO lane, initially one per
- * SpaceDO. A Durable Object runs one event at a time but interleaves at every await, so the owner
+ * A physical owner's application mailbox (Wave 3 plan §8): one lane per SpaceDO, FIFO, but that
+ * waiting clock work lets waiting acts go first (issue 1971). A Durable Object runs one event at a time but interleaves at every await, so the owner
  * serializes its physical work here. Mailbox order is admission order only; PostgreSQL assigns
  * canonical order when the journal commits. Its state is runtime state (§7.2): held in memory,
  * never persisted and never world truth.
@@ -61,6 +61,12 @@ export type OwnerMailboxEntryKind =
 
 /**
  * Clock work is admitted at any depth and has no deadline, since refusing it would stall the clock.
+ * It lets every waiting `act` start first, and what came before that act, unless it is `inTurn`. That
+ * cannot stall the clock: an act runs the work due before it and looks at the place's pace, and a place
+ * that falls behind all the same slows its time and, at its slowest, takes no new act until its
+ * clock's work is done (`place-pace.ts`). A read, or a command of the world's own, does neither, so
+ * with no act waiting it takes its turn among clock work.
+ *
  * It never takes a client slot: a 503 caused by the engine's own clock would be false back-pressure.
  * It is bounded here, not by its providers (a retried alarm or Workflow step can arrive while its
  * first delivery still waits): a request whose kind and `clockKey` match a waiting, unstarted entry
@@ -90,6 +96,14 @@ export interface OwnerMailboxRequest {
    * while their entry waits; the alarm reads its scope inside, so its kind is its whole key.
    */
   readonly clockKey?: string;
+  /** Someone's own act: it starts before waiting clock work, and its entry looks at the place's pace. */
+  readonly act?: true;
+  /**
+   * Clock work only: it keeps its turn among client entries instead of waiting for them all. A
+   * hand-over does (issue 2072): a busy place, whose acts never stop coming, must still be able to
+   * move, and the acts behind it go to its new owner.
+   */
+  readonly inTurn?: true;
 }
 
 export interface OwnerMailboxEntry extends OwnerMailboxRequest {
@@ -112,7 +126,8 @@ export interface OwnerMailboxState {
 export type OwnerMailboxRefusal =
   | "owner_mailbox_full"
   | "owner_mailbox_expired"
-  | "owner_mailbox_timeout";
+  | "owner_mailbox_timeout"
+  | "place_overloaded";
 
 /**
  * A request the mailbox answered without its result. Each is retryable with the same accepted bytes:
@@ -120,6 +135,8 @@ export type OwnerMailboxRefusal =
  * - `owner_mailbox_expired`: its deadline passed while it waited; dropped unstarted, nothing ran.
  * - `owner_mailbox_timeout`: its deadline passed after it started. It keeps its place, runs on and
  *   may commit, so this never reports failure: the exact retry returns the stored receipt.
+ * - `place_overloaded`: refused before enqueue, since the place is too far behind at the slowest speed
+ *   its owner allows (issue 1971); nothing ran.
  */
 export class OwnerMailboxError extends Error {
   constructor(
@@ -252,6 +269,12 @@ export class OwnerMailbox {
     };
   }
 
+  /** How long the oldest act that has not started has waited; 0 when none waits. */
+  get waitingMs(): number {
+    const oldest = this.queued.find(({ entry }) => entry.act);
+    return oldest === undefined ? 0 : Math.max(0, clockNow() - oldest.entry.enqueuedAt);
+  }
+
   private get depth(): number {
     return this.queued.length + this.released.size + (this.active === undefined ? 0 : 1);
   }
@@ -275,11 +298,18 @@ export class OwnerMailbox {
         aside.resume();
         return;
       }
-      // Waiting clock work cannot start before the clock work aside settles, so it holds up no act.
-      const index = aside ? this.queued.findIndex((slot) => slot.clock === undefined) : 0;
-      const slot = this.queued[index];
+      // While an act waits, client entries go first, in the order they came; with none, reads and
+      // clock work take turns, so no stream of reads holds up the clock. Waiting clock work cannot
+      // start before the clock work aside settles, so it holds up no client entry either.
+      const first =
+        aside !== undefined || this.queued.some(({ entry }) => entry.act || entry.inTurn)
+          ? this.queued.findIndex(
+              ({ clock, entry }) => clock === undefined || (entry.inTurn && aside === undefined),
+            )
+          : 0;
+      const slot = this.queued[first];
       if (slot === undefined || (!slot.releasable && this.released.size > 0)) return;
-      this.queued.splice(index, 1);
+      this.queued.splice(first, 1);
       if (slot.clock !== undefined) this.waitingClock.delete(slot.clock);
       const { deadlineAt } = slot.entry;
       if (deadlineAt !== null && clockNow() >= deadlineAt) {
