@@ -1,4 +1,5 @@
 import type { GuestFamily } from "../family.js";
+import { message } from "../schema.js";
 
 declare module "../family.js" {
   interface GuestFamilies {
@@ -21,5 +22,15 @@ export const carryingGuestFamily: GuestFamily<"carrying"> = {
       },
     },
   },
-  commands: { "visitor.mobility": { partitionRevision: true } },
+  commands: {
+    "visitor.mobility": {
+      partitionRevision: true,
+      performed({ payload }) {
+        const action = message(payload?.action);
+        return action?.kind === "pickup" && typeof action.objectId === "string"
+          ? { kind: "pickup", target: action.objectId }
+          : undefined;
+      },
+    },
+  },
 };

@@ -8,6 +8,11 @@
         "type": "string",
         "minLength": 1
       },
+      "clip": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Collect a pending radio play by its clip id with the same player's token. No new look or perceptions. Pass presents for audio."
+      },
       "placeId": {
         "type": "string",
         "minLength": 1
