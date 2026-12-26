@@ -265,7 +265,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
     { ...up, player: 1 },
   ];
   const climb = check();
-  expect(climb.result.walkthrough).toEqual(solo);
+  expect(climb.result.scope).toMatchObject({ game: "race", players: 1 });
   expect(climb).toMatchObject({
     status: "ok",
     result: { complete: true, walkthrough: solo, elapsedMs: "2468", unreachable: [] },

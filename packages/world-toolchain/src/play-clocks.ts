@@ -57,6 +57,7 @@ export function playClocks(policy: VisitorPolicy, behavior: WorldBehaviorPolicy)
     "actLengths",
     "maximumPlayers",
     // Access and presentation settings do not advance or observe play time.
+    "livingOnly",
     "sharedGuests",
     "allowedMedia",
     "guestMedia",
