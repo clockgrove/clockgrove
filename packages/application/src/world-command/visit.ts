@@ -80,10 +80,13 @@ export function visitorPlace(
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
   if (
-    locked.players?.some((p) => p.steppedOut && visitorKey(p) === visitorKey(actingPlayer(request)))
+    locked.players?.some(
+      (p) =>
+        p.steppedOut && visitorKey(p) === visitorKey(locked.departing ?? actingPlayer(request)),
+    )
   )
     return undefined;
-  const personaId = request.authorityDecision.inputs.personaId!;
+  const personaId = locked.departing?.personaId ?? request.authorityDecision.inputs.personaId!;
   const anchor = locked.visitorAnchor ?? undefined;
   // An act that carries another reads what that one reads.
   const {
@@ -211,7 +214,8 @@ export function runVisit(
           ),
         };
   const actAt = (spaceId: SpaceId): VisitorAct => {
-    const actor = standing?.visitor ?? player;
+    const { principalId, personaId, worldMembershipId } = standing?.visitor ?? player;
+    const actor = { principalId, personaId, worldMembershipId };
     const context = { behavior: behavior.policy, state, senses, spaceId, shared, actor };
     let policy: VisitorAct["policy"] & Pick<InstalledVisitorPolicy, "facts"> = installed.facts
       ? { ...installed.policy, facts: installed.facts }
