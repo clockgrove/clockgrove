@@ -244,6 +244,8 @@ export async function playWorld(directory: string) {
       },
       runtime,
     );
+    // A queued act can still change the world. Pruning it as refused could hide a win.
+    if (result.value.status === "waiting") return { stopped: result.value.status } as const;
     if (result.value.status !== "committed")
       return {
         refusal:
