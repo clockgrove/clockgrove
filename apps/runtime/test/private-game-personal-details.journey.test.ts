@@ -13,7 +13,7 @@ import { join } from "node:path";
 import type { ShadowDecider } from "@clockgrove/application";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
+import { engineFixture } from "../../../packages/simulator/test/engine-fixture.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { openPrivateGames } from "../local/private-games.js";
 import { privateGameDefinition } from "../local/world-pack.js";
@@ -77,7 +77,7 @@ async function serve(
   const cave = kind !== "shared";
   const source =
     kind === "cave"
-      ? (await caveFixture()).source
+      ? (await engineFixture()).source
       : await lighthouseSource((policy) => ({
           ...policy,
           game: kind === "pilot" ? { characters: [PILOT] } : { visitors: { maximum: 2 } },

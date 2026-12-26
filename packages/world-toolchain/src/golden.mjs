@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { readVisitorPolicy } from "./perception-check.mjs";
 import { openWorld, WorldStartError } from "./playtest.mjs";
 
 /**
@@ -295,12 +296,44 @@ export function resolve(action, look, player) {
   return { action: resolved };
 }
 
+/** Recorded verbs stay in the golden. Only the guest tool vocabulary changes.
+ * @param {Record<string,any>} action
+ */
+export function livingAction(action) {
+  switch (action.kind) {
+    case "move":
+      return { kind: "go", exit: action.exit };
+    case "pickup":
+    case "drop":
+    case "deposit":
+      return {
+        kind: "carry",
+        act: action.kind === "pickup" ? "pickup" : "drop",
+        thingId: action.objectId,
+      };
+    default:
+      return undefined;
+  }
+}
+
+/** A living look names carried things by ID. Keep the descriptions from when they were visible.
+ * @param {any} look @param {Map<string,Reference>} known
+ */
+function livingLook(look, known) {
+  learn(look.things, known);
+  const inventory = (look.inventory ?? []).map((/** @type {string} */ id) => ({
+    id,
+    ...known.get(id),
+  }));
+  return { things: look.things, people: look.people, answer: { inventory } };
+}
+
 /**
  * Plays `steps` in a fresh game and stops at the first difference.
- * @param {Client} client @param {Step[]} steps
+ * @param {Client} client @param {Step[]} steps @param {boolean} living
  * @returns {Promise<{failure?: Failure, matched: boolean[]}>}
  */
-async function play(client, steps) {
+async function play(client, steps, living) {
   /** @type {boolean[]} */
   const matched = [];
   const fail = (/** @type {number} */ index, /** @type {string} */ text) => ({
@@ -311,20 +344,54 @@ async function play(client, steps) {
     },
     matched,
   });
-  const start = await tool(client, "start_game", {});
+  const startTool = living ? "play_start" : "start_game";
+  const start = await tool(client, startTool, {});
   const { gameId, token } = start.value ?? {};
-  if (typeof gameId !== "string" || typeof token !== "string") {
-    return fail(0, start.error ?? "start_game gave no game");
+  if ((!living && typeof gameId !== "string") || typeof token !== "string") {
+    return fail(0, start.error ?? `${startTool} gave no game`);
   }
+  const known = new Map();
   for (const [index, step] of steps.entries()) {
-    const look = await tool(client, "look", { gameId, token });
+    const look = await tool(
+      client,
+      living ? "play_look" : "look",
+      living ? { token } : { gameId, token },
+    );
     if (look.error) return fail(index, look.error);
+    if (living) look.value = livingLook(look.value.look, known);
     const { action, problem } = resolve(
       step.action,
       look.value,
       self(look.value) ?? self(start.value),
     );
     if (!action) return fail(index, problem ?? "nothing to act on");
+    if (living) {
+      const act = livingAction(action);
+      if (!act) return fail(index, "unsupported living replay act");
+      const acted = await tool(client, "play_act", { token, action: act });
+      if (acted.error) return fail(index, acted.error);
+      const { outcome, look: after } = acted.value;
+      if (!after || !outcome) return fail(index, "act gave no observation");
+      const games = await tool(client, "play_games", { token });
+      if (games.error) return fail(index, games.error);
+      const { playing, ended } = games.value;
+      if (playing.length + ended.length !== 1) return fail(index, "expected one game");
+      const { players } = playing[0] ?? ended[0];
+      if (players.length !== 1) return fail(index, "expected a solo game");
+      const [player] = players;
+      const found = difference(
+        step,
+        observe({
+          outcome: outcome.code ?? (player.result === "win" ? "won" : (player.result ?? "playing")),
+          look: after.place,
+          inventory: livingLook(after, known).answer.inventory,
+          score: player.score,
+        }),
+      );
+      if (found) return fail(index, found);
+      matched[index] = true;
+      continue;
+    }
     const acted = await tool(client, "act", { gameId, token, action });
     if (acted.error) return fail(index, acted.error);
     const answer = played(acted.value);
@@ -444,12 +511,13 @@ async function replayIn(pack, chosen, repeats, args, env, interrupt) {
   try {
     const client = new Client({ name: "clockgrove-playtest-replay", version: "1.0.0" });
     await client.connect(new StreamableHTTPClientTransport(new URL(world.ready.mcpUrl)));
+    const living = (await readVisitorPolicy(pack))?.livingOnly === true;
     let passed = true;
     for (const { name, steps, live: ruled } of chosen) {
       if (interrupt.signal.aborted) break;
       const results = [];
       for (let repeat = 0; repeat < (ruled ? repeats : 1); repeat++)
-        results.push(await play(client, steps));
+        results.push(await play(client, steps, living));
       const failed = results.find((result) => result.failure);
       if (failed) passed = false;
       if (!ruled) {

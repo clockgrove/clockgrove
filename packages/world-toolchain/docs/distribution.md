@@ -422,6 +422,8 @@ so its referee is off, and plays every golden in a fresh game through the world'
 calls `look` and stops the golden at the first outcome or state difference. Each golden prints
 `<name>: passed, N steps` or `<name>: failed at step I (<kind>): <difference>`.
 
+For a pack with `livingOnly: true`, replay starts a private world with `play_start` and checks one solo game through `play_look`, `play_act` and `play_games`. Recorded moves use `go`. Pickups, drops and deposits use `carry`, with a deposit setting the object down. Other verbs fail at their step.
+
 A golden with a ruled step is live. Without `--live` it is listed as
 `Skipped live golden <name> (replay with --live --repeats N)` and not played.
 `--live --repeats N` plays the others first, still in a world with the referee off, then each

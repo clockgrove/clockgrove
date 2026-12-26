@@ -6,7 +6,7 @@
 import { expect, it } from "vitest";
 import { checkWinnability } from "../cli/winnability.js";
 import type { GameAnswer, PrivateGameDefinition } from "../src/index.js";
-import { caveFixture } from "./cave-fixture.js";
+import { engineFixture } from "./engine-fixture.js";
 import {
   bucket,
   caveSource,
@@ -199,7 +199,7 @@ it("fire spreads between the dry things a cave visitor carries, and poured water
 });
 
 it("the cave's search finds the same wins with its things burning as with nothing of them written", async () => {
-  const { definition } = await caveFixture();
+  const { definition } = await engineFixture();
   const { policy } = definition;
   const plain = checkWinnability(definition);
   expect(plain.status).toBe("ok");
