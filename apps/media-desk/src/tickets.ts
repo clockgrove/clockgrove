@@ -2,7 +2,14 @@
 // world signs is accepted once only, except a media pass and a budget request, which make and
 // keep nothing. No token is ever echoed in an error.
 import { errors, importJWK, type JWK, type JWTPayload, jwtVerify, SignJWT } from "jose";
-import type { ItemOrigin, MediaFilters, MediaKeep, MediaKind, WorldMode } from "./ports.js";
+import type {
+  ItemOrigin,
+  MediaFilters,
+  MediaKeep,
+  MediaKind,
+  TranscriptTimes,
+  WorldMode,
+} from "./ports.js";
 import { REFUSAL_CATEGORIES, type RefusalCategory } from "./refusals.js";
 
 const DESK = "clockgrove-media-desk";
@@ -117,6 +124,7 @@ export interface TicketBook {
     readonly kind: MediaKind;
     readonly keep: MediaKeep;
     readonly words: string;
+    readonly times?: TranscriptTimes;
   }): Promise<string>;
   signAppeal(appeal: AppealClaims): Promise<string>;
   verifyAppeal(token: string): Promise<AppealClaims>;
@@ -351,6 +359,7 @@ export function createTicketBook(options: {
         kind: receipt.kind,
         keep: receipt.keep,
         words: receipt.words,
+        ...(receipt.times && { times: receipt.times }),
       })
         .setProtectedHeader({ alg: ALG, typ: RECEIPT_TYPE })
         .setIssuer(DESK)

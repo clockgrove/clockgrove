@@ -25,13 +25,13 @@ export const gamesGuestFamily: GuestFamily<"games"> = {
         // The tool's fields are texts: an act of another shape is sent by a client that knows it.
         gameActs.flatMap(({ kind, fields, schema }) => (schema ? [] : [[kind, { fields }]])),
       ),
-      "game-start": { fields: ["game"], optional: ["sideId"] },
+      "game-start": { fields: ["game"], optional: ["sideId", "startId"] },
       "game-invite": { fields: ["gameId", "personaId"], optional: ["sideId"] },
-      "game-join": { fields: ["gameId"] },
+      "game-join": { fields: ["gameId"], optional: ["startId"] },
       "game-give-up": { fields: ["gameId"] },
       "game-agree": { fields: ["gameId"] },
     },
     description:
-      "; or play a game (`shared_games` lists them): start one (`game`), invite someone here to it (`gameId`, `personaId`), choose a side for either with optional `sideId`, join one you were invited to, give it up, or agree to stop, which ends it once everyone playing has agreed",
+      "; or play a game (`shared_games` lists them): start one (`game`), invite someone here to it (`gameId`, `personaId`), choose a side for either with optional `sideId`, join one you were invited to, use a listed `startId` to choose a start when starting or joining, give it up, or agree to stop, which ends it once everyone playing has agreed",
   },
 };

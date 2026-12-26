@@ -346,11 +346,24 @@ describe("production adapters, offline against recorded answers", () => {
       apiKey: "k",
       model: "whisper-1",
       billing: { kind: "duration", microusdPerMinute: 6000 },
-      fetch: recordedFetch(recorded.openai, seen) as typeof fetch,
+      fetch: recordedFetch(
+        {
+          ...recorded.openai,
+          segments: [
+            { start: 0.125, end: 4, text: " Meet me by the old mill" },
+            { start: 7.5, end: 11.75, text: " at noon." },
+          ],
+        },
+        seen,
+      ) as typeof fetch,
     });
     const m4a = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]);
     expect(await transcriber.transcribe(m4a, live())).toEqual({
       text: "Meet me by the old mill at noon.",
+      times: [
+        [23, 125, 4000],
+        [32, 7500, 11750],
+      ],
       costMicrousd: 1200,
     });
     expect(seen[0]?.url).toBe("https://api.openai.com/v1/audio/transcriptions");
@@ -365,6 +378,8 @@ describe("production adapters, offline against recorded answers", () => {
     expect(file.type).toBe("audio/mp4");
     expect(new Uint8Array(await file.arrayBuffer())).toEqual(m4a);
     expect(form.get("model")).toBe("whisper-1");
+    expect(form.get("response_format")).toBe("verbose_json");
+    expect(form.get("timestamp_granularities[]")).toBe("segment");
   });
 
   it("the judge maps a recorded completed decision to the engine's shadow outcome", async () => {

@@ -25,11 +25,13 @@ import {
 } from "./game-option.js";
 import type { GameEnding, GameResult } from "./game-options/lifecycle.js";
 import { validSeats } from "./game-options/sides.js";
+import { placement, type StartPlacement } from "./game-options/starts.js";
 import { options } from "./game-options.list.js";
 import { sha256Hex } from "./sha256.js";
 
 export type { GamePerson } from "./game-option.js";
 export { onGameSide, sideHolding } from "./game-options/sides.js";
+export { type AssignedStart, assignedStartOf, type StartPlacement } from "./game-options/starts.js";
 
 export const gameOptions: readonly GameOption[] = options;
 export const gameActs: readonly OptionDecision[] = gameOptions.flatMap(
@@ -115,6 +117,7 @@ export interface GameTable {
 }
 
 export interface EndedGame {
+  readonly revealKnowledge?: true;
   readonly gameId: string;
   readonly game: string;
   /** The declared ending's id, or how it ended without one. */
@@ -165,6 +168,7 @@ export type GameFact =
     })
   | (GameSeat & {
       readonly action: "game-join";
+      readonly placement?: StartPlacement;
       readonly gameId: string;
       readonly begins: boolean;
     })
@@ -199,6 +203,7 @@ const tableSchema = z.strictObject({
   complete: z.boolean(),
 });
 const endedFields = {
+  revealKnowledge: z.literal(true).optional(),
   gameId: id,
   game: id,
   ending: id,
@@ -275,6 +280,7 @@ const factSchema = z.discriminatedUnion("action", [
   }),
   z.strictObject({
     action: z.literal("game-join"),
+    placement: placement.optional(),
     ...person,
     ...fields("seat"),
     begins: z.boolean(),
