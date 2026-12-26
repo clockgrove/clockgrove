@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
+import { relative } from "node:path";
 import { configDefaults, defineConfig } from "vitest/config";
+import { BaseSequencer, type TestSpecification } from "vitest/node";
 import { outsideTier, readTierList, selectedTiers } from "../../scripts/test-tiers.mjs";
 import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 import { worldOwnerWorker } from "./test/world-owner/worker-bundle.js";
@@ -133,6 +135,34 @@ const project = (
   },
 });
 
+/**
+ * Spreads a tier's longest local worlds among its native files. Such a world keeps three CPUs busy
+ * and a native journey about one, so two of them at once starve each other while, before them, the
+ * native files leave half of CI's four CPUs idle. Decision: 40 s by a file's own `test-seconds`,
+ * which spreads six files; each costs the lane that takes it one new native process.
+ */
+class LongWorldsApart extends BaseSequencer {
+  override async sort(files: TestSpecification[]) {
+    const sorted = await super.sort(files);
+    const long = sorted.filter(
+      ({ project: { name }, moduleId }) =>
+        name === "parallel" &&
+        (tierList[relative(import.meta.dirname, moduleId)]?.seconds ?? 0) >= 40,
+    );
+    const rest = sorted.filter((file) => !long.includes(file));
+    const first = rest.findIndex(({ project: { name } }) => name === "native");
+    const count = rest.filter(({ project: { name } }) => name === "native").length;
+    // From the last place to the first, so each insertion leaves the earlier places as they were.
+    for (const [index, file] of [...long.entries()].reverse())
+      rest.splice(
+        Math.max(0, first) + Math.floor(((index + 1) * count) / (long.length + 1)),
+        0,
+        file,
+      );
+    return rest;
+  }
+}
+
 export default defineConfig({
   plugins: testTimingPlugins(),
   test: {
@@ -140,6 +170,7 @@ export default defineConfig({
     // alone: Vitest's default triggers rerun every file when any package.json or another package's
     // Vitest config changes, which no runtime test imports. runtime.yml runs every file after merge.
     forceRerunTriggers: [],
+    ...(tiers && { sequence: { sequencer: LongWorldsApart } }),
     testTimeout: 30_000,
     hookTimeout: 30_000,
     expect: { poll: { timeout: 30_000 } },
@@ -147,7 +178,8 @@ export default defineConfig({
       project("alone", 0, 1, alone),
       // One group of `workers` lanes (issue 1191). Vitest queues a group's projects by name, so the
       // native files go first, and a lane whose next file is native keeps its process and runtime:
-      // one Miniflare per lane. The isolated files fill each lane as the native files run out.
+      // one Miniflare per lane. The isolated files fill each lane as the native files run out, but for
+      // a tier's longest (LongWorldsApart).
       // One serial lane made tier 1's native files 286–423 s on CI's 4 CPUs; two lanes, 168–271 s.
       project("native", 1, workers, native, { isolate: false }),
       project("parallel", 1, workers, ["test/**/*.test.ts"], { exclude: native }),

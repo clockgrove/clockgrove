@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 45
+// test-seconds: 13
 // test-claim: A storyteller registered over /mcp with one guest's token, and gone since, gets one signed signal that holds nothing but its handle in that guest's morning for news of their night; a lost one is sent again, a stale one, one past the limit and one for a guest it did not register for never. A registration outlives a new sealing key and a late 410, and news outlives a change of the agreement.
 // test-reason: The registration, the guest's agreement, their own perceptions and the signed post meet only across /mcp, the world's database and the cron's sweep.
 
