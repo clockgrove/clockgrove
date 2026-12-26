@@ -136,8 +136,7 @@ const identityOf = ({ principalId, worldMembershipId, personaId }: VisitorIdenti
   personaId,
 });
 
-// package-export
-export function withBody(state: WorldState, body: VisitorBody): WorldState {
+function withBody(state: WorldState, body: VisitorBody): WorldState {
   const key = visitorKey(body);
   const visitors = [
     ...(state.visitors ?? []).filter((other) => visitorKey(other) !== key),
@@ -199,6 +198,18 @@ export function placeBody(
     discoveries,
     crossings: gone ? crossings : [...crossings, way],
   });
+}
+
+/** Only a placed visitor may set or finish an instruction. */
+// package-export
+export function recordStanding(
+  state: WorldState,
+  visitor: VisitorIdentity,
+  standing: NonNullable<VisitorBody["standing"]>,
+): WorldState {
+  const body = bodyIn(state, visitor);
+  if (!body.spaceId) throw new DomainValidationError("state.visitors", "visitor is not here");
+  return withBody(state, { ...body, standing });
 }
 
 /** The state once a visitor found a hidden thing: theirs to know, and no fact of the thing. */

@@ -6,6 +6,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
+  PostgreSqlPlaceJournal,
   PostgreSqlWorldCommandJournal,
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
@@ -39,7 +40,7 @@ function clock(
 
 it("follows, searches and waits only while allowed, and records what roused the player", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const world = await visitorFixture(fixture);
+    const world = await visitorFixture(fixture, "bearing");
     const { sql, submit, identity, target, route, authorization } = world;
     const bo = {
       principalId: decodeOpaqueId("bo", "PrincipalId"),
@@ -69,8 +70,23 @@ it("follows, searches and waits only while allowed, and records what roused the 
       ["visitor.standing", "reader", "watch:event:0", null, "Someone arrived."],
     ]);
     const follow = { kind: "follow", personaId: bo.personaId };
-    await stand("walk", follow);
-    await submit("up", "north", null, bo);
+    await withClient(fixture.environment, async (client) => {
+      const place = new PostgreSqlPlaceJournal(client, { ownerGeneration: 0n });
+      expect(
+        (
+          await submit(
+            "walk",
+            { instruction: follow },
+            null,
+            identity,
+            "visitor.stand",
+            undefined,
+            place,
+          )
+        ).outcome,
+      ).toBe("committed");
+      await submit("up", "north", null, bo, undefined, undefined, place);
+    });
     await submit("down", "south", null, bo);
     expect((await facts()).slice(1)).toEqual([
       ["VisitorTransition", "reader", "walk:event:0", "beacon.gallery", null],
@@ -93,6 +109,26 @@ it("follows, searches and waits only while allowed, and records what roused the 
       null,
       "The time you waited for has come.",
     ]);
+    const revision = BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
+    expect(
+      (await submit("take", { kind: "pickup", objectId: "beacon.hammer" }, revision)).outcome,
+    ).toBe("committed");
+    await stand("carry", follow);
+    await sql(
+      "UPDATE clockgrove.world_memberships SET roles=ARRAY['member','indoors'] WHERE principal_id='reader'",
+    );
+    await submit("outside", "north", null, bo);
+    expect(
+      (
+        await sql(
+          "SELECT payload->>'ended' FROM clockgrove.events WHERE causation_id='carry:event:0'",
+        )
+      ).trim(),
+    ).toBe("You cannot do that now.");
+    await submit("inside", "south", null, bo);
+    await sql(
+      "UPDATE clockgrove.world_memberships SET roles=ARRAY['member'] WHERE principal_id='reader'",
+    );
     await stand("again", follow);
     await sql(
       "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe'] WHERE principal_id='reader'",

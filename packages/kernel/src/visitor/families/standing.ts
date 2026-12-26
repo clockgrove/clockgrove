@@ -7,7 +7,7 @@ declare module "../family.js" {
   }
 }
 
-export const standingFamily: VisitorFamily<"standing"> = { id: "standing", lengths: {} };
+export const standingFamily: VisitorFamily<"standing"> = { id: "standing", lengths: { stand: 0 } };
 
 /** A standing instruction can only produce ordinary acts. A leader's actual crossing
  * supplies the exit, never a route to a player elsewhere in the world. */

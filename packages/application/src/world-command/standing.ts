@@ -149,22 +149,11 @@ export function withStanding(
       // The live membership supplies the acting roles, never the leader's or the clock's.
       const acting = {
         ...attributed,
-        authorization: { ...request.authorization, principalId },
         command: {
           ...attributed.command,
           type,
           payload,
           expected: { partitionRevision: after.state.revision },
-        },
-        authorityDecision: {
-          ...request.authorityDecision,
-          inputs: {
-            ...request.authorityDecision.inputs,
-            principalId,
-            personaId,
-            worldMembershipId,
-            roles: roles.map((role) => decodeOpaqueId(role, "RoleId")),
-          },
         },
       };
       const listeners = (locked.visitorListeners ?? []).flatMap((v) => {
@@ -187,7 +176,7 @@ export function withStanding(
         sensesOf(visitors, body),
         undefined,
         visitors.shared(),
-        events.length,
+        { visitor: body, offset: events.length, roles },
       );
       if (result.outcome === "rejected") return end("You cannot do that now.");
       return result;

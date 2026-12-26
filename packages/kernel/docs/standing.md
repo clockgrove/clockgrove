@@ -14,3 +14,5 @@ It replaces the player's previous instruction. Leaving clears it.
 The first event marked rousing by the pack takes precedence. The visitor body keeps the ending, its reason and the event or command that ended it until replacement. Each response cites the instruction event as its cause. The transaction checks current membership and ordinary visitor rules again. A refusal ends the instruction.
 
 The same step handles both clocks. Responses run in visitor key order and take place during that step. They spend no further clock time and cannot trigger another round. Replay folds recorded facts without running the instructions again.
+
+[word-budget]: # (218)

@@ -11,6 +11,7 @@ import type {
 } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
+import { SPATIAL_MAX_TIME } from "./spatial/parse.js";
 
 /** Who holds a thing: a visitor, by the persona they use, or a character. */
 export type Holder =
@@ -64,7 +65,7 @@ export const standingInstruction = z.discriminatedUnion("kind", [
     time: z
       .string()
       .regex(/^(0|[1-9][0-9]{0,18})$/)
-      .refine((t) => t.length < 19 || t <= "9223372036854775807"),
+      .refine((t) => t.length < 19 || t <= SPATIAL_MAX_TIME.toString()),
   }),
   z.strictObject({ kind: z.literal("wait"), perception: z.enum(["arrival", "sound"]) }),
   z.strictObject({ kind: z.literal("stop") }),

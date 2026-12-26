@@ -4,7 +4,7 @@ import {
   standingInstruction,
   visitorKey,
 } from "@clockgrove/domain";
-import { visitorsOf, withBody } from "@clockgrove/kernel";
+import { recordStanding } from "@clockgrove/kernel";
 import { computePayloadHash } from "../../journal-verification.js";
 import { refused } from "../act.js";
 import { visitorOf } from "../bodies.js";
@@ -44,21 +44,16 @@ export const standingFamily: VisitorFamily<"standing"> = {
     if (instruction.kind === "until" && BigInt(instruction.time) <= act.state.simulationTime)
       return refused({ code: "policy-denied", reason: "Choose a time still to come." });
     const cause = act.eventId;
-    return {
-      ...act.append(
-        "visitor.standing",
-        instruction.kind === "stop"
-          ? { cause, ended: "You stopped.", by: cause }
-          : { cause, instruction, ...(leader && { leader }) },
-      ),
-      takesNoTime: true,
-    };
+    return act.append(
+      "visitor.standing",
+      instruction.kind === "stop"
+        ? { cause, ended: "You stopped.", by: cause }
+        : { cause, instruction, ...(leader && { leader }) },
+    );
   },
   facts: {
     "visitor.standing": (state, event) => {
-      const body = visitorsOf(state).body(visitorOf(event.attribution));
-      if (!body?.spaceId) return undefined;
-      return withBody(state, { ...body, standing: standingAct.parse(event.payload) });
+      return recordStanding(state, visitorOf(event.attribution), standingAct.parse(event.payload));
     },
   },
 };

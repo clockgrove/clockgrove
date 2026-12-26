@@ -1,5 +1,10 @@
 import type { AttributionEnvelope, ObjectId, SpaceId } from "@clockgrove/contracts";
-import type { CommandWorld, WorldBehaviorPack, WorldState } from "@clockgrove/domain";
+import type {
+  CommandWorld,
+  VisitorIdentity,
+  WorldBehaviorPack,
+  WorldState,
+} from "@clockgrove/domain";
 import {
   liftingPersonas,
   type PlaceSeeds,
@@ -119,7 +124,7 @@ export function runVisit(
   perception: ActPerception | undefined,
   /** Whether more than one player has been in the world: then whose a thing is, is asked. */
   shared: boolean,
-  standingOffset?: number,
+  standing?: { visitor: VisitorIdentity; offset: number; roles: readonly string[] },
 ): WorldCommandAppend {
   const { family } = admitted;
   if (from !== undefined && locked.visitorAnchor && locked.visitorAnchor !== from)
@@ -164,9 +169,10 @@ export function runVisit(
       current: { state, possessions: locked.holdings?.possessions ?? [] },
       senses,
       spaceId,
-      principalId: request.authorization.principalId,
-      personaId: inputs.personaId!,
-      worldMembershipId: inputs.worldMembershipId!,
+      principalId: standing?.visitor.principalId ?? request.authorization.principalId,
+      personaId: standing?.visitor.personaId ?? inputs.personaId!,
+      worldMembershipId: standing?.visitor.worldMembershipId ?? inputs.worldMembershipId!,
+      ...(standing && { standingRoles: standing.roles }),
       commandId,
       attribution,
       eventId: controlEventId(request),
@@ -184,7 +190,7 @@ export function runVisit(
             simulationTime: state.simulationTime,
             ...record,
           },
-          standingOffset,
+          standing?.offset,
         ),
       perceiveEvents: (after, append) =>
         perception === undefined
@@ -200,7 +206,7 @@ export function runVisit(
     ? { ...act, carried: carriedBy(carried.family, carried.decide(anchor, act), actAt) }
     : act;
   // A response happens during the triggering step, without advancing the clock again.
-  if (standingOffset !== undefined) return family.run(sent, decided);
+  if (standing) return family.run(sent, decided);
   return takingTime(
     request,
     locked,
