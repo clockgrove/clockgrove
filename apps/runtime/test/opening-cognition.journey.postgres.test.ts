@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 5
+// test-seconds: 7
 // test-claim: A private birth restores each actor’s own sourced memories and the last rule pass from one installed record.
 
 import { createHash } from "node:crypto";
@@ -18,7 +18,9 @@ import {
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
+  PostgreSqlCognitiveJournal,
   PostgreSqlKeptWorldStore,
+  PostgreSqlPerceptionStore,
   PostgreSqlRuleFiringStore,
   PostgreSqlWorldProvisioningStore,
 } from "@clockgrove/persistence";
@@ -34,6 +36,7 @@ import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { packWorld } from "../local/world-pack.js";
 import { perceptionReplayPorts } from "../src/perceptions.js";
 import { seedProvisioningBirth } from "../src/provisioning-birth.js";
+import { recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { type DatabaseFixture, truthOf, withClient } from "./world-fixture.js";
 
 it("restores a drink, its witness and the rule cursor in each private world", async () => {
@@ -118,6 +121,7 @@ it("restores a drink, its witness and the rule cursor in each private world", as
               allowedCategories: ["public_scene", "private_cognition"],
             }),
           };
+          const artifacts = new PostgreSqlArtifactStore(client);
           const rule = await new PostgreSqlRuleFiringStore(client).cursor(reader, scope);
           expect(rule?.coveredSequence).toBe(BigInt(head!));
           expect(decodeCanonicalNode(rule!.carry.cooldowns as never)).toContainEqual({
@@ -126,15 +130,35 @@ it("restores a drink, its witness and the rule cursor in each private world", as
             lastFiredAt: 15000n,
           });
           expect(decodeCanonicalNode(rule!.carry.depth as never)).toEqual({ at: 15000n, depth: 1 });
+          expect(
+            await recordCommittedRuleFirings(
+              client,
+              artifacts,
+              { scope, partitionSequence: BigInt(head!) },
+              {
+                async submit() {
+                  throw new Error("a completed opening fired twice");
+                },
+              },
+            ),
+          ).toEqual({ continue: false });
           const here = `world_id='${born.worldId}'`;
           expect(
             await truth(`SELECT count(*) FROM clockgrove.actor_beliefs WHERE ${here} AND actor_id='mirror-room.witness'
             AND payload->'proposition'->>'relation'='relieves-thirst' AND payload->'proposition'->>'subject'='mirror-room.weights'`),
           ).toBe("1");
-          expect(
-            await truth(`SELECT count(*) FROM clockgrove.actor_relationships WHERE ${here}`),
-          ).not.toBe("0");
-          const policies = (source.manifest as ValidatedWorldPack).policies.map(
+          const edges = await new PostgreSqlPerceptionStore(client).actorRelationships(
+            reader,
+            scope,
+            "mirror-room.mirror",
+          );
+          expect(edges).toContainEqual(
+            expect.objectContaining({
+              toActorId: "mirror-room.witness",
+              evidence: expect.objectContaining({ kind: "presence" }),
+            }),
+          );
+          const policies = (source.manifest as Pick<ValidatedWorldPack, "policies">).policies.map(
             ({ id, version, path }) => ({
               id,
               version,
@@ -148,14 +172,19 @@ it("restores a drink, its witness and the rule cursor in each private world", as
               perceptionPolicyOf(policies)!,
               actor,
               BigInt(head!),
-              perceptionReplayPorts(client, new PostgreSqlArtifactStore(client), reader),
+              perceptionReplayPorts(client, artifacts, reader),
               beliefPolicyOf(policies),
               relationshipPolicyOf(policies),
             );
-            const rows = await truth(
-              `SELECT json_agg(json_build_array(event_id,payload_hash) ORDER BY actor_sequence) FROM clockgrove.cognitive_events WHERE ${here} AND actor_id='${actor}'`,
+            const rows = await new PostgreSqlCognitiveJournal(client).readActor(
+              reader,
+              scope,
+              actor,
+              { limit: drafts.length + 1 },
             );
-            expect(JSON.parse(rows)).toEqual(drafts.map((d) => [d.eventId, d.payloadHash]));
+            expect(rows.map((row) => [row.eventId, row.payloadHash])).toEqual(
+              drafts.map((d) => [d.eventId, d.payloadHash]),
+            );
             if (actor === "mirror-room.mirror") {
               expect(drafts.some((d) => d.type === "RelationshipRevised")).toBe(true);
               continue;
@@ -166,8 +195,12 @@ it("restores a drink, its witness and the rule cursor in each private world", as
                 d.payload.sourceEventType === "resource.consumed",
             )!;
             expect(drink.simulationTime).toBe(9000n);
-            expect(drink.payload.sourceEventId).toMatch(
-              new RegExp(`^opening:${born.worldId}:eventid_`),
+            const recorded = shared.opening!.run.events.find(
+              (event) => event.type === "resource.consumed",
+            );
+            expect(recorded).toBeDefined();
+            expect(drink.payload.sourceEventId).toBe(
+              `opening:${born.worldId}:${recorded!.eventId}`,
             );
             const episode = drafts.find(
               (d) =>

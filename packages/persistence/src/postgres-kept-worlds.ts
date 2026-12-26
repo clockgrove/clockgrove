@@ -34,8 +34,8 @@ import type { R2ObjectEraser } from "./r2-bucket.js";
 import { sha256Hex } from "./r2-bucket.js";
 
 /**
- * The worlds people keep (issue 2164). A birth is one transaction with a fixed number of statements:
- * each table's rows go in one statement, however many there are.
+ * The worlds people keep (issue 2164). Each birth uses one transaction. Ordinary births take a
+ * fixed number of statements. Openings also project their actor journals in stream order.
  */
 export class PostgreSqlKeptWorldStore implements KeptWorldStore {
   constructor(private readonly client: PostgreSqlClient) {}

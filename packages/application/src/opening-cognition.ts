@@ -29,7 +29,7 @@ export function openingRecord(text: string) {
       startStateHash: string;
       finalStateHash: string;
       finalState: GenesisBirth["state"];
-      events: readonly { eventId: string }[];
+      events: readonly { eventId: string; type: string }[];
     };
     resume: Pick<GenesisBirth, "schedules" | "randomState"> & {
       cooldowns: unknown;
@@ -39,6 +39,20 @@ export function openingRecord(text: string) {
     cognitiveEvents: readonly { draft: CognitiveEventDraft }[];
   };
 }
+
+const references = new Set([
+  "id",
+  "sourceEventId",
+  "perceptionId",
+  "episodeId",
+  "beliefId",
+  "relationshipId",
+  "previousRevisionId",
+  "consolidationId",
+  "firstRevisionId",
+  "lastRevisionId",
+  "grantEventId",
+]);
 
 // A source is still addressable in the immutable pack. Its private name also makes
 // perceptionIdOf and episodeIdOf unique under the tenant-wide event key.
@@ -95,9 +109,7 @@ export function openingEvidence(
         const mapped = value.map((id: string) => ids.get(id) ?? id);
         return key === "committedEventIds" ? mapped.sort() : mapped;
       }
-      return typeof value === "string" && (key === "id" || key.endsWith("Id"))
-        ? (ids.get(value) ?? value)
-        : value;
+      return typeof value === "string" && references.has(key) ? (ids.get(value) ?? value) : value;
     }) as CognitiveEventDraft["payload"];
     return {
       ...draft,
