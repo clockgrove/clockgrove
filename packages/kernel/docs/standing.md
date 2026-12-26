@@ -14,7 +14,7 @@ It replaces the player's previous instruction. Leaving clears it.
 
 For a two-person lift, name a different persona here and use the same object handle as for an ordinary lift. The agreement binds that player and thing. Both bodies must still be together when the player asks, even if the helper is offline. The world checks the helper's current roles, senses and ability to lift. If they cannot help, the ordinary request awaits an answer. Raising the thing together uses up the agreement.
 
-The first event marked rousing by the pack takes precedence. The visitor body keeps the ending, its reason and the event or command that ended it until replacement. Each response cites the instruction event as its cause. The transaction checks current membership and ordinary visitor rules again. A refusal ends the instruction.
+The first rousing event takes precedence except for automatic follow during absence. The body retains the reason and ending event or command until replacement. Each response cites the instruction event as its cause. The transaction checks current membership and ordinary visitor rules again. A refusal ends the instruction.
 
 The same step handles both clocks. Responses run in visitor key order and take place during that step. They spend no further clock time and cannot trigger another round. Replay folds recorded facts without running the instructions again.
 

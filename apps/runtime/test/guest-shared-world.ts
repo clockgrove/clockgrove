@@ -75,8 +75,10 @@ export const line = (id: string, text: string, kind = "say") => ({
   text,
 });
 
-// Bundle without a Wrangler deploy dry run.
-function buildWorker(work: string) {
+// The run's one build of the local Worker, or a bundle without a Wrangler deploy dry run.
+async function buildWorker(work: string) {
+  const built = process.env.CLOCKGROVE_TEST_LOCAL_WORKER;
+  if (built) return built;
   const outfile = join(work, "world-entry.js");
   return build({
     entryPoints: [join(import.meta.dirname, "../local/world-entry.ts")],

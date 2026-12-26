@@ -322,9 +322,12 @@ function adminConnection(environment: Readonly<Record<string, string>>): string 
 
 /**
  * Bundle the local Worker, or another `entry` such as the hosted one, under the caller's temporary
- * directory and return its entry path.
+ * directory and return its entry path. Inside a Vitest run whose global setup built the local Worker
+ * (test/local-worker-setup.ts), every process of the run uses that one build.
  */
 export async function bundleLocalWorker(owner: string, entry = ENTRY): Promise<string> {
+  const built = process.env.VITEST && process.env.CLOCKGROVE_TEST_LOCAL_WORKER;
+  if (built && entry === ENTRY) return built;
   const output = path.join(owner, "bundle");
   const config = path.join(owner, "wrangler.json");
   await writeFile(
@@ -334,6 +337,8 @@ export async function bundleLocalWorker(owner: string, entry = ENTRY): Promise<s
       main: entry,
       compatibility_date: COMPATIBILITY_DATE,
       compatibility_flags: COMPATIBILITY_FLAGS,
+      // As the deployed Workers: naming every function as it is made costs a busy owner CPU.
+      keep_names: false,
     }),
   );
   const bundled = await ownedSubprocess(

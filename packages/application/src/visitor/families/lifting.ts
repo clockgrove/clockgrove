@@ -9,7 +9,7 @@ import {
   mannerOf,
   peopleToLift,
 } from "@clockgrove/kernel";
-import { refused, type VisitorAct } from "../act.js";
+import { answeredNo, refused, type VisitorAct } from "../act.js";
 import { advanceLift } from "../advance-lift.js";
 import { recordTold } from "../bearing.js";
 import { VISITOR_COMMONS } from "../events.js";
@@ -152,7 +152,11 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
         : lifting.kind === "accept"
           ? decideLiftAccept(map, current, lifter, found.first, other, rolesOf)
           : decideLiftDecline(state, lifter.person, found.first, other);
-    if (!decided.ok) return refused(decided);
+    if (!decided.ok) {
+      return lifting.kind === "lift" && other.kind === "character"
+        ? answeredNo(act, lifting.personId, decided)
+        : refused(decided);
+    }
     const [asked] = decided.events;
     if (
       lifting.kind === "lift" &&

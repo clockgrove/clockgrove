@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 6.3
+// test-seconds: 8
 // test-claim: Trusted-issuer tokens reach the public MCP application APIs only within current
 //   isolation
 // test-reason: Measured 9.8 s locally, over or within reach of tier 0's 15 s on CI's slower
@@ -25,7 +25,7 @@ it.skipIf(isNativeWorldOwnerChild())(
   async () => runNativeWorldOwnerProcess(FILE, "fixture/reference"),
   240_000,
 );
-it.skipIf(!isNativeWorldOwnerChild())(
+it.skipIf(!isNativeWorldOwnerChild()).concurrent(
   "connects trusted-issuer tokens to native application APIs with current isolation",
   async () => {
     await withNativeWorldOwner(async (owner) => {
@@ -215,11 +215,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
   },
   180_000,
 );
-it.skipIf(!isNativeWorldOwnerChild())(
+it.skipIf(!isNativeWorldOwnerChild()).concurrent(
   "serves a 2025-11-25 client statelessly under the same token",
   async () => {
     await withNativeWorldOwner(async (owner) => {
-      await owner.reset();
       const member = await owner.token("local-reader-session");
       await owner.sql(
         "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe')",
@@ -285,11 +284,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
   180_000,
 );
 
-it.skipIf(!isNativeWorldOwnerChild())(
+it.skipIf(!isNativeWorldOwnerChild()).concurrent(
   "streams only scoped journal identifiers to a granted Events client",
   async () => {
     await withNativeWorldOwner(async (owner) => {
-      await owner.reset();
       await owner.sql(`UPDATE clockgrove.world_memberships SET
         grants=ARRAY['runtime:world-observe','runtime:world-clock','runtime:world-command'],
         privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence"]}'`);
@@ -355,6 +353,8 @@ it.skipIf(!isNativeWorldOwnerChild())(
               AND event_type='weather.changed' ORDER BY partition_sequence LIMIT 1`,
           );
           expect(eventId).not.toBe("");
+          // The stream reads the journal every 15 seconds, by the test's clock.
+          await owner.clock.advance(15_000);
           const event = await subscription[Symbol.asyncIterator]().next();
           expect(event.done).toBe(false);
           expect(event.value.data).toEqual({ ...owner.scope, eventId, commandId });

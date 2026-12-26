@@ -216,7 +216,16 @@ export async function runWorldCommand(
           throw new GamesUnreadError();
         const began = headOf(locked).simulationTime;
         const settled = (step: WorldCommandAppend) =>
-          withGames(journalRequest, locked, step, games, mayStop, perceived, began);
+          withGames(
+            journalRequest,
+            locked,
+            step,
+            games,
+            mayStop,
+            perceived,
+            began,
+            request.trustedWallTime ?? ports.wallTime,
+          );
         const anchor = locked.visitorAnchor;
         if (visit) {
           if (anchor === undefined || !ports.visitors)

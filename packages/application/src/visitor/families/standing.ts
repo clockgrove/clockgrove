@@ -4,7 +4,12 @@ import {
   standingInstruction,
   visitorKey,
 } from "@clockgrove/domain";
-import { peopleToLift, recordStanding, resolveVisitorTarget } from "@clockgrove/kernel";
+import {
+  followBinding,
+  peopleToLift,
+  recordStanding,
+  resolveVisitorTarget,
+} from "@clockgrove/kernel";
 import { computePayloadHash } from "../../journal-verification.js";
 import { refused } from "../act.js";
 import { visitorOf } from "../bodies.js";
@@ -40,7 +45,7 @@ export const standingFamily: VisitorFamily<"standing"> = {
       if (here?.length !== 1)
         return refused({ code: "policy-denied", reason: "Name one other player here." });
       // Bind a shared persona to the particular player here, without publishing their membership.
-      const partner = visitorKey(here[0]!);
+      const partner = here[0]!;
       if (instruction.kind === "lift") {
         if (!act.installed.spaceDefinitions || instruction.personaId === act.personaId)
           return refused({ code: "policy-denied", reason: "Choose another persona to lift with." });
@@ -48,8 +53,8 @@ export const standingFamily: VisitorFamily<"standing"> = {
         if (!found.ok) return refused(found);
         if (peopleToLift(installedMap(act.installed), found.objectId) !== 2)
           return refused({ code: "policy-denied", reason: "Choose a two-person lift." });
-        leader = computePayloadHash([partner, found.objectId]);
-      } else leader = computePayloadHash(partner);
+        leader = computePayloadHash([visitorKey(partner), found.objectId]);
+      } else leader = followBinding(partner);
     }
     if (instruction.kind === "until" && BigInt(instruction.time) <= act.state.simulationTime)
       return refused({ code: "policy-denied", reason: "Choose a time still to come." });

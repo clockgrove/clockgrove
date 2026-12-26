@@ -76,6 +76,7 @@ function world(declared: object, isLive: boolean, state = start, clock?: Timelin
   };
   let live = new LivePartition(document);
   let clockPolicy = clock ?? createTimelineClockPolicy(genesis, start.simulationTime, 0n);
+  let wall = 0n;
   let continuation: LockedPartitionState["continuation"];
   let append!: WorldCommandAppend;
   const policy = {
@@ -87,6 +88,7 @@ function world(declared: object, isLive: boolean, state = start, clock?: Timelin
   const ports = {
     behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => policy },
     mayStop: async () => true,
+    wallTime: () => wall,
     visitors: { contentHash: behavior.contentHash, spaceDefinitions: [], policy },
     dueWork: { pendingWork: async () => ({ ...live.head, nextDueAt: null, continuation }) },
     journal: {
@@ -120,6 +122,9 @@ function world(declared: object, isLive: boolean, state = start, clock?: Timelin
   const request = fixtureRequest(scope, "act", []);
   let acts = 0;
   return {
+    pass: (ms: bigint) => {
+      wall += ms;
+    },
     async act(type: string, payload: object, commandId = `act-${(acts += 1)}`) {
       const visits = type.startsWith("visitor.");
       const person = { callerKind: "person", authentication: { method: "issuer-token" } };
@@ -127,7 +132,7 @@ function world(declared: object, isLive: boolean, state = start, clock?: Timelin
       await executeWorldCommand(
         {
           ...request,
-          trustedWallTime: () => 0n,
+          ...(type === "ResumeWorld" && { trustedWallTime: () => wall }),
           ...(visits && {
             authorization: { ...request.authorization, ...person },
             authorityDecision: {
@@ -194,6 +199,30 @@ it("pauses the clock again when starting it ends the game that stops the world",
   );
   await act("ResumeWorld", {});
   expect([games()!.over, clock().running]).toEqual(["game-1", false]);
+});
+
+it("counts the time a place ran slow up to the ending that stopped it", async () => {
+  const gone = { is: "thing-state", thing: "nowhere", state: "gone" };
+  const ending = { ...over, id: "end", how: "At once.", when: gone, who: "any", world: "stops" };
+  const running = {
+    ...createTimelineClockPolicy(genesis, start.simulationTime, 0n),
+    running: true,
+  };
+  const { simulationAnchor, wallAnchor } = running;
+  const slow = {
+    ...running,
+    pace: { speedPercent: 50, simulationAnchor, wallAnchor },
+    slowed: { times: 1n, wallMs: 0n, since: 0n },
+  };
+  const played = world(game({ type: "weather.changed" }, { endings: [ending] }), true, start, slow);
+  played.pass(4_000n);
+  await played.act("world.weather.set", { schemaVersion: 2, rainIntensity: 1 });
+  // The world stops at the ending's own instant, and four seconds of the wall were slow.
+  expect(played.clock()).toMatchObject({
+    running: false,
+    simulationAnchor,
+    slowed: { times: 1n, wallMs: 4_000n },
+  });
 });
 
 it.each([true, false])("judges who holds a thing by the thing itself (live %s)", async (live) => {

@@ -8,6 +8,7 @@ import {
   decodeVisitorTransition,
   encodeCanonicalNode,
   examinedReceipt,
+  fasteningReceipt,
   freeTextRefusal,
   type HeldWords,
   type IdentityLinkPort,
@@ -33,6 +34,7 @@ import {
   VISITOR_BRING,
   VISITOR_COMMONS,
   VISITOR_EXAMINED,
+  VISITOR_FASTENING,
   VISITOR_HEARING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
@@ -141,7 +143,13 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { UseCondition, WorldState } from "@clockgrove/domain";
-import { ALOUD_LINE, currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
+import {
+  ALOUD_LINE,
+  currentTrace,
+  freshTraceId,
+  type ResidentLines,
+  withTrace,
+} from "@clockgrove/persistence";
 import type { ActivationOwners } from "./activation-routes.js";
 import type { CanonicalRuntimeStateSource } from "./canonical-state.js";
 import { nowDate } from "./clock.js";
@@ -165,8 +173,10 @@ import {
   guestTalkId,
   guestThread,
   guestTurnContext,
+  linesClaiming,
   moderationReason,
   residentAct,
+  sourcesSaid,
   spokenLines,
   UNHEARD_REASON,
 } from "./guest-talk.js";
@@ -412,6 +422,13 @@ export interface RuntimeOwnerBindings extends RouteBindings {
     ): Promise<ReadonlySet<string>>;
     /** The line a resident's author wrote for when it has no other answer. */
     plainLine?(scope: RuntimeScope, context: TrustedContext, actorId: string): Promise<string>;
+    /** What a resident said to the caller aloud before the caller's own line `said`, and which lines made `claims`. */
+    saidBefore?(
+      context: TrustedContext,
+      said: WorldCommandResult["events"][number],
+      actorId: string,
+      claims: readonly string[],
+    ): Promise<ResidentLines>;
     /** Prepares a command the server builds, in one connection (`PostgreSqlCommandOwner`). */
     prepareBuilt?(
       scope: RuntimeScope,
@@ -643,6 +660,7 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   owner_mailbox_full: "unavailable",
   owner_mailbox_expired: "unavailable",
   owner_mailbox_timeout: "unavailable",
+  place_overloaded: "unavailable",
   inspector_unavailable: "unavailable",
   durable_state_corrupt: "failed",
   noop_command_failed: "failed",
@@ -1138,8 +1156,12 @@ export class RuntimeWorker {
       if (decoded.refused !== undefined) return refusal(note, decoded.refused, 409);
       if (prepared.stored !== undefined) {
         authorizeVisitorReceipt(prepared.stored, context);
-        // The world may still be living through the time the act took: its owner answers once it has.
-        const stored = visitorMovedTime ? await bindings.submit(input, context) : prepared.stored;
+        // Only play time needs the owner to finish living through an act. A town clock
+        // recorded the busy end at commit, so a retry can answer ahead of queued work.
+        const { value } = prepared.stored;
+        const advancesPlay =
+          visitorMovedTime && !(value.status === "committed" && value.nextFreeAt !== undefined);
+        const stored = advancesPlay ? await bindings.submit(input, context) : prepared.stored;
         return answer(stored, "replayed", decoded.prepared?.storedPersonaId, context);
       }
       // Operators can control the clock and rule execution in any world mode.
@@ -1516,11 +1538,35 @@ export class RuntimeWorker {
         how,
         ...(parts && { parts }),
       }));
+      const given = sourcesSaid(lines, known);
+      const asked = said?.events[0];
+      const answersFor = given.flatMap((all) =>
+        all.flatMap((one) => (one.before ? one.claim : [])),
+      );
+      const before =
+        asked && answersFor.length > 0
+          ? await this.bindings.worldCommands?.saidBefore?.(context, asked, actorId, answersFor)
+          : undefined;
+      const spokenIn: (string | undefined)[] = [];
       for (const [index, text] of lines.entries()) {
         // A retry whose words are heard later answers them under its own command.
         const suffix = said === undefined ? "plain" : `${ALOUD_LINE}${index}`;
-        const spoken = await line(suffix, VISITOR_ANSWER, { actorId, text });
-        if (!(spoken instanceof Response)) continue;
+        // A source is journaled with every other line it was said in, or, if one can't be named, not.
+        const journaled = given[index]!.flatMap(({ lines: others, before: earlier, ...source }) => {
+          const claimed = earlier ? before && linesClaiming(source.claim, before) : [];
+          const saidIn = [...(claimed ?? []), ...others.map((at) => spokenIn[at])];
+          if (!claimed || saidIn.includes(undefined)) return [];
+          return [{ ...source, ...(saidIn.length > 0 && { saidIn }) }];
+        });
+        const spoken = await line(suffix, VISITOR_ANSWER, {
+          actorId,
+          text,
+          ...(journaled.length > 0 && { sources: journaled }),
+        });
+        if (!(spoken instanceof Response)) {
+          spokenIn.push(spoken.events[0]?.eventId);
+          continue;
+        }
         // With no line of the guest's own, this is the first word of a guest the world refuses.
         if (spoken.status >= 500 || said === undefined) return spoken;
         // The resident left or died while it was answering.
@@ -2072,6 +2118,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     if (event.type === VISITOR_SPEECH) return speechReceipt(event);
     if (event.type === VISITOR_MEDIA) return mediaReceipt(event);
     if (event.type === VISITOR_COMMONS) return commonsReceipt(event);
+    if (event.type === VISITOR_FASTENING) return fasteningReceipt(event);
     if (event.type === VISITOR_SOUND) return soundReceipt(event);
     if (event.type === VISITOR_EXAMINED) return examinedReceipt(event);
     if (event.type === VISITOR_MOBILITY) {

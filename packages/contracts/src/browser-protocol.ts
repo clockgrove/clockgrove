@@ -699,11 +699,14 @@ export const WORLD_FEED_CATEGORIES: readonly WorldFeedCategory[] = [
  * The canonical timeline clock. `speed` is simulation ms per wall ms. `dayLengthMs` is the installed
  * pack's environment day length; `day` is floor(simulationTime / dayLengthMs) + 1 and `timeOfDayMs`
  * is simulationTime mod dayLengthMs. All three are null when the pack declares no day length.
+ * `placeSpeedPercent` is the place's own speed in percent of `speed`, present only while it isn't 100:
+ * a place with too much happening slows its time, and then makes it up.
  */
 export interface WorldClock {
   readonly simulationTime: string;
   readonly runState: "running" | "paused";
   readonly speed: number;
+  readonly placeSpeedPercent?: number;
   readonly dayLengthMs: string | null;
   readonly day: string | null;
   readonly timeOfDayMs: string | null;
@@ -753,7 +756,7 @@ function decodeWorldClock(value: unknown): WorldClock {
   exactKeys(
     v,
     ["simulationTime", "runState", "speed", "dayLengthMs", "day", "timeOfDayMs"],
-    [],
+    ["placeSpeedPercent"],
     path,
   );
   const simulationTime = observationUnsigned(v.simulationTime, `${path}.simulationTime`);
@@ -771,6 +774,11 @@ function decodeWorldClock(value: unknown): WorldClock {
     simulationTime,
     runState: literal(v.runState, ["running", "paused"], `${path}.runState`),
     speed: observationPositive(v.speed, `${path}.speed`),
+    ...(v.placeSpeedPercent === undefined
+      ? {}
+      : {
+          placeSpeedPercent: observationPositive(v.placeSpeedPercent, `${path}.placeSpeedPercent`),
+        }),
     dayLengthMs: calendar === null ? null : calendar.toString(),
     day,
     timeOfDayMs,
@@ -1759,6 +1767,54 @@ function decodePublicOrderStep(value: unknown, path: string): PublicOrderStep {
   };
 }
 
+/** Operator-only evidence from the installed pack. Calls are ordered within the run. */
+export interface OpeningCause {
+  readonly eventId: EventId;
+  readonly type: string;
+  readonly simulationTime: string;
+  readonly call: number;
+  readonly actor?: string;
+  readonly target?: string;
+  readonly root?: string;
+  readonly rule?: {
+    readonly id: string;
+    readonly commandId: string;
+    readonly trigger: string;
+    readonly key: string;
+    readonly source?: EventId;
+  };
+}
+
+function decodeOpeningCause(value: unknown, path: string): OpeningCause {
+  const v = record(value, path);
+  exactKeys(
+    v,
+    ["eventId", "type", "simulationTime", "call"],
+    ["actor", "target", "root", "rule"],
+    path,
+  );
+  const r = v.rule === undefined ? undefined : record(v.rule, path + ".rule");
+  if (r) exactKeys(r, ["id", "commandId", "trigger", "key"], ["source"], path + ".rule");
+  return {
+    eventId: decodeOpaqueId(v.eventId, "EventId"),
+    type: string(v.type, path + ".type"),
+    simulationTime: observationUnsigned(v.simulationTime, path + ".simulationTime"),
+    call: nonNegativeInteger(v.call, path + ".call"),
+    ...(v.actor !== undefined && { actor: string(v.actor, path + ".actor") }),
+    ...(v.target !== undefined && { target: string(v.target, path + ".target") }),
+    ...(v.root !== undefined && { root: string(v.root, path + ".root") }),
+    ...(r && {
+      rule: {
+        id: string(r.id, path + ".rule.id"),
+        commandId: string(r.commandId, path + ".rule.commandId"),
+        trigger: string(r.trigger, path + ".rule.trigger"),
+        key: string(r.key, path + ".rule.key"),
+        ...(r.source !== undefined && { source: decodeOpaqueId(r.source, "EventId") }),
+      },
+    }),
+  };
+}
+
 interface RecordedWhyBase extends BrowserScope {
   readonly grounding: AnswerGrounding;
   readonly version: 1;
@@ -1782,6 +1838,11 @@ interface RecordedWhyBase extends BrowserScope {
 export type RecordedWhy = RecordedWhyBase &
   (
     | { readonly privacyClass: "public_scene"; readonly counterfactual?: never }
+    | {
+        readonly privacyClass: "operator_evidence";
+        readonly opening: readonly OpeningCause[];
+        readonly counterfactual?: never;
+      }
     | {
         readonly privacyClass: "private_cognition";
         readonly counterfactual: RecordedCounterfactualWhy;
@@ -2020,6 +2081,7 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
       "orderSteps",
       "channel",
       "counterfactual",
+      "opening",
       "perceivedCause",
     ],
     "why",
@@ -2042,13 +2104,24 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
     spaceId: v.spaceId,
     commandId: v.commandId,
   });
+  if (v.opening !== undefined && v.counterfactual !== undefined)
+    throw new ContractDecodeError("why.opening", "opening and preview evidence are separate");
   const disclosure =
-    v.counterfactual === undefined
-      ? { privacyClass: literal(v.privacyClass, ["public_scene"] as const, "why.privacyClass") }
-      : {
-          privacyClass: literal(v.privacyClass, ["private_cognition"] as const, "why.privacyClass"),
-          counterfactual: decodeCounterfactualWhy(v.counterfactual),
-        };
+    v.opening !== undefined
+      ? {
+          privacyClass: literal(v.privacyClass, ["operator_evidence"] as const, "why.privacyClass"),
+          opening: array(v.opening, "why.opening", decodeOpeningCause),
+        }
+      : v.counterfactual === undefined
+        ? { privacyClass: literal(v.privacyClass, ["public_scene"] as const, "why.privacyClass") }
+        : {
+            privacyClass: literal(
+              v.privacyClass,
+              ["private_cognition"] as const,
+              "why.privacyClass",
+            ),
+            counterfactual: decodeCounterfactualWhy(v.counterfactual),
+          };
   if (
     v.receiptStatus !== "pending" &&
     v.receiptStatus !== "committed" &&

@@ -19,6 +19,7 @@ import {
   EnvironmentValidationError,
   ecologyDisagreement,
   environmentDisagreement,
+  hasCharacter,
   initialBoundaryExchanges,
   initialPlotClaims,
   initialPlots,
@@ -54,6 +55,7 @@ import {
   createDeterministicIdSource,
   createWorldSchedules,
   executeWorldKernel,
+  initialWorldElements,
   serializeNamedRandomState,
   simulationTimeMs,
   TIMED_ACT_KINDS,
@@ -324,6 +326,7 @@ interface ScriptedSeeds {
 
 /** Facts read from the manifest and resources that the validated pack does not keep in order. */
 interface SourceFacts {
+  readonly fire: boolean;
   readonly scripted: ScriptedSeeds | undefined;
   readonly actorLoc: ReadonlyMap<string, string>;
   /** What each character knows how to do as the world begins, by the visitor policy. */
@@ -331,19 +334,22 @@ interface SourceFacts {
 }
 
 /** Reads `knownBy` of the pack's visitor policy, which validation has already parsed. */
-function readKnown(
+function readVisitorFacts(
   policies: readonly { readonly path: string }[],
   resources: Record<string, Uint8Array>,
-): ReadonlyMap<string, readonly string[]> {
+): Pick<SourceFacts, "known" | "fire"> {
+  let fire = false;
   const known = new Map<string, readonly string[]>();
   policies.forEach(({ path }, index) => {
     const policy = decodeResource(resources[path]!, path);
     if (!isRecord(policy) || policy.type !== VISITOR_POLICY_TYPE) return;
     const at = `manifest.policies[${index}]`;
-    for (const { id, knownBy = [] } of parseVisitorPolicy(policy, at).knowHow ?? [])
+    const visitor = parseVisitorPolicy(policy, at);
+    fire = visitor.game?.fire === true;
+    for (const { id, knownBy = [] } of visitor.knowHow ?? [])
       for (const who of knownBy) known.set(who, [...(known.get(who) ?? []), id].sort(compareUtf16));
   });
-  return known;
+  return { known, fire };
 }
 
 function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts {
@@ -404,7 +410,11 @@ function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts
     last = seedIndex;
   }
   if (last < 0)
-    return { scripted: undefined, actorLoc, known: readKnown(manifest.policies ?? [], resources) };
+    return {
+      scripted: undefined,
+      actorLoc,
+      ...readVisitorFacts(manifest.policies ?? [], resources),
+    };
   merged.sort((left, right) => compareUtf16(left.entry.ref, right.entry.ref));
   const state = {
     schemaVersion: SCRIPTED_COGNITION_VERSION,
@@ -428,7 +438,7 @@ function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts
       origins: merged.map((item) => ({ seed: item.seed, entry: item.index })),
     },
     actorLoc,
-    known: readKnown(manifest.policies ?? [], resources),
+    ...readVisitorFacts(manifest.policies ?? [], resources),
   };
 }
 
@@ -438,6 +448,19 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
   if (policy === null) return state;
   const epoch = state.simulationTime;
   const extras: Record<string, unknown> = {};
+  const elements = initialWorldElements(
+    {
+      entities: state.entities
+        .filter((entity) => !hasCharacter(entity))
+        .map(({ objectId }) => ({ id: objectId })),
+      facts: pack.facts ?? [],
+      elementClasses: pack.elementClasses ?? [],
+      ...(facts.fire && { game: { fire: true } }),
+    },
+    epoch,
+    policy.decisionIntervalMs,
+  );
+  if (elements) extras.elements = elements;
   if (policy.confrontations !== undefined) {
     extras.confrontations = policy.confrontations.map(({ id, playerId, residentId }) => ({
       id,

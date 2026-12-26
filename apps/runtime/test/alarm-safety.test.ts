@@ -4,13 +4,15 @@
 //   policy
 
 import {
+  AuthorizationRefusedError,
+  createTimelineClockPolicy,
   decodeClockCommand,
   InMemoryRuntimeMetrics,
   JournalRevisionConflictError,
 } from "@clockgrove/application";
 import { decodeCommandEnvelope, decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { PostgreSqlOwnerPlacements } from "@clockgrove/persistence";
+import { type ClockOwnerState, PostgreSqlOwnerPlacements } from "@clockgrove/persistence";
 import { afterEach, expect, it, vi } from "vitest";
 import { type DurableObjectState, SpaceDO } from "../src/cloudflare-adapters.js";
 import type { RuntimeEnvironment } from "../src/cloudflare-entry.js";
@@ -33,7 +35,8 @@ const clock = vi.hoisted(() => ({
   catchUp: vi.fn<PostgreSqlCommandOwner["catchUpToEarned"]>(),
   live: vi.fn<PostgreSqlCommandOwner["livePlayed"]>(),
   look: vi.fn<PostgreSqlCommandOwner["look"]>(),
-  reader: { clockOwner: async () => undefined },
+  pace: vi.fn<PostgreSqlCommandOwner["setPlaceSpeed"]>(),
+  reader: { clockOwner: vi.fn<PostgreSqlCommandOwner["reader"]["clockOwner"]>() },
 }));
 vi.mock("../src/cloudflare-entry.js", () => ({
   withCommandOwner: async (
@@ -49,6 +52,7 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       catchUpToEarned: typeof clock.catchUp;
       livePlayed: typeof clock.live;
       look: typeof clock.look;
+      setPlaceSpeed: typeof clock.pace;
       reader: typeof clock.reader;
     }) => Promise<unknown>,
   ) =>
@@ -63,6 +67,7 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       catchUpToEarned: clock.catchUp,
       livePlayed: clock.live,
       look: clock.look,
+      setPlaceSpeed: clock.pace,
       reader: clock.reader,
     }),
   runtimeConnection: () => (work: (client: unknown) => unknown) => work({}),
@@ -159,6 +164,7 @@ async function alarmFixture(
   clock.observe.mockResolvedValue(0n);
   clock.plan.mockResolvedValue({ policyVersion: 7n, nextAlarmAt: 12345 });
   clock.advance.mockResolvedValue({ status: "advanced", commands: [] });
+  clock.reader.clockOwner.mockResolvedValue(undefined);
   const state: DurableObjectState = {
     id: namespace.idFromName(name),
     storage: stateStorage,
@@ -304,32 +310,35 @@ it("answers a read after a restart only once what an act left is lived through",
   expect(await owner.mayRest(scope)).toBe(false);
 });
 
-it("starts a visitor's act only once the time of the one before it is lived through", async () => {
-  const { owner } = await alarmFixture();
-  clock.plan.mockResolvedValue({ policyVersion: 7n, nextAlarmAt: null, played: true });
-  const lived = { owner: {}, lived: true } as Awaited<ReturnType<typeof clock.live>>;
-  const order: string[] = [];
+function visitorAct(type: string, commandId: string, payload: object): WorldCommandInput {
   const { spaceId: _here, ...world } = scope;
   const target = { ...world, kind: "world", id: scope.worldId } as const;
-  const say = (commandId: string): WorldCommandInput => ({
+  return {
     scope,
     epochs: { routingEpoch: 1n, authorityEpoch: 1n },
     command: decodeCommandEnvelope(
       {
         schemaVersion: 1,
         commandId,
-        type: "visitor.say",
+        type,
         target: { version: 1, ...target },
         expected: {},
         issuedAt: "2026-10-01T00:00:00.000Z",
         context: { version: 1, correlationId: "together", requestId: commandId },
         attribution: { effectiveActorId: "alarm-test", causalRootActionId: "together" },
-        payload: { schemaVersion: 1, text: "Hello." },
+        payload,
       },
       target,
       (value) => value,
     ),
-  });
+  };
+}
+
+it("starts a visitor's act only once the time of the one before it is lived through", async () => {
+  const { owner } = await alarmFixture();
+  clock.plan.mockResolvedValue({ policyVersion: 7n, nextAlarmAt: null, played: true });
+  const lived = { owner: {}, lived: true } as Awaited<ReturnType<typeof clock.live>>;
+  const order: string[] = [];
   const written = Promise.withResolvers<void>();
   const living = Promise.withResolvers<void>();
   clock.submit.mockImplementation(async (input, _context, _time, _generation, place) => {
@@ -355,6 +364,8 @@ it("starts a visitor's act only once the time of the one before it is lived thro
     return lived;
   });
   clock.live.mockResolvedValue(lived);
+  const say = (commandId: string) =>
+    visitorAct("visitor.say", commandId, { schemaVersion: 1, text: "Hello." });
   const acts = [say("first"), say("second")].map((input) =>
     owner.submitWorldCommand(input, context),
   );
@@ -367,6 +378,63 @@ it("starts a visitor's act only once the time of the one before it is lived thro
   expect(await Promise.all(acts)).toMatchObject([{ ok: true }, { ok: true }]);
   expect(order).toEqual(["recovered", "first", "living", "lived", "second"]);
 });
+
+it.each(["committed", "refused"] as const)(
+  "slows a place whose %s acts leave no memory of it and wait over two seconds",
+  async (outcome) => {
+    const { owner } = await alarmFixture();
+    let now = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    // Nothing is overdue: only the acts that wait show that the place is behind.
+    const facts = {
+      policy: {
+        ...createTimelineClockPolicy(
+          {
+            epoch: 0n,
+            wallEpoch: "1970-01-01T00:00:00.000Z",
+            simulationMillisecondsPerWallMillisecond: 1,
+            decisionIntervalMs: 100n,
+          },
+          0n,
+          0n,
+        ),
+        running: true,
+      },
+      nextDueAt: null,
+      simulationTime: 0n,
+    } as unknown as ClockOwnerState;
+    const committed = (commandId: string) =>
+      ({ commandId, outcome: "committed", events: [], value: {} }) as never;
+    clock.plan.mockImplementation(async (_scope, _time, _generation, _place, read) => {
+      if (outcome === "committed") read?.(facts);
+      return { policyVersion: 7n, nextAlarmAt: 12345 };
+    });
+    if (outcome === "refused") clock.reader.clockOwner.mockResolvedValue(facts);
+    const queued = Promise.withResolvers<void>();
+    clock.submit.mockImplementation(async (input) => {
+      await queued.promise;
+      now += 3_000;
+      if (outcome === "refused") throw new AuthorizationRefusedError("not theirs");
+      return committed(input.command.commandId);
+    });
+    clock.pace.mockResolvedValue(committed("slowed"));
+    // Writing on a thing runs alone, so the journal holds no clock after it.
+    // Independent players can all enter the mailbox while the first write is blocked.
+    const acts = ["first", "second", "third"].map((id) =>
+      owner.submitWorldCommand(
+        visitorAct("visitor.write", id, { schemaVersion: 1 }),
+        constructTrustedExecutionContext({ ...context, personaId: id }),
+      ),
+    );
+    await vi.waitFor(() => expect(owner["mailbox"].state().depth).toBe(3));
+    queued.resolve();
+    const replies = await Promise.all(acts);
+    expect(replies.map(({ ok }) => ok)).toEqual(Array(3).fill(outcome === "committed"));
+    expect(clock.pace.mock.calls.map(([, , change]) => change)).toEqual([
+      { speedPercent: 50, placeTime: 6_000n, behindMs: 6_000 },
+    ]);
+  },
+);
 
 it("retains recovery alarm and activation identity when processing fails", async () => {
   const { owner, storage } = await alarmFixture();

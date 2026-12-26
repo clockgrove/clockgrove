@@ -1,12 +1,27 @@
 // package-export: *
 
-import type { Elements, WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
+import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  type Elements,
+  type Holder,
+  hasCharacter,
+  holderKey,
+  type WorldBehaviorPolicy,
+  type WorldElements,
+  type WorldState,
+  withheldFrom,
+} from "@clockgrove/domain";
 import {
   type ElementAct,
   type ElementRules,
   type ElementWorld,
+  elementRules,
   stepElements,
+  type Where,
 } from "../elements.js";
+
+import { sharedWorld } from "./ownership.js";
+import { active, containmentPath, entitiesById } from "./things.js";
 
 /** Reach and consent are checked by the acting family. An act consumes no exposure interval. */
 export function actOnElements(
@@ -40,4 +55,119 @@ export function advanceElements(
     sun: !rain && !chill && state.environment?.lightBand === "bright",
     ...(chill && { chill }),
   });
+}
+
+/** Compile pack data once. The sky contributes shelter only, never a weather cycle. */
+export function initialWorldElements(
+  source: Parameters<typeof elementRules>[0],
+  integratedAt: bigint,
+  intervalMs: bigint,
+): WorldElements | undefined {
+  const rules = elementRules(source);
+  if (!rules) {
+    // A flooded room can be heard even when the pack tracks no individual things.
+    const water = new Map(
+      (source.facts ?? []).flatMap(({ subject, fact, value }) =>
+        fact === "water" && (value === "shallow" || value === "deep")
+          ? [[subject, value] as const]
+          : [],
+      ),
+    );
+    if (!water.size) return;
+    return {
+      integratedAt,
+      intervalMs,
+      fire: source.game?.fire === true,
+      water: [...water],
+      covered: [],
+      fuels: [],
+      things: {},
+      spilled: [],
+    };
+  }
+  return {
+    ...rules.start,
+    integratedAt,
+    intervalMs,
+    fire: rules.fire,
+    covered: [...rules.sky].flatMap(([id, sky]) => (sky === "covered" ? [id] : [])),
+    water: [...rules.water],
+    fuels: rules.tracked.map((id) => ({
+      id,
+      ...(rules.materials.has(id) && { material: rules.materials.get(id)! }),
+      ...(rules.capacity.has(id) && { capacity: rules.capacity.get(id)! }),
+      sealed: (["wetness", "heat", "contents"] as const).filter((key) => rules.sealed[key].has(id)),
+      declared: rules.declared.has(id),
+      unburnable: rules.unburnable.has(id),
+    })),
+  };
+}
+
+export function worldElementRules(value: WorldElements): ElementRules {
+  const { fuels } = value;
+  const sealed = (key: keyof ElementRules["sealed"]) =>
+    new Set(fuels.filter((f) => f.sealed.includes(key)).map((f) => f.id));
+  return {
+    fire: value.fire,
+    tracked: fuels.map((f) => f.id),
+    materials: new Map(fuels.flatMap((f) => (f.material ? [[f.id, f.material] as const] : []))),
+    capacity: new Map(fuels.flatMap((f) => (f.capacity ? [[f.id, f.capacity] as const] : []))),
+    declared: new Set(fuels.filter((f) => f.declared).map((f) => f.id)),
+    sealed: { heat: sealed("heat"), wetness: sealed("wetness"), contents: sealed("contents") },
+    unburnable: new Set(fuels.filter((f) => f.unburnable).map((f) => f.id)),
+    sky: new Map(value.covered.map((id) => [id, "covered"])),
+    water: new Map(value.water),
+    start: { things: value.things, spilled: value.spilled },
+  };
+}
+
+export function elementScene(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  actor?: Holder,
+): ElementWorld {
+  const shared = sharedWorld(state);
+  const spared = (id: string, by?: string) => {
+    if (!shared) return false;
+    const who: Holder | null = by?.startsWith("persona:")
+      ? { kind: "persona", personaId: by.slice("persona:".length) as WorldPersonaId }
+      : by?.startsWith("character:")
+        ? { kind: "character", objectId: by.slice("character:".length) as ObjectId }
+        : null;
+    return withheldFrom(state, policy.ownership, id, who) !== undefined;
+  };
+  return materialScene(state, actor ? holderKey(actor) : "", spared);
+}
+
+/** Replay already has the resolved act and its authorization. */
+export function materialScene(
+  state: WorldState,
+  actor: string,
+  spared: (id: string, by?: string) => boolean,
+): ElementWorld {
+  const entities = entitiesById(state.entities);
+  const where = new Map<string, Where>();
+  for (const { id } of state.elements?.fuels ?? []) {
+    const entity = entities.get(id);
+    if (!entity || !active(entity) || hasCharacter(entity)) continue;
+    const container = entity.containment?.containerId;
+    const outer = entities.get(containmentPath(entities, id).at(-1)!) ?? entity;
+    where.set(id, {
+      spaceId: outer.spaceId,
+      ...(container && { container }),
+      ...(outer.heldBy && { holder: holderKey(outer.heldBy) }),
+    });
+  }
+  return {
+    where,
+    was: where,
+    actor,
+    broken: new Set(),
+    pieces: new Map(),
+    mass: (id) => entities.get(id)?.physics?.mass,
+    placedBy: (id) => where.get(id)?.holder,
+    spared,
+    fireWithheld: spared,
+    upholds: () => false,
+  };
 }

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 60
+// test-seconds: 18.4
 // test-claim: A guest away from a place they claimed gets one signal that its claim is about to lapse, in their morning, though nothing else happens there. A change of the clock's speed makes the warning neither older nor newer, and a lost signal is not sent again once the claim is over: the next claim due is told of once, under an id of its own.
 // test-reason: The claim is world state, its warning comes from the world's clock alone, and the cron's database query must still find the member.
 
@@ -7,9 +7,11 @@ import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { HOUR, MINUTE, nightTown, URL_ } from "./night-town.js";
 
-it("tells once of a claim about to lapse, though nothing else happens", async () => {
+it.concurrent("tells once of a claim about to lapse, though nothing else happens", async ({
+  onTestFinished,
+}) => {
   const lapse = { afterMs: 60_000, warnMs: 50_000, tending: ["keep"] };
-  const town = await nightTown(9, lapse);
+  const town = await nightTown(onTestFinished, 9, lapse);
   const { world, call, ada, sql, sweep } = town;
   const { feed, register } = await town.teller(URL_);
   town.answers(feed.createWebhookHandler());
@@ -55,26 +57,34 @@ it("tells once of a claim about to lapse, though nothing else happens", async ()
   expect(await sweep(28 * HOUR)).toEqual([]);
 }, 60_000);
 
-type Clock = [speed: number, after: number, leftMs: number];
+type Clock = [speed: number, after: number, leftMs: number, slowed?: { worldLeftMs: number }];
 
 /**
  * Sets the world's clock as an operator's changes, oldest first, leave it: each its speed from `after`
- * the night began, when `leftMs` were left to the lapse.
+ * the night began, when `leftMs` were left to the lapse. A `slowed` place runs at half of it, and the
+ * world's clock was ahead, with `worldLeftMs` left.
  */
 const clockOf =
   ({ begun, sql, world }: Awaited<ReturnType<typeof nightTown>>, lapsesAt: string) =>
   async (...changes: Clock[]) => {
     const { worldId } = world.scope;
-    const nodes = changes.map(([speed, after, leftMs], index) =>
+    const nodes = changes.map(([speed, after, leftMs, slowed], index) =>
       JSON.stringify(
         encodeCanonicalNode({
           schemaVersion: 1,
           version: BigInt(9 + index),
           running: true,
-          simulationAnchor: BigInt(lapsesAt) - BigInt(leftMs),
+          simulationAnchor: BigInt(lapsesAt) - BigInt(slowed?.worldLeftMs ?? leftMs),
           wallAnchor: BigInt(begun + after),
           simulationMillisecondsPerWallMillisecond: speed,
           catchUpCapMs: 86_400_000n,
+          ...(slowed && {
+            pace: {
+              speedPercent: 50,
+              simulationAnchor: BigInt(lapsesAt) - BigInt(leftMs),
+              wallAnchor: BigInt(begun + after),
+            },
+          }),
         }),
       ),
     );
@@ -94,9 +104,11 @@ const clockOf =
     );
   };
 
-it("keeps when a warning began through a change of speed, and tells of no claim that is over", async () => {
+it.concurrent("keeps when a warning began through a change of speed, and tells of no claim that is over", async ({
+  onTestFinished,
+}) => {
   const lapse = { afterMs: 400 * HOUR, warnMs: 300 * HOUR, tending: ["keep"] };
-  const town = await nightTown(9, lapse);
+  const town = await nightTown(onTestFinished, 9, lapse);
   const { call, ada, sql, sweep, begun } = town;
   const { feed, register } = await town.teller(URL_);
   town.answers(feed.createWebhookHandler());
@@ -108,8 +120,9 @@ it("keeps when a warning began through a change of speed, and tells of no claim 
   const since = () =>
     sql("SELECT told #>> '{claim,happenedAt}' FROM clockgrove.member_news_signals");
 
-  // An hour at 60 times the speed is 60 hours of the world's, and the warning is still an hour old.
-  await clock([60, 5 * MINUTE, 300 * HOUR]);
+  // An hour at 60 times the speed is 60 hours of the world's, and the warning is still an hour old. The
+  // place got there in its own time, slowed to 60 times from 120, not when the world's clock did.
+  await clock([120, 0, 305 * HOUR, { worldLeftMs: 200 * HOUR }]);
   expect(await sweep(15 * MINUTE)).toEqual([]);
   expect(await town.decided()).toBe("delayed:quiet_hours");
   const began = await since();
@@ -126,9 +139,11 @@ it("keeps when a warning began through a change of speed, and tells of no claim 
   ).toBe("0");
 }, 60_000);
 
-it("tells nothing of a warning a day old, and of each claim due once, under its own id", async () => {
+it.concurrent("tells nothing of a warning a day old, and of each claim due once, under its own id", async ({
+  onTestFinished,
+}) => {
   const lapse = { afterMs: 400 * HOUR, warnMs: 300 * HOUR, tending: ["keep"] };
-  const town = await nightTown(9, lapse);
+  const town = await nightTown(onTestFinished, 9, lapse);
   const { call, ada, bo, sql, sweep } = town;
   const { feed, register } = await town.teller(URL_);
   town.answers(feed.createWebhookHandler());
