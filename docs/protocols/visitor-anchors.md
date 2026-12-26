@@ -32,7 +32,8 @@ A [player needs declaration](../../packages/world-pack-sdk/docs/player-needs.md)
 event. A command in that world first settles earned time through the normal boundary step.
 Each kernel event that advances time records the resulting vitals in visitor key order for
 placed, living bodies with needs. Replay uses those values even if the pack changes. Clothing,
-injury and treatment stay on the body. A body that left accrues nothing until it rejoins.
+injury and treatment stay on the body. Open advances resume from the settled body state.
+Command receipts, inspection and shared summary inputs omit these replay vitals. A body that left accrues nothing until it rejoins.
 
 ## Leaving
 

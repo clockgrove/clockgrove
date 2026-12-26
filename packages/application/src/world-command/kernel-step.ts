@@ -32,6 +32,7 @@ import {
   resolveLiveDecision,
   restoreNamedRandomState,
   serializeNamedRandomState,
+  settledContinuation,
   sha256Hex,
   type ThingLookup,
   thingsOf,
@@ -640,7 +641,9 @@ export function runKernel(
           originCommand: kernelCommand,
           attribution: kernelAttribution,
           chunk: (open?.record.chunk ?? 0) + 1,
-          continuation: result.continuation,
+          continuation: settledState
+            ? settledContinuation(result.continuation, settledState, result.schedules)
+            : result.continuation,
         });
   const append: WorldCommandAppend = {
     outcome: "committed",

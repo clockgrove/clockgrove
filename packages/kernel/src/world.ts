@@ -154,6 +154,18 @@ export type {
 export { createWorldSchedules, dispatchWorldDecision } from "./world/schedules.js";
 export { transferAvailablePath, transferBatchPath } from "./world/transfers.js";
 
+/** Bind a stopped advance to the final rows after application-owned settlement. */
+export function settledContinuation(
+  continuation: NonNullable<WorldKernelResult["continuation"]>,
+  state: WorldState,
+  schedules: WorldKernelResult["schedules"],
+) {
+  return Object.freeze({
+    ...continuation,
+    stateIdentity: continuationIdentity(worldFingerprint(state), schedules),
+  });
+}
+
 function buildWorldKernel(): WorldKernelCreation {
   const commands: WorldCommandRegistry = new CommandRegistry({ scoped: true });
   const events = new EventRegistry();
