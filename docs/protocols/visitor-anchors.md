@@ -35,6 +35,23 @@ placed, living bodies with needs. Replay uses those values even if the pack chan
 injury and treatment stay on the body. Open advances resume from the settled body state.
 Command receipts, inspection and shared summary inputs omit these replay vitals. A body that left accrues nothing until it rejoins.
 
+## Caring for a body
+
+With player needs enabled, send `visitor.care` with `schemaVersion: 1` and an `action` object.
+Its `kind` selects the following fields. A pack can set `actLengths.care`.
+
+- `condition` returns your own needs, warmth, fatigue and fatal risk in the receipt.
+- `wear` and `remove` take the held garment's `objectId`.
+- `observe` and `treat` take a `personaId` identifying one body here. Observation returns visible
+  signs in `signs`. Only someone with the declared diagnostic knowledge sees their causes.
+- `step-out` uses the world's absence rule. For a following body use `follow` with a local leader's
+  `personaId`. With no leader it stays live. Use `return` before acting again.
+- `injure`, `lasting` and `fatal` affect only your body. They require the game's harm rule and
+  `agree: ["harm"]`, adding `"lasting"` or `"fatal"` for that consequence. At zero health,
+  `fatal` first returns `confirmation-required`. Repeat with a fresh command ID and the warning's
+  command ID in `payload.confirmCommandId`. An intervening event invalidates the warning.
+  Dead bodies cannot act or rejoin.
+
 ## Leaving
 
 A joined visitor sends `visitor.leave` with `{schemaVersion: 1}` to leave the world from any place.

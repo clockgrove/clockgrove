@@ -20,7 +20,7 @@ export interface PlayerConsent {
 
 export function applyPlayerCare(
   state: WorldState,
-  map: VisitorMap & { readonly game?: { readonly harm?: true } },
+  map: Pick<VisitorMap, "playerNeeds"> & { readonly game?: { readonly harm?: true } },
   actor: VisitorIdentity,
   target: VisitorIdentity,
   action: PlayerCare,
