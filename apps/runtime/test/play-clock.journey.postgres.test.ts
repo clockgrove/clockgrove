@@ -187,7 +187,7 @@ it("moves time by each act's length and by nothing else", {
   expect(await clockOf(worldId!)).toEqual(before);
 
   // A wait passes the time it names, or ends when something the pack marks happens.
-  const quiet = await takes(10 * MINUTE, "shared_sleep", { minutes: 10 }, done);
+  const quiet = await takes(5 * MINUTE, "shared_sleep", { minutes: 5 }, done);
   expect(quiet).toMatchObject({ simulationTime: String(now) });
   expect(quiet).not.toHaveProperty("roused");
   const dusk = DAY / 2 - (now % DAY);
