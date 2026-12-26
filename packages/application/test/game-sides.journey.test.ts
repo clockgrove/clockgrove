@@ -1,11 +1,20 @@
 // test-tier: 0
 // test-seconds: 2
 // test-claim: Shared property, side results and departure rules survive play and journal replay.
-import { createWorldState, ownerOf, sideHolding, withheldFrom } from "@clockgrove/domain";
+import {
+  applyGameFact,
+  createWorldState,
+  gameFactOf,
+  ownerOf,
+  sideHolding,
+  withheldFrom,
+} from "@clockgrove/domain";
 import {
   decideCommons,
+  decideGame,
   gamesView,
   serializeNamedRandomState,
+  settleGames,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -312,12 +321,37 @@ it("releases an empty game even if a side never filled", async () => {
 });
 
 it("renews the acting player and opens an inactive player's side for replacement", async () => {
-  const { send, commons, live, replay } = await play("invite", false, false, true);
-  expect((await send("visitor.use", strike, "bo")).outcome).toBe("committed");
-  const open = live.head.games?.open[0];
-  expect(open?.players.map((player) => player.personaId)).toEqual(["bo"]);
-  expect(open?.sides?.[1]?.departure).toEqual({ personaId: "cam", effect: "hold" });
-  expect((await commons(invite("dee", "north"), "bo")).outcome).toBe("committed");
-  expect((await commons(join, "dee")).outcome).toBe("committed");
-  replay();
+  const { policy, live } = await play("invite", false, false, true);
+  const before = live.head.games!;
+  const cam = before.open[0]!.players[2]!;
+  const time = cam.activeAt! + 1n;
+  const visitors = [
+    { ...cam, spaceId: "beacon.hall" },
+    {
+      personaId: "dee",
+      worldMembershipId: "dee-member",
+      principalId: "dee-player",
+      spaceId: "beacon.hall",
+    },
+  ];
+  const { games, facts } = settleGames(
+    policy.games!,
+    before,
+    { time, visitors, thing: () => undefined, holds: () => false },
+    { from: time - 1n, actor: cam, happened: () => undefined, mayStop: false },
+    () => undefined,
+  );
+  expect(games?.open[0]?.players.map((player) => player.personaId)).toEqual(["cam"]);
+  expect(games?.open[0]?.sides?.[0]?.departure).toEqual({ personaId: "bo", effect: "invite" });
+  expect(
+    decideGame(
+      policy.games,
+      games,
+      { ...cam, visitors, roles: [] },
+      { kind: "game-invite", gameId, personaId: "dee", sideId: "north" },
+    ),
+  ).toMatchObject({ ok: true });
+  expect(
+    facts.reduce((state, fact) => applyGameFact(state, gameFactOf(fact)!, time), before),
+  ).toEqual(games);
 });

@@ -514,7 +514,7 @@ it("keeps a personal claim tendable and side title effective on broken pieces", 
       tendedAt: state.simulationTime,
       act: "claim",
     },
-    { ...lapse, standing: "stays" },
+    { afterMs: lapse.afterMs, warnMs: lapse.warnMs, standing: "stays" },
   );
   const live = {
     state: createWorldState({ ...state, games, claims }),
