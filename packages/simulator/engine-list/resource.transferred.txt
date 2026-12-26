@@ -1,0 +1,2 @@
+event resource.transferred 1
+reducer resource.transferred 1

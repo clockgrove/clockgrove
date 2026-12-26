@@ -1,15 +1,22 @@
+// package-export: *
+
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type AmountLoss,
+  type Holder,
+  isBorne,
   type PhysicsState,
+  personaHolder,
   type UseCondition,
   validateWorldState,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
 import { takesLast, useTakes } from "./amounts.js";
+import { knowHowDenial } from "./know-how.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { ObjectUse, VisitorMap } from "./map.js";
+import { consentDenial } from "./owning.js";
 import type { MobilityState } from "./possessions.js";
 import { visitorConditionDenial, visitorTargetDenial } from "./reach.js";
 import { visitorConditionsOf, visitorItemById } from "./things.js";
@@ -80,16 +87,24 @@ function settle(
   };
 }
 
-export function describeUseCondition(condition?: UseCondition): string {
-  if (!condition) return "";
+/** What was done to a thing, one entry for each change its state records. */
+export function useConditions(condition: UseCondition = {}) {
   const grades = { 1: "light", 2: "moderate", 3: "deep" };
-  let text = condition.mark ? ` It bears a ${grades[condition.mark]} mark.` : "";
-  if (condition.opened) text += " It has been opened.";
-  if (condition.broken) text += " It is broken.";
-  if (condition.consumed) text += " It has been consumed.";
-  if (condition.bound) text += " The wound is bound.";
-  if (condition.lead) text += " It is on a lead.";
-  return text;
+  const { mark, opened, broken, consumed, bound, lead } = condition;
+  return [
+    ...(mark ? [{ value: "marked", words: `It bears a ${grades[mark]} mark.` }] : []),
+    ...(opened ? [{ value: "opened", words: "It has been opened." }] : []),
+    ...(broken ? [{ value: "broken", words: "It is broken." }] : []),
+    ...(consumed ? [{ value: "consumed", words: "It has been consumed." }] : []),
+    ...(bound ? [{ value: "bound", words: "The wound is bound." }] : []),
+    ...(lead ? [{ value: "led", words: "It is on a lead." }] : []),
+  ];
+}
+
+export function describeUseCondition(condition?: UseCondition): string {
+  return useConditions(condition)
+    .map(({ words }) => ` ${words}`)
+    .join("");
 }
 
 /** Replay the recorded condition without consulting current policy or recomputing force. */
@@ -130,6 +145,9 @@ export function visitorUseLimit(
     readonly personaId: WorldPersonaId;
     readonly spaceId: SpaceId | null;
     readonly senses?: VisitorSenses;
+    readonly asked?: { readonly by: WorldPersonaId };
+    /** Whoever does it, when that is a character acting as a persona of its own. */
+    readonly person?: Holder;
   },
   action: { readonly toolId: ObjectId; readonly targetId: ObjectId; readonly use: string },
   eventId?: EventId,
@@ -161,6 +179,7 @@ export function visitorUseLimit(
     !tool ||
     !toolPolicy ||
     !local(tool) ||
+    isBorne(state, toolId) ||
     (held && (held.kind !== "persona" || held.personaId !== personaId))
   )
     return refuse("tool-unreachable", "You need to carry the tool or have it within reach.");
@@ -170,6 +189,7 @@ export function visitorUseLimit(
     !target ||
     !targetPolicy ||
     !local(target) ||
+    isBorne(state, targetId) ||
     possessions.some(({ objectId }) => objectId === targetId)
   )
     return refuse("target-unreachable", "Choose a loose target in this space.");
@@ -179,12 +199,22 @@ export function visitorUseLimit(
     return refuse("target-unsupported", "The target does not support that use.");
   if (!targetPolicy.visitorUses?.includes(use))
     return refuse("policy-denied", "Visitors may not use the target that way.");
+  const theirs = consentDenial(policy, state, { ...visitor, spaceId }, [targetId]);
+  if (theirs) return theirs;
   if (!tool.physics || !target.physics)
     return refuse("missing-physics", "Both objects need physical properties.");
   if ([tool, target].some(({ useCondition }) => useCondition?.broken || useCondition?.consumed))
     return refuse("unusable", "Broken or consumed objects cannot be used.");
   if (use === "open" && target.useCondition?.opened)
     return refuse("already-opened", "The target has already been opened.");
+  const lacking = knowHowDenial(
+    policy,
+    state,
+    visitor.person ?? personaHolder(personaId),
+    use,
+    targetId,
+  );
+  if (lacking) return lacking;
   const settled = settle(use, tool.physics, target.physics, target.useCondition, eventId);
   const lost = useTakes(policy, use, target);
   const { condition, grade } = settled;

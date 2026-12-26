@@ -1,11 +1,12 @@
 import {
+  type GameDeclaration,
   type HoldingDeclaration,
   type HoldingPiece,
   MAX_HOLDING_PIECES,
   MAX_HOLDINGS,
 } from "@clockgrove/domain";
 import { fail } from "./errors.js";
-import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
+import { exact, nonNegativeInteger, text } from "./validation/shape.js";
 
 export type { HoldingDeclaration } from "@clockgrove/domain";
 
@@ -31,15 +32,20 @@ function each<T>(
   return value.map((item, i) => parse(item, `${path}[${i}]`));
 }
 
-/** Parse the optional `holdings` of a visitor policy, whose `games` are not parsed yet. */
-export function parseHoldings(
-  value: unknown,
+/** Refuses holdings dealt to the players of a game the policy does not declare. */
+export function checkHoldingGames(
+  holdings: readonly HoldingDeclaration[] | undefined,
   path: string,
-  games: unknown,
-): readonly HoldingDeclaration[] {
-  const playable = new Set(
-    Array.isArray(games) ? games.flatMap((game) => (isRecord(game) ? [game.id] : [])) : [],
-  );
+  games: readonly GameDeclaration[] = [],
+): void {
+  holdings?.forEach(({ game }, i) => {
+    if (game !== undefined && !games.some(({ id }) => id === game))
+      fail(CODE, `${path}[${i}].game`, "expected a declared game");
+  });
+}
+
+/** Parse the optional `holdings` of a visitor policy; `checkHoldingGames` holds them to its games. */
+export function parseHoldings(value: unknown, path: string): readonly HoldingDeclaration[] {
   const ids = new Set<string>();
   // An act names a piece alone, so no two of a pack share an id.
   const known = new Set<string>();
@@ -73,15 +79,13 @@ export function parseHoldings(
     const { outside } = raw;
     if (outside !== "count" && outside !== "nothing")
       return fail(CODE, `${at}.outside`, 'expected "count" or "nothing"');
-    if (raw.game !== undefined && !playable.has(raw.game))
-      fail(CODE, `${at}.game`, "expected a declared game");
     return {
       id,
       stream: text(raw.stream, `${at}.stream`, CODE),
       pieces,
       deal,
       outside,
-      ...(raw.game !== undefined && { game: raw.game as string }),
+      ...(raw.game !== undefined && { game: text(raw.game, `${at}.game`, CODE) }),
     };
   });
 }

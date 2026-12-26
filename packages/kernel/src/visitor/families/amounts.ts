@@ -2,6 +2,7 @@ import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type AmountRecipe,
   isBuiltInKind,
+  passTo,
   type WorldBehaviorPolicy,
   type WorldEntity,
 } from "@clockgrove/domain";
@@ -25,6 +26,7 @@ import {
 } from "../amounts.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorSenses } from "../knowledge.js";
+import { consentDenial } from "../owning.js";
 import {
   type InstalledMap,
   type MobilityAction,
@@ -157,6 +159,8 @@ export function decideVisitorAmount(
       if (!from.ok) return from;
       const to = atHand(action.withObjectId, "drop");
       if (!to.ok) return to;
+      const theirs = consentDenial(policy, state, visitor, [action.objectId], action.withObjectId);
+      if (theirs) return theirs;
       const joined = joinAmounts(world, state, {
         fromObjectId: action.objectId,
         toObjectId: action.withObjectId,
@@ -177,19 +181,39 @@ export function decideVisitorAmount(
         persona === undefined
           ? ({ kind: "character", objectId: action.to as ObjectId } as const)
           : ({ kind: "persona", personaId: persona } as const);
+      const theirs = consentDenial(policy, state, visitor, [action.objectId], recipient);
+      if (theirs) return theirs;
       const give = { kind: "give", objectId: part.objectId, recipient } as const;
       return amountDecision(current, { personaId, changes: part.changes }, [give]);
     }
     case "amount-make": {
       const recipe = world.amounts.recipes?.find(({ id }) => id === action.recipeId);
-      const made = makeAmount(world, state, {
-        actorId: personaId,
-        recipeId: action.recipeId,
-        times: action.times,
-        ...makings(current, visitor, recipe),
-      });
-      if (!made.ok) return ruled(made);
-      return amountDecision(current, { personaId, changes: [made.change] });
+      const { sources, into } = makings(current, visitor, recipe);
+      const theirs = ({ objectId }: WorldEntity) =>
+        consentDenial(policy, state, visitor, [objectId]);
+      const making = (from: readonly WorldEntity[]) =>
+        makeAmount(world, state, {
+          actorId: personaId,
+          recipeId: action.recipeId,
+          times: action.times,
+          sources: from,
+          into,
+        });
+      const made = making(sources.filter((source) => !theirs(source)));
+      if (!made.ok) {
+        // It could be made with what is another's: say so, rather than that there is too little.
+        const kept = sources.find(theirs);
+        return kept && making(sources).ok ? theirs(kept)! : ruled(made);
+      }
+      const { change } = made;
+      const decision = amountDecision(current, { personaId, changes: [change] });
+      const id = change.type === "amount.made" ? change.payload.made.objectId : undefined;
+      if (id === undefined || state.entities.some(({ objectId }) => objectId === id))
+        return decision;
+      // A new thing is its maker's.
+      const maker = { kind: "persona", personaId } as const;
+      const pass = passTo(decision.state, world.ownership, id, maker, "made");
+      return amountDecision(current, { personaId, changes: [change], passes: [pass] });
     }
   }
 }
@@ -231,4 +255,15 @@ declare module "../family.js" {
   }
 }
 
-export const amountsFamily: VisitorFamily<"amounts"> = { id: "amounts", world: amountActs };
+export const amountsFamily: VisitorFamily<"amounts"> = {
+  id: "amounts",
+  lengths: {
+    "amount-divide": 10_000,
+    "amount-join": 10_000,
+    "amount-single": 10_000,
+    "amount-give": 10_000,
+    // As long as making a thing in the commons.
+    "amount-make": 600_000,
+  },
+  world: amountActs,
+};

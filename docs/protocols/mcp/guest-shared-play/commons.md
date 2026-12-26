@@ -1,11 +1,24 @@
 # Commons
 
-`shared_commons {kind,...}` [builds/makes/votes/farms/trades/plays games](../../../../packages/kernel/docs/commons.md#on-a-live-world)/[amounts](../../../../packages/domain/docs/amounts.md#visitors).
+`shared_commons {kind,...}` [builds/makes/votes/farms/trades/plays games](../../../../packages/kernel/docs/commons.md#on-a-live-world)/[amounts](../../../../packages/domain/docs/amounts.md#visitors)/[owns](../../../../packages/domain/docs/ownership.md),
+and shows, passes or plays a [private piece](../../../../packages/domain/docs/private-holdings.md#acts).
 
-`shared_plot {plotId?,since?}` reads [your, open, growers' plots/offers](../../../../packages/kernel/docs/commons.md#visitor-plots).
+[word-budget]: # (14)
 
-`shared_games` reads your [games](../../../../packages/domain/docs/games.md#reading-and-acting): players, score, what ends them.
+## `shared_plot {plotId?,since?}`
 
-`shared_commons` also shows, passes or plays a [private piece](../../../../packages/domain/docs/private-holdings.md#acts).
+[Your, open, growers' plots/offers](../../../../packages/kernel/docs/commons.md#visitor-plots).
 
-[word-budget]: # (31)
+[word-budget]: # (7)
+
+## `shared_games`
+
+Your [games](../../../../packages/domain/docs/games.md#reading-and-acting): players, score, tests, what ends them.
+
+[word-budget]: # (11)
+
+## `shared_try`
+
+Your player's [test of skill](../../../../packages/domain/docs/games.md#tests-of-skill).
+
+[word-budget]: # (7)

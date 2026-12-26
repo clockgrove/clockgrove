@@ -20,6 +20,8 @@ RUN pnpm install --frozen-lockfile --ignore-scripts \
   && mkdir -p /usr/share/doc/clockgrove-media-desk \
   && cp -r apps/media-desk/NOTICE.md apps/media-desk/licenses LICENSE THIRD_PARTY_NOTICES.md \
     /usr/share/doc/clockgrove-media-desk/
+# The lists of feature modules are in no checkout, and the desk's own user cannot write them here.
+RUN node scripts/feature-lists.mjs
 ENV NODE_ENV=production
 USER node
 WORKDIR /clockgrove/apps/media-desk

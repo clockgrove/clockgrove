@@ -1,6 +1,6 @@
 {
   "name": "shared_talk",
-  "description": "Talk aloud to one resident here, by the id a look listed in residents; whoever is near hears both of you. They answer from what they know and may do what you ask, or decline: outcome.reply is their words and outcome.act what became of it. After a pending answer, send the same words with its talkId. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+  "description": "Talk aloud to one resident here, by the id a look listed in residents; whoever is near hears both of you. They answer from what they know and may do what you ask, or decline: outcome.reply is their words, with how they know each thing they say in its sources, and outcome.act what became of it. Ask \"How do you know?\" for the source of what they last said. After a pending answer, send the same words with its talkId. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
   "inputSchema": {
     "type": "object",
     "properties": {

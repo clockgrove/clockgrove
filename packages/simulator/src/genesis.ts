@@ -25,6 +25,7 @@ import {
   initialSurfaceState,
   initialTrades,
   initialWorldProcesses,
+  isCharacter,
   lifecycleDisagreement,
   lifecycleForKind,
   type NamedRandomState,
@@ -55,6 +56,7 @@ import {
   executeWorldKernel,
   serializeNamedRandomState,
   simulationTimeMs,
+  TIMED_ACT_KINDS,
   type WorldCommand,
   type WorldKernelInput,
   worldRegistryIdentity,
@@ -65,7 +67,9 @@ import {
   type ActorPlacement,
   type DefinitionRef,
   decodeResource,
+  parseVisitorPolicy,
   type ValidatedWorldPack,
+  VISITOR_POLICY_TYPE,
   validateAndBuildWorldPack,
   WORLD_PACK_ENGINE_VERSION,
   type WorldPackArtifactRef,
@@ -200,6 +204,8 @@ export function createSimulatorPackPorts(ports: SimulatorPorts): WorldPackPorts 
     canonicalBytes,
     sha256: (bytes) => ports.sha256(bytes),
     commandCatalog: worldRegistryIdentity().commands.map(([type, version]) => ({ type, version })),
+    visitorActs: TIMED_ACT_KINDS,
+    eventCatalog: worldRegistryIdentity().events.map(([type]) => type),
     ...(ports.packLimits === undefined ? {} : { limits: ports.packLimits }),
   };
 }
@@ -320,6 +326,24 @@ interface ScriptedSeeds {
 interface SourceFacts {
   readonly scripted: ScriptedSeeds | undefined;
   readonly actorLoc: ReadonlyMap<string, string>;
+  /** What each character knows how to do as the world begins, by the visitor policy. */
+  readonly known: ReadonlyMap<string, readonly string[]>;
+}
+
+/** Reads `knownBy` of the pack's visitor policy, which validation has already parsed. */
+function readKnown(
+  policies: readonly { readonly path: string }[],
+  resources: Record<string, Uint8Array>,
+): ReadonlyMap<string, readonly string[]> {
+  const known = new Map<string, readonly string[]>();
+  policies.forEach(({ path }, index) => {
+    const policy = decodeResource(resources[path]!, path);
+    if (!isRecord(policy) || policy.type !== VISITOR_POLICY_TYPE) return;
+    const at = `manifest.policies[${index}]`;
+    for (const { id, knownBy = [] } of parseVisitorPolicy(policy, at).knowHow ?? [])
+      for (const who of knownBy) known.set(who, [...(known.get(who) ?? []), id].sort(compareUtf16));
+  });
+  return known;
 }
 
 function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts {
@@ -327,6 +351,7 @@ function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts
     manifest: {
       actors?: { id: string }[];
       cognitiveSeeds?: { path: string }[];
+      policies?: { path: string }[];
     };
     resources: Record<string, Uint8Array>;
   };
@@ -378,7 +403,8 @@ function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts
     }
     last = seedIndex;
   }
-  if (last < 0) return { scripted: undefined, actorLoc };
+  if (last < 0)
+    return { scripted: undefined, actorLoc, known: readKnown(manifest.policies ?? [], resources) };
   merged.sort((left, right) => compareUtf16(left.entry.ref, right.entry.ref));
   const state = {
     schemaVersion: SCRIPTED_COGNITION_VERSION,
@@ -402,6 +428,7 @@ function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts
       origins: merged.map((item) => ({ seed: item.seed, entry: item.index })),
     },
     actorLoc,
+    known: readKnown(manifest.policies ?? [], resources),
   };
 }
 
@@ -596,7 +623,15 @@ function worldIds(pack: ValidatedWorldPack): WorldIds {
 }
 
 function initialState(pack: ValidatedWorldPack, ids: WorldIds, facts: SourceFacts): WorldState {
-  return withSections(pack, entityState(pack, ids), facts);
+  const state = entityState(pack, ids);
+  for (const id of facts.known.keys())
+    if (!isCharacter(state.entities.find(({ objectId }) => objectId === id)))
+      refuse("INVALID_INITIAL_STATE", "manifest.policies", `${id} knows how, but is no character`);
+  const entities = state.entities.map((entity) => {
+    const knowHow = facts.known.get(entity.objectId);
+    return knowHow ? { ...entity, knowHow } : entity;
+  });
+  return withSections(pack, facts.known.size > 0 ? { ...state, entities } : state, facts);
 }
 
 function entityState(pack: ValidatedWorldPack, ids: WorldIds): WorldState {

@@ -1,0 +1,2 @@
+event resource.boundary-exchanged 1
+reducer resource.boundary-exchanged 1

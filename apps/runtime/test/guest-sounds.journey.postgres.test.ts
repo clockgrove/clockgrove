@@ -182,7 +182,7 @@ it("is answered by the resident it is made at, who is told a sound and not the p
   const model = await growersModel((asked, prompt) => {
     prompts.push(prompt);
     const sung = asked.includes("(They are singing, toward you. It is a sound, with no words.)");
-    return { reply: sung ? "A fine tune!" : "Good day.", command: null };
+    return { reply: [{ text: sung ? "A fine tune!" : "Good day." }], command: null };
   }, onTestFinished);
   const games = path.join(directory, "games");
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {

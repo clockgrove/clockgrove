@@ -10,6 +10,7 @@ import {
 } from "@clockgrove/application";
 import { decodeCommandEnvelope, decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { PostgreSqlOwnerPlacements } from "@clockgrove/persistence";
 import { afterEach, expect, it, vi } from "vitest";
 import { type DurableObjectState, SpaceDO } from "../src/cloudflare-adapters.js";
 import type { RuntimeEnvironment } from "../src/cloudflare-entry.js";
@@ -30,7 +31,9 @@ const clock = vi.hoisted(() => ({
   resume: vi.fn<PostgreSqlCommandOwner["resume"]>(),
   unattended: vi.fn<PostgreSqlCommandOwner["unattended"]>(async () => null),
   catchUp: vi.fn<PostgreSqlCommandOwner["catchUpToEarned"]>(),
+  live: vi.fn<PostgreSqlCommandOwner["livePlayed"]>(),
   look: vi.fn<PostgreSqlCommandOwner["look"]>(),
+  reader: { clockOwner: async () => undefined },
 }));
 vi.mock("../src/cloudflare-entry.js", () => ({
   withCommandOwner: async (
@@ -44,7 +47,9 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       resume: typeof clock.resume;
       unattended: typeof clock.unattended;
       catchUpToEarned: typeof clock.catchUp;
+      livePlayed: typeof clock.live;
       look: typeof clock.look;
+      reader: typeof clock.reader;
     }) => Promise<unknown>,
   ) =>
     operation({
@@ -56,8 +61,14 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       resume: clock.resume,
       unattended: clock.unattended,
       catchUpToEarned: clock.catchUp,
+      livePlayed: clock.live,
       look: clock.look,
+      reader: clock.reader,
     }),
+  runtimeConnection: () => (work: (client: unknown) => unknown) => work({}),
+  ruleExecutionEnabled: () => true,
+  durableObject: (_env: unknown, objects: { get(id: unknown): unknown }, name: string) =>
+    objects.get(name),
   composeRuntime: vi.fn(),
   runtimeLogger: () => ({ log: vi.fn() }),
   worldReactionNotifier: vi.fn(),
@@ -122,6 +133,8 @@ async function alarmFixture(
     getAlarm: async () => null,
     setAlarm: async () => undefined,
     deleteAlarm: async () => undefined,
+    list: async () => new Map(),
+    sync: async () => undefined,
     transaction: async (operation) => operation(stateStorage),
   };
   const storage = {
@@ -264,6 +277,95 @@ it("says a look may show a rested world's old state until its due time is lived 
   clock.unattended.mockClear();
   expect(await rested()).toBe(false);
   expect(clock.unattended).not.toHaveBeenCalled();
+});
+
+it("answers a read after a restart only once what an act left is lived through", async () => {
+  // A new owner: only the record says an act's time is still to be lived through.
+  const { owner } = await alarmFixture();
+  clock.unattended.mockResolvedValue(false);
+  // Nothing is due any more, but the rules of the last deadline may not have run: no plan shows it.
+  clock.plan.mockResolvedValue({ policyVersion: 7n, nextAlarmAt: null, played: true });
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  // An attempt that fails leaves it to the next read.
+  clock.live.mockRejectedValueOnce(new WorldCatchingUpError());
+  expect(await owner.liveThrough(scope, context)).toMatchObject({ ok: false });
+  expect(await owner.mayRest(scope)).toBe(true);
+  const living = Promise.withResolvers<Awaited<ReturnType<typeof clock.live>>>();
+  clock.live.mockReturnValueOnce(living.promise);
+  let answered = false;
+  const read = owner.liveThrough(scope, context).then((reply) => {
+    answered = true;
+    return reply;
+  });
+  await vi.waitFor(() => expect(clock.live).toHaveBeenCalledTimes(2));
+  expect(answered).toBe(false);
+  living.resolve({ owner: {}, lived: true } as Awaited<typeof living.promise>);
+  expect(await read).toMatchObject({ ok: true });
+  expect(await owner.mayRest(scope)).toBe(false);
+});
+
+it("starts a visitor's act only once the time of the one before it is lived through", async () => {
+  const { owner } = await alarmFixture();
+  clock.plan.mockResolvedValue({ policyVersion: 7n, nextAlarmAt: null, played: true });
+  const lived = { owner: {}, lived: true } as Awaited<ReturnType<typeof clock.live>>;
+  const order: string[] = [];
+  const { spaceId: _here, ...world } = scope;
+  const target = { ...world, kind: "world", id: scope.worldId } as const;
+  const say = (commandId: string): WorldCommandInput => ({
+    scope,
+    epochs: { routingEpoch: 1n, authorityEpoch: 1n },
+    command: decodeCommandEnvelope(
+      {
+        schemaVersion: 1,
+        commandId,
+        type: "visitor.say",
+        target: { version: 1, ...target },
+        expected: {},
+        issuedAt: "2026-10-01T00:00:00.000Z",
+        context: { version: 1, correlationId: "together", requestId: commandId },
+        attribution: { effectiveActorId: "alarm-test", causalRootActionId: "together" },
+        payload: { schemaVersion: 1, text: "Hello." },
+      },
+      target,
+      (value) => value,
+    ),
+  });
+  const written = Promise.withResolvers<void>();
+  const living = Promise.withResolvers<void>();
+  clock.submit.mockImplementation(async (input, _context, _time, _generation, place) => {
+    order.push(input.command.commandId);
+    place?.stepped?.();
+    await written.promise;
+    return {
+      commandId: input.command.commandId,
+      outcome: "committed",
+      events: [],
+      value: {},
+    } as never;
+  });
+  // A new owner first lives through what the record may still hold.
+  clock.live.mockImplementationOnce(async () => {
+    order.push("recovered");
+    return lived;
+  });
+  clock.live.mockImplementationOnce(async () => {
+    order.push("living");
+    await living.promise;
+    order.push("lived");
+    return lived;
+  });
+  clock.live.mockResolvedValue(lived);
+  const acts = [say("first"), say("second")].map((input) =>
+    owner.submitWorldCommand(input, context),
+  );
+  await vi.waitFor(() => expect(order).toEqual(["recovered", "first"]));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(order).toEqual(["recovered", "first"]);
+  written.resolve();
+  await vi.waitFor(() => expect(order).toContain("living"));
+  living.resolve();
+  expect(await Promise.all(acts)).toMatchObject([{ ok: true }, { ok: true }]);
+  expect(order).toEqual(["recovered", "first", "living", "lived", "second"]);
 });
 
 it("retains recovery alarm and activation identity when processing fails", async () => {
@@ -716,4 +818,51 @@ it("fences the native trusted continuation RPC with the cached owner generation"
     [scope, context, 1n],
   ]);
   expect(clock.plan.mock.calls.map((call) => call[2])).toEqual([1n, 1n]);
+});
+it("gives a place's held model answers to its new owner before that owner can take a step", async () => {
+  const next = await alarmFixture();
+  const seat = "123e4567-e89b-42d3-a456-426614174009";
+  const answers = () =>
+    next.storage.put.mock.calls.filter(([key]) => key.startsWith("late-choice:"));
+  const held = [["late-choice:baker", { choice: "rest", takenBy: "step-1" }]] as const;
+  const { state } = await alarmFixture();
+  vi.spyOn(state.storage, "list").mockResolvedValue(
+    new Map<string, unknown>([...held, ["late-choice:smith", null]]),
+  );
+  let reachable = false;
+  const old = new SpaceDO(state, {
+    ...environment,
+    SPACE_DO: {
+      ...namespace,
+      get: () => {
+        if (!reachable) throw new Error("unreachable");
+        return next.owner;
+      },
+    },
+  });
+  let owned: string | null = null;
+  vi.spyOn(PostgreSqlOwnerPlacements.prototype, "seat").mockImplementation(async () => owned);
+  const published = vi
+    .spyOn(PostgreSqlOwnerPlacements.prototype, "handOver")
+    .mockImplementation(async () => {
+      // From this commit on, the new owner may run the retry of the step that took the answer.
+      expect(answers()).toEqual(held);
+      owned = seat;
+    });
+  const operator = constructTrustedExecutionContext({
+    ...context,
+    grants: [decodeOpaqueId("runtime:world-operate", "GrantRef")],
+  });
+  const move = () => old.handOver(scope, operator, null, seat, { colo: null, roundTripMs: 1 });
+  // Answers that can't be sent keep the place where it is.
+  await expect(move()).rejects.toThrow("unreachable");
+  expect(published).not.toHaveBeenCalled();
+  reachable = true;
+  // The rest of the hand-over may fail and come later: it brings no answer a second time.
+  vi.spyOn(next.owner, "takeOver").mockRejectedValueOnce(new Error("unreachable"));
+  expect(await move()).toBe("replaced");
+  expect(published).toHaveBeenCalledOnce();
+  await old.alarm().catch(() => undefined);
+  expect(next.owner.takeOver).toHaveBeenCalledTimes(2);
+  expect(answers()).toEqual(held);
 });

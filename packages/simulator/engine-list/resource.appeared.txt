@@ -1,0 +1,2 @@
+event resource.appeared 1
+reducer resource.appeared 1

@@ -1,5 +1,8 @@
+// package-export: *
+
 import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
+import { dividedClaims, withClaims } from "./claims.js";
 import {
   materialQuantitySchema,
   type PhysicsState,
@@ -11,6 +14,7 @@ import { settleArrivals } from "./ecology/ecology.js";
 import { findEntity, withEntities } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
 import type { ContainmentEventData } from "./events/containment-events.js";
+import { isOwnershipPass, type OwnershipPass } from "./ownership.js";
 import { sha256Hex } from "./sha256.js";
 import { withoutThing } from "./without-thing.js";
 import type { WorldBehaviorPolicy, WorldEntity, WorldState } from "./world.js";
@@ -224,6 +228,8 @@ export interface VisitorAmountFact {
   readonly personaId: string;
   readonly changes: readonly AmountChange[];
   readonly tradeId?: string;
+  /** Whose things became by it: what a trade handed over, or a new thing, its maker's. */
+  readonly passes?: readonly OwnershipPass[];
 }
 // Decision: a trade's two sides are the most one act changes.
 const factSchema = z.strictObject({
@@ -231,6 +237,7 @@ const factSchema = z.strictObject({
   personaId: name,
   changes: z.array(changeSchema).max(2),
   tradeId: name.optional(),
+  passes: z.array(z.custom<OwnershipPass>(isOwnershipPass)).min(1).optional(),
 });
 /** A recorded visitor amounts fact, or undefined when `value` is not one. */
 export function parseVisitorAmountFact(value: unknown): VisitorAmountFact | undefined {
@@ -412,7 +419,16 @@ export function changeAmounts(
     state.simulationTime,
     moved && arrivedAt != null ? { objectId: moved.toObjectId, arrivedAt } : undefined,
   );
-  return withoutSpent({ ...state, entities, ...(ecology && { ecology }) }, spent);
+  const next = { ...state, entities, ...(ecology && { ecology }) };
+  // A part of a claimed thing is held by the same claim, and lapses with it unless tended apart.
+  const claimed =
+    change.type === "amount.divided" && state.claims !== undefined
+      ? withClaims(
+          next,
+          dividedClaims(state.claims, change.payload.fromObjectId, change.payload.objectId),
+        )
+      : next;
+  return withoutSpent(claimed, spent);
 }
 
 /** The things after `change`, and those it may have emptied. */
@@ -434,7 +450,16 @@ function changedThings(
       const physics = from.physics ?? payload.physics;
       const partOf = from.partOf ?? from.objectId;
       const part = { ...payload, partOf, ...(physics && { physics }) };
-      return { entities: placed(left, from, payload, part), spent: [fromObjectId] };
+      const { ownership } = from;
+      const parted = placed(left, from, payload, part);
+      return {
+        entities: ownership
+          ? withEntities(parted, [
+              [payload.objectId, { ...findEntity(parted, payload.objectId)!, ownership }],
+            ])
+          : parted,
+        spent: [fromObjectId],
+      };
     }
     case "resource.transferred":
     case "amount.joined": {

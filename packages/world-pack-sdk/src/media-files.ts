@@ -1,8 +1,9 @@
 import { MAX_SHOWN_BYTES } from "@clockgrove/contracts";
+import type { FoundMedia } from "./declarations/media.js";
 import { fail, WorldPackError } from "./errors.js";
 import { decodeResource, encodeResource } from "./manifest/encoding.js";
 import { compareText, isRecord, type Rec } from "./validation/shape.js";
-import { type FoundMedia, VISITOR_POLICY_TYPE, type VisitorPolicy } from "./visitor-policy.js";
+import { VISITOR_POLICY_TYPE, type VisitorPolicy } from "./visitor-policy.js";
 
 /** The directory of a pack's own directory that `media.file` paths are in, as `resources/` is. */
 export const PACK_MEDIA_DIRECTORY = "media";

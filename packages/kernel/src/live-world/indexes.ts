@@ -22,6 +22,8 @@ const PLACE_INDEXES = Object.freeze({
   persona: { table: "visitor", field: (item) => item.personaId },
   /** Visitors by the room they stand in; one who left the world stands in none. */
   room: { table: "visitor", field: (item) => item.spaceId ?? undefined },
+  /** Visitors by the player they are. */
+  player: { table: "visitor", field: (item) => item.principalId },
   /** Every visitor, under the one value `"visitor"`. */
   visitor: { table: "visitor", field: () => "visitor" },
   /** Things by the space they are in. */
@@ -216,6 +218,12 @@ export class PlaceIndexes {
   /** Whether `key` is among the keys of everything sought. */
   isSought(key: string): boolean {
     return this.#entries.get("sought")!.get("sought")?.has(key) === true;
+  }
+
+  /** How many different values the indexed field has. */
+  values(name: PlaceIndexName): number {
+    this.#lookups += 1;
+    return this.#entries.get(name)!.size;
   }
 
   /** Whether any row's indexed field is `value`. */

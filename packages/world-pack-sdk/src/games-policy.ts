@@ -8,14 +8,18 @@ import {
   type GameEnding,
   type GameOutcome,
   type GameResult,
+  type GameTest,
   type HoldingDeclaration,
   MAX_GAME_CONDITIONS,
   MAX_GAME_ENDINGS,
   MAX_GAME_PLAYERS,
   MAX_GAME_POINTS,
+  MAX_GAME_TESTS,
   MAX_GAME_WORTH,
   MAX_GAMES,
   MAX_GAMES_AT_ONCE,
+  type TestedAct,
+  TRY_RESULTS,
 } from "@clockgrove/domain";
 import { fail } from "./errors.js";
 import { exact, isRecord, nonNegativeInteger, type Rec, text } from "./validation/shape.js";
@@ -61,6 +65,53 @@ function distinct(values: readonly string[], path: string) {
   if (new Set(values).size !== values.length) fail(CODE, path, "expected distinct entries");
 }
 
+/** What the conditions of one game are read against. */
+interface Counted {
+  /** How many it has listed so far. */
+  conditions: number;
+  readonly scored: boolean;
+  /** The pieces dealt to its players. */
+  readonly pieces: ReadonlySet<string>;
+  /** The tests of skill a condition may name here: a game's points may, and its endings never. */
+  tests: ReadonlySet<string> | undefined;
+  /** The most score an ending may wait for, in a game with tests of skill. */
+  unclaimed?: number;
+}
+
+/** Whether a condition cannot hold, or cannot fail when `holds` is false, at `score` with nothing claimed. */
+function unmet(condition: GameCondition, score: number, holds = true): boolean {
+  switch (condition.is) {
+    case "tried":
+      return holds;
+    case "score":
+      return score >= condition.atLeast !== holds;
+    case "not":
+      return unmet(condition.of, score, !holds);
+    case "all":
+    case "any":
+      // One part is enough to fail `all` or to hold `any`; the other way takes every part.
+      return (condition.is === "all") === holds
+        ? condition.of.some((part) => unmet(part, score, holds))
+        : condition.of.every((part) => unmet(part, score, holds));
+    default:
+      return false;
+  }
+}
+
+/** A score a player can reach claiming nothing: each point in turn that can be earned at the score so far. */
+function unclaimedScore(points: NonNullable<GameDeclaration["score"]>["points"]): number {
+  const left = new Set(points);
+  let score = 0;
+  for (;;) {
+    const open = [...left].filter(({ when }) => !unmet(when, score));
+    // One that a higher score would put out of reach is earned first.
+    const next = open.find(({ when }) => unmet(when, Number.POSITIVE_INFINITY)) ?? open[0];
+    if (!next) return score;
+    score += next.worth;
+    left.delete(next);
+  }
+}
+
 /** Parse the optional `games` of a visitor policy against its parsed spaces and things. */
 export function parseGames(
   value: unknown,
@@ -80,16 +131,62 @@ export function parseGames(
     return known;
   };
 
-  /** `counted` holds how many conditions its game has listed so far, and whether it keeps a score. */
-  function condition(
-    input: unknown,
-    at: string,
-    counted: {
-      conditions: number;
-      readonly scored: boolean;
-      readonly pieces: ReadonlySet<string>;
-    },
-  ): GameCondition {
+  function testedAct(input: unknown, at: string): TestedAct {
+    const kind = isRecord(input) ? input.kind : undefined;
+    const fields = (...needed: string[]) => record(input, at, ["kind", ...needed]);
+    switch (kind) {
+      case "moved":
+        return { kind, spaceId: space(fields("spaceId").spaceId, `${at}.spaceId`) };
+      case "pickup":
+      case "drop":
+        return { kind, objectId: thing(fields("objectId").objectId, `${at}.objectId`) };
+      case "put": {
+        const raw = fields("objectId", "containerId");
+        return {
+          kind,
+          objectId: thing(raw.objectId, `${at}.objectId`),
+          containerId: thing(raw.containerId, `${at}.containerId`),
+        };
+      }
+      case "use": {
+        const raw = fields("use", "targetId");
+        return {
+          kind,
+          use: oneOf(raw.use, `${at}.use`, ["strike", "open", "pry", "consume"]),
+          targetId: thing(raw.targetId, `${at}.targetId`),
+        };
+      }
+      case "sensed": {
+        const senses = ["listen", "touch", "light", "extinguish"] as const;
+        return { kind, sense: oneOf(fields("sense").sense, `${at}.sense`, senses) };
+      }
+      default:
+        return fail(CODE, `${at}.kind`, "expected a visitor's own act");
+    }
+  }
+
+  function test(input: unknown, at: string): GameTest {
+    const raw = record(input, at, ["id", "act", "does", ...TRY_RESULTS]);
+    const outcome = (result: (typeof TRY_RESULTS)[number]) => {
+      const { happens, words } = record(raw[result], `${at}.${result}`, ["happens", "words"]);
+      if (typeof happens !== "boolean")
+        return fail(CODE, `${at}.${result}.happens`, "expected a boolean");
+      return { happens, words: told(words, `${at}.${result}.words`) };
+    };
+    const fair = outcome("fair");
+    // A player whose client runs no test sends the act plainly, which is as good as a fair try.
+    if (!fair.happens) fail(CODE, `${at}.fair.happens`, "a fair try must let the act happen");
+    return {
+      id: text(raw.id, `${at}.id`, CODE),
+      act: testedAct(raw.act, `${at}.act`),
+      does: told(raw.does, `${at}.does`),
+      good: outcome("good"),
+      fair,
+      poor: outcome("poor"),
+    };
+  }
+
+  function condition(input: unknown, at: string, counted: Counted): GameCondition {
     counted.conditions += 1;
     if (counted.conditions > MAX_GAME_CONDITIONS)
       fail(CODE, at, `expected at most ${MAX_GAME_CONDITIONS} conditions in a game`);
@@ -145,9 +242,19 @@ export function parseGames(
       }
       case "score":
         if (!counted.scored) fail(CODE, at, "expected a game that keeps a score");
-        return { is, atLeast: whole(fields(["atLeast"]).atLeast, `${at}.atLeast`, 0) };
+        return {
+          is,
+          atLeast: whole(fields(["atLeast"]).atLeast, `${at}.atLeast`, 0, counted.unclaimed),
+        };
       case "elapsed":
         return { is, ms: whole(fields(["ms"]).ms, `${at}.ms`, 1) };
+      case "tried": {
+        const raw = fields(["test", "result"]);
+        const named = text(raw.test, `${at}.test`, CODE);
+        if (!counted.tests?.has(named))
+          fail(CODE, `${at}.test`, "expected a point on a test of skill of this game");
+        return { is, test: named, result: oneOf(raw.result, `${at}.result`, TRY_RESULTS) };
+      }
       case "all":
       case "any":
         return {
@@ -189,7 +296,7 @@ export function parseGames(
       item,
       at,
       ["id", "name", "about", "players", "start", "endings"],
-      ["atOnce", "space", "score", "givingUp", "agreeing"],
+      ["atOnce", "space", "score", "tests", "givingUp", "agreeing"],
     );
     const name = told(raw.name, `${at}.name`);
     const people = record(raw.players, `${at}.players`, ["min", "max"], ["roles"]);
@@ -225,10 +332,26 @@ export function parseGames(
     if (start.on === "world" && atOnce !== 1)
       fail(CODE, `${at}.atOnce`, "a game that starts with the world runs once");
 
+    const tests =
+      raw.tests === undefined ? undefined : each(raw.tests, `${at}.tests`, MAX_GAME_TESTS, test);
+    if (tests) {
+      // Only then did everyone in the game start it or come by a player's invitation.
+      if (start.on !== "players")
+        fail(CODE, `${at}.tests`, "expected a game that players start and invite others to");
+      distinct(
+        tests.map(({ id }) => id),
+        `${at}.tests`,
+      );
+      distinct(
+        tests.map(({ act }) => JSON.stringify(act)),
+        `${at}.tests`,
+      );
+    }
     const id = text(raw.id, `${at}.id`, CODE);
-    const counted = {
+    const counted: Counted = {
       conditions: 0,
       scored: raw.score !== undefined,
+      tests: new Set(tests?.map(({ id }) => id)),
       pieces: new Set(
         holdings
           .filter(({ game = id }) => game === id)
@@ -255,6 +378,8 @@ export function parseGames(
       );
       let carry: NonNullable<GameDeclaration["score"]>["carry"];
       if (input.carry !== undefined) {
+        // A claim is the player's own word, so it never stands in a score kept from game to game.
+        if (tests) fail(CODE, `${at}.score.carry`, "a game with tests of skill carries no score");
         const to = `${at}.score.carry`;
         const until = isRecord(input.carry) && "games" in input.carry ? "games" : "points";
         const most = whole(record(input.carry, to, [until])[until], `${to}.${until}`, 1);
@@ -263,6 +388,9 @@ export function parseGames(
       score = { name: told(input.name, `${at}.score.name`), points, ...(carry && { carry }) };
     }
 
+    // Nor does an ending wait on a claim: a player whose client runs no test can finish the game.
+    counted.tests = undefined;
+    if (tests) counted.unclaimed = unclaimedScore(score?.points ?? []);
     const endings = each(
       raw.endings,
       `${at}.endings`,
@@ -308,6 +436,7 @@ export function parseGames(
       atOnce,
       ...(raw.space !== undefined && { space: space(raw.space, `${at}.space`) }),
       ...(score && { score }),
+      ...(tests && { tests }),
       endings,
       givingUp: outcome(raw, "givingUp", at, {
         name: "Given up",

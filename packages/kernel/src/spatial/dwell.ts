@@ -11,11 +11,14 @@ import { fnv1a64Hex } from "../fnv1a64.js";
 import type { ScheduledItem, ScheduleQueue } from "../scheduler.js";
 
 /** The kind of a keyed remain-in-region schedule (one per object and dwell region). */
+// package-export
 export const DWELL_SCHEDULE_KIND = "movement.region-dwell";
 /** Due dwells sort after the decisions due at the same time (`world.decision` has priority 10). */
+// package-export
 export const DWELL_PRIORITY = 20;
 const MAX_TIME = (1n << 63n) - 1n;
 
+// package-export
 export interface DwellPayload {
   readonly schemaVersion: 1;
   readonly objectId: ObjectId;
@@ -36,6 +39,7 @@ export type DwellMutation<T> =
   | Readonly<{ kind: "cancel"; scheduleId: ScheduleId }>;
 
 /** The schedule id of an object's dwell in a region: its key, independent of any command. */
+// package-export
 export function dwellScheduleId(objectId: string, regionId: string): ScheduleId {
   return `dwell_${fnv1a64Hex(canonicalSerialize(["clockgrove-dwell-schedule-v1", objectId, regionId]))}` as ScheduleId;
 }
@@ -221,6 +225,7 @@ export function validateDwellItem(state: WorldState, item: ScheduledItem<unknown
 }
 
 /** The dwell schedules of amounts an act made that left the world after `before`: they wait for no one now. */
+// package-export
 export function spentDwells<T>(
   schedules: readonly ScheduledItem<T>[],
   before: Pick<WorldState, "entities">,

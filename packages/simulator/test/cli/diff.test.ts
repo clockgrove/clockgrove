@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { canonicalBytes, executeWorldKernel, type WorldKernelInput } from "@clockgrove/kernel";
 import { buildWorldPack, decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ENGINE_LIST_FILE, engineListChanges, engineListText } from "../../cli/engine-list.js";
+import { committedEngineList, engineListChanges, engineListText } from "../../cli/engine-list.js";
 import {
   compareWithReference,
   KernelEventStream,
@@ -216,11 +216,10 @@ it("records the parity hashes a pure run's kernel outcomes give", async () => {
   expect(after.runs[0]!.parity!.steps.slice(1)).toEqual(before.runs[0]!.parity!.steps.slice(1));
 
   // The engine's list is committed once and is the one a run records.
-  const list = await readFile(ENGINE_LIST_FILE, "utf8");
-  const changes = engineListChanges(list, engineListText(bundle.kernel));
+  const changes = engineListChanges(committedEngineList(), engineListText(bundle.kernel));
   expect(
     changes,
-    `the engine's list differs from packages/simulator/engine-list.txt:\n${changes.join("\n")}\nTo accept it, run \`pnpm run goldens:regenerate --engine-list\` and commit the file.`,
+    `the engine's list differs from packages/simulator/engine-list:\n${changes.join("\n")}\nTo accept it, run \`pnpm run goldens:regenerate --engine-list\` and commit the files.`,
   ).toEqual([]);
   expect(
     engineListChanges(

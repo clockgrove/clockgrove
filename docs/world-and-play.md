@@ -64,8 +64,9 @@ give them a meaning of their own: `pnpm check` refuses a document under `docs/` 
 ## What is not built yet
 
 This page says what the words mean, for new work to be built to. The contracts below say what runs
-today. [Games](../packages/domain/docs/games.md) have players, endings and scores. A clock that moves
-with play, the skip and a game's own turn rule are not built yet in the living world.
+today. [Games](../packages/domain/docs/games.md) have players, endings and scores. A clock that
+[moves with play](protocols/time-with-play.md) is built for private worlds. Skipping ahead when several
+players share one, and a game's own turn rule, are not built yet in the living world.
 
 The private-game engine in `packages/simulator` is being retired. Add nothing to it.
 
@@ -148,6 +149,7 @@ doesn't link here.
 - [docs/protocols/sensitive-text.md](protocols/sensitive-text.md): the screen on players' words, private games included
 - [docs/protocols/settings.md](protocols/settings.md): which media a guest may be shown
 - [docs/protocols/shared-contracts.md](protocols/shared-contracts.md): the order of scheduled work
+- [docs/protocols/time-with-play.md](protocols/time-with-play.md): the clock that moves with play, act lengths and waits
 - [docs/protocols/timelines.md](protocols/timelines.md): the clock of a fork
 - [docs/protocols/usage.md](protocols/usage.md): what a paused world refuses
 - [docs/protocols/visitor-anchors.md](protocols/visitor-anchors.md): how visitors and guests enter and move
@@ -171,6 +173,7 @@ doesn't link here.
 - [packages/domain/docs/environment.md](../packages/domain/docs/environment.md): the length of a day and its phases
 - [packages/domain/docs/games.md](../packages/domain/docs/games.md): games in a living world, their players, endings and scores
 - [packages/domain/docs/lifecycle.md](../packages/domain/docs/lifecycle.md): ages, seasons and lifespans
+- [packages/domain/docs/people.md](../packages/domain/docs/people.md): when someone who worked is rested
 - [packages/domain/docs/plots.md](../packages/domain/docs/plots.md): growth settled up to now
 - [packages/domain/docs/private-holdings.md](../packages/domain/docs/private-holdings.md): hands and roles only their holder knows
 - [packages/domain/docs/rules.md](../packages/domain/docs/rules.md): a trigger that fires on a schedule
@@ -185,9 +188,11 @@ doesn't link here.
 - [packages/kernel/docs/containment.md](../packages/kernel/docs/containment.md): needs and growth settled up to a change of shelter
 - [packages/kernel/docs/ecology.md](../packages/kernel/docs/ecology.md): the order of growth, spoilage and weather at one time
 - [packages/kernel/docs/environment.md](../packages/kernel/docs/environment.md): day, night and weather
+- [packages/kernel/docs/examining.md](../packages/kernel/docs/examining.md): what looking closely at a thing tells, and who sees it
 - [packages/kernel/docs/executor.md](../packages/kernel/docs/executor.md): acts that leave the clock where it was
 - [packages/kernel/docs/lifecycle.md](../packages/kernel/docs/lifecycle.md): births, ages and deaths that fall due
 - [packages/kernel/docs/live-world.md](../packages/kernel/docs/live-world.md): needs settled up to the world's clock
+- [packages/kernel/docs/orders.md](../packages/kernel/docs/orders.md): characters sent off with an order, and when word comes back
 - [packages/kernel/docs/relationships.md](../packages/kernel/docs/relationships.md): feelings that fade with time
 - [packages/kernel/docs/rules.md](../packages/kernel/docs/rules.md): the order of rules that fire at one time
 - [packages/kernel/docs/scheduler.md](../packages/kernel/docs/scheduler.md): catching up on time that has passed

@@ -1,7 +1,9 @@
 import {
+  asksHowKnown,
   type BrowserScope,
   isScriptedQuestion,
   MAX_CONVERSATION_TEXT_OCTETS,
+  type ReplySource,
   scriptedConversationText,
 } from "@clockgrove/contracts";
 import { scriptedConversationAnswer } from "@clockgrove/domain";
@@ -38,7 +40,7 @@ export interface InMemoryWorldHost extends InMemorySceneSource {
     readonly messageCount?: number;
     /** Who speaks, by the ID the world knows them by. */
     readonly from?: string;
-  }): Promise<{ readonly text: string }>;
+  }): Promise<{ readonly text: string; readonly sources?: readonly ReplySource[] }>;
   snapshot(): Promise<InMemoryWorldSnapshot>;
   finish(): Promise<ScenarioRun>;
 }
@@ -202,12 +204,16 @@ export async function createInMemoryWorldHost(
         if (actor?.conversationMode !== "cognitive" || actor.lifecycle?.status === "dead")
           refuse("INVALID_STEP", "talk.actorId", "talk names a living cognitive actor in the pack");
         const scripted = scriptedConversationAnswer(actor.scriptedConversationLines, input.text);
-        if (scripted !== undefined) return { text: scripted };
+        if (scripted !== undefined)
+          return await execution.scriptedQuestion(actor.objectId, input.text, input.from, scripted);
         const disclosure = context.disclosure?.actors.find(
           ({ actorId }) => actorId === actor.objectId,
         );
-        if (disclosure !== undefined && isScriptedQuestion(input.text))
-          return { text: await execution.scriptedQuestion(actor.objectId, input.text, input.from) };
+        if (
+          disclosure !== undefined &&
+          (isScriptedQuestion(input.text) || asksHowKnown(input.text))
+        )
+          return await execution.scriptedQuestion(actor.objectId, input.text, input.from);
         return {
           text: scriptedConversationText(
             messageCount as number,

@@ -1,0 +1,25 @@
+{
+  "order": 80,
+  "description": "; ask a person or character here (`personId`) to `lift` a thing with you, one at a time until as many agree as it takes, answer such an ask (`help`: `lift`), or let go of it; while you carry it with others, going through an exit takes all of you",
+  "kinds": [
+    "lift",
+    "accept",
+    "decline",
+    "let-go"
+  ],
+  "needed": {
+    "objectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "personId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "help": {
+      "type": "string",
+      "const": "lift"
+    }
+  },
+  "optional": {}
+}

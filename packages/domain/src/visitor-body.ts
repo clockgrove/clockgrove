@@ -1,7 +1,10 @@
+// package-export: *
+
 import type {
   EventId,
   ObjectId,
   PrincipalId,
+  SimTimeMs,
   SpaceId,
   WorldMembershipId,
   WorldPersonaId,
@@ -34,6 +37,9 @@ export interface VisitorCrossing {
  * may show it.
  */
 export interface VisitorBody extends VisitorIdentity {
+  /** What they know and how tired they are: `PersonFacts`, shared by all who use the persona. */
+  readonly knowHow?: readonly string[];
+  readonly tiredUntil?: SimTimeMs;
   /** Null once they left the world, until they join again. */
   readonly spaceId: SpaceId | null;
   /** The event that last placed them, or said they left; the journal is asked by it whether they may still visit. */
@@ -53,6 +59,12 @@ export const holderSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("character"), objectId: id }).readonly(),
 ]);
 
+export const knowHowSchema = z
+  .array(id)
+  .min(1)
+  .refine((ids) => ids.every((one, at) => at === 0 || ids[at - 1]! < one));
+export const tiredUntilSchema = z.bigint().min(0n);
+
 const visitorBodySchema = z.strictObject({
   principalId: id,
   worldMembershipId: id,
@@ -62,6 +74,8 @@ const visitorBodySchema = z.strictObject({
   turn: z.number().int().positive(),
   discoveries: z.array(id).refine((ids) => new Set(ids).size === ids.length),
   crossings: z.array(z.strictObject({ fromSpaceId: id, spaceId: id, exit: id })),
+  knowHow: knowHowSchema.optional(),
+  tiredUntil: tiredUntilSchema.optional(),
 });
 
 /** The key of a visitor's row, exact for any three ids. */

@@ -1,0 +1,2 @@
+event social.promise-broken 1
+reducer social.promise-broken 1

@@ -1,3 +1,5 @@
+// package-export: *
+
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import { type GamePerson, MAX_GAMES_AT_ONCE, personOf, samePerson } from "./games.js";

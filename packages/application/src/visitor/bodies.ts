@@ -7,10 +7,12 @@ import {
 } from "@clockgrove/contracts";
 import {
   applyHoldingFact,
+  applyOwnershipPass,
   createWorldState,
   DomainValidationError,
   decodeHoldingFact,
   type Holder,
+  type OwnershipPass,
   type VisitorIdentity,
   type WorldState,
   withPrivateHoldings,
@@ -89,6 +91,13 @@ export const holdingFacts = (state: WorldState, payload: unknown) =>
 /** A thing came into `holder`'s hands or, for `null`, left whoever had it. */
 export const holderFacts = (state: WorldState, objectId: ObjectId, holder: Holder | null) =>
   recorded(() => recordHolder(state, objectId, holder));
+
+/** What a recorded move says passed from one owner to another with the thing that moved. */
+export const passingFacts = (state: WorldState, payload: unknown) =>
+  recorded(() => {
+    const { passes = [] } = payload as { readonly passes?: readonly OwnershipPass[] };
+    return passes.reduce(applyOwnershipPass, state);
+  });
 
 type Brought = readonly { readonly objectId: string }[];
 

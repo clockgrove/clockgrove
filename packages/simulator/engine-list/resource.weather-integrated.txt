@@ -1,0 +1,2 @@
+event resource.weather-integrated 1
+reducer resource.weather-integrated 1

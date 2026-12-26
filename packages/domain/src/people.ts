@@ -1,0 +1,398 @@
+// package-export: *
+
+import type { ObjectId, SimTimeMs, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import { z } from "zod";
+import { DomainValidationError } from "./actor-process.js";
+import { isCharacter } from "./characters.js";
+import { entitiesNaming, findEntity, withEntities } from "./entity-list.js";
+import { holderKey } from "./ownership.js";
+import { goneTo, withContents } from "./relocation.js";
+import type { SemanticPose } from "./spatial.js";
+import { type Holder, holderSchema, type VisitorBody } from "./visitor-body.js";
+import type { WorldEntity, WorldEvent, WorldState } from "./world.js";
+
+/** What the world holds of one person, a visitor or a character alike ([people](../docs/people.md)). */
+export interface PersonFacts {
+  /** The ids of the know-how they have, in order; absent while they have none. */
+  readonly knowHow?: readonly string[];
+  /** When they will be wholly rested; at or before the world's time, they are. */
+  readonly tiredUntil?: SimTimeMs;
+}
+
+/** The most people one thing may take to lift, and the most one is asked of. */
+export const MOST_BEARERS = 16;
+
+/** A lift of one thing by several people: asked for and agreed to, and then borne. */
+export interface Lift {
+  readonly objectId: ObjectId;
+  /** How many it takes, as the thing's facts said when it was first asked for. */
+  readonly people: number;
+  /** Who agreed, whoever asked first among them; all who bear it once it is up. */
+  readonly bearers: readonly Holder[];
+  /** Who was asked and has not answered. */
+  readonly asked: readonly Holder[];
+  readonly up: boolean;
+}
+
+/** How someone came to know something. */
+export type LearntBy =
+  | { readonly kind: "taught"; readonly teacher: Holder }
+  | { readonly kind: "read"; readonly objectId: ObjectId }
+  | { readonly kind: "worked-out" };
+
+type Borne = { readonly objectId: ObjectId; readonly bearers: readonly Holder[] };
+
+export type PersonEventData =
+  | Readonly<{
+      type: "person.learned";
+      payload: Readonly<{ person: Holder; knowHow: string; by: LearntBy }>;
+    }>
+  | Readonly<{ type: "person.worked"; payload: Readonly<{ person: Holder; until: SimTimeMs }> }>
+  | Readonly<{
+      type: "lift.asked";
+      payload: Readonly<{
+        objectId: ObjectId;
+        people: number;
+        by: Holder;
+        person: Holder;
+        /** Nothing holds of what was agreed about it before: whoever asks begins it. */
+        anew?: true;
+      }>;
+    }>
+  | Readonly<{
+      type: "lift.answered";
+      payload: Readonly<{
+        objectId: ObjectId;
+        person: Holder;
+        agreed: boolean;
+        /** Whoever else had agreed to it, who are told. */
+        others: readonly Holder[];
+      }>;
+    }>
+  /** The moment as many have agreed as it takes: one act of them all. */
+  | Readonly<{ type: "lift.raised"; payload: Readonly<Borne> }>
+  | Readonly<{
+      type: "lift.carried";
+      payload: Readonly<
+        Borne & {
+          /** Whoever led the way. */
+          by: Holder;
+          fromSpaceId: SpaceId;
+          spaceId: SpaceId;
+          exit: string;
+          pose: SemanticPose;
+          /** What its bearers hold besides, which goes with them; absent when they hold nothing. */
+          along?: readonly ObjectId[];
+        }
+      >;
+    }>
+  | Readonly<{ type: "lift.set-down"; payload: Readonly<Borne & { by: Holder }> }>;
+
+export const sameHolder = (left: Holder, right: Holder): boolean =>
+  holderKey(left) === holderKey(right);
+
+export const personaHolder = (personaId: WorldPersonaId): Holder => ({
+  kind: "persona",
+  personaId,
+});
+export const characterHolder = (objectId: ObjectId): Holder => ({ kind: "character", objectId });
+
+const includes = (people: readonly Holder[], person: Holder) =>
+  people.some((one) => sameHolder(one, person));
+
+/**
+ * Someone's own facts; undefined for one who is dead or not in the world. Where a visitor stands is
+ * no part of them: two visitors with one persona may stand in two rooms (`standsIn`).
+ */
+export function personIn(
+  { entities, visitors }: Pick<WorldState, "entities" | "visitors">,
+  person: Holder,
+): PersonFacts | undefined {
+  if (person.kind === "character") {
+    const entity = findEntity(entities, person.objectId);
+    return isCharacter(entity) ? entity : undefined;
+  }
+  // Every body of a persona has the same facts.
+  return visitors?.find(
+    ({ personaId, spaceId }) => personaId === person.personaId && spaceId !== null,
+  );
+}
+
+/** Whether someone stands in `spaceId`: a persona does where any visitor with it does. */
+export function standsIn(
+  state: Pick<WorldState, "entities" | "visitors">,
+  person: Holder,
+  spaceId: string,
+): boolean {
+  if (person.kind === "persona")
+    return (state.visitors ?? []).some(
+      (body) => body.personaId === person.personaId && body.spaceId === spaceId,
+    );
+  const entity = findEntity(state.entities, person.objectId);
+  return isCharacter(entity) && entity.spaceId === spaceId;
+}
+
+/**
+ * The lifts that still hold: the thing is there, and everyone who agreed is in its room. One that
+ * does not hold stays in the state, with no effect, until its thing is asked about again.
+ */
+export function openLifts(
+  state: Pick<WorldState, "entities" | "visitors" | "lifts">,
+): readonly Lift[] {
+  return (state.lifts ?? []).filter(({ objectId, bearers }) => {
+    const thing = findEntity(state.entities, objectId);
+    return (
+      thing !== undefined &&
+      thing.heldBy === undefined &&
+      thing.containment?.containerId === undefined &&
+      bearers.every((person) => standsIn(state, person, thing.spaceId))
+    );
+  });
+}
+
+/**
+ * What someone bears with others now, if they do. `spaceId` is where a visitor stands: another with
+ * their persona may bear something elsewhere, which is not theirs to take along or let go of.
+ */
+export function borneBy(
+  state: Pick<WorldState, "entities" | "visitors" | "lifts">,
+  person: Holder,
+  spaceId?: string,
+): Lift | undefined {
+  if (state.lifts === undefined) return undefined;
+  return openLifts(state).find(
+    ({ objectId, up, bearers }) =>
+      up &&
+      includes(bearers, person) &&
+      (spaceId === undefined || findEntity(state.entities, objectId)?.spaceId === spaceId),
+  );
+}
+
+/** Whether `objectId` is in the hands of several people now. */
+export function isBorne(
+  state: Pick<WorldState, "entities" | "visitors" | "lifts">,
+  objectId: string,
+): boolean {
+  return (
+    state.lifts?.some((lift) => lift.up && lift.objectId === objectId) === true &&
+    openLifts(state).some((lift) => lift.up && lift.objectId === objectId)
+  );
+}
+
+const count = z.number().int().min(2).max(MOST_BEARERS);
+const people = z
+  .array(holderSchema)
+  .refine((list) => new Set(list.map((one) => holderKey(one as Holder))).size === list.length);
+const liftSchema = z
+  .strictObject({
+    objectId: z.string().min(1),
+    people: count,
+    bearers: people.min(1),
+    asked: people.max(MOST_BEARERS),
+    up: z.boolean(),
+  })
+  .refine(({ people, bearers, asked, up }) =>
+    up ? bearers.length === people && asked.length === 0 : bearers.length < people,
+  );
+
+export function validateLifts(value: unknown): void {
+  const parsed = z.array(liftSchema).min(1).safeParse(value);
+  if (
+    !parsed.success ||
+    parsed.data.some(({ objectId }, at) => at > 0 && parsed.data[at - 1]!.objectId >= objectId)
+  )
+    throw new DomainValidationError("state.lifts", "invalid lift");
+}
+
+/** The state with these lifts; the field is absent when there are none. */
+function withLifts(state: WorldState, lifts: readonly Lift[]): WorldState {
+  const { lifts: _old, ...rest } = state;
+  if (lifts.length === 0) return rest;
+  return { ...rest, lifts: [...lifts].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)) };
+}
+
+/**
+ * The state once someone went away or a thing is gone: whatever they were lifting lies where it is.
+ * What a persona lifts where `others`, visitors who have it too, still stand is lifted on.
+ */
+export function withoutLiftsOf(
+  state: WorldState,
+  gone:
+    | {
+        readonly person: Holder;
+        readonly others?: readonly { readonly spaceId: SpaceId | null }[];
+      }
+    | { readonly objectId: string },
+): WorldState {
+  if (state.lifts === undefined) return state;
+  if ("objectId" in gone)
+    return withLifts(
+      state,
+      state.lifts.filter(({ objectId }) => objectId !== gone.objectId),
+    );
+  const left = state.lifts.flatMap((lift): Lift[] => {
+    const room = gone.others?.length && findEntity(state.entities, lift.objectId)?.spaceId;
+    if (room && gone.others?.some(({ spaceId }) => spaceId === room)) return [lift];
+    if (includes(lift.bearers, gone.person)) return [];
+    return [{ ...lift, asked: lift.asked.filter((one) => !sameHolder(one, gone.person)) }];
+  });
+  return withLifts(state, left);
+}
+
+/** `state` with what `change` makes of a person's own facts; a persona's are those of every body. */
+function withPerson(
+  state: WorldState,
+  person: Holder,
+  change: (facts: PersonFacts) => PersonFacts,
+): WorldState {
+  const missing = () =>
+    new DomainValidationError("event.payload.person", "does not reference a person in the world");
+  if (person.kind === "character") {
+    const character = findEntity(state.entities, person.objectId);
+    if (!isCharacter(character)) throw missing();
+    const changed: WorldEntity = { ...character, ...change(character) };
+    return { ...state, entities: withEntities(state.entities, [[person.objectId, changed]]) };
+  }
+  const { visitors = [] } = state;
+  if (!visitors.some(({ personaId }) => personaId === person.personaId)) throw missing();
+  return {
+    ...state,
+    visitors: visitors.map((body) =>
+      body.personaId === person.personaId ? { ...body, ...change(body) } : body,
+    ),
+  };
+}
+
+/** The world after its bearers took `payload`'s thing through a way. */
+function carried(
+  state: WorldState,
+  payload: Extract<PersonEventData, { type: "lift.carried" }>["payload"],
+): WorldState {
+  const { objectId, bearers, fromSpaceId, spaceId, exit, pose, along = [] } = payload;
+  const { entities } = state;
+  const walking = bearers.flatMap((one) => (one.kind === "character" ? [one.objectId] : []));
+  const moved = withContents(entities, [objectId, ...walking, ...along]);
+  const changed = new Map<string, WorldEntity>();
+  for (const id of moved) {
+    const entity = findEntity(entities, id);
+    if (entity === undefined) continue;
+    if (entity.spaceId !== fromSpaceId)
+      throw new DomainValidationError("event.payload.fromSpaceId", "must be the room they leave");
+    changed.set(id, goneTo(entity, spaceId, pose));
+    // Nobody left behind can still be about what went: whoever chose to go to it chooses anew.
+    for (const naming of entitiesNaming(entities, id)) {
+      const { selectedAction, ...left } = findEntity(entities, naming)!;
+      if (!moved.has(naming) && selectedAction?.targetObjectId === id) changed.set(naming, left);
+    }
+  }
+  const way = { fromSpaceId, spaceId, exit };
+  const turns = new Map<string, number>();
+  for (const { personaId, turn } of state.visitors ?? [])
+    turns.set(personaId, Math.max(turn, turns.get(personaId) ?? 0));
+  const visitors = state.visitors?.map((body): VisitorBody => {
+    const { personaId, crossings } = body;
+    if (body.spaceId !== fromSpaceId || !includes(bearers, personaHolder(personaId))) return body;
+    const turn = turns.get(personaId)! + 1;
+    turns.set(personaId, turn);
+    const known = crossings.some(
+      (one) => one.fromSpaceId === fromSpaceId && one.spaceId === spaceId && one.exit === exit,
+    );
+    return { ...body, spaceId, turn, crossings: known ? crossings : [...crossings, way] };
+  });
+  return {
+    ...state,
+    entities: withEntities(entities, changed),
+    ...(visitors && { visitors }),
+  };
+}
+
+/** The state after an event of people, beside its revision and time. */
+export function reducePersonEvent(
+  state: WorldState,
+  event: WorldEvent & PersonEventData,
+): WorldState {
+  const fail = (path: string, message: string): never => {
+    throw new DomainValidationError(`event.payload.${path}`, message);
+  };
+  if (event.type === "person.learned") {
+    const { person, knowHow } = event.payload;
+    return withPerson(state, person, ({ knowHow: known = [] }) => {
+      if (known.includes(knowHow)) fail("knowHow", "is known already");
+      return { knowHow: [...known, knowHow].sort() };
+    });
+  }
+  if (event.type === "person.worked") {
+    const { person, until } = event.payload;
+    if (until <= event.simulationTime) fail("until", "must be ahead");
+    return withPerson(state, person, () => ({ tiredUntil: until }));
+  }
+  const { objectId } = event.payload;
+  const lift = state.lifts?.find((one) => one.objectId === objectId);
+  const others = (state.lifts ?? []).filter((one) => one !== lift);
+  const set = (next: Lift) => withLifts(state, [...others, next]);
+  switch (event.type) {
+    case "lift.asked": {
+      const { people, by, person, anew } = event.payload;
+      if (sameHolder(by, person)) fail("person", "cannot be whoever asks");
+      if (findEntity(state.entities, objectId) === undefined)
+        fail("objectId", "does not reference a declared entity");
+      const going = anew ? undefined : lift;
+      if (going?.up || (going && !includes(going.bearers, by)))
+        fail("by", "is no part of that lift");
+      if (going && (includes(going.asked, person) || includes(going.bearers, person)))
+        fail("person", "is asked already");
+      return set({
+        objectId,
+        people,
+        bearers: going?.bearers ?? [by],
+        asked: [...(going?.asked ?? []), person],
+        up: false,
+      });
+    }
+    case "lift.answered": {
+      const { person, agreed } = event.payload;
+      if (lift === undefined || lift.up) return fail("objectId", "is not asked about");
+      const asked = lift.asked.filter((one) => !sameHolder(one, person));
+      // Whoever agreed may think better of it until it is up.
+      const agreeing = lift.bearers.filter((one) => !sameHolder(one, person));
+      if (asked.length === lift.asked.length && (agreed || agreeing.length === lift.bearers.length))
+        return fail("person", "was not asked");
+      if (!agreed)
+        return agreeing.length === 0 || (asked.length === 0 && agreeing.length === 1)
+          ? withLifts(state, others)
+          : set({ ...lift, bearers: agreeing, asked });
+      const bearers = [...lift.bearers, person];
+      // The last who agrees raises it: `lift.raised` follows in the same command.
+      return set(
+        bearers.length < lift.people
+          ? { ...lift, bearers, asked }
+          : { ...lift, bearers, asked: [], up: true },
+      );
+    }
+    case "lift.raised":
+    case "lift.carried":
+    case "lift.set-down": {
+      const { bearers } = event.payload;
+      if (
+        lift === undefined ||
+        !lift.up ||
+        lift.bearers.length !== bearers.length ||
+        !lift.bearers.every((one) => includes(bearers, one))
+      )
+        return fail("objectId", "is not borne by them");
+      if (event.type === "lift.raised") return state;
+      return event.type === "lift.set-down"
+        ? withLifts(state, others)
+        : carried(state, event.payload);
+    }
+  }
+}
+
+type Carried = Extract<PersonEventData, { type: "lift.carried" }>["payload"];
+
+/** Everything that goes when a thing is carried, by what is outermost: the thing, and its bearers. */
+export const carriedAlong = ({ objectId, bearers, along = [] }: Carried): readonly ObjectId[] => [
+  objectId,
+  ...bearers.flatMap((one) => (one.kind === "character" ? [one.objectId] : [])),
+  ...along,
+];

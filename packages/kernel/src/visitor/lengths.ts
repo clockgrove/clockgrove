@@ -1,0 +1,53 @@
+import type { VisitorMap } from "./map.js";
+import { visitorFamilies } from "./registered.js";
+
+const defaults = new Map<string, number>();
+for (const { id, lengths } of visitorFamilies())
+  for (const [kind, length] of Object.entries(lengths)) {
+    if (defaults.has(kind)) throw new TypeError(`${id} gives ${kind} a second length`);
+    defaults.set(kind, length);
+  }
+
+/** Every kind of visitor act that has a length. */
+// package-export
+export const VISITOR_ACT_KINDS: readonly string[] = Object.freeze([...defaults.keys()].sort());
+
+/** Talk, sending a character on an errand and what is said of it, answering one thing with another, sounds, showing, passing a piece held unseen, looking closely and a game's acts, which take no time in any world. */
+const TIMELESS: ReadonlySet<string> = new Set([
+  "answer",
+  "ask",
+  "detain",
+  "emote",
+  "examine",
+  "game-agree",
+  "game-give-up",
+  "game-invite",
+  "game-join",
+  "game-start",
+  "hear",
+  "listen",
+  "order",
+  "pass",
+  "question",
+  "reply",
+  "say",
+  "show",
+  "sound",
+  "touch",
+  "whisper",
+]);
+
+/** The kinds whose length a pack may change. */
+// package-export
+export const TIMED_ACT_KINDS: readonly string[] = Object.freeze(
+  VISITOR_ACT_KINDS.filter((kind) => !TIMELESS.has(kind)),
+);
+
+/** How long an act of this kind takes in the world, in milliseconds of its time. */
+// package-export
+export function visitorActLength(policy: Pick<VisitorMap, "actLengths">, kind: string): number {
+  const own = TIMELESS.has(kind) ? undefined : policy.actLengths?.[kind];
+  const length = own ?? defaults.get(kind);
+  if (length === undefined) throw new TypeError(`no length for the visitor act ${kind}`);
+  return length;
+}

@@ -28,17 +28,18 @@ export type VisitorAsk =
       /** None of them is an answer too. */
       readonly orNone?: true;
     }
-  /** At most one of these: words that name none of them leave the act without it. */
+  /** One of these at most: words that name none leave the act without it, or fall short if `needed`. */
   | {
       readonly kind: "one";
       readonly says: string;
+      readonly needed?: true;
       readonly of: readonly {
         /** As the choice is recorded and told. */
         readonly value: string;
         readonly says: string;
         /** What it adds to the act's own `says`. */
         readonly tells: string;
-        /** The fields it gives the act's own `action`. */
+        /** The fields it gives the act: its own `action`, or its payload when it has none. */
         readonly gives: Readonly<Record<string, unknown>>;
         /** The resident it is, who answers. */
         readonly resident?: Named;
@@ -184,7 +185,7 @@ export function operandsOf(
       if (Number.isSafeInteger(amount) && amount > 0) value = amount;
     } else if (ask.kind === "one") {
       const which = answer("which");
-      if (which === NONE) continue;
+      if (which === NONE && !ask.needed) continue;
       const place = ask.of.findIndex((_, at) => which === String(at + 1));
       value = ask.of[place]?.value;
       if (value !== undefined) picked[field] = place;
@@ -241,7 +242,7 @@ export function withOperands(
     ...rest,
     says: [rest.says, ...picked.map(({ tells }) => tells)].join(" "),
     act: { ...act, ...told },
-    payload: { ...payload, ...(Object.keys(action).length > 0 && { action }) },
+    payload: payload.action === undefined ? { ...payload, ...action } : { ...payload, action },
     ...(resident && { resident }),
     ...(heard.length && { heard }),
     ...(writes && { writes }),

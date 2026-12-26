@@ -59,6 +59,7 @@ it("lets one visitor claim the Wickerfold plot another left to lapse", {
       expect((await call("news", { token: a.token })).value.offered).toContainEqual({
         kind: "claim",
         description: "A place you claimed is about to lapse.",
+        staleAfterHours: 24,
       });
       await advance(29 * DAY);
       expect((await read(call, a.token)).report.lines.at(-1)).toBe(

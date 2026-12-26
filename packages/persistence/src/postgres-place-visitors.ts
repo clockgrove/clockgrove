@@ -86,8 +86,10 @@ export class PlaceVisitors {
     request: JournalExecuteRequest,
     caller: PlaceCaller | undefined,
     policy: Policy | undefined,
+    /** The command may pass the next step of an order, which visitors may be there to meet or hear. */
+    passesOrder = false,
   ): Asked {
-    const everyone = readsEveryone(policy, request.command.type);
+    const everyone = passesOrder || readsEveryone(policy, request.command.type);
     return {
       caller,
       senses: caller !== undefined && policy !== undefined && usesVisitorSenses(policy),

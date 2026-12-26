@@ -1,10 +1,18 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
-import { type VisitorMap, type VisitorSenses, visitorDark } from "@clockgrove/kernel";
+import {
+  FACT_SENSES,
+  type FactSense,
+  factInWords,
+  THING_FACTS_SENSED,
+  type VisitorMap,
+  type VisitorSenses,
+  visitorDark,
+} from "@clockgrove/kernel";
 import type { PlainFactName, PlainFactRecord, PlainFactValue } from "@clockgrove/world-pack-sdk";
 import type { GameAnswer } from "./private-game.js";
 
-export type FactSense = "sight" | "touch" | "smell" | "hearing";
+export type { FactSense };
 
 export interface KnownFact {
   /** The id as the answer shows it: a thing's handle, a person's id, or "here" for the place. */
@@ -17,7 +25,6 @@ export interface KnownFact {
 
 type FactPolicy = VisitorMap & { readonly facts?: readonly PlainFactRecord[] };
 
-const SENSES: readonly FactSense[] = ["sight", "touch", "smell", "hearing"];
 const THING: readonly PlainFactName[] = [
   "mass",
   "size",
@@ -42,12 +49,7 @@ const PLACE: readonly PlainFactName[] = [
 const TRIED: readonly PlainFactName[] = ["mass", "size", "material", "condition"];
 
 const REACHES: Record<"thing" | "body" | "place", Record<FactSense, readonly PlainFactName[]>> = {
-  thing: {
-    sight: ["size", "material", "condition", "heldBy", "restsOn", "bears", "moves"],
-    touch: ["mass", "size", "material", "condition"],
-    smell: ["material", "condition"],
-    hearing: [],
-  },
+  thing: THING_FACTS_SENSED,
   body: { sight: ["hands", "reach", "strength"], touch: [], smell: [], hearing: [] },
   place: {
     sight: ["light", "weather", "ground", "grip", "passages", "footing", "sky", "water"],
@@ -57,114 +59,15 @@ const REACHES: Record<"thing" | "body" | "place", Record<FactSense, readonly Pla
   },
 };
 
-const MASS_BANDS = [
-  [100, "featherlight", "It weighs almost nothing."],
-  [1000, "light", "It is light in the hand."],
-  [5000, "weighty", "It has some weight to it."],
-  [25000, "heavy", "It is heavy."],
-  [100000, "very-heavy", "It is very heavy, a strain to lift."],
-  [Number.POSITIVE_INFINITY, "immovable", "It is far too heavy to lift."],
-] as const;
-
-const PLAIN: Partial<Record<PlainFactName, Readonly<Record<string, string>>>> = {
-  size: {
-    palm: "It would fit in a palm.",
-    hand: "It is about the size of a hand.",
-    armful: "It would take an armful to carry.",
-    "two-person": "It would take two people to carry.",
-    fixed: "It is fixed in place.",
-  },
-  reach: {
-    short: "Their reach is short.",
-    ordinary: "Their reach is ordinary.",
-    long: "They have a long reach.",
-  },
-  strength: {
-    weak: "They look weak.",
-    ordinary: "They look of ordinary strength.",
-    strong: "They look strong.",
-  },
-  grip: {
-    slick: "The ground here is slick underfoot.",
-    loose: "The ground here shifts underfoot.",
-    firm: "The ground here is firm underfoot.",
-  },
-  moves: {
-    carried: "It is carried.",
-    rolled: "It rolls on wheels.",
-  },
-  footing: {
-    firm: "The ground here is firm underfoot.",
-    soft: "The ground here is soft underfoot.",
-    rough: "The ground here is rough underfoot.",
-  },
-  light: {
-    dark: "It is dark here.",
-    dim: "The light here is dim.",
-    bright: "It is bright here.",
-  },
-  sky: {
-    covered: "There is a roof overhead.",
-    clear: "The sky is open overhead.",
-    sun: "The sun shines here.",
-    rain: "Rain falls here.",
-  },
-  water: {
-    none: "There is no standing water here.",
-    shallow: "Shallow water covers the ground here.",
-    deep: "Deep water fills this place.",
-  },
-};
-
-const PHRASED: Partial<Record<PlainFactName, (value: string) => string>> = {
-  material: (v) => `It is made of ${v}.`,
-  condition: (v) => `It is ${v}.`,
-  heldBy: (v) => `It is held by ${v}.`,
-  restsOn: (v) => `It rests on ${v}.`,
-  weather: (v) => `Here it is ${v}.`,
-  ground: (v) => `The ground here is ${v}.`,
-  passages: (v) => `The ways on are ${v}.`,
-};
-
 function bodyValue(policy: FactPolicy, fact: PlainFactName) {
   return policy.facts?.find(
     (record) => record.subject === "visitor" && record.fact === fact && record.value !== undefined,
   )?.value;
 }
 
-/** A fact's value and words as a person would put them; mass only as it feels. */
-function told(
-  policy: FactPolicy,
-  fact: PlainFactName,
-  value: PlainFactValue,
-): { value: PlainFactValue; words: string } {
-  if (fact === "bears" && typeof value === "number") {
-    const [, word] = MASS_BANDS[MASS_BANDS.findIndex(([most]) => value <= most)]!;
-    return { value: word, words: `It would hold something ${word.replace("-", " ")}.` };
-  }
-  if (fact === "mass" && typeof value === "number") {
-    let band = MASS_BANDS.findIndex(([most]) => value <= most);
-    const strength = bodyValue(policy, "strength");
-    if (strength === "strong") band = Math.max(0, band - 1);
-    if (strength === "weak") band = Math.min(MASS_BANDS.length - 1, band + 1);
-    const [, word, words] = MASS_BANDS[band]!;
-    return { value: word, words };
-  }
-  if (fact === "hands" && typeof value === "number") {
-    const words =
-      value === 0
-        ? "They have no hands."
-        : value === 1
-          ? "They have one hand."
-          : value === 2
-            ? "They have two hands."
-            : `They have ${value} hands.`;
-    return { value, words };
-  }
-  const text = Array.isArray(value) ? value.join(", ") : String(value);
-  const words = PLAIN[fact]?.[text] ?? PHRASED[fact]?.(text) ?? `${text}.`;
-  return { value, words };
-}
+/** A fact's value and words as a person would put them; mass only as it feels to a visitor. */
+const told = (policy: FactPolicy, fact: PlainFactName, value: PlainFactValue) =>
+  factInWords(fact, value, bodyValue(policy, "strength"));
 
 function tell(
   policy: FactPolicy,
@@ -181,7 +84,7 @@ function tell(
       (record) => record.subject === subject && record.fact === fact,
     );
     if (!record || record.value === undefined || record.secret) continue;
-    const by = SENSES.filter(
+    const by = FACT_SENSES.filter(
       (sense) => senses.includes(sense) && REACHES[kind][sense].includes(fact),
     );
     if (!by.length) continue;
@@ -205,7 +108,7 @@ export interface ShownThing {
 
 /** The senses every visitor's body has: all four unless the pack says otherwise. */
 export function bodySenses(policy: FactPolicy): readonly FactSense[] {
-  return ownSenses(policy, SENSES);
+  return ownSenses(policy, FACT_SENSES);
 }
 
 /** The senses the visitor's body has of `reached`: all of them unless the pack says otherwise. */

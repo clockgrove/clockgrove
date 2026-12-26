@@ -4,6 +4,10 @@ import {
   PERCEPTION_MODALITIES,
   type PerceptionDescriptionPolicy,
   type PerceptionModality,
+  type PerceptionRecordedPayload,
+  perceivedHow,
+  type Sensed,
+  type Told,
 } from "@clockgrove/contracts";
 
 /** Marks words recalled from someone else (a recording, a photograph, speech) as data only. */
@@ -63,10 +67,9 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
 /**
  * An episode's memory text with what the actor itself perceived: the words of found media it
  * perceived in full, the words of visitor speech it heard (only when the database returned them), or
- * the description of a visitor's act by the sense it was perceived with. Any other episode, or any
- * missing field, keeps the
- * indexed text. A brought thing's words are quoted whole, or with `cut` only to what one perception
- * carries.
+ * who looked closely at what, or the description of a visitor's act by the sense it was perceived
+ * with. Any other episode, or any missing field, keeps the indexed text. A brought thing's words are
+ * quoted whole, or with `cut` only to what one perception carries.
  */
 export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = false): string {
   const type = recall.source_event_type;
@@ -84,7 +87,9 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
     type !== "visitor.media" &&
     type !== "visitor.use" &&
     type !== "visitor.sound" &&
-    type !== "VisitorSpeech"
+    type !== "visitor.examined" &&
+    type !== "VisitorSpeech" &&
+    type !== "order.told"
   )
     return indexed;
   const perception = object(recall.perception);
@@ -119,12 +124,20 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
   if (type === "visitor.use")
     return `${indexed}. I ${modality === "sound" ? "heard" : "saw"}: ${describePerception(policy, event)}`;
   const source = object(recall.source);
-  if (type === "VisitorSpeech")
-    return speechText(
-      indexed,
-      source,
-      (actorId) => policy.entities.find(({ id }) => id === actorId)?.name ?? actorId,
-    );
+  const named = (actorId: string) =>
+    policy.entities.find(({ id }) => id === actorId)?.name ?? actorId;
+  if (type === "visitor.examined") {
+    const looker = text(source?.speakerPersonaId);
+    const thing = policy.entities.find(({ id }) => id === event.targetId)?.name ?? "something";
+    return looker ? `${indexed}. I saw visitor ${looker} look closely at ${thing}` : indexed;
+  }
+  if (type === "VisitorSpeech") return speechText(indexed, source, named);
+  if (type === "order.told") {
+    const [carrier, words] = [text(source?.speakerActorId), text(source?.text)];
+    return carrier === undefined || words === undefined
+      ? indexed
+      : `${indexed}. ${named(carrier)} was sent to tell me; the words, ${QUOTED_WORDS_MARKER} ${JSON.stringify(words)}`;
+  }
   const kind = text(source?.kind);
   const said = typeof source?.text === "string" ? source.text : undefined;
   const objectId = text(source?.objectId);
@@ -135,6 +148,31 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
   const holder = policy.entities.find(({ id }) => id === objectId)?.name ?? "something";
   const from = brought ? "a visitor brought" : `at ${holder}`;
   return `${indexed}. I ${modality === "sound" ? "heard" : "saw"} a ${kind} ${from}; its words, ${QUOTED_WORDS_MARKER} ${JSON.stringify(words)}`;
+}
+
+/** How an episode's owner knows of it, by the same record its memory text is written from. */
+export function recalledEpisodeHow(recall: RecallRow): Sensed | Told | undefined {
+  const perception = object(recall.perception) as unknown as PerceptionRecordedPayload | undefined;
+  const ownerId = text(recall.actor_id);
+  if (perception === undefined || ownerId === undefined) return undefined;
+  const source = object(recall.source);
+  const sourceEventType = String(recall.source_event_type);
+  const full = perception.detailLevel === "full";
+  const speakerId = full
+    ? (text(source?.speakerActorId) ?? text(source?.speakerPersonaId))
+    : undefined;
+  const caughtWords =
+    full &&
+    sourceEventType === "VisitorSpeech" &&
+    source?.kind !== "emote" &&
+    typeof source?.text === "string";
+  return perceivedHow({
+    ownerId,
+    sourceEventType,
+    perception,
+    ...(speakerId === undefined ? {} : { speakerId }),
+    ...(caughtWords ? { caughtWords } : {}),
+  });
 }
 
 // The database returns the maker only to an actor who saw them.

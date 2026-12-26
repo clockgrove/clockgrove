@@ -2,6 +2,7 @@
 // Workers runtime, and a night of eight hours in one step, in Wickerfold, in Tallowmere and in the
 // five-thing fixture world. It prints times and holds nothing to them. To compare two commits, run
 // it in a checkout of each, one after the other, on a quiet machine.
+import "./feature-lists.mjs";
 import { readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { availableParallelism, cpus } from "node:os";

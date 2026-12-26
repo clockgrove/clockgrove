@@ -7,6 +7,8 @@ the pieces and how they are dealt: [visitor policy](../../world-pack-sdk/docs/vi
 Code: `src/private-holdings.ts` (state and facts), `packages/kernel/src/visitor/families/holding.ts`
 (rules and the view), `packages/application/src/world-command/holdings.ts` (dealing after an act).
 
+[word-budget]: # (59)
+
 ## State and events
 
 `WorldState.privateHoldings` is absent until something is dealt. It lists the decks in use. A deck has
@@ -19,6 +21,8 @@ of the journal never select it. `applyHoldingFact` replays it without the pack. 
 `played`, `returned` and `cleared`. A visitor's own act also leaves a public `visitor.commons` fact,
 `show`, `pass` or `play`, which names a piece only when it was played.
 
+[word-budget]: # (127)
+
 ## Dealing
 
 Hands are settled after every committed act, in the same commit:
@@ -30,6 +34,8 @@ Hands are settled after every committed act, in the same commit:
 - Whoever leaves, or stops playing, has their hand put under the pile. A deck nobody holds a hand of is
   put away, and the next is shuffled again.
 - When the pile runs short, a hand has fewer pieces, or none.
+
+[word-budget]: # (107)
 
 ## Acts
 
@@ -45,6 +51,8 @@ Hands are settled after every committed act, in the same commit:
 Refusals: `not-held`, in the same words whether another holds the piece or there is none; `absent`,
 when the other is not in the same place; and `not-playing`, when they have no hand of that deck.
 
+[word-budget]: # (138)
+
 ## Who may read it
 
 A holder's look lists their own pieces, each with `private: true`. Under `others` it says how many
@@ -56,4 +64,4 @@ says when they did. A pack that names a piece in a game's condition lets the pla
 from it, such as points, and the ending's own words, which are the pack author's to choose. The condition
 itself is shown to them without the piece.
 
-[word-budget]: # (532)
+[word-budget]: # (101)

@@ -19,7 +19,31 @@ CREATE TABLE clockgrove.member_news (
 ALTER TABLE clockgrove.member_news ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.member_news FORCE ROW LEVEL SECURITY;
 
--- One signal each: `version` is the agreement's when it was first asked about.
+-- Each place of the world a storyteller registered for them in (30_news_signals.sql), looked at on its own:
+-- `looked_through`, that place's last event looked at for news; `acted_at`, their last act known;
+-- `waiting`, the latest news of each kind they were not told of yet; `warned`, when each claim of theirs now due
+-- was first found so; `leased_until`, a sweep has it.
+CREATE TABLE clockgrove.member_news_places (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  timeline_id text NOT NULL,
+  principal_id text NOT NULL,
+  space_id text NOT NULL,
+  looked_through bigint NOT NULL,
+  looked_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  acted_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  waiting jsonb NOT NULL DEFAULT '{}',
+  warned jsonb NOT NULL DEFAULT '{}',
+  leased_until timestamptz,
+  PRIMARY KEY (tenant_id, world_id, timeline_id, principal_id, space_id),
+  FOREIGN KEY (tenant_id, world_id, timeline_id, principal_id) REFERENCES clockgrove.member_news ON DELETE CASCADE
+);
+CREATE INDEX member_news_places_looked_idx ON clockgrove.member_news_places (looked_at);
+ALTER TABLE clockgrove.member_news_places ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.member_news_places FORCE ROW LEVEL SECURITY;
+
+-- One signal each: `version` is the agreement's when it was first asked about; `space_id`, the place its
+-- news is of; `told`, the latest news of each kind it stands for, so each can go stale.
 CREATE TABLE clockgrove.member_news_signals (
   tenant_id text NOT NULL,
   world_id text NOT NULL,
@@ -28,6 +52,9 @@ CREATE TABLE clockgrove.member_news_signals (
   event_id text NOT NULL,
   version integer NOT NULL,
   decision jsonb NOT NULL,
+  space_id text,
+  told jsonb NOT NULL DEFAULT '{}',
+  decided_at timestamptz NOT NULL DEFAULT statement_timestamp(),
   PRIMARY KEY (tenant_id, world_id, timeline_id, principal_id, event_id),
   FOREIGN KEY (tenant_id, world_id, timeline_id, principal_id) REFERENCES clockgrove.member_news ON DELETE CASCADE
 );
@@ -66,39 +93,42 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.hold_member_news(text,text,text,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.hold_member_news(text,text,text,boolean) TO clockgrove_runtime;
 
--- Replaces the caller's held agreement; the same choices again are no change.
+-- Replaces the caller's held agreement; the same choices again are no change. While it was off, or its
+-- signals used up with none waiting, nothing was looked at: news starts again at the place's present, not
+-- where that began. Turning it off lets go of the news that waits, and of the signals that do, which then use up nothing.
 CREATE FUNCTION clockgrove.keep_member_news(t text, w text, tl text, changed jsonb) RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  WITH was AS (
+    SELECT n.principal_id, n.agreement ->> 'on' = 'true' AS told, (n.agreement ->> 'limit')::integer >
+        (SELECT count(*) FROM clockgrove.member_news_signals s WHERE s.tenant_id = t AND s.world_id = w
+           AND s.timeline_id = tl AND s.principal_id = n.principal_id AND s.decision ->> 'status' <> 'rejected') AS more
+      FROM clockgrove.member_news n
+     WHERE clockgrove.has_runtime_context(t) AND n.tenant_id = t AND n.world_id = w AND n.timeline_id = tl
+       AND n.principal_id = clockgrove.runtime_principal_id() AND n.agreement IS DISTINCT FROM changed
+  ), places AS (
+    UPDATE clockgrove.member_news_places p
+       SET waiting = CASE WHEN changed ->> 'on' = 'true' THEN p.waiting ELSE '{}' END,
+           looked_through = CASE WHEN was.told AND (was.more OR EXISTS (SELECT FROM clockgrove.member_news_signals s
+               WHERE s.tenant_id = t AND s.world_id = w AND s.timeline_id = tl AND s.principal_id = p.principal_id
+                 AND s.space_id = p.space_id AND s.decision ->> 'status' = 'delayed'))
+             THEN p.looked_through
+             ELSE coalesce((SELECT c.covered_head_sequence FROM clockgrove.partition_states c WHERE c.tenant_id = t
+               AND c.world_id = w AND c.timeline_id = tl AND c.space_id = p.space_id), p.looked_through) END
+      FROM was WHERE p.tenant_id = t AND p.world_id = w AND p.timeline_id = tl AND p.principal_id = was.principal_id
+  ), dropped AS (
+    DELETE FROM clockgrove.member_news_signals s
+     WHERE (changed ->> 'on' = 'true') IS NOT TRUE AND s.tenant_id = t AND s.world_id = w AND s.timeline_id = tl
+       AND s.principal_id IN (SELECT was.principal_id FROM was) AND s.decision ->> 'status' = 'delayed'
+  )
   UPDATE clockgrove.member_news n SET version = n.version + 1, agreement = changed
-   WHERE clockgrove.has_runtime_context(t) AND n.tenant_id = t AND n.world_id = w AND n.timeline_id = tl
-     AND n.principal_id = clockgrove.runtime_principal_id() AND n.agreement IS DISTINCT FROM changed
+    FROM was WHERE n.tenant_id = t AND n.world_id = w AND n.timeline_id = tl AND n.principal_id = was.principal_id
 $$;
 REVOKE ALL ON FUNCTION clockgrove.keep_member_news(text,text,text,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.keep_member_news(text,text,text,jsonb) TO clockgrove_runtime;
 
--- What was decided for the caller about one event, if anything was kept.
-CREATE FUNCTION clockgrove.member_news_signal(t text, w text, tl text, event text)
-RETURNS TABLE(version integer, decision jsonb)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT s.version, s.decision FROM clockgrove.member_news_signals s
-   WHERE clockgrove.has_runtime_context(t) AND s.tenant_id = t AND s.world_id = w AND s.timeline_id = tl
-     AND s.principal_id = clockgrove.runtime_principal_id() AND s.event_id = event
-$$;
-REVOKE ALL ON FUNCTION clockgrove.member_news_signal(text,text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.member_news_signal(text,text,text,text) TO clockgrove_runtime;
-
-CREATE FUNCTION clockgrove.keep_member_news_signal(t text, w text, tl text, event text, asked integer, decided jsonb)
-RETURNS void
-LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  INSERT INTO clockgrove.member_news_signals (tenant_id, world_id, timeline_id, principal_id, event_id, version, decision)
-    SELECT t, w, tl, clockgrove.runtime_principal_id(), event, asked, decided WHERE clockgrove.has_runtime_context(t)
-    ON CONFLICT ON CONSTRAINT member_news_signals_pkey DO UPDATE SET decision = excluded.decision
-$$;
-REVOKE ALL ON FUNCTION clockgrove.keep_member_news_signal(text,text,text,text,integer,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.keep_member_news_signal(text,text,text,text,integer,jsonb) TO clockgrove_runtime;
-
--- A member whose last membership of the world ends takes their agreement along. It runs at commit:
--- an invitation to play replaces a watcher's membership in one transaction, which ends nothing.
+-- A member whose last membership of the world ends takes their agreement along; one whose membership of a
+-- place ends, what was registered there. It runs at commit: an invitation to play replaces a watcher's
+-- membership in one transaction, which ends nothing.
 CREATE FUNCTION clockgrove.forget_member_news() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
@@ -108,8 +138,27 @@ BEGIN
      AND NOT EXISTS (SELECT FROM clockgrove.world_memberships m
        WHERE m.tenant_id = OLD.tenant_id AND m.world_id = OLD.world_id AND m.timeline_id = OLD.timeline_id
          AND m.principal_id = OLD.principal_id AND clockgrove.membership_in_force(m));
+  DELETE FROM clockgrove.member_news_places p
+   WHERE p.tenant_id = OLD.tenant_id AND p.world_id = OLD.world_id AND p.timeline_id = OLD.timeline_id
+     AND p.principal_id = OLD.principal_id AND p.space_id = OLD.space_id
+     AND NOT EXISTS (SELECT FROM clockgrove.world_memberships m
+       WHERE m.tenant_id = OLD.tenant_id AND m.world_id = OLD.world_id AND m.timeline_id = OLD.timeline_id
+         AND m.space_id = OLD.space_id AND m.principal_id = OLD.principal_id AND clockgrove.membership_in_force(m));
   RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.forget_member_news() FROM PUBLIC;
 CREATE CONSTRAINT TRIGGER membership_ends_news AFTER DELETE OR UPDATE ON clockgrove.world_memberships
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.forget_member_news();
+
+-- A signal still waiting for a place nothing is registered in any more is never sent, so it uses up nothing.
+CREATE FUNCTION clockgrove.forget_waiting_news() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  DELETE FROM clockgrove.member_news_signals s
+   WHERE s.tenant_id = OLD.tenant_id AND s.world_id = OLD.world_id AND s.timeline_id = OLD.timeline_id
+     AND s.principal_id = OLD.principal_id AND s.space_id = OLD.space_id AND s.decision ->> 'status' = 'delayed';
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.forget_waiting_news() FROM PUBLIC;
+CREATE TRIGGER place_ends_waiting_news AFTER DELETE ON clockgrove.member_news_places
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.forget_waiting_news();

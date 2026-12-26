@@ -1,3 +1,5 @@
+// package-export: *
+
 import { FINGERPRINT_MODULUS, fingerprintHex, rowDigest } from "./fingerprint.js";
 
 /** One row's address: its table and its key within that table. */

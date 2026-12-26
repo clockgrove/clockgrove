@@ -1,0 +1,2 @@
+event lifecycle.died 1
+reducer lifecycle.died 1

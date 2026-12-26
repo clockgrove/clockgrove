@@ -26,6 +26,7 @@ import type { JournalRangeReader, StoredEvent } from "./journal-reader.js";
 import { type PartitionReplayPorts, replayReached, replayToSequence } from "./partition-replay.js";
 import type {
   InspectedDispatch,
+  InspectedOrderStep,
   InspectedSchedule,
   PersistenceTransactionPort,
   RuntimeAuthorizationContext,
@@ -66,6 +67,8 @@ export interface CausalCommandView {
   })[];
   /** The state the command recorded at its last event; only under `public_scene`. */
   readonly projection?: ProjectionLink;
+  /** The steps of the order the command gave; only under `public_scene`. */
+  readonly orderSteps?: readonly InspectedOrderStep[];
   readonly links: {
     /** The declared immediate cause, and the commands that scheduled the rows this one consumed. */
     readonly parents: readonly CommandId[];
@@ -392,6 +395,7 @@ export async function inspectCommand(
     schedules,
     dispatches: links.dispatches,
     ...(projection === undefined ? {} : { projection }),
+    ...(scene && links.orderSteps.length > 0 ? { orderSteps: links.orderSteps } : {}),
     links: {
       parents: linked([
         declaredCause(receipt.attribution?.immediateCauseId),

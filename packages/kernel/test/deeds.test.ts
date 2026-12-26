@@ -11,8 +11,9 @@ import {
   decodeBeliefRevised,
   decodeDeedPolicy,
   memorySearchText,
+  type ObjectId,
 } from "@clockgrove/contracts";
-import { createWorldState } from "@clockgrove/domain";
+import { createWorldState, type Owner } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import {
   type BeliefHistoryRevision,
@@ -39,6 +40,8 @@ import { validateTeachPayload, validateTellPayload } from "../src/world/telling.
 import { mover, spatialFixture } from "./spatial.scenario.js";
 
 const WEEK = 604_800_000;
+/** When a step falls due that no test here reaches. */
+const LATE = 86_400_000n;
 const scope = { worldId: "world", timelineId: "live" };
 const deedId = deedIdOf("world", "event-1");
 const policyOf = (more: object = {}): DeedPolicy =>
@@ -165,7 +168,14 @@ describe("perceiving", () => {
   /** What the smith perceives and believes of Ada's `acts` among the keeper's things. */
   async function watching(
     acts: [type: string, payload: object][],
-    { modality = "sight", access = [] as object[], following = 0, away = [] as string[] } = {},
+    {
+      modality = "sight",
+      access = [] as object[],
+      following = 0,
+      away = [] as string[],
+      more = {},
+      owner = { kind: "character", objectId: "keeper" } as object | undefined,
+    } = {},
   ) {
     const { partition, attribution: by } = await spatialFixture([
       mover("ada", [0n, 0n], { conversationMode: "cognitive", ...inside() } as never),
@@ -181,7 +191,10 @@ describe("perceiving", () => {
       ...entity,
       spaceId: away.includes(entity.objectId) ? "yard" : "hall",
     }));
-    const state = createWorldState({ ...partition.state, entities, trades: [offer] } as never);
+    const state = createWorldState({
+      ...partition.state,
+      ...{ entities, trades: [offer], ...more },
+    } as never);
     const attribution = { ...by, effectiveActorId: "ada" };
     const events = acts.map(([type, payload], index) => ({
       eventId: `event-${index}`,
@@ -202,9 +215,14 @@ describe("perceiving", () => {
           ...{ version: 3, modalities: [{ modality, range: 1000 }], access, attention: [] },
           ...{ occlusions: [], subscribers: [], viewers: [] },
         },
-        deeds: policyOf({
-          belongings: ["crate", "jar"].map((objectId) => ({ objectId, ownerId: "keeper" })),
-        }),
+        deeds: policy,
+        ownership: {
+          schemaVersion: 1,
+          belongings: ["crate", "jar"].map((objectId) => ({
+            objectId: objectId as ObjectId,
+            owner: owner as Owner,
+          })),
+        },
       },
       { following: events.slice(events.length - following) },
     );
@@ -299,6 +317,45 @@ describe("perceiving", () => {
       await believed(["amount.joined", all]),
       await believed(["amount.made", { actorId: "ada", recipeId: "pie", times: 1, used, made }]),
     ]).toEqual([[], ["took part", "returned part"], ["took crate"], ["took crate"]]);
+  });
+
+  it("sees a carrier take what they were sent for, but nothing in a try that takes nothing", async () => {
+    const stop = { spaceId: "hall", frameId: "ground", takesMs: 1n };
+    const tries = (result: string, personaId = "guest", owner?: object) => {
+      const at = { orderId: "errand", objectId: "ada", spaceId: "hall" };
+      const order = {
+        ...{ orderId: "errand", personaId, characterId: "ada", carrierId: "ada" },
+        ...{ task: { kind: "take", objectId: "jar" }, word: "return", givenAt: 0n },
+        ...{ out: [stop], back: [stop], runners: [], stage: "out", reached: 1, nextAt: LATE },
+        ...{ carried: [], inside: [] },
+      };
+      const tried = {
+        ...{ ...at, targetId: "jar", result, carrierId: "ada", nextAt: LATE },
+        ...(result === "done" && { fetched: "jar" }),
+      };
+      return watching([["order.tried", tried]], { more: { orders: [order] }, owner });
+    };
+    expect(await tries("done")).toMatchObject({ believed: ["took jar"], doers: ["ada"] });
+    expect(await tries("refused")).toMatchObject({ named: [], believed: [] });
+    // What is the sender's own is only fetched.
+    const own = { kind: "persona", personaId: "guest" };
+    expect((await tries("done", "guest", own)).believed).toEqual([]);
+  });
+
+  it("knows who took a thing up with others, and gave it back, but not when its owner was one", async () => {
+    const ada = { kind: "character", objectId: "ada" };
+    const guest = { kind: "persona", personaId: "guest" };
+    const act = async (type: string, ...bearers: object[]) => {
+      const lift = { objectId: "jar", people: bearers.length, bearers, asked: [], up: true };
+      const payload = { objectId: "jar", bearers, ...(type === "lift.set-down" && { by: ada }) };
+      const saw = await watching([[type, payload]], { more: { lifts: [lift] } });
+      return [...saw.believed, ...saw.doers];
+    };
+    expect([
+      await act("lift.raised", ada, guest),
+      await act("lift.raised", ada, { kind: "character", objectId: "keeper" }),
+      await act("lift.set-down", ada, guest),
+    ]).toEqual([["took jar", "ada"], [], ["returned jar", "ada"]]);
   });
 
   it("learns of a deed told only from the whole of what was said", async () => {
@@ -623,6 +680,12 @@ describe("regard", () => {
     ];
     for (const [beliefs, expected] of cases) expect(regard(beliefs, 100)).toMatchObject(expected);
     expect(regard([believing("took")], 100, policy, "bert")).toMatchObject({ distrust: 0 });
+    // What the owner let them do is known and told, and is no wrong.
+    const smith = mind("smith");
+    smith.learn(sensed({ ...theft, allowed: true }, "sight")!);
+    expect(memorySearchText("belief", smith.belief)).toContain("of keeper with leave in hall");
+    expect(hears("smith", "porter", smith.belief, 200).deed.allowed).toBe(true);
+    expect(regard([smith.belief], 100)).toMatchObject({ distrust: 0, response: "welcome" });
   });
 
   it("fades by world time however often it is asked, or holds, as the pack says", () => {

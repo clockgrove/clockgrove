@@ -71,7 +71,7 @@ this order:
    held thing of armful size or more (`too-wide`).
 4. **Bearing.** The carried mass may not pass `bears`: `too-heavy-for-way`.
 
-A thing borne by two counts half for each bearer ([together](together.md#shared-loads)).
+A thing borne together counts an equal share for each bearer ([together](together.md#shared-loads)).
    `wayBears(way, carried)` is this rule alone. The cave game's `maximumLoad` guard reads it too.
 
 ## Refusals

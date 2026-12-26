@@ -1,0 +1,2 @@
+event plot.watered 1
+reducer plot.watered 1

@@ -22,15 +22,20 @@ import {
 } from "@clockgrove/kernel";
 import { isTrustedId } from "../authority-decision.js";
 import { decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
-import { CLOCK_POLICY_CHANGED, JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
+import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
 import { encodePartitionState, plainValue } from "../partition-state.js";
-import { transitionTimelineClockPolicy } from "../timeline-clock.js";
+import { CLOCK_POLICY_CHANGED, transitionTimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { visitorOf } from "../visitor/bodies.js";
 import { VISITOR_COMMONS, VISITOR_TRANSITION } from "../visitor/events.js";
-import { VISITOR_JOIN, VISITOR_LEAVE, VISITOR_WITHDRAW } from "../visitor/families.js";
+import {
+  VISITOR_JOIN,
+  VISITOR_LEAVE,
+  VISITOR_TRY,
+  VISITOR_WITHDRAW,
+} from "../visitor/families.list.js";
 import { isRecord } from "../visitor/reading.js";
 import { decodeVisitorTransition } from "../visitor/transitions.js";
 import { isVisitorCommand } from "../visitor-command.js";
@@ -78,17 +83,20 @@ export function refusedAfterTheEnd(
  * The events of an act's receipt (`visitorCommand` its type, when a visitor's) without what the act did to the world's games: whoever may perceive
  * that does, wherever they stand, and the players read it (`shared_games`). A visitor's own `visitor.commons`
  * act on a game stays, without who anyone is beside their persona. The clock a game's ending paused is
- * the world's, never a visitor's.
+ * the world's, never a visitor's; the time a visitor's own act took is theirs.
  */
 export function withoutGames<
   Event extends { readonly type: string; readonly payload: unknown; readonly payloadHash: string },
 >(events: readonly Event[], visitorCommand: string | undefined): readonly Event[] {
   const own =
-    visitorCommand === VISITOR_COMMONS
+    visitorCommand === VISITOR_COMMONS || visitorCommand === VISITOR_TRY
       ? events.find(({ type }) => type === VISITOR_COMMONS)
       : undefined;
   return events.flatMap((event) => {
-    if (event.type === CLOCK_POLICY_CHANGED) return visitorCommand === undefined ? [event] : [];
+    if (event.type === CLOCK_POLICY_CHANGED) {
+      const reason = isRecord(event.payload) ? event.payload.reason : undefined;
+      return visitorCommand === undefined || reason === visitorCommand ? [event] : [];
+    }
     const fact =
       event.type === VISITOR_COMMONS && isRecord(event.payload)
         ? gameFactOf(event.payload.fact)
@@ -98,7 +106,17 @@ export function withoutGames<
     const { action, gameId } = fact;
     const payload = {
       ...(event.payload as object),
-      fact: { action, gameId, ...(fact.action === "game-start" && { game: fact.game }) },
+      fact: {
+        action,
+        gameId,
+        ...(fact.action === "game-start" && { game: fact.game }),
+        ...(fact.action === "game-try" && {
+          test: fact.test,
+          result: fact.result,
+          happens: fact.happens,
+          source: fact.source,
+        }),
+      },
     };
     return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
   });
@@ -177,8 +195,9 @@ export function withGames(
   perception: WorldCommandPerceptions | undefined,
   began: SimTimeMs,
 ): WorldCommandAppend {
-  const { after } = append;
-  const act = append;
+  // A claim made of the act is handed over for its games alone.
+  const { tried, ...act } = append;
+  const { after } = act;
   const { events, state, rowChanges } = act;
   if (
     !policy?.games?.length ||
@@ -200,11 +219,11 @@ export function withGames(
         games: { from, starts },
       }),
     };
-  if (!events.length && !earlier) return act;
+  if (!events.length && !earlier && !tried) return act;
   const live = rowChanges && locked.live;
   if (!live && !after) throw new TypeError("an act's state is unavailable to its games");
   const thing = live ? (id: string) => live.thing(id) : thingsOf(versionOf(after!.state));
-  const acted = BigInt(events.at(-1)?.simulationTime ?? 0);
+  const acted = BigInt(events.at(-1)?.simulationTime ?? tried?.at ?? 0);
   const time = (acted > state.simulationTime ? acted : state.simulationTime) as SimTimeMs;
   const { visitors, arrived } = visitorsAfter(
     locked,
@@ -226,6 +245,7 @@ export function withGames(
       thing,
       visitors,
       holds,
+      ...(tried && { tried: tried.fact }),
       // The hands of the games just started are part of the state their conditions are asked of.
       ...(holdings && {
         dealt: (games: GamesState | undefined) => {

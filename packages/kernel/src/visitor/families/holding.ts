@@ -211,4 +211,9 @@ export const holdingsRead = (declared: Declared, held: PrivateHoldings | undefin
 
 export type HoldingsRead = ReturnType<typeof holdingsRead>;
 
-export const holdingFamily: VisitorFamily<"holding"> = { id: "holding" };
+export const holdingFamily: VisitorFamily<"holding"> = {
+  id: "holding",
+  // To show, pass or play a piece takes no time, which the act says itself (`takesNoTime`): `play` and
+  // `show` are already the kinds of playing a thing's media and of showing a character something.
+  lengths: { pass: 0 },
+};

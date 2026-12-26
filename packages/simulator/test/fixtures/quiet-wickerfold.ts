@@ -12,16 +12,33 @@ const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes
  * A copy of Wickerfold whose growers have no working day, so a test can send each of their commands
  * itself, with the day and month those commands make up as its scenarios, written to `pack`.
  */
-export async function writeQuietWickerfold(pack: string): Promise<string> {
+export async function writeQuietWickerfold(
+  pack: string,
+  /** What else the behaviour policy says, and what more its characters may do. */
+  also: { readonly policy?: object; readonly commands?: readonly string[] } = {},
+): Promise<string> {
   await cp(join(REPO_ROOT, "worlds/wickerfold"), pack, { recursive: true });
   await cp(BY_HAND, join(pack, "scenarios"), { recursive: true });
-  const path = "policies/behavior.json";
-  const behavior = JSON.parse(await readFile(join(pack, "resources", path), "utf8"));
-  delete behavior.policy.utility.work;
-  const bytes = JSON.stringify(behavior);
-  await writeFile(join(pack, "resources", path), bytes);
   const manifest = JSON.parse(await readFile(join(pack, "manifest.json"), "utf8"));
-  manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 = sha256(bytes);
+  const change = async (path: string, edit: (policy: any) => void) => {
+    const policy = JSON.parse(await readFile(join(pack, "resources", path), "utf8"));
+    edit(policy);
+    const bytes = JSON.stringify(policy);
+    await writeFile(join(pack, "resources", path), bytes);
+    manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 = sha256(bytes);
+  };
+  await change("policies/behavior.json", ({ policy }) => {
+    delete policy.utility.work;
+    Object.assign(policy, also.policy);
+  });
+  if (also.commands) {
+    const [{ commands }] = manifest.capabilities;
+    commands.push(...also.commands.map((type) => ({ actorField: "actorId", type, version: 1 })));
+    commands.sort((a: { type: string }, b: { type: string }) => (a.type < b.type ? -1 : 1));
+    await change("policies/actor-commands.json", (policy) => {
+      policy.commands = [...policy.commands, ...also.commands!].sort();
+    });
+  }
   const save = () => writeFile(join(pack, "manifest.json"), JSON.stringify(manifest));
   await save();
   const { source } = await loadPack(pack);

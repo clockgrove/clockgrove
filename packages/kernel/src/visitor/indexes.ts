@@ -1,3 +1,5 @@
+// package-export: *
+
 import { type CarryingMap, indexVisitorFacts } from "./loads.js";
 import { indexVisitorBindings } from "./possessions.js";
 import { indexVisitorDescriptions } from "./things.js";
