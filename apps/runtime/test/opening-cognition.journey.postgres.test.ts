@@ -34,6 +34,7 @@ import {
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { packWorld } from "../local/world-pack.js";
+import { recordedGameFacts } from "../src/game-knowledge.js";
 import { perceptionReplayPorts } from "../src/perceptions.js";
 import { seedProvisioningBirth } from "../src/provisioning-birth.js";
 import { recordCommittedRuleFirings } from "../src/rule-firings.js";
@@ -163,6 +164,33 @@ it("restores a drink, its witness and the rule cursor in each private world", as
               id,
               version,
               value: decodeResource(source.resources[path]!, path),
+            }),
+          );
+          const { facts, arrival } = await recordedGameFacts(
+            client,
+            scope,
+            reader,
+            perceptionPolicyOf(policies),
+          );
+          const account = facts.view(arrival!);
+          const drink = account.moments.find((m) => m.event === "resource.consumed");
+          expect(drink).toMatchObject({
+            at: "9000",
+            witnesses: expect.arrayContaining([
+              expect.objectContaining({
+                actor: "mirror-room.witness",
+                from: "mirror-room.chamber",
+                modality: "sight",
+              }),
+            ]),
+          });
+          expect(
+            account.characters.find((c) => c.actor === "mirror-room.witness")?.facts,
+          ).toContainEqual(
+            expect.objectContaining({
+              words: "mirror-room.weights relieves-thirst mirror-room.witness",
+              truth: true,
+              causes: [drink!.id],
             }),
           );
           for (const actor of ["mirror-room.witness", "mirror-room.mirror"]) {

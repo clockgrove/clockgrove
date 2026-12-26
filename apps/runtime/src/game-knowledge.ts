@@ -4,6 +4,7 @@ import {
   plainValue,
   type RuntimeAuthorizationContext,
   VISITOR_COMMONS,
+  type WorldPartitionScope,
 } from "@clockgrove/application";
 import {
   decodeBeliefRevised,
@@ -12,7 +13,11 @@ import {
 } from "@clockgrove/contracts";
 import { reduceWorldEvent, type WorldEvent, type WorldState } from "@clockgrove/domain";
 import { type gamesView, perceptionPolicyOf } from "@clockgrove/kernel";
-import { PostgreSqlWorldProvisioningStore, withClientTransaction } from "@clockgrove/persistence";
+import {
+  type PostgreSqlClient,
+  PostgreSqlWorldProvisioningStore,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { type Evidence, gameFacts } from "./game-facts.js";
 import { sceneHistory } from "./scene-perception-history.js";
@@ -23,7 +28,8 @@ type Games = ReturnType<typeof gamesView>;
 type Account = ReturnType<ReturnType<typeof gameFacts>["view"]>;
 
 async function evidenceOf(
-  { client, visitor }: SightedRead,
+  client: PostgreSqlClient,
+  visitor: WorldPartitionScope,
   authorization: RuntimeAuthorizationContext,
 ) {
   const evidence: Evidence = { witnesses: new Map(), revisions: new Map() };
@@ -68,6 +74,29 @@ async function evidenceOf(
   return { evidence, record };
 }
 
+/** Read the private sources under the world reader. A guest never receives this object. */
+export async function recordedGameFacts(
+  client: PostgreSqlClient,
+  visitor: WorldPartitionScope,
+  owner: RuntimeAuthorizationContext,
+  policy: ReturnType<typeof perceptionPolicyOf>,
+  stances?: Parameters<typeof gameFacts>[2],
+) {
+  const { evidence, record } = await evidenceOf(client, visitor, owner);
+  const facts = gameFacts(evidence, policy, stances);
+  let arrival: WorldState | undefined;
+  if (record) {
+    let before = record.startState;
+    for (const event of record.run.events) {
+      const after = reduceWorldEvent(before, event);
+      facts.record(`opening:${visitor.worldId}:${event.eventId}`, event, before, after, true);
+      before = after;
+    }
+    arrival = before;
+  }
+  return { facts, arrival };
+}
+
 /** Only the caller's seats returned by gamesView can unlock this projection. */
 export async function withGameKnowledge(read: SightedRead, games: Games) {
   const { client, visitor, resources, state, head, authorization } = read;
@@ -82,7 +111,6 @@ export async function withGameKnowledge(read: SightedRead, games: Games) {
     principalId: decodeOpaqueId(`system:world:${visitor.worldId}`, "PrincipalId"),
     privacyCeiling: { version: 1, allowedCategories: ["private_cognition", "public_scene"] },
   };
-  const { evidence, record } = await evidenceOf(read, owner);
   const policy = perceptionPolicyOf(
     resources.resources
       .filter((r) => r.kind === "policies")
@@ -92,15 +120,13 @@ export async function withGameKnowledge(read: SightedRead, games: Games) {
         value: decodeResource(content, path),
       })),
   );
-  const facts = gameFacts(evidence, policy, behaviorPolicy(resources)?.stances);
-  if (record) {
-    let before = record.startState;
-    for (const event of record.run.events) {
-      const after = reduceWorldEvent(before, event);
-      facts.record(`opening:${visitor.worldId}:${event.eventId}`, event, before, after, true);
-      before = after;
-    }
-  }
+  const { facts } = await recordedGameFacts(
+    client,
+    visitor,
+    owner,
+    policy,
+    behaviorPolicy(resources)?.stances,
+  );
   const accounts = new Map<string, Account>();
   let previous: WorldState | undefined;
   for await (const entry of sceneHistory(client, authorization, visitor, undefined, 0n, head, {

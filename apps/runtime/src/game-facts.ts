@@ -10,6 +10,7 @@ import {
   worldEventRole,
 } from "@clockgrove/domain";
 import {
+  beliefPlaceMatches,
   type DoneDeed,
   deedIdOf,
   deedsOfEvent,
@@ -68,8 +69,10 @@ function truthOf(
   const thing = state.entities.find((e) => e.objectId === subject);
   if (!thing) return null;
   switch (relation) {
-    case "is-at":
-      return (thing.containment?.containerId ?? thing.locationId ?? thing.spaceId) === object;
+    case "is-at": {
+      const place = state.entities.find((e) => e.objectId === object);
+      return place ? beliefPlaceMatches(thing, place) : thing.spaceId === object;
+    }
     case "shelters":
       return thing.shelter !== undefined;
     case "relieves-hunger":
@@ -92,7 +95,7 @@ export function gameFacts(
   const cast = new Set(policy?.actors);
   const facts: Fact[] = [];
   const moments: Moment[] = [];
-  const latest = new Map<string, string>();
+  const latest = new Map<string, Fact>();
   const revisions = new Map<string, string>();
   const deeds = new Map<string, DoneDeed>();
   const claims = stances?.subjects.flatMap((s) => s.facts.flatMap((f) => f.claims)) ?? [];
@@ -119,7 +122,8 @@ export function gameFacts(
   ) {
     const actor = worldEventRole(event, "actor") ?? event.attribution.effectiveActorId;
     const target = worldEventRole(event, "target");
-    const id = opening ? `moment-${moments.length + 1}` : `event-${eventId}`;
+    const id = `event-${facts.length + 1}`;
+    const momentId = `moment-${moments.length + 1}`;
     if (opening) {
       const witnesses = (evidence.witnesses.get(eventId) ?? []).flatMap(({ actor, sense }) => {
         const observer = state.entities.find((e) => e.objectId === actor);
@@ -129,7 +133,7 @@ export function gameFacts(
           {
             actor,
             from: observer.spaceId,
-            location: observer.locationId,
+            ...(observer.locationId && { location: observer.locationId }),
             space: sense.perceived.spaceId,
             modality: sense.modality,
             detail: sense.detailLevel,
@@ -137,7 +141,7 @@ export function gameFacts(
         ];
       });
       moments.push({
-        id,
+        id: momentId,
         at: event.simulationTime.toString(),
         event: event.type,
         ...(actor && { actor }),
@@ -170,8 +174,7 @@ export function gameFacts(
       event.type === "social.told" || event.type === "social.taught" ? event.payload : undefined;
     if (telling && actor && cast.has(actor)) {
       const { subjectId, relation, placeId } = telling;
-      const prior = latest.get(key(actor, subjectId, relation));
-      const held = prior ? facts.find((f) => f.id === prior) : undefined;
+      const held = latest.get(key(actor, subjectId, relation));
       facts.push({
         id,
         actor,
@@ -179,7 +182,7 @@ export function gameFacts(
         words: held?.words ?? "No recorded belief",
         truth: held?.truth ?? null,
         said: `${subjectId} ${relation} ${placeId ?? telling.recipientId}`,
-        causes: prior ? [prior] : [],
+        causes: held ? [held.id] : [],
       });
     }
     for (const { actor: holder, belief } of evidence.revisions.get(eventId) ?? []) {
@@ -192,10 +195,11 @@ export function gameFacts(
         const parent = revisions.get(key(premise.beliefId, premise.revision));
         if (parent) causes.add(parent);
       }
-      if (opening || (telling && actor && cast.has(actor))) causes.add(id);
-      const revision = key(belief.beliefId, belief.revision);
-      revisions.set(revision, revision);
-      latest.set(key(holder, subject, relation), revision);
+      if (opening) causes.add(momentId);
+      if (telling && actor && cast.has(actor)) causes.add(id);
+      const revision = `belief-${facts.length + 1}`;
+      revisions.set(key(belief.beliefId, belief.revision), revision);
+
       facts.push({
         id: revision,
         actor: holder,
@@ -208,6 +212,7 @@ export function gameFacts(
             : event.type,
         causes: [...causes],
       });
+      latest.set(key(holder, subject, relation), facts.at(-1)!);
     }
   }
   function view(state: WorldState) {
