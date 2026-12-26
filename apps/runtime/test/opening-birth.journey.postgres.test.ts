@@ -2,6 +2,7 @@
 // test-seconds: 5
 // test-claim: Private starts share the installed arrival projection, with independent live identities and replay.
 
+import { createHash } from "node:crypto";
 import { cp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -152,7 +153,6 @@ it("keeps the cat's pending dwell keyed by object and region at arrival", async 
     await cp(join(original, "resources"), join(pack, "resources"), { recursive: true });
     const manifest = JSON.parse(await readFile(join(original, "manifest.json"), "utf8"));
     manifest.openingRun = { durationMs: { $bigint: "6000" } };
-    await writeFile(join(pack, "manifest.json"), JSON.stringify(manifest));
     const path = join(pack, "resources/spaces/square.json");
     const square = JSON.parse(await readFile(path, "utf8"));
     square.regions.push({
@@ -162,6 +162,8 @@ it("keeps the cat's pending dwell keyed by object and region at arrival", async 
       dwell: { durationMs: { $bigint: "60000" } },
     });
     await writeFile(path, JSON.stringify(square));
+    manifest.spaces[0].sha256 = createHash("sha256").update(await readFile(path)).digest("hex");
+    await writeFile(join(pack, "manifest.json"), JSON.stringify(manifest));
     const built = await packBuild(pack, join(pack, "artifact.json"));
     expect(built.run.exitCode, JSON.stringify(built.envelope)).toBe(0);
     const { birth } = await packWorld(pack);
