@@ -12,6 +12,7 @@ import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 const URL_ = "https://teller.example/news";
 /** Past the ten minutes for which an attended world is not asked again whether it may rest. */
 const STEP_MS = 11 * 60_000;
+const STEPS = 4;
 const signals: string[] = [];
 const events = new EventsClientExtension({ webhook: { url: URL_ } });
 const verified = events.createWebhookHandler();
@@ -49,7 +50,7 @@ it("wakes a private world for news its player agreed to", async () => {
       /** Lets hours pass with nobody there. */
       const alone = async () => {
         await leave();
-        for (let step = 0; step < 4; step += 1) await town.clock.advance(STEP_MS);
+        for (let step = 0; step < STEPS; step += 1) await town.clock.advance(STEP_MS);
       };
       const agree = async () => {
         const change = { on: true, kinds: ["resident"], timeZone: "UTC" };
@@ -80,9 +81,10 @@ it("wakes a private world for news its player agreed to", async () => {
 
       const registered = await simulated();
       await alone();
+      // All of it lived through: the first thing a resident does within hearing comes in the last step.
       await expect
         .poll(simulated, { timeout: 30_000 })
-        .toBeGreaterThan(registered + 3 * STEP_MS * 60);
+        .toBeGreaterThanOrEqual(registered + STEPS * STEP_MS * 60);
       const acted = await town.sql(
         `SELECT string_agg(DISTINCT event_type, ',') FROM clockgrove.events WHERE world_id = '${scope.worldId}'`,
       );
