@@ -1,0 +1,263 @@
+import {
+  advanceDueWork,
+  allowDecision,
+  canonicalBytes,
+  createTimelineClockPolicy,
+  type DueWorkPorts,
+  decodeWorldContinuation,
+  encodeScheduleItem,
+  executeWorldCommand,
+  isPlaced,
+  LivePartition,
+  type LockedPartitionState,
+  type PartitionStateDocument,
+  sensesOf,
+  type TimelineClockPolicy,
+  visitorsOf,
+} from "../../application/src/index.js";
+import {
+  constructActorAddress,
+  decodeActorTargetBinding,
+  decodeCommandEnvelope,
+  decodeOpaqueId,
+  decodePrivacyCeiling,
+} from "../../contracts/src/index.js";
+import { perceptionPolicyOf } from "../../kernel/src/index.js";
+import { readableSdkSource, readPackDirectory } from "../../simulator/cli/pack-source.js";
+import { packPorts, ports } from "../../simulator/cli/ports.js";
+import { seededPack } from "../../simulator/src/genesis.js";
+import { behaviorPackOf, seedGenesis } from "../../simulator/src/index.js";
+import {
+  buildWorldPack,
+  decodeResource,
+  parseVisitorPolicy,
+  VISITOR_POLICY_TYPE,
+} from "../../world-pack-sdk/src/index.js";
+
+export interface Position {
+  document: PartitionStateDocument;
+  clock: TimelineClockPolicy;
+  sequence: number;
+}
+
+export function person(player: number) {
+  return {
+    principalId: decodeOpaqueId(`player-${player}`, "PrincipalId"),
+    personaId: decodeOpaqueId(`guest-${player}`, "WorldPersonaId"),
+    worldMembershipId: decodeOpaqueId(`member-${player}`, "WorldMembershipId"),
+  };
+}
+
+export async function playWorld(directory: string) {
+  const source = readableSdkSource(await readPackDirectory(directory));
+  const built = await buildWorldPack(source, packPorts);
+  if (!built.ok) return built;
+  const seed = await seedGenesis(
+    { artifact: built.value.artifact, source: built.value.source },
+    ports,
+  );
+  if (!seed.ok) return seed;
+  const pack = seededPack(seed.value)!;
+  if (pack.rules.length)
+    return {
+      ok: false,
+      error: {
+        code: "UNSUPPORTED_RULES",
+        path: "manifest.rules",
+        message: "Living checks cannot settle post-commit pack rules.",
+      },
+    } as const;
+  const bundle = seed.value.bundle;
+  const behavior = behaviorPackOf(pack, bundle.artifact);
+  const policies = pack.policies.map(({ id, version, path }) => ({
+    id,
+    version,
+    value: decodeResource(source.resources[path]!, path),
+  }));
+  const perception = perceptionPolicyOf(policies);
+  const raw = policies.find(
+    ({ value }) =>
+      value && typeof value === "object" && "type" in value && value.type === VISITOR_POLICY_TYPE,
+  )?.value;
+  if (
+    !behavior ||
+    !raw ||
+    pack.openingRun ||
+    !pack.clockPolicy.time ||
+    pack.clockPolicy.time === "own"
+  )
+    return {
+      ok: false,
+      error: {
+        code: "UNSUPPORTED_WORLD",
+        path: "manifest",
+        message:
+          "Use a visitor world with behavior and play or either time, without an opening run.",
+      },
+    } as const;
+  const policy = parseVisitorPolicy(raw);
+  const { state, randomState, schedules } = bundle;
+  const initial: Position = {
+    // Genesis has just run the kernel. Its public bundle erases the schedule payload type.
+    document: { state, randomState, schedules: schedules as PartitionStateDocument["schedules"] },
+    clock: createTimelineClockPolicy(
+      { ...pack.clockPolicy, time: "play" },
+      state.simulationTime,
+      0n,
+    ),
+    sequence: 0,
+  };
+  const { tenantId, worldId, timelineId, partitionId } = state;
+  const target = { tenantId, worldId, timelineId };
+  const binding = decodeActorTargetBinding({ ...target, kind: "world", id: worldId });
+  const route = {
+    partitionId,
+    spaceId: decodeOpaqueId(policy.entrySpaceId, "SpaceId"),
+    streamId: decodeOpaqueId("play", "StreamId"),
+  };
+  const privacyCeiling = decodePrivacyCeiling({ version: 1, allowedCategories: ["public_scene"] });
+  const installed = {
+    policy,
+    contentHash: behavior.contentHash,
+    spaceDefinitions: pack.spaces,
+    ...(pack.facts && { facts: pack.facts }),
+  };
+  const sources = {
+    behaviorFor: async () => behavior,
+    visitorPolicyFor: async () => policy,
+    spacesFor: async () => pack.spaces,
+    visitorFactsFor: async () => pack.facts,
+  };
+
+  async function act(before: Position, player: number, type: string, payload: object) {
+    const identity = person(player);
+    const sequence = before.sequence + 1;
+    const id = `play-${sequence}`;
+    const authorization = {
+      tenantId,
+      principalId: identity.principalId,
+      callerKind: "person",
+      authentication: {
+        method: "issuer-token",
+        issuer: "local-play",
+        authenticatedAt: 0,
+        expiresAt: 1,
+      },
+      privacyCeiling,
+    } as const;
+    const rawCommand = {
+      schemaVersion: 1,
+      commandId: id,
+      type,
+      target: constructActorAddress(binding),
+      expected: { partitionRevision: before.document.state.revision.toString() },
+      issuedAt: pack.clockPolicy.wallEpoch,
+      context: { version: 1, correlationId: id, requestId: id },
+      attribution: { ...identity, effectiveActorId: identity.personaId, causalRootActionId: id },
+      payload: { schemaVersion: 1, ...payload },
+    };
+    const command = decodeCommandEnvelope(rawCommand, binding, (value) => value);
+    const authorityDecision = allowDecision({
+      ...target,
+      commandId: command.commandId,
+      attribution: command.attribution,
+      inputs: {
+        ...authorization,
+        ...identity,
+        roles: [],
+        grants: [decodeOpaqueId("runtime:world-command", "GrantRef")],
+      },
+    });
+    const live = new LivePartition(before.document);
+    let clock = before.clock;
+    let continuation: LockedPartitionState["continuation"];
+    const runtime: DueWorkPorts = {
+      behavior: sources,
+      perception: { policyFor: async () => perception },
+      visitors: installed,
+      mayStop: async () => true,
+      dueWork: {
+        pendingWork: async () => ({
+          revision: live.head.revision,
+          simulationTime: live.head.simulationTime,
+          nextDueAt: live.document.schedules[0]?.dueAt ?? null,
+          ...(continuation && { continuation }),
+        }),
+        dueSchedules: async (_auth, _scope, through) =>
+          live.document.schedules
+            .filter((item) => item.dueAt <= through)
+            .map((item) => ({ ...item, scheduleId: item.id })),
+      },
+      journal: {
+        async executeWorldCommand(_request, step) {
+          const document = live.document;
+          const { state } = document;
+          const visitors = visitorsOf(state);
+          const bodies = visitors.all().filter(isPlaced);
+          const anchor = visitors.body(identity)?.spaceId ?? null;
+          const append = step({
+            document,
+            live,
+            clockPolicy: clock,
+            schedules: document.schedules.map(encodeScheduleItem),
+            revision: state.revision,
+            coveredHeadSequence: 0n,
+            packContentHash: installed.contentHash,
+            ...(continuation && { continuation }),
+            visitorAnchor: anchor,
+            visitorListeners: bodies,
+            visitorSenses: sensesOf(visitors, identity),
+            holdings: {
+              possessions: state.entities.flatMap(({ objectId, heldBy }) =>
+                heldBy ? [{ objectId, holder: heldBy }] : [],
+              ),
+              presentPersonas: bodies
+                .filter((body) => body.spaceId === anchor && body.personaId !== identity.personaId)
+                .map((body) => body.personaId),
+            },
+          });
+          live.settle(append.state !== undefined);
+          clock = append.clockPolicy ?? clock;
+          continuation = append.continuation
+            ? {
+                commandId: append.continuation.commandId,
+                record: decodeWorldContinuation(append.continuation),
+              }
+            : undefined;
+          return {
+            value: append.stableResult,
+            events: [],
+            projectionDelta: append.projectionDelta,
+            ...(append.outcome === "rejected" && { outcome: append.outcome }),
+          };
+        },
+      },
+    };
+    const result = await executeWorldCommand(
+      {
+        authorization,
+        command,
+        commandBytes: canonicalBytes(rawCommand),
+        route,
+        authorityDecision,
+        trustedWallTime: () => 0n,
+      },
+      runtime,
+    );
+    // A queued act can still change the world. Pruning it as refused could hide a win.
+    if (result.value.status === "waiting") return { stopped: result.value.status } as const;
+    if (result.value.status !== "committed")
+      return {
+        refusal:
+          result.value.status === "refused" ? result.value.refusal.code : result.value.reasonCode,
+      } as const;
+    const due = await advanceDueWork(
+      { authorization, target, route, through: clock.simulationAnchor, settle: true },
+      runtime,
+    );
+    if (due.status === "pending" || due.status === "refused")
+      return { stopped: due.status } as const;
+    return { position: { document: live.document, clock, sequence } } as const;
+  }
+  return { ok: true, initial, act, policy, behavior: behavior.policy } as const;
+}
