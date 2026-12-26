@@ -15,15 +15,18 @@ import {
   type WorldPackLimits,
 } from "@clockgrove/world-pack-sdk";
 
+import { checkedOpening, unpackSource } from "./provisioning-opening.js";
+
 /**
  * Seeds a pack's world birth, as the application's genesis port returns it. `packLimits` are the world
  * owner's raises of the pack size limits; the artifact must have been built with the same raises.
  */
 export async function seedProvisioningBirth(
   artifact: ProvisioningArtifact,
-  source: unknown,
+  input: unknown,
   packLimits?: Partial<WorldPackLimits>,
 ): ReturnType<WorldGenesisPort["seed"]> {
+  const { source, openingBytes } = unpackSource(input);
   const hashPorts = {
     sha256: async (bytes: Uint8Array) => sha256Hex(bytes),
     ...(packLimits === undefined ? {} : { packLimits }),
@@ -45,6 +48,16 @@ export async function seedProvisioningBirth(
     readonly resources: Readonly<Record<string, Uint8Array>>;
   };
   const { bundle } = seeded.value;
+  const openingRun = checkedOpening(openingBytes, pack.openingRun?.durationMs, bundle);
+  if (openingRun === null)
+    return {
+      ok: false,
+      refusal: {
+        code: "MALFORMED_INPUT",
+        path: "opening-run.json",
+        message: "missing, unexpected or invalid opening record for this genesis",
+      },
+    };
   const kinds: readonly (readonly [ProvisioningResourceKind, readonly ResourceEntry[]])[] = [
     ["archetypes", pack.archetypes],
     ["traits", pack.traits],
@@ -61,6 +74,7 @@ export async function seedProvisioningBirth(
     clock: pack.clockPolicy,
     cognitiveSeeds: pack.cognitiveSeeds,
     authoringDeclarations: {
+      ...(openingRun === undefined ? {} : { openingRun }),
       assets: pack.assets,
       ...(pack.cueBindings ? { cueBindings: pack.cueBindings } : {}),
       components: pack.components,

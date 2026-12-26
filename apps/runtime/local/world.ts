@@ -67,6 +67,7 @@ import {
   isReferenceShowcase,
   localWorldBirth,
   localWorldSource,
+  packInput,
   standalone,
 } from "./world-pack.js";
 
@@ -441,7 +442,7 @@ export async function runLocalWorld(
       )
         continue;
       const validated = await validateWorldPack(
-        source,
+        packInput(source),
         createSimulatorPackPorts({
           sha256: async (bytes) => sha256Hex(bytes),
         }),
