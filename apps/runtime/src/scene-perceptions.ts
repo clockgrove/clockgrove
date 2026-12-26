@@ -16,6 +16,7 @@ import {
   perceivedWords,
   placeSpeedPercent,
   placeSpeedWords,
+  roundNewsOf,
   type StoredEvent,
   VISITOR_COMMONS,
   VISITOR_EXAMINED,
@@ -44,10 +45,13 @@ import {
   clashOf,
   decodeHoldingFact,
   fixedPoint,
+  gamePhase,
   type Holder,
   heldToHeat,
   personaHolder,
   samePerson,
+  sealedFactOf,
+  toldText,
   visitorKey,
   type WorldBehaviorPolicy,
   type WorldState,
@@ -384,9 +388,20 @@ function describeSound(
 /** The categories of a perception of pieces held unseen: what anyone there perceives, or one alone. */
 const HOLDING = "holding";
 export const HOLDING_ALONE = "holding-alone";
+/** The category of a sealed round that waits for its reader, which is their turn. */
+const ROUND_TURN = "turn";
+const ROUND = "round";
+/** What came of the reader's own orders. A guest reads its category without the mark: `round`. */
+export const ROUND_ALONE = "round-alone";
 
 /** The scene protocol's limit on a caption, in UTF-16 units. */
 const CAPTION_LIMIT = 4096;
+
+/** A round's words, or as many as a caption has room for: the game's own view tells them all. */
+const clipped = (text: string): string =>
+  text.length <= CAPTION_LIMIT
+    ? text
+    : `${text.slice(0, CAPTION_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 
 /** What a visitor sees of a deal or face-up lay: each piece by name, or as many as a caption has room for. */
 function pieceCaption(names: readonly string[], prefix: string): string {
@@ -409,7 +424,7 @@ function describeHolding(
   spaceId: SpaceId,
   policy: VisitorMap | undefined,
 ) {
-  if (assignedStartOf(payload)) return undefined;
+  if (assignedStartOf(payload) || sealedFactOf(payload)) return undefined;
   const fact = decodeHoldingFact(payload);
   const the = (piece: string) => `the ${holdingPiece(policy?.holdings, fact, piece).name}`;
   if (fact.action === "returned" || fact.action === "cleared") return undefined;
@@ -468,6 +483,60 @@ function describeHolding(
     text: `${who} ${did} ${to} ${own ? the(fact.piece) : "something hidden"}.`,
     people,
   } as const;
+}
+
+/**
+ * What an event tells this visitor of a sealed round of a game they play: that it waits for them, why
+ * it closed and what was chosen, or, to them alone, what came of their own orders.
+ */
+function describeRound(
+  event: { readonly type: string; readonly payload?: unknown },
+  games: VisitorMap["games"],
+  state: WorldState,
+  reader: Parameters<typeof samePerson>[0],
+): { readonly category: string; readonly text: string } | undefined {
+  if (event.type === VISITOR_HOLDING) {
+    const fact = sealedFactOf(event.payload);
+    return fact?.action === "round-told" && samePerson(fact.told, reader)
+      ? { category: ROUND_ALONE, text: clipped(toldText(fact.told)) }
+      : undefined;
+  }
+  const fact = roundNewsOf(event.payload);
+  const open = fact && state.games?.open.find(({ gameId }) => gameId === fact.gameId);
+  const game = games?.find(({ id }) => id === open?.game);
+  if (!open || !game) return undefined;
+  const phase = gamePhase(game, open);
+  if (
+    phase?.rule !== "sealed" ||
+    !open.players.some((one) => one.status === "playing" && samePerson(one, reader))
+  )
+    return undefined;
+  if (fact.action === "game-closed") {
+    const { round, by, chosen } = fact;
+    const told = (chosen?.results ?? []).map(({ name, by: who, amount }) => {
+      const whose =
+        who && samePerson(who, reader) ? "you" : who && publicVisitor(who.personaId).name;
+      if (amount !== undefined) return `${whose} won with a bid of ${amount}`;
+      return whose ? `${name} went to ${whose}` : `${name} was chosen`;
+    });
+    const came = !chosen ? "" : told.length ? ` ${told.join("; ")}.` : " Nothing was chosen.";
+    const why = by === "time" ? "its time was up" : "everyone's orders were in";
+    const text = clipped(`Round ${round} of ${game.name} closed: ${why}.${came}`);
+    return { category: ROUND, text };
+  }
+  const { turn, news, to } = fact;
+  const seat = turn.seats.find((one) => samePerson(one, reader));
+  if (!seat || seat.done || (to && !to.some((one) => samePerson(one, reader)))) return undefined;
+  const until = turn.deadline
+    ? ` It closes at ${new Date(Number(turn.deadline)).toISOString().slice(0, 16).replace("T", " ")} UTC.`
+    : "";
+  const waits = {
+    opened: "is open and waits",
+    asked: "now waits",
+    reminder: "still waits",
+  }[news];
+  const says = `Round ${turn.round} of ${game.name} ${waits} for your orders.`;
+  return { category: ROUND_TURN, text: `${says}${until}` };
 }
 
 /** The perception policy an installed pack declares, if it does. */
@@ -1032,6 +1101,24 @@ export async function readScenePerceptions(
           description: `It is your turn in ${opening.gameId}.`,
         });
       continue;
+    }
+    if (event.type === VISITOR_COMMONS || event.type === VISITOR_HOLDING) {
+      const round = describeRound(event, visitors?.games, at, identity);
+      if (round) {
+        await emit(event.partitionSequence, event, round.category, {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-round@1",
+          reasonCode: round.category === ROUND_ALONE ? "direct-target" : "space-contents",
+          modality: "sound",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: round.text,
+        });
+        continue;
+      }
     }
     // A guest who left perceives nothing until they join again.
     if (request.after !== undefined && placeIn(at) === null && !ownVisit) continue;

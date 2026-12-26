@@ -15,7 +15,7 @@ import {
 } from "@clockgrove/persistence";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
-import { HOLDING_ALONE, readScenePerceptions } from "./scene-perceptions.js";
+import { HOLDING_ALONE, ROUND_ALONE, readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import {
   isWorldGuest,
@@ -36,7 +36,9 @@ interface GuestSpeech {
 
 /** The mark on a part of an answer that nobody else here could perceive. */
 const forOnePlayer = (kind: string) =>
-  kind === "whisper" || kind === "turn" || kind === HOLDING_ALONE ? { private: true as const } : {};
+  kind === "whisper" || kind === "turn" || kind === HOLDING_ALONE || kind === ROUND_ALONE
+    ? { private: true as const }
+    : {};
 
 type Perception = { category: string; private?: true } & (
   | { text: string; personId?: string; placeId?: string }
@@ -150,7 +152,12 @@ export async function readGuestPerceptions(
                     },
                   }
                 : {
-                    category: category === HOLDING_ALONE ? "holding" : category,
+                    category:
+                      category === HOLDING_ALONE
+                        ? "holding"
+                        : category === ROUND_ALONE
+                          ? "round"
+                          : category,
                     ...forOnePlayer(category),
                     text: frame.description,
                     ...subject,

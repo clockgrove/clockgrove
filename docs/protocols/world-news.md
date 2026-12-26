@@ -25,14 +25,14 @@ A world offers a kind only where its rules let that happen while the player is a
 
 | Kind | Tells of | Offered where | Stale after |
 | --- | --- | --- | --- |
-| `turn` | It is your turn. | A game waits for whose go it is. | 72 h |
+| `turn` | It is your turn. | A game there has ordered [turns](../../packages/domain/docs/game-turns.md#ordered-seats) or [sealed rounds](../../packages/domain/docs/sealed-rounds.md). | 72 h |
 | `skip` | The others wait for your word to skip ahead. | Time skips on every player's word. | 24 h |
 | `friend` | Someone you share the world with did something. | Its pack admits more than one player, and it was not started for one person. | 24 h |
 | `resident` | Someone who lives there said or did something where you are. | Its pack's perception policy names actors. | 24 h |
 | `claim` | A place you claimed is about to lapse. | Its pack says when an untended [claim](../../packages/domain/docs/claims.md) lapses. | 24 h |
 
-An ordered phase offers turn news. Only the incoming player's personal turn entry can trigger it.
-Skips are not offered yet.
+An ordered phase and a sealed round offer turn news. Only the personal turn entry of the incoming player,
+or of whoever owes the round orders, can trigger it. Skips are not offered yet.
 
 ## Where it is kept
 
@@ -88,4 +88,6 @@ A repeated or lost signal does no harm: the storyteller reads the member's accou
 (`play_act` with `wait`, or [Visitor Events](mcp/visitor-events.md)), from its own position.
 
 `turn`, `resident` and `claim` can come with time alone. While someone with an address agreed to one of
-them and has signals left, a private world [does not rest](private-worlds.md#its-clock).
+them and has signals left, a private world [does not rest](private-worlds.md#its-clock). For `turn` alone
+it does while each game with ordered turns, or with sealed rounds that an event starts, waits on a sealed
+round, whose deadline and reminder wake it.

@@ -50,7 +50,11 @@ export const option: GameOption = {
         if (player.activeAt === time) continue;
         if (player.activeAt === undefined || (actor && samePerson(actor, player)))
           record({ action: "game-active", ...personOf(player), gameId });
-        else if (!open.turn?.holder && time - player.activeAt >= BigInt(game.abandonAfterMs))
+        else if (
+          !open.turn?.holder &&
+          !open.turn?.waits &&
+          time - player.activeAt >= BigInt(game.abandonAfterMs)
+        )
           record({ action: "game-inactive", ...personOf(player), gameId });
       }
     }

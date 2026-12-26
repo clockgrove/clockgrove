@@ -42,7 +42,7 @@ import {
 import { continuationCommandId, type WorldContinuationRecord } from "./world-continuation.js";
 
 export { installedWorldBehaviorPack } from "./world-command/behavior.js";
-export { readsPossessions, visitorsJudged } from "./world-command/changes.js";
+export { readsPossessions, roundPlayers, visitorsJudged } from "./world-command/changes.js";
 export {
   GamesUnreadError,
   GameTableForgottenError,

@@ -262,6 +262,7 @@ export function withGames(
       ...(found.privateHoldings && { holdings: found.privateHoldings }),
       ...(choices && { chooseCharacter: choices.chooseCharacter }),
       ...(gameMoves && { moves: gameMoves }),
+      inOrder: request.command.type === "world.game-deadline",
       ...(wallTime && (act.clockPolicy ?? locked.clockPolicy)?.running !== false && { wallTime }),
       present: (who) => {
         const visitor = body(who);

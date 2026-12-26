@@ -401,6 +401,7 @@ BEGIN
       UPDATE clockgrove_birth.kept_worlds k SET played_at = played WHERE (k.tenant_id, k.world_id) = (due.t, due.w);
     END IF;
     CONTINUE WHEN played > due.since;
+    -- An ordered turn or a sealed round waits for its players, however long that is.
     -- Recheck the committed game after taking the partition locks. Renew only due
     -- candidates so long waits cannot occupy every slot of the next sweep.
     IF EXISTS (
@@ -412,7 +413,7 @@ BEGIN
             ? (@[0] == "state")[1][1][*]
             ? (@[0] == "games")[1][1][*]
             ? (@[0] == "open")[1][1][*][1][*] ? (@[0] == "turn")[1][1][*]
-            ? (@[0] == "holder")')
+            ? (@[0] == "holder" || @[0] == "waits")')
     ) THEN
       UPDATE clockgrove_birth.kept_worlds k SET played_at = statement_timestamp()
         WHERE (k.tenant_id, k.world_id) = (due.t, due.w);
