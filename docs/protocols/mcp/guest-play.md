@@ -139,7 +139,10 @@ say with a [private piece](../../../packages/domain/docs/private-holdings.md#act
 players, score, tests, what ends them. Acts start, join and leave one, and `try` reports a
 [test of skill](../../../packages/domain/docs/game-tests.md) that the player's app ran.
 
-[word-budget]: # (32)
+When a [game opens knowledge](../../../packages/domain/docs/games.md#knowledge-after-play), its players get
+`ended[].knowledge`. Read `words`, or follow each character's `facts` by `id` through `causes` to other facts
+and opening `moments`. Each fact gives the belief, its source, its truth (null when unknown) and any recorded
+statement. Moments show witnesses, senses and positions.
 
 ## For one player alone
 

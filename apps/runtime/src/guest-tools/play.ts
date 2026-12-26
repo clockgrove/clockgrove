@@ -13,6 +13,7 @@ import type { GuestToolContext } from "./registry.js";
 import { type Fields, key, kind, list, message, OPENS, object, text, ticket } from "./schema.js";
 import { PLAY_FILE, SEND_PLAY } from "./send-file.js";
 import { COMMONS } from "./shared-commons.js";
+import { knowledgeWords } from "./shared-games.js";
 import { join } from "./shared-join.js";
 import { defineSharedTool, type SharedPlay, SharedRefusal } from "./shared-play.js";
 import { sharedRetry } from "./shared-retry.js";
@@ -332,6 +333,7 @@ definePlayTool({
     "The games of this world. `playing`: each game the player is in, with its players, whose go it is (`turn`, null when it has none), its score, its `tests` of skill (the act `try`) if it has any, and `endsWhen`, everything that would end it and what that is for whoever brings it about (`result`) and the others. `ended`: how their past games ended. `invitations`: the games they may join. `mayStart`: the games players start. `over`: the game whose ending stopped this world, if one did. Start, join or leave a game with play_act.",
   properties: { token: text },
   readOnly: true,
+  words: knowledgeWords,
   run: sharedRun("shared_games"),
 });
 
