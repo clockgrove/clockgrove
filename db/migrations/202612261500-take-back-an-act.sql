@@ -30,7 +30,7 @@ BEGIN
   FOR one IN SELECT p.oid FROM pg_proc p WHERE p.pronamespace = 'clockgrove'::regnamespace AND p.proname = ANY (ARRAY[
       'about_erased_media', 'begin_media_deletion', 'deletable_brought_media',
       'delete_kept_worlds', 'desk_withdraws', 'erased_brought_things', 'forget_brought_media', 'forget_gone_media',
-      'played_media_words', 'expire_idle_worlds', 'fork_barrier', 'retire_physical_branch']) ORDER BY p.proname LOOP
+      'played_media_words', 'expire_idle_worlds', 'retire_physical_branch']) ORDER BY p.proname LOOP
     EXECUTE regexp_replace(pg_get_functiondef(one), 'clockgrove\.events\M', 'clockgrove.journal_events', 'g');
   END LOOP;
 END $$;
@@ -1594,7 +1594,8 @@ CREATE TABLE clockgrove.taken_back_rows (
   store text NOT NULL,
   held jsonb NOT NULL,
   line bigint NOT NULL,
-  taken_back_at timestamptz DEFAULT statement_timestamp() NOT NULL,
+  -- Later than all that had read the row in play: an undo waits for those before it writes this.
+  taken_back_at timestamptz DEFAULT clock_timestamp() NOT NULL,
   PRIMARY KEY (tenant_id, timeline_id, entry_id),
   FOREIGN KEY (tenant_id, timeline_id) REFERENCES clockgrove.undo_lines (tenant_id, timeline_id)
 );
@@ -2113,7 +2114,7 @@ CREATE CONSTRAINT TRIGGER media_withdrawn_ends_undo AFTER INSERT ON clockgrove.j
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.event_type = 'visitor.withdrawn') EXECUTE FUNCTION clockgrove.end_undo();
 
 -- What was set aside of a forgotten thing goes with it: what was written on it, what characters perceived
--- of it and drew from that, however far, and the documents its runs wrote on. All else set aside stays.
+-- of it and drew from that, however far, and each line its runs added to a document. All else set aside stays.
 CREATE FUNCTION clockgrove.forget_taken_back() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 DECLARE
@@ -2134,21 +2135,12 @@ BEGIN
      AND (own.payload ->> 'sourceEventId' = cited.event_id
        OR own.payload #> '{provenance,sources}' @> jsonb_build_array(jsonb_build_object('id', cited.event_id)))
   ) SELECT coalesce(array_agg(cited.event_id), '{}') INTO about FROM cited;
-  WITH theirs AS MATERIALIZED (
-    SELECT f.run_id FROM clockgrove.media_forgotten_runs f
-     WHERE (f.tenant_id, f.world_id, f.object_id) = (NEW.tenant_id, NEW.world_id, NEW.object_id)
-  ), wrote AS MATERIALIZED (
-    SELECT v.document, v.stretch, min(v.version) AS since
-      FROM clockgrove.document_stretches(NEW.tenant_id, ARRAY(SELECT DISTINCT d.document_id FROM clockgrove.document_record d
-        WHERE d.tenant_id = NEW.tenant_id AND d.run_id IN (SELECT theirs.run_id FROM theirs))) v
-     WHERE v.run_id IN (SELECT theirs.run_id FROM theirs) GROUP BY v.document, v.stretch
-  )
+  -- An undo that ended since the runs' lines were taken out of the documents may have set some aside unread.
+  PERFORM clockgrove.scrub_run_documents(NEW.tenant_id, ARRAY(SELECT f.run_id FROM clockgrove.media_forgotten_runs f
+    WHERE (f.tenant_id, f.world_id, f.object_id) = (NEW.tenant_id, NEW.world_id, NEW.object_id)));
   DELETE FROM clockgrove.taken_back_rows r WHERE (r.tenant_id, r.world_id) = (NEW.tenant_id, NEW.world_id) AND CASE r.store
     WHEN 'media_writings' THEN r.held ->> 'object_id' = NEW.object_id
     WHEN 'cognitive_events' THEN r.held ->> 'event_id' = ANY (about)
-    -- A line one of its runs added is carried on by every later version of the same stretch.
-    WHEN 'actor_document_versions' THEN EXISTS (SELECT FROM wrote
-      WHERE (wrote.document, wrote.stretch) = (r.held ->> 'document_id', r.line) AND wrote.since <= (r.held ->> 'version')::integer)
     -- These hold what they were made from, by its id.
     WHEN 'consolidation_jobs' THEN EXISTS (SELECT FROM (SELECT NEW.object_id UNION ALL SELECT unnest(about)
         UNION ALL SELECT coalesce(own.payload ->> 'beliefId', own.payload ->> 'episodeId') FROM clockgrove.cognitive_record own
@@ -2221,6 +2213,11 @@ BEGIN
            AND e.recorded_at <= place.acted_at), 0)) ELSE p.looked_through END
      WHERE (p.tenant_id, p.world_id, p.timeline_id, p.principal_id, p.space_id) = (t, w, tl, place.principal_id, place.space_id);
   END LOOP;
+  -- Where nothing is registered any more, as when the last address was gone, nobody is left to tell the rest.
+  DELETE FROM clockgrove.member_news_signals g WHERE (g.tenant_id, g.world_id, g.timeline_id) = (t, w, tl)
+    AND g.decision ->> 'status' <> 'rejected' AND g.delivered_at IS NULL AND clockgrove.news_in_play(t, tl, g.told) <> g.told
+    AND NOT EXISTS (SELECT FROM clockgrove.member_news_places p WHERE (p.tenant_id, p.world_id, p.timeline_id, p.principal_id, p.space_id)
+      = (g.tenant_id, g.world_id, g.timeline_id, g.principal_id, g.space_id));
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.reconcile_news(text,text,text) FROM PUBLIC;
 
@@ -2452,6 +2449,58 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.take_back(jsonb,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.take_back(jsonb,boolean) TO clockgrove_runtime;
 
+-- What a prompt's context is read under: it grows with each thing the world forgets and with each undo, so a
+-- context read before either is made again (26_media_deletion.sql, `prompt_outdated`).
+CREATE FUNCTION clockgrove.prompt_epoch(t text, w text) RETURNS bigint
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+  SELECT clockgrove.media_epoch(t, w) + coalesce((SELECT l.line FROM clockgrove.undo_lines l
+    WHERE (l.tenant_id, l.world_id) = (t, w) AND clockgrove.has_runtime_context(t)), 0)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.prompt_epoch(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.prompt_epoch(text,text) TO clockgrove_runtime;
+
+-- The line a timeline is on, which stays so until the caller's transaction ends: no undo runs meanwhile. Work
+-- done outside a command from what it read of the world asks one of these three before it writes. Each looks
+-- in a statement of its own after the lock, so it sees an undo that it waited for. A town is always on 0.
+CREATE FUNCTION clockgrove.hold_line(t text, tl text) RETURNS bigint
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+BEGIN
+  IF clockgrove.has_runtime_context(t) IS NOT TRUE THEN RETURN NULL; END IF;
+  IF NOT EXISTS (SELECT FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (t, tl)) THEN RETURN 0; END IF;
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('undo/' || t || '/' || tl, 2172));
+  RETURN (SELECT l.line FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (t, tl));
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.hold_line(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.hold_line(text,text) TO clockgrove_runtime;
+
+-- Whether nothing these commands did was taken back.
+CREATE FUNCTION clockgrove.commands_in_play(t text, tl text, commands text[]) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE
+  held bigint := clockgrove.hold_line(t, tl);
+BEGIN
+  -- None: the caller may not ask. The first line: nothing was ever taken back.
+  IF held IS NULL OR held = 0 THEN RETURN held IS NOT NULL; END IF;
+  RETURN NOT EXISTS (SELECT FROM clockgrove.journal_events e JOIN clockgrove.taken_back gone USING (tenant_id, timeline_id, partition_id)
+    WHERE e.tenant_id = t AND e.timeline_id = tl AND e.command_id = ANY (commands)
+      AND e.partition_sequence > gone.after_sequence AND e.partition_sequence <= gone.through_sequence);
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.commands_in_play(text,text,text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.commands_in_play(text,text,text[]) TO clockgrove_runtime;
+
+-- Whether a rule firing is still to be acted on: an undo sets aside those made after its point.
+CREATE FUNCTION clockgrove.firing_in_play(t text, tl text, firing text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE
+  held bigint := clockgrove.hold_line(t, tl);
+BEGIN
+  -- None: the caller may not ask. The first line: nothing was ever taken back.
+  IF held IS NULL OR held = 0 THEN RETURN held IS NOT NULL; END IF;
+  RETURN EXISTS (SELECT FROM clockgrove.rule_firings f WHERE (f.tenant_id, f.timeline_id, f.firing_id) = (t, tl, firing));
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.firing_in_play(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.firing_in_play(text,text,text) TO clockgrove_runtime;
+
 -- Whether the words a guest's Talk began with are out of play: then nobody answers them any more. `part`
 -- is the Talk's id, or that of any command of it.
 CREATE FUNCTION clockgrove.talk_taken_back(t text, part text) RETURNS boolean
@@ -2478,6 +2527,22 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $
 $$;
 REVOKE ALL ON FUNCTION clockgrove.asked_undo(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.asked_undo(text,text) TO clockgrove_runtime;
+
+-- A context read before an undo is made again, as one read before a deletion is.
+CREATE OR REPLACE FUNCTION clockgrove.prompt_outdated(t text, w text, seen bigint, prompt text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  IF NOT clockgrove.runtime_can_access(t, 'conversation') THEN
+    RAISE EXCEPTION 'prompt check refused' USING ERRCODE = '42501';
+  END IF;
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || t || '/' || w, 1930));
+  PERFORM clockgrove.hold_line(t, l.timeline_id) FROM clockgrove.undo_lines AS l WHERE l.tenant_id = t AND l.world_id = w;
+  IF clockgrove.prompt_epoch(t, w) = seen THEN RETURN false; END IF;
+  UPDATE clockgrove.artifact_references AS kept SET inline_content = NULL, erased_at = statement_timestamp()
+   WHERE kept.tenant_id = t AND kept.world_id = w AND kept.artifact_id = prompt AND kept.erased_at IS NULL
+     AND clockgrove.unclaimed_prompt(t, kept.artifact_id);
+  RETURN true;
+END $$;
 
 -- Where the lines of every document these runs wrote came from, version by version: `told` are the
 -- places of the lines one of them added, there or in an earlier version that every version since has
@@ -2536,6 +2601,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   written record;
   document text;
+  stretch bigint;
   before text[];
   kept text[];
   replaced text[];
@@ -2549,12 +2615,13 @@ BEGIN
         JOIN clockgrove.actor_document_versions AS v USING (tenant_id, change_set_id)
        WHERE made.tenant_id = t AND made.run_id = ANY (runs))
     ORDER BY d.document_id FOR UPDATE;
-  FOR written IN SELECT * FROM clockgrove.document_lines_of(t, runs) AS l WHERE l.until = 'infinity' LOOP
-    IF document IS DISTINCT FROM written.document THEN
+  FOR written IN SELECT * FROM clockgrove.document_lines_of(t, runs) LOOP
+    IF (document, stretch) IS DISTINCT FROM (written.document, written.stretch) THEN
       before := '{}';
       replaced := '{}';
     END IF;
     document := written.document;
+    stretch := written.stretch;
     IF written.told = '{}' THEN
       before := written.lines;
       replaced := '{}';
@@ -2583,6 +2650,16 @@ BEGIN
       UNION ALL SELECT b.line, written.told[1], b.within FROM unnest(back) WITH ORDINALITY AS b(line, within)
     ) AS all_of;
     IF btrim(cleaned, E' \t\r\n') = '' THEN cleaned := ''; END IF;
+    before := kept || replaced;
+    IF written.until <> 'infinity' THEN
+      UPDATE clockgrove.taken_back_rows AS aside
+         SET held = aside.held || jsonb_build_object('content', cleaned, 'byte_length', octet_length(cleaned),
+             'source_hash', encode(sha256(convert_to(cleaned, 'UTF8')), 'hex'),
+             'state', CASE WHEN cleaned = '' THEN 'archived' ELSE aside.held ->> 'state' END)
+       WHERE aside.tenant_id = t AND aside.store = 'actor_document_versions' AND aside.line = stretch
+         AND aside.held ->> 'document_id' = document AND (aside.held ->> 'version')::integer = written.edition;
+      CONTINUE;
+    END IF;
     UPDATE clockgrove.actor_document_versions AS v
        SET content = cleaned, byte_length = octet_length(cleaned),
            source_hash = encode(sha256(convert_to(cleaned, 'UTF8')), 'hex'),
@@ -2592,7 +2669,6 @@ BEGIN
       UPDATE clockgrove.actor_documents AS d SET state = 'archived'
        WHERE d.tenant_id = t AND d.document_id = document AND d.current_version = written.edition;
     END IF;
-    before := kept || replaced;
   END LOOP;
 END $$;
 CREATE OR REPLACE FUNCTION clockgrove.runs_recalling(t text, w text, recalled text[]) RETURNS text[]

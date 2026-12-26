@@ -82,8 +82,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.unclaimed_prompt(text,text) FROM PUBLIC;
 
--- Whether a prompt prepared under the epoch `seen` may hold something forgotten since; it is erased
--- if so. The lock holds off a forgetting until the claim that asks has recorded the prompt's run.
+-- Whether a prompt prepared under the epoch `seen` (30_undo.sql, `prompt_epoch`) may hold something forgotten or
+-- taken back since; it is erased if so. The locks hold off a forgetting and an undo until the claim that asks has
+-- recorded the prompt's run.
 CREATE FUNCTION clockgrove.prompt_outdated(t text, w text, seen bigint, prompt text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
@@ -91,7 +92,8 @@ BEGIN
     RAISE EXCEPTION 'prompt check refused' USING ERRCODE = '42501';
   END IF;
   PERFORM pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || t || '/' || w, 1930));
-  IF clockgrove.media_epoch(t, w) = seen THEN RETURN false; END IF;
+  PERFORM clockgrove.hold_line(t, l.timeline_id) FROM clockgrove.undo_lines AS l WHERE l.tenant_id = t AND l.world_id = w;
+  IF clockgrove.prompt_epoch(t, w) = seen THEN RETURN false; END IF;
   UPDATE clockgrove.artifact_references AS kept SET inline_content = NULL, erased_at = statement_timestamp()
    WHERE kept.tenant_id = t AND kept.world_id = w AND kept.artifact_id = prompt AND kept.erased_at IS NULL
      AND clockgrove.unclaimed_prompt(t, kept.artifact_id);
@@ -384,13 +386,14 @@ REVOKE ALL ON FUNCTION clockgrove.document_lines_of(text,text[]) FROM PUBLIC;
 -- Takes every line these runs added out of characters' documents, whatever it says, and the same line
 -- wherever a later version carries it, whoever wrote that; every other line stays. What such a line
 -- replaced comes back where it stands, as much as the 8,192 bytes of a version hold: the version it
--- was replaced in still has the rest. A version left with nothing is archived. One that an undo took back goes
--- whole instead (`forget_taken_back`).
+-- was replaced in still has the rest. A version left with nothing is archived. The versions an undo set aside
+-- are cleaned alike, each on its own stretch: every other line and version there stays too.
 CREATE FUNCTION clockgrove.scrub_run_documents(t text, runs text[]) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   written record;
   document text;
+  stretch bigint;
   before text[];
   kept text[];
   replaced text[];
@@ -404,12 +407,13 @@ BEGIN
         JOIN clockgrove.actor_document_versions AS v USING (tenant_id, change_set_id)
        WHERE made.tenant_id = t AND made.run_id = ANY (runs))
     ORDER BY d.document_id FOR UPDATE;
-  FOR written IN SELECT * FROM clockgrove.document_lines_of(t, runs) AS l WHERE l.until = 'infinity' LOOP
-    IF document IS DISTINCT FROM written.document THEN
+  FOR written IN SELECT * FROM clockgrove.document_lines_of(t, runs) LOOP
+    IF (document, stretch) IS DISTINCT FROM (written.document, written.stretch) THEN
       before := '{}';
       replaced := '{}';
     END IF;
     document := written.document;
+    stretch := written.stretch;
     IF written.told = '{}' THEN
       before := written.lines;
       replaced := '{}';
@@ -438,6 +442,16 @@ BEGIN
       UNION ALL SELECT b.line, written.told[1], b.within FROM unnest(back) WITH ORDINALITY AS b(line, within)
     ) AS all_of;
     IF btrim(cleaned, E' \t\r\n') = '' THEN cleaned := ''; END IF;
+    before := kept || replaced;
+    IF written.until <> 'infinity' THEN
+      UPDATE clockgrove.taken_back_rows AS aside
+         SET held = aside.held || jsonb_build_object('content', cleaned, 'byte_length', octet_length(cleaned),
+             'source_hash', encode(sha256(convert_to(cleaned, 'UTF8')), 'hex'),
+             'state', CASE WHEN cleaned = '' THEN 'archived' ELSE aside.held ->> 'state' END)
+       WHERE aside.tenant_id = t AND aside.store = 'actor_document_versions' AND aside.line = stretch
+         AND aside.held ->> 'document_id' = document AND (aside.held ->> 'version')::integer = written.edition;
+      CONTINUE;
+    END IF;
     UPDATE clockgrove.actor_document_versions AS v
        SET content = cleaned, byte_length = octet_length(cleaned),
            source_hash = encode(sha256(convert_to(cleaned, 'UTF8')), 'hex'),
@@ -447,7 +461,6 @@ BEGIN
       UPDATE clockgrove.actor_documents AS d SET state = 'archived'
        WHERE d.tenant_id = t AND d.document_id = document AND d.current_version = written.edition;
     END IF;
-    before := kept || replaced;
   END LOOP;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.scrub_run_documents(text,text[]) FROM PUBLIC;

@@ -3,15 +3,16 @@
 // test-claim: Each post-commit rule pass starts from the state the owner's last pass reached, so a
 //   day's passes read that day's events, not the history, and replays when another writer moved the
 //   cursor past that state. A pass over a world without rules keeps following the world, and one goes on
-//   past whatever an undo took back.
+//   past whatever an undo took back. An undo while a pass works leaves it nothing to record or to run.
 
 import {
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
+  RuleFiringTakenBackError,
   replayToSequence,
   worldStateHash,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, decodeRuleFiringId } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
@@ -23,6 +24,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -157,6 +159,48 @@ it.skipIf(parent)("starts each rule pass from the state the last one reached", a
       UPDATE clockgrove.timeline_partitions SET head_sequence = ${beyond} WHERE partition_id = '${partitionId}'`);
     await passes(beyond);
     expect(await cursor()).toBe(beyond);
+    // An undo while a pass works leaves it nothing to record: not where it got to, nor what it reached.
+    await owner.submit(advanceCommand(owner.world, "undone-day", start + 9000n, null));
+    const last = await head();
+    const undone = `UPDATE clockgrove.undo_lines SET line = line + 1 WHERE timeline_id = '${scope.timelineId}'`;
+    const { state: kept } = reached;
+    await owner.withSqlClient(async (client) => {
+      let undos = 0;
+      const undoing: PostgreSqlClient = {
+        query: async (text, values) => {
+          const read = await client.query(text, values);
+          if (text.includes("clockgrove.rule_pass_cursors AS at")) {
+            await owner.sql(undone);
+            undos += 1;
+          }
+          return read;
+        },
+      };
+      const artifacts = new PostgreSqlArtifactStore(undoing);
+      const target = { scope, partitionSequence: last };
+      expect(await recordCommittedRuleFirings(undoing, artifacts, target, owned, false)).toEqual({
+        continue: false,
+      });
+      expect(undos).toBe(1);
+    });
+    expect(await cursor()).toBe(beyond);
+    expect(reached.state).toBe(kept);
+    // Nor does a firing that went back with its act run its command.
+    const spaceId = decodeOpaqueId(owner.scope.spaceId, "SpaceId");
+    await owner.withSqlClient(async (client) => {
+      const firing = {
+        firingId: decodeRuleFiringId(`rule-firing:${"a".repeat(64)}`),
+        triggerCommandId: decodeOpaqueId("undone-day", "CommandId"),
+        commandType: "world.weather.set",
+        payload: { schemaVersion: 2, rainIntensity: 3000 },
+      };
+      await expect(
+        new PostgreSqlCommandOwner(client).submitRule({ ...scope, spaceId }, firing),
+      ).rejects.toThrow(RuleFiringTakenBackError);
+    });
+    expect(await head()).toBe(last);
+    await passes(last);
+    expect(await cursor()).toBe(last);
     // Each day's passes read the day's events plus the same fixed rows, whatever the history.
     expect(new Set(pastOwnEvents).size).toBe(1);
     expect(afterOtherWriter).toBeGreaterThan(pastOwnEvents[0]!);

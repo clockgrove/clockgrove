@@ -84,7 +84,8 @@ on it. All are in `db/schema/30_undo.sql` or beside the table.
 **Goes back.** Each write to one of these keeps what the row held (`undo_images`), for a world that has
 an undo line. An undo puts the first image after the point back. Rows a taken-back act had added to a
 record move whole to `taken_back_rows`, which no role reads directly; deleting media erases what
-derives from it there too, and nothing else: versions of a document are followed within the stretch they were set aside in.
+derives from it there too, and nothing else: a document's versions lose only the lines that came of it, followed
+within the stretch they were set aside in.
 
 - State, visitors and the clock: `partition_states`, `partition_state_rows`, `partition_cognition`.
   Visitors, their standing instructions, what they hold, private pieces and the decks they came from, offers and
@@ -100,10 +101,12 @@ derives from it there too, and nothing else: versions of a document are followed
   `actor_activation_policies`, `actor_activations`.
 - Perceptions and feeds: `perception_cursors`.
 - Rule firings: `rule_firings`, `rule_pass_cursors`. A firing's id names the line, so the same firing on
-  the new one is another.
+  the new one is another. A pass over rules or perceptions that an undo overtakes records nothing, and a
+  firing set aside runs no command.
 - Conversations: `conversation_sessions`. One the undo reaches into is closed with its words kept, and
   the next Talk starts afresh. An answer still coming to words that were taken back is never said: the
-  Talk gets `reply: null`, and so does the same Talk sent again.
+  Talk gets `reply: null`, and so does the same Talk sent again. A prompt put together before an undo is put
+  together again before a model reads it.
 - Media: `media_writings`. A moderator still reads the words taken back.
 
 **Follows by being derived or cut.** `snapshots` and `snapshot_cognition` that hold taken-back events are

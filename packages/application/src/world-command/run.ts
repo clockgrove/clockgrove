@@ -174,6 +174,7 @@ export async function runWorldCommand(
     projectionDelta: null,
     ...(request.writing && { writing: request.writing }),
     ...(request.byActor && { byActor: true }),
+    ...(request.ruleFiringId && { ruleFiringId: request.ruleFiringId }),
   };
   const fields = command.payload;
   const recipientId = command.attribution.effectiveActorId;

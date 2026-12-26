@@ -73,8 +73,14 @@ export async function readLine(
     "SELECT line::text AS line FROM clockgrove.undo_lines WHERE tenant_id = $1 AND timeline_id = $2 AND line > 0",
     [scope.tenantId, scope.timelineId],
   );
-  const line = (rows[0] as { readonly line: string } | undefined)?.line;
-  return line === undefined ? scope.timelineId : `${scope.timelineId}/line/${line}`;
+  return lineName(scope.timelineId, (rows[0] as { readonly line: string } | undefined)?.line);
+}
+
+/** `readLine`'s name for a line by its number, which a town and a world never taken back lack or have as 0. */
+export function lineName(timelineId: string, line: string | null | undefined): string {
+  return line === undefined || line === null || line === "0"
+    ? timelineId
+    : `${timelineId}/line/${line}`;
 }
 
 /** Whether the caller has an act to take back in this world now (`docs/protocols/undo.md`). */

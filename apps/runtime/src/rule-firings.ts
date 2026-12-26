@@ -11,6 +11,7 @@ import {
   physicalSources,
   plainValue,
   type RuleFiringCommand,
+  RuleFiringTakenBackError,
   replayToSequence,
   replayVisitorEvent,
   ruleCommandId,
@@ -87,6 +88,8 @@ export interface RulePassTarget {
 /** The replayed state at a partition's rule cursor, as a pass that moved the cursor left it. */
 export interface RulePassState {
   readonly scope: WorldPartitionScope;
+  /** The line of history it is of: an undo leaves the state at the same sequence another. */
+  readonly line: string;
   readonly packHash: string;
   readonly coveredSequence: bigint;
   readonly state: WorldState;
@@ -265,6 +268,7 @@ export async function recordCommittedRuleFirings(
     return kept !== undefined &&
       kept.coveredSequence === sequence &&
       kept.packHash === packHash &&
+      kept.line === line &&
       kept.scope.tenantId === tenantId &&
       kept.scope.worldId === worldId &&
       kept.scope.timelineId === timelineId &&
@@ -272,9 +276,9 @@ export async function recordCommittedRuleFirings(
       ? kept
       : undefined;
   };
-  const reach = (state: Omit<RulePassState, "scope" | "coveredSequence">) => {
+  const reach = (state: Omit<RulePassState, "scope" | "line" | "coveredSequence">) => {
     if (owner.reached !== undefined)
-      owner.reached.state = { ...state, scope, coveredSequence: through };
+      owner.reached.state = { ...state, scope, line, coveredSequence: through };
   };
 
   let space: RuntimeScope | undefined;
@@ -284,8 +288,15 @@ export async function recordCommittedRuleFirings(
       if (spaceId === undefined) throw new Error("the rule pass's partition has no space");
       space = { tenantId, worldId, timelineId, spaceId: decodeOpaqueId(spaceId, "SpaceId") };
     }
-    const decided = await owner.submit(space, firing);
-    await settle(firing.firingId, decided.outcome === "rejected", decided.value);
+    try {
+      const decided = await owner.submit(space, firing);
+      await settle(firing.firingId, decided.outcome === "rejected", decided.value);
+      return true;
+    } catch (error) {
+      // The undo's own commit brings the next pass, which starts from the world gone back to.
+      if (error instanceof RuleFiringTakenBackError) return false;
+      throw error;
+    }
   };
   const settle = async (firingId: string, rejected: boolean, value: unknown) => {
     await owner.beforeSettle?.();
@@ -314,7 +325,7 @@ export async function recordCommittedRuleFirings(
       continue;
     }
     const intent = pending.intent as { commandType: string; command: unknown };
-    await run({
+    const ran = await run({
       firingId: decodeRuleFiringId(pending.firingId),
       triggerCommandId: decodeOpaqueId(pending.triggerCommandId, "CommandId"),
       commandType: intent.commandType,
@@ -323,15 +334,17 @@ export async function recordCommittedRuleFirings(
         perceived: causeOf(pending.trigger.perceived as Record<string, unknown>),
       }),
     });
+    if (!ran) return { continue: false };
   }
   if (pendingPage.length === RULE_PASS_PENDING) return { continue: true };
 
+  // Before anything the pass goes by is read: what it then records holds only while the world is on this line.
+  const { line, cursor: stored } = await store.start(authorization, scope);
   const { branch, authored: hasAuthoredRules } = await new PostgreSqlBranchTimelines(client, {
     artifacts,
     decodeResource,
   }).ruleSources(authorization, scope);
-  const cursor = (await store.cursor(authorization, scope)) ??
-    branch?.cursor ?? { coveredSequence: 0n, carry: {} };
+  const cursor = stored ?? branch?.cursor ?? { coveredSequence: 0n, carry: {} };
   const { carry, coveredSequence: covered } = cursor;
   const held =
     carry.held === undefined
@@ -390,7 +403,7 @@ export async function recordCommittedRuleFirings(
   const through = command.at(-1)?.partitionSequence ?? (emptyChunk ? covered : to);
   if (commandId === undefined) {
     if (through === covered) return { continue: false };
-    const moved = await store.record(authorization, scope, cursor, through, carry, []);
+    const moved = await store.record(authorization, scope, line, cursor, through, carry, []);
     return { continue: moved === "recorded" && through < to };
   }
   const kernelEvents = command
@@ -431,7 +444,7 @@ export async function recordCommittedRuleFirings(
       owner.reached?.state?.packHash,
     ),
   ) => {
-    const moved = await store.record(authorization, scope, cursor, through, carry, []);
+    const moved = await store.record(authorization, scope, line, cursor, through, carry, []);
     if (moved === "recorded" && kept) reach({ ...kept, state: afterCommand(kept.state) });
     return { continue: moved === "recorded" && through < to };
   };
@@ -594,7 +607,6 @@ export async function recordCommittedRuleFirings(
   let heldGroup: RuleHeldGroup | undefined;
   const firings: RuleFiringDraft[] = [];
   const emitting: RuleFiringCommand[] = [];
-  let line: string | undefined;
   for (let call = 0; ; call += 1) {
     if (call === RULE_PASS_CALLS) throw new Error("rule evaluation did not converge");
     const evaluationInput = {
@@ -622,7 +634,6 @@ export async function recordCommittedRuleFirings(
       throw new Error(`rule evaluation refused at ${outcome.error.path}: ${outcome.error.code}`);
     const result = outcome.result;
     let next = 0;
-    if (result.trace.length > 0) line ??= await store.line(authorization, scope);
     for (const entry of result.trace) {
       const rule = declared.get(`${entry.ruleId}@${entry.ruleVersion}`);
       if (rule === undefined) throw new Error("a trace entry names no installed rule");
@@ -639,7 +650,7 @@ export async function recordCommittedRuleFirings(
         const firingId = decodeRuleFiringId(
           ruleFiringId({
             worldId,
-            timelineId: line!,
+            timelineId: line,
             ruleId: entry.ruleId,
             ruleVersion: entry.ruleVersion,
             triggerKey,
@@ -709,6 +720,7 @@ export async function recordCommittedRuleFirings(
   const recorded = await store.record(
     authorization,
     scope,
+    line,
     cursor,
     through,
     {
@@ -738,7 +750,7 @@ export async function recordCommittedRuleFirings(
   );
   if (recorded === "moved") return { continue: false };
   reach({ packHash, state: after, ...(perception && { perception }) });
-  for (const firing of emitting) await run(firing);
+  for (const firing of emitting) if (!(await run(firing))) return { continue: false };
   return { continue: through < to || heldGroup !== undefined };
 }
 

@@ -3425,7 +3425,7 @@ BEGIN
             'enabled', setting.enabled) ORDER BY setting.rule_id), '[]')
         FROM (SELECT DISTINCT ON (coalesce(payload->>'ruleId','')) payload->>'ruleId' AS rule_id,
                 (payload->>'enabled')::boolean AS enabled
-              FROM clockgrove.journal_events WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_timeline
+              FROM clockgrove.events WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_timeline
                 AND event_type='RuleControlChanged'
               ORDER BY coalesce(payload->>'ruleId',''), journal_position DESC) AS setting),
       'incomplete', (SELECT coalesce(jsonb_agg(head.partition_id ORDER BY head.partition_id),'[]')
@@ -3438,7 +3438,7 @@ BEGIN
           OR (EXISTS (SELECT 1 FROM clockgrove_birth.pack_installations install
               JOIN clockgrove_birth.pack_artifact_resources resource USING (tenant_id,pack_id,pack_version)
               WHERE install.tenant_id=p_tenant AND install.world_id=p_world AND resource.resource_kind='rules')
-            AND EXISTS (SELECT 1 FROM clockgrove.journal_events event
+            AND EXISTS (SELECT 1 FROM clockgrove.events event
               WHERE event.tenant_id=p_tenant AND event.world_id=p_world AND event.timeline_id=p_timeline
                 AND event.partition_id=head.partition_id AND event.partition_sequence > coalesce(cursor.covered_sequence,0)
                 AND event.event_type=ANY(p_kernel_events))))),
@@ -3474,7 +3474,7 @@ BEGIN
       'policy', (SELECT coalesce(jsonb_agg(to_jsonb(policy)), '[]') FROM (
         SELECT state.clock_policy, state.fork_clock_policy, birth.clock_policy AS genesis_clock_policy,
                state.simulation_time::text AS simulation_time,
-               (SELECT event.payload FROM clockgrove.journal_events AS event
+               (SELECT event.payload FROM clockgrove.events AS event
                  WHERE event.tenant_id = state.tenant_id AND event.timeline_id = state.timeline_id
                    AND event.partition_id = state.partition_id AND event.event_type = 'ClockPolicyChanged'
                  ORDER BY event.partition_sequence DESC LIMIT 1) AS journal_clock_event

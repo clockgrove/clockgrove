@@ -258,6 +258,7 @@ it("replays a deletion to a world without the thing, and an undeleted world byte
       ))!;
       reached.state = {
         scope,
+        line: scope.timelineId,
         packHash: packContentHash,
         coveredSequence: whole.head,
         state: whole.state,

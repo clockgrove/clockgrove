@@ -850,7 +850,7 @@ it("journals pickup, carrying and drop under the installed policies and replays 
         packHash,
         ports,
       );
-      reached.state = { scope, packHash, coveredSequence, state };
+      reached.state = { scope, line: scope.timelineId, packHash, coveredSequence, state };
       const through = placed.events[0]!.partitionSequence;
       expect(await pass(through)).toEqual({ continue: false });
       expect(reached.state.coveredSequence).toBe(through);

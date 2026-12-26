@@ -3,7 +3,8 @@
 // test-claim: Every table that holds something of a world is listed in docs/protocols/undo.md, those that go back are the ones the
 //  database restores, and no rule on them stands in an undo's way. An erasure ends undo from the moment it is due, and takes what
 //  undo set aside of the erased thing, and no more. News that was taken back is not told, and a signal stays charged only once
-//  a post of it was delivered. A turn is part of the words it answers only as the record shows. An undo runs nothing of its
+//  a post of it was delivered, registered address or none. A preview starts from the rules in play, and a prompt read before
+//  an undo is read again. A turn is part of the words it answers only as the record shows. An undo runs nothing of its
 //  caller's as the schema's owner, drops what anyone sent after the act, and counts what went outside the world since.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -73,8 +74,13 @@ it("names what an undo does with every store of a world", async () => {
       ["rule_firings", { trigger: "perceived:seen:1" }],
       ["document_change_sets", { change_set_id: "read", run_id: "run-1" }],
       ["document_change_sets", { change_set_id: "after", run_id: "run-2" }],
+    ];
+    // The run's line goes from every version of its stretch that has it, and what it took the place of is back.
+    // A later version somebody wrote anew has nothing of it.
+    const versions: [string, object, number?][] = [
       ["actor_document_versions", diary(2, "read", "4"), 1],
       ["actor_document_versions", { ...diary(3, "after", "5"), content: "- read\n- after" }, 1],
+      ["actor_document_versions", diary(4, "anew", "6"), 1],
     ];
     const others: [string, object, number?][] = [
       ["media_writings", { object_id: "brought.letter", words: "stays" }],
@@ -87,7 +93,7 @@ it("names what an undo does with every store of a world", async () => {
       INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line, taken_back_at)
         SELECT ${A}, 'timeline-a', one ->> 0, one -> 1, coalesce((one ->> 2)::integer, 0),
                CASE one ->> 2 WHEN '1' THEN '2026-01-07Z' ELSE '2026-01-03Z' END::timestamptz
-          FROM jsonb_array_elements('${JSON.stringify([...aside, ...others])}') AS one`);
+          FROM jsonb_array_elements('${JSON.stringify([...aside, ...versions, ...others])}') AS one`);
     // What the run noted was read by another, whose prompt is erased too. One that read the other second version is left.
     const read = (run: string, at: string, source: string, sourceId: string, version: number) =>
       sql(`SET session_replication_role = replica;
@@ -108,10 +114,13 @@ it("names what an undo does with every store of a world", async () => {
     const left = await sql(`SELECT json_agg(json_build_array(store, held) ORDER BY entry_id)
       FROM clockgrove.taken_back_rows WHERE timeline_id = 'timeline-a'`);
     // A change set says who wrote and when, not what.
-    expect(JSON.parse(left)).toEqual(
-      [...aside.filter(([s]) => s === "document_change_sets"), ...others].map((row) =>
-        row.slice(0, 2),
-      ),
+    const cleaned = ["- before", "- before\n- after", "- anew"];
+    expect(JSON.parse(left)).toMatchObject(
+      [
+        ...aside.filter(([store]) => store === "document_change_sets"),
+        ...versions.map(([store, held], n) => [store, { ...held, content: cleaned[n] }]),
+        ...others,
+      ].map((row) => row.slice(0, 2)),
     );
 
     // The second event is taken back. Every post of one signal of it failed, and an address registered since was never
@@ -138,9 +147,22 @@ it("names what an undo does with every store of a world", async () => {
         INSERT INTO clockgrove.member_news_addresses (tenant_id, world_id, timeline_id, principal_id, space_id, address, subscription_id, sealed, signal_id, attempt_at)
           SELECT ${member(who)}, 'space-a', repeat(n::text, 64), n::text, '', signal, CASE WHEN signal IS NOT NULL THEN statement_timestamp() END
             FROM (VALUES (1, ${who === sent ? "'signal'" : "NULL"}), (2, NULL)) AS own(n, signal)`);
+    // Where the last address is gone the place is too, and signals nobody was sent: one of the event taken back, one not.
+    await sql(`INSERT INTO clockgrove.member_news_signals (tenant_id, world_id, timeline_id, principal_id, event_id, version, decision, space_id, told)
+        SELECT ${member(sent)}, told, 1, '{"status": "approved"}', 'space-gone', jsonb_build_object('friend', jsonb_build_object('eventId', told))
+          FROM unnest(ARRAY['${first}', '${second}']) AS told`);
+    // A rule is turned off by the second event: a preview made now starts with it off, and one made after the undo doesn't.
+    const controls = () =>
+      sql(`SET session_replication_role = replica; BEGIN;
+        SET LOCAL app.tenant_id = 'tenant-a'; SET LOCAL app.principal_id = 'system:world:world-a';
+        UPDATE clockgrove.journal_events SET event_type = 'RuleControlChanged', payload = '{"ruleId": "rule", "enabled": false}'
+          WHERE event_id = '${second}';
+        SELECT clockgrove.fork_barrier(${A}, 'timeline-a', '{}') #> '{cut,ruleBaseline,controls}'; ROLLBACK`);
+    expect(await controls()).toContain('[{"ruleId": "rule", "enabled": false}]');
     await sql(`INSERT INTO clockgrove.taken_back (tenant_id, world_id, timeline_id, partition_id, after_sequence, through_sequence)
         VALUES (${A}, 'timeline-a', 'partition-a', 1, 2);
       SELECT clockgrove.reconcile_news(${A}, 'timeline-a')`);
+    expect(await controls()).toContain("[]");
     // What a sweep that was under way had found comes too late.
     for (const who of [unsent, sent]) {
       await as(
@@ -155,13 +177,26 @@ it("names what an undo does with every store of a world", async () => {
     }
     const told =
       await sql(`SELECT json_object_agg(p.principal_id, json_build_array(p.waiting, p.looked_through,
-        (SELECT json_agg(s.event_id) FROM clockgrove.member_news_signals s WHERE s.principal_id = p.principal_id),
+        (SELECT json_agg(s.event_id ORDER BY s.event_id) FROM clockgrove.member_news_signals s WHERE s.principal_id = p.principal_id),
         (SELECT count(a.signal_id) FROM clockgrove.member_news_addresses a WHERE a.principal_id = p.principal_id)))
       FROM clockgrove.member_news_places p`);
     expect(JSON.parse(told)).toEqual({
       [unsent]: [JSON.parse(news(first)), 0, null, 0],
-      [sent]: [{}, 2, ["signal"], 0],
+      [sent]: [{}, 2, [first, "signal"], 0],
     });
+
+    // A turn's context read before an undo is read again: what went back may be in it, and no run would say so.
+    const outdated = (then: string) =>
+      sql(`SET app.tenant_id = 'tenant-a'; SET app.principal_id = 'principal-a';
+        SET app.privacy_ceiling = '{"version": 1, "allowedCategories": ["conversation"]}';
+        BEGIN; CREATE TEMP TABLE seen AS SELECT clockgrove.prompt_epoch(${A}) AS epoch; ${then};
+        SELECT 'outdated ' || clockgrove.prompt_outdated(${A}, epoch, 'none') FROM seen; ROLLBACK`);
+    expect(await outdated("SELECT 1")).toContain("outdated false");
+    expect(
+      await outdated(
+        "UPDATE clockgrove.undo_lines SET line = line + 1 WHERE timeline_id = 'timeline-a'",
+      ),
+    ).toContain("outdated true");
   });
 }, 60_000);
 

@@ -53,6 +53,7 @@ import {
   NO_METRICS,
   PartitionStateIntegrityError,
   RefereePrepared,
+  RuleFiringTakenBackError,
   readsPossessions,
   recordMetric,
   standingIn,
@@ -570,7 +571,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         const control =
           isClockCommand(type) || isRuleControlCommand(type) || type === MEDIA_WITHDRAWAL;
         const ready = await this.client.query(
-          `SELECT timeline.kind${control ? `, ${DECLARES_GAMES_SQL} AS declares_games` : ""} FROM clockgrove.worlds AS world
+          `SELECT timeline.kind${control ? `, ${DECLARES_GAMES_SQL} AS declares_games` : ""}${request.ruleFiringId ? ", clockgrove.firing_in_play($1, $3, $4) AS in_play" : ""} FROM clockgrove.worlds AS world
             JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id)
             WHERE world.tenant_id = $1 AND world.world_id = $2 AND timeline.timeline_id = $3
               AND world.lifecycle_status = 'ready' AND timeline.state = 'active'
@@ -579,10 +580,17 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             request.authorization.tenantId,
             request.command.target.worldId,
             request.command.target.timelineId,
+            ...(request.ruleFiringId ? [request.ruleFiringId] : []),
           ],
         );
         if (ready.rows.length !== 1) throw new JournalRouteNotFoundError(route.partitionId);
-        const { kind, declares_games: declaresGames } = record(ready.rows[0], "ready timeline");
+        const {
+          kind,
+          declares_games: declaresGames,
+          in_play: inPlay,
+        } = record(ready.rows[0], "ready timeline");
+        if (request.ruleFiringId && inPlay !== true)
+          throw new RuleFiringTakenBackError(request.ruleFiringId);
         physicalBranch = kind === "branch";
         if (physicalBranch && request.command.type === "world.advance") {
           const { rows } = await this.client.query(

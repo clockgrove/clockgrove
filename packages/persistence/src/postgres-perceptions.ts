@@ -505,7 +505,8 @@ export class PostgreSqlPerceptionStore {
 
   /**
    * In one transaction under the world owner's raised ceiling: locks the cursor row (inserting it at 0
-   * when absent). When its `covered_sequence` is not `from`, writes nothing and answers "moved".
+   * when absent). When its `covered_sequence` is not `from`, or a command perceived was taken back
+   * (`docs/protocols/undo.md`), writes nothing and answers "moved".
    * Otherwise records each perception once, at its actor's next sequence, and each episode a
    * perception formed once, after the episode validator admits it (`EpisodeRefusedError` otherwise,
    * with nothing committed), and each belief revision once with its belief's current-belief row
@@ -553,11 +554,20 @@ export class PostgreSqlPerceptionStore {
         [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
       );
       const locked = await this.client.query(
-        `SELECT covered_sequence::text AS covered_sequence FROM clockgrove.perception_cursors
-            WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3 FOR UPDATE`,
-        [scope.tenantId, scope.timelineId, scope.partitionId],
+        `SELECT at.covered_sequence::text AS covered_sequence, still.in_play
+           FROM (SELECT clockgrove.commands_in_play($1, $2, $4::text[]) AS in_play OFFSET 0) AS still
+           CROSS JOIN clockgrove.perception_cursors AS at
+          WHERE at.tenant_id = $1 AND at.timeline_id = $2 AND at.partition_id = $3 FOR UPDATE OF at`,
+        [
+          scope.tenantId,
+          scope.timelineId,
+          scope.partitionId,
+          [...new Set(perceptions.map((row) => row.commandId))],
+        ],
       );
       if (coveredSequence(locked.rows) !== from) return "moved";
+      // What was perceived of an act taken back meanwhile is not learned in the world gone back to.
+      if ((locked.rows[0] as { in_play: boolean }).in_play !== true) return "moved";
 
       const lockedActors = new Set<string>();
       // Perceptions and relationship revisions go in many to a statement, in order. An episode or a
