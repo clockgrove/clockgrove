@@ -67,6 +67,7 @@ function together(parts: readonly (object | undefined)[]): Record<string, unknow
 const lighthouseFor = {
   facts: said.flatMap(({ facts = [] }) => facts),
   stacks: Object.assign({}, ...said.map(({ stacks }) => stacks)),
+  behavior: together(said.map((one) => one.behavior)),
   policy: (policy: VisitorPolicy) => ({
     ...together(said.map((one) => one.policy)),
     entities: policy.entities.map((item) => ({
