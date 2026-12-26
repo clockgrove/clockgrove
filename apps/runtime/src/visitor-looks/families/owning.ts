@@ -38,7 +38,14 @@ export const owningLookFamily: LookFamily<"owning"> = {
   looks: [
     {
       order: 55,
-      show({ authorization, visitor, view, state, person, sight: { policy, possessions, observer } }) {
+      show({
+        authorization,
+        visitor,
+        view,
+        state,
+        person,
+        sight: { policy, possessions, observer },
+      }) {
         const { spaceId } = view;
         const { personaId, senses } = observer;
         const me = { kind: "persona", personaId } as const;
@@ -71,7 +78,9 @@ export const owningLookFamily: LookFamily<"owning"> = {
               by: found.by,
               ...(yours && { yours }),
               ...(!yours &&
-                !withheldFrom(state, policy.ownership, id, me, actor) && { allowed: true as const }),
+                !withheldFrom(state, policy.ownership, id, me, actor) && {
+                  allowed: true as const,
+                }),
               ...(claim && { lapsesAt: claim.deadline.toString() }),
               ...(notice && { notice }),
             },

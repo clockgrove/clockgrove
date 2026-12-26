@@ -558,7 +558,9 @@ export function gamesView(
           players: open.players.map(({ awarded: _awarded, activeAt: _activeAt, ...player }) =>
             named(player),
           ),
-          invited: open.invited.filter((seat) => !open.sides || (sideId !== undefined && seat.sideId === sideId)).map(named),
+          invited: open.invited
+            .filter((seat) => !open.sides || (sideId !== undefined && seat.sideId === sideId))
+            .map(named),
           ...(open.sides && {
             sides: open.sides.map(({ id, name, capacity, departure, holds }) => ({
               id,
