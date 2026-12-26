@@ -163,15 +163,15 @@ function standingOf(turn: HeardTurn, script: readonly ScriptLine[]) {
       const earlier = turn.earlier.find(matches);
       // Keep the listener's own phrase. A change can arrive without either adjoining look.
       const words = current?.text ?? earlier?.text ?? sound;
-      const text = exit && words === sound ? `${words} (from ${exit})` : words;
+      const text = exit && words === sound ? `${words} (${exit})` : words;
       for (const span of spans) {
         const atChange = told.find(
           (entry) => entry.line === (span.until ?? span.from) && matches(entry),
         );
         const distanceM =
-          (span.until === undefined ? current : atChange)?.distanceM ??
-          earlier?.distanceM ??
-          atChange?.distanceM;
+          span.until === undefined && current
+            ? current.distanceM
+            : (atChange?.distanceM ?? earlier?.distanceM);
         standing.push({
           sound,
           text,

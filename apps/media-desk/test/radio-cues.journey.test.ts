@@ -1,9 +1,9 @@
 // test-tier: 0
-// test-seconds: 10
+// test-seconds: 24
 // test-claim: The listener's hearing and successful acts reach the mixed clip, including a
 //  dark move, a named direction and an extra delivery only where a standing sound stops.
 import { mixScene } from "@clockgrove/assetgrove-make";
-import { decodePrivateGameAnswer } from "@clockgrove/client";
+import { decodePrivateGameAnswer, decodeWorldLook } from "@clockgrove/client";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,
@@ -107,21 +107,32 @@ it("mixes at the distance of the listener's own hearing", async () => {
 });
 
 it("names directions in words and keeps vertical and front/back sounds centered", async () => {
-  const { post, mixes } = await radioDesk();
+  const { client, mixes } = await radioDesk();
+  client.sound(true);
   const heard = ["north", "south", "up", "down"].map((exit) => ({
     sound: "A low hum",
     text: "A low hum",
     exit,
+    distanceM: 3,
   }));
-  const { body } = await post("/ambience", { answer: answer(1, "Hall", { heard }) });
-  expect(body.transcript.map((line: { name: string }) => line.name)).toEqual(
-    expect.arrayContaining([
-      "A low hum (from north)",
-      "A low hum (from south)",
-      "A low hum (from up)",
-      "A low hum (from down)",
-    ]),
+  const look = decodeWorldLook({
+    spaceId: "hall",
+    name: "Hall",
+    description: "Bare.",
+    entities: [],
+    exits: [],
+    heard,
+  });
+  const clip = await client.worldPlace({ look });
+  if (!clip || !("transcript" in clip)) throw new Error("No ambience");
+  expect(clip.transcript).toEqual(
+    expect.arrayContaining(
+      ["north", "south", "up", "down"].map((direction) =>
+        expect.objectContaining({ name: `A low hum (${direction})` }),
+      ),
+    ),
   );
+  expect(mixes[0]!.parts.every((part) => part.distanceM === 3)).toBe(true);
   expect(mixes[0]!.parts.every((part) => part.pan === 0)).toBe(true);
 });
 

@@ -13,7 +13,6 @@ import {
   decodePerformed,
   decodePrivateGamePerson,
 } from "./private-games.js";
-
 import type { VisitorAction, VisitorCommandResult } from "./visitor-commands.js";
 
 const fields = fieldsAt("worldTurn");

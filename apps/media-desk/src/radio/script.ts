@@ -102,5 +102,5 @@ export function panOf(exit: string | undefined): number {
     nw: -0.5,
     sw: -0.5,
   };
-  return pans[name] ?? 0;
+  return Object.hasOwn(pans, name) ? (pans[name] ?? 0) : 0;
 }
