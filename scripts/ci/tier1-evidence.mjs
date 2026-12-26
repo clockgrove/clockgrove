@@ -88,10 +88,12 @@ export async function runTier1() {
     rmSync(directory, { recursive: true, force: true });
     mkdirSync(directory, { recursive: true });
   }
-  const versions = await captureVersions();
-  writeFileSync(
-    path.join(root, ".tier1-evidence/versions.json"),
-    JSON.stringify({ root, versions }),
+  // Beside the suites, which need none of it.
+  const recorded = captureVersions().then((versions) =>
+    writeFileSync(
+      path.join(root, ".tier1-evidence/versions.json"),
+      JSON.stringify({ root, versions }),
+    ),
   );
   const environment = { ...process.env, CLOCKGROVE_TEST_TIER: "1" };
   const run = (args) =>
@@ -134,6 +136,7 @@ export async function runTier1() {
       "--reporter=json",
       `--outputFile=${path.join(root, ".tier1-evidence/runtime.json")}`,
     ]),
+    recorded,
   ]);
   return packages || runtime;
 }
