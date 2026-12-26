@@ -123,7 +123,12 @@ export async function playWorld(directory: string) {
       tenantId,
       principalId: identity.principalId,
       callerKind: "person",
-      authentication: { method: "issuer-token" },
+      authentication: {
+        method: "issuer-token",
+        issuer: "local-play",
+        authenticatedAt: 0,
+        expiresAt: 1,
+      },
       privacyCeiling,
     } as const;
     const rawCommand = {

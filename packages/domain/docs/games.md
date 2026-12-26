@@ -12,7 +12,7 @@ view), `packages/application/src/world-command/games.ts` (what follows from an a
 
 ## State and events
 
-`WorldState.games` is absent until a game starts. It holds how often each declared game has started, the
+`WorldState.games` is absent until a game starts. It holds how often each game has started, the
 `open` games with their players, scores and invitations, the last 32 `ended`, the last 64 `tables` of scores
 carried across games, and `over`, the game whose ending stopped the world. A table still running that is
 no longer among the 64 is found in the journal by its `key`, the hash of its game and players, when its
@@ -95,7 +95,7 @@ The receipt of the act that brought it about does not say so: only those who may
 `POST /v1/runtime/visitors/games`, or the guests' `shared_games`, answers one visitor with
 `{playing, ended, invitations, mayStart, over}`. Each game in `playing` has its players (`you` marks the one
 asking), `turn`, `score`, any `tests` of skill and `endsWhen`: each declared ending with its condition `when` and `who` it must hold
-for, giving up with the number of players it needs (`fewerThan`), and agreeing. `turn` names the next player in alternating play and is null otherwise.
+for, giving up with the number of players it needs (`fewerThan`), and agreeing. `turn` names the next alternating player or is null.
 
 Players act with `visitor.commons`: `game-start {game}`, `game-invite {gameId, personaId}`, and `game-join`,
 `game-give-up` and `game-agree` with `{gameId}`. Refusals: `unknown-game`, `not-allowed`, `already-playing`,

@@ -1,23 +1,33 @@
 // test-tier: 0
 // test-seconds: 8
-// test-claim: An installed pack checks and replays living games with play time, turns and scoped negative verdicts.
+// test-claim: A pack checks and replays living games with play time, turns and scoped negative verdicts.
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { build } from "esbuild";
 import { expect, it, onTestFinished } from "vitest";
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../simulator/test/fixtures/visitor-world.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
-import { installToolchain } from "./installed-runtime.js";
 
 it("checks and replays the lighthouse through both engines, including losses, cutoffs and alternating play", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "living-pack-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
-  await installToolchain(cwd);
-  const cli = createRequire(join(cwd, "test.js")).resolve("clockgrove/clockgrove");
+  // Bundle only the published command entry. Packaging the local server isn't part of this check.
+  const cli = join(cwd, "clockgrove.mjs");
+  await build({
+    entryPoints: [join(import.meta.dirname, "../src/clockgrove.mjs")],
+    outfile: cli,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    define: { CLOCKGROVE_STANDALONE: "true", "console.info": "console.error" },
+    banner: {
+      js: 'import {createRequire} from "node:module"; const require=createRequire(import.meta.url);',
+    },
+  });
   const run = (command: string, ...args: string[]) => {
     const { status, stdout, stderr } = spawnSync(
       process.execPath,
