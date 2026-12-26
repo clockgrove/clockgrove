@@ -402,13 +402,6 @@ it("keeps a body live, removes it from play or follows a named friend under the 
     await world.join("ada");
     await world.join("bo");
     if (mode === "out") {
-      await world.act("bo", "visitor.mobility", {
-        action: { kind: "pickup", objectId: "beacon.hammer" },
-      });
-      expect(world.thing("beacon.hammer")?.heldBy).toEqual({
-        kind: "persona",
-        personaId: PLAYERS.bo,
-      });
       await world.play(LIFT_PLAYTEST.ask);
       await world.play(LIFT_PLAYTEST.accept);
       expect(world.lifts()).toMatchObject([{ up: true }]);
@@ -417,7 +410,6 @@ it("keeps a body live, removes it from play or follows a named friend under the 
     const bo = world.body("bo")!;
     expect(bo.steppedOut?.mode).toBe(mode);
     if (mode === "out") {
-      expect(world.thing("beacon.hammer")?.heldBy).toBeUndefined();
       expect(world.lifts()).toBeUndefined();
       expect(visitorView(world.state(), world.body("ada")!, []).beside).toEqual([]);
       expect(
@@ -439,6 +431,17 @@ it("keeps a body live, removes it from play or follows a named friend under the 
     expect(world.body("bo")?.steppedOut).toBeUndefined();
     expect(world.body("bo")?.standing).toBeUndefined();
     expect(world.body("bo")?.spaceId).toBe(mode === "follow" ? "beacon.gallery" : "beacon.hall");
+    if (mode === "out") {
+      await world.act("bo", "visitor.mobility", {
+        action: { kind: "pickup", objectId: "beacon.hammer" },
+      });
+      expect(world.thing("beacon.hammer")?.heldBy).toEqual({
+        kind: "persona",
+        personaId: PLAYERS.bo,
+      });
+      world.stepOut();
+      expect(world.thing("beacon.hammer")?.heldBy).toBeUndefined();
+    }
   }
 });
 
