@@ -734,7 +734,8 @@ it("takes a player out of the world wherever they walked to, and what they gave 
     }
     let acts = 0;
     const act = async (index: number, type: string, fields: object) => {
-      const [key, revision] = [`act-${++acts}`, await played.revisionOf(index)];
+      const key = `act-${++acts}`;
+      const revision = type === "mobility" ? await played.revisionOf(index) : undefined;
       await done(live.submit(room(index), key, `visitor.${type}`, fields, revision, "other"));
       await deliver();
     };
@@ -746,7 +747,12 @@ it("takes a player out of the world wherever they walked to, and what they gave 
     await deliver();
     expect((await where())[coin(0)]).toBe(room(2));
 
-    for (let step = 0; step < 2; step += 1) await act(0, "move", { exit: "on" });
+    await act(0, "move", { exit: "on" });
+    // Their needs run on the clock meanwhile, which each place keeps by itself.
+    await done(played.clock(0, "run", { type: "ResumeWorld" }));
+    await deliver();
+    await live.ask("visitors/look", room(0), {});
+    await act(0, "move", { exit: "on" });
     // The world has room for no more, wherever they are.
     const full = { refusal: { code: "world-full" } };
     expect((await live.submit(room(0), "full", "visitor.join", {})).value).toMatchObject(full);
@@ -758,6 +764,10 @@ it("takes a player out of the world wherever they walked to, and what they gave 
     const members = await sql(`SELECT count(*) FROM clockgrove.world_memberships
       WHERE principal_id = 'other' AND revoked_at IS NULL`);
     expect([status, bodies, members]).toEqual([200, "0", "0"]);
+    await done(played.clock(0, "stop", { type: "PauseWorld" }));
+    await deliver();
+    for (const [mismatches] of await played.replay(await played.records()))
+      expect(mismatches).toEqual([]);
   });
 }, 60_000);
 
