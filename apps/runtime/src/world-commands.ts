@@ -25,6 +25,7 @@ import {
   denyDecision,
   encodeCanonicalNode,
   executeEcologyControl,
+  executeGameDeadline,
   executeMediaWithdrawal,
   executeRuleCommand,
   executeStanceAnswer,
@@ -769,11 +770,18 @@ type ClockRun = Readonly<{
 /** The clock facts an alarm plan reads: the clock owner's row, or a place memory's. */
 type AlarmFacts = Pick<
   ClockOwnerState,
-  "policy" | "horizon" | "nextDueAt" | "continuation" | "simulationTime" | "previewStopped"
+  | "policy"
+  | "horizon"
+  | "gameDeadline"
+  | "nextDueAt"
+  | "continuation"
+  | "simulationTime"
+  | "previewStopped"
 >;
 
 /** An alarm's next time. */
 export interface AlarmPlan {
+  readonly gameDeadline?: bigint;
   readonly policyVersion: bigint;
   readonly nextAlarmAt: number | null;
   readonly previewStopped?: true;
@@ -785,6 +793,15 @@ export interface AlarmPlan {
 
 /** When the native alarm fires next, from the clock facts and the wall time. */
 function alarmPlanOf(owner: AlarmFacts, wallTime: bigint): AlarmPlan {
+  const plan = simulationAlarm(owner, wallTime);
+  const deadline = owner.gameDeadline;
+  if (!owner.policy.running || owner.previewStopped || owner.continuation || deadline == null)
+    return plan;
+  const at = Number(deadline < 8_640_000_000_000_000n ? deadline : 8_640_000_000_000_000n);
+  return { ...plan, gameDeadline: deadline, nextAlarmAt: Math.min(plan.nextAlarmAt ?? at, at) };
+}
+
+function simulationAlarm(owner: AlarmFacts, wallTime: bigint): AlarmPlan {
   const { policy, nextDueAt } = owner;
   // Where time moves with play, only what the last act left to live through is ever due: all of it,
   // also the stretch after its last deadline (`livePlayed`).
@@ -2725,6 +2742,34 @@ export class PostgreSqlCommandOwner {
       throw new WorldCatchingUpError();
   }
 
+  /** Run outside place batching after the alarm has re-read the committed clock. */
+  async expireGames(scope: RuntimeScope, owner: ClockOwnerState, ownerGeneration: bigint) {
+    const { authorization, gameDeadline } = owner;
+    if (gameDeadline == null) throw new TypeError("missing game deadline");
+    return executeGameDeadline(
+      {
+        authorization,
+        target: scope,
+        route: { partitionId: owner.partitionId, spaceId: scope.spaceId, streamId: owner.streamId },
+      },
+      owner.revision,
+      gameDeadline,
+      {
+        journal: new PostgreSqlWorldCommandJournal(
+          this.client,
+          this.notifier,
+          {},
+          undefined,
+          { routingEpoch: owner.routingEpoch, authorityEpoch: owner.routingEpoch },
+          owner.policy.version,
+          ownerGeneration,
+          this.metrics,
+        ),
+        ...this.behaviorPorts(authorization, scope),
+      },
+    );
+  }
+
   /** One due-work command under the owner's generation and policy version: what the alarm runs. */
   private dueWorkStep(
     owner: ClockOwnerState,
@@ -3242,7 +3287,7 @@ export class PostgreSqlCommandOwner {
             ? { ...plan, policyVersion: earliest.policyVersion }
             : earliest,
         );
-    const owner = await this.reader.clockOwner(scope, ownerGeneration);
+    const owner = await this.reader.clockOwner(scope, ownerGeneration, undefined, undefined, true);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
     read?.(owner);
     return alarmPlanOf(owner, wallTime);

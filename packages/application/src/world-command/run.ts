@@ -239,20 +239,14 @@ export async function runWorldCommand(
         if (unread && locked.declaresGames !== false && !locked.physicalBranch)
           throw new GamesUnreadError();
         const began = headOf(locked).simulationTime;
+        const clock = request.trustedWallTime ?? ports.wallTime;
+        let sampled: bigint | undefined;
+        const wallTime = clock && (() => (sampled ??= clock()));
         const settled = (step: WorldCommandAppend) =>
           withHoldings(
             journalRequest,
             locked,
-            withGames(
-              journalRequest,
-              locked,
-              step,
-              games,
-              mayStop,
-              perceived,
-              began,
-              request.trustedWallTime ?? ports.wallTime,
-            ),
+            withGames(journalRequest, locked, step, games, mayStop, perceived, began, wallTime),
             games,
           );
         const anchor = locked.visitorAnchor;
@@ -271,6 +265,9 @@ export async function runWorldCommand(
           return settled(
             runClock(journalRequest, request.clockCommand, request.trustedWallTime(), locked),
           );
+        }
+        if (command.type === "world.game-deadline" && isTrustedId(command.commandId)) {
+          return settled(appendControl(journalRequest, locked, command.type, null));
         }
         if (ruleControl !== undefined) {
           return settled(appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl));
@@ -334,6 +331,7 @@ export async function runWorldCommand(
           visit && anchor !== undefined && equipped
             ? {
                 admitted: visit,
+                ...(wallTime && { wallTime }),
                 installed: equipped,
                 ...(ports.accountEvidence && { accountEvidence: ports.accountEvidence }),
                 referee: ports.referee,
@@ -350,7 +348,16 @@ export async function runWorldCommand(
         );
         const result = settled(
           equipped
-            ? withStanding(journalRequest, locked, step, behavior, equipped, began, perceived)
+            ? withStanding(
+                journalRequest,
+                locked,
+                step,
+                behavior,
+                equipped,
+                began,
+                perceived,
+                wallTime,
+              )
             : step,
         );
         // What followed in the world and its games is in the same public count.

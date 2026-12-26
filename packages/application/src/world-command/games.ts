@@ -223,7 +223,8 @@ export function withGames(
         games: { from, starts },
       }),
     };
-  if (!events.length && !earlier && !tried) return act;
+  if (!events.length && !earlier && !tried && request.command.type !== "world.game-deadline")
+    return act;
   const live = rowChanges && locked.live;
   if (!live && !after) throw new TypeError("an act's state is unavailable to its games");
   const thing = live ? (id: string) => live.thing(id) : thingsOf(versionOf(after!.state));
@@ -250,7 +251,7 @@ export function withGames(
     {
       time,
       ...(gameMoves && { moves: gameMoves }),
-      ...(wallTime && { wallTime }),
+      ...(wallTime && (act.clockPolicy ?? locked.clockPolicy)?.running !== false && { wallTime }),
       present: (who) => {
         const visitor = body(who);
         return visitor !== undefined && isPlaced(visitor) && !visitor.steppedOut;

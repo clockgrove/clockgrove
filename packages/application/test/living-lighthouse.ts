@@ -156,6 +156,7 @@ export async function living(
     type: string,
     payload: object,
     clockPolicy?: TimelineClockPolicy,
+    wallTime = 1000n,
   ) {
     const byCharacter = who === "beacon.pilot";
     const persona = byCharacter ? "nobody" : PLAYERS[who];
@@ -231,7 +232,7 @@ export async function living(
         },
         accountEvidence: ACCOUNT,
         mayStop: async () => privateWorld,
-        wallTime: () => 1000n,
+        wallTime: () => wallTime,
         perception: { policyFor: async () => perception },
         behavior: {
           behaviorFor: async () => pack,
