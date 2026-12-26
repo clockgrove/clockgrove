@@ -27,30 +27,57 @@ function timed(condition: GameCondition): boolean {
 
 // Compare untimed worlds by delays, preserving queue order and the age of needs. Each guest has one body, so its last
 // placement event is attribution only. Keep inventory, discoveries, scores and turns.
-function positionKey({ document }: Position) {
+function positionParts({ document }: Position) {
   const { simulationTime, revision, visitors, entities, ...state } = document.state;
-  if (visitors?.some((v) => v.tiredUntil !== undefined)) return;
-  return canonicalSerialize([
+  return {
     state,
-    entities.map(({ needs, ...entity }) =>
+    entities: entities.map(({ needs, ...entity }) =>
       needs
         ? { ...entity, needs: { ...needs, integratedAt: needs.integratedAt - simulationTime } }
         : entity,
     ),
-    document.schedules.map(
-      ({ dueAt, kind, priority, tieBreakKey, payloadVersion, payload, catchUpClass }) => [
-        dueAt - simulationTime,
+    schedules: document.schedules.map(
+      ({ dueAt, kind, priority, tieBreakKey, payloadVersion, payload, catchUpClass }) => ({
+        remaining: dueAt - simulationTime,
         kind,
         priority,
         tieBreakKey,
         payloadVersion,
         payload,
         catchUpClass,
-      ],
+      }),
     ),
-    visitors?.map(({ placedBy, ...body }) => body),
-    document.randomState,
-  ]);
+    visitors: visitors?.map(({ placedBy, ...body }) => body) ?? [],
+    randomState: document.randomState,
+  };
+}
+
+// Only for explaining a cutoff. Never use this coarser comparison for admission.
+function changingCharacters(queue: Branch[], overflow: Position) {
+  const samples = new Map<string, Map<string, string>>();
+  const changed = new Set<string>();
+  for (const position of [...queue.map((b) => b.position), overflow]) {
+    const { entities, schedules, ...rest } = positionParts(position);
+    const ids = new Set(schedules.map(({ payload }) => payload.objectId));
+    if (!ids.size) continue;
+    const key = canonicalSerialize([
+      rest,
+      entities.filter((e) => !ids.has(e.objectId)),
+      [...ids].sort(),
+    ]);
+    const previous = samples.get(key);
+    const current = new Map<string, string>();
+    for (const id of ids) {
+      const value = canonicalSerialize([
+        entities.filter((e) => e.objectId === id),
+        schedules.filter(({ payload }) => payload.objectId === id),
+      ]);
+      if (previous && previous.get(id) !== value) changed.add(id);
+      current.set(id, value);
+    }
+    if (!previous) samples.set(key, current);
+  }
+  return [...changed];
 }
 
 // A full command and world snapshot per branch make the old compact solver's bound impractical.
@@ -175,18 +202,20 @@ async function check(options: Options): Promise<Outcome> {
       ? succeed(result)
       : failure("NOT_WON", "The walkthrough did not win.", result);
   }
-  const timeMatters =
-    policy.tiredness ||
-    policy.playerNeeds ||
-    world.behavior.utility?.work ||
-    (world.behavior.environment && initial.document.schedules.length) ||
-    policy.commons?.settings.length ||
-    policy.games?.some(
-      (g) =>
-        g.abandonAfterMs !== undefined ||
-        g.endings.some((e) => timed(e.when)) ||
-        g.score?.points.some((p) => timed(p.when)),
-    );
+  const clocks: string[] = [];
+  if (policy.tiredness) clocks.push("tiredness");
+  if (policy.playerNeeds) clocks.push("player needs");
+  if (world.behavior.utility?.work) clocks.push("work schedule");
+  if (world.behavior.environment) clocks.push("environment");
+  for (const process of world.behavior.processes ?? []) clocks.push(`process ${process.id}`);
+  for (const setting of policy.commons?.settings ?? []) clocks.push(`opening hours ${setting.id}`);
+  for (const g of policy.games ?? []) {
+    if (g.abandonAfterMs !== undefined) clocks.push(`abandonment of ${g.id}`);
+    for (const e of g.endings)
+      if (timed(e.when)) clocks.push(`elapsed time in ending ${g.id}/${e.id}`);
+    if (g.score?.points.some((p) => timed(p.when)))
+      clocks.push(`elapsed time in score for ${g.id}`);
+  }
   const movable = new Set(
     initial.document.state.entities
       .filter((e) => ceilingOf(policy, e.archetypeId) !== "anchored")
@@ -208,7 +237,9 @@ async function check(options: Options): Promise<Outcome> {
   const seen = new Map<string, Branch>();
   const winning = new Set<Branch>();
   function admit(position: Position, parent?: Branch, step?: Step) {
-    const key = timeMatters ? undefined : positionKey(position);
+    if (!clocks.length && position.document.state.visitors?.some((v) => v.tiredUntil !== undefined))
+      clocks.push("tiredness");
+    const key = clocks.length ? undefined : canonicalSerialize(positionParts(position));
     let branch = key === undefined ? undefined : seen.get(key);
     if (!branch) {
       if (queue.length >= limit) return false;
@@ -229,7 +260,7 @@ async function check(options: Options): Promise<Outcome> {
   let loss: Step[] | undefined;
   let lostEnding: string | undefined;
   let stopped: string | undefined;
-  let pending: string[] = [];
+  let detail = "";
   let attempts = 0;
   let winTime: string | undefined;
   search: for (const branch of queue) {
@@ -260,9 +291,12 @@ async function check(options: Options): Promise<Outcome> {
       if (!next.position) continue;
       if (!admit(next.position, branch, step)) {
         stopped = "max-positions";
-        pending = [
-          ...new Set(next.position.document.schedules.map(({ payload }) => payload.objectId)),
-        ];
+        if (clocks.length) detail = ` Clock-dependent play: ${clocks.join(", ")}.`;
+        else {
+          const changing = changingCharacters(queue, next.position);
+          if (changing.length)
+            detail = ` Character state or schedule differed for ${changing.join(", ")}.`;
+        }
         continue search;
       }
       advanced = true;
@@ -290,9 +324,6 @@ async function check(options: Options): Promise<Outcome> {
     ...(!stopped && { unreachable: goals.filter((goal) => !reached.has(goal)) }),
   };
   if (stopped) {
-    const detail = pending.length
-      ? ` Pending schedules for ${pending.join(", ")} remained in the search state.`
-      : "";
     return failure(
       "INCOMPLETE",
       `Search stopped before exhausting the listed acts.${detail}`,

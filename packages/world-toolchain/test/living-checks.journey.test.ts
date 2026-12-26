@@ -41,6 +41,9 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       | "loop"
       | "repeating"
       | "changing"
+      | "process"
+      | "environment"
+      | "elapsed"
       | "disconnected"
       | "rules"
       | "timed",
@@ -48,10 +51,10 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     const trap = scenario === "trap";
     const retrieval = scenario === "retrieval";
     const source = await buildVisitorWorldSource();
-    const keeper = scenario === "repeating" || scenario === "changing";
-    const loop = scenario === "loop" || keeper;
-    const corridor = scenario === "timed" || scenario === "disconnected";
-    const cyclic = loop || scenario === "missing" || corridor;
+    const keeper = ["repeating", "changing", "process", "elapsed"].includes(scenario);
+    const loop = ["loop", "repeating", "changing", "elapsed"].includes(scenario);
+    const corridor = ["timed", "disconnected", "environment"].includes(scenario);
+    const cyclic = keeper || loop || scenario === "missing" || corridor;
     if (scenario !== "rules") {
       for (const { path } of source.manifest.rules) delete source.resources[path];
       source.manifest.rules = [];
@@ -61,18 +64,38 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       for (const { path } of source.manifest.cognitiveSeeds) delete source.resources[path];
       source.manifest.cognitiveSeeds = [];
     }
-    if (keeper) {
+    if (cyclic && scenario !== "environment") {
       const path = "policies/behavior.json";
       const behavior = decodeResource(source.resources[path]!, path) as Json;
       delete behavior.policy.environment;
       delete behavior.policy.utility;
       delete behavior.policy.wellbeing;
-      if (scenario === "repeating") behavior.policy.hungerPerInterval = 0;
+      if (scenario !== "changing") behavior.policy.hungerPerInterval = 0;
+      if (scenario === "process")
+        behavior.policy.processes = [
+          {
+            id: "drain",
+            principalId: "steward",
+            firstAtMs: 400000n,
+            periodMs: 86400000n,
+            command: {
+              type: "amount.settle",
+              payload: {
+                schemaVersion: 1,
+                objectId: "beacon.cistern",
+                kind: "water",
+                change: "use",
+                quantity: 5,
+              },
+            },
+          },
+        ];
       source.resources[path] = encodeResource(behavior);
       source.manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(
         source.resources[path],
       );
-    } else if (cyclic) {
+    }
+    if (cyclic && !keeper) {
       const path = "archetypes/keeper.json";
       source.resources[path] = encodeResource({
         ...(decodeResource(source.resources[path]!, path) as object),
@@ -145,7 +168,21 @@ it("checks and replays the lighthouse through both engines, including losses, cu
             start: { on: players === 2 ? "players" : "world" },
             ...(players === 2 && { turns: "alternating" }),
             endings: [
-              scenario === "timed" ? { ...goal, when: { is: "elapsed", ms: 7404 } } : goal,
+              ...(scenario === "process"
+                ? [
+                    {
+                      ...goal,
+                      id: "dry",
+                      result: "loss",
+                      when: { is: "amount", thing: "beacon.cistern", atMost: 0 },
+                    },
+                  ]
+                : []),
+              scenario === "elapsed"
+                ? { ...goal, when: { is: "elapsed", ms: 6000000 } }
+                : scenario === "timed"
+                  ? { ...goal, when: { is: "elapsed", ms: 7404 } }
+                  : goal,
               ...(trap
                 ? [
                     {
@@ -236,6 +273,33 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     refusal: { code: "INCOMPLETE", message: expect.stringContaining("beacon.master") },
     result: { complete: false, stopped: "max-positions" },
   });
+  await pack(1, "process");
+  expect(check("--max-positions", "20")).toMatchObject({
+    refusal: { code: "TRAP" },
+    result: {
+      complete: true,
+      lostEnding: "dry",
+      loss: Array.from({ length: 7 }, (_, i) => ({
+        player: 1,
+        kind: "move",
+        exit: i % 2 ? "south" : "north",
+      })),
+    },
+  });
+  for (const [scenario, reason] of [
+    ["environment", "environment"],
+    ["elapsed", "elapsed time in ending race/light"],
+    ["process", "process drain"],
+  ] as const) {
+    await pack(1, scenario);
+    const limited = check("--max-positions", "8");
+    expect(limited.refusal).toMatchObject({
+      code: "INCOMPLETE",
+      message: expect.stringContaining(reason),
+    });
+    expect(limited.refusal.message).not.toContain("beacon.master");
+    expect(limited.result).not.toHaveProperty("unreachable");
+  }
   await pack(1, "disconnected");
   expect(check("--max-positions", "20")).toMatchObject({
     refusal: { code: "UNREACHABLE" },

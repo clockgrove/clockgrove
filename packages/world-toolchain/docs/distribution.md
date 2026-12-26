@@ -54,10 +54,10 @@ A trap or missing goal fails the check. The search traces wins backwards to find
 including rooms where play can continue forever. Equivalent positions count once when time
 cannot affect play. Pending decisions must match in queue order with the same time remaining and the same character
 state, including the age of each needs update. Clock-dependent routines, room opening hours,
-elapsed conditions, tiredness and abandonment timers keep histories distinct.
+processes, environment, elapsed conditions, tiredness and abandonment timers keep histories distinct.
 `--max-positions` defaults to 1000 because branches retain full worlds. A bound or unfinished due
 work fails with `complete: false` and a reason in `stopped`, without an unreachable claim.
-At the position limit the refusal names characters with pending work.
+At the position limit the refusal lists clock dependencies or identifies characters whose state or pending work differed on otherwise matching visits.
 
 Save the winning steps in the pack's tests and replay them with the exported executable.
 For example, in a Node test, `execFileSync` throws on a refused step or a route that fails to win.
