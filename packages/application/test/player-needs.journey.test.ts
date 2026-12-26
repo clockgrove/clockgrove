@@ -34,10 +34,9 @@ const policy = {
   playerNeeds: { clothing: ["coat"], diagnosis: "aid" },
   knowHow: [{ id: "aid", name: "First aid", opens: [] }],
   game: { harm: true },
-  steppedOutBody: "out",
 };
 
-function session(harm = true) {
+function session(harm = true, steppedOutBody = "out") {
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
   const coat = { objectId: "coat", spaceId: "zone", pose, archetypeId };
@@ -58,7 +57,7 @@ function session(harm = true) {
     ...start,
     visitors: start.visitors!.map((b) => (b.personaId === "doc" ? { ...b, knowHow: ["aid"] } : b)),
   });
-  const installed = { ...policy, game: harm ? policy.game : {} };
+  const installed = { ...policy, steppedOutBody, game: harm ? policy.game : {} };
   let document = new LivePartition({
     state: initial,
     schedules,
@@ -240,4 +239,20 @@ it("suspends absence and resumes in the saved room", async () => {
   await advance(2000n);
   expect(body().needs?.hunger).toBe(5);
   expect(body("sam").needs?.hunger).toBe(10);
+});
+
+it("keeps live and following bodies exposed during absence", async () => {
+  for (const mode of ["live", "follow"]) {
+    const { run, advance, body } = session(true, mode);
+    await run("pat", mode === "live" ? { kind: "step-out" } : { kind: "follow", personaId: "sam" });
+    expect(body().steppedOut?.mode).toBe(mode);
+    if (mode === "follow")
+      expect(body().standing).toMatchObject({ instruction: { kind: "follow", personaId: "sam" } });
+    await advance(1000n);
+    expect(body().needs?.hunger).toBe(5);
+    expect((await run("pat", { kind: "injure", agree: ["harm"] })).status).toBe("refused");
+    await run("pat", { kind: "return" });
+    expect(body().steppedOut).toBeUndefined();
+    expect(body().standing).toBeUndefined();
+  }
 });

@@ -41,7 +41,9 @@ function read(value: unknown) {
       if (field === "agree")
         return (
           isStringArray(v) &&
+          // Harm plus at most one explicit irreversible consequence.
           v.length <= 2 &&
+          new Set(v).size === v.length &&
           v.every((term) => term === "harm" || term === "lasting" || term === "fatal")
         );
       decodeOpaqueId(v, field === "objectId" ? "ObjectId" : "WorldPersonaId");
@@ -50,8 +52,11 @@ function read(value: unknown) {
   );
 }
 
-const unavailable = (code: string) =>
-  refused({ code, reason: "You cannot do that with this body here." });
+// Keep the specific answer in the receipt and the journal's standard denial in the decision.
+const unavailable = (code: string) => ({
+  ...refused({ code, reason: "You cannot do that with this body here." }),
+  visitorDenial: "policy-denied",
+});
 
 export const careFamily: VisitorFamily<"care"> = {
   id: "care",
@@ -60,7 +65,11 @@ export const careFamily: VisitorFamily<"care"> = {
   offers: () => [],
   decode({ payload, installed }) {
     const care = read(payload.action);
-    if (!care) return;
+    if (
+      !care ||
+      ("agree" in care && care.agree.some((term) => term !== "harm" && term !== care.kind))
+    )
+      return;
     const confirmation = confirmationOf(payload);
     if (
       (confirmation && care.kind !== "fatal") ||
@@ -145,7 +154,7 @@ export const careFamily: VisitorFamily<"care"> = {
           (typeof warning !== "string" || typeof payload.confirmCommandId !== "string"))
       )
         throw new PartitionStateIntegrityError("malformed-document");
-      if (action.kind === "condition") return state;
+      if (action.kind === "condition" || action.kind === "observe") return state;
       // Replay uses the choices accepted at this event, independent of later pack edits.
       const next = decideBodyAction(
         state,
