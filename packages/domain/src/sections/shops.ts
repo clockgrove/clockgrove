@@ -72,6 +72,14 @@ const stallFact = z.discriminatedUnion("action", [
 export type StallFact = z.infer<typeof stallFact>;
 // package-export
 export function parseStallFact(value: unknown): StallFact | undefined {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("action" in value) ||
+    typeof value.action !== "string" ||
+    !value.action.startsWith("stall-")
+  )
+    return undefined;
   return stallFact.safeParse(value).data;
 }
 

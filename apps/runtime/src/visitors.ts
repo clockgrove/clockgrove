@@ -65,7 +65,7 @@ export function installedSpaces({ resources }: Pick<InstalledWorldResources, "re
     });
 }
 
-/** What the world's behavior policy says of things: which come in amounts, and whose they are. */
+/** What the world's behavior policy says of things: amounts, currency and ownership. */
 function declaredThings({ resources }: InstalledWorldResources): Pick<
   WorldBehaviorPolicy,
   "amounts" | "ownership"

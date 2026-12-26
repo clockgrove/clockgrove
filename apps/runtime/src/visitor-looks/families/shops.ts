@@ -30,6 +30,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
         const stalls = state.stalls.flatMap((row) => {
           if (
             row.spaceId !== spaceId ||
+            row.money !== policy.stallMoney ||
             !visible?.has(row.stockId) ||
             !standingStall(state, policy.ownership, row)
           )

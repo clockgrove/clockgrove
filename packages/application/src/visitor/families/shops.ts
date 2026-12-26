@@ -1,4 +1,4 @@
-import { parseStallFact } from "@clockgrove/domain";
+import { ownerOf, parseStallFact, sameOwner } from "@clockgrove/domain";
 import {
   applyStallFact,
   decideStall,
@@ -66,12 +66,26 @@ export const shopsFamily: VisitorFamily<"shops"> = {
       const action = { kind: "stall-withdraw" } as const;
       offers.push(offer(action, "withdraw your stall", VISITOR_COMMONS, { action }));
     }
-    const tills = things.filter((t) => t.loose && t.entity.resource?.kind === money);
+    const mine = (id: string) => {
+      const found = ownerOf(state, behavior.ownership, id);
+      return (
+        found?.on === id && sameOwner(found.owner, { kind: "persona", personaId: act.personaId })
+      );
+    };
+    const till = things.find(
+      (t) => t.loose && !t.held && t.entity.resource?.kind === money && mine(t.objectId),
+    );
     const purses = things.filter((t) => t.held && t.entity.resource?.kind === money);
     for (const stock of things) {
-      if (!stock.loose || !stock.entity.resource || stock.entity.resource.kind === money) continue;
+      if (
+        stock.held ||
+        !stock.loose ||
+        !stock.entity.resource ||
+        stock.entity.resource.kind === money
+      )
+        continue;
       const stockId = stock.id;
-      for (const till of tills) {
+      if (till && mine(stock.objectId)) {
         const action = { kind: "stall-post", stockId, tillId: till.id } as const;
         if (decide(act, { ...action, unitPrice: 1 }).ok) {
           offers.push(
@@ -89,7 +103,6 @@ export const shopsFamily: VisitorFamily<"shops"> = {
               },
             ),
           );
-          break;
         }
       }
       const row = state.stalls?.find((s) => s.stockId === stock.objectId);
