@@ -153,7 +153,6 @@ import { now, nowDate } from "./clock.js";
 import type { UtilityDriver } from "./decision-shadow.js";
 import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
-import { withGameWritings } from "./game-carryover.js";
 import type { KeptLooks } from "./kept-looks.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
 import { OwnerMovedError } from "./owner-object.js";
@@ -1130,7 +1129,7 @@ export class PostgreSqlCommandOwner {
     const { authorization, state, resources, visitor, watching } = read;
     const world = state.document.state;
     const view = lookAsVisitor(
-      await withGameWritings(this.client, authorization, visitor, sight.policy, sight.anchor),
+      sight.policy,
       sight.anchor,
       world,
       sight.possessions,
