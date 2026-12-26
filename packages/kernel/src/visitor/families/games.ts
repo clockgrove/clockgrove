@@ -554,7 +554,9 @@ export function gamesView(
           id: open.gameId,
           game: about(game),
           status: open.since === undefined ? "gathering" : "playing",
-          players: open.players.map(({ awarded: _awarded, ...player }) => named(player)),
+          players: open.players.map(({ awarded: _awarded, activeAt: _activeAt, ...player }) =>
+            named(player),
+          ),
           invited: open.invited.map(named),
           ...(open.sides && {
             sides: open.sides.map(({ id, name, capacity, departure }) => ({

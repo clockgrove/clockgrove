@@ -54,10 +54,11 @@ const invite = (personaId: string, sideId: string) => ({
   sideId,
 });
 const strike = { use: swing.use, targetId: swing.targetId, toolId: swing.toolId };
-async function play(kind = "invite", solo = false, waiting = false, timed = false) {
+async function play(kind = "invite", mode: "full" | "solo" | "waiting" | "timed" = "full") {
+  const solo = mode === "solo";
   const declared = {
     id: "climb",
-    ...(timed && { abandonAfterMs: 1 }),
+    ...(mode === "timed" && { abandonAfterMs: 1 }),
     name: "Climb",
     about: "Reach the gallery.",
     players: solo ? { min: 1, max: 1 } : { min: 3, max: 3 },
@@ -162,7 +163,7 @@ async function play(kind = "invite", solo = false, waiting = false, timed = fals
   for (const name of ["ada", "bo", "cam", "dee"])
     expect((await send("visitor.join", {}, name)).outcome).toBe("committed");
   expect((await commons({ kind: "game-start", game: "climb" })).outcome).toBe("committed");
-  if (!solo && !waiting)
+  if (!solo && mode !== "waiting")
     for (const [name, side] of [
       ["bo", "north"],
       ["cam", "south"],
@@ -299,7 +300,7 @@ it("holds a side closed or releases its property on dissolution", async () => {
 });
 
 it("lets the last player arrange succession without lending a full seat", async () => {
-  const { commons, send, replay } = await play("invite", true);
+  const { commons, send, replay } = await play("invite", "solo");
   expect((await commons(invite("dee", "north"))).outcome).toBe("committed");
   expect(refusal(await commons(join, "dee"))).toBe("game-full");
   expect((await commons(leave)).outcome).toBe("committed");
@@ -310,7 +311,7 @@ it("lets the last player arrange succession without lending a full seat", async 
 
 it("releases an empty game even if a side never filled", async () => {
   for (const kind of ["invite", "hold", "dissolve"]) {
-    const { commons, live, replay } = await play(kind, false, true);
+    const { commons, live, replay } = await play(kind, "waiting");
     await commons(leave);
     expect(live.head.games?.open).toEqual([]);
     expect(live.head.games?.ended[0]?.ending).toBe("abandoned");
@@ -321,12 +322,13 @@ it("releases an empty game even if a side never filled", async () => {
 });
 
 it("renews the acting player and opens an inactive player's side for replacement", async () => {
-  const { policy, live } = await play("invite", false, false, true);
+  const { policy, live, view } = await play("invite", "timed");
+  expect(view().playing[0]?.players[0]).not.toHaveProperty("activeAt");
   const before = live.head.games!;
   const cam = before.open[0]!.players[2]!;
-  const time = cam.activeAt! + 1n;
+  const time = live.head.simulationTime + 1n;
   const visitors = [
-    { ...cam, spaceId: "beacon.hall" },
+    ...before.open[0]!.players.map((player) => ({ ...player, spaceId: "beacon.hall" })),
     {
       personaId: "dee",
       worldMembershipId: "dee-member",
