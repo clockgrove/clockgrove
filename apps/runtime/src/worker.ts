@@ -53,7 +53,7 @@ import {
   type WorldCommandResult,
   WorldContinuationPendingError,
   WRITING_LENGTH,
-  withoutActBelief,
+  withoutBeliefs,
   withoutGames,
 } from "@clockgrove/application";
 import {
@@ -2041,7 +2041,7 @@ function worldResult(
     ...result,
     events: withoutGames(result.events, visitor?.type)
       .filter(({ type }) => type !== VISITOR_HEARING && type !== VISITOR_SENSE)
-      .map(withoutActBelief),
+      .map(withoutBeliefs),
   };
   const receipt = visitor ? visitorReceipt(visible, visitor) : visible;
   return jsonResponse(encodeCanonicalNode(receipt), worldResultStatus(result));
