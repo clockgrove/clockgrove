@@ -32,7 +32,7 @@ Reading takes no time and leaves nothing on the record. In a world without the d
 | `text` | The entry in plain words: `Told by Bettany Crake: “The well is sweet. A visitor told me.”` |
 | `eventId`, `at` | The recorded event, or the command of an act a character declined, and the world's own time, in milliseconds |
 | `about` | `{kind,id,name}` of each `person`, `place` and `thing` in it |
-| `private` | `true` for a whisper, which nobody else there heard |
+| `private` | `true` for what nobody else there perceived: a whisper, or a [hidden piece](../../packages/domain/docs/private-holdings.md) dealt, shown or passed to them |
 | `by` | Told only: the teller, `{id,name,kind}`, a `visitor` (another player) or an `inhabitant` |
 | `said` | Told only: the exact words |
 | `sources` | Told only: `{claim,words,way,from?}` for each thing a character said with [its source](answer-grounding.md#how-a-speaker-knows) |

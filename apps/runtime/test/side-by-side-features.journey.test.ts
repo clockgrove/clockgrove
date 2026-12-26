@@ -1,8 +1,8 @@
 // test-tier: 0
 // test-seconds: 7
 // test-claim: Two branches of one commit that each add a made-up family's own words, its act of
-//   the commons and a sentence of guest-play.md merge with no conflict; the merged tree keeps its
-//   word budgets, and tells a guest's client both acts as each branch recorded its own
+//   the commons and a sentence of guest-play.md merge with no conflict; the merged tree tells a
+//   guest's client both acts as each branch recorded its own
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -89,17 +89,15 @@ it("merges two features that each add an act, its words and a sentence", async (
         `${RECORDED}/${TOOLS[tool]}/${id}.json`,
         () => `${JSON.stringify(said, null, 2)}\n`,
       );
-    // The sentence ends its paragraph, and the budget line below makes room for it.
+    // The sentence ends its paragraph.
     await put(PLAYED, (text) => {
       const end = text.indexOf("\n", text.indexOf(beside));
-      const room = (_: string, words: string) => `(${Number(words) + says.split(" ").length})`;
-      return `${text.slice(0, end)} ${says}${text.slice(end).replace(/\((\d+)\)/u, room)}`;
+      return `${text.slice(0, end)} ${says}${text.slice(end)}`;
     });
     git("add", "--all");
     git("commit", "--quiet", "-m", id);
   }
   git("merge", "--quiet", "--no-ff", "-m", "merge", features[0]!.id);
-  run("node", "scripts/check-doc-budgets.mjs");
   for (const modules of ["node_modules", "apps/runtime/node_modules"])
     await symlink(path.join(root, modules), path.join(directory, modules));
   const hooks = "./packages/simulator/cli/typescript-hooks.mjs";

@@ -15,7 +15,7 @@ import {
 } from "@clockgrove/persistence";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
-import { readScenePerceptions } from "./scene-perceptions.js";
+import { HOLDING_ALONE, readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import {
   isWorldGuest,
@@ -35,7 +35,8 @@ interface GuestSpeech {
 }
 
 /** The mark on a part of an answer that nobody else here could perceive. */
-const forOnePlayer = (kind: string) => (kind === "whisper" ? { private: true as const } : {});
+const forOnePlayer = (kind: string) =>
+  kind === "whisper" || kind === HOLDING_ALONE ? { private: true as const } : {};
 
 type Perception = { category: string; private?: true } & (
   | { text: string; personId?: string; placeId?: string }
@@ -148,7 +149,12 @@ export async function readGuestPerceptions(
                       ...forOnePlayer(speech.kind),
                     },
                   }
-                : { category, text: frame.description, ...subject };
+                : {
+                    category: category === HOLDING_ALONE ? "holding" : category,
+                    ...forOnePlayer(category),
+                    text: frame.description,
+                    ...subject,
+                  };
             const { eventId, causationId } = source;
             if (eventIds) {
               evidence.set(eventId, {
@@ -160,7 +166,8 @@ export async function readGuestPerceptions(
             } else {
               items.push({ ...item, eventIds: [eventId] });
               if ("speech" in item) heard.push(item.speech);
-              else perceived.push(item.text);
+              // Plain text carries no mark, so what is for this guest alone is told by its item only.
+              else if (!item.private) perceived.push(item.text);
             }
           },
         },

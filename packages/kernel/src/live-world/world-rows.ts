@@ -387,6 +387,8 @@ export interface PlaceSeeds {
    * the covers a walking actor may pass under. Every actor, and so every life, is read anyway.
    */
   readonly timed?: true;
+  /** A visitor can notice exposed flames outside their own room. */
+  readonly flames?: true;
   /** Component ids: the things that hold them are read as `things` are. */
   readonly components?: readonly string[];
   /** Asset binding ids: the things they bind are read as `referenced` are. */
@@ -1189,8 +1191,12 @@ export class LiveWorld implements LiveRows<WorldState> {
    * Changes fields of the state that belong to no thing, which their owner has validated, after an act
    * and beside it. Writes the header row alone.
    */
-  amend(fields: Pick<WorldState, "games" | "revision" | "simulationTime">): void {
-    this.#onHeader(() => fields);
+  amend(
+    fields: Partial<Pick<WorldState, "games" | "revision" | "simulationTime">> & {
+      readonly privateHoldings?: WorldState["privateHoldings"] | undefined;
+    },
+  ): void {
+    this.#onHeader(() => fields as Partial<WorldState>);
   }
 
   /** Changes the header row's own fields, reading and writing that row alone. */
@@ -1200,10 +1206,15 @@ export class LiveWorld implements LiveRows<WorldState> {
       const held = decodeHeader(transaction.read(WORLD_HEADER_TABLE, WORLD_HEADER_KEY));
       const header: WorldHeader = Object.freeze({
         ...held,
-        state: Object.freeze({
-          ...held.state,
-          ...change(held.state as unknown as WorldState),
-        }),
+        // A field changed to nothing is gone, as from a state put together without it.
+        state: Object.freeze(
+          Object.fromEntries(
+            Object.entries({
+              ...held.state,
+              ...change(held.state as unknown as WorldState),
+            }).filter(([, value]) => value !== undefined),
+          ),
+        ) as typeof held.state,
       });
       transaction.write(WORLD_HEADER_TABLE, WORLD_HEADER_KEY, header);
       return this.#staged(transaction, StateVersion.under(header)).commit();
@@ -1483,8 +1494,16 @@ export class LiveWorld implements LiveRows<WorldState> {
     // portal (the sides of a guarded anchor graph), wherever they are.
     for (const id of this.#indexes.keys("actor", "actor")) want(id);
     for (const id of this.#indexes.keys("portal", "portal")) want(id);
+    const elements = (header.state as Partial<WorldState>).elements;
+    if (seeds.flames && !seeds.timed) {
+      if (elements?.fire)
+        for (const { id } of elements.fuels) if (elements.things[id]?.heat === "burning") want(id);
+    }
     if (seeds.timed === true) {
-      for (const fuel of (header.state as Partial<WorldState>).elements?.fuels ?? []) want(fuel.id);
+      for (const fuel of elements?.fuels ?? []) want(fuel.id, !!elements?.waters);
+      // A lamp can reveal floodwater even when no actor is due to decide there.
+      if (elements?.waters || elements?.water.length)
+        for (const id of this.#indexes.keys("burning", "burning")) want(id);
       const walked = new Set<string>();
       for (const { movement, spaceId } of things.values())
         if (isRecord(movement) && movement.status === "active" && typeof spaceId === "string")

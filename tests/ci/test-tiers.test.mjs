@@ -1,12 +1,19 @@
 // The tier lists' budgets (docs/runbooks/testing.md, "Test tiers"), from the seconds each list
 // records. The budgets are the issue 726 figures, plus the owner-approved 1200-second
 // dedicated scenario lane (#964), written here independently of the lists.
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import { expect, it } from "vitest";
-import { configTimeouts, root, tierBudgetProblems, timeLimit } from "../../scripts/test-tiers.mjs";
+import {
+  configTimeouts,
+  readTierList,
+  root,
+  tierBudgetProblems,
+  timeLimit,
+} from "../../scripts/test-tiers.mjs";
 import { initializeTimings } from "../../scripts/test-timings-artifact.mjs";
 
 it("names a listed file over its tier's per-file budget and a tier over its total", () => {
@@ -273,4 +280,34 @@ export default { plugins: testTimingPlugins(), test: { projects: ["failed", "pas
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+it("runs every tier 1 runtime file in exactly one of tier1.yml's shares, evenly by seconds", async () => {
+  const workflow = readFileSync(path.join(root, ".github/workflows/tier1.yml"), "utf8");
+  const shares = JSON.parse(/^ +share: (\[.+\])$/mu.exec(workflow)[1]);
+  expect(workflow).toContain(`test:tier1 --share=\${{ matrix.share }}/${shares.length}\n`);
+  const runtime = path.join(root, "apps/runtime");
+  const tierList = readTierList(runtime);
+  const list = ["exec", "vitest", "list", "--filesOnly", "--json"];
+  const lists = await Promise.all(
+    shares.map(async (share) => {
+      const { stdout } = await promisify(execFile)(
+        "pnpm",
+        [...list, "--config", "apps/runtime/vitest.runtime.config.ts"].concat(
+          `--shard=${share}/${shares.length}`,
+        ),
+        { cwd: root, env: { ...process.env, CLOCKGROVE_TEST_TIER: "1" } },
+      );
+      return JSON.parse(stdout.slice(stdout.indexOf("["))).map(({ file }) =>
+        path.relative(runtime, file),
+      );
+    }),
+  );
+  const tier1 = Object.keys(tierList).filter((file) => tierList[file].tier === 1);
+  expect(lists.flat().sort()).toEqual(tier1.sort());
+  const seconds = lists.map((files) =>
+    files.reduce((sum, file) => sum + tierList[file].seconds, 0),
+  );
+  // Dealt longest first to the emptiest share, so none is ahead by more than a short file.
+  expect(Math.max(...seconds) - Math.min(...seconds)).toBeLessThan(30);
 });

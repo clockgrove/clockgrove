@@ -1,11 +1,14 @@
 import type { ThingElements } from "@clockgrove/domain";
 import {
+  elementImpressions,
+  visitorBodySenses,
   visitorDark,
   visitorHandle,
   visitorInView,
   visitorItem,
   visitorItemById,
 } from "@clockgrove/kernel";
+import { installedPerceptionPolicy } from "../../scene-perceptions.js";
 import { actsOf, type LookFamily } from "../family.js";
 
 type Reading = Pick<ThingElements, "heat" | "wetness" | "ash" | "holds" | "amount"> & {
@@ -16,6 +19,7 @@ declare module "../family.js" {
     elements: true;
   }
   interface LookFields {
+    readonly elementCues: readonly import("@clockgrove/contracts").ElementCue[];
     readonly elements: readonly Reading[];
   }
 }
@@ -26,13 +30,20 @@ export const elementsLookFamily: LookFamily<"elements"> = {
   looks: [
     {
       order: 71,
-      show({ state, view, sight: { policy, possessions, observer } }) {
-        if (
-          !state.elements ||
-          visitorDark(policy, view.spaceId, state, observer.senses) ||
-          (policy.bodySenses && !policy.bodySenses.includes("sight"))
-        )
-          return {};
+      show({ state, view, resources, visitor, sight: { policy, possessions, observer } }) {
+        if (!state.elements) return {};
+        const dark = visitorDark(policy, view.spaceId, state, observer.senses);
+        const senses = visitorBodySenses(policy);
+        const observerId = `scene:${visitor.personaId}`;
+        const cues = elementImpressions(state, installedPerceptionPolicy(resources), [], {
+          map: policy,
+          observerId,
+          spaceId: view.spaceId,
+          dark,
+          senses,
+        }).get(observerId)?.cues;
+        const ambient = cues?.length ? { elementCues: cues } : {};
+        if (dark || !senses.includes("sight")) return ambient;
         const elements: Reading[] = [];
         for (const [id, { held, loose }] of visitorInView(
           policy,
@@ -55,7 +66,7 @@ export const elementsLookFamily: LookFamily<"elements"> = {
             ...(holds && { holds, amount: amount! }),
           });
         }
-        return elements.length ? { elements } : {};
+        return elements.length ? { ...ambient, elements } : ambient;
       },
     },
   ],

@@ -29,7 +29,7 @@ otherwise every tool here answers `guests-not-shared`, and only the [older tools
 | `play_act {words}` or `{action}`, with `key?` | one act, in the player's own [words](../visitor-anchors.md) or as data |
 | `play_recap {}` | where the player is, their games and the last 20 things they perceived |
 | `play_notebook {about?, before?}` | their [notebook](../notebook.md): what they perceived and were told, and by whom |
-| `play_hint {level?, gameId?}` | help with a game: `nudge` (the default), `pointer`, `answer` |
+| `play_hint {level?, gameId?}` | [help with a game](../../../packages/domain/docs/game-hints.md): `nudge` (the default), `pointer`, `answer` |
 | `play_why {eventIds?, day?, thing?, before?}` | the recorded causes of what they perceived, by default the last of it; or who left a `thing` |
 | `play_games {}` | the state of their games: players, score and what would end each |
 | `play_undo {}` | takes back the last act where `may.undo` is true; no world allows it yet, so it answers `undo-not-allowed` |
@@ -81,12 +81,27 @@ recaps, hints and `play_why` consume none of it.
 
 [word-budget]: # (202)
 
+## Acts given ahead
+
+`stand` takes one `instruction`, which [the world follows](../../../packages/kernel/docs/standing.md) while the
+player is away. Each replaces the last, and `{kind: "stop"}` ends it. To follow a friend, send
+`{kind: "follow", personaId}` with their id from `people`. `{kind: "task", task: "listen"}` keeps listening, and
+`{kind: "wait", perception: "arrival"}` waits for company.
+
+For "I'll help you lift the chest", send `{kind: "lift", personaId, objectId}`. The friend later sends the act
+`lift` with the same `objectId` and the helper's id as `personId`. Both must still be there; the helper need
+not be online.
+
+On return, tell only this player their look's `standing`: the `instruction`, or why it `ended` and what roused
+them.
+
 ## Commons, amounts and owners
 
 Acts [build, make, vote, farm, trade, teach and lift](../../../packages/kernel/docs/commons.md#on-a-live-world),
 handle [amounts](../../../packages/domain/docs/amounts.md#visitors), pour and heat
 [materials](../../../packages/kernel/docs/elements.md), and say
-[whose a thing is](../../../packages/domain/docs/ownership.md).
+[whose a thing is](../../../packages/domain/docs/ownership.md). `show`, `pass` and `play-piece` do what they
+say with a [private piece](../../../packages/domain/docs/private-holdings.md#acts) the player holds.
 
 [word-budget]: # (26)
 
@@ -94,7 +109,7 @@ handle [amounts](../../../packages/domain/docs/amounts.md#visitors), pour and he
 
 `play_games` answers with the player's [games](../../../packages/domain/docs/games.md#reading-and-acting):
 players, score, tests, what ends them. Acts start, join and leave one, and `try` reports a
-[test of skill](../../../packages/domain/docs/games.md#tests-of-skill) that the player's app ran.
+[test of skill](../../../packages/domain/docs/game-tests.md) that the player's app ran.
 
 [word-budget]: # (32)
 
@@ -102,8 +117,10 @@ players, score, tests, what ends them. Acts start, join and leave one, and `try`
 
 `private: true` marks part of an answer nobody else there could perceive, so a storyteller
 in a group chat can send it privately. A whisper carries it on its `items`, `events`, `causes`
-and `speech` entries, for its listener only. Other parts have no `private` field.
-`perceived`, plain text, has no mark. The whisperer's own `outcome` has none: the listener heard it.
+and `speech` entries, for its listener only. So do the player's own
+[holdings](../../../packages/domain/docs/private-holdings.md), each piece in their look and the news of one
+dealt, shown or passed to them, and their look's `standing`. Other parts have no `private` field.
+`perceived`, plain text, has no mark, so it leaves that news out: read it in `items`. The whisperer's own `outcome` has none: the listener heard it.
 
 [word-budget]: # (66)
 

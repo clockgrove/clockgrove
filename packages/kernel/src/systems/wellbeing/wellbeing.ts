@@ -152,6 +152,20 @@ function needsAt(state: ContinuousState, at: SimTimeMs): WorldNeeds {
  * at which a predicate holds is found by bisection over the same functions the integration uses.
  */
 export function createWellbeingSystem(config: WellbeingSystemConfig): ContinuousSystem {
+  return wellbeingRun(config).system;
+}
+
+/** A long advance may leave critical health again before the next observation. */
+export function integrateWellbeingWithCrossings(
+  config: WellbeingSystemConfig,
+  state: ContinuousState,
+  from: SimTimeMs,
+  to: SimTimeMs,
+) {
+  return wellbeingRun(config).advanceTo(state, from, to);
+}
+
+function wellbeingRun(config: WellbeingSystemConfig) {
   const { environment, wellbeing, decisionIntervalMs: interval, integrate } = config;
 
   /** Rain in force from `at`: the held override until its boundary, then the authored segment. */
@@ -248,7 +262,8 @@ export function createWellbeingSystem(config: WellbeingSystemConfig): Continuous
     return undefined;
   }
 
-  function advanceTo(state: ContinuousState, from: SimTimeMs, to: SimTimeMs): ContinuousState {
+  function advanceTo(state: ContinuousState, from: SimTimeMs, to: SimTimeMs) {
+    let enteredCritical = false;
     let current = state;
     let at = from;
     while (at < to) {
@@ -277,6 +292,11 @@ export function createWellbeingSystem(config: WellbeingSystemConfig): Continuous
         ),
         interval,
       );
+      if (
+        health.health < wellbeing.criticalHealth &&
+        numberOf(current, "health") >= wellbeing.criticalHealth
+      )
+        enteredCritical = true;
       current = wellbeingSystemState({
         ...next,
         ...thirst,
@@ -288,18 +308,21 @@ export function createWellbeingSystem(config: WellbeingSystemConfig): Continuous
       at = end;
     }
     const { rain, until } = settle(current, at);
-    return wellbeingSystemState({
-      ...wellbeingSnapshotOf(current),
-      protection: numberOf(current, "protection"),
-      rain,
-      rainUntil: until,
-    });
+    return {
+      enteredCritical,
+      state: wellbeingSystemState({
+        ...wellbeingSnapshotOf(current),
+        protection: numberOf(current, "protection"),
+        rain,
+        rainUntil: until,
+      }),
+    };
   }
 
   const system: ContinuousSystem = {
     kind: wellbeingSystemKind(config.objectId),
     version: WELLBEING_SYSTEM_VERSION,
-    integrate: advanceTo,
+    integrate: (state, from, to) => advanceTo(state, from, to).state,
     nextThreshold: (state: ContinuousState, at: SimTimeMs): ContinuousThreshold | null => {
       const { rain, until } = settle(state, at);
       const limit = until > MAX_TIME ? MAX_TIME : until;
@@ -352,5 +375,5 @@ export function createWellbeingSystem(config: WellbeingSystemConfig): Continuous
       };
     },
   };
-  return Object.freeze(system);
+  return { system: Object.freeze(system), advanceTo };
 }

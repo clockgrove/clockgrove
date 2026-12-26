@@ -143,11 +143,13 @@ import { executeWorldKernel } from "./nested.js";
 import { hearsWord, nextOrder, orderStep, orderWords, orderWork } from "./orders.js";
 import { withheldFromCharacter } from "./ownership.js";
 import { commandRefusal, processCommandId, processWorldIdentity } from "./processes.js";
+import { withoutHoldings } from "./results.js";
 import { chooseRoutine, sameAction } from "./routine.js";
 import { decisionSchedule, decisionsOf, dispatchWorldDecision } from "./schedules.js";
 import { coverChanges, leavesStart, shelterAt, startLocation, walkLocationAt } from "./shelter.js";
 import { surfaceChecked } from "./surfaces.js";
 import { active, livingActorsOf } from "./things.js";
+import { advanceWaters } from "./waters.js";
 import { MAX_WORK_EVENTS } from "./work.js";
 
 /** What whoever talks with a character is told when it leaves to do what it promised. */
@@ -2374,16 +2376,23 @@ export function runWorld(
             break;
           }
           const state = current();
+          const wet = advanceWaters(state, materials);
           const step = advanceElements(
-            worldElementRules(materials),
-            materials,
-            elementScene(state, policy),
+            worldElementRules(wet),
+            wet,
+            elementScene({ ...state, elements: wet }, policy),
             { ...state, simulationTime: elementTime },
             policy,
             materials.integratedAt,
           );
           if (!step?.ok) invalid("state.elements");
-          emit(event("elements.changed", elementTime, { ...step.elements, changes: step.changes }));
+          emit(
+            event("elements.changed", elementTime, {
+              ...step.elements,
+              changes: step.changes,
+              ...(wet.waters && { levels: wet.waters.map((b) => b.level) }),
+            }),
+          );
           continue;
         }
         if (surfaceTime !== undefined && drain.time === surfaceTime) {
@@ -2623,7 +2632,7 @@ export function runWorld(
           schemaVersion: 1,
           evaluator: { name: UTILITY_SCORER, version: UTILITY_SCORER_VERSION },
           manifest: pack,
-          state: scoringState,
+          state: withoutHoldings(scoringState),
           actorId: actor.objectId,
           commandId: decodeOpaqueId(
             (drain.dispatched as ScheduledKernelInput).commandId,

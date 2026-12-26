@@ -75,8 +75,9 @@ defineSharedTool<Args>({
   },
 });
 
-for (const [act, { fields, optional = [] }] of actions)
-  definePlayedAct(act, {
+for (const [act, { fields, optional = [], played }] of actions)
+  definePlayedAct(played?.kind ?? act, {
+    ...(played && { description: played.description }),
     properties: {
       ...Object.fromEntries([...fields, ...optional].map((field) => [field, schemas.get(field)!])),
       ticket,

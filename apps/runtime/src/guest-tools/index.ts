@@ -47,6 +47,7 @@ import "./shared-media-bring.js";
 import "./shared-media-delete.js";
 import "./pass.js";
 import "./private-world.js";
+import "./shared-stand.js";
 import "./shared-sequence.js";
 import "./play.js";
 

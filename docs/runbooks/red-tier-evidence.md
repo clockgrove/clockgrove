@@ -16,9 +16,10 @@ JSON failure line, and marks changed toolchain versions. Missing or expired arti
 prior tests and unavailable versions are explicitly unknown; the reporter never substitutes logs
 or an older baseline. The reporting job needs `actions: read` to download the artifacts.
 
-Artifacts are named `tier1-evidence-<run_attempt>` so reruns never reuse an earlier attempt's
-results. Both current and green evidence downloads select that exact attempt; a missing
-artifact remains unknown, even when another attempt has evidence.
+Each of tier 1's shares uploads `tier1-evidence-<run_attempt>-<share>`, so reruns never reuse an
+earlier attempt's results. The report names a share that left no evidence or no runtime results.
+Both current and green evidence downloads select that exact attempt; a missing artifact remains
+unknown, even when another attempt has evidence.
 
 Diagnostic lines use a 1,024-character preview with a truncation marker. Publications use stdin
 and split into bodies of at most 60,000 UTF-8 bytes (a conservative margin below GitHub's

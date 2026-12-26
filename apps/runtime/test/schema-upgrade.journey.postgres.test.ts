@@ -182,6 +182,9 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
             [
               "--data-only",
               "--exclude-schema=clockgrove_release",
+              // Each schema installs its own event registries. Copy only the played data.
+              "--exclude-table-data=clockgrove.cognitive_event_types",
+              "--exclude-table-data=clockgrove.event_type_uses",
               ...[...added, ...empty].map((table) => `--exclude-table=${table}`),
             ],
             { env: played.environment },

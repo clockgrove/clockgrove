@@ -1,3 +1,4 @@
+import { gameActFields } from "@clockgrove/domain";
 import type { GuestFamily } from "../family.js";
 
 declare module "../family.js" {
@@ -20,6 +21,9 @@ export const gamesGuestFamily: GuestFamily<"games"> = {
   commons: {
     order: 50,
     actions: {
+      ...Object.fromEntries(
+        Object.entries(gameActFields).map(([kind, fields]) => [kind, { fields }]),
+      ),
       "game-start": { fields: ["game"], optional: ["sideId"] },
       "game-invite": { fields: ["gameId", "personaId"], optional: ["sideId"] },
       "game-join": { fields: ["gameId"] },

@@ -1,7 +1,7 @@
 // test-tier: 1
 // test-seconds: 45
 // test-claim: The play_* tools alone play one pack the same way as a town and as a private world:
-//   enter, look, act in words and as data, recap, hint, why, games, undo and leave, each answer
+//   enter, look, act in words, as data and ahead, play a hidden piece, recap, hint, why, games, undo and leave, each answer
 //   saying how time moves and what the player may do; a trusted program finds its guest by name.
 // test-reason: What a player is told comes from the pack through the database to the tool's answer.
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -47,6 +47,14 @@ const RAMBLE = {
   ],
 };
 
+const SHELLS = {
+  id: "shells",
+  stream: "weather",
+  pieces: ["one", "two", "three", "four"].map((id) => ({ id, name: "Shell" })),
+  deal: 1,
+  outside: "nothing",
+};
+
 type Call = World["call"];
 const OWN = { moves: "own", running: expect.any(Boolean), speed: 1 };
 const PLAY = { moves: "play", running: true };
@@ -86,6 +94,24 @@ async function visit(call: Call, ada: string, ben: string) {
   expect(examined).toMatchObject({ targetId: "beacon.desk", text: expect.any(String) });
   // Time passes here by itself, so nobody is offered to sleep it away.
   expect(seen.may.act).not.toContainEqual({ kind: "sleep" });
+
+  // `may` says she holds a hidden piece, and only her look, marked for her alone, says which.
+  const [piece] = seen.look.holding.pieces;
+  expect(piece).toEqual({ id: expect.any(String), name: "Shell", private: true });
+  const put = { kind: "play-piece" };
+  expect(seen.may.act).toContainEqual(put);
+  const shown = await play("play_act", { action: { ...put, pieceId: piece.id } });
+  expect(shown.outcome).toMatchObject({ status: "committed" });
+  expect(shown.may.act).not.toContainEqual(put);
+
+  // An act given ahead stands, as her own look tells her.
+  const instruction = { kind: "wait", perception: "arrival" };
+  expect(seen.may.act).toContainEqual({ kind: "stand" });
+  const ahead = await play("play_act", { action: { kind: "stand", instruction } });
+  expect(ahead).toMatchObject({
+    outcome: { status: "committed" },
+    look: { standing: { private: true, instruction } },
+  });
 
   // The same key is the same act, once; and a player hears the other.
   const say = { action: { kind: "say", text: "Up we go." }, key: "once" };
@@ -167,6 +193,7 @@ it("plays one pack as a town and as a private world with the same tools", {
     policy: ({ entities }) => ({
       notebook: true,
       games: [RAMBLE],
+      holdings: [SHELLS],
       entities: entities.map((thing) => (thing.id === "beacon.desk" ? { ...thing, media } : thing)),
     }),
   });

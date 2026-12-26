@@ -52,3 +52,41 @@ act defaults to the same ten seconds of play time as pickup. Its commons fact re
 the resolved contact and setter. Replay applies that contact without consuming an exposure.
 A sighted visitor's look gives `elements` readings for visible, individually named things
 in the room and in hand. It omits the setter and internal burn counters.
+
+## What reaches a witness
+
+An active, exposed material fire lights its room and the direct neighbours in
+`lights`, like a visitor's lamp. Contained flames do not light a room. Shallow
+or deep standing water counts as a flooded place even without tracked things.
+Spilling a measure does not change the water level.
+
+When a hold ignites fuel and at each `elements.changed` boundary the audience resolver checks fire at each
+source pose and water at the room origin. Firelight uses sight,
+the smell of smoke uses smell, and crackling and splashing use sound. Water is
+visible in lit rooms. A fire consumed during that interval still gives
+a final impression. Sound can cross an open exit at reduced detail. Each sense
+uses its own range, weather, occlusion, attention and access checks.
+
+Each actor gets at most one perception per event. Only full observations name
+cues. A visitor's look lists current `elementCues` and scene replay describes
+the event through the visitor's available senses. Without a perception policy
+a visitor senses fire through one open way as in the turn game, and hears
+splashing through one open way. No cue names a fuel, its owner or its setter.
+
+## Moving water
+
+Genesis keeps [water marks](../../world-pack-sdk/docs/waters.md) and the initial
+sluice setting with the material rules. Each exposure advances a counter per
+body. At its boundary sample the new weather or current latch before applying
+immersion. The interval event records every resulting ordinal in declaration
+order. Replay advances the counters and restores depth from those readings.
+
+A loose wood or wax object rides at the current mark with its contents.
+Immovable physics or a fastened tie from any part of the load to something
+outside it keeps the load down. A tie inside the load does not. Its
+own mass in grams is its cargo allowance. Without a known mass it supports
+only an empty load. Unweighed cargo or unconverted measures sink it.
+Carrying or putting it down changes its height immediately. Existing movement
+and ownership checks still apply. Immersion takes precedence over sunshine.
+Bodies receive no new harm. Above a way's last open mark both faces close
+until the water recedes.

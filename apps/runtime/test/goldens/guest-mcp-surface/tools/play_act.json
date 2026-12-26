@@ -571,6 +571,139 @@
             ],
             "additionalProperties": false,
             "description": "For an app that runs a test of skill with its player: report how the player's own try at an act went (`result`), in a game (`gameId`) whose `tests` in `play_games` cover that act. Never judge or make up a result; without such an app, send the act itself. The world decides the act first, then `outcome.skill` says what the result caused. `go` takes `exit`; `use` takes `thingId`, `targetId` and `use`; `put` takes `thingId` and the container as `targetId`; `listen` and `touch` take nothing; the rest take `thingId`. `confirm` repeats a warned act."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "stand"
+              },
+              "instruction": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "follow"
+                      },
+                      "personaId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "personaId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "lift"
+                      },
+                      "personaId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "personaId",
+                      "objectId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "task"
+                      },
+                      "task": {
+                        "type": "string",
+                        "enum": [
+                          "listen",
+                          "touch"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "task"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "wait"
+                      },
+                      "perception": {
+                        "type": "string",
+                        "enum": [
+                          "arrival",
+                          "sound"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "perception"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "until"
+                      },
+                      "time": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]{0,18})$"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "time"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "stop"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "instruction"
+            ],
+            "additionalProperties": false,
+            "description": "Replace your standing act or stop it. Follow a player here or agree to lift a two-person load when they ask, even while away. Use their id from people as personaId. Repeat a search task as time passes, wait for an arrival or a sound change, or wait until an absolute simulation time in milliseconds. Tell the player privately when standing.ended says why it stopped."
           }
         ]
       },

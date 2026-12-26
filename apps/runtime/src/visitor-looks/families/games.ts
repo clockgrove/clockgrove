@@ -5,23 +5,27 @@ import {
   type GameAction,
   gameHint,
   gamesView,
+  lookAsVisitor,
 } from "@clockgrove/kernel";
 import { readGameTable, withClientTransaction } from "@clockgrove/persistence";
+import { withGameWritings } from "../../game-carryover.js";
 import type { LookFamily } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
     games: true;
   }
+  interface LookFields {
+    /** The visible room description including any writing received at birth. */
+    readonly description: string;
+    /** The game whose ending stopped this world: no act is open here any more. */
+    readonly over: string;
+  }
   interface LookReads {
     /** The world's games as this visitor may read them (`shared_games`). */
     visitorGames(): Promise<ReturnType<typeof gamesView>>;
     /** Help with a game this visitor plays: the one named, else the first that has any to give. */
     visitorHint(level: GameHintLevel, gameId?: string): Promise<ReturnType<typeof gameHint>>;
-  }
-  interface LookFields {
-    /** The game whose ending stopped this world: no act is open here any more. */
-    readonly over: string;
   }
 }
 
@@ -51,6 +55,22 @@ export const gamesLookFamily: LookFamily<"games"> = {
     ];
   },
   looks: [
+    {
+      order: 90,
+      async show({ client, authorization, visitor, sight, state }) {
+        const map = await withGameWritings(
+          client,
+          authorization,
+          visitor,
+          sight.policy,
+          sight.anchor,
+        );
+        if (map === sight.policy) return {};
+        // Let the same sight rules hide the inscriptions with the rest of the room.
+        const room = lookAsVisitor(map, sight.anchor, state, sight.possessions, sight.observer);
+        return room.ok ? { description: room.description } : {};
+      },
+    },
     {
       order: 90,
       show: ({ state }) => (state.games?.over === undefined ? {} : { over: state.games.over }),
