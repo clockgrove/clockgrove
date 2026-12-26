@@ -129,7 +129,7 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
   const original = sharp(Buffer.from(drawing.svg));
   const { width, height } = await original.metadata();
   expect(await image.metadata()).toMatchObject({ format: "png", width, height });
-  expect(width).toBeGreaterThanOrEqual(320);
+  expect(width).toBe(640);
   expect((await image.stats()).channels[0]!.min).toBeLessThan(255);
   expect((await image.raw().toBuffer()).equals(await original.raw().toBuffer())).toBe(true);
   expect(played.content[3]?.text).toContain("Clip transcript: You are in");
