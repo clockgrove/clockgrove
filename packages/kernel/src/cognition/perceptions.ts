@@ -20,12 +20,14 @@ import {
   type WorldState,
   worldEventRole,
 } from "@clockgrove/domain";
+import { elementImpressions } from "../perception/elements.js";
 import { canonicalBytes } from "../canonical.js";
 import {
   type AudienceReason,
   PERCEIVABLE_EVENT_TYPES,
   PERCEPTION_EVENT_VERSION,
   perceptionStateAtEvent,
+  RESOLVER_VERSION,
   resolveAudience,
   resolveVisitorSpeechAudience,
 } from "../perception/resolver.js";
@@ -457,6 +459,23 @@ export function perceiveWorldEvent(
   const perceptions: RecordedPerception[] = [];
   const formed: PerceivedEpisode[] = [];
   const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
+  if (lapsed?.type === "elements.changed") {
+    const impressions = elementImpressions(state, policy, lapsed.payload.changes);
+    for (const observerId of [...impressions.keys()].sort(compareText)) {
+      if (!declared.has(observerId)) continue;
+      const {spaceId,reasonCode,modality,detailLevel,cues} = impressions.get(observerId)!;
+      const draft = perceptionDraft({
+        source: {eventId:source.eventId,type:lapsed.type,simulationTime:lapsed.simulationTime},
+        reason: {observerId,code:reasonCode,detailLevel},
+        modality, resolverVersion:RESOLVER_VERSION, revision:state.revision, policyVersion:policy.policyVersion,
+        perceived:{spaceId,regionIds:[],actorId:null,targetId:null,elementCues:cues},
+      });
+      perceptions.push({commandId:source.commandId,draft});
+      const episode = formEpisode(draft);
+      if (episode) formed.push({commandId:source.commandId,draft:episode});
+    }
+    return {perceptions,episodes:formed};
+  }
   if (lapsed?.type === "lift.carried" && before !== undefined) {
     // What several carry out is seen from the room it leaves too, as the same act: where all stood
     // before it, at the revision it produced.
@@ -728,6 +747,7 @@ function perceptionDraft(input: {
     readonly actorId: string | null;
     readonly actorIds?: readonly string[];
     readonly targetId: string | null;
+    readonly elementCues?: PerceivedEvent["elementCues"];
     readonly recognizedId?: string;
   };
 }): CognitiveEventDraft {
@@ -742,6 +762,7 @@ function perceptionDraft(input: {
           simulationTime: cognitionTime(source.simulationTime),
           spaceId: perceived.spaceId,
           regionIds: perceived.regionIds,
+          ...(reason.detailLevel === "full" && perceived.elementCues && {elementCues:perceived.elementCues}),
           ...(reason.detailLevel === "full" && perceived.actorId !== null
             ? { actorId: perceived.actorId }
             : {}),

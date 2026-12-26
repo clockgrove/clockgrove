@@ -6,7 +6,7 @@ import type { VisitorMap } from "./map.js";
 import { indexedSpaces } from "./rooms.js";
 import { op, visit } from "./steps.js";
 
-function exposed(entity: WorldEntity) {
+export function exposed(entity: WorldEntity) {
   return (
     !entity.containment?.containerId && (!entity.lifecycle || entity.lifecycle.status === "active")
   );
@@ -28,7 +28,7 @@ export function burningSpaces(state: WorldState | ThingLookup, senses: VisitorSe
   const spaces: SpaceId[] = [];
   for (const entity of state.entities) {
     visit();
-    if (op(burning.has(entity.objectId)) && exposed(entity)) spaces.push(entity.spaceId);
+    if ((op(burning.has(entity.objectId)) || state.elements?.things[entity.objectId]?.heat === "burning") && exposed(entity)) spaces.push(entity.spaceId);
   }
   return spaces;
 }

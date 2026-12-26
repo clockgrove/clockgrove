@@ -50,7 +50,7 @@ const schema = z.strictObject({
         unburnable: z.boolean(),
       }),
     )
-    .nonempty(),
+,
   things: z.record(
     id,
     z.strictObject({
@@ -67,7 +67,7 @@ const schema = z.strictObject({
   spilled: z.array(z.strictObject({ spaceId: id, substance: z.enum(FACT_POURABLES), amount })),
 });
 function validate(value: WorldElements) {
-  if (!schema.safeParse(value).success)
+  if (!schema.safeParse(value).success || (!value.fuels.length && !value.water.some(([,depth]) => depth === "deep" || depth === "shallow")))
     throw new DomainValidationError("state.elements", "invalid material state");
   const seen = new Set<string>();
   for (const fuel of value.fuels) {

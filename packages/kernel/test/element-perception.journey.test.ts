@@ -1,0 +1,64 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: A world exposure sends fire and flood cues only through available senses and open exits.
+
+import {decodePerceptionRecorded,type SpaceId} from "@clockgrove/contracts";
+import {createWorldState} from "@clockgrove/domain";
+import {expect,it} from "vitest";
+import {elementImpressions,foldWorldPerceptions,initialWorldElements,visitorDark,type WorldPerceptionPolicy} from "../src/index.js";
+import {runChain} from "./environment.scenario.js";
+import {mover,spatialFixture} from "./spatial.scenario.js";
+
+it("resolves fire and flood by sense, range and access at the exposure revision",async()=>{
+  const here = (name:string)=>mover(name,[0n,0n]);
+  const template = await spatialFixture([
+    here("log"),here("witness"),here("nose"),here("denied"),mover("far",[30n,0n]),
+    mover("listener",[0n,0n],{spaceId:"hall" as SpaceId}),
+    mover("wader",[0n,0n],{spaceId:"marsh" as SpaceId}),
+  ]);
+  const start = template.partition.state;
+  const interval = template.pack.pack.policy.decisionIntervalMs;
+  const flood={subject:"marsh",fact:"water",value:"deep",status:"confirmed"};
+  const elements = initialWorldElements({
+    entities:[{id:"log"}],elementClasses:[{material:"pine",class:"wood"}],game:{fire:true},
+    facts:[flood,{subject:"zone",fact:"sky",value:"covered",status:"confirmed"},
+      {subject:"log",fact:"material",value:"pine",status:"confirmed"},
+      {subject:"log",fact:"heat",value:"burning",status:"confirmed"}],
+  },start.simulationTime,interval)!;
+  const state=createWorldState({...start,elements});
+  const policy:WorldPerceptionPolicy={
+    actors:["witness","nose","denied","far","listener","wader"],policyVersion:"senses@1",modality:"sight",modalities:{},
+    soundExits:{zone:["hall"]},
+    policy:{
+      version:3,modalities:["sight","smell","sound"].map(modality=>({modality,range:2})),
+      occlusions:[{observerId:"nose",modality:"sight"}],attention:[{observerId:"nose",modality:"sound"}],
+      access:[{observerId:"denied",effect:"deny"}],viewers:[],subscribers:[{observerId:"far"}],
+    }
+  };
+  const advance=runChain({template,state,schedules:[]},"expose",start.simulationTime+interval);
+  const events=advance.events.map((kernelEvent,index)=>({kernelEvent,commandId:"expose",eventId:`step-${index}`}));
+  const folded=foldWorldPerceptions(state,events,policy);
+  expect(folded.state.elements).toEqual(advance.world.state.elements);
+  const records=folded.perceptions.flatMap(({draft})=>{
+    if(draft.type !== "PerceptionRecorded")return [];
+    const p=decodePerceptionRecorded(draft.payload);
+    return [[draft.actorId,p.sourceEventType,p.modality,p.detailLevel,p.perceived]];
+  });
+  const place=(spaceId:string)=>({spaceId,simulationTime:Number(start.simulationTime+interval),regionIds:[]});
+  expect(records).toEqual([
+    ["listener","elements.changed","sound","reduced",place("hall")],
+    ["nose","elements.changed","smell","full",{...place("zone"),elementCues:["smoke-smell"]}],
+    ["wader","elements.changed","sight","full",{...place("marsh"),elementCues:["floodwater","splashing"]}],
+    ["witness","elements.changed","sight","full",{...place("zone"),elementCues:["firelight","smoke","smoke-smell","crackling"]}],
+  ]);
+  const map={entrySpaceId:"zone",entities:[],spaces:["zone","hall","marsh"].map(id=>({
+    id,name:id,description:id,dark:true,exits:[],lights:id==="zone"?["hall"]:[],
+  }))};
+  expect(map.spaces.map(({id})=>visitorDark(map,id,folded.state))).toEqual([false,false,true]);
+  const visitor={observerId:"scene:guest",spaceId:"zone",senses:["hearing"],dark:true} as const;
+  expect(elementImpressions(state,policy,[],visitor).get(visitor.observerId)?.cues).toEqual(["crackling"]);
+  const wet=createWorldState({...start,elements:initialWorldElements({entities:[],facts:[flood]},start.simulationTime,interval)!});
+  expect(visitorDark(map,"hall",wet)).toBe(true);
+  expect(elementImpressions(wet,policy,[],{...visitor,spaceId:"marsh",senses:["sight","hearing"]}).get(visitor.observerId)?.cues).toEqual(["splashing"]);
+  expect(elementImpressions(wet,policy,[],visitor).size).toBe(0);
+});
