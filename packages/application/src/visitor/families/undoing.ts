@@ -8,11 +8,7 @@ import {
   undoneFactOf,
 } from "@clockgrove/domain";
 import { computePayloadHash } from "../../journal-verification.js";
-import {
-  CLOCK_POLICY_CHANGED,
-  clockChange,
-  type TimelineClockPolicy,
-} from "../../timeline-clock.js";
+import { CLOCK_POLICY_CHANGED, clockChange, undoneClockPolicy } from "../../timeline-clock.js";
 import type { WorldCommandAppend } from "../../world-command/types.js";
 import { refused, type VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
@@ -102,14 +98,12 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
       ...applyKeptPoints(state, kept),
       revision: back.revision + 1n,
     });
-    const restored = locked.clockPolicy!;
-    const clockPolicy: TimelineClockPolicy = {
-      ...restored,
-      version: back.clock.version + 1n,
-      // Where time moves with play, the anchor is where the act before took the world, never the wall's.
-      simulationAnchor: restored.time === "play" ? restored.simulationAnchor : state.simulationTime,
-      wallAnchor: back.wallTime,
-    };
+    const clockPolicy = undoneClockPolicy(
+      back.clock,
+      locked.clockPolicy!,
+      state.simulationTime,
+      back.wallTime,
+    );
     const append = act.append(
       VISITOR_COMMONS,
       {

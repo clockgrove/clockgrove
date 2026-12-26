@@ -21,6 +21,7 @@ import {
   playedClockPolicy,
   rousedClockPolicy,
   transitionTimelineClockPolicy,
+  undoneClockPolicy,
 } from "../src/index.js";
 import { visitorFamilies } from "../src/visitor/registered.js";
 import { rousedIn, visitorActKind } from "../src/world-command/play-time.js";
@@ -128,6 +129,23 @@ describe("committed timeline clock policy", () => {
       version: 3n,
       simulationAnchor: 800n,
       wallAnchor: 1_000_020n,
+    });
+  });
+
+  it("goes back by an undo without lost time to make up, as slow as the place is now", () => {
+    const running = transitionTimelineClockPolicy(initial, resume, 100n, 1_000_000n);
+    const slow = { speedPercent: 50, simulationAnchor: 100n, wallAnchor: 1_000_000n };
+    const slowed = { times: 1n, wallMs: 0n, since: 1_000_000n };
+    const back = undoneClockPolicy({ ...running, pace: slow, slowed }, running, 400n, 2_000_000n);
+    expect(back.pace).toEqual({ ...slow, simulationAnchor: 400n, wallAnchor: 2_000_000n });
+    expect(back.slowed).toEqual(slowed);
+    expect(clockEarnedSimulationTime(back, 2_000_010n)).toBe(700n);
+    const faster = undoneClockPolicy(running, { ...running, pace: slow, slowed }, 400n, 2_000_000n);
+    expect(faster).toEqual({
+      ...running,
+      version: 2n,
+      simulationAnchor: 400n,
+      wallAnchor: 2_000_000n,
     });
   });
 

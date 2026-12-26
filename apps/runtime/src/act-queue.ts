@@ -1,6 +1,7 @@
 import {
   isClockCommand,
   isVisitorCommand,
+  undoActionOf,
   VisitorBusyError,
   visitorActKind,
   wallMsUntil,
@@ -24,9 +25,11 @@ export class ActQueue {
     command: { type: string; payload: unknown },
     submit: () => Promise<T>,
   ): Promise<T> {
-    if (!isVisitorCommand(command.type)) {
+    // An undo takes back what kept its player busy, and moves the clock: whoever waits looks again.
+    const undo = undoActionOf(command.type, command.payload) !== undefined;
+    if (undo || !isVisitorCommand(command.type)) {
       const result = await submit();
-      if (isClockCommand(command.type) || command.type === "world.advance") {
+      if (undo || isClockCommand(command.type) || command.type === "world.advance") {
         this.controls++;
         for (const wake of this.wake) wake();
       }
