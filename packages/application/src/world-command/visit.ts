@@ -32,6 +32,7 @@ import type { AdmittedVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { checks } from "./checks.list.js";
 import { WorldContinuationPendingError } from "./errors.js";
+import { playingGame } from "./game-turns.js";
 import { commandPerceptions } from "./perceive.js";
 import { takingTime } from "./play-time.js";
 import { policies } from "./policies.list.js";
@@ -259,7 +260,7 @@ export function runVisit(
     ? { ...act, carried: carriedBy(carried.family, carried.decide(anchor, act), actAt) }
     : act;
   const run = () => {
-    const append = family.run(sent, decided);
+    const append = playingGame(sent, timed, () => family.run(sent, decided));
     return ended && append.outcome === "committed" ? perceived(append) : append;
   };
   // A response happens during the triggering step, without advancing the clock again.
