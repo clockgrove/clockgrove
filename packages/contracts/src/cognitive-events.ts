@@ -26,6 +26,9 @@ import {
   record,
   string,
 } from "./validation.js";
+import type { WaterReading } from "./water-reading.js";
+
+export type { WaterReading } from "./water-reading.js";
 
 /**
  * Private cognitive events (`docs/protocols/cognitive-events.md`, Wave 6 §3 and §16): what an actor
@@ -200,11 +203,6 @@ export interface PerceivedEvent {
   readonly actorIds?: readonly string[];
   /** Only at `reduced` detail: whose sound it was, when the actor knows that sound. */
   readonly recognizedId?: string;
-}
-
-export interface WaterReading {
-  readonly level: number;
-  readonly description: string;
 }
 
 const ELEMENT_CUES = ["firelight", "smoke", "crackling", "floodwater", "splashing"] as const;

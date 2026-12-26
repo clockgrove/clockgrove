@@ -11,7 +11,6 @@ import {
   decodeCallerAuthentication,
   decodeCallerKind,
 } from "./caller.js";
-import type { WaterReading } from "./cognitive-events.js";
 import { decodeOpaqueId, type ObjectId, type WorldPersonaId } from "./ids.js";
 import { PRIVACY_CATEGORIES, type PrivacyCategory } from "./privacy.js";
 import type { AudienceInclusionReason } from "./scene-interactions.js";
@@ -50,6 +49,7 @@ import {
   string,
   unsignedDecimal,
 } from "./validation.js";
+import type { WaterReading } from "./water-reading.js";
 
 export const SCENE_PROTOCOL = "clockgrove.scene.v1";
 /**
