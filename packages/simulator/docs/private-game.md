@@ -1090,7 +1090,8 @@ take the stone and retrace the route. The following changes apply to both winnin
   of `lightLeft` and low or empty sound cues.
 - On the longer route, wait with `sleep` for one minute at a time. Darkness refuses pickup as
   `state-condition`. Refill at the seep with `amount-join` from `cave.oil` into `cave.lantern`.
-  The six spare measures are a finite supply.
+  The six spare measures are a finite supply. The seep hums only without a burning light
+  there, so the hum returns when the lantern runs dry.
 - Body exhaustion replaces the gallery exposure counter and air warnings. At zero health the
   [fatal act](../../../docs/protocols/visitor-anchors.md) requires the player's explicit agreement
   and the stored warning ID. Repeating a move gives no consent.

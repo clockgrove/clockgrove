@@ -9,7 +9,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
-import { guestScope } from "./guest-shared-world.js";
+import { guestScope, poster } from "./guest-shared-world.js";
 import { undoing } from "./private-world-undo-fixture.js";
 import { serving } from "./wickerfold-world.js";
 import { truthOf } from "./world-fixture.js";
@@ -64,6 +64,13 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
           for (const left of [2, 1, 0]) {
             oil(await act({ kind: "sleep", minutes: 1 }), left);
           }
+          const view = await poster(world.origin)("/v1/runtime/visitors/look", { version: 1, ...scope }, token);
+          expect(await view.json()).toMatchObject({
+            soundChanges: [
+              { kind: "sound-stopped", text: "The hum stops." },
+              { kind: "sound-returned", text: "The hum returns." },
+            ],
+          });
           expect((await call("play_act", { token, action: light })).value.outcome).toMatchObject({
             status: "refused",
             code: "state-condition",
