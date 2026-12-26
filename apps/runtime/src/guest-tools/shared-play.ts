@@ -12,13 +12,7 @@ import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { accepted, parsed, requestRefused, SharedRefusal } from "./accepted.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
 import type { GuestLook } from "./family.js";
-import {
-  guestCommands,
-  guestFamilies,
-  guestOpening,
-  inOrder,
-  namedParts,
-} from "./listed-families.js";
+import { guestCommands, guestOpening, inOrder, namedParts } from "./listed-families.js";
 import { lookActs } from "./look-acts.js";
 import type { ShownFile } from "./opened-file.js";
 import { committedOutcome, lookedAct, plain, waitingOutcome } from "./outcomes.js";
