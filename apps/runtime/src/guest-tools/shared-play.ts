@@ -8,6 +8,7 @@ import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
+import type { TurnRadio } from "../turn-radio.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { accepted, parsed, requestRefused, SharedRefusal } from "./accepted.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
@@ -179,7 +180,7 @@ const RUNNING = {
 /** The parts of a world's guest MCP that shared play uses. */
 export interface SharedGuest {
   readonly games?: ((request: Request) => Promise<Response>) | undefined;
-  readonly runtime?: ((request: Request) => Promise<Response>) | undefined;
+  readonly runtime?: ((request: Request, radio?: TurnRadio) => Promise<Response>) | undefined;
   readonly charge?:
     | ((
         token: string,
@@ -201,6 +202,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     token?: string,
     body?: unknown,
     ticket?: string,
+    radio?: TurnRadio,
   ): Promise<Response> {
     const file = body instanceof ReadableStream;
     const headers = new Headers({
@@ -219,6 +221,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         }),
         ...(file && { duplex: "half" }),
       } as RequestInit),
+      radio,
     );
   }
   async function call(...args: Parameters<typeof send>) {
@@ -243,17 +246,26 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }
   }
 
+  // Only a change cited by this exchange's own perception may enter the answer.
+  const changes = new Map<unknown, Fields>();
   async function perceptions(token: string, scope: Fields) {
     const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope);
     return {
       perceived: Array.isArray(read.perceived) ? read.perceived.map(String) : [],
       speech: list(read.speech),
-      items: read.items,
+      items: list(read.items).map((item) => {
+        const change =
+          Array.isArray(item.eventIds) && item.eventIds.map((id) => changes.get(id)).find(Boolean);
+        return change ? { ...item, change } : item;
+      }),
     };
   }
 
   async function lookAt(token: string, scope: Fields, placeId?: string): Promise<SharedLook> {
     const looked = await observe("/v1/runtime/visitors/look", token, scope);
+    changes.clear();
+    for (const { eventId, kind, sound, exit, distanceM } of list(looked.soundChanges))
+      changes.set(eventId, { kind, sound, exit, distanceM });
     const seen = Array.isArray(looked.acts)
       ? { ...looked, acts: list(looked.acts).map(lookedAct) }
       : looked;
@@ -512,7 +524,16 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
       if (words?.seen) outcome = { ...outcome, text: words.seen(sent, outcome, look) };
-      return { outcome, look, ...unread };
+      const action = message(payload?.action);
+      const performed =
+        outcome.status === "committed" && outcome.placeId === look.place.id
+          ? type === "visitor.move"
+            ? { kind: "move", target: payload?.exit }
+            : type === "visitor.mobility" && action?.kind === "pickup"
+              ? { kind: "pickup", target: action.objectId }
+              : undefined
+          : undefined;
+      return { outcome: performed ? { ...outcome, performed } : outcome, look, ...unread };
     } catch (error) {
       return {
         outcome,
@@ -871,25 +892,35 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
             // What the app shows decides no action, so a repeat may say it differently.
             const { presents, turnMedia, ...given } = args as Record<string, unknown>;
+            const clip =
+              name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
             const { answered, fresh } = await invoke(context, given);
             const { result: opened, shown } = opens
               ? await withOpened(context.shared, String(given.token), answered, presents)
               : { result: answered, shown: undefined };
-            const result = spec.tell
-              ? await spec.tell(context.shared, String(opened.token ?? given.token), opened, fresh)
-              : opened;
+            const result =
+              !clip && spec.tell
+                ? await spec.tell(
+                    context.shared,
+                    String(opened.token ?? given.token),
+                    opened,
+                    fresh,
+                  )
+                : opened;
             const turn = await visitorTurn(context.shared, String(given.token), result, {
-              turnMedia,
+              turnMedia: clip ? "sound" : turnMedia,
+              clip,
               presents,
             });
+            const answer = turn.clip ? { ...result, clip: turn.clip } : result;
             return {
               content: [
-                { type: "text" as const, text: JSON.stringify(result) },
+                { type: "text" as const, text: JSON.stringify(answer) },
                 ...(spec.words?.(result) ?? []).map((text) => ({ type: "text" as const, text })),
                 ...(shown ? [shown] : []),
-                ...turn,
+                ...turn.content,
               ],
-              structuredContent: result,
+              structuredContent: answer,
             };
           } catch (error) {
             if (!(error instanceof SharedRefusal)) throw error;

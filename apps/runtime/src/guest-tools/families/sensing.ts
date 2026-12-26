@@ -12,6 +12,7 @@ declare module "../family.js" {
       readonly name: unknown;
       readonly description: unknown;
     };
+    readonly heard?: readonly unknown[];
     readonly things: readonly {
       readonly id: unknown;
       readonly name: unknown;
@@ -36,6 +37,10 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
       place: {
         order: 10,
         value: ({ spaceId, name, description }) => ({ id: spaceId, name, description }),
+      },
+      heard: {
+        order: 15,
+        value: ({ heard }) => (Array.isArray(heard) && heard.length ? heard : undefined),
       },
       pace: { order: 20, value: (seen) => seen.pace },
       things: {

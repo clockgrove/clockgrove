@@ -32,7 +32,10 @@ export interface GuestMcp {
    */
   readonly games?: (request: Request) => Promise<Response>;
   /** Serves one `/v1/runtime/*` request on this world, for shared play; absent, shared play is off. */
-  readonly runtime?: (request: Request) => Promise<Response>;
+  readonly runtime?: (
+    request: Request,
+    radio?: import("./turn-radio.js").TurnRadio,
+  ) => Promise<Response>;
   /**
    * Charges one shared call (its exchange and `bodyBytes` of input) to the guest's own MCP budgets;
    * a refusal is answered as the tool's error.

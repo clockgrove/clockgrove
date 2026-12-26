@@ -1,12 +1,16 @@
 import { CLIENT_PRESENTS, ContractDecodeError, literal } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { readMediaSettings, renderTurn } from "../../media-desk.js";
+import { type TurnRadio, turnRadio } from "../../turn-radio.js";
 import type { RuntimeScope } from "../../types.js";
 import type { PostgreSqlCommandOwner } from "../../world-commands.js";
 import { type RouteGroup, route } from "../group.js";
 import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
+  interface RouteBindings {
+    readonly turnRadio?: TurnRadio | undefined;
+  }
   interface RouteGroups {
     turns: true;
   }
@@ -44,24 +48,38 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               if (asked === "text")
                 throw new ContractDecodeError("turnMedia", "expected pictures, sound or both");
               const shows = literal(presents, CLIENT_PRESENTS, "presents");
+              const { mediaDesk, turnRadio: radio } = server.bindings;
+              const desk = mediaDesk === "invalid" ? undefined : mediaDesk;
+              const grant = await server.mediaGrant(scope, context);
+              const sound =
+                radio &&
+                turnRadio(
+                  desk,
+                  radio,
+                  shows === "both" || shows === "sound",
+                  scope,
+                  context.principalId,
+                  grant,
+                );
+              if (sound && asked === "sound")
+                return { answer: { version: 1, ...(await sound) }, ok: true };
               const turn = await read(scope, context);
               if (!turn.ok) return { answer: turn, ok: false };
-              const { mediaDesk } = server.bindings;
               const content = await renderTurn(
-                mediaDesk === "invalid" ? undefined : mediaDesk,
-                { pictures: asked !== "sound", sound: asked !== "pictures" },
+                desk,
+                { pictures: asked !== "sound", sound: !sound && asked !== "pictures" },
                 turn.answer,
                 shows,
-                async (desk, presented) =>
-                  readMediaSettings(
-                    desk,
-                    scope,
-                    context.principalId,
-                    await server.mediaGrant(scope, context),
-                    { presents: presented },
-                  ),
+                async (port, presented) =>
+                  readMediaSettings(port, scope, context.principalId, grant, {
+                    presents: presented,
+                  }),
               );
-              return { answer: { version: 1, content }, ok: true };
+              const extra = await sound;
+              return {
+                answer: { version: 1, ...extra, content: [...content, ...(extra?.content ?? [])] },
+                ok: true,
+              };
             },
           },
         ),
