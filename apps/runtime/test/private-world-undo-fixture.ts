@@ -1,4 +1,11 @@
+import { cp, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { encodeCanonicalNode } from "@clockgrove/contracts";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { expect } from "vitest";
+import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import type { LocalWorldReady } from "../local/world.js";
+import { localWorldSource } from "../local/world-pack.js";
 import { guestScope, poster } from "./guest-shared-world.js";
 import { type Call, HOUR } from "./wickerfold-world.js";
 
@@ -13,8 +20,48 @@ export interface Mine extends Player {
   readonly invitation: string;
 }
 
+type Edits = Readonly<Record<string, (resource: any) => void>>;
+
+/** A copy of the pack at `source` under `directory`, with these of its files changed and streams added. */
+export async function packWith(
+  source: string,
+  directory: string,
+  policies: Edits,
+  { archetypes = {}, randomStreams = [] }: { archetypes?: Edits; randomStreams?: string[] } = {},
+) {
+  const pack = path.join(directory, "pack");
+  await cp(source, pack, { recursive: true });
+  const read = async (name: string) =>
+    decodeResource(await readFile(path.join(pack, name)), name) as any;
+  const write = async (name: string, value: unknown) => {
+    const bytes = encodeResource(value);
+    await writeFile(path.join(pack, name), bytes);
+    return sha256Hex(bytes);
+  };
+  const manifest = await read("manifest.json");
+  for (const name of randomStreams)
+    manifest.randomStreams.push({ ...manifest.randomStreams[0], name, seed: name });
+  for (const [list, edits] of Object.entries({ policies, archetypes }))
+    for (const [name, edit] of Object.entries(edits)) {
+      const file = `${list}/${name}.json`;
+      const resource = await read(`resources/${file}`);
+      edit(resource);
+      manifest[list].find((entry: { path: string }) => entry.path === file).sha256 = await write(
+        `resources/${file}`,
+        resource,
+      );
+    }
+  await write("manifest.json", manifest);
+  await write("manifest.json", (await localWorldSource(pack, "undo")).manifest);
+  return pack;
+}
+
 /** Private worlds started from `world`, and what their players and its owner do there. */
-export function undoing(world: LocalWorldReady, call: Call) {
+export function undoing(
+  world: LocalWorldReady,
+  call: Call,
+  sql: (query: string) => Promise<string>,
+) {
   const post = poster(world.origin);
   const outcome = async (tool: string, { token }: Player, args: object) =>
     (await call(tool, { token, ...args })).value.outcome;
@@ -28,6 +75,50 @@ export function undoing(world: LocalWorldReady, call: Call) {
     undo: (who: Player) => act(who, "undo"),
     say: (who: Player, text: string) => outcome("shared_say", who, { text }),
     go: (who: Player, exit: string) => outcome("shared_go", who, { exit }),
+    /** One command over HTTP with nothing read around it; answers its ID, once it came to `status`. */
+    async command(
+      scope: Scope,
+      who: Player,
+      type: string,
+      payload: object = {},
+      status = "committed",
+    ) {
+      const { spaceId: _space, ...target } = scope as typeof world.scope;
+      const commandId = crypto.randomUUID();
+      const [epoch = "", membership] = (
+        await sql(`SELECT concat_ws(' ', min(routing_epoch), (SELECT min(membership_id) FROM clockgrove.world_memberships
+            WHERE world_id = '${target.worldId}' AND persona_id = '${who.personaId}'))
+          FROM clockgrove.timeline_partitions WHERE world_id = '${target.worldId}'`)
+      ).split(" ");
+      const response = await post(
+        "/v1/runtime/commands",
+        {
+          ...{ schemaVersion: 1, ...scope, routingEpoch: epoch, authorityEpoch: epoch },
+          command: encodeCanonicalNode({
+            schemaVersion: 1,
+            commandId,
+            type,
+            target: { version: 1, ...target, kind: "world", id: target.worldId },
+            expected: {},
+            issuedAt: new Date().toISOString(),
+            context: { version: 1, correlationId: commandId, requestId: commandId },
+            attribution: {
+              effectiveActorId: who.personaId,
+              causalRootActionId: commandId,
+              ...(membership && { personaId: who.personaId, worldMembershipId: membership }),
+            },
+            payload: { schemaVersion: 1, ...payload },
+          }),
+        },
+        who.token,
+      );
+      const body = await response.text();
+      expect([response.ok, body]).toEqual([
+        status === "committed",
+        expect.stringContaining(status),
+      ]);
+      return commandId;
+    },
     look: async ({ token }: Player) => (await call("shared_look", { token })).value,
     async start(entry = "invited"): Promise<Mine> {
       const { token, invitation, personaId } = (await call("start_world", { entry })).value;

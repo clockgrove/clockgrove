@@ -13,13 +13,14 @@ The act is a `visitor.commons` command: `{ kind: "undo" }`, `{ kind: "undo-agree
 ## What goes back
 
 The point is the moment before the caller's last act. Everything the world did since goes back with
-it: what others did, what characters learned and said, and the time that passed. Coming in and leaving
-are no acts to take back, but whoever came or left since the point must agree. A hundred acts are
+it: what others did, what characters learned and said, and the time that passed. What a guest
+says to a character is one act with its answer. Coming in and leaving are no acts to take back, but whoever came or left since the point must agree. A hundred acts are
 kept to go back through (decision: twice the fifty a player is promised).
 
 Undo is recorded as `visitor.commons` with the fact `undone` (`acts`, `players`, `kept`), then
 `ClockPolicyChanged` with the reason `Undo`: a clock that runs goes on from the restored moment, and one that
-[moves with play](time-with-play.md) waits there. An undo takes no time. The
+[moves with play](time-with-play.md) waits there. An undo takes no time,
+and whoever was still busy with an act it took back is free again. A place that had to slow down stays slow. The
 revision and the journal's sequence only grow, so a cursor, a cache or a connected scene that asks for
 what is newer stays right. A scene resumed across an undo gets a snapshot.
 
@@ -98,7 +99,8 @@ record move whole to `taken_back_rows`.
 - Media: `media_writings`.
 
 **Follows by being derived or cut.** `snapshots` and `snapshot_cognition` that hold taken-back events are
-deleted, `retrieval_cache` is emptied, and an `event_dispatches` row still waiting is settled.
+deleted, `retrieval_cache` is emptied, the thread in `channel_bindings` of a closed conversation is
+freed for the next one, and an `event_dispatches` row still waiting is settled.
 `timeline_partitions` and `streams` hold the head, which only grows; `member_feed_cursors` is a place in
 it. A place's memory of its state is dropped when the line moves on.
 
@@ -112,7 +114,7 @@ said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fiber
 **Stays: done outside the world.** Model calls and their cost: `model_calls`, `feature_model_calls`,
 `model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
 `usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
-`pilot_world_budgets`. Messages and effects sent: `member_news_signals`, `member_news_places` and `member_news_addresses` ([news](world-news.md) a player was told still counts), `channel_bindings`, `deliveries`, `delivery_consent`,
+`pilot_world_budgets`. Messages and effects sent: `member_news_signals`, `member_news_places` and `member_news_addresses` ([news](world-news.md) a player was told still counts), `deliveries`, `delivery_consent`,
 `delivery_sink_receipts`, `model_delivery_heads`, `effect_intents`, `effect_attempts`, `effect_approvals`,
 `effect_resolutions`, `mcp_installations`, `mcp_bindings`, `mcp_read_admissions`,
 `mcp_read_retry_refusals`, `mcp_read_switches`, `mcp_read_turn_budgets`. Files and documents brought in:

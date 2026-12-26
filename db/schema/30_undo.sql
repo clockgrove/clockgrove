@@ -421,6 +421,7 @@ DECLARE
   who text;
   persona text;
   acted text;
+  talk text;
   points integer;
 BEGIN
   SELECT * INTO line FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (NEW.tenant_id, NEW.timeline_id);
@@ -432,6 +433,8 @@ BEGIN
     who := NEW.inputs ->> 'principalId';
     persona := NEW.attribution ->> 'personaId';
     acted := NEW.command_id;
+    -- `guest-talk:` and a SHA-256 name the Talk; what follows says which part of it this is.
+    talk := left(acted, 75);
     IF NEW.outcome <> 'allow' OR said IS NULL OR NEW.command_id LIKE 'trusted:%'
       OR said LIKE '%["action",["record",[["kind",["string","undo%' THEN
       RETURN NULL;
@@ -439,8 +442,14 @@ BEGIN
   ELSE
     who := NEW.principal_id;
     persona := NEW.persona_id;
+    talk := NEW.message_id;
   END IF;
   IF who IS NULL OR who LIKE 'system:%' THEN RETURN NULL; END IF;
+  -- A guest's Talk is one act: their words, the turn and the answer said aloud.
+  IF talk LIKE 'guest-talk:%' AND EXISTS (SELECT FROM clockgrove.undo_points p
+      WHERE (p.tenant_id, p.timeline_id) = (line.tenant_id, line.timeline_id) AND starts_with(p.command_id, talk || ':')) THEN
+    RETURN NULL;
+  END IF;
   PERFORM pg_advisory_xact_lock_shared(hashtextextended('undo/' || line.tenant_id || '/' || line.timeline_id, 2172));
   INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, persona_id, command_id, entry, xid, seen)
     VALUES (line.tenant_id, line.world_id, line.timeline_id, who, persona, acted,
@@ -600,9 +609,11 @@ BEGIN
   END LOOP;
 
   -- A conversation it reaches into is over; its words stay where they are, marked by their entry here.
+  -- Its thread goes by the session's own name from now on, so that the next Talk there opens another.
   WITH ended AS (UPDATE clockgrove.conversation_sessions s SET state = 'archived', updated_at = statement_timestamp()
       FROM undo_first f WHERE f.store = 'conversation_sessions' AND (s.tenant_id, s.session_id) = (t, f.row_key ->> 'session_id')
-       AND s.state = 'active' RETURNING s.session_id, coalesce((f.was ->> 'message_count')::bigint, 0) AS said)
+       AND s.state = 'active' RETURNING s.session_id, coalesce((f.was ->> 'message_count')::bigint, 0) AS said),
+    freed AS (UPDATE clockgrove.channel_bindings b SET thread_id = b.session_id FROM ended e WHERE (b.tenant_id, b.session_id) = (t, e.session_id))
   INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line)
     SELECT t, line.world_id, tl, 'conversation_sessions', jsonb_build_object('session_id', e.session_id, 'after_message', e.said), line.line FROM ended e;
   DELETE FROM undo_first f WHERE f.store = 'conversation_sessions';

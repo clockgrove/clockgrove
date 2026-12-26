@@ -2,6 +2,7 @@
 // test-seconds: 60
 // test-claim: A player takes back their last act in a private Wickerfold: every store is as it was and as in a world that
 //  never saw the act, play goes on alike, the record keeps what was taken back, and a friend who acted since must agree.
+//  An offer, a standing act, a hidden piece, a closed subject, a pursuit, an account and a clash all go back.
 //  Where time moves with play, a wait is taken back with the time it passed.
 // test-reason: Undo spans the guest's tool, the place's owner, the journal and every store the database keeps of a world.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -13,7 +14,7 @@ import { expect, it } from "vitest";
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { guestWorlds } from "./guest-shared-world.js";
-import { type Mine, undoing } from "./private-world-undo-fixture.js";
+import { type Mine, packWith, undoing } from "./private-world-undo-fixture.js";
 import { STILE, serving, wickerfold } from "./wickerfold-world.js";
 import { truthOf } from "./world-fixture.js";
 
@@ -29,15 +30,147 @@ const REVISION = /\["revision", \["bigint", "\d+"\]\]/gu;
 const MINTED =
   /membership-(?:guest-)?[0-9a-f]{16}|[a-z]+(?:id)?[_-][0-9a-f]{16,64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{64}|Guest [0-9a-f]{6}|\d{4}-\d\d-\d\dT[\d:.]+[+-]\d\d:\d\d|(?<=evision": )\d+|(?<=wick\.village:)\d+(?=:)/gu;
 
+const LIE = "I came on it like that.";
+const DONE = "We are done with that.";
+/** Bettany lies about the bed, and is done with whoever tells her lie back to her. */
+const STANCES = {
+  schemaVersion: 1,
+  subjects: [
+    {
+      id: "bed",
+      about: ["wick.village"],
+      asked: ["the bed"],
+      facts: [
+        {
+          id: "bed",
+          claims: [
+            { id: "bed-dug", says: "She dug it.", heard: ["you dug it"], true: true },
+            { id: "bed-found", says: "She found it so.", heard: ["you found it dug"] },
+          ],
+        },
+      ],
+    },
+  ],
+  characters: [
+    {
+      actorId: "wick.bettany",
+      believes: ["bed-dug"],
+      subjects: [
+        {
+          subject: "bed",
+          stance: "lie",
+          claim: "bed-found",
+          line: { says: LIE, claims: ["bed-found"] },
+          tell: { says: "I dug it, before light.", claims: ["bed-dug"] },
+          closed: { says: DONE, claims: [] },
+          ends: { heard: "any" },
+        },
+      ],
+    },
+  ],
+};
+const VISITS = {
+  id: "visits",
+  name: "Visits",
+  about: "Tell what happened.",
+  players: { min: 1, max: 1 },
+  start: { on: "players" },
+  question: [{ ask: "Who arrived first?", answer: "person", event: "joined" }],
+  endings: [
+    {
+      id: "told",
+      name: "Told",
+      how: "Give the account.",
+      says: "The account holds.",
+      result: "win",
+      when: { is: "account-held" },
+    },
+  ],
+};
+const PIECES = ["moth", "lamp", "tide", "gull"].map((id) => ({ id, name: `The ${id}` }));
+const group = (objectId: string) => ({
+  objectId,
+  ground: 0,
+  cover: 0,
+  tiredness: 1,
+  supplies: 2,
+  orders: "charge",
+});
+
+/** Wickerfold with a subject Bettany lies about, hidden pieces, a question, a clash and a watchful Bettany. */
+const everything = (directory: string) =>
+  packWith(
+    wickerfold,
+    directory,
+    {
+      behavior: ({ policy }) => {
+        policy.stances = STANCES;
+        policy.amounts = {
+          schemaVersion: 1,
+          kinds: ["guard", "rider"].map((kind, n) => ({
+            kind,
+            one: kind,
+            many: `${kind}s`,
+            mass: 10,
+            splits: true,
+            archetypeId: `wick.${n ? "whistle" : "flask"}-kind@1`,
+          })),
+          clashes: [
+            {
+              id: "well",
+              spaceId: "wick.village",
+              left: group("wick.flask"),
+              right: group("wick.whistle"),
+              chance: "even",
+            },
+          ],
+        };
+      },
+      visitors: (policy) => {
+        policy.notebook = true;
+        policy.games = [VISITS];
+        policy.holdings = [
+          { id: "hand", stream: "weather", pieces: PIECES, deal: 2, outside: "count" },
+        ];
+        for (const entity of policy.entities) {
+          if (entity.id === "wick.bettany") entity.pursuitMs = 3000;
+          if (entity.id === "wick.satchel") entity.cover = "in";
+          if (["wick.flask", "wick.whistle"].includes(entity.id))
+            Object.assign(entity, { targetUses: ["strike"], visitorUses: ["strike"] });
+        }
+      },
+    },
+    {
+      archetypes: Object.fromEntries(
+        [
+          ["flask", "guard"],
+          ["whistle", "rider"],
+        ].map(([name, kind]) => [
+          name,
+          ({ components }: any) => {
+            const type = "clockgrove.resource";
+            components[type] = { type, version: 1, state: { kind, quantity: 14 } };
+          },
+        ]),
+      ),
+      randomStreams: ["clash"],
+    },
+  );
+
 it("goes back to just before the act", async ({ onTestFinished }) => {
   const directory = await mkdtemp(path.join(tmpdir(), "undo-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const workerScript = bundleLocalWorker(directory);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
-    const serve = serving(fixture, workerScript, wickerfold, path.join(directory, "games"));
+    const serve = serving(
+      fixture,
+      workerScript,
+      await everything(directory),
+      path.join(directory, "games"),
+    );
     await serve("provision", async (world, call) => {
-      const { act, owner, undo, say, look, start, hours } = undoing(world, call);
       const sql = truthOf(fixture);
+      const { act, command, owner, undo, say, look, start, hours } = undoing(world, call, sql);
       const stores = await sql("SELECT string_agg(store, ' ') FROM clockgrove.undo_stores()");
       /** Every row of every store an undo restores, once the world has nothing left to do. */
       const held = async ({ scope: { worldId, timelineId } }: Mine) => {
@@ -61,7 +194,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         }
       };
       const unnamed = (rows: string[]) => rows.map((row) => row.replace(MINTED, "#")).sort();
-      const [mine, fresh, ours] = await Promise.all([start(), start(), start()]);
+      const [mine, fresh, ours, busy] = await Promise.all([start(), start(), start(), start()]);
       const water = (of: Mine) => act(of, "plot-water", { plotId: STILE, quantity: 1 });
 
       const lastAct = async () => {
@@ -149,7 +282,65 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         });
         expect((await look(ours)).undo).toBeUndefined();
       };
-      await Promise.all([lastAct(), friends()]);
+      /** Each kind of thing an act leaves in the world: all there, and then none of it. */
+      const everyKind = async () => {
+        const { scope, token } = busy;
+        const talk = async (text: string) =>
+          (await call("shared_talk", { token, personId: "wick.bettany", text })).value.outcome.reply
+            ?.text;
+        await act(busy, "plot-claim", { plotId: STILE });
+        await water(busy);
+        await act(busy, "game-start", { game: "visits" });
+        // A conversation an undo reaches into stays, closed, so what it holds is no measure here.
+        const world = async () =>
+          (await held(busy)).filter((row) => !row.startsWith("conversation_sessions "));
+        const state = () =>
+          sql(`SELECT document::text || clockgrove.read_partition_rows(tenant_id, timeline_id, partition_id)::text
+            FROM clockgrove.partition_states WHERE timeline_id = '${scope.timelineId}'`);
+        const { entries } = (await call("shared_notebook", { token })).value;
+        const { id: gameId } = (await call("shared_games", { token })).value.playing[0];
+        const { pieces } = (await look(busy)).holding;
+        const [before, was] = [await world(), await state()];
+
+        const offer = { give: "water", giveQuantity: 1, want: "food", wantQuantity: 1 };
+        expect(await act(busy, "trade-offer", { to: "wick.bettany", ...offer })).toMatchObject({
+          status: "committed",
+        });
+        await call("shared_stand", { token, instruction: { kind: "wait", perception: "arrival" } });
+        await act(busy, "play", { pieceId: pieces[0].id });
+        expect(await talk("What of the bed?")).toBe(LIE);
+        expect(await talk("I say you found it dug.")).toBe(DONE);
+        // She had them in sight, and looks for them now.
+        await command(scope, busy, "visitor.sense", {
+          action: { kind: "hide", target: "wick.satchel" },
+        });
+        const answers = [{ answer: "nobody", citation: entries[0].eventId }];
+        await command(scope, busy, "visitor.commons", {
+          action: { kind: "game-account", gameId, answers },
+        });
+        const clash = { action: { kind: "amount-clash", id: "well" } };
+        const confirmCommandId = await command(
+          scope,
+          busy,
+          "visitor.commons",
+          clash,
+          "confirmation-required",
+        );
+        await command(scope, busy, "visitor.commons", { ...clash, confirmCommandId });
+        const now = await state();
+        for (const left of ["visitor-offer-", "instruction", "bed-found", "searching"])
+          expect([left, was.includes(left), now.includes(left)]).toEqual([left, false, true]);
+        for (let acts = 8; acts; acts -= 1)
+          expect(await undo(busy)).toMatchObject({ status: "committed", undone: { acts: 1 } });
+        // Row by row: the whole of both is too much to print where they differ.
+        const after = await world();
+        expect(after.filter((row) => !before.includes(row))).toEqual([]);
+        expect(before.filter((row) => !after.includes(row))).toEqual([]);
+        expect((await look(busy)).holding.pieces).toEqual(pieces);
+        // She has not been told, and is not done with them: a closed conversation leaves its thread free.
+        expect(await talk("What of the bed?")).toBe(LIE);
+      };
+      await Promise.all([lastAct(), friends(), everyKind()]);
     });
   });
 }, 300_000);

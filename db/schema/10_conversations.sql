@@ -1632,7 +1632,7 @@ CREATE TRIGGER actor_mute_changes_no_truncate BEFORE TRUNCATE ON clockgrove.acto
 
 CREATE TRIGGER actor_mutes_no_truncate BEFORE TRUNCATE ON clockgrove.actor_mutes FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER channel_bindings_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.channel_bindings FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER channel_bindings_immutable_rows BEFORE DELETE OR UPDATE ON clockgrove.channel_bindings FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER channel_bindings_immutable_truncate BEFORE TRUNCATE ON clockgrove.channel_bindings FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 

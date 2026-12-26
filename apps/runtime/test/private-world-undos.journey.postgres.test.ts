@@ -1,21 +1,16 @@
 // test-tier: 1
 // test-seconds: 60
 // test-claim: In a private Tallowmere, fifty acts taken back one at a time leave the next look as quick as before; what the pack
-//  keeps stays and the player is told; and a world whose time runs on its own and anyone may enter refuses.
+//  keeps stays and the player is told; a player still busy with an act taken back is free again; and a world whose time runs on its own and anyone may enter refuses.
 // test-reason: The work of a look is counted by the database under the whole engine.
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { encodeCanonicalNode } from "@clockgrove/contracts";
-import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
-import { localWorldSource } from "../local/world-pack.js";
-import { poster } from "./guest-shared-world.js";
-import { type Player, type Scope, undoing } from "./private-world-undo-fixture.js";
+import { packWith, undoing } from "./private-world-undo-fixture.js";
 import { serving } from "./wickerfold-world.js";
 import { truthOf } from "./world-fixture.js";
 
@@ -54,30 +49,15 @@ const HUNT = {
 
 /** Tallowmere, a town the size of a cave, with a hunt whose hint stays asked through an undo. */
 async function town(directory: string) {
-  const pack = path.join(directory, "pack");
-  await cp(path.resolve(import.meta.dirname, "../../../worlds/tallowmere"), pack, {
-    recursive: true,
+  const tallowmere = path.resolve(import.meta.dirname, "../../../worlds/tallowmere");
+  return packWith(tallowmere, directory, {
+    visitors: (policy) => {
+      policy.games = [HUNT];
+    },
   });
-  const read = async (name: string) =>
-    decodeResource(await readFile(path.join(pack, name)), name) as any;
-  const write = async (name: string, value: unknown) => {
-    const bytes = encodeResource(value);
-    await writeFile(path.join(pack, name), bytes);
-    return sha256Hex(bytes);
-  };
-  const policy = await read("resources/policies/visitors.json");
-  const manifest = await read("manifest.json");
-  policy.games = [HUNT];
-  manifest.policies.find(({ id }: { id: string }) => id.endsWith("visitors")).sha256 = await write(
-    "resources/policies/visitors.json",
-    policy,
-  );
-  await write("manifest.json", manifest);
-  await write("manifest.json", (await localWorldSource(pack, "undo")).manifest);
-  return pack;
 }
 
-it("takes back fifty acts, keeps what the pack says, and refuses where time is everyone's", async ({
+it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses where time is everyone's", async ({
   onTestFinished,
 }) => {
   const directory = await mkdtemp(path.join(tmpdir(), "undos-"));
@@ -91,42 +71,8 @@ it("takes back fifty acts, keeps what the pack says, and refuses where time is e
       await sql("CREATE EXTENSION pg_stat_statements");
       const serve = serving(fixture, workerScript, pack, path.join(directory, "games"));
       await serve("provision", async (world, call) => {
-        const { act, undo, say, go, look, start } = undoing(world, call);
+        const { act, command, undo, say, go, look, start } = undoing(world, call, sql);
         const mine = await start();
-        /** One command over HTTP with nothing read around it; answers the outcome the world recorded. */
-        const command = async (scope: Scope, who: Player, type: string, action?: object) => {
-          const { spaceId: _space, ...target } = scope as typeof world.scope;
-          const commandId = crypto.randomUUID();
-          const [epoch = "", membership] = (
-            await sql(`SELECT concat_ws(' ', min(routing_epoch), (SELECT min(membership_id) FROM clockgrove.world_memberships
-                WHERE world_id = '${target.worldId}' AND persona_id = '${who.personaId}'))
-              FROM clockgrove.timeline_partitions WHERE world_id = '${target.worldId}'`)
-          ).split(" ");
-          const response = await poster(world.origin)(
-            "/v1/runtime/commands",
-            {
-              ...{ schemaVersion: 1, ...scope, routingEpoch: epoch, authorityEpoch: epoch },
-              command: encodeCanonicalNode({
-                schemaVersion: 1,
-                commandId,
-                type,
-                target: { version: 1, ...target, kind: "world", id: target.worldId },
-                expected: {},
-                issuedAt: new Date().toISOString(),
-                context: { version: 1, correlationId: commandId, requestId: commandId },
-                attribution: {
-                  effectiveActorId: who.personaId,
-                  causalRootActionId: commandId,
-                  ...(membership && { personaId: who.personaId, worldMembershipId: membership }),
-                },
-                payload: { schemaVersion: 1, ...action },
-              }),
-            },
-            who.token,
-          );
-          const body = await response.text();
-          expect([response.status, body]).toEqual([200, expect.stringContaining("committed")]);
-        };
         /** Statements, rows and blocks one look takes of the runtime, once nothing else runs. */
         const work = async () => {
           await look(mine);
@@ -189,6 +135,14 @@ it("takes back fifty acts, keeps what the pack says, and refuses where time is e
         const invited = await start();
         await say(invited, "Hello?");
         expect(await undo(invited)).toMatchObject({ status: "committed" });
+        // Their next act waits until they are done with the last one, and no longer once it is taken back.
+        await say(invited, "I will be in the yard.");
+        const busy = await go(invited, "yard");
+        const next = command(invited.scope, invited, "visitor.move", { exit: "tea house" });
+        await new Promise((done) => setTimeout(done, 1000));
+        expect(await undo(invited)).toMatchObject({ placeId: "tallowmere.square" });
+        const at = `SELECT max(simulation_time) FROM clockgrove.events WHERE command_id = '${await next}'`;
+        expect(Number(await sql(at))).toBeLessThan(Number(busy.nextFreeAt));
       });
     },
     { settings: ["shared_preload_libraries=pg_stat_statements"] },
