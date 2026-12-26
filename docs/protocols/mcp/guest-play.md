@@ -60,13 +60,14 @@ otherwise every tool here answers `guests-not-shared`, and only the [older tools
 ## Acting
 
 `play_act` answers `{outcome, look, perceived, speech, items}`. An outcome is `committed` (the world's own
-words), `refused` (`code` and `reason`; [`sensitive-text`](../sensitive-text.md) adds `category`) or `pending`
-after three failures: pass its `retry` alone within five minutes, or a talk's words again with its `talkId`.
+words), `refused` (`code` and `reason`; [`sensitive-text`](../sensitive-text.md) adds `category`), `waiting` (for
+an earlier act to end; it is done then, once, and `look.acts` says how its `id` turned out) or `pending` after
+three failures: pass its `retry` alone within five minutes, or a talk's words again with its `talkId`.
 A repeated `key` returns its first answer; the same key with another act is refused. All rulings by an AI say so
 (`outcome.ruling`).
 
-For several acts in one message, send each in order with a `key` of its own, and stop at the first that is not
-`committed`. Say which acts were done and which were not. If a call gave no answer, send that act again with
+For several acts in one message, send each in order with a `key` of its own, and stop at the first that is neither
+`committed` nor `waiting`: one that waits keeps its place, and the next waits behind it. Say which acts were done and which were not. If a call gave no answer, send that act again with
 its own `key`; without one, look first, since it may have been done.
 
 The acts, by `kind`, are in the tool's own schema: `go`, `say`, `emote`, `whisper`, `attempt`, `wait`;
@@ -79,7 +80,7 @@ names whose word is missing;
 
 Each call delivers what the player perceived since the last: [descriptions](../scene-protocol.md) in
 `perceived`, quoted `speech` (`say`, `emote`, `whisper`), and both in order in `items`
-(`{category, text|speech, eventIds}`; joins and moves add `personId` and `placeId`). Pending and refused acts,
+(`{category, text|speech, eventIds}`; joins and moves add `personId` and `placeId`). Acts that are not `committed`,
 recaps, hints and `play_why` consume none of it.
 
 [word-budget]: # (202)

@@ -43,6 +43,7 @@ import {
   VISITOR_REPLY,
   VISITOR_WITHDRAW,
   VISITOR_WRITE,
+  VisitorBusyError,
   visitorsJudged,
   WorldRousedEarlierError,
   WorldTimeWorkPendingError,
@@ -698,7 +699,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         // on top of it. If any of it is out of date, their write fails and both are stepped again.
         // Nor is a step that meets what ends a player's wait: the owner steps to that moment instead.
         // Nor is a control asking for the world's games: its caller steps it again with them.
+        // Nor is an act whose player is still busy: it waits, and its turn is judged afresh.
         if (
+          error instanceof VisitorBusyError ||
           error instanceof WorldTimeWorkPendingError ||
           error instanceof WorldRousedEarlierError ||
           error instanceof GamesUnreadError

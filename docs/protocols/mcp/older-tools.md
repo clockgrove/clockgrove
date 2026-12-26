@@ -22,7 +22,7 @@ private-game engine. Use the tool on the right.
 | `why`, `shared_open`, `shared_who_left` | `play_why` |
 | `recap` | `play_recap` |
 | `shared_notebook` | `play_notebook` |
-| `shared_sequence` | `play_act` once for each act, in order, up to the first not `committed` ([below](#several-acts-in-one-call)) |
+| `shared_sequence` | `play_act` once for each act, in order, up to the first neither `committed` nor `waiting` ([below](#several-acts-in-one-call)) |
 | `hint` | `play_hint` |
 | `shared_games` | `play_games` |
 | `game_media`, `game_media_bring`, `shared_media`, `shared_media_bring` | `play_media` |
@@ -47,7 +47,7 @@ token, and a `key` of its own to keep for a retry. The tools are `shared_attempt
 
 `results` has one entry an act, in order: its `position` from 1, its `tool` and that tool's answer. The first
 refused or pending act stops the rest, which answer `outcome: {status: "skipped", stoppedAt}`, `stoppedAt` being
-the position that stopped them. Earlier acts stand. Tell the player of the skipped ones too.
+the position that stopped them. Earlier acts stand. An act that is `waiting` keeps its place. Tell the player of the skipped ones too.
 
 A `pending` act with code `action-unknown` may have been done. Send only that act again, with its
 original `key`; without a key, look first, since repeating it could do it twice. The acts after it were

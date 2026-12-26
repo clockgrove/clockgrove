@@ -148,7 +148,7 @@ definePlayTool<Entering & { invitation?: string; worldId?: string; allowSkip?: b
   name: "play_join",
   commands: ["visitor.join"],
   description:
-    "Join a world: by an invitation someone passed on, by the worldId of one anyone may enter or the player is in already, or, with neither, the world at this address, which its other visitors share. Returns token (pass it to every later call), howTo, the first look, and `perceived`, quoted `speech` and ordered `items` with their eventIds. With a token from before, the player comes back as the same visitor and gets what they perceived since their last call. An invitation only to watch answers as `watch`: the player may look and wait there, and do nothing else. A refusal after they were admitted carries their token: pass it back to try again as the same visitor. allowSkip says whether, where time moves with play, the others may skip ahead without this player: ask the player before passing it (`skipQuestion` is the question). Left out, it gives no new permission.",
+    "Join a world: by an invitation someone passed on, by the worldId of one anyone may enter or the player is in already, or, with neither, the world at this address, which its other visitors share. Returns token (pass it to every later call), howTo, the first look, and `perceived`, quoted `speech` and ordered `items` with their eventIds. With a token from before, the player comes back as the same visitor and gets what they perceived since their last call. An invitation only to watch answers as `watch`: the player may look and wait there, and do nothing else. `outcome` is there only when their return waits for an act they gave before. A refusal after they were admitted carries their token: pass it back to try again as the same visitor. allowSkip says whether, where time moves with play, the others may skip ahead without this player: ask the player before passing it (`skipQuestion` is the question). Left out, it gives no new permission.",
   properties: { token: text, invitation: text, worldId: text, allowSkip: { type: "boolean" } },
   optional: ["token", "invitation", "worldId", "allowSkip"],
   programProperties,
@@ -178,7 +178,7 @@ definePlayTool({
 definePlayTool<{ token: string; placeId?: string; plot?: Fields }>({
   name: "play_look",
   description:
-    "Look around, which takes no time. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too.",
+    "Look around, which takes no time. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended, and their `acts` that wait for an earlier one, or how those that waited turned out. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too.",
   turns: true,
   properties: {
     token: text,
@@ -220,7 +220,7 @@ definePlayTool<Acting>({
   keyed: true,
   opens: true,
   turns: true,
-  description: `Do one thing, in words or as data. words: what the player says they do, in their exact words; an AI picks the one act this world allows that fits, or none does and nothing happens. action: one act as \`may.act\` lists it, with the fields it needs, by the ids a look gave. Pass one of the two. ${inPlay(COMMONS)} Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, and what the player perceived since your last call. A \`pending\` outcome was not answered: pass its retry alone to ask again, or a talk's words again with its talkId; the world acts at most once. After a personal-details refusal, tell the player what it says and send nothing more, unless they choose to share the detail or say the refusal was wrong: then send the same again with its confirmation or correction as ticket.${OPENS}`,
+  description: `Do one thing, in words or as data. words: what the player says they do, in their exact words; an AI picks the one act this world allows that fits, or none does and nothing happens. action: one act as \`may.act\` lists it, with the fields it needs, by the ids a look gave. Pass one of the two. ${inPlay(COMMONS)} Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, and what the player perceived since your last call. A \`waiting\` outcome is for an act that starts once an earlier one ends: it is done then, once, so never send it again; \`look.acts\` says how its \`id\` turned out. A \`pending\` outcome was not answered: pass its retry alone to ask again, or a talk's words again with its talkId; the world acts at most once. After a personal-details refusal, tell the player what it says and send nothing more, unless they choose to share the detail or say the refusal was wrong: then send the same again with its confirmation or correction as ticket.${OPENS}`,
   properties: { token: text, words: text, action: { oneOf: actSchemas }, retry: text, ticket },
   optional: ["words", "action", "retry", "ticket"],
   async run(shared, { token, words, action, retry, ticket: share }, context) {

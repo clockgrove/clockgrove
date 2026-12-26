@@ -29,6 +29,7 @@ import {
   executeRuleCommand,
   executeStanceAnswer,
   executeWorldCommand,
+  type InLine,
   type InstalledVisitorPolicy,
   installedWorldBehaviorPack,
   isClockCommand,
@@ -42,6 +43,7 @@ import {
   type ListedInvitations,
   NO_METRICS,
   NO_PRIVACY_CEILING,
+  namesNothing,
   PartitionStateIntegrityError,
   type PartitionStateIntegrityReason,
   perceptionPolicyOf,
@@ -145,6 +147,7 @@ import {
   PostgreSqlKeptWorldStore,
   type PostgreSqlPlaceJournal,
   PostgreSqlRuleFiringStore,
+  PostgreSqlWaitingActs,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
   passedAtDesk,
@@ -416,16 +419,6 @@ export interface PrepareBuiltOptions {
     readonly commandId: CommandId;
     readonly build: (fields: PreparedCommandFields) => WorldCommandInput;
   };
-}
-
-/** An attempt in words alone, which may become any act; one that names a thing is a strike. */
-function namesNothing(payload: unknown) {
-  return (
-    typeof payload === "object" &&
-    payload !== null &&
-    !("toolId" in payload) &&
-    !("targetId" in payload)
-  );
 }
 
 // Keep private receipt attribution local to preparation. It is never part of the wire result.
@@ -1471,6 +1464,8 @@ export class PostgreSqlCommandOwner {
     ownerGeneration?: bigint,
     /** The place's owner, when it keeps the place in memory; its act then goes into a batch. */
     place?: OwnedPlace,
+    /** Where a visitor's act stands among theirs, as the place's owner keeps them (`WaitingActs`). */
+    inLine?: InLine,
   ): Promise<WorldCommandResult> {
     // Work that writes outside a batch runs once every queued act is written, and the place's
     // memory is read afresh after it.
@@ -1514,6 +1509,7 @@ export class PostgreSqlCommandOwner {
           undefined,
           undefined,
           place,
+          inLine,
         ),
       (place) =>
         this.submitAt(
@@ -2087,16 +2083,25 @@ export class PostgreSqlCommandOwner {
     previewPrefix?: readonly unknown[],
     previewRoots?: readonly CommandId[],
     place?: OwnedPlace,
+    inLine?: InLine,
   ): Promise<WorldCommandResult> {
     assertWorldCommandContext(context, input.scope, worldCommandGrant(input));
     if (input.command.type === READ_HOLDINGS) assertReadsHoldings(context);
     const authorization = worldAuthorization(context);
     // Read under the caller's row security, so remembered per caller, beside the place's memory.
     const route = () => this.reader.route(authorization, input.scope);
-    const canonical = await (place?.journal.remember(
-      `route:${input.scope.spaceId}:${authorization.principalId}`,
-      route,
-    ) ?? route());
+    // An act that waited is done on the place as it is at its turn, wherever that now is: what its
+    // sender expected of the place holds no longer, and only its receipt's bytes still say it.
+    const turn = inLine !== undefined && "turn" in inLine;
+    const canonical = await ((turn
+      ? undefined
+      : place?.journal.remember(
+          `route:${input.scope.spaceId}:${authorization.principalId}`,
+          route,
+        )) ?? route());
+    const fence = turn
+      ? { routingEpoch: canonical.routingEpoch, authorityEpoch: canonical.routingEpoch }
+      : input.epochs;
     const visitors = async () =>
       this.factualVisitors(
         authorization,
@@ -2109,6 +2114,7 @@ export class PostgreSqlCommandOwner {
     const command: CommandEnvelope<string, unknown> = {
       ...input.command,
       ...(previewHead ? { expected: { partitionRevision: previewHead.revision } } : {}),
+      ...(turn ? { expected: {} } : {}),
       attribution: {
         effectiveActorId:
           isVisitorCommand(input.command.type) || input.command.type === "object.move_within_space"
@@ -2164,6 +2170,7 @@ export class PostgreSqlCommandOwner {
           : { clockCommand: input.clockCommand, trustedWallTime }),
         ...(run?.earned === undefined ? {} : { runAt: run.earned }),
         commandBytes: worldCommandBytes(input, context.principalId),
+        ...(inLine && { inLine }),
         ...(input.byActor && { byActor: true }),
         ...(input.visitorSpaceId && { visitorSpaceId: input.visitorSpaceId }),
         ...(input.visitorInvited && { visitorInvited: input.visitorInvited }),
@@ -2195,7 +2202,7 @@ export class PostgreSqlCommandOwner {
         journal: place
           ? place.journal.forAct(
               {
-                fence: input.epochs,
+                fence,
                 ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
                 ...(place.stepped === undefined ? {} : { stepped: place.stepped }),
                 ...(place.meter === undefined ? {} : { meter: place.meter }),
@@ -2208,7 +2215,7 @@ export class PostgreSqlCommandOwner {
               this.notifier,
               {},
               undefined,
-              input.epochs,
+              fence,
               run?.policyVersion,
               ownerGeneration,
               this.metrics,
@@ -2923,6 +2930,11 @@ export class PostgreSqlCommandOwner {
         }),
       }
     );
+  }
+
+  /** The acts waiting in this place, kept as the world's own system principal. */
+  async waitingActs(scope: RuntimeScope): Promise<PostgreSqlWaitingActs> {
+    return new PostgreSqlWaitingActs(this.client, await this.clockAuthorization(scope), scope);
   }
 
   /** A native incarnation claims one fenced generation before it can run autonomous work. */

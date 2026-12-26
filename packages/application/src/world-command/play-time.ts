@@ -11,7 +11,7 @@ import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
 import { reportPlay } from "../play-report.js";
-import { shareTime } from "../shared-time.js";
+import { type BusyEnd, shareTime } from "../shared-time.js";
 import { cancelWaits, proposeSkip, resolveSkip } from "../skip.js";
 import {
   CLOCK_POLICY_CHANGED,
@@ -20,6 +20,7 @@ import {
   rousedClockPolicy,
   type TimelineClockPolicy,
 } from "../timeline-clock.js";
+import { VISITOR_REFEREE } from "../visitor/families.list.js";
 import { isRecord } from "../visitor/reading.js";
 import { WorldRousedEarlierError } from "./errors.js";
 import {
@@ -83,11 +84,16 @@ export function visitorActKind(type: string, payload: unknown): string {
   return named === "commons" && action.kind === "play" ? "play-piece" : action.kind;
 }
 
-/** The transaction has made no change. Re-enter at earned time, outside the owner's mailbox. */
+/** The transaction has made no change: the act waits for its turn, which the world's owner gives it. */
 export class VisitorBusyError extends Error {
   constructor(
     readonly policy: TimelineClockPolicy,
+    /** When it could start, as things stand. */
     readonly until: bigint,
+    /** What keeps them busy now: their own act, or that of someone this act is done with. */
+    readonly busy: BusyEnd | undefined,
+    /** The waiting act's own kind and length. */
+    readonly act: { readonly kind: string; readonly takes: bigint },
   ) {
     super("visitor is still busy");
   }
@@ -113,6 +119,20 @@ function ownDuration(policy: VisitorMap, kind: string, workTurn?: bigint) {
     : BigInt(visitorActLength(policy, kind));
 }
 
+/** Whoever of `personas` is busy longest past `now`. */
+const longestBusy = (
+  clock: TimelineClockPolicy,
+  now: bigint,
+  personas: readonly string[],
+): BusyEnd | undefined =>
+  (clock.shared?.busy ?? []).reduce<BusyEnd | undefined>(
+    (last, item) =>
+      personas.includes(item.personaId) && item.until > (last?.until ?? now) ? item : last,
+    undefined,
+  );
+
+const later = (left: bigint, right: bigint) => (left > right ? left : right);
+
 /** A queued act must be judged against the scene at its start, even if it would fail now. */
 export function checkTurn(
   clock: TimelineClockPolicy | undefined,
@@ -121,30 +141,45 @@ export function checkTurn(
   policy: VisitorMap,
   act: { type: string; payload: unknown },
   workTurn?: bigint,
+  /** When the last of their acts still waiting ahead of this one ends. */
+  behind?: bigint,
 ) {
-  if (!clock?.shared || clock.time === "play") return;
-  const end = clock.shared.busy.find((item) => item.personaId === persona)?.until;
-  if (
-    end !== undefined &&
-    end > now &&
-    ownDuration(policy, visitorActKind(act.type, act.payload), workTurn)
-  )
-    throw new VisitorBusyError(clock, end);
+  if (!clock || clock.time === "play" || choosesAnAct(act)) return;
+  const busy = longestBusy(clock, now, [persona]);
+  if (!busy && behind === undefined) return;
+  const kind = visitorActKind(act.type, act.payload);
+  const takes = ownDuration(policy, kind, workTurn);
+  if (behind === undefined && !takes) return;
+  const until = later(busy?.until ?? now, behind ?? now);
+  throw new VisitorBusyError(clock, until, busy, { kind, takes });
 }
+
+/** An attempt in words alone, which may become any act; one that names a thing is a strike. */
+export const namesNothing = (payload: unknown) =>
+  isRecord(payload) && !("toolId" in payload) && !("targetId" in payload);
+
+/**
+ * An attempt in the player's own words: what they come to is read at once. An act they become waits
+ * by itself, and a ruled try is refused its time once the referee has answered (`ownTime`).
+ */
+const choosesAnAct = ({ type, payload }: { type: string; payload: unknown }) =>
+  type === VISITOR_REFEREE && namesNothing(payload);
 
 function ownTime(
   request: JournalExecuteRequest,
   clock: TimelineClockPolicy,
   now: SimTimeMs,
   participants: readonly string[],
-  duration: bigint,
+  act: { readonly kind: string; readonly takes: bigint },
   append: WorldCommandAppend,
+  behind: bigint | undefined,
 ) {
+  const { kind, takes: duration } = act;
   const busy = (clock.shared?.busy ?? []).filter(({ until }) => until > now);
-  let free: bigint = now;
-  for (const { personaId, until } of busy)
-    if (participants.includes(personaId) && until > free) free = until;
-  if (duration && free > now) throw new VisitorBusyError(clock, free);
+  const last = longestBusy(clock, now, participants);
+  const free: bigint = later(last?.until ?? now, behind ?? now);
+  if (duration && (last || behind !== undefined))
+    throw new VisitorBusyError(clock, free, last, act);
   if (!clock.running) return append;
   const end = free + duration > SPATIAL_MAX_TIME ? SPATIAL_MAX_TIME : free + duration;
   const answer = {
@@ -152,7 +187,7 @@ function ownTime(
     stableResult: { ...(append.stableResult as object), nextFreeAt: end.toString() },
   };
   if (!duration || end === now) return answer;
-  for (const personaId of new Set(participants)) busy.push({ personaId, until: end });
+  for (const personaId of new Set(participants)) busy.push({ personaId, until: end, act: kind });
   return withClock(request, answer, now, clock, {
     ...clock,
     version: clock.version + 1n,
@@ -174,6 +209,7 @@ export function takingTime(
   act: { readonly type: string; readonly payload: unknown },
   append: WorldCommandAppend,
   workTurn?: bigint,
+  behind?: bigint,
 ): WorldCommandAppend {
   if (
     !clockPolicy ||
@@ -188,7 +224,15 @@ export function takingTime(
   if (clockPolicy.time !== "play") {
     const kind = visitorActKind(act.type, act.payload);
     const duration = append.takesNoTime ? 0n : ownDuration(policy, kind, workTurn);
-    return ownTime(request, clockPolicy, now, participants, duration, append);
+    return ownTime(
+      request,
+      clockPolicy,
+      now,
+      participants,
+      { kind, takes: duration },
+      append,
+      behind,
+    );
   }
   const player = {
     principalId: request.authorization.principalId,
