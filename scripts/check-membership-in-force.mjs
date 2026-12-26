@@ -341,6 +341,20 @@ const FILE_STATEMENTS = new Set([
   "VariableSetStmt",
   "ViewStmt",
 ]);
+// The tables with a row per event type (issue 2301). A file may also insert constants there, and
+// nothing else: no query, so no read, and no other table.
+const EVENT_TYPE_TABLES = new Set(["event_type_uses", "cognitive_event_types"]);
+const insertsEventTypes = ({ relation, cols, selectStmt, ...rest }) => {
+  const { valuesLists, ...query } = selectStmt?.SelectStmt ?? {};
+  return (
+    relation.schemaname === "clockgrove" &&
+    EVENT_TYPE_TABLES.has(relation.relname) &&
+    Boolean(cols && valuesLists) &&
+    valuesLists.every(({ List: row }) => row.items.every((value) => value.A_Const)) &&
+    Object.keys(rest).every((field) => field === "override") &&
+    Object.keys(query).every((field) => field === "limitOption" || field === "op")
+  );
+};
 const BODY_STATEMENTS = new Set([
   "SelectStmt",
   "InsertStmt",
@@ -1314,7 +1328,7 @@ export function membershipProblems(
       const kind = Object.keys(stmt)[0];
       const node = stmt[kind];
       const snippet = `${text.slice(lead.length).replace(/\s+/gu, " ").slice(0, 60)}…`;
-      if (!FILE_STATEMENTS.has(kind)) {
+      if (!FILE_STATEMENTS.has(kind) && !(kind === "InsertStmt" && insertsEventTypes(node))) {
         problems.push(`${at}: the check does not accept a ${kind}: ${snippet}`);
         continue;
       }
@@ -1947,6 +1961,12 @@ export async function checkMembershipInForce(root) {
     reads("it", `INSERT INTO ${WM} (tenant_id) VALUES ('x') RETURNING true`),
     reads("dp", "BEGIN DISCARD PLANS; RETURN true; END", "plpgsql"),
     reads("da", "BEGIN DISCARD ALL; RETURN true; END", "plpgsql"),
+    // A file inserts constants in a table of event types, and nothing else anywhere.
+    "INSERT INTO clockgrove.event_type_uses (event_type) VALUES ('ok'), ('ok2');",
+    `INSERT INTO ${WM} (tenant_id) VALUES ('x');`,
+    `INSERT INTO clockgrove.event_type_uses (event_type) SELECT tenant_id FROM ${WM};`,
+    `INSERT INTO clockgrove.event_type_uses (event_type) VALUES ((SELECT tenant_id FROM ${WM}));`,
+    "INSERT INTO clockgrove.event_type_uses (event_type) VALUES ('x') RETURNING event_type;",
   ];
   const fixture = lines.join("\n");
   const at = (line, text = fixture) => text.split("\n")[line - 1];
@@ -2158,6 +2178,10 @@ export async function checkMembershipInForce(root) {
       "a.sql:158: clockgrove.ag() reads world_memberships as m 1 time(s), but clockgrove.membership_in_force(m) filters 0: no call is a top-level AND conjunct of the read's own WHERE, JOIN … ON or policy expression",
       "a.sql:159: clockgrove.it() reads world_memberships as world_memberships 1 time(s), but clockgrove.membership_in_force(world_memberships) filters 0: it is an INSERT or MERGE target, which no WHERE filters",
       "a.sql:161: clockgrove.da(): the check does not accept body.DiscardStmt.target DISCARD_ALL",
+      ...[163, 164, 165, 166].map(
+        (line) =>
+          `a.sql:${line}: the check does not accept a InsertStmt: ${at(line).replace(/;$/u, "").slice(0, 60)}…`,
+      ),
       "db/schema must ENABLE and FORCE ROW LEVEL SECURITY on world_memberships once each; it enables it 2 time(s) and forces it 1",
       "stale membership allowlist entry (matches no read): clockgrove.f",
       "stale membership allowlist entry (matches no read): pol ON clockgrove.world_memberships:world_memberships",

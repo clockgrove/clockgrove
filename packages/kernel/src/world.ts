@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ChangesetCommandEffect, CommandId } from "@clockgrove/contracts";
 import {
   type ContainmentCommandType,

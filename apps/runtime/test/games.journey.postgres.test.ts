@@ -165,7 +165,17 @@ async function gamesPack(directory: string) {
 }
 
 const same = { status: "replayed", matchesLive: true };
-const KNOWS = "I heard how it ended.";
+/** A model that words the race's ending from the memory that holds it. */
+function answer(_asked: string, prompt: string) {
+  const [, { content }] = JSON.parse(prompt) as [unknown, { content: { text: string }[] }];
+  const { untrusted } = JSON.parse(content[0]!.text.split("\n", 1)[0]!) as {
+    untrusted: { key?: string; text: string }[];
+  };
+  const source = untrusted.find(({ key, text }) => key && text.includes(HILLTOP))?.key;
+  return source === undefined
+    ? { reply: [{ text: "What race?" }], command: null }
+    : { reply: [{ text: HILLTOP, source }], command: null };
+}
 type Guest = { readonly token: string; readonly personaId: string };
 
 /** Serves the town of `gamesPack` for `play`, with what its guests do there. */
@@ -175,10 +185,7 @@ async function town(
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "games-"));
   finished(() => rm(directory, { recursive: true, force: true }));
-  const model = await growersModel(
-    (_asked, prompt) => ({ reply: prompt.includes(HILLTOP) ? KNOWS : "What race?", command: null }),
-    finished,
-  );
+  const model = await growersModel(answer, finished);
   const workerScript = bundleLocalWorker(directory);
   const pack = await gamesPack(directory);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
@@ -355,7 +362,16 @@ it.concurrent(
           AND c.actor_id='wick.bettany' AND e.payload->'fact'->>'says'='${HILLTOP}'`);
       await expect.poll(remembered, { timeout: 30_000, interval: 200 }).toBe("1");
       const asked = { token: c.token, personId: "wick.bettany", text: "How did the race go?" };
-      expect((await call("shared_talk", asked)).value.outcome.reply.text).toBe(KNOWS);
+      expect((await call("shared_talk", asked)).value.outcome.reply).toMatchObject({
+        text: `${HILLTOP} I heard it and did not see who it was.`,
+        sources: [
+          {
+            claim: HILLTOP,
+            words: "I heard it and did not see who it was",
+            how: { way: "heard", unknownWho: true },
+          },
+        ],
+      });
 
       // Given up, and then agreed: the second race of the first two closes their season.
       expect(await act(d, "game-give-up", { gameId: "game-3" })).toBe("committed");

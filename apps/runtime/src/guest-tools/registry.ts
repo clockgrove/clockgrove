@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type { JsonSchemaType, McpServer } from "@modelcontextprotocol/server";
 import type { GuestEdition, PublishedCitations } from "../gazette.js";
 import type { PrivateAnswers } from "./private-play.js";
 import type { SharedPlay } from "./shared-play.js";
@@ -20,6 +20,7 @@ export interface GuestToolContext extends PrivateAnswers {
       }
     | undefined;
   readonly shared: SharedPlay;
+  readonly nextAct: () => SharedPlay;
   /** The world's answer to the file this exchange carried, for the tool that sends one. */
   readonly sent: Response | undefined;
   /** The world's edition for a finished in-world day; undefined where the world serves no paper. */
@@ -34,6 +35,11 @@ export interface GuestToolContext extends PrivateAnswers {
 export interface GuestTool {
   /** The tool names this module registers, in the order it registers them. */
   readonly names: readonly string[];
+  /** A single visitor act that can also run inside an ordered message. */
+  readonly step?: {
+    schema: JsonSchemaType;
+    run(context: GuestToolContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+  };
   register(context: GuestToolContext): void;
 }
 

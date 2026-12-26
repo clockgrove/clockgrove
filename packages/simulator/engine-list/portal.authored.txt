@@ -1,0 +1,2 @@
+event portal.authored 1
+reducer portal.authored 1

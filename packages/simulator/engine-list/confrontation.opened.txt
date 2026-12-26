@@ -1,0 +1,2 @@
+event confrontation.opened 1
+reducer confrontation.opened 1

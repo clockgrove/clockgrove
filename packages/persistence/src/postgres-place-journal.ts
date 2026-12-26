@@ -42,6 +42,7 @@ import {
   VISITOR_WITHDRAW,
   VISITOR_WRITE,
   visitorsJudged,
+  WorldRousedEarlierError,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import type { CommandId, EventEnvelope } from "@clockgrove/contracts";
@@ -461,6 +462,12 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             this.#lone(client, act).recordUtilityAnswer(request, answer),
           ),
         ),
+      recordedUtilityDecisions: (request, commandId) =>
+        this.#serialized(() =>
+          this.#connect(act, (client) =>
+            this.#lone(client, act).recordedUtilityDecisions(request, commandId),
+          ),
+        ),
       recordRefereeAnswer: (request, answer) =>
         this.#serialized(() =>
           this.#connect(act, (client) =>
@@ -612,6 +619,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       )
         return alone();
       if (memory.embeddedCognition) return alone();
+      // Recheck the memberships of standing visitors under the command lock.
+      if (memory.live.visitors.instructed?.()) return alone();
       // Whether everyone in a lift may raise the thing, or go where one leads, reads their roles,
       // which no place keeps in memory: they are read, and their memberships locked, with the lone act.
       if (visitorsJudged(request.command, memory.live.head.lifts, memory.live.visitors).length > 0)
@@ -670,8 +679,13 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         memory.live.settle(false);
         // Work the owner must step first is no answer: the owner steps it on this memory, and the act
         // on top of it. If any of it is out of date, their write fails and both are stepped again.
+        // Nor is a step that meets what ends a player's wait: the owner steps to that moment instead.
         // Nor is a control asking for the world's games: its caller steps it again with them.
-        if (error instanceof WorldTimeWorkPendingError || error instanceof GamesUnreadError)
+        if (
+          error instanceof WorldTimeWorkPendingError ||
+          error instanceof WorldRousedEarlierError ||
+          error instanceof GamesUnreadError
+        )
           throw error;
         // Memory may be ahead of the committed place or behind it, so nothing thrown while stepping
         // on it is an answer: the act runs alone, after the writes before it, on committed rows, and
@@ -851,6 +865,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         this.#lone(client, this.options).recordUtilityAnswer(request, answer),
       ),
     );
+  }
+
+  /** Reads what a command recorded, after every act before this is written. */
+  recordedUtilityDecisions(request: JournalExecuteRequest, commandId: string): Promise<unknown> {
+    return this.forAct(this.options).recordedUtilityDecisions!(request, commandId);
   }
 
   /** Records a referee answer as today's journal does, alone, after every act before it is written. */

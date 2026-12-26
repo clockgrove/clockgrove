@@ -211,4 +211,7 @@ declare module "../family.js" {
   }
 }
 
-export const tendingFamily: VisitorFamily<"tending"> = { id: "tending" };
+export const tendingFamily: VisitorFamily<"tending"> = {
+  id: "tending",
+  lengths: { show: 0, feed: 10_000, lead: 10_000, unlead: 10_000, bind: 60_000 },
+};

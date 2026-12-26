@@ -6,12 +6,14 @@ import type { CarryingMap } from "./loads.js";
 import { consentDenial } from "./owning.js";
 
 /** Only inventory roots have a holder. Descendants retain their physical parent. */
+// package-export
 export interface Possession {
   readonly objectId: ObjectId;
   readonly holder: Holder;
 }
 
 /** The caller resolves the route, frame and recipient presence in this timeline. */
+// package-export
 export type MobilityAction =
   | { readonly kind: "pickup"; readonly objectId: ObjectId }
   | { readonly kind: "drop"; readonly objectId: ObjectId }
@@ -51,6 +53,7 @@ interface Binding {
 }
 
 /** Structural subset of the installed visitor policy. */
+// package-export
 export interface VisitorMobility {
   readonly bindings: readonly Binding[];
   readonly archetypes: readonly {
@@ -66,6 +69,7 @@ export interface VisitorMobility {
 }
 
 /** Whether `entity` is a container standing open: its lid's say, else its archetype's. */
+// package-export
 export function containerOpen(mobility: VisitorMobility | undefined, entity: WorldEntity) {
   const container = mobility?.archetypes.find(({ id }) => id === archetype(entity))?.container;
   if (!container) return false;
@@ -75,6 +79,7 @@ export function containerOpen(mobility: VisitorMobility | undefined, entity: Wor
 }
 
 /** Physical state and its matching branch-local inventory projection. */
+// package-export
 export interface MobilityState {
   readonly state: WorldState;
   readonly possessions: readonly Possession[];
@@ -137,6 +142,7 @@ export function ceilingOf({ mobility }: Pick<InstalledMap, "mobility">, archetyp
 }
 
 /** List directly held objects in stable identity order. */
+// package-export
 export function visitorInventory(possessions: readonly Possession[], personaId: WorldPersonaId) {
   return possessions
     .flatMap(({ objectId, holder }) =>
@@ -170,6 +176,7 @@ function bindingsOf(bindings: readonly Binding[]): BindingIndex {
 }
 
 /** Builds the index of a pack's bindings; `indexVisitorMap` calls it. */
+// package-export
 export function indexVisitorBindings({ mobility }: Pick<InstalledMap, "mobility">): void {
   if (mobility !== undefined) bindingsOf(mobility.bindings);
 }

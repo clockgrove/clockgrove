@@ -2,6 +2,8 @@
 
 `clockgrove` is the headless simulator CLI. It adds no world semantics.
 
+[word-budget]: # (13)
+
 ## Invocation
 
 The executable is `packages/simulator/cli/clockgrove.mjs`, the `clockgrove` bin of
@@ -17,6 +19,8 @@ The TypeScript module hook may trigger Node’s `ExperimentalWarning` on stderr.
 Except for `capabilities --json`, every option takes exactly one value and is required. These are usage errors: an unknown group or
 command; a missing, unknown or duplicate option; an option without a value or whose value starts with
 `--`; an empty value; an `--out` path that already exists.
+
+[word-budget]: # (90)
 
 ## Output envelope
 
@@ -37,6 +41,8 @@ stdout carries one JSON document in SDK `encodeResource` encoding, then a newlin
 
 For identical inputs, everything except `observations` is byte-identical, and so is every written file.
 
+[word-budget]: # (122)
+
 ## Exit codes
 
 | Code | `status` | Meaning |
@@ -55,6 +61,8 @@ A command that does not exit 0 writes no file.
 - Unreadable codes: `INPUT_UNREADABLE`, `NOT_CANONICAL_BYTES`, `NOT_PACK_ARTIFACT`, `NOT_PACK_SOURCE`,
   `NOT_SIMULATION_STATE`, `NOT_WORLD_BRIEF_YAML`.
 
+[word-budget]: # (149)
+
 ## Brief commands
 
 - `brief check --brief <file>`: validates one YAML [world brief](world-brief.md) against
@@ -65,6 +73,8 @@ A command that does not exit 0 writes no file.
   `quest[0].wakes[0]`. Missing/unreadable input or malformed YAML exits 3 at `--brief`.
   The command never changes the file or generates a pack or media.
 
+[word-budget]: # (87)
+
 ## Capabilities
 
 `clockgrove capabilities --json` exits 0 with the usual envelope and
@@ -73,6 +83,8 @@ A command that does not exit 0 writes no file.
 `result.confrontations`: `kinds:[duel,standoff,chase]`, `mode:turn-based`, `trigger:interact`,
 `actions:[wait,act]`, `outcomes:[win,lose]`; see [local confrontations](in-page-host.md#local-confrontations).
 
+[word-budget]: # (43)
+
 ## Pack artifact file
 
 `pack build --out` writes, and `pack test --artifact` reads, kernel `canonicalBytes` of this closed
@@ -80,7 +92,7 @@ document:
 
 ```text
 { kind: "clockgrove.pack-artifact", version: 1,
-  artifact: WorldPackArtifactRef,
+  artifact: WorldPackArtifactRef, openingRunHash?: <sha256>,
   source: { manifest: <base64>, resources: { <manifest path>: <base64> } },
   scenarios: [{ name, bytes: <base64> }], goldens: [{ name, bytes: <base64> }],
   bundleHash }
@@ -92,6 +104,26 @@ committed, in name order; a golden is the scenario's reference file of hashes, n
 `bundleHash` is the SHA-256 of the canonical bytes without that field. Bytes that are not exactly the
 canonical encoding, another `kind`, or an open document are unreadable.
 
+[word-budget]: # (155)
+
+### Recording an opening run
+
+With an [opening duration](../../world-pack-sdk/docs/opening-run.md), `pack build` seeds the pinned
+world and advances it on the live kernel without a model or visitor. The scenario advance limit
+also bounds total kernel calls including rule firings and look-ahead. An incomplete advance or
+replay disagreement fails the build.
+
+The build replaces `opening-run.json` beside the manifest. Keep it private with the pack.
+Its canonical bytes hold the genesis bundle hash, artifact reference, duration, full run,
+restart data and actor cognitive events with sources. Directory installs detect corruption
+using a checksum over all other canonical fields. The artifact stores only the file’s
+SHA-256 as `openingRunHash`. Rebuild after pack changes. Before installing, run
+`pack check`. It repeats the advance and rejects missing or byte-different records.
+The artifact's
+`pack test` repeats the advance and checks the digest under `seed-genesis`.
+
+[word-budget]: # (150)
+
 ### Published copies
 
 `clockgrove-web` and the game template publish the artifact to anyone. For each thing the pack
@@ -99,6 +131,8 @@ carries a [file](../../world-pack-sdk/docs/visitors.md#found-media) for, their c
 file's name, `assetId` and words, and the thing's `media` says `"withheld": true`. The copy passes `pack test` as its pack. Publishing refuses a pack that tells
 one of the three anywhere else, naming the thing and place, and an output that overlaps its source.
 Keep the full artifact private.
+
+[word-budget]: # (76)
 
 ## Pack commands
 
@@ -147,6 +181,8 @@ Checks run in that order, the last two per scenario in name order. If the embedd
 rebuilt, every later check is `skipped`. A scenario that isn't SDK resource JSON, or that `runScenario`
 refuses, fails `scenario-assertions` and skips `golden-match`.
 
+[word-budget]: # (531)
+
 ## Simulation state file
 
 `simulate seed --out` writes, and `simulate command`, `advance` and `verify` read, kernel `canonicalBytes`
@@ -173,10 +209,14 @@ A missing file, non-canonical bytes, or a document that is not a closed state is
 `--bundle`). Issue times come from the pack clock policy. Command ids come from the pack identity and
 `scenario:session:<step key>`. No file or result holds a host clock value.
 
+[word-budget]: # (205)
+
 ## Scenario and diff
 
 Both commands take positional arguments before options. A missing one is `MISSING_ARGUMENT`, with
 `refusal.path` the argument name.
+
+[word-budget]: # (21)
 
 ### `simulate scenario <name> --runtime node|workers`
 
@@ -217,12 +257,16 @@ Exit 0 means every assertion passed and the golden matches. A golden `mismatch` 
 failing assertion, exits 1 with `refusal` null and `result` filled. A refusal of the scenario or pack
 build exits 1 with its code and path and a null `result`.
 
+[word-budget]: # (370)
+
 ### `simulate diff <a> <b>`
 
 Compares two kernel `canonicalBytes` files, read strictly: state files, pack artifacts or scenario
 bundles. `result` is `{ identical, fields, paths }`: the sorted differing top-level fields and at most the
 first 8 differing paths, rooted at `document`. Identical files exit 0; different files exit 1. A missing,
 unreadable or non-canonical file exits 3 with `refusal.path` `<a>` or `<b>`.
+
+[word-budget]: # (63)
 
 ## Simulate commands
 
@@ -252,6 +296,8 @@ remainingSchedule }`, cumulative over the run.
 `command` and `advance` first verify the state file as `verify` does and refuse one that does not
 verify. The file is replaced only when the step is accepted; otherwise it is left byte-unchanged.
 
+[word-budget]: # (258)
+
 ### Value forms
 
 - `--command` is inline JSON `{ "type": <string>, "version": <integer>, "payload": <object> }` in SDK
@@ -262,6 +308,8 @@ verify. The file is replaced only when the step is accepted; otherwise it is lef
   zero). Anything else is `MALFORMED_VALUE` at `--to`. A target not after the current time exits 1 with
   `TARGET_NOT_AFTER_CURRENT` at `--to`.
 
+[word-budget]: # (81)
+
 ### Exit codes by command
 
 | Command | 0 | 1 | 2 | 3 |
@@ -270,6 +318,8 @@ verify. The file is replaced only when the step is accepted; otherwise it is lef
 | `command` | step applied | library or kernel refusal; state does not verify | `--command` malformed | `--state` missing, not canonical bytes, not a state |
 | `advance` | step applied | target not after current time; library or kernel refusal; state does not verify | `--to` malformed; `--state` cannot be replaced | as `command` |
 | `verify` | state verifies | verification failure | none | `--bundle` missing, not canonical bytes, not a state |
+
+[word-budget]: # (132)
 
 ### Verification
 
@@ -284,4 +334,4 @@ verify. The file is replaced only when the step is accepted; otherwise it is lef
    `BUNDLE_FIELD_MISMATCH` at `bundle.run`; a different `finalStateHash` is the same code at
    `bundle.finalStateHash`.
 
-[word-budget]: # (2475)
+[word-budget]: # (84)

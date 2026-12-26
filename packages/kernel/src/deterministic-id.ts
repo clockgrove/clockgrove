@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { DeterministicIdSeed, DeterministicIdSource, OpaqueId } from "@clockgrove/contracts";
 import { fnv1a64Hex } from "./fnv1a64.js";
 

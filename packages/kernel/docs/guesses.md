@@ -6,6 +6,8 @@ it. It can be wrong. Rules of the pack decide; no model draws, words or judges a
 Code: `packages/contracts/src/guesses.ts` (the rules and the record) and
 `packages/kernel/src/cognition/guesses.ts` (the guessing).
 
+[word-budget]: # (50)
+
 ## The rules
 
 `guesses` in the [belief policy](beliefs.md#the-policy-resource) holds 1 to 64 rules, sorted by `id`:
@@ -33,6 +35,8 @@ a kind of [deed](deeds.md), `doerId`, `thingId`, `ownerId` and `placeId`. A part
 names from `when`. A premise on a part the character does not know is not met. A deed done to only some
 of a thing names no thing here.
 
+[word-budget]: # (206)
+
 ## What a guess rests on
 
 When an episode revises a character's beliefs, its rules are read against its own beliefs and nothing
@@ -43,6 +47,8 @@ A guess is no ground for another.
 Each premise reads the 64 newest beliefs that fit it, and a character forms no new guess while it holds
 64: the decision's own bound.
 
+[word-budget]: # (92)
+
 ## The record
 
 A guess is a `BeliefRevised` like any other, with `acquisition` `inference`, `epistemic` `inferred` and
@@ -51,6 +57,8 @@ revision of each belief it came from. It cites the episode that set it off and t
 
 Its confidence is `floor(least certain ground × confidence / 10000)`, and at most one less than
 `initialConfidence`, what one sighting gives. Of several ways to one conclusion the surest stands.
+
+[word-budget]: # (80)
 
 ## Giving way
 
@@ -72,4 +80,4 @@ The character [acts](belief-acts.md), answers and [tells](tell.md) on a guess as
 listener takes it for no more than the teller's own confidence. Consolidation may fade a guess and asks
 its model about none.
 
-[word-budget]: # (700)
+[word-budget]: # (272)

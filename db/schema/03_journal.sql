@@ -428,10 +428,11 @@ BEGIN
   -- Persist the complete stable response and the decision reference before the caller commits.
   committed_result := jsonb_build_object(
     'receiptVersion', 2, 'value', p_request->'stableResult', 'events',
-    CASE WHEN v_visitor_decision IS NULL THEN committed_events ELSE (
+    CASE WHEN v_visitor_decision IS NULL AND NOT (p_request ? 'privateResponses') THEN committed_events ELSE (
       SELECT coalesce(jsonb_agg(event ORDER BY ordinal), '[]'::jsonb)
         FROM jsonb_array_elements(committed_events) WITH ORDINALITY AS visible(event, ordinal)
-       WHERE event->>'type' NOT IN ('visitor.sense','visitor.hearing')
+       WHERE (v_visitor_decision IS NULL OR event->>'type' NOT IN ('visitor.sense','visitor.hearing'))
+         AND NOT (coalesce(p_request->'privateResponses', '[]'::jsonb) ? (event->>'eventId'))
     ) END,
     'projectionDelta', p_request->'projectionDelta'
   );
@@ -585,7 +586,9 @@ BEGIN
        OR stored_receipt.utility_dispatch->>'principalId' IS DISTINCT FROM clockgrove.runtime_principal_id() THEN
       RAISE EXCEPTION 'utility dispatch scope mismatch' USING ERRCODE = '42501';
     END IF;
-    IF stored_receipt.utility_answer IS NULL THEN
+    -- A claim whose answers were held before the step spends nothing, so a later try takes it over.
+    IF stored_receipt.utility_answer IS NULL
+       AND stored_receipt.utility_dispatch->'held' IS DISTINCT FROM 'true'::jsonb THEN
       RAISE EXCEPTION 'utility dispatch pending' USING ERRCODE = '55P03';
     END IF;
   END IF;
@@ -2701,6 +2704,20 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.admit_preview_activity(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.admit_preview_activity(text,text,text) TO clockgrove_runtime;
 
+-- What the database does with an event's content besides keeping it, by event type. `replayed`: rule replay
+-- gives it. `perceived`: perception replay gives it too, for the rules that answer what a character perceives.
+-- `recalled`: an actor's recall may quote it. The rows of each type are in a file of its own,
+-- 03_journal_event_<type>.sql, so that two features that each add one touch no common file;
+-- scripts/check-feature-lists.mjs holds them to the code's event types.
+CREATE TABLE clockgrove.event_type_uses (
+  event_type text NOT NULL,
+  use text NOT NULL CHECK (use IN ('replayed', 'perceived', 'recalled')),
+  PRIMARY KEY (use, event_type)
+);
+-- No policy: only the functions their owner runs read it.
+ALTER TABLE clockgrove.event_type_uses ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.event_type_uses FORCE ROW LEVEL SECURITY;
+
 -- Rule replay crosses private positions, never private content (issue 965 owner decision). Lighting a
 -- thing or putting it out is a fact of the thing (issue 2170), so that crosses whole; what a visitor
 -- found is theirs alone and stays a position.
@@ -2723,137 +2740,8 @@ BEGIN
     CASE WHEN e.event_id IS NULL THEN NULL ELSE
       jsonb_build_object('partitionSequence',e.partition_sequence::text,'eventId',e.event_id,'type',e.event_type)
       || CASE WHEN (e.event_type = 'visitor.sense' AND e.payload->>'kind' = 'light-changed')
-        OR e.privacy_class = 'public_scene' AND e.event_type = ANY (ARRAY[
-        'VisitorTransition',
-        'visitor.brought',
-        'visitor.commons',
-        'visitor.mobility',
-        'visitor.referee',
-        'visitor.use',
-        'visitor.withdrawn',
-        'amount.divided',
-        'amount.joined',
-        'amount.made',
-        'amount.settled',
-        'asset.bound',
-        'asset.rebound',
-        'asset.unbound',
-        'belief.acted',
-        'boundary.departed',
-        'boundary.returned',
-        'character.arrived',
-        'character.called',
-        'character.left',
-        'character.turned',
-        'claim.lapsed',
-        'claim.tended',
-        'comfort.changed',
-        'component.authored',
-        'confrontation.opened',
-        'confrontation.resolved',
-        'confrontation.started',
-        'containment.put',
-        'containment.removed',
-        'containment.transferred',
-        'entity.relocated',
-        'entity.retyped',
-        'environment.phase-changed',
-        'exchange.ended',
-        'exchange.opened',
-        'exposure.threshold-crossed',
-        'growth.integrated',
-        'growth.stage-changed',
-        'health.threshold-crossed',
-        'lifecycle.born',
-        'lifecycle.conceived',
-        'lifecycle.died',
-        'lifecycle.gestation-milestone',
-        'lifecycle.stage-changed',
-        'lifecycle.successor-intended',
-        'lift.answered',
-        'lift.asked',
-        'lift.carried',
-        'lift.raised',
-        'lift.set-down',
-        'location.changed',
-        'movement.completed',
-        'movement.interrupted',
-        'movement.portal-crossed',
-        'movement.region-entered',
-        'movement.region-exited',
-        'movement.region-remained',
-        'movement.replanned',
-        'movement.started',
-        'needs.changed',
-        'needs.relieved',
-        'needs.threshold-crossed',
-        'object.created',
-        'object.restored',
-        'object.retired',
-        'object.settled',
-        'order.arrived',
-        'order.given',
-        'order.held',
-        'order.moved',
-        'order.reported',
-        'order.stopped',
-        'order.told',
-        'order.tried',
-        'ownership.allowed',
-        'ownership.passed',
-        'person.learned',
-        'person.worked',
-        'plot.claimed',
-        'plot.cleared',
-        'plot.granted',
-        'plot.planted',
-        'plot.released',
-        'plot.seeds-gathered',
-        'plot.watered',
-        'policy.successor-referenced',
-        'policy.successor-unreferenced',
-        'portal.authored',
-        'portal.closed',
-        'portal.opened',
-        'process.command-attempted',
-        'relationship.authored',
-        'resource.appeared',
-        'resource.boundary-exchanged',
-        'resource.boundary-paid',
-        'resource.consumed',
-        'resource.offered',
-        'resource.purchase-granted',
-        'resource.purchase-refunded',
-        'resource.spoiled',
-        'resource.transferred',
-        'resource.weather-integrated',
-        'routine.selected',
-        'rule.authored',
-        'social.demonstrated',
-        'social.lead-followed',
-        'social.lead-offered',
-        'social.promise-broken',
-        'social.promise-expired',
-        'social.promise-kept',
-        'social.promised',
-        'social.refused',
-        'social.taught',
-        'social.told',
-        'social.waited',
-        'space.authored',
-        'surface.band-crossed',
-        'surface.carried-drained',
-        'surface.interacted',
-        'surface.repaired',
-        'time.advanced',
-        'trade.declined',
-        'trade.offered',
-        'trade.settled',
-        'trade.withdrawn',
-        'weather.changed',
-        'weather.transitioned',
-        'wellbeing.integrated'
-      ]) THEN jsonb_build_object('physical',jsonb_build_object(
+        OR e.privacy_class = 'public_scene' AND e.event_type IN (
+          SELECT u.event_type FROM clockgrove.event_type_uses AS u WHERE u.use = 'replayed') THEN jsonb_build_object('physical',jsonb_build_object(
         'commandId',e.command_id,'payload',e.payload,'payloadHash',e.payload_hash,'schemaVersion',e.schema_version,
         'eventBytes',CASE WHEN convert_from(e.event_bytes,'UTF8')::jsonb->>'privacyClass' = e.privacy_class
           THEN convert_from(e.event_bytes,'UTF8') ELSE NULL END)) ELSE '{}'::jsonb END END
@@ -2883,8 +2771,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     WITH ORDINALITY AS r(position_head, position_entry, position_order)
   LEFT JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=(t,w,tl,p)
     AND e.event_id = r.position_entry->>'eventId' AND e.privacy_class = 'public_scene'
-    AND (e.event_type IN ('visitor.media', 'visitor.sound', 'visitor.examined')
-      OR e.event_type = 'VisitorSpeech' AND e.payload->>'recipientPersonaId' IS NULL)
+    AND e.event_type IN (SELECT u.event_type FROM clockgrove.event_type_uses AS u WHERE u.use = 'perceived')
+    AND (e.event_type <> 'VisitorSpeech' OR e.payload->>'recipientPersonaId' IS NULL)
   ORDER BY r.position_order
 $$;
 REVOKE ALL ON FUNCTION clockgrove.perception_replay_positions(text,text,text,text,bigint,bigint) FROM PUBLIC;

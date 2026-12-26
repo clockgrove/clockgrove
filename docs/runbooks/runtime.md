@@ -5,6 +5,8 @@ the PostgreSQL journal. Local tests run production Worker and Durable Object ada
 (Miniflare) with disposable PostgreSQL 18.x and pgvector 1.0.x or 0.8.6+.
 See [Staging evidence](#staging-evidence) for Cloudflare checks.
 
+[word-budget]: # (44)
+
 ## Request admission
 
 A world's protections live in its own Worker; its deploy owns no zone-wide rule. Every request,
@@ -23,6 +25,8 @@ after a CORS preflight is answered and before any route, passes `request-admissi
   A private-game guest token is verified, and charged, in its game's Durable Object, which holds its key.
   Cloudflare counts per location, so the limit is approximate. Without the binding (`local`, `ci`)
   nothing is limited.
+
+[word-budget]: # (183)
 
 ## Trusted token issuers
 
@@ -177,6 +181,8 @@ without CORS headers; `/mcp` refuses such browsers.
 
 Local worlds and tests use the built-in test issuer ([development runbook](development.md#trusted-issuers)).
 
+[word-budget]: # (1268)
+
 ## Placement and authority
 
 ### Authenticated world commands
@@ -212,6 +218,8 @@ unauthenticated callers and outsiders learn nothing about readiness.
   cannot choose chunk IDs.
 - Restart or local-storage loss rehydrates state, schedules and named random state from PostgreSQL,
   which wins over local disagreement. Corrupt durable state fails closed as a server integrity failure.
+
+[word-budget]: # (268)
 
 ### Physical owner mailbox
 
@@ -258,6 +266,8 @@ them.
 | `requestDeadlineMs` | 30000 | Decision: the 30 s idle bound of one kernel call (`WORLD_COMMAND_TIMEOUTS.idleInTransactionTimeoutMs`). Queue wait, statements (10 s each), lock waits (3 s each) and inline overdue steps add to it, so a healthy command can outlast it and answer `owner_mailbox_timeout`. Measured: not reached; a full mailbox's oldest entry waited 1.4 to 1.7 s. |
 | `maxDepth` | 32 | Decision: a command runs at most 8 overdue steps inline (280 to 419 ms measured) and its catch-up ends within `CATCH_UP_BUDGET_MS` plus one step. Measured: 32 concurrent clients fill it unrefused; 48 is the first refused level. |
 | `retryAfterSeconds` | 1 | Decision: the hint `world_catching_up` gives. Measured: a full mailbox frees about 24 entries a second (41 to 43 ms per command, p50). |
+
+[word-budget]: # (499)
 
 ### Causal-chain inspector
 
@@ -326,6 +336,8 @@ Only that named actor’s live member Talk uses fixture staging’s `RUBRIC_PILO
 before dispatch ($0.05/turn, $5/world, #19). Excess returns `cost_budget_exhausted`.
 Runs record actual usage.
 
+[word-budget]: # (647)
+
 ### World graph traversal
 
 `POST /v1/runtime/graph/traverse` walks the world graph under the inspector's grant,
@@ -333,6 +345,8 @@ rate limit, audit (`world-graph`) and caller ceiling. Refusals: 422
 `graph_depth_exceeded`, `graph_node_cap_exceeded`, `graph_edge_type_unknown`; 503
 `graph_deadline_exceeded`; 404 `graph_node_not_found`. See the
 [world graph protocol](../protocols/world-graph.md).
+
+[word-budget]: # (35)
 
 ### Runtime-state inspector
 
@@ -368,6 +382,8 @@ Every value carries an evidence class (`INSPECTOR_EVIDENCE_CLASSES`,
 - **Cost.** Unconsumed listings use partial index `event_dispatches_unconsumed_world_reactions`:
   no growth with history.
 
+[word-budget]: # (361)
+
 ### Runtime operator actions
 
 `POST /v1/runtime/actions` takes `{ schemaVersion: 1, tenantId, worldId, timelineId, spaceId, action,
@@ -401,6 +417,8 @@ action needs `runtime:world-operate` (`OPERATE_GRANT`); inspect or observe alone
 `apps/runtime/test/operator-inspector.postgres.test.ts` proves them: a payload over the
 Queue's 128 KB limit fails publication, and a poison message dead-letters after its 31st attempt.
 
+[word-budget]: # (301)
+
 ### Where owners run
 
 An act is many statements in turn, so an owner far from PostgreSQL is slow at everything.
@@ -432,6 +450,8 @@ Cloudflare places an owner once, when it is first asked for, and never moves it.
 
 `apps/runtime/test/owner-replacement.postgres.test.ts` proves the move, a crash in the middle of it
 included, and `private-game-move.journey.postgres.test.ts` a private game's.
+
+[word-budget]: # (376)
 
 ### Timeline clock operation
 
@@ -477,6 +497,8 @@ Results return `clockPolicy` in `WorldCommandResult.value`. Retry with the exact
   test owner, a `setTimeout` of 1 s or more follows the test clock, so `owner.clock.advance` skips
   real waits.
 
+[word-budget]: # (431)
+
 ### Durable sleeping-world catch-up
 
 When a bounded alarm activation leaves due work `CATCH_UP_BEHIND_MS` late, SpaceDO registers a
@@ -498,6 +520,8 @@ goes to the next alarm. The operation drains the backlog to its fixed wall-time 
 
 `test:runtime` journeys use real native Workflows; `test:long-run` includes `workflow-catch-up`.
 
+[word-budget]: # (181)
+
 ### Native-owner scenario parity
 
 Native runs check the committed hash for their command boundary. Food decay retains its authored
@@ -517,6 +541,8 @@ Whoever merges checks Quality's roughly two-minute budget; the tests do not.
 `routing_epoch` fences routes and writers, and owner generations fence stale incarnations.
 Initialization only reads; a missing ready route fails closed and creates nothing.
 
+[word-budget]: # (182)
+
 ### Perceptions
 
 A world whose pack installs a perception policy records each committed command's perceptions in a
@@ -530,6 +556,8 @@ post-commit pass, with the episodes the salient ones form (`clockgrove-salience@
 - A failed pass logs `perception_pass_failed` and leaves the cursor. The next pass replays one page
   from the cursor and records what was missed, repeating until caught up.
 - A pass unsettled after 30 s is abandoned and logged failed. A lost pass costs latency only.
+
+[word-budget]: # (128)
 
 ### Route-name version policy
 
@@ -566,6 +594,8 @@ The tuples live only in `runtimeRouteName` (same file); `owners.ts`, `worker.ts`
   `apps/runtime/test/runtime.postgres.test.ts`, computed independently of `stableRuntimeRouteName`, and
   its PR names the renamed objects. The vectors pin every kind's tuple, `ROUTE_VERSION`, prefix,
   framing and digest.
+
+[word-budget]: # (304)
 
 ## Scheduled snapshots and verification replay
 
@@ -608,6 +638,8 @@ each turn until an operator acts. Any other failure writes `partition_snapshot_f
 
 `apps/runtime/test/runtime-snapshots.postgres.test.ts` (`test:runtime`) fires the trigger and proves
 each rule above, including tampered snapshots and events and the metric points.
+
+[word-budget]: # (403)
 
 ## Runtime budgets and load curves
 
@@ -669,6 +701,8 @@ a dedicated owner.
 the same host. Authentication readers open their own connections, so PostgreSQL allows 400. Hosted limits and Hyperdrive pooling stay with the validation
 deployment.
 
+[word-budget]: # (678)
+
 ### Deployed busy place
 
 The hot-space curve above, measured on staging. Dispatch Qualification with
@@ -728,6 +762,8 @@ commit staging ran. The sizes are the staging environment's `budgets.databaseMin
 | Date | Commit | Sizes | Acts/s at 1 / 16 / 96 clients | Client wait p50 at 1 / 96 (ms) | Lane p50 (ms) | DB round trips per act | Client round trip p50 (ms) | Owner colo and hint, DB region, owner DB round trip (verdict) | 1,000 acts: requests, awake, rows written, DB time | Hour asleep: requests, awake, rows written, DB time |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [2026-12-23](https://github.com/clockgrove/clockgrove/actions/runs/51313560483) | `42be4454` | 0.25 to 1 CU, fixture | 0.23 / 0.21, 12 of 22 unanswered / stopped at 16; best 0.37 at 8 | 3954 / 21134 at 8 | 3331 at 1, 2725 over 1,000 acts | 35 | 171 | DFW, `wnam`; us-west-2; 102 ms (far) | 1,000 in 45 min: PostgreSQL 45,950 transactions, 26,010 rows, 39.8 s; left out: Cloudflare (wrong filter), Neon (organization key, Scale plan) | Not measured |
+
+[word-budget]: # (839)
 
 ## Metrics
 
@@ -795,6 +831,8 @@ stable code and mailbox refusals (`owner_mailbox_*`) on Worker-answered requests
 
 `owner-metrics.postgres.test.ts` (`test:runtime`) asserts the owner's exact points;
 `alarm-safety.test.ts` measures an alarm delivered behind a running entry.
+
+[word-budget]: # (806)
 
 ## Structured logs
 
@@ -868,6 +906,8 @@ Below, **response** means authorization, outcome, code, status and failure class
   `password=`/`secret=`/`token=`/`key=` values, capped at 1024 (message) and 4096 (stack) characters.
 - Successful Queue deliveries log nothing.
 
+[word-budget]: # (744)
+
 ## No-op gateway refusals and decisions
 
 The Worker separates authentication (`TrustedRuntimeRequestAuthenticator.identify`) from
@@ -888,6 +928,8 @@ records use `RuntimeOwnerBindings.journal`; bindings without one skip both.
   `space_not_found`; 500 `durable_state_corrupt` or `noop_command_failed`; 503 `owner_unavailable`.
   Owner refusals cross RPC as typed replies.
 
+[word-budget]: # (172)
+
 ## Local recovery evidence
 
 `pnpm run test:runtime` proves destroyed runtime-local state rehydrates from PostgreSQL
@@ -905,6 +947,8 @@ workerd closes idle keep-alives after 5 s.
 `qualify:wave0` runs the recovery journey over restored history and writes `local-recovery.json`. At a
 clean candidate it also writes `native-recovery.log` and `native-recovery.json`, binding commit,
 tree, lockfile and bundle hashes and tool versions read from the lockfile.
+
+[word-budget]: # (156)
 
 ## World-reactions Queue lifecycle
 
@@ -958,6 +1002,8 @@ Publication failures stay in PostgreSQL (`failed`, `last_error_class`). Poison m
 Draining the physical DLQ is not needed. Dispatch rows are append-only. Queue data supplies no
 grants.
 
+[word-budget]: # (378)
+
 ### Durable world provisioning and readiness
 
 `WorldProvisioningWorkflow` installs the pinned artifact, commits genesis and seed commands and
@@ -1006,12 +1052,16 @@ end (`deleted`, `superseded`, `retired`) and erases tombstoned bucket objects. I
 `WorldPackUpgradeWorkflow`, `ConsolidationWorkflow`, `AuthoringWorkflow`, `AgentJobWorkflow` and
 `TransferRecoveryWorkflow` are shells with deterministic identity only.
 
+[word-budget]: # (393)
+
 ## Failure and recovery matrix
 
 The [matrix](../../scripts/ci/wave3-fault-matrix.json) maps §17 faults to tests,
 [hosted items](../../scripts/ci/wave3-exit-checklist.json) or deferrals (ActorAgentDO Wave 5, transfer Wave 11).
 `pnpm check` verifies coverage, files, commands and literal titles (retain `it.each` placeholders
 like `%s`). Vitest reports only native-harness parents.
+
+[word-budget]: # (41)
 
 ### Staging evidence
 
@@ -1034,6 +1084,8 @@ pnpm run qualify:wave3 --hosted <wave3-directory>
 R2, eight Wave 3 items and four linked faults stay pending until builders validate
 candidate, final command and staging evidence. Faults inherit their item’s run, digest and deployment.
 
+[word-budget]: # (121)
+
 ### Canonical-database outage
 
 `apps/runtime/test/canonical-outage.postgres.test.ts` (`test:runtime`) holds the next journal write of
@@ -1051,6 +1103,8 @@ PostgreSQL too, authentication refuses 401 first (`hyperdrive.postgres.test.ts`)
 
 `place-owner-outage.postgres.test.ts`: two refusals away (`CLOCKGROVE_PLACE_OUTAGE_SECONDS=30` for 30 s), place acts get 503 with `Retry-After: 1`.
 
+[word-budget]: # (169)
+
 ## Actor model route
 
 `ActorAgentDO` answers Talk through the `actor.pilot` alias when `ANTHROPIC_API_KEY` or
@@ -1064,6 +1118,8 @@ The model sees the actor's perceptions in the member's public scene
 ([capabilities](../protocols/capabilities.md)). The owner holds the latest Talk request's trusted
 context in memory only: a recovered turn lacking it abandons its attempt; the client's retry resumes.
 
+[word-budget]: # (93)
+
 ### Choosing the model gateway
 
 A world names `"modelGateway": "vercel"` or `"openrouter"` in `deploy/environments/<name>.json` and
@@ -1075,6 +1131,8 @@ same `vendor/model` id and price, direct Anthropic routes are dropped, and a cap
 [crisis-referral](#crisis-referral) judge) answers `unjudged` unsent. Write a world's own model ids as
 its gateway names them. The `dev:world` spend host and the demo and pilot keys stay Vercel. Contract:
 [model gateway](../../packages/model-gateway/docs/model-gateway.md).
+
+[word-budget]: # (109)
 
 ## Recoverable scene streams
 
@@ -1093,6 +1151,8 @@ hibernation does not reset it).
 
 Proof: `apps/runtime/test/scene-delivery.postgres.test.ts`. Hosted hibernation and redeploy need
 [the Wave 5 staging receipt](development.md#wave-5-on-staging) (issue 1344).
+
+[word-budget]: # (119)
 
 ## Proactive actor activation
 
@@ -1132,6 +1192,8 @@ not count toward a participant's 100 sessions; lists show only the newest genera
 Inspection reads each bucket with a fixed limit: pending and deferred scheduled wakes all (bounded by
 one turn and 64 configurations); deferred `budget_exhausted` event wakes 64 oldest; other deferred
 wakes 64 oldest; completed and no-op 256 newest.
+
+[word-budget]: # (382)
 
 ## Wake-triage shadow report
 
@@ -1190,6 +1252,8 @@ misses. Null cost is unknown. See the
 [ground-truth contract](../protocols/decision-shadow.md#wake-triage). Record each candidate's numbers
 on issue 76 before any enforcement.
 
+[word-budget]: # (303)
+
 ### Wake-triage evaluation
 
 Give a `noop`
@@ -1208,6 +1272,8 @@ Labels never reach the model. Per model the report gives accuracy over answered 
 confusion table, per-cohort accuracy, spend, unknown-cost calls, p50/p95 latency and `blindSpot`: the
 share of `routine_condition_fails` wakes answered `compiled_routine`. Record real-model numbers on
 issue 76.
+
+[word-budget]: # (113)
 
 ## Offline decision shadow day
 
@@ -1250,6 +1316,8 @@ sees features with units and ranges, never scores or ranking. Skipped decisions 
 `utilityAgreement.skipped` by reason. `utilityAgreement` is never accuracy; `reference.accuracy` scores
 three labelled cases built with the native scorer, one of which disagrees with utility's tie-break.
 
+[word-budget]: # (261)
+
 ## Remote MCP installation readiness
 
 [Hosted MCP and research](../protocols/mcp.md#remote-mcp-installation) require fixture staging,
@@ -1272,6 +1340,8 @@ The runner supplies `--out <dir>`. Pass the artifact root to
 - Actors and decision models cannot connect credentials, install, review or grant
   ([grant](#local-operator-lifecycle)).
 - Distrust server descriptions, resources and prompts. Prompts never become policy.
+
+[word-budget]: # (146)
 
 ## Moderation shadow report
 
@@ -1317,6 +1387,8 @@ correctness. Null cost is unknown. False positives and negatives follow the
 
 Record candidates on issue 76.
 
+[word-budget]: # (201)
+
 ### Moderation cases
 
 The report command prints `caseCalibration` ([rules](../protocols/decision-shadow.md#cases)). Bind
@@ -1336,6 +1408,8 @@ The owner applies and lifts [sanctions](../protocols/conversation-fibers.md#sanc
 `warned`, `suspended`; reviewed threats, stated minors (`stated_minor` cases), illegal content and child sexual exploitation only suspend,
 the last setting `legal_report_at` for the operator's legal report. Turns answer
 `principal_suspended`, `principal_rate_limited` or `principal_warned`.
+
+[word-budget]: # (112)
 
 ### Moderation retention
 
@@ -1360,6 +1434,8 @@ SELECT count(*) FROM clockgrove.moderation_cases mc
 
 A count above 0 that persists across runs means the sweep is failing.
 
+[word-budget]: # (167)
+
 ### Actor-reply judging
 
 Bind `ACTOR_REPLY_SHADOW_CONFIG` to a policy of the same shape (default `policyVersion`
@@ -1371,6 +1447,8 @@ Each judgement is one `console.log` line, `{"event":"actor-reply-shadow", ...}`,
 [telemetry](#moderation-telemetry) event, never the reply or its hash. The line is not a
 [structured log](#structured-logs) record and has its own `schemaVersion` 1. Failures log
 `actor-reply-shadow-failed` and `actor-reply-shadow-config-invalid`.
+
+[word-budget]: # (75)
 
 ### Crisis referral
 
@@ -1393,6 +1471,8 @@ These four are required (the verified price); defaults: `crisis-referral@1`, thr
 deadline and cost per turn against the ceiling; `--live` needs `crisisPriceUsdPerMTok` and
 `crisisMaxOutputTokens` per model.
 
+[word-budget]: # (82)
+
 ### Engine telemetry
 
 The moderation endpoint also exports request traces and metrics. See [GenAI v1.37.0 fields](../adr/clockgrove-adr-otlp-json-exporter.md#engine-fields-and-metrics).
@@ -1402,6 +1482,8 @@ After [Grafana Cloud setup](../adr/clockgrove-adr-otlp-json-exporter.md#grafana-
 ```sh
 mimirtool rules load ops/grafana/alerts.yml
 ```
+
+[word-budget]: # (34)
 
 ### Moderation telemetry
 
@@ -1423,6 +1505,8 @@ Counters also reach `METRICS` per tenant and world. World block rate divides
 `moderation_injections` `detected` by all its points. `*_unanswered` counts low-confidence,
 `cant_tell`, failed and skipped judgements.
 
+[word-budget]: # (130)
+
 ### Moderation category evaluation
 
 `MODERATION_CATEGORY_CASES` (253 messages, at least 25 per code, plus hate, self-harm-encouragement,
@@ -1439,6 +1523,8 @@ per-code misses and false triggers, per-cohort block rate and accuracy, `notBloc
 over every block-labelled case, and actor-reply rates, spend, latency and
 `costPerThousandUsd`. The questions are exported as `MODERATION_DECISION_QUESTION` and
 `ACTOR_REPLY_DECISION_QUESTION`. Record real-model results on issue 76.
+
+[word-budget]: # (106)
 
 ## Developer conversation CLI
 
@@ -1469,6 +1555,8 @@ node scripts/runtime-chat.mjs read --url https://runtime.example.test \
 - There is no CLI consent command. Replies pass the governed delivery boundary
   ([channels](../protocols/channels.md#governed-outbound-delivery)).
 
+[word-budget]: # (216)
+
 ## Population over generations
 
 A world reproduces as long as it runs. Limits are pack behavior-policy settings,
@@ -1486,6 +1574,8 @@ A birth that finds the record or entity budget full first moves the dead from `s
 wellbeing and counted lifecycle entries into `state.lifecycle.lineage`
 ([kernel lifecycle](../../packages/kernel/docs/lifecycle.md)), through the journaled `lifecycle.born`
 event.
+
+[word-budget]: # (135)
 
 ## Local operator lifecycle
 
@@ -1531,6 +1621,8 @@ PostgreSQL sockets across requests; without it the MCP routes are unavailable.
 `ARTIFACT_KEYRING`, runtime database privileges, transaction pooling or a per-request provider.
 Closing the owner disables its credential installations; after owner loss, revoke and reconnect under
 a new identifier.
+
+[word-budget]: # (356)
 
 ## Local world scenarios
 
@@ -1590,6 +1682,8 @@ variable fails its step. Use fixed IDs so runs repeat.
 
 `pnpm test:db` tests each scenario through `@clockgrove/client`. Approvals runs alone; the others start five worlds concurrently.
 
+[word-budget]: # (524)
+
 ## Local world clock
 
 A `pnpm dev:world` world is born paused (`running: false` until `ResumeWorld`). The ready
@@ -1619,6 +1713,8 @@ With the clock paused, the same pack, `--seed`, scenario and advances give the s
 times. `ResumeWorld` and `SetClockPolicy` still run on unrepeatable wall time.
 `apps/runtime/test/dev-world.journey.postgres.test.ts` (`test:db`) proves it;
 `apps/runtime/test/cloudflare-entry.test.ts` checks the production refusal.
+
+[word-budget]: # (226)
 
 ## Proactive delivery configuration
 
@@ -1660,6 +1756,8 @@ Lowering capacity below reserved units is refused.
 - No external messaging provider is configured. See the [channel protocol](../protocols/channels.md);
   `apps/runtime/test/proactive-delivery.journey.postgres.test.ts` proves the producer.
 
+[word-budget]: # (197)
+
 ## External-effects recovery
 
 The local research composition runs a typed consumer for admitted effect intents on the
@@ -1688,6 +1786,8 @@ run, call, grant, policy version and argument hash; the attempt links dispositio
 A started attempt stays in flight: never reset it or retry under a new identity. Queue redelivery
 cannot show whether an interrupted call finished.
 
+[word-budget]: # (169)
+
 ### Reading a research call
 
 A `[tool:<callId>]` citation links to tool evidence, readable only with the run-inspector grant and
@@ -1706,6 +1806,8 @@ an inline MCP call.
 above 0, at most 15 s); the 60 s window is fixed. A sealed result is reused; an absent one becomes
 `tool_uncertain`.
 
+[word-budget]: # (146)
+
 ### Recording an uncertain-write finding
 
 On fixture staging, `clockgrove_runtime` appends scoped [resolutions](../protocols/mcp/writes.md#uncertainty-resolution)
@@ -1722,11 +1824,15 @@ through `/v1/runtime/effects/resolve`. The executor has no ledger access.
 A safe retry needs declared idempotency, a fresh exact approval and a new call/effect identity. The
 default declaration `none` refuses retry.
 
+[word-budget]: # (113)
+
 ## First-party world MCP connection
 
 `/mcp` serves a world to a member's own MCP client under the member's world authority. It
 authenticates with a token from a [trusted issuer](#trusted-token-issuers); the engine issues no MCP
 credential and shows no consent screen. Talk stays on the session path.
+
+[word-budget]: # (46)
 
 ### Configure the service
 
@@ -1738,6 +1844,8 @@ credential and shows no consent screen. Talk stays on the session path.
 3. Route `/mcp` and `/.well-known/oauth-protected-resource[/mcp]` to the runtime.
 
 No configuration adds a member, link, persona or grant.
+
+[word-budget]: # (69)
 
 ### Connect
 
@@ -1775,6 +1883,8 @@ server-to-client requests.
 Why shows the MCP channel, named by the verifying issuer
 ([readiness contract](../protocols/mcp/world-tools.md#command-attribution-and-receipts)).
 
+[word-budget]: # (246)
+
 ### Limits and revocation
 
 - Per principal, across tokens, connections and worlds: 60 exchanges and 240 work units per database
@@ -1789,6 +1899,8 @@ To stop a member, revoke the principal, membership or identity link (the next ex
 or stop the issuer; an issued token works until expiry. Remove `RUNTIME_ORIGIN` to disable `/mcp`.
 Accepted commands keep their receipts.
 
+[word-budget]: # (112)
+
 ### Local proof
 
 ```bash
@@ -1798,6 +1910,8 @@ pnpm exec vitest run --config apps/runtime/vitest.runtime.config.ts apps/runtime
 `world-mcp-public.postgres.test.ts` drives test-issuer tokens and a real SDK client through the
 production Worker, native owners and PostgreSQL. It covers foreign-scope and private-data attacks,
 current grants, attribution, Why and revocation.
+
+[word-budget]: # (44)
 
 ### Human effect controls
 
@@ -1827,4 +1941,4 @@ protected writes routed to an operator, such as an actor's proactive call: `{"pr
 Approvals expire after 600 s by default. A pending call that loses its grant, installation, binding or
 membership is refused canonically; restore nothing to approve it.
 
-[word-budget]: # (15340)
+[word-budget]: # (200)

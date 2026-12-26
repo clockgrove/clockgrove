@@ -2,6 +2,7 @@ import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { op, visit } from "./steps.js";
 
 /** Facts recorded for one persona in a single timeline, in journal order. */
+// package-export
 export type VisitorTransition =
   | { readonly kind: "joined"; readonly spaceId: SpaceId }
   | {
@@ -16,16 +17,19 @@ export type VisitorTransition =
   | { readonly kind: "left"; readonly spaceId: SpaceId };
 
 /** Where the transition leaves its visitor: nowhere once they left the world. */
+// package-export
 export function placeAfter(transition: VisitorTransition): SpaceId | null {
   return transition.kind === "left" ? null : transition.spaceId;
 }
 
 /** Where the transition took its visitor from: nowhere when they joined. */
+// package-export
 export function placeBefore(transition: VisitorTransition): SpaceId | null {
   if (transition.kind === "joined") return null;
   return transition.kind === "left" ? transition.spaceId : transition.fromSpaceId;
 }
 
+// package-export
 export type Discovery = {
   readonly kind: "discovered";
   readonly personaId: WorldPersonaId;
@@ -34,6 +38,7 @@ export type Discovery = {
 type Crossing = Extract<VisitorTransition, { kind: "moved" }> & {
   readonly personaId: WorldPersonaId;
 };
+// package-export
 export type VisitorSenseFact =
   | Discovery
   | Crossing
@@ -44,6 +49,7 @@ export type VisitorSenseFact =
       readonly burning: boolean;
     };
 
+// package-export
 export interface VisitorSenses {
   readonly burning: readonly ObjectId[];
   readonly discoveries: readonly Discovery[];
@@ -56,12 +62,15 @@ export interface VisitorSenses {
   readonly shown?: readonly ObjectId[];
 }
 
+// package-export
 export const emptyVisitorSenses: VisitorSenses = { burning: [], discoveries: [], crossings: [] };
+// package-export
 export interface VisitorObserver {
   readonly personaId: WorldPersonaId;
   readonly senses: VisitorSenses;
 }
 
+// package-export
 export function remembersPassage(
   visitor: VisitorObserver,
   from: SpaceId,

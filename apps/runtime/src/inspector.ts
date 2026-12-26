@@ -7,6 +7,7 @@ import {
   type CausalScheduleView,
   causalEventView,
   causalScheduleView,
+  clockRunsOnItsOwn,
   decodeCanonicalNode,
   FORK_AUTHOR_GRANT,
   InspectedCommandNotFoundError,
@@ -1179,7 +1180,7 @@ export class PostgreSqlRuntimeStateInspector {
           evidence: "canonical",
           value: {
             policyVersion: policy.version,
-            running: policy.running,
+            running: clockRunsOnItsOwn(policy),
             simulationMillisecondsPerWallMillisecond:
               policy.simulationMillisecondsPerWallMillisecond,
             ...clock,

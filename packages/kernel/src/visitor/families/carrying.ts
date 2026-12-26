@@ -110,5 +110,6 @@ declare module "../family.js" {
 
 export const carryingFamily: VisitorFamily<"carrying"> = {
   id: "carrying",
+  lengths: { pickup: 10_000, drop: 10_000, give: 10_000 },
   possessions: { pickup: pickUp, drop, give },
 };

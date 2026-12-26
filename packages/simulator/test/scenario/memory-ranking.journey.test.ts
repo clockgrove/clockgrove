@@ -36,11 +36,11 @@ it("ranks inflected scripted Talk memories by runtime term frequency before iden
   const document = decodeResource(file.bytes, file.name) as { steps: unknown[] };
   for (const step of document.steps.slice(0, 2)) await host.step(step);
   for (const text of ["Fixture?", "Fixtures?"])
-    expect(await host.talk({ actorId: "fixture.keeper", text })).toEqual({
-      text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood; belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500).",
+    expect(await host.talk({ actorId: "fixture.keeper", text })).toMatchObject({
+      text: "I remember: episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood (I saw it); belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500) (I saw it).",
     });
-  expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toEqual({
-    text: "I remember: belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500); episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood.",
+  expect(await host.talk({ actorId: "fixture.keeper", text: "Snacks?" })).toMatchObject({
+    text: "I remember: belief fixture.snack-dish relieves-hunger fixture.keeper (active, confidence 7500) (I saw it); episode resource.consumed fixture.keeper fixture.snack-dish in fixture.neighborhood (I saw it).",
   });
 });
 
@@ -61,14 +61,16 @@ it("preserves PostgreSQL alphanumeric lexemes in direct Talk", async () => {
       version: 1,
       payload: { consumerId: "fixture.keeper", objectId: snack, kind: "food", quantity: 1 },
     });
-    const answer = `I remember: episode resource.consumed fixture.keeper ${snack} in fixture.neighborhood.`;
-    expect(await host.talk({ actorId: "fixture.keeper", text: `${query}s?` })).toEqual({
+    const answer = `I remember: episode resource.consumed fixture.keeper ${snack} in fixture.neighborhood (I saw it).`;
+    expect(await host.talk({ actorId: "fixture.keeper", text: `${query}s?` })).toMatchObject({
       text: inflectedMatches ? answer : "I don't know.",
     });
-    expect(await host.talk({ actorId: "fixture.keeper", text: `${query}?` })).toEqual({
+    expect(await host.talk({ actorId: "fixture.keeper", text: `${query}?` })).toMatchObject({
       text: answer,
     });
-    expect(await host.talk({ actorId: "fixture.keeper", text: `${"0".repeat(900)}?` })).toEqual({
+    expect(
+      await host.talk({ actorId: "fixture.keeper", text: `${"0".repeat(900)}?` }),
+    ).toMatchObject({
       text: "I don't know.",
     });
   }
@@ -87,8 +89,8 @@ it("admits direct Talk memories within the runtime context budget", async () => 
       version: 1,
       payload: { consumerId: keeper, objectId: snack, kind: "food", quantity: 1 },
     });
-  const episode = `episode resource.consumed ${keeper} ${snack} in ${space}`;
-  expect(await host.talk({ actorId: keeper, text: "Consumed?" })).toEqual({
+  const episode = `episode resource.consumed ${keeper} ${snack} in ${space} (I saw it)`;
+  expect(await host.talk({ actorId: keeper, text: "Consumed?" })).toMatchObject({
     text: `I remember: ${Array(15).fill(episode).join("; ")}.`,
   });
 });

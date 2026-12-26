@@ -33,6 +33,7 @@ import "./shared-say.js";
 import "./shared-whisper.js";
 import "./shared-talk.js";
 import "./shared-wait.js";
+import "./shared-sleep.js";
 import "./shared-retry.js";
 import "./shared-open.js";
 import "./shared-commons.js";
@@ -45,5 +46,6 @@ import "./shared-media-bring.js";
 import "./shared-media-delete.js";
 import "./pass.js";
 import "./private-world.js";
+import "./shared-sequence.js";
 
 export { type GuestTool, type GuestToolContext, guestTools } from "./registry.js";

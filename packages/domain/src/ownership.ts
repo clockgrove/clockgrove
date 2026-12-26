@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId, SimTimeMs, WorldPersonaId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";

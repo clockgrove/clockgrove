@@ -1024,4 +1024,13 @@ declare module "../family.js" {
   }
 }
 
-export const tradesFamily: VisitorFamily<"trades"> = { id: "trades", world: tradeActs };
+export const tradesFamily: VisitorFamily<"trades"> = {
+  id: "trades",
+  lengths: {
+    "trade-offer": 60_000,
+    "trade-accept": 60_000,
+    "trade-decline": 60_000,
+    "trade-withdraw": 60_000,
+  },
+  world: tradeActs,
+};

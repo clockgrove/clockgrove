@@ -33,7 +33,7 @@ import type {
 } from "./persistence.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
 import { VISITOR_HEARING, VISITOR_USE } from "./visitor/events.js";
-import { VISITOR_REFEREE } from "./visitor/families.js";
+import { VISITOR_REFEREE } from "./visitor/families.list.js";
 import { visitorReceipt } from "./visitor/registered.js";
 import type { WorldPartitionScope } from "./world-command.js";
 

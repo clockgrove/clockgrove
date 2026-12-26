@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { RowAccessReport } from "../live-world/rows.js";
 
 /**

@@ -36,7 +36,7 @@ export interface VisitorOffer {
   readonly payload: VisitorPayload;
   /** Said to this resident, who answers. */
   readonly resident?: Named;
-  /** What the act's own `action` still takes from the player's words, by its fields. */
+  /** What the act's `action`, or its payload when it has none, still takes from their words. */
   readonly asks?: Readonly<Record<string, VisitorAsk>>;
   /** The payload field that is the player's sentence whole; a chosen act's payload holds it. */
   readonly whole?: "text";

@@ -1,0 +1,2 @@
+event object.retired 1
+reducer object.retired 1

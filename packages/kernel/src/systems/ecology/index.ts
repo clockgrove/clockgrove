@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { EcologyPlantState, EcologyPolicy, EnvironmentPolicy } from "@clockgrove/domain";
 import type { ContinuousSystem } from "../../scheduler/catch-up.js";
 import type { NeedsIntegrator } from "../environment/systems.js";

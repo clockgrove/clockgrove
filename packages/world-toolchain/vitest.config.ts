@@ -1,7 +1,10 @@
 import { configDefaults, defineConfig } from "vitest/config";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
+import { writeSourceLists } from "../../scripts/source-lists.mjs";
 import { outsideTier } from "../../scripts/test-tiers.mjs";
 import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
+
+writeSourceLists();
 
 // Verify the standalone installation before consuming it with optional peers.
 class StandaloneFirst extends BaseSequencer {

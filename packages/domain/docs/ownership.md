@@ -3,6 +3,8 @@
 A thing can be a player's, a character's, a household's or nobody's. In a world players share, harm to
 what is another's needs their yes. Land is held as [claims](claims.md) on places instead.
 
+[word-budget]: # (37)
+
 ## Who owns a thing
 
 `ownerOf(state, policy, thingId)` answers with the first of these that says:
@@ -15,6 +17,8 @@ what is another's needs their yes. Land is held as [claims](claims.md) on places
 `{kind: "household", householdId}` or null. A [look](../../../docs/protocols/mcp/guest-shared-play/commons.md)
 tells whoever can see a thing whose it is in `owners`, and a character's scene says so in Talk.
 
+[word-budget]: # (100)
+
 ## The pack's word
 
 `policy.ownership` of the `clockgrove.world-behavior-policy`, `schemaVersion` 1, every other member
@@ -26,6 +30,8 @@ optional:
 | `households` | `{id, members}` of characters, beside the [lifecycle](lifecycle.md)'s own households |
 | `open` | the rooms where anyone may do as they like with anyone's things |
 | `claims` | a [claim rule](claims.md#the-packs-rule) for things: `standing: "stays"`, tended by `keep` |
+
+[word-budget]: # (84)
 
 ## Consent
 
@@ -55,6 +61,8 @@ each side of a `trade.accept` too. A person's or a service's command acts for th
 character it names, and without a persona nobody has said yes to them. Only a character's own proposal
 or rule acts for the character; the world's own processes, which act for no one, are not asked.
 
+[word-budget]: # (279)
+
 ## How it passes
 
 | Cause (`by`) | When |
@@ -73,6 +81,8 @@ Visitors act by `visitor.commons`: `own-claim`, `own-keep`, `own-release` with `
 `own-allow`, `own-disallow` with `to` as well. A character says yes by
 `object.allow {actorId, objectId, to, allowed}` (`ownership.owner@1`).
 
+[word-budget]: # (142)
+
 ## Records
 
 `ownership.passed {objectId, from, owner, by, term?}`, `ownership.allowed {objectId, owner, to, allowed}`
@@ -84,4 +94,4 @@ is under the same claim and deadline until it is tended itself.
 A witness who can sense a taking or harm learns of it as a [deed](../../kernel/docs/deeds.md) against the
 owner; one who cannot, learns nothing. A taking the owner allowed is seen as one, marked `allowed`.
 
-[word-budget]: # (800)
+[word-budget]: # (100)

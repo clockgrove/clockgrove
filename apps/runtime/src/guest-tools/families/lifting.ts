@@ -37,16 +37,15 @@ export const liftingGuestFamily: GuestFamily<"lifting"> = {
     },
   },
   commons: {
+    order: 80,
     actions: {
-      lift: { order: 380, fields: ["objectId", "personId"] },
-      accept: { order: 390, fields: ["personId", "help", "objectId"] },
-      decline: { order: 400, fields: ["personId", "help", "objectId"] },
-      "let-go": { order: 410, fields: [] },
+      lift: { fields: ["objectId", "personId"] },
+      accept: { fields: ["personId", "help", "objectId"] },
+      decline: { fields: ["personId", "help", "objectId"] },
+      "let-go": { fields: [] },
     },
     schemas: { help: kind("lift") },
-    description: {
-      order: 80,
-      text: "; ask a person or character here (`personId`) to `lift` a thing with you, one at a time until as many agree as it takes, answer such an ask (`help`: `lift`), or let go of it; while you carry it with others, going through an exit takes all of you",
-    },
+    description:
+      "; ask a person or character here (`personId`) to `lift` a thing with you, one at a time until as many agree as it takes, answer such an ask (`help`: `lift`), or let go of it; while you carry it with others, going through an exit takes all of you",
   },
 };

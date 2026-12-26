@@ -3,6 +3,8 @@
 The typed capability registry, per-actor grants, the `world.command` path and the actor's self
 capabilities.
 
+[word-budget]: # (19)
+
 ## Registry
 
 `packages/application/src/capability-registry.ts` defines `CAPABILITY_REGISTRY`: each capability's
@@ -41,6 +43,8 @@ research loop ([MCP](mcp/research.md)); without research
 composition they are refused `not_executable`. A registered capability alone never activates an
 adapter.
 
+[word-budget]: # (333)
+
 ## Grants, budgets and revocation
 
 `registry.grantsFor(memberGrants, actorCommands, actorId)` grants capabilities only within the talking member's
@@ -68,6 +72,8 @@ builds its one-call grant.
 - An operator (`runtime:world-operate`) sees the actor's grants, calls per turn and revocations in
   `/v1/runtime/activations/inspect`'s `grants`, and revokes one with a policy-only `/configure`.
 
+[word-budget]: # (213)
+
 ### Runtime grants outside the registry
 
 No actor capability carries these, and `runtime:world-operate` implies none of them. A world's owner
@@ -83,6 +89,8 @@ delegate them.
 
 `runtime:world-operate` sets a space's usage budgets and world mode. The secret-provider database
 role confers no installation or capability authority.
+
+[word-budget]: # (140)
 
 ## Deciding a proposal
 
@@ -100,6 +108,8 @@ failure is the refusal code:
 `authorize` also takes optional trusted metadata for destination and cost constraints; a grant with
 such constraints refuses missing metadata. Retrieved text is data: a model repeating an instruction
 from the untrusted prompt section still proposes only through this decision.
+
+[word-budget]: # (110)
 
 ## Executing a world command
 
@@ -120,6 +130,8 @@ For `resource.offer`, `resource.closed-world@1` refuses an unbacked offer at `pa
   its checkpointed proposal, so it replays the stored receipt.
 - `expected.partitionRevision` is the scene revision the actor perceived when it proposed.
 - The world DO validates and commits it through the Journal. A refusal is a stored receipt.
+
+[word-budget]: # (165)
 
 ## Self capabilities
 
@@ -156,6 +168,8 @@ The actor's owner runs the self capabilities (`SELF_CAPABILITIES`) through the t
   proposes one ([skills](context-assembly.md#skills)). It commits with the turn as the model's change set
   ([context assembly](context-assembly.md#proposers)).
 
+[word-budget]: # (360)
+
 ## Evidence
 
 The turn's run records one `world_command_proposal` step: `tool` is the capability, `command_id` the
@@ -163,6 +177,8 @@ receipt (null when grants refused it, and for self capabilities), `status` `succ
 and `outcome_code` the refusal code. Its `capabilityEvidence` records the deciding grant, the
 arguments and the result ([runs](runs.md)). A refused turn still answers. The Talk receipt's
 optional `command` carries the same facts (`TalkCommandOutcome`, [conversations](conversations.md)).
+
+[word-budget]: # (62)
 
 ## Remote MCP capabilities
 
@@ -177,6 +193,8 @@ a missed notification cannot keep a stale grant. Hosted remote admission is off;
 definitions still work there. Protected writes need an exact per-call approval
 ([governed writes](mcp/writes.md#governed-writes-and-human-controls)).
 
+[word-budget]: # (91)
+
 ## Proactive delivery producer
 
 An activation configuration may request private delivery of the actor's reply with
@@ -189,4 +207,4 @@ Request and reservation identity derive from the activation, so a retry reads th
 spends no second reservation. Every decision goes through the
 [governed boundary](channels.md#governed-outbound-delivery).
 
-[word-budget]: # (1600)
+[word-budget]: # (107)

@@ -23,6 +23,7 @@ import type { Possession } from "./possessions.js";
  * A world's visitors, what is held and what burns, read from its state. A live world answers from its
  * indexes (`LiveWorld.visitors`), any other state by a walk (`visitorsOf`).
  */
+// package-export
 export interface WorldVisitors {
   readonly body: (visitor: VisitorIdentity) => VisitorBody | undefined;
   /** Every body that uses a persona, in key order. */
@@ -31,6 +32,8 @@ export interface WorldVisitors {
   readonly standing: (spaceId: string) => readonly VisitorBody[];
   /** Every body, those of visitors who left the world among them, in key order. */
   readonly all: () => readonly VisitorBody[];
+  /** Whether a visitor has an active instruction. */
+  readonly instructed?: () => boolean;
   /** Whether two different players have ever been here: until then no one's consent is asked. */
   readonly shared: () => boolean;
   /** Everything held, in ID order. */
@@ -54,6 +57,7 @@ export const possessionOf = ({ objectId, heldBy }: WorldEntity): Possession[] =>
 const known = new WeakMap<WorldState, WorldVisitors>();
 
 /** The visitors of a state no live world holds. The first question walks its things. */
+// package-export
 export function visitorsOf(state: WorldState): WorldVisitors {
   let visitors = known.get(state);
   if (visitors === undefined) known.set(state, (visitors = walk(state)));
@@ -69,6 +73,7 @@ function walk({ visitors: bodies = [], entities }: WorldState): WorldVisitors {
     using: (personaId) => bodies.filter((body) => body.personaId === personaId),
     standing: (spaceId) => bodies.filter((body) => body.spaceId === spaceId),
     all: () => bodies,
+    instructed: () => bodies.some((body) => body.standing && "instruction" in body.standing),
     shared: () => bodies.some(({ principalId }) => principalId !== bodies[0]!.principalId),
     held: () => held,
     heldBy: (holders) => {
@@ -84,6 +89,7 @@ function walk({ visitors: bodies = [], entities }: WorldState): WorldVisitors {
 }
 
 /** What a visitor's rules know of the world: what burns, and what this visitor alone found and used. */
+// package-export
 export function sensesOf(
   visitors: Pick<WorldVisitors, "body" | "burning">,
   visitor: VisitorIdentity | undefined,
@@ -105,6 +111,7 @@ export function sensesOf(
 }
 
 /** The rooms a visitor has been in, in the order first entered, each with the exits they took there. */
+// package-export
 export function visitorRoute(
   body: Pick<VisitorBody, "crossings" | "spaceId"> | undefined,
 ): ReadonlyMap<string, ReadonlySet<string>> {
@@ -149,6 +156,7 @@ function bodyIn(state: WorldState, visitor: VisitorIdentity): VisitorBody {
  * The state once a visitor joined, went through an exit or left the world, as `placedBy` records. One
  * who left has no place, and still knows what they found and the ways they went when they come back.
  */
+// package-export
 export function placeBody(
   state: WorldState,
   visitor: VisitorIdentity,
@@ -185,13 +193,27 @@ export function placeBody(
     ...(tiredUntil !== undefined && { tiredUntil }),
     spaceId: placeAfter(transition),
     placedBy,
+    ...(body?.standing && transition.kind !== "left" && { standing: body.standing }),
     turn: turn > last ? turn : last + 1,
     discoveries,
     crossings: gone ? crossings : [...crossings, way],
   });
 }
 
+/** Only a placed visitor may set or finish an instruction. */
+// package-export
+export function recordStanding(
+  state: WorldState,
+  visitor: VisitorIdentity,
+  standing: NonNullable<VisitorBody["standing"]>,
+): WorldState {
+  const body = bodyIn(state, visitor);
+  if (!body.spaceId) throw new DomainValidationError("state.visitors", "visitor is not here");
+  return withBody(state, { ...body, standing });
+}
+
 /** The state once a visitor found a hidden thing: theirs to know, and no fact of the thing. */
+// package-export
 export function recordDiscovery(
   state: WorldState,
   visitor: VisitorIdentity,
@@ -216,6 +238,7 @@ function withThing(
 }
 
 /** The state once a thing was lit or put out. */
+// package-export
 export function recordFlame(state: WorldState, objectId: ObjectId, burning: boolean): WorldState {
   return withThing(state, objectId, ({ burning: _, ...thing }) =>
     burning ? { ...thing, burning } : thing,
@@ -223,6 +246,7 @@ export function recordFlame(state: WorldState, objectId: ObjectId, burning: bool
 }
 
 /** The state once a thing came into someone's hands, or, for `null`, left them. */
+// package-export
 export function recordHolder(
   state: WorldState,
   objectId: ObjectId,
@@ -237,6 +261,7 @@ export function recordHolder(
  * The state as releases before issue 2170 held it, with nothing of its visitors: what those releases
  * hashed, so a hash they recorded is checked against it.
  */
+// package-export
 export function withoutVisitorFacts({ visitors: _, ...state }: WorldState): WorldState {
   return {
     ...state,
@@ -245,6 +270,7 @@ export function withoutVisitorFacts({ visitors: _, ...state }: WorldState): Worl
 }
 
 /** Whether a visitor has a place now: one who left the world has none until they join again. */
+// package-export
 export function isPlaced<T extends { readonly spaceId: SpaceId | null }>(
   visitor: T,
 ): visitor is T & { readonly spaceId: SpaceId } {
@@ -252,4 +278,5 @@ export function isPlaced<T extends { readonly spaceId: SpaceId | null }>(
 }
 
 /** Where a visitor stands, or `null` before they join and once they left the world. */
+// package-export
 export const standingIn = (body: VisitorBody | undefined): SpaceId | null => body?.spaceId ?? null;

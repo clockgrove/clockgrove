@@ -22,6 +22,8 @@ const catalog = [
 const ports: WorldPackPorts = {
   canonicalBytes: encodeResource,
   commandCatalog: catalog,
+  visitorActs: ["move"],
+  eventCatalog: ["weather.changed"],
   async sha256(bytes) {
     const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
     return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(
@@ -361,7 +363,46 @@ function addStructuralCatalog({ docs, manifest }: Context, kind: string, toId: s
   manifest.policies.push({ id: "unit.structural", version: 1, path });
 }
 
+function addVisitorPolicy({ docs, manifest }: Context, extra: Json) {
+  const path = "policies/visitors.json";
+  docs[path] = {
+    type: "clockgrove.visitor-policy",
+    schemaVersion: 1,
+    entrySpaceId: "unit.hall",
+    spaces: [{ id: "unit.hall", name: "Hall", description: "A bare hall.", exits: [] }],
+    entities: [],
+    ...extra,
+  };
+  manifest.policies.push({ id: "unit.visitors", version: 1, path });
+}
+
 const cases: Case[] = [
+  [
+    "INVALID_CLOCK_POLICY",
+    "manifest.policies[0].time",
+    (c) => (doc(c, "policies/clock.json").time = "sometimes"),
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].actLengths.juggle",
+    (c) => addVisitorPolicy(c, { actLengths: { move: 0, juggle: 1 } }),
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].actLengths.say",
+    (c) => addVisitorPolicy(c, { actLengths: { say: 5000 } }),
+  ],
+  [
+    "INVALID_POLICY",
+    "manifest.policies[2].rousing[1].event",
+    (c) =>
+      addVisitorPolicy(c, {
+        rousing: [
+          { event: "weather.changed", text: "Rain." },
+          { event: "weather.imagined", text: "Snow." },
+        ],
+      }),
+  ],
   [
     "INVALID_POLICY",
     "manifest.policies[2]",

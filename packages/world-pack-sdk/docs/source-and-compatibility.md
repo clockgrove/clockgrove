@@ -19,12 +19,16 @@
 Food and water come only from declared causes; the ecology `sources` field is refused
 ([closed-world authoring](collections.md#closed-world-authoring)).
 
+[word-budget]: # (176)
+
 ### Resource encoding
 
 Definition, policy and cognitive-seed resources are compact UTF-8 JSON with keys in UTF-16 order.
 Integers are safe JSON numbers; a `bigint` is `{"$bigint":"123"}`. Invalid UTF-8 or JSON,
 non-integer numbers and malformed `$bigint` text are `MALFORMED_RESOURCE` (`encodeResource`,
 `decodeResource`).
+
+[word-budget]: # (40)
 
 ## Compatibility rules
 
@@ -58,6 +62,8 @@ non-integer numbers and malformed `$bigint` text are `MALFORMED_RESOURCE` (`enco
   `[{"cue":"splash","effect":"water.spray","sound":"water.slosh"}]` requires both ids in `assets`.
   Clients resolve matching cues through the built asset manifest. No extra fields are allowed.
 
+[word-budget]: # (273)
+
 ### Policy resources
 
 At most one of each: a second is `DUPLICATE_POLICY` (clock aside); an unknown type
@@ -66,7 +72,7 @@ At most one of each: a second is `DUPLICATE_POLICY` (clock aside); an unknown ty
 | Type | Contract |
 | --- | --- |
 | `clockgrove.materiality-policy` | optional, exact `{ type, weights }`; see below |
-| clock policy | exactly one: `MISSING_CLOCK_POLICY`, `DUPLICATE_CLOCK_POLICY`, `INVALID_CLOCK_POLICY` |
+| clock policy | exactly one, optional [`time`](../../../docs/protocols/time-with-play.md): `MISSING_CLOCK_POLICY`, `DUPLICATE_CLOCK_POLICY`, `INVALID_CLOCK_POLICY` |
 | `clockgrove.world-behavior-policy` | [collections](collections.md); `policy.ownership` says [whose things are whose](../../domain/docs/ownership.md) |
 | `clockgrove.actor-command-policy` | [collections](collections.md) |
 | `clockgrove.visitor-policy` | optional [visitor spaces, exits and descriptions](visitors.md) |
@@ -77,7 +83,7 @@ At most one of each: a second is `DUPLICATE_POLICY` (clock aside); an unknown ty
 | `clockgrove.belief-policy` | see below; absent means the engine default, learning on ([kernel beliefs](../../kernel/docs/beliefs.md)) |
 | `clockgrove.deed-policy` | optional: what [deeds](../../kernel/docs/deeds.md#the-policy-resource) do to regard |
 | `clockgrove.structural-relationships` | Optional v1 catalog of `kinds`; initial `relationships` have unique IDs, a declared kind and placed actors `fromId`, `toId`. |
-| `clockgrove.relationship-policy` | see below; absent means the engine default, relationships on ([kernel relationships](../../kernel/docs/relationships.md)) |
+| `clockgrove.relationship-policy` | see below; absent means relationships on ([kernel relationships](../../kernel/docs/relationships.md)) |
 
 **Perception policy** (schema version 1)
 
@@ -125,6 +131,8 @@ Invalid fields, version, learning mode, actors or numbers yield `INVALID_POLICY`
 Extra or missing fields yield `UNKNOWN_FIELD` or `MISSING_FIELD` respectively.
 Invalid version, mode, actors, interval or numbers yield `INVALID_POLICY` at their path.
 
+[word-budget]: # (528)
+
 ## Size limits
 
 `DEFAULT_WORLD_PACK_LIMITS` holds every size bound, as a guard against hostile or runaway source.
@@ -156,6 +164,8 @@ to the defaults.
 Build and seed a pack with the same raises. A pack over a default, seeded without its raise, is
 `LIMIT_EXCEEDED`.
 
+[word-budget]: # (264)
+
 ## Schema version
 
 `WORLD_PACK_SCHEMA_VERSION` is `2`, the one manifest format. `buildWorldPack` and
@@ -167,6 +177,8 @@ An optional `clockgrove.graph-extraction-policy` policy resource opts text inges
 proposals. It declares extractor/version, claim and identity confidence floors in basis points,
 and a bounded structured model gateway alias and budget. Compilation rejects invalid floors,
 duplicate policies or malformed route settings. See [world graph](../../../docs/protocols/world-graph.md#text-extraction).
+
+[word-budget]: # (74)
 
 ### Death policy
 
@@ -180,6 +192,8 @@ stop, outgoing ties freeze. Survivors revise ties/household knowledge through pe
 attributed testimony only. Commitments/subscriptions end with recorded dispositions;
 memory access and knowledge remain restricted.
 
+[word-budget]: # (71)
+
 ### Materiality policy
 
 `clockgrove.materiality-policy` requires `weights`:
@@ -187,6 +201,8 @@ memory access and knowledge remain restricted.
 `consequence`, `unresolvedPromises`, `lifecycle`, `safety`, and `currentInterest`.
 Weights: nonnegative safe integers; zero disables inputs.
 Negative zero/unknown/missing fields fail at exact paths. Optional, unique; ranking grants no access.
+
+[word-budget]: # (36)
 
 ## Physics materials
 
@@ -204,4 +220,4 @@ hash. Validation fills classified entries' `surface` into definitions and overri
 record as `materialClasses`; provisioning keeps it so installed definitions get the same surface.
 Malformed entries refuse with `MALFORMED_SOURCE` (repeats `DUPLICATE_IDENTITY`).
 
-[word-budget]: # (1620)
+[word-budget]: # (158)

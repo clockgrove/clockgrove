@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Each family of visitor act has a file in the kernel and one in the application, so two features
 // that each add one merge side by side (packages/kernel/docs/visitor-families.md). This holds the
-// layout: each list equals its directory, each file declares its own id, no family reads another,
+// layout: a family is a file, listed by scripts/source-lists.mjs, each file declares its own id, no
+// family reads another,
 // and the long files the families came from, with the code that builds a look, hold none of their
 // rules.
 import assert from "node:assert/strict";
@@ -9,6 +10,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { familyList } from "./source-lists.mjs";
 
 const kernel = "packages/kernel/src";
 const application = "packages/application/src";
@@ -279,6 +281,20 @@ function walk(node, visit) {
   ts.forEachChild(node, (child) => walk(child, visit));
 }
 const idOf = (file) => path.basename(file, ".ts");
+const listOf = (root) => `${root}/families.list.ts`;
+/** `files` with the lists of families scripts/source-lists.mjs makes of them. */
+const withLists = (files) =>
+  new Map([
+    ...files,
+    ...places.map(({ root }) => [
+      listOf(root),
+      familyList(
+        [...files.keys()]
+          .filter((file) => file.startsWith(`${root}/families/`))
+          .map((file) => path.basename(file)),
+      ),
+    ]),
+  ]);
 
 /** The repository path a module specifier in `file` opens, or undefined outside what is read here. */
 const opened = (file, from) =>
@@ -409,18 +425,8 @@ function familyIds(ast, suffix) {
 function placeProblems(place, files, asts) {
   const problems = [];
   const directory = `${place.root}/families/`;
-  const listFile = `${place.root}/families.ts`;
+  const listFile = listOf(place.root);
   const own = [...files.keys()].filter((file) => file.startsWith(directory)).sort();
-  const listed = files
-    .get(listFile)
-    .split("\n")
-    .filter((line) => line && !line.startsWith("//"));
-  const expected = own.map((file) => `export * from "./families/${idOf(file)}.js";`);
-  for (const [i, file] of own.entries())
-    if (!listed.includes(expected[i])) problems.push(`${file}: missing from ${listFile}`);
-  for (const [i, line] of listed.entries())
-    if (!expected.includes(line) || listed.indexOf(line) !== i)
-      problems.push(`${listFile}: holds only one line for each family's file, not ${line}`);
   const owners = new Map();
   for (const file of own) {
     if (!/^[a-z][a-z0-9]*\.ts$/u.test(file.slice(directory.length)))
@@ -505,7 +511,8 @@ function sharedPlayProblems(asts) {
 }
 
 /** Every departure from the layout in `files`, a map of repository path to text. */
-export function visitorFamilyProblems(files) {
+export function visitorFamilyProblems(committed) {
+  const files = withLists(committed);
   const problems = [];
   const asts = new Map([...files].map(([file, text]) => [file, parse(file, text)]));
   const ids = places.map(
@@ -519,7 +526,7 @@ export function visitorFamilyProblems(files) {
       for (const id of all)
         if (!ids[i].has(id)) problems.push(`${place.root}/families/${id}.ts: no such file`);
   }
-  const lists = places.flatMap(({ root }) => [`${root}/families.ts`]);
+  const lists = places.map(({ root }) => listOf(root));
   for (const [file, ast] of asts) {
     const taken = sources(file, ast).filter((source) => source.includes("/families/"));
     if (taken.length && !lists.includes(file) && !file.includes("/families/"))
@@ -627,23 +634,16 @@ function assertFixturesAreRejected(files) {
   const change = (file, edit) => new Map(files).set(file, edit(files.get(file)));
   const append = (file, code) => change(file, (text) => `${text}\n${code}\n`);
   for (const { root, suffix, interface: name } of places) {
-    const list = `${root}/families.ts`;
     const speech = `${root}/families/speech.ts`;
-    const line = 'export * from "./families/speech.js";\n';
-    const without = new Map(files);
-    without.delete(speech);
-    const twin = new Map(files)
-      .set(`${root}/families/zither.ts`, files.get(speech))
-      .set(list, `${files.get(list)}export * from "./families/zither.js";\n`);
+    const twin = new Map(files).set(`${root}/families/zither.ts`, files.get(speech));
+    const misspelled = new Map(files).set(`${root}/families/speach.ts`, files.get(speech));
+    misspelled.delete(speech);
     for (const [why, planted, problem] of [
       [
-        "a file the list leaves out",
-        change(list, (t) => t.replace(line, "")),
-        `${speech}: missing`,
+        "a misspelled file",
+        misspelled,
+        `${root}/families/speach.ts: must export exactly speach${suffix}`,
       ],
-      ["a listed file that is gone", without, `${list}: holds only one line`],
-      ["a family listed twice", append(list, line), `${list}: holds only one line`],
-      ["other code in the list", append(list, "const x = 1;"), `${list}: holds only one line`],
       ["two families with one id", twin, "zither.ts: shares the id speech with"],
       [
         "a second id in one file",
@@ -694,6 +694,10 @@ function assertFixturesAreRejected(files) {
     [
       'import { decideCommons } from "@clockgrove/kernel";',
       `decideCommons from ${kernel}/visitor/families/commons.ts`,
+    ],
+    [
+      'import { decideVisitorWait } from "@clockgrove/kernel";',
+      `decideVisitorWait from ${kernel}/visitor/families/waiting.ts`,
     ],
     ['import * as all from "@clockgrove/kernel";', `* from ${kernel}/index.ts`],
   ])
@@ -843,7 +847,7 @@ export async function checkVisitorFamilies(root) {
     ({ root: place }) =>
       `${[...files.keys()].filter((file) => file.startsWith(`${place}/families/`)).length} in ${place}`,
   );
-  console.log(`visitor families: ${counts.join(", ")}; each listed once, none reads another`);
+  console.log(`visitor families: ${counts.join(", ")}; none reads another`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))

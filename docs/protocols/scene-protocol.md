@@ -5,9 +5,13 @@
 - Recorded frames: [`scene-messages.json`](../../packages/client/test/fixtures/scene-messages.json).
 - [Resident histories](resident-history.md). Pinned sources prevail.
 
+[word-budget]: # (25)
+
 ## Overview
 
 A **scene** projects one timeline’s space via snapshot and ordered patches. Only the world grants visibility. Say, Influence and viewed-space commands use HTTP. Send UTF-8 JSON text frames. Diagnostic correlation IDs reject outer whitespace.
+
+[word-budget]: # (36)
 
 ## Value conventions
 
@@ -25,6 +29,8 @@ A **scene** projects one timeline’s space via snapshot and ordered patches. On
 Fields default to required. Omit absent options unless explicitly nullable.
 Like decoders, clients should reject unknown fields, missing required fields, wrong types and empty strings.
 
+[word-budget]: # (116)
+
 ## Versions and compatibility
 
 - **Protocol** `1`: `protocolVersion` of every envelope and control.
@@ -40,6 +46,8 @@ For stable errors, validate versions before shape. Absent versions are missing f
 - `unsupported_client_version`: `clientVersion` is not 1.
 
 [Recovery](#reconnect-and-recovery)
+
+[word-budget]: # (71)
 
 ## Connecting
 
@@ -90,12 +98,16 @@ Never put tickets in URLs. Tokens, `Authorization` and cookies cannot authorize 
 Unless the server selects `clockgrove.scene.v1`, close as unavailable. Require exact-scope
 `runtime:world-observe` and `public_scene`. Server waits for `resume` before sending.
 
+[word-budget]: # (257)
+
 ### A socket that fails before it opens
 
 - **Creation failure** (constructor throws or connect errors, e.g. bad URL): final `unavailable`.
 - **Pre-open error or close** (e.g. TCP refused): loss. Reconnect with backoff.
 - **Opening timeout** (`SCENE_OPEN_TIMEOUT_MS`, 30000 ms from connect including ticket exchange):
   close and count a loss toward retries. Opening cancels timeout.
+
+[word-budget]: # (54)
 
 ## Envelope
 
@@ -113,6 +125,8 @@ Projection, transient and operator messages are envelopes:
 
 The snapshot's scope and `revision`, or the patch's `toRevision`, must match the envelope. Identify server
 controls by `type`. They lack `lane`.
+
+[word-budget]: # (98)
 
 ## Snapshot
 
@@ -134,11 +148,15 @@ Frame and entity IDs are distinct. Poses reference supplied frame versions, with
 entities may appear in interactions, movements, activities, private cognition actors, object
 surface hosts and named mark actors. Interactions, movements and activities each name distinct entities.
 
+[word-budget]: # (147)
+
 ### Hierarchy
 
 Visible spaces `{spaceId, label, parentSpaceId?}` require display labels, distinct IDs,
 the projected space and acyclic parent chains reaching roots.
 [Nested spaces](realtime-projection.md#viewed-spaces-and-follow-decisions) are regions within their parents.
+
+[word-budget]: # (28)
 
 ### Frames and poses
 
@@ -158,6 +176,8 @@ A frame:
 Poses carry `{frameId, frameVersion, coordinates}`, one signed decimal per dimension.
 Fixed-point coordinates represent `c × 10^-fractionalDigits` units (`"200"` at three digits in meters means 0.2 m).
 
+[word-budget]: # (126)
+
 ### Entities
 
 Entities carry `{objectId, archetypeId, pose, presentation}`. Archetypes name kinds. `{kind: "placeholder", label}` supplies fallback text.
@@ -173,6 +193,8 @@ Supply `expectedRevision` (observed partition revision). `world_mode_refused` pr
 Projected poses remain authoritative.
 
 Render entities, movement and activity with pack assets. Snapshots and patches omit presentation bindings.
+
+[word-budget]: # (119)
 
 ### Interactions
 
@@ -201,6 +223,8 @@ Refusals allow known `code` values. Only successful strikes carry `mark` (1–3)
 Discovery returns `changed:true` and “You discovered something.”
 Visitor text, identities and receipts remain private.
 
+[word-budget]: # (178)
+
 ### Private cognition
 
 `{ref, kind, actorId, targetObjectId, value}` identifies a distinct `belief` or `memory`, its projected holder, target object and integer value.
@@ -213,14 +237,20 @@ only when the receipt records its binding and both outcomes. Other reads return 
 `POST /v1/runtime/why/counterfactual` and MCP `decision_counterfactual` accept `commandId` and
 `draftIndex` for `clockgrove.routine-utility`. Traces order decimal-string features by name. Why identifies the draft. Public traces omit personality match features.
 
+[word-budget]: # (96)
+
 ### Pack
 
 Installed `pack` is `{id, version}`. Clients choose art, effects, lighting and materials by `id`. Offline composition snapshots omit it.
+
+[word-budget]: # (21)
 
 ### Routes
 
 Each projected graph edge `{frameId, frameVersion, from, to}` gives both anchors' coordinates
 as decimal strings. Routes follow graph then edge order. Clients may mark midpoints.
+
+[word-budget]: # (27)
 
 ### Movements
 
@@ -235,6 +265,8 @@ Start or replace the path at simulation time `startedAt`. Interpolate each leg l
 `ceil(floor(Euclidean distance) × 1000 / unitsPerSecond)` simulated milliseconds. Stop at
 `endedAt` even mid-leg.
 
+[word-budget]: # (83)
+
 ### Activities
 
 Activities are `{objectId, action, atTarget?}`. Selected kinds: `stay`, `seek-food`, `seek-water`,
@@ -244,6 +276,8 @@ Activities are `{objectId, action, atTarget?}`. Selected kinds: `stay`, `seek-fo
 
 Worlds omit empty `routes`, `movements` and `activities`. Clients treat empty arrays as absent.
 Empty `set_routes`, `set_movements` or `set_activities` lists remove those fields.
+
+[word-budget]: # (61)
 
 ### Surfaces
 
@@ -261,6 +295,8 @@ distinct by `zoneId` (trimmed, non-empty):
 
 Labels, band treatments, decal budgets and text descriptions are the client's to derive
 ([surface state in the scene](world-presentation.md#surface-state-in-the-scene)).
+
+[word-budget]: # (133)
 
 ## Patch
 
@@ -292,6 +328,8 @@ Patch a copy, setting `revision` to `toRevision`. Drop removed entities’ priva
 movements, activities and attached zones. Null their mark actor references. Omit emptied
 movement and activity lists. Validate the complete snapshot before display. Discard invalid copies and treat the stream as broken.
 
+[word-budget]: # (225)
+
 ## Transient cue
 
 `lane: "transient"`, `type: "cue"`: short-lived presentation. Losing every cue changes nothing.
@@ -317,11 +355,15 @@ until scene discard (final status or client disconnect).
 Pack [manifest](../../packages/world-pack-sdk/docs/source-and-compatibility.md)
 `cueBindings` map `kind` to effects, sounds or both. Clients render and position playback.
 
+[word-budget]: # (167)
+
 ## Operator lane
 
 `lane: "operator"`, `type: "connections"` requires both `operator=true` and `runtime:world-inspect`.
 `{connections}` lists `{principalId, acknowledgedRevision, connectionVersion}` (revision or null,
 non-negative version integer). No projection. Observer-only clients may consider this malformed.
+
+[word-budget]: # (31)
 
 ## Server controls
 
@@ -346,6 +388,8 @@ replay after the previous acknowledgement on reconnect. `describeSpace()` report
 transmission. Native delivery uses the [persona feed](perception-feed.md). Loopback lacks personas.
 HTTP: [`readVisitorLook`, `readGuestPerceptions`](visitor-anchors.md).
 
+[word-budget]: # (148)
+
 ### Recovery and disconnect
 
 `{protocolVersion:1, type, reason}`. For `recovery` reconnect with backoff except for
@@ -364,6 +408,8 @@ HTTP: [`readVisitorLook`, `readGuestPerceptions`](visitor-anchors.md).
 - `stale_authority_epoch`: ownership changed. Reconnect with backoff.
 - `authentication_expired`: immediately reconnect with fresh token and ticket.
 - `internal_error` (1011): server failure. Stop and offer manual retry.
+
+[word-budget]: # (113)
 
 ## Client controls
 
@@ -393,6 +439,8 @@ duplicate frames, retaining the last four. If the committed revision appears una
   (`new-audience-snapshot-replaces-the-scene`).
 - Sending never acknowledges. After 30 s with four outstanding frames (the per-socket maximum)
   and no `ack`, send `recovery/backpressure` and close.
+
+[word-budget]: # (212)
 
 ## Ordering and convergence
 
@@ -428,6 +476,8 @@ at most 30000 ms.
 Cues and operator messages never change the projection. There is no heartbeat or head revision: a
 dropped last patch shows up with a later patch or on reconnect.
 
+[word-budget]: # (310)
+
 ## Reconnect and recovery
 
 A reconnect retires the socket, opens one for the same scope and sends `resume` with the committed
@@ -453,6 +503,8 @@ On a compatibility code:
 
 Never show a decoded but mismatched scene as live. Any other decode error is a broken stream:
 discard and stop, with a manual retry.
+
+[word-budget]: # (201)
 
 ## Client status
 
@@ -480,11 +532,15 @@ Final statuses discard the scene. A new-audience snapshot is reported as the old
 derived from the old audience, such as a selection, survives. Report a status on each change and
 each newly committed projection; report every `recovering`, repeats included.
 
+[word-budget]: # (231)
+
 ## HTTP commands
 
 Each uncached `POST` to the world's origin sends `authorization: Bearer <token>` and
 `content-type: application/json`. The SDK fetches fresh credentials for each attempt.
 Errors return `{"error": "<code>", ...}`. Transport failures, 5xx or undecodable answers indicate no decision.
+
+[word-budget]: # (39)
 
 ### Client result codes
 
@@ -495,6 +551,8 @@ Commands return a decoded result, the server's string `error`, or a client code:
 - `invalid_answer`: a `200` that is not the result, or an error status without a string `error`.
 
 An Influence or gift `403` or `409` that decodes as a rejected receipt is a receipt, not a refusal.
+
+[word-budget]: # (68)
 
 ### Change the viewed space
 
@@ -515,6 +573,8 @@ and optional `selectedEntityId` to keep selected and follow. Answers:
 
 The decision order is in [viewed spaces](realtime-projection.md#viewed-spaces-and-follow-decisions).
 
+[word-budget]: # (120)
+
 ### Influence and gifts
 
 `POST /v1/runtime/influence` offers one unit. `POST /v1/runtime/gift` requires the replenishment principal and local uncontained holders.
@@ -531,6 +591,8 @@ is `{principalId, personaId}` (nullable persona). Audience `{kind, objectId}` na
 - `rejected` (403 denied, 409 refused) adds `reason`. Show it without retrying.
 
 Identical retries replay stored receipts.
+
+[word-budget]: # (110)
 
 ### Say
 
@@ -555,6 +617,8 @@ Nothing is stored and no other observer receives the speech. Other values are `i
 Say, Talk and visitor speech await the [personal-details check](personal-details.md#the-doors);
 tickets resend as `personalDetailsTicket`.
 
+[word-budget]: # (159)
+
 ### Conversations and Talk (summary)
 
 Specified in [private conversations](conversations.md). Bodies are
@@ -575,6 +639,8 @@ anything else is an error code. Routes under `/v1/runtime/`:
   `archived`): the session.
 - `conversations/delete` (`sessionId`): `{deleted: true}`.
 
+[word-budget]: # (131)
+
 ### Reads (summary)
 
 Bodies: `{version: 1, tenantId, worldId, timelineId, spaceId, ...}`. Validate scope, entity and entry.
@@ -590,6 +656,8 @@ Recorded `why` decisions distinguish `selectionTier: "policy"` from `reflex` and
 
 `why` exclusions include `believed-unavailable`, `anothers`
 ([utility decisions](../../packages/kernel/docs/utility-decisions.md)).
+
+[word-budget]: # (88)
 
 ## Refusals and errors
 
@@ -656,6 +724,8 @@ Socket refusals are the [server controls](#server-controls) and
   Show it; the deployment fixes it.
 - Talk codes, such as `409 conversation_busy`: see [private conversations](conversations.md).
 
+[word-budget]: # (498)
+
 ## Arrival milestones
 
 All clients report `{requestId, progress, state, ...}` with
@@ -671,6 +741,8 @@ All clients report `{requestId, progress, state, ...}` with
 `presentation_refused`. `refusal` names the refused field and why
 (`surfaces.decals.medium: SURFACE_DECAL_BUDGET_EXCEEDED: holds 2 of 3 marks`). After arrival, only
 the renderer switches between `scene_ready` and `text_ready`.
+
+[word-budget]: # (94)
 
 ## Example
 
@@ -690,6 +762,8 @@ Server notice and revision 0 snapshot (abridged):
 Full frames, including patches and frames beyond 2^53, are in the fixture and in
 [realtime projection](realtime-projection.md#executable-wire-examples).
 
+[word-budget]: # (37)
+
 ## Pinned contracts
 
 Validate against the [generated scene schema](scene-connection.schema.json) and apply the
@@ -708,4 +782,4 @@ SDK [away summaries](living-yard-observation.md#away-summaries) expose `readAway
 
 [Ecology](ecology-observation.md); [Settings](settings.md) (`presents`/`forms`).
 
-[word-budget]: # (4743)
+[word-budget]: # (81)

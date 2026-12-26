@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId } from "@clockgrove/contracts";
 import type { ResourceState } from "../components/catalog/index.js";
 import type { WorldEntity } from "../world.js";

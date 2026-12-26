@@ -1,4 +1,5 @@
 import { builtinModules } from "node:module";
+import "./scripts/feature-lists.mjs";
 
 const productionSource =
   "^(?:apps|packages/(?!testkit(?:/|$))[^/]+/src(?:/|$)|tests/dependency-boundaries(?:/|$)|packages/(?:domain|kernel|world-pack-sdk)/test/negative-boundaries(?:/|$)|packages/simulator/test/negative-boundaries(?:/|$))";
@@ -149,7 +150,7 @@ export const forbidden = [
     name: "cli-depends-only-inward",
     severity: "error",
     comment:
-      "The simulator CLI may import itself, shared contracts, domain, kernel, the world-pack SDK, the simulator sources, Node built-ins and the pinned root Wrangler, Ajv, YAML, file-type and music-metadata libraries; never testkit, application, persistence or apps.",
+      "The simulator CLI may import itself, shared contracts, domain, kernel, the world-pack SDK, the simulator sources, the maker of the source lists, Node built-ins and the pinned root Wrangler, Ajv, YAML, file-type and music-metadata libraries; never testkit, application, persistence or apps.",
     from: { path: cliSource },
     to: {
       dependencyTypesNot: ["core"],
@@ -160,7 +161,10 @@ export const forbidden = [
         worldPackSdkSource,
         simulatorSource,
         "^packages/simulator/cli(?:/|$)",
+        // Its TypeScript hook writes the lists of feature modules before anything loads them.
+        "^scripts/feature-lists\\.mjs$",
         "^packages/simulator/schemas/world-brief\\.schema\\.json$",
+        "^scripts/source-lists\\.mjs$",
         "node_modules/(?:\\.pnpm/(?:ajv@8\\.20\\.0|file-type@22\\.4\\.0|music-metadata@13\\.3\\.0|yaml@2\\.9\\.1)/node_modules/)?(?:ajv|file-type|music-metadata|yaml)(?:/|$)",
         "node_modules/wrangler(?:/|$)",
         "node_modules/\\.pnpm/wrangler@",

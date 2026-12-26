@@ -80,6 +80,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
   id: "examining",
   commands: [VISITOR_EXAMINE],
   events: [VISITOR_EXAMINED],
+  perceivedEvents: [VISITOR_EXAMINED],
   perceived: true,
   decode({ payload }) {
     const { target } = payload;

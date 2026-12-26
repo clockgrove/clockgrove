@@ -4,6 +4,8 @@ What a character believes someone did, how sure it is, who told it, and what it 
 held one way: as [beliefs](beliefs.md) in its private `BeliefRevised` records. There
 is no other store.
 
+[word-budget]: # (39)
+
 ## What a deed is
 
 `deedOfEvent` reads each committed event, [acts on beliefs](belief-acts.md) too, against the state
@@ -27,6 +29,8 @@ What goes along inside a moved thing, or is used up with another to
 [make something](../../domain/docs/amounts.md), is a deed of its own whose ID also hashes the
 thing's, seen only clearly, and not in a visitor's shut container. Dividing an amount is no deed. What several lift is their asker's deed.
 `part` marks some of a thing, the rest still there; `allowed`, that the owner had said yes, so regard does not move. A doer believes nothing of its own deed.
+
+[word-budget]: # (275)
 
 ## The belief
 
@@ -62,6 +66,8 @@ fact the surer account stands and keeps its own source, and an owner goes with t
 of, and a sound counts only if surer than any place held; a person replaces a height, and a height nobody. Of two people, the surer wins. A deed believed
 is never undone by a doubt. What repairs it is another deed.
 
+[word-budget]: # (381)
+
 ## Telling
 
 [`social.tell`](tell.md) carries a deed: `subjectId` is its ID, `relation` its kind, and `deed` what
@@ -70,6 +76,8 @@ deed and its doer no surer than `floor(min(testimonyConfidence, the teller's own
 / 10000)`, under the teller's name, and each fact the teller repeats no surer than the teller's own.
 Word worth 0, or not perceived in full, changes nothing. A teller that holds no such belief is as
 convincing as an honest one.
+
+[word-budget]: # (91)
 
 ## Regard
 
@@ -92,14 +100,18 @@ for good.
 
 An actor that keeps no relationships welcomes everyone.
 
+[word-budget]: # (151)
+
 ## Answers and choices
 
-- An `ask` or in-page `talk` that says who speaks (`from`) is met by `response`, and the character
-  says what it believes they did, less what its disclosure policy withholds.
+- An `ask` or in-page `talk` naming who speaks (`from`) is met by `response`, and the character
+  says what it believes they did, with [its source](../../../docs/protocols/answer-grounding.md#how-a-speaker-knows), less what its disclosure policy withholds.
 - Hosted talk gives the model recalled beliefs, and says who is speaking when one is about them.
 - `learnedCognition` treats a thing its actor believes taken or broken whole as `contradicted`, so a
-  hungry character looks elsewhere, until it sees the thing brought back or meets it again. Being told
+  hungry character looks elsewhere, until it sees the thing returned or meets it. Being told
   its use does not undo it.
+
+[word-budget]: # (91)
 
 ## The policy resource
 
@@ -128,4 +140,4 @@ The defaults are the private game's rules for word of deeds (`packages/simulator
 - A week, 604800000 ms: that game eased 100 a turn, and a world has no turns. The default
   relationship policy decays weekly too.
 
-[word-budget]: # (1250)
+[word-budget]: # (220)

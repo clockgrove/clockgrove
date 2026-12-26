@@ -11,12 +11,16 @@ and `speech` (`kind`: `say`, `emote`, `whisper`). Pending/refused consume neithe
 `items` preserves engine order (`{category,text|speech,eventIds}`; joins/moves add
 `personId`,`placeId`; text names). Rejoining storytellers cite eventIds, prioritizing player interests; no ranking/model calls.
 
+[word-budget]: # (68)
+
 ## For one player alone
 
 `private: true` marks part of an answer nobody else there could perceive, so a storyteller
 in a group chat can send it privately. A whisper carries it on its `items`, `events`, `causes`
 and `speech` entries, for its listener only. Other parts have no `private` field.
 `perceived`, plain text, has no mark. The whisperer's own `outcome` has none: the listener heard it.
+
+[word-budget]: # (66)
 
 ## Identity and limits
 
@@ -26,6 +30,8 @@ never identity-linked. Visitor commands and grants only, `public_scene` ceiling,
 512-character speech, 64KiB arguments, [MCP budgets](world-tools.md#input-and-principal-limits),
 per-subject request budget, 1,024 guests/world (`world-full`).
 
+[word-budget]: # (38)
+
 ## Pages
 
 - [Acting](guest-shared-play/acting.md)
@@ -34,4 +40,4 @@ per-subject request budget, 1,024 guests/world (`world-full`).
 - [Media](guest-shared-play/media.md)
 - [Talking](guest-shared-play/talking.md)
 
-[word-budget]: # (191)
+[word-budget]: # (19)

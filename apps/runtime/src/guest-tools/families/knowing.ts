@@ -31,14 +31,13 @@ export const knowingGuestFamily: GuestFamily<"knowing"> = {
     },
   },
   commons: {
+    order: 70,
     actions: {
-      teach: { order: 360, fields: ["knowHow", "to"] },
-      read: { order: 370, fields: ["objectId"] },
+      teach: { fields: ["knowHow", "to"] },
+      read: { fields: ["objectId"] },
     },
-    description: {
-      order: 70,
-      text: "; teach someone here (`to`) a `knowHow` your look lists, or read a thing for what it teaches",
-    },
+    description:
+      "; teach someone here (`to`) a `knowHow` your look lists, or read a thing for what it teaches",
   },
   // However it was learnt: worked out by a use, read, or taught by a character who was asked.
   answered({ value }) {

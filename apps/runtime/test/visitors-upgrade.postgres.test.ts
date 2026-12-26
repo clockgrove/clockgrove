@@ -43,21 +43,29 @@ const release = readdirSync(migrations).find((name) =>
   name.endsWith("-hold-visitors-in-the-world.sql"),
 )!;
 const upgrade = readFileSync(new URL(release, migrations), "utf8");
-/** The functions of the database a release replaces, each by its name. */
-const replaced = (text: string) =>
-  [
-    ...text.matchAll(
-      /^CREATE OR REPLACE FUNCTION (clockgrove\.\w+)\([\s\S]*?\bAS (\$\w*\$)[\s\S]*?\2;/gmu,
-    ),
-  ].map(([definition, name]) => ({ definition, name }));
-/** What later releases made of the functions this one replaces. The numbered ones came before the dated. */
-const replacedSince = readdirSync(migrations)
-  .filter((name) => /^\d{12}-.*\.sql$/u.test(name) && name > release)
+const later = readdirSync(migrations)
+  .filter((name) => /^\d{12}-/u.test(name) && name > release)
   .sort()
-  .flatMap((name) => replaced(readFileSync(new URL(name, migrations), "utf8")))
-  .filter(({ name }) => replaced(upgrade).some((own) => own.name === name))
-  .map(({ definition }) => definition)
-  .join("\n");
+  .map((name) => readFileSync(new URL(name, migrations), "utf8"));
+
+const DEFINITION =
+  /^(?:DROP FUNCTION (?:IF EXISTS )?clockgrove\.(\w+)[^;]*;|CREATE (?:OR REPLACE )?FUNCTION clockgrove\.(\w+)\([\s\S]*?\bAS (\$\w*\$)[\s\S]*?\3[^;]*;)/gmu;
+/** Each statement that drops or defines one of the database's own functions, and the one it names. */
+const definitions = (sql: string) =>
+  [...sql.matchAll(DEFINITION)].map(([statement, dropped, defined]) => ({
+    statement,
+    name: dropped ?? defined,
+  }));
+
+/** `upgrade` on a database that already has `after`: what those replace of its functions stays. */
+function upgradeBefore(after: readonly string[]) {
+  const replaced = new Set(definitions(upgrade).map(({ name }) => name));
+  const again = after
+    .flatMap(definitions)
+    .filter(({ name }) => replaced.has(name))
+    .map(({ statement }) => statement.replace(/^CREATE FUNCTION/u, "CREATE OR REPLACE FUNCTION"));
+  return [upgrade, ...again].join("\n");
+}
 
 /** The state as the release before held it: nothing in it says what visitors did. */
 function forgetVisitors({ visitors: _, ...state }: WorldState): WorldState {
@@ -112,11 +120,11 @@ it("gives a stored world the visitors its journal tells of", async () => {
     const before = forgetVisitors(state);
     const old = encodePartitionState({ state: before, schedules: [], randomState });
     const kept = encodePartitionState({ state, schedules: [], randomState });
-    const apply = () =>
-      psqlQuery(fixture.tools, fixture.environment, `BEGIN; ${upgrade} COMMIT;`, {
+    const apply = (after = later) =>
+      psqlQuery(fixture.tools, fixture.environment, `BEGIN; ${upgradeBefore(after)} COMMIT;`, {
         viaStdin: true,
       });
-    // What it replaces of the database's functions is, with the releases after it, what a new database has.
+    // What it replaces of the database's functions is what a new database has.
     const functions = () =>
       sql(`SELECT string_agg(pg_get_functiondef(p.oid), '' ORDER BY p.oid::regprocedure::text)
         FROM pg_proc AS p WHERE p.pronamespace='clockgrove'::regnamespace AND p.prokind='f'`);
@@ -134,9 +142,17 @@ it("gives a stored world the visitors its journal tells of", async () => {
         stateHash: written.stateHash,
       });
     }
-    if (replacedSince)
-      await psqlQuery(fixture.tools, fixture.environment, replacedSince, { viaStdin: true });
     expect(await functions()).toBe(declared);
+    // A later upgrade that replaces one of them is found, and what it made of it stays.
+    const next = definitions(upgrade)
+      .find(({ name }) => name === "review_visitor_speech")!
+      .statement.replace("BEGIN", "BEGIN -- later");
+    await sql(next);
+    const replaced = await functions();
+    expect(replaced).not.toBe(declared);
+    await sql(replaceStoredState(partition, old));
+    await apply([...later, `CREATE TABLE clockgrove.later();\n${next}`]);
+    expect(await functions()).toBe(replaced);
 
     // Found after another thing, one whose ID is a word of the stored form is still found.
     await sql(`SET session_replication_role=replica;

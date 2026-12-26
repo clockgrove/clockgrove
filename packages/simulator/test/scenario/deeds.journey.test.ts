@@ -159,7 +159,12 @@ it("believes a false story of a visitor, asks them about it, and seeks its food 
     visit,
     advance("met", NOON + 60_000n),
   ];
-  const after = [ask("wren", VISITOR), ask("robin", "persona.robin"), advance("hungry", HUNGRY)];
+  const after = [
+    ask("wren", VISITOR),
+    { ...ask("how", VISITOR), question: "How do you know?" },
+    ask("robin", "persona.robin"),
+    advance("hungry", HUNGRY),
+  ];
   const { main, untold } = await play(
     [...before, story, ...after, advance("a-week", NOON + 60_000n + WEEK), ask("later", VISITOR)],
     [...before, ...after],
@@ -175,11 +180,21 @@ it("believes a false story of a visitor, asks them about it, and seeks its food 
     },
     provenance: { acquisition: "testimony", epistemic: "hearsay" },
   });
+  const TOLD = `${COMPANION} told me`;
   const claim = `${VISITOR} took ${DISH} of ${KEEPER} in ${PLACE} told by ${COMPANION}`;
   const known = `belief ${DISH} relieves-hunger ${KEEPER} (active, confidence 7500)`;
   const told = answers(main);
-  expect(told.wren).toContain(`First tell me about this, ${VISITOR}. I believe: ${claim}. I rem`);
-  expect(told.robin).toContain(`I remember: belief ${claim} (active, confidence 3750); ${known}`);
+  expect(told.wren).toContain(
+    `First tell me about this, ${VISITOR}. I believe: ${claim} (${TOLD}). I rem`,
+  );
+  expect(told.robin).toContain(
+    `I remember: belief ${claim} (active, confidence 3750) (${TOLD}); ${known}`,
+  );
+  // Asked how it knows, it gives the source of what it just said, and nothing else.
+  expect(told.how?.startsWith(`${claim}: ${TOLD}. `)).toBe(true);
+  const [first, how] = (main.answers as Rec[]).map(({ sources }) => sources);
+  expect(how).toEqual(first);
+  expect(first[0]).toMatchObject({ claim, words: TOLD, how: { way: "told", tellerId: COMPANION } });
   expect(answers(untold).wren).toContain(`I remember: ${known}`);
   expect(answers(untold).wren).not.toContain(VISITOR);
   // A week of the world fades what it holds against them, and it answers as it would anyone.
@@ -217,7 +232,7 @@ it("sees a theft and refuses the thief until the clock, not the asking, softens 
   });
   const { once, twice, thrice, later } = answers(main);
   expect(once).toBe(
-    `I will not help you, ${DEPENDENT}. I believe: ${DEPENDENT} took some of ${DISH} of ${KEEPER} in ${PLACE} seen.`,
+    `I will not help you, ${DEPENDENT}. I believe: ${DEPENDENT} took some of ${DISH} of ${KEEPER} in ${PLACE} seen (I saw it).`,
   );
   expect([twice, thrice]).toEqual([once, once]);
   expect(later).toContain(`First tell me about this, ${DEPENDENT}.`);

@@ -1,3 +1,5 @@
+// package-export: *
+
 import type {
   EventId,
   ObjectId,
@@ -9,6 +11,7 @@ import type {
 } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
+import { SPATIAL_MAX_TIME } from "./spatial/parse.js";
 
 /** Who holds a thing: a visitor, by the persona they use, or a character. */
 export type Holder =
@@ -46,11 +49,33 @@ export interface VisitorBody extends VisitorIdentity {
   readonly turn: number;
   /** Hidden things they found, in the order found. */
   readonly discoveries: readonly ObjectId[];
+  /** The last instruction, or why it ended. */
+  readonly standing?: StandingAct;
   /** Ways they went, in the order first gone. */
   readonly crossings: readonly VisitorCrossing[];
 }
 
 const id = z.string().min(1);
+
+export const standingInstruction = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("follow"), personaId: id.max(512) }),
+  z.strictObject({ kind: z.literal("task"), task: z.enum(["listen", "touch"]) }),
+  z.strictObject({
+    kind: z.literal("until"),
+    time: z
+      .string()
+      .regex(/^(0|[1-9][0-9]{0,18})$/)
+      .refine((t) => t.length < 19 || t <= SPATIAL_MAX_TIME.toString()),
+  }),
+  z.strictObject({ kind: z.literal("wait"), perception: z.enum(["arrival", "sound"]) }),
+  z.strictObject({ kind: z.literal("stop") }),
+]);
+export type StandingInstruction = z.infer<typeof standingInstruction>;
+export const standingAct = z.union([
+  z.strictObject({ cause: id, instruction: standingInstruction, leader: id.optional() }),
+  z.strictObject({ cause: id, ended: id, by: id }),
+]);
+export type StandingAct = z.infer<typeof standingAct>;
 
 export const holderSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("persona"), personaId: id }).readonly(),
@@ -69,6 +94,7 @@ const visitorBodySchema = z.strictObject({
   personaId: id,
   spaceId: id.nullable(),
   placedBy: id,
+  standing: standingAct.optional(),
   turn: z.number().int().positive(),
   discoveries: z.array(id).refine((ids) => new Set(ids).size === ids.length),
   crossings: z.array(z.strictObject({ fromSpaceId: id, spaceId: id, exit: id })),

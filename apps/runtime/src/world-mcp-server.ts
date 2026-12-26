@@ -1,4 +1,4 @@
-import { WORLD_ENTRIES } from "@clockgrove/application";
+import { WORLD_ENTRIES, WORLD_TIMES } from "@clockgrove/application";
 import { MAX_RUN_SEARCH_PAGE, type PrincipalId, RUN_STATUSES } from "@clockgrove/contracts";
 import {
   fromJsonSchema,
@@ -207,6 +207,7 @@ const operationSchemas: Record<WorldMcpOperationTool, JsonSchemaType> = {
       ...scoped,
       key: { type: "string", minLength: 1, maxLength: 256 },
       entry: { type: "string", enum: [...WORLD_ENTRIES] },
+      time: { type: "string", enum: [...WORLD_TIMES] },
     },
     [...Object.keys(scoped), "key"],
   ),
@@ -220,9 +221,9 @@ const operationDescriptions: Partial<Record<WorldMcpOperationTool, string>> = {
   changeset_prepare: "Placeholder: unavailable until Wave 7; always refuses without mutation.",
   changeset_apply: "Placeholder: unavailable until Wave 7; always refuses without mutation.",
   world_start:
-    "Start a world of your own from the pack of the town the scope names. The same key answers the same world. The answer's `world` is its scope for every other tool, and `invitation` lets others in to play.",
+    "Start a world of your own from the pack of the town the scope names. The same key answers the same world. `time`, where the pack leaves it to you, is `own` (it runs by itself) or `play` (it moves only as you act). The answer's `world` is its scope for every other tool, and `invitation` lets others in to play.",
   world_enter:
-    "Enter a private world by its invitation, or by privateWorldId when it is yours, open to anyone, or one you were let into. The scope names the town.",
+    "Enter a private world by its invitation, or by privateWorldId when it is yours, open to anyone, or one you were let into. The scope names the town. On a play invitation, ask the player skipQuestion and pass their answer as allowSkip on visitor.join.",
   world_invite:
     "Make a new invitation to the private world the scope names, to play or only to watch, in place of the last of that kind.",
 };

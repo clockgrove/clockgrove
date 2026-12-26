@@ -1237,4 +1237,17 @@ declare module "../family.js" {
   }
 }
 
-export const plotsFamily: VisitorFamily<"plots"> = { id: "plots", world: plotActs };
+export const plotsFamily: VisitorFamily<"plots"> = {
+  id: "plots",
+  lengths: {
+    "plot-claim": 60_000,
+    "plot-release": 0,
+    "plot-allow": 60_000,
+    "plot-water": 180_000,
+    "plot-harvest": 300_000,
+    "plot-clear": 300_000,
+    "plot-plant": 300_000,
+    "plot-fill": 60_000,
+  },
+  world: plotActs,
+};

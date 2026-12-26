@@ -255,4 +255,15 @@ declare module "../family.js" {
   }
 }
 
-export const amountsFamily: VisitorFamily<"amounts"> = { id: "amounts", world: amountActs };
+export const amountsFamily: VisitorFamily<"amounts"> = {
+  id: "amounts",
+  lengths: {
+    "amount-divide": 10_000,
+    "amount-join": 10_000,
+    "amount-single": 10_000,
+    "amount-give": 10_000,
+    // As long as making a thing in the commons.
+    "amount-make": 600_000,
+  },
+  world: amountActs,
+};

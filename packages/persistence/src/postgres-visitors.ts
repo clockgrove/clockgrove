@@ -14,6 +14,7 @@ import {
   type RuntimeAuthorizationContext,
   VISITOR_REFEREE,
   VISITOR_REPLY,
+  VISITOR_WAIT,
   VISITOR_WITHDRAW,
   VISITOR_WRITE,
   type VisitorBody,
@@ -528,7 +529,7 @@ export async function readGameTable(
 
 /**
  * Whether an act under `policy` reads where every visitor is: to tell who hears it, to judge the
- * world's games, or, for a join, whether the world has room.
+ * world's games, or, for a join, whether the world has room, or, for a wait, whether they are alone.
  */
 export function readsEveryone(
   policy: InstalledVisitorPolicy["policy"] | undefined,
@@ -537,6 +538,8 @@ export function readsEveryone(
   return Boolean(
     policy?.standingSounds?.length ||
       policy?.games?.length ||
+      type === VISITOR_WAIT ||
+      type === "visitor.stand" ||
       (type === "visitor.join" && policy?.maximumPlayers !== undefined),
   );
 }

@@ -14,6 +14,8 @@ The kernel exports pure, project-owned named random stream functions from `src/r
 Record the seed and version before initialization, and reuse the recorded state on retries.
 Persist the serialized bytes and restore them on restart; never initialize again.
 
+[word-budget]: # (157)
+
 ## Algorithm
 
 - Contract `clockgrove-random-v1` pins `pure-rand` to exactly `8.4.2`.
@@ -23,6 +25,8 @@ Persist the serialized bytes and restore them on restart; never initialize again
   2166136261, prime 16777619). The result seeds the upstream generator.
 - The derivation is not cryptographic; names can collide in the 32-bit seed space. Streams still
   advance independently.
+
+[word-budget]: # (57)
 
 ## State and draws
 
@@ -36,4 +40,4 @@ Persist the serialized bytes and restore them on restart; never initialize again
   spellings, and unknown algorithm or contract versions.
 - Consumers compute SHA-256 of the bytes outside the kernel.
 
-[word-budget]: # (310)
+[word-budget]: # (96)

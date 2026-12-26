@@ -2,6 +2,8 @@
 
 PostgreSQL journal events are canonical; actors, queues, caches, indexes, snapshots and artifact references never are.
 
+[word-budget]: # (20)
+
 ## Schema upgrades
 
 Change [`db/schema`](../../db/schema) and add one data-preserving upgrade file:
@@ -18,6 +20,8 @@ Take no number: `releases.json` is closed. Include policies, ownership and grant
 
 [Deploy](infrastructure.md#database-upgrades) applies, in one transaction, files missing from `clockgrove_release.named_upgrades`; new databases record all. Databases with a numbered release's `clockgrove baseline sha256:<digest>` comment first get missing numbers.
 
+[word-budget]: # (157)
+
 ## Local prerequisites and isolation
 
 Local and CI require PostgreSQL 18 (any minor) and pgvector 1.0.x or 0.8.6+; otherwise commands say how to install them.
@@ -32,6 +36,8 @@ The fixture finds `initdb`, `pg_ctl`, `postgres`, `psql`, `pg_config`, `pg_dump`
 
 `pnpm run test:db` and `pnpm run db:verify` each create a uniquely named cluster under the OS temporary directory on a free port, then always stop it and remove only its root. They never contact an existing database, drop an inherited `PGPASSWORD`, and use no Docker or cloud database.
 
+[word-budget]: # (175)
+
 ### One shared server per test run
 
 A `vitest.runtime.config.ts` run (`test:runtime`, the files `test:db` names, every `test:*` script on that config) starts one cluster in its global setup (`packages/testkit/src/postgres.mjs`). It applies the baseline once as database `clockgrove_baseline` and passes the address to workers in `CLOCKGROVE_TEST_DATABASE_SERVER`. Each `withDisposableDatabase` call then gets:
@@ -44,6 +50,8 @@ Roles, `pg_stat_activity`, `pg_locks`, server lifetime, database names and trans
 Call `needsOwnDatabaseServer("<why>")` at file scope for server restarts/stops, role session changes/counts, relation-specific `pg_locks` queries or fixed database names. Server `settings` and standalone runs (Node, long-run, load-curve) also isolate clusters. Spawned developer commands (`pnpm dev:world`, `pnpm playground`) drop `CLOCKGROVE_TEST_DATABASE_SERVER` for independent clusters.
 
 The shared cluster allows 500 connections, with `fsync`, `synchronous_commit` and `full_page_writes` off.
+
+[word-budget]: # (192)
 
 ### Fixture transport: `socket` or `loopback`
 
@@ -60,6 +68,8 @@ The shared cluster allows 500 connections, with `fsync`, `synchronous_commit` an
 | Why | Default | Sandboxes refuse every `AF_UNIX` socket with `EPERM` (owner decision, 2026-11-07) |
 
 In `loopback` mode each run draws a fresh 256-bit password. The admin password reaches `initdb` through a `0600` file deleted when `initdb` returns; login roles get it as a SCRAM verifier computed in the helper, so no SQL, error or log carries it. It is handed out only as `PGPASSWORD`, in `CLOCKGROVE_TEST_DATABASE_SERVER` and in URLs built from them.
+
+[word-budget]: # (170)
 
 ## Schema ownership and roles
 
@@ -83,9 +93,13 @@ Query-facing tables are declared in `packages/persistence/src/schema.ts`. The SQ
 
 On Neon only `clockgrove_migrator` is an API role; the deploy creates the restricted roles with [`deployment-grants.sql`](../../scripts/database/deployment-grants.sql) ([Database roles](infrastructure.md#database-roles)). `pnpm run test:db` runs that SQL in a Neon-shaped disposable cluster.
 
+[word-budget]: # (292)
+
 ### Text search locale
 
 Text search depends on the database's locale, so every engine-created or restored database gets production's: Neon's PostgreSQL 18 builtin `C.UTF-8` (`databaseCreateOptions`, `scripts/database/lib.mjs`). The in-page host splits alike; `applyMigrations` refuses another.
+
+[word-budget]: # (34)
 
 ### Authentication and World participation
 
@@ -96,6 +110,8 @@ The engine stores no sign-in, session or credential; it verifies tokens from the
 - Unknown, uncommitted, revoked, malformed or mismatched facts refuse; each `world_memberships` read has `clockgrove.membership_in_force` as a top-level AND conjunct of its own WHERE, ON or policy (`scripts/check-membership-in-force.mjs`). A ban is also a revocation (CHECK `world_memberships_ban_revokes`); the reader returns a banned row without roles or grants.
 - The baseline seeds no participation or ready world.
 
+[word-budget]: # (129)
+
 ### Connections
 
 The Hyperdrive adapter uses `pg` 8.23.1 with one connection per operation, closed in `finally`; cleanup rolls back unfinished transactions. A connection error seen during cleanup fails the operation.
@@ -105,6 +121,8 @@ Closing a connection can hide a server termination the operation has not read: `
 A repeated world act opens no authority connection: the Worker remembers who is asking, and the act's one statement, `clockgrove.prepare_world_act` (`SECURITY INVOKER`), confirms it with `clockgrove.caller_membership_stamp` (`SECURITY DEFINER`, runtime role only, the caller's own tenant and principal), a SHA-256 over the membership, identity link, principal and workspace rows (each with its `xmin`), timeline and world readiness that the readers' answer depends on ([who is asking, remembered](../protocols/runtime-world-commands.md#who-is-asking-remembered)).
 
 In `socket` mode the test URL's `host` carries the NUL-prefixed abstract socket address, reached through pg's `stream` option.
+
+[word-budget]: # (195)
 
 ## Transaction-local runtime authorization
 
@@ -136,6 +154,8 @@ RLS is enabled and forced on every runtime tenant-owned table. Policies require 
 
 `tests/database/journal-immutability.sql` proves the receipt rules for admin, migrator and runtime. `apps/runtime/test/journal-isolation.postgres.test.ts` proves no authority or rows leak between one connection's transactions.
 
+[word-budget]: # (270)
+
 ### One transaction per client
 
 Concurrent transactions on one `PostgreSqlClient` mix authorization.
@@ -144,6 +164,8 @@ Concurrent transactions on one `PostgreSqlClient` mix authorization.
 - Adapters use `withClientTransaction` (`packages/persistence/src/postgres-transaction.ts`). It rejects concurrent and nested transactions (`ConcurrentClientTransactionError`) before SQL. Never send `BEGIN`.
 
 Owner-only `configureReferee` defaults off per world. Before inference, `reserveRefereeModelCallResult` debits `referee_budgets` (microdollar ceiling) or returns `referee-off`, `referee-budget` or `unavailable`. Reconfiguration preserves spend.
+
+[word-budget]: # (57)
 
 ## Journal tables
 
@@ -165,11 +187,15 @@ Runtime grants: `SELECT, INSERT` on `authority_decisions`, `events` and `event_d
 
 Lock order: heads before `partition_states`; fence state only through `clockgrove.lock_partition_states`.
 
+[word-budget]: # (315)
+
 ### Critical lookup plans
 
 [`tests/database/journal-plans.mjs`](../../tests/database/journal-plans.mjs) checks `append_command` collision, dispatch and `begin_command` partition-head lookups. Run `node tests/database/journal-plans.mjs` (also in `pnpm run test:db`).
 
 To add a lookup, extract its production SQL and seed representative rows. Explain with `EXPLAIN (FORMAT JSON)` as `clockgrove_runtime`, RLS on, transaction-local context; assert literal node type, index name and index condition, never costs/timing. Mutate the predicate to verify diagnostics name the lookup, expected index and actual plan. Dispatch selection omits only `FOR UPDATE`: runtime lacks UPDATE; production locks inside SECURITY DEFINER. No grants change.
+
+[word-budget]: # (86)
 
 ### Private cognition records
 
@@ -183,6 +209,8 @@ Actors' scripted cognition stays out of `public_scene` partition state (`db/sche
 
 `inspector_accesses` subject `decision-cognition` records each `POST /v1/runtime/decision-cognition` access; an access without `private_cognition` is answered and recorded with reason `withheld`.
 
+[word-budget]: # (165)
+
 ## Dispatch claims and leases
 
 Migrator-owned `SECURITY DEFINER` functions (`db/schema/03_journal.sql`) own every `event_dispatches` transition; the runtime has no UPDATE or DELETE. They filter with `clockgrove.runtime_can_access`, reaching only the installed tenant within its ceiling.
@@ -193,6 +221,8 @@ Migrator-owned `SECURITY DEFINER` functions (`db/schema/03_journal.sql`) own eve
 | `settle_dispatch(dispatch_id, attempt, outcome, error_class, retry_after_ms)` | Settles `delivered` or `failed` (terminal, with `settled_at`) or `retry` (back to `pending` after the delay). The attempt number fences: unless the row is `leased` at that attempt it returns false and changes nothing. |
 
 The adapter is `PostgreSqlDispatchStore`; `apps/runtime/test/dispatch-claims.postgres.test.ts` runs in `test:db`.
+
+[word-budget]: # (134)
 
 ### World-reactions consumption and recovery
 
@@ -214,6 +244,8 @@ Dispatches are not retired; retiring them first requires that Queue and DLQ rede
 
 `clockgrove.snapshot_due_partitions(compatibility, interval, limit)` (`db/schema/04_partitions.sql`) feeds the snapshot sweep. It returns ready partitions with no open continuation and no snapshot under the current compatibility and pack hash, or a head at least `interval` events past it, least recently attempted first. Its only write is `partition_states.snapshot_attempted_at`.
 
+[word-budget]: # (271)
+
 ## Artifact store
 
 `db/schema/06_artifacts.sql` holds the artifact schema.
@@ -233,6 +265,7 @@ The adapter is `PostgreSqlArtifactStore` (port `ArtifactStore`). It reauthorizes
 
 The runtime's `composeArtifactStore` (`apps/runtime/src/cloudflare-entry.ts`) uses the `ARTIFACTS_BUCKET` binding through `workersR2Bucket` and no keyring, so it stores `public_scene` only. Private conversations and ingestion use their own `ARTIFACT_KEYRING` stores. Every Wrangler file binds `ARTIFACTS_BUCKET` to that environment's `resources.buckets.artifacts`; `pnpm check` (`infra/check-configuration.mjs`) refuses another bucket.
 
+[word-budget]: # (328)
 
 ### Artifact key rotation
 
@@ -242,6 +275,8 @@ The runtime's `composeArtifactStore` (`apps/runtime/src/cloudflare-entry.ts`) us
   2. For each tenant, run `rewrapDataKeys(authorization, { fromKekId: "<old>" })` with a principal whose ceiling holds every private class. It rewrites only `kek_id` and `wrapped_key` and is idempotent. For each world with moderation case keys, its operator runs `PostgreSqlModerationReview.rewrapCaseKeys(authorization, tenantId, worldId, "<old>")` the same way, held evidence included.
   3. When `SELECT count(*) FROM clockgrove.artifact_data_keys WHERE kek_id = '<old>'` and the same count on `clockgrove.moderation_case_keys` return 0 (as migrator), [registrations](../protocols/world-news.md#telling-a-storyteller-that-has-gone) too, deploy a keyring without the old KEK.
 - Removing a KEK that rows still reference makes their artifacts unreadable and refuses puts in their scope. Restore the KEK and finish the rewrap.
+
+[word-budget]: # (161)
 
 ## Table reference
 
@@ -260,6 +295,8 @@ All tables force RLS. See `db/retention.json` for bounds and linked protocols fo
 | `graph_nodes`, `graph_edges`, `graph_evidence` (`09_graph.sql`) | Written only by the world's system principal. `traverse_world_graph` is `SECURITY INVOKER` and refuses over its node cap (`CG028`) or bounds (`CG029`). | [world graph](../protocols/world-graph.md) |
 | `effect_intents`, `effect_attempts` (`11_effects.sql`); `mcp_read_turn_budgets`, `mcp_read_admissions`, `mcp_read_switches`, `mcp_read_retry_refusals` (`12_mcp.sql`) | No ordinary runtime access. Kept for the world's lifetime. Arguments and results are encrypted artifact references; never store credentials or remote error bodies. Unknown cost is NULL. | [MCP effect ledger](../protocols/mcp/effect-ledger.md) |
 
+[word-budget]: # (339)
+
 ## Actor activation event cursors
 
 `clockgrove.actor_activation_policies` (`db/schema/07_actors.sql`) holds one row per actor ([proactive activation](../protocols/conversation-fibers.md#proactive-activation)). Its event cursor must not skip events when partitions commit out of journal order:
@@ -269,6 +306,8 @@ All tables force RLS. See `db/retention.json` for bounds and linked protocols fo
 - Acknowledgement moves the cursor forward only. A new policy starts at its statement's `pg_snapshot_xmax`, position 0.
 - The wait is bounded by the oldest open writing transaction in the cluster. A long write delays wakes and loses none.
 - Checks `events_transaction_not_ahead` and `actor_activation_policies_cursor_not_ahead` refuse a stored ID ahead of the storing transaction.
+
+[word-budget]: # (128)
 
 ### Restoring into another cluster
 
@@ -281,6 +320,8 @@ The target cluster’s transaction counter must exceed all stored event and curs
 - **Only a dump left:** restore it into a disposable cluster whose counter is ahead (stopped, `pg_resetwal --epoch=<above the dump's>`; an ID's epoch is its value divided by 2^32). Rebase there, dump again and restore that.
 - **A rebased dump is still refused** when the target's counter is below a timeline's number of distinct cursors. Run that many short transactions on the target first (`SELECT pg_current_xact_id();` each) and retry.
 
+[word-budget]: # (195)
+
 ## Snapshots
 
 `clockgrove.snapshots` (`db/schema/04_partitions.sql`):
@@ -290,9 +331,13 @@ The target cluster’s transaction counter must exceed all stored event and curs
 - `state_hash` is 64 lowercase hex characters; `compatibility` is a JSON object.
 - The runtime may only append. Support and backup have no privilege.
 
+[word-budget]: # (67)
+
 ## Preview effect policy
 
 Trigger `event_dispatches_preview_effect_policy` (BEFORE INSERT on `clockgrove.event_dispatches`, `db/schema/11_effects.sql`) refuses an `external-effects` dispatch unless its timeline is `live`. It raises `CG012` (`JournalPreviewEffectRefusedError`), so the whole command writes nothing. A timeline the inserting role cannot see counts as not live. The effect ledger does not relax this gate. A non-live timeline may record a blocked read intent without a dispatch. `apps/runtime/test/journal-isolation.postgres.test.ts` covers branch refusal and live commit.
+
+[word-budget]: # (68)
 
 ## World birth tables and provisioning cases
 
@@ -306,11 +351,15 @@ A world is `ready` only after `WorldReady` commits, once the stored birth rows r
 
 The `scoped_authority_read` policy on `world_memberships` applies `clockgrove.membership_in_force` with bans and `clockgrove.world_is_ready(tenant_id, world_id)`. Runtime entry (`PostgreSqlCanonicalRuntimeStateSource`) also filters on `lifecycle_status = 'ready'`.
 
+[word-budget]: # (175)
+
 ## Committed timeline clock policy
 
 `partition_states.clock_policy` is a nullable canonical node. When missing, the latest `ClockPolicyChanged` event rebuilds it, else paused genesis defaults. Every command reads that event under the partition lock through the partial index `events_clock_policy_idx`, which grows with [clock](../world-and-play.md#time) changes only.
 
 Every world has one `tenant_principals` row `system:world:<world_id>` with `system_world_id` set, inserted by a definer trigger with the world. Member and Management principal IDs cannot start with `system:`. The system principal has no identity link or membership. The runtime-only `resolve_ready_clock_principal` resolves it for a ready world and active scope and creates nothing. Payload bounds are in the [command protocol](../protocols/runtime-world-commands.md#timeline-clock-controls).
+
+[word-budget]: # (101)
 
 ## Fixtures and exact commands
 
@@ -324,9 +373,13 @@ From the repository root, after `pnpm install --frozen-lockfile --ignore-scripts
 | `pnpm run test:replay` | The accepted goldens and deterministic state evidence |
 | `pnpm run db:verify` | Checks [upgrade equivalence](#schema-upgrades). Creates and checks the schema on an empty database, then again with the representative fixture: pgvector, table families, roles, grants, forced RLS, triggers, named CHECKs and cosine behavior |
 
+[word-budget]: # (105)
+
 ## Owned local backup/restore integrity
 
 The disposable cluster runs one custom-format `pg_dump`/`pg_restore` roundtrip into `<database>_restore`. Cluster-global roles are verified first, since dumps cannot recreate them. Every canonical row is compared exactly, including command and event bytes, hashes, receipts, heads and dispatch counts. Schema ownership, runtime isolation, forced RLS on every `clockgrove` table with `tenant_id`, and pgvector are checked. Dumps stay private below the cluster root and are removed in `finally`.
+
+[word-budget]: # (70)
 
 ## Native Workers fixture transport
 
@@ -346,11 +399,15 @@ Database subprocesses share the process-group runner in `scripts/lib/subprocess.
 
 If the postmaster cannot be confirmed stopped, its directory is kept and the operation fails; files under a possibly live server are never deleted. A timeout never counts as passing evidence.
 
+[word-budget]: # (164)
+
 ## Deploying a kernel registry change
 
 A snapshot records the kernel registry hash it was written under, and `requireSnapshotCompatibility` refuses any other. So a registry change (a command or event version added or retired) makes every existing snapshot and exported replay bundle unusable. Re-export replay bundles after the deploy (`exportReplayBundle`).
 
 The new runtime silently skips old snapshots (`isSnapshotCompatible`), and `snapshot_due_partitions` makes every partition due. The scheduled sweep ([runtime.md](runtime.md#scheduled-snapshots-and-verification-replay)) then snapshots up to four partitions every 5 minutes, least recently attempted first, each after an exact verification replay. A partition with an old snapshot gets its new one once its head moves past it. Each partition's first verification replay runs from birth (`replay_events_per_second`, label `birth`). The new snapshot gets a new artifact, since its ID carries the compatibility hash.
+
+[word-budget]: # (128)
 
 ## MCP secret provider prerequisite
 
@@ -365,4 +422,4 @@ Fixture staging alone enables LOGIN with a dedicated generated password. Elsewhe
 
 Hold an exclusive session lock. Reconnect after loss/restart. Successors fence prior references, including pending OAuth connections. Prohibit transaction pooling, transparent reconnects and per-request adapters. Retain revocation tombstones for the installation’s lifetime.
 
-[word-budget]: # (4793)
+[word-budget]: # (102)

@@ -75,4 +75,5 @@ export function decideTry<Refused>(
   } as const;
 }
 
-export const tryingFamily: VisitorFamily<"trying"> = { id: "trying" };
+/** A try takes as long as the act it carries. */
+export const tryingFamily: VisitorFamily<"trying"> = { id: "trying", lengths: {} };

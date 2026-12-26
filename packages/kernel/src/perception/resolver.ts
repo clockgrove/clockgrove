@@ -1,3 +1,5 @@
+// package-export: *
+
 import { AUDIENCE_INCLUSION_REASONS, type AudienceInclusionReason } from "@clockgrove/contracts";
 import {
   PERCEIVABLE_EVENT_TYPES,

@@ -53,7 +53,7 @@ import type {
   StateRowChanges,
 } from "../partition-state.js";
 import type { RuntimeAuthorizationContext } from "../persistence.js";
-import { encodeUtilityDecisions } from "../replay.js";
+import type { decodeUtilityDecisions, encodeUtilityDecisions } from "../replay.js";
 import type { ClockCommand, TimelineClockPolicy } from "../timeline-clock.js";
 import type {
   BringingItem,
@@ -63,7 +63,7 @@ import type {
   RefereeAnswer,
   RefereeEvidence,
   Withdrawal,
-} from "../visitor/families.js";
+} from "../visitor/families.list.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import type { VisitorHoldings } from "../visitor/mobility.js";
 import type { ListedInvitations, VisitorOffer, VisitorSurroundings } from "../visitor/offers.js";
@@ -192,9 +192,18 @@ export interface StoredLearnedCognition {
 
 /** What the one kernel call decided: append its events and new state, or commit a rejected receipt. */
 export interface WorldCommandAppend {
+  /** Players who performed a joint physical act, as decided by the kernel. */
+  readonly jointPersonas?: readonly string[];
   readonly clockPolicy?: TimelineClockPolicy;
+  /**
+   * The committed act takes no time, whatever its kind does: an attempt no referee ruled on or that
+   * can't be done, or one whose words became an act of their own, which takes its own time.
+   */
+  readonly takesNoTime?: true;
   readonly outcome: "committed" | "rejected";
   readonly visitorDenial?: string;
+  /** Event IDs retained in the journal but omitted from the triggering command's receipt. */
+  readonly privateResponses?: readonly string[];
   readonly referee?: RefereeEvidence;
   readonly mobility?: AuthorityDecisionInputs["mobility"];
   readonly events: readonly JournalEventDraft[];
@@ -264,6 +273,8 @@ export interface WorldCommandJournal {
     request: JournalExecuteRequest,
     answer: ReturnType<typeof encodeUtilityDecisions>,
   ): Promise<void>;
+  /** The encoded decisions a committed command recorded; nothing for one that has not committed. */
+  recordedUtilityDecisions?(request: JournalExecuteRequest, commandId: string): Promise<unknown>;
   recordRefereeAnswer?(request: JournalExecuteRequest, answer: RefereeAnswer): Promise<void>;
   executeWorldCommand(
     request: JournalExecuteRequest,
@@ -324,13 +335,33 @@ export interface WorldPerceptionSource {
   }): Promise<RelationshipPolicy | undefined>;
 }
 
-export type UtilityPick = (
-  subject: UtilityDecisionResolution,
-) => Promise<string | null | undefined>;
+/** The decisions a command's receipt keeps. */
+export type RecordedUtilityDecisions = ReturnType<typeof decodeUtilityDecisions>;
+
+export interface UtilityPick {
+  (subject: UtilityDecisionResolution): Promise<string | null | undefined>;
+  /**
+   * The step is on the record, with these decisions as its input. Only a pick that answers with what
+   * was held before the step, and so spends nothing in it, has this.
+   */
+  recorded?(decisions: RecordedUtilityDecisions): Promise<void>;
+}
+
+/** The step a late choice is for. */
+export interface LateChoiceStep {
+  readonly commandId: string;
+  /** What a command recorded, or nothing while it has not committed. */
+  recordedBy(commandId: string): Promise<RecordedUtilityDecisions | undefined>;
+}
 
 export interface WorldCommandPorts {
   readonly utilityRun?: (
     policy: NonNullable<WorldBehaviorPack["policy"]["utility"]>,
+  ) => UtilityPick | undefined;
+  /** As `utilityRun`, never waiting for the model (`LateChoices`): where time moves with play. */
+  readonly lateUtilityRun?: (
+    policy: NonNullable<WorldBehaviorPack["policy"]["utility"]>,
+    step: LateChoiceStep,
   ) => UtilityPick | undefined;
   readonly referee?: {
     readonly alias: string;
@@ -427,6 +458,11 @@ export type WorldCommandValue =
       sounds?: readonly string[];
       soundChanges?: SenseResult["changes"];
       clockPolicy?: TimelineClockPolicy;
+      /** When a wait ended, once the world has lived through it, and what roused the player. */
+      waited?: Readonly<{
+        simulationTime: string;
+        roused?: Readonly<{ eventId: string; text: string }>;
+      }>;
     }>
   | Readonly<{
       status: "refused";

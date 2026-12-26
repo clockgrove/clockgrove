@@ -67,6 +67,7 @@ import {
   isReferenceShowcase,
   localWorldBirth,
   localWorldSource,
+  packInput,
   standalone,
 } from "./world-pack.js";
 
@@ -117,6 +118,7 @@ export interface LocalWorldOptions {
   readonly workerScript?: string | Promise<string>;
   /** In-process fixture for sequential guest traffic in a paused local world. */
   readonly onGuestFixture?: (fixture: {
+    environment: LocalDatabaseFixture["environment"];
     runtime: HyperdrivePostgreSqlClient;
     management: PostgreSqlManagementReaders;
     world: PostgreSqlWorldAuthorizationReader;
@@ -445,7 +447,7 @@ export async function runLocalWorld(
       )
         continue;
       const validated = await validateWorldPack(
-        source,
+        packInput(source),
         createSimulatorPackPorts({
           sha256: async (bytes) => sha256Hex(bytes),
         }),
@@ -858,6 +860,7 @@ export async function runLocalWorld(
                 return client;
               };
               options.onGuestFixture({
+                environment: fixture.environment,
                 runtime: open(adminConnection(fixture.environment)),
                 management: new PostgreSqlManagementReaders(open(managementUrl)),
                 world: new PostgreSqlWorldAuthorizationReader(open(worldUrl)),

@@ -77,6 +77,7 @@ import {
   WorldTimeWorkPendingError,
 } from "./errors.js";
 import { commandPerceptions, holdsAll, spacesOf } from "./perceive.js";
+import { rousedIn, wakened } from "./play-time.js";
 import { draftOf, graphOf, headOf, thingsBefore, worldReactionDispatches } from "./record.js";
 import { ruleCommandId } from "./trusted.js";
 import {
@@ -441,6 +442,17 @@ export function runKernel(
     };
   }
   const result = outcome.result;
+  const roused =
+    !locked.physicalBranch &&
+    rousedIn(locked, placementPolicy, result.events, {
+      from: basis.current().simulationTime,
+      to: (world === undefined ? result.state : world.current).simulationTime,
+      // Only the world's own advance may step to an earlier moment instead, and only as it begins.
+      through:
+        command.type === "world.advance" && open === undefined
+          ? (command.payload as { readonly targetTime: bigint }).targetTime
+          : undefined,
+    });
   if (
     locked.utilityAnswer === undefined &&
     pick &&
@@ -484,7 +496,7 @@ export function runKernel(
         } else decisions.push({ ...subject, record });
       }
       return decisions;
-    });
+    }, pick.recorded !== undefined);
   }
   const { gone, walkers } = goneTogether(result.events, () => result.place ?? basis.state());
   const possessionChange =
@@ -609,7 +621,7 @@ export function runKernel(
           chunk: (open?.record.chunk ?? 0) + 1,
           continuation: result.continuation,
         });
-  return {
+  const append: WorldCommandAppend = {
     outcome: "committed",
     events: journalEvents,
     dispatches,
@@ -683,6 +695,7 @@ export function runKernel(
             : { perceiverSpaces: spacesOf(perception.policy.actors, (id) => world.thing(id)) }),
         }),
   };
+  return roused ? wakened(request, locked, roused, after.simulationTime, append) : append;
 }
 
 function isContinuationCommand(command: CommandEnvelope<string, unknown>): boolean {

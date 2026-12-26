@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   borneBy,

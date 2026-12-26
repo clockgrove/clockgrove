@@ -1,0 +1,2 @@
+event person.learned 1
+reducer person.learned 1

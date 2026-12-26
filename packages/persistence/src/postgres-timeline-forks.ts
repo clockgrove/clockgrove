@@ -19,6 +19,7 @@ import {
   type ForkResult,
   type ForkScheduleOrigin,
   forkCommandId,
+  forkedClockPolicy,
   forkManifestHash,
   forkPauseBoundMs,
   forkRequestBytes,
@@ -35,12 +36,7 @@ import {
   scheduleQueueHash,
   snapshotCompatibility,
   type TimelineClockPolicy,
-  VISITOR_BROUGHT,
-  VISITOR_COMMONS,
-  VISITOR_MOBILITY,
-  VISITOR_REFEREE,
-  VISITOR_USE,
-  VISITOR_WITHDRAWN,
+  VISITOR_REPLAYED_TYPES,
   verifyExperimentalForkBase,
   verifyPreviewControlCut,
   WORLD_KERNEL_EVENT_TYPES,
@@ -515,15 +511,7 @@ export class PostgreSqlTimelineForks {
           tenantId,
           worldId,
           timelineId,
-          [
-            ...WORLD_KERNEL_EVENT_TYPES,
-            VISITOR_BROUGHT,
-            VISITOR_COMMONS,
-            VISITOR_MOBILITY,
-            VISITOR_REFEREE,
-            VISITOR_USE,
-            VISITOR_WITHDRAWN,
-          ],
+          [...WORLD_KERNEL_EVENT_TYPES, ...VISITOR_REPLAYED_TYPES],
         ])
       ).rows[0] as { barrier: { cut: Cut; partitions: readonly PartitionRead[] } };
       const { cut, partitions: reads } = barrier;
@@ -674,7 +662,7 @@ export class PostgreSqlTimelineForks {
       compatibility: { ...snapshotCompatibility(cut.pack.contentHash) },
       clockPolicies: barrier.partitions.map(({ scope, policy }) => ({
         partitionId: scope.partitionId,
-        policy,
+        policy: forkedClockPolicy(policy),
       })),
       baseSnapshots,
     };

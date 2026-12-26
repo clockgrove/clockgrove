@@ -51,6 +51,7 @@ import {
   type CapabilityDefinition,
   CLOCK_POLICY_TYPE,
   type ClockPolicy,
+  type ClockTime,
   CRISIS_REFERRAL_POLICY_TYPE,
   type CueBinding,
   MATERIALITY_POLICY_TYPE,
@@ -677,6 +678,19 @@ function checkRelationshipPolicy(value: unknown, actorIds: ReadonlySet<string>, 
   }
 }
 
+function parseOpeningRun(manifest: Rec, epoch: bigint) {
+  if (!Object.hasOwn(manifest, "openingRun")) return undefined;
+  const path = "manifest.openingRun";
+  const { durationMs } = exact(manifest.openingRun, ["durationMs"], [], path);
+  if (typeof durationMs !== "bigint" || durationMs <= 0n || durationMs > MAX_SIM_TIME - epoch)
+    return fail(
+      "INVALID_CLOCK_POLICY",
+      `${path}.durationMs`,
+      "expected a positive bigint duration within remaining simulation time",
+    );
+  return { durationMs };
+}
+
 function parseClockPolicy(value: unknown, loc: string): ClockPolicy {
   const record = exact(
     value,
@@ -687,7 +701,7 @@ function parseClockPolicy(value: unknown, loc: string): ClockPolicy {
       "simulationMillisecondsPerWallMillisecond",
       "decisionIntervalMs",
     ],
-    [],
+    ["time"],
     loc,
     "MALFORMED_RESOURCE",
   );
@@ -704,7 +718,11 @@ function parseClockPolicy(value: unknown, loc: string): ClockPolicy {
   const interval = record.decisionIntervalMs;
   if (typeof interval !== "bigint" || interval < 1n || interval > MAX_SIM_TIME)
     bad("decisionIntervalMs", "expected a positive bigint interval");
+  const time = record.time;
+  if (time !== undefined && time !== "own" && time !== "play" && time !== "either")
+    bad("time", 'expected "own", "play" or "either"');
   return {
+    ...(time === undefined ? {} : { time: time as ClockTime }),
     epoch: epoch as bigint,
     wallEpoch: record.wallEpoch as string,
     simulationMillisecondsPerWallMillisecond: ratio as number,
@@ -845,7 +863,7 @@ export async function validateWorldPackSource(
   const manifest = exact(
     top.manifest,
     MANIFEST_FIELDS,
-    ["cueBindings", "materialClasses", "facts", "elementClasses"],
+    ["cueBindings", "materialClasses", "facts", "elementClasses", "openingRun"],
     "manifest",
   );
   if (manifest.schemaVersion !== WORLD_PACK_SCHEMA_VERSION)
@@ -1139,6 +1157,17 @@ export async function validateWorldPackSource(
       visitorPolicy = visitor;
       visitorPolicyLoc = policy.loc;
       visitorPolicyPath = policy.entry.path;
+      for (const kind of Object.keys(visitor.actLengths ?? {}))
+        if (ports.visitorActs?.includes(kind) === false)
+          fail(
+            "INVALID_POLICY",
+            `${policy.loc}.actLengths.${kind}`,
+            "no such kind of act, or one that never takes time",
+          );
+      visitor.rousing?.forEach(({ event }, i) => {
+        if (ports.eventCatalog?.includes(event) === false)
+          fail("INVALID_POLICY", `${policy.loc}.rousing[${i}].event`, "no such world event");
+      });
       const holdings = visitor.game?.holdings;
       if (holdings && !randomStreams.some((stream) => stream.name === holdings.stream))
         fail(
@@ -1277,6 +1306,7 @@ export async function validateWorldPackSource(
   const [clockPolicy] = clocks;
   if (clockPolicy === undefined)
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");
+  const openingRun = parseOpeningRun(manifest, clockPolicy.epoch);
   for (const seed of cognitive)
     if (!isRecord(decode(seed)))
       fail("MALFORMED_RESOURCE", seed.loc, "expected a cognitive seed record");
@@ -1625,6 +1655,7 @@ export async function validateWorldPackSource(
     assets: assets.sort((left, right) => compareText(left.id, right.id)),
     randomStreams,
     expectedSeedProjectionHash: expected,
+    ...(openingRun ? { openingRun } : {}),
     ...(structural ? { structuralRelationships: structural.catalog } : {}),
     clockPolicy,
     spaces: spaceEntries,

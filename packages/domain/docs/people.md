@@ -4,6 +4,8 @@ What someone knows how to do, how tired they are and what several lift together 
 world. They follow one set of rules in a town and in a private world, for visitors and
 [characters](../../kernel/docs/characters.md) alike. A pack that declares none of them has none.
 
+[word-budget]: # (50)
+
 ## State
 
 A person is a visitor's persona, whoever plays it, or a living character (`Holder`). `personIn(state, person)` finds
@@ -25,6 +27,8 @@ their facts:
 | `lift.answered` | who agreed or not, with the `others` in it, who are told |
 | `lift.raised`, `lift.carried`, `lift.set-down` | one act by all its `bearers` |
 
+[word-budget]: # (168)
+
 ## Know-how
 
 The pack's [`knowHow`](../../world-pack-sdk/docs/visitors.md#know-how) says which uses need it. A use
@@ -35,6 +39,8 @@ learns must not (`already-known`), and both must be in one room (`not-present`).
 character by asking it to `teach`; its `manner.heeds` says whether it will. Reading a thing the
 pack names, or doing the use that works it out, teaches too.
 
+[word-budget]: # (82)
+
 ## Tiredness
 
 Under the pack's [`tiredness`](../../world-pack-sdk/docs/visitors.md#tiredness), each act of work
@@ -43,6 +49,8 @@ the next is refused `tired`, until enough world time has passed. Nothing else re
 
 Work is picking up, putting in, taking out, lifting, and any use but eating or drinking. Walking,
 talking, putting down and giving are not work.
+
+[word-budget]: # (66)
 
 ## Lifts
 
@@ -60,4 +68,4 @@ Without the fact, it is two.
 A character's rules ask by `character.lift`, `character.let-go` and `character.teach`. Whoever could
 perceive a lift, from the room it leaves or the one it enters, perceives one act by all who did it.
 
-[word-budget]: # (530)
+[word-budget]: # (158)

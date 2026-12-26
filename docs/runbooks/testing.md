@@ -6,6 +6,8 @@
 - Delete them before handoff except the lasting tests below: shipped unit tests pin implementation details and slow CI.
 - Exception: high-churn code and tricky pure algorithms poorly reached by integration tests (canonical hashing, codecs, random streams). These retain focused unit tests in directories listed under `unitTestAreas` in `scripts/test-budget.json`; adding one is a reviewed change.
 
+[word-budget]: # (72)
+
 ## Lasting tests
 
 - **One test per claim, at the cheapest level that proves it.** Prove a simulation rule in-process, and authorization and storage against PostgreSQL. Use the full stack (native owner, PostgreSQL, HTTP surface) only for claims about the stack, such as recovery or exactly-once delivery. Assert exact values, not presence. Add no second test for a covered claim, and loop over variants only when the variant is the claim.
@@ -19,6 +21,8 @@ Browser qualification: `scripts/browser-host/` and `tests/browser-host/` (#1013)
 
 `pnpm run build:browser-host` records size; `pnpm run test:browser-host` checks frozen goldens and tick/month timing in pinned engines. Operator: `--project=chromium` outside sandbox on delivered head (`comment:7670435935`); Firefox/WebKit follow nightly after handover (`comment:7668847469`). [Browser qualification](../../packages/simulator/docs/in-page-host.md#browser-bundle-and-qualification).
 
+[word-budget]: # (198)
+
 ### Timeouts
 
 Vitest timeouts are at least 30 s: its 5 s test and 1 s `expect.poll` defaults time out locally passing tests on CI's 2-core runners.
@@ -28,6 +32,8 @@ Vitest timeouts are at least 30 s: its 5 s test and 1 s `expect.poll` defaults t
 - Polling tests' timeouts exceed their poll windows; otherwise the test expires first, losing the poll's assertion message.
 
 `scripts/check-test-timeouts.mjs`, run by `pnpm check`, enforces this and requires the root `vitest.config.ts` (`pnpm test:replay` runs a bare `vitest run`). It reads literals, literal arithmetic and same-file constants, following aliased Vitest imports. It cannot see a computed timeout, `vi.waitFor` or `vi.waitUntil` (1 s default too).
+
+[word-budget]: # (129)
 
 ## Test tiers
 
@@ -39,6 +45,8 @@ Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: ch
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: workflow, skill and docs changes run none.
 - Quality's three `runtime` shares run `test:runtime`'s database files related to the change (`change-checks.mjs runtime-files <base>`) plus edited tier 1 files; the package's `test` runs the rest; `runtime.yml` runs all post-merge.
 - Red runs open P0 issues ([evidence](red-tier-evidence.md)).
+
+[word-budget]: # (280)
 
 ### Timing artifacts
 
@@ -52,9 +60,13 @@ pnpm test:timings before/timings.json after/timings.json
 
 Output ranks per-file increases and lists changed toolchain versions. Partial runs can omit files.
 
+[word-budget]: # (54)
+
 ### Tier 1's time
 
-`scripts/ci/tier1-evidence.mjs` runs the package tests, not their `check` (Quality's job), beside the runtime suite, which sets the step's length on `availableParallelism() / 2` lanes, two on CI. Native files go first, each lane keeping its runtime; one file's `concurrent` tests run two worlds at once. Setup makes server and Workers together. The native bridge reuses runtime sessions (10 backend starts a file, not 1,150), waits end on facts. A new tier 1 file adds its seconds across lanes.
+`scripts/ci/tier1-evidence.mjs` runs the package tests, not their `check` (Quality's job), beside the runtime suite, which sets the step's length on `availableParallelism() / 2` lanes, two on CI. Native files go first, each lane keeping its runtime; one file's `concurrent` tests run two worlds at once. Setup makes server and Workers together. The native bridge reuses sessions (10 backend starts a file, not 1,150), waits end on facts. A new tier 1 file adds its seconds across lanes.
+
+[word-budget]: # (81)
 
 ## A slow test must earn its time
 
@@ -68,17 +80,23 @@ Every operation needs a current reason. Before adding or retaining a test, check
 
 Moving a slow test nightly does not answer these questions.
 
+[word-budget]: # (179)
+
 ## Running one test file
 
 Name the package and package-relative path: `pnpm --filter @clockgrove/runtime test test/material-scene.journey.contract.test.ts`. Root `pnpm test <file>` fails with "Could not find task": Turborepo interprets paths as task names.
 
 `pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts` runs on half the CPUs, then `alone` files serially. Tier 1 and `alone` files reuse one local Worker build. Tests copy a shared PostgreSQL baseline. Visitor journal copies a private cluster’s baseline for snapshot xmin. Other files stopping PostgreSQL or asserting server-wide state call [`needsOwnDatabaseServer("<why>")`](database.md#one-shared-server-per-test-run).
 
+[word-budget]: # (82)
+
 ## The native runtime
 
 The runtime config bundles the native Worker once per run (`@clockgrove/testkit/runtime`). Each test process keeps one Miniflare across files (the `native` project, `isolate: false`), and each test gets its own world on it: a database copy, its own Durable Object and Workflow storage, and a [clock](../world-and-play.md#time) at zero. The parent test runs the file's child tests in its own process. `native-harness.ts` names the exceptions with reasons: `OWN_RUNTIME` (tests that restart the runtime get their own), `ONE_JOURNEY` (one journey written as steps that share one world by design, an owner-accepted exception) and `CHILD_RUN` (files still run in a second Vitest run). `node scripts/runtime-timings.mjs <report>` prints the median native file time and the five slowest files from a `test:runtime` JSON report.
 
 The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@cloudflare/vitest-plugin`). On issue 723 that integration (1.10.3, Vitest 5.1.2) ran the bundled `WorldDO` and a `WorldReadinessWorkflow`, but refused `child_process.spawnSync` with `ERR_METHOD_NOT_IMPLEMENTED`: it runs test files inside workerd, while the native files and the shared database fixture need Node (`psql`, template copies).
+
+[word-budget]: # (174)
 
 ## Reused results
 
@@ -98,6 +116,8 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 
 `node scripts/check-task-inputs.mjs --list` prints the problems alone.
 
+[word-budget]: # (259)
+
 ## Budget, checked by `pnpm check`
 
 `scripts/check-test-budget.mjs` compares the change with its base. The base is `CONTRACT_BASE_COMMIT` in CI (a pull request's merge-commit first parent, a push's previous `main`), else `PENDULUM_BASE_SHA`, else the merge base with `origin/main`. It counts code lines in `.ts`, `.tsx`, `.mjs`, `.js` and `.sql` files, uncommitted and untracked included.
@@ -115,6 +135,8 @@ Exceeding the budget requires a recorded exception, never increased `testLineAll
 Adding one requires review. Entries lapse after merging.
 
 Test code is anything under a `test/` or `tests/` directory or in a `*.test.*` file. `db/` is production code.
+
+[word-budget]: # (163)
 
 ## Wave qualification
 
@@ -135,6 +157,8 @@ A manifest proves a claim only from evidence run on its candidate:
 
 Commands: [development.md](development.md).
 
+[word-budget]: # (215)
+
 ## Pruning
 
 Prune unit tests outside `unitTestAreas` when integration tests cover their claims.
@@ -143,4 +167,4 @@ Prune unit tests outside `unitTestAreas` when integration tests cover their clai
 
 See [fixture soak qualification](../../packages/testkit/docs/soak.md) and [`pnpm eval:product`](../../tests/evals/product/README.md).
 
-[word-budget]: # (1915)
+[word-budget]: # (29)

@@ -57,6 +57,7 @@ function find(state: WorldState, objectId: string): WorldEntity | undefined {
   return state.entities.find((entity) => entity.objectId === objectId);
 }
 
+// package-export
 export function movementIdFor(commandId: string): string {
   return `movement-${commandId}`;
 }
@@ -100,6 +101,7 @@ function coordinatesOf(graph: AnchorGraph, anchors: readonly string[]): (readonl
  * destination's, and on to a pose destination, or is refused when no open portal joins them.
  * Failures carry the offending payload path.
  */
+// package-export
 export function planMovement(
   state: WorldState,
   entity: WorldEntity,

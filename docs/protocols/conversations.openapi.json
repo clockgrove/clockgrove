@@ -2628,8 +2628,214 @@
                 "minLength": 1
               }
             }
+          },
+          "sources": {
+            "type": "array",
+            "minItems": 1,
+            "description": "How the speaker knows each thing the reply says about the world; absent when it says none.",
+            "items": {
+              "$ref": "#/components/schemas/ReplySource"
+            }
           }
         }
+      },
+      "ReplySource": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "claim",
+          "words",
+          "how",
+          "record"
+        ],
+        "properties": {
+          "claim": {
+            "type": "string",
+            "minLength": 1
+          },
+          "words": {
+            "type": "string",
+            "minLength": 1
+          },
+          "how": {
+            "$ref": "#/components/schemas/HowKnown"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "part",
+                "how"
+              ],
+              "properties": {
+                "part": {
+                  "enum": [
+                    "who",
+                    "what",
+                    "whose",
+                    "where",
+                    "sound"
+                  ]
+                },
+                "how": {
+                  "$ref": "#/components/schemas/HowKnown"
+                }
+              }
+            }
+          },
+          "record": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id",
+              "revision"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "belief",
+                  "episode",
+                  "scene",
+                  "source",
+                  "tool",
+                  "script"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "HowKnown": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "way"
+            ],
+            "properties": {
+              "way": {
+                "enum": [
+                  "saw",
+                  "heard",
+                  "touched",
+                  "smelled"
+                ]
+              },
+              "unknownWho": {
+                "const": true
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "way",
+              "tellerId"
+            ],
+            "properties": {
+              "way": {
+                "const": "told"
+              },
+              "tellerId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "unknownWho": {
+                "const": true
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "way",
+              "from"
+            ],
+            "properties": {
+              "way": {
+                "const": "guessed"
+              },
+              "from": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "text"
+                  ],
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "how": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "way"
+                          ],
+                          "properties": {
+                            "way": {
+                              "enum": [
+                                "saw",
+                                "heard",
+                                "touched",
+                                "smelled"
+                              ]
+                            },
+                            "unknownWho": {
+                              "const": true
+                            }
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "way",
+                            "tellerId"
+                          ],
+                          "properties": {
+                            "way": {
+                              "const": "told"
+                            },
+                            "tellerId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "unknownWho": {
+                              "const": true
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              "unknownWho": {
+                "const": true
+              }
+            }
+          }
+        ]
       },
       "ConversationSessionVoice": {
         "description": "The session determines the voice of each actor reply. Only Caretaker messages have a null voice.",

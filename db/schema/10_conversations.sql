@@ -1351,6 +1351,13 @@ CREATE TABLE clockgrove.conversation_turn_fibers (
     scene_reference_dispatch jsonb,
     scene_reference_settled boolean DEFAULT false NOT NULL,
     memory_selection jsonb,
+    -- The reply whose claims and sources this turn read again, and may repeat (issue 1987).
+    said_message_id text,
+    -- In a talk aloud, how many sentences of its reply were said, from the first (issue 1987).
+    spoken_sentences integer,
+    -- For each line that reply is said in, how many of its sourced claims are said in full by its end.
+    spoken_claims integer[],
+    CONSTRAINT conversation_turn_fibers_spoken_sentences_check CHECK (spoken_sentences >= 0),
     CONSTRAINT conversation_turn_fibers_memory_selection_check CHECK (memory_selection IS NULL OR
       (jsonb_typeof(memory_selection)='object' AND octet_length(memory_selection::text)<=4096)),
     CONSTRAINT conversation_turn_fibers_scene_reference_reserved_check CHECK ((scene_reference_reserved_microusd >= 0)),
@@ -2066,6 +2073,7 @@ REVOKE ALL ON FUNCTION clockgrove.decision_policy_evaluation(text,text,text,text
 GRANT EXECUTE ON FUNCTION clockgrove.decision_policy_evaluation(text,text,text,text,text,text) TO clockgrove_runtime;
 
 GRANT UPDATE(answer_grounding) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
+GRANT UPDATE(said_message_id, spoken_sentences, spoken_claims) ON TABLE clockgrove.conversation_turn_fibers TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.read_actor_mute(text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.read_actor_mute(text,text,text,text,text) TO clockgrove_runtime;

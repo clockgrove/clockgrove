@@ -1,0 +1,2 @@
+event resource.boundary-paid 1
+reducer resource.boundary-paid 1

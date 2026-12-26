@@ -114,6 +114,7 @@ export function indexedItems({ entities, brought, heaps }: Items): ItemIndex {
  * Adds `item` to the end of `entities` and to its index, reading no other item. Only for a list its
  * caller owns, such as a private game's own copy of its pack: whoever holds the list sees the item.
  */
+// package-export
 export function addVisitorItem(entities: Item[], item: Item): void {
   const index = indexedItems({ entities });
   entities.push(item);
@@ -121,6 +122,7 @@ export function addVisitorItem(entities: Item[], item: Item): void {
 }
 
 /** The pack's conditions on the state of the thing `id`, in pack order, found through its index. */
+// package-export
 export function visitorConditionsOf(
   { stateConditions }: Pick<VisitorMap, "stateConditions">,
   id: string,
@@ -150,6 +152,7 @@ export function foundCondition(policy: VisitorMap, id: string): Condition | unde
 }
 
 /** The pack's first item describing the thing `id`, found through the pack's index. */
+// package-export
 export function visitorItemById(policy: Items, id: string): Item | undefined {
   return indexedItems(policy).itemsOf(id)[0];
 }
@@ -158,6 +161,7 @@ export function visitorItemById(policy: Items, id: string): Item | undefined {
  * The handle a world issues `item` when its public id does not resolve to it: its place in the pack's
  * list, numbered on while that is another thing's id or name.
  */
+// package-export
 export function issuedVisitorHandle(policy: Items, item: Item): string {
   const index = indexedItems(policy);
   const handle = `${HANDLE}${index.position(item) ?? -1}`;
@@ -167,11 +171,13 @@ export function issuedVisitorHandle(policy: Items, item: Item): string {
 }
 
 /** Whether the pack hides any thing until it is discovered, or shows any only as its group. */
+// package-export
 export function hidesVisitorItems(policy: Items): boolean {
   return indexedItems(policy).hides;
 }
 
 /** Whether what visitors have sensed can matter: ordinary maps need no private history read. */
+// package-export
 export function usesVisitorSenses(
   policy: Items & {
     readonly spaces: VisitorMap["spaces"];
@@ -187,6 +193,7 @@ export function usesVisitorSenses(
  * The pack's items describing the things `ids`, in pack order: found through the pack's index, so
  * the work is the number of things, not of the pack's items.
  */
+// package-export
 export function visitorItemsOf(policy: VisitorMap, ids: Iterable<string>): readonly Item[] {
   const index = indexedItems(policy);
   const items: Item[] = [];
@@ -201,6 +208,7 @@ export function visitorItemsOf(policy: VisitorMap, ids: Iterable<string>): reado
  * Builds what a look finds a pack's descriptions through: its spaces, its items by thing and in pack
  * order, its conditions by thing and the players its media name. `indexVisitorMap` calls it.
  */
+// package-export
 export function indexVisitorDescriptions(policy: VisitorMap): void {
   indexedItems(policy);
   indexedSpaces(policy);
@@ -208,6 +216,7 @@ export function indexVisitorDescriptions(policy: VisitorMap): void {
 }
 
 /** The public handle a visitor names an item by. */
+// package-export
 export function visitorHandle(policy: VisitorMap, item: Item) {
   return item.discoverBy || item.group
     ? `${HANDLE}${indexedItems(policy).position(item) ?? -1}`
@@ -215,6 +224,7 @@ export function visitorHandle(policy: VisitorMap, item: Item) {
 }
 
 /** How a pack declared a name reads in a sentence; no keys when it declared nothing. */
+// package-export
 export function nameReading(x: { readonly proper?: true; readonly article?: string }): {
   proper?: true;
   article?: string;
@@ -241,6 +251,7 @@ export const groupDenial = (name: string) =>
     reason: `You cannot tell the ${name} apart in the light.`,
   }) as const;
 
+// package-export
 export function visitorItem(
   policy: VisitorMap,
   visitor: VisitorObserver | undefined,
@@ -258,6 +269,7 @@ export function visitorItem(
 }
 
 /** A thing's view when this visitor can tell it from every other in the light, else undefined. */
+// package-export
 export function knownVisitorItem(
   policy: VisitorMap,
   visitor: VisitorObserver | undefined,

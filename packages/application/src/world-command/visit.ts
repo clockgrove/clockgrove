@@ -1,5 +1,10 @@
 import type { AttributionEnvelope, ObjectId, SpaceId } from "@clockgrove/contracts";
-import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
+import type {
+  CommandWorld,
+  VisitorIdentity,
+  WorldBehaviorPack,
+  WorldState,
+} from "@clockgrove/domain";
 import {
   liftingPersonas,
   type PlaceSeeds,
@@ -11,7 +16,7 @@ import {
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
-import { withdrawal } from "../visitor/families.js";
+import { withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
   JudgedAct,
@@ -27,6 +32,7 @@ import type { AdmittedVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { WorldContinuationPendingError } from "./errors.js";
 import { commandPerceptions } from "./perceive.js";
+import { takingTime } from "./play-time.js";
 import { appendControl, controlEventId } from "./record.js";
 import type { LockedPartitionState, WorldCommandAppend, WorldCommandPorts } from "./types.js";
 
@@ -60,7 +66,7 @@ export function visitorPlace(
   request: JournalExecuteRequest,
   behavior: WorldBehaviorPack["policy"],
   locked: LockedPartitionState,
-  world: Pick<WorldState, "commons" | "lifts" | "orders" | "plots" | "simulationTime" | "trades">,
+  world: CommandWorld,
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
   const personaId = request.authorityDecision.inputs.personaId!;
@@ -118,6 +124,7 @@ export function runVisit(
   perception: ActPerception | undefined,
   /** Whether more than one player has been in the world: then whose a thing is, is asked. */
   shared: boolean,
+  standing?: { visitor: VisitorIdentity; offset: number; roles: readonly string[] },
 ): WorldCommandAppend {
   const { family } = admitted;
   if (from !== undefined && locked.visitorAnchor && locked.visitorAnchor !== from)
@@ -162,9 +169,10 @@ export function runVisit(
       current: { state, possessions: locked.holdings?.possessions ?? [] },
       senses,
       spaceId,
-      principalId: request.authorization.principalId,
-      personaId: inputs.personaId!,
-      worldMembershipId: inputs.worldMembershipId!,
+      principalId: standing?.visitor.principalId ?? request.authorization.principalId,
+      personaId: standing?.visitor.personaId ?? inputs.personaId!,
+      worldMembershipId: standing?.visitor.worldMembershipId ?? inputs.worldMembershipId!,
+      ...(standing && { standingRoles: standing.roles }),
       commandId,
       attribution,
       eventId: controlEventId(request),
@@ -172,11 +180,18 @@ export function runVisit(
       perception,
       offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),
       append: (type, payload, record) =>
-        appendControl(request, locked, type, payload, {
-          visitorSpaceId: spaceId,
-          simulationTime: state.simulationTime,
-          ...record,
-        }),
+        appendControl(
+          request,
+          locked,
+          type,
+          payload,
+          {
+            visitorSpaceId: spaceId,
+            simulationTime: state.simulationTime,
+            ...record,
+          },
+          standing?.offset,
+        ),
       perceiveEvents: (after, append) =>
         perception === undefined
           ? append
@@ -187,10 +202,19 @@ export function runVisit(
     };
   };
   const act = actAt(decided.spaceId);
-  if (!carried) return family.run(act, decided);
-  return family.run(
-    { ...act, carried: carriedBy(carried.family, carried.decide(anchor, act), actAt) },
-    decided,
+  const sent = carried
+    ? { ...act, carried: carriedBy(carried.family, carried.decide(anchor, act), actAt) }
+    : act;
+  // A response happens during the triggering step, without advancing the clock again.
+  if (standing) return family.run(sent, decided);
+  return takingTime(
+    request,
+    locked,
+    installed.policy,
+    state.simulationTime,
+    // An act that carries another takes as long as that one.
+    carried?.command ?? request.command,
+    family.run(sent, decided),
   );
 }
 

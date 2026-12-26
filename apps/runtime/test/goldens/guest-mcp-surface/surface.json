@@ -66,6 +66,7 @@
         "shared_whisper",
         "shared_talk",
         "shared_wait",
+        "shared_sleep",
         "shared_retry",
         "shared_open",
         "shared_commons",
@@ -81,7 +82,8 @@
         "start_world",
         "enter_world",
         "invite_to_world",
-        "shared_leave"
+        "shared_leave",
+        "shared_sequence"
       ],
       "resultType": "complete",
       "ttlMs": 0,
@@ -447,6 +449,7 @@
         "shared_whisper",
         "shared_talk",
         "shared_wait",
+        "shared_sleep",
         "shared_retry",
         "shared_open",
         "shared_commons",
@@ -462,7 +465,8 @@
         "start_world",
         "enter_world",
         "invite_to_world",
-        "shared_leave"
+        "shared_leave",
+        "shared_sequence"
       ]
     }
   }

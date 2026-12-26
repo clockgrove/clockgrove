@@ -264,6 +264,7 @@ function encodeAppend(
     commandId: request.command.commandId,
     outcome: append.outcome,
     visitorDenial: append.visitorDenial,
+    privateResponses: append.privateResponses,
     mobility: append.mobility,
     referee: append.referee,
     events: append.events,
@@ -325,6 +326,19 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
       );
       if (!saved.rows.length) throw new Error("Missing utility dispatch");
     });
+  }
+
+  async recordedUtilityDecisions(request: JournalExecuteRequest, commandId: string) {
+    const { authorization } = request;
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        `SELECT result#>'{projectionDelta,utilityDecisions}' AS decisions
+           FROM clockgrove.command_receipts
+          WHERE tenant_id=$1 AND command_id=$2 AND status='committed'`,
+        [authorization.tenantId, commandId],
+      ),
+    );
+    return (rows[0] as { decisions: unknown } | undefined)?.decisions ?? undefined;
   }
 
   async recordRefereeAnswer(
@@ -666,7 +680,16 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             }
           }
           const passes = passesOrder(nextStepAt(locked.document.state.orders), request.command);
-          const asked = PlaceVisitors.asked(request, caller, visitorPolicy, passes);
+          const standing =
+            locked.document.state.visitors?.filter(
+              (body) => body.standing && "instruction" in body.standing,
+            ) ?? [];
+          const asked = PlaceVisitors.asked(
+            request,
+            caller,
+            visitorPolicy,
+            passes || standing.length > 0,
+          );
           const holds = readsPossessions(request.command) || learning?.possessions || passes;
           let visiting: Partial<LockedPartitionState> = {};
           if (caller !== undefined || asked.everyone || holds) {
@@ -676,7 +699,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             );
             await visitors.readRights(this.client, place, asked);
             const { state } = locked.document;
-            const led = visitorsJudged(request.command, state.lifts, visitorsOf(state));
+            const led = [
+              ...standing,
+              ...visitorsJudged(request.command, state.lifts, visitorsOf(state)),
+            ];
             visiting = {
               ...(caller !== undefined
                 ? visitors.visitorFacts({ ...asked, caller }, request.command.payload).locked
@@ -737,7 +763,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 ...locked,
                 // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
                 // beside the kernel, so its world opens here, which checks the same.
-                ...(isVisitorCommand(request.command.type)
+                ...(isVisitorCommand(request.command.type) && !standing.length
                   ? { live: new LivePartition(locked.document) }
                   : {}),
                 ...visiting,
@@ -791,7 +817,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         if (append instanceof UtilityPrepared) {
           const claim = await this.client.query(
             `UPDATE clockgrove.command_receipts SET utility_dispatch=$3::jsonb
-              WHERE tenant_id=$1 AND command_id=$2 AND status='pending' AND utility_dispatch IS NULL
+              WHERE tenant_id=$1 AND command_id=$2 AND status='pending' AND utility_answer IS NULL
+                AND (utility_dispatch IS NULL OR utility_dispatch=$3::jsonb AND $4)
               RETURNING command_id`,
             [
               request.authorization.tenantId,
@@ -800,7 +827,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 route: request.route,
                 principalId: request.authorization.principalId,
                 authorityDecisionId: request.authorityDecision.authorityDecisionId,
+                ...(append.held && { held: true }),
               }),
+              append.held,
             ],
           );
           if (!claim.rows.length) throw new Error("Utility dispatch already claimed");

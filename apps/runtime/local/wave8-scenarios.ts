@@ -78,6 +78,17 @@ async function load(pack: string, scenario: string) {
   };
 }
 
+/** Each scenario the Worker replays, with the complete input a run sends it. */
+export async function scenarioInputs() {
+  const { runs } = await plans();
+  return Promise.all(
+    runs.map(async ({ pack, scenario }) => ({
+      name: `${pack.slice("worlds/".length)}/${scenario}`,
+      input: (await load(pack, scenario)).input,
+    })),
+  );
+}
+
 async function replays(
   candidate: string,
   owners: readonly (() => Promise<Owner>)[],
