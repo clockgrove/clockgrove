@@ -11,7 +11,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
-  createWellbeingSystem,
+  integrateWellbeingWithCrossings,
   wellbeingSnapshotOf,
   wellbeingSystemState,
 } from "../systems/wellbeing/index.js";
@@ -90,33 +90,31 @@ export function settlePlayerNeeds(
     if (!body.spaceId || !needs || needs.diedBy) return body;
     if (needs.integratedAt !== before.simulationTime)
       throw new DomainValidationError("state.visitors", "unsettled player needs");
-    const system = createWellbeingSystem({
-      objectId: visitorKey(body),
-      environment,
-      wellbeing,
-      decisionIntervalMs,
-      integrate: (current, protection, rain, to) =>
-        integrateNeedsWith(current, protection, rain, to, policy),
-    });
-    const next = wellbeingSnapshotOf(
-      system.integrate(
-        wellbeingSystemState({
-          ...needs,
-          protection: warm(body) ? 10000 : 0,
-          rain: before.weather.rainIntensity,
-          rainUntil: record.nextWeatherBoundary,
-        }),
-        before.simulationTime,
-        through,
-      ),
+    const result = integrateWellbeingWithCrossings(
+      {
+        objectId: visitorKey(body),
+        environment,
+        wellbeing,
+        decisionIntervalMs,
+        integrate: (current, protection, rain, to) =>
+          integrateNeedsWith(current, protection, rain, to, policy),
+      },
+      wellbeingSystemState({
+        ...needs,
+        protection: warm(body) ? 10000 : 0,
+        rain: before.weather.rainIntensity,
+        rainUntil: record.nextWeatherBoundary,
+      }),
+      before.simulationTime,
+      through,
     );
     return {
       ...body,
       needs: {
         ...needs,
-        ...next,
+        ...wellbeingSnapshotOf(result.state),
         integratedAt: through,
-        ...(next.health < wellbeing.criticalHealth && !needs.illness && { illness: cause }),
+        ...(result.enteredCritical && !needs.illness && { illness: cause }),
       },
     };
   });

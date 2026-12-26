@@ -48,18 +48,20 @@ function success(result: { ok: true; state: WorldState } | { ok: false; code: st
   return result.state;
 }
 
-async function setup() {
+async function setup(urgentThirst = 5) {
   const world = await wellbeingWorld({
     ...COMFORT_SPEC,
     hunger: 0,
-    wellbeing: { ...COMFORT_SPEC.wellbeing, urgentThirst: 5 },
+    wellbeing: { ...COMFORT_SPEC.wellbeing, urgentThirst },
   });
   const policy = world.template.pack.pack.policy;
   const one = placeBody(world.state, player, { kind: "joined", spaceId: room }, event("join"), map);
   const state = placeBody(one, healer, { kind: "joined", spaceId: room }, event("join2"), map);
+  const schedules = new Map([[state.simulationTime, world.schedules]]);
   function advance(before: WorldState, time: bigint) {
-    const start = { ...world, state: before };
+    const start = { ...world, state: before, schedules: schedules.get(before.simulationTime)! };
     const run = applyCommand(start, advanceInput(start, "advance-" + time, time));
+    schedules.set(time, run.world.schedules);
     const replay = run.events.reduce(
       (s, e) => settlePlayerNeeds(s, reduceWorldEvent(s, e), policy, event("clock")),
       before,
@@ -87,6 +89,10 @@ it("uses resident time and retains fractional needs across replay and weather", 
   expect(facts(rainy)).toEqual(facts(advance(end, 12000n)));
   expect(facts(rainy).wetness).toBe(6000);
   expect(playerCondition(rainy, policy, player)?.cold).toBe(true);
+  const dry = await setup(125);
+  const recovered = facts(dry.advance(dry.state, 24000n));
+  expect(recovered.health).toBeGreaterThan(5000);
+  expect(recovered.illness).toBe("clock");
 });
 
 it("only worn clothing and exposed nearby fire give warmth", async () => {
