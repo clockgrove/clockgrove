@@ -155,11 +155,13 @@ const lapsingBy = (
  * whose goods are lost ends as it passes. Its parties are actors, who are read anyway.
  */
 const offeredGoods = (input: WorldKernelInput): readonly string[] =>
-  (headerOf(input).trades ?? []).flatMap(({ give, want, receiveObjectId }) => [
-    give.objectId,
-    want.objectId,
-    receiveObjectId,
-  ]);
+  strings(
+    (headerOf(input).trades ?? []).flatMap(({ give, want, receiveObjectId }) => [
+      give.objectId,
+      want.objectId,
+      receiveObjectId,
+    ]),
+  );
 
 /**
  * A walk or a passage: the mover's room, and what time changes while they are on their way, which is

@@ -6,7 +6,12 @@ import { type AmountChange, amountChangeSchema, changeAmounts, isBuiltInKind } f
 import { materialQuantitySchema, resourceKindSchema } from "./components/catalog/index.js";
 import { findEntity, withEntities } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
-import { applyOwnershipPass, isOwnershipPass, type OwnershipPass } from "./ownership.js";
+import {
+  applyOwnershipPass,
+  isOwnershipPass,
+  type OwnershipPass,
+  withInside,
+} from "./ownership.js";
 import { openPlotHolderInPlace, type PlotDeclaration } from "./plots.js";
 import { type Holder, holderSchema } from "./visitor-body.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
@@ -23,8 +28,6 @@ export const MAX_VISITOR_OFFERS = 8;
  * whole waking day to answer, and what is offered is not bound for longer.
  */
 export const OFFER_STANDS_MS = 86_400_000n;
-/** Where an offer says something is received by hand, and not into a store that holds its kind. */
-export const HANDS = "hands";
 const name = z
   .string()
   .min(1)
@@ -41,14 +44,14 @@ const actorFields = {
   tradeId: name,
   actorId: name,
   give: side,
-  receiveObjectId: name,
+  receiveObjectId: name.optional(),
   want: side,
 };
 const visitorFields = {
   tradeId: name,
   personaId: name,
   give: side,
-  receiveObjectId: name,
+  receiveObjectId: name.optional(),
   want: side,
 };
 /** A resident's offer, to another (`toActorId`) or to a visitor (`toPersonaId`). */
@@ -85,7 +88,7 @@ export type TradeAmount = z.infer<typeof amountSide>;
 export const isTradeAmount = (value: TradeSide): value is TradeAmount => "kind" in value;
 /**
  * A resident's offer as it is made: `actorId` gives `give` for `want` from `toActorId`, or from the
- * visitor `toPersonaId`, received into the store `receiveObjectId`, or by hand (`HANDS`).
+ * visitor `toPersonaId`, received into the store `receiveObjectId`, or by hand when it names none.
  */
 export type ActorTradeOffer = z.infer<(typeof actorOffers)[number]>;
 /**
@@ -110,7 +113,7 @@ export const TRADE_PAYLOAD_SCHEMAS = Object.freeze({
       schemaVersion: z.literal(1),
       tradeId: name,
       actorId: name,
-      receiveObjectId: name,
+      receiveObjectId: name.optional(),
     })
     .readonly(),
   "trade.decline": z
@@ -135,7 +138,8 @@ export interface TradeMoves {
   readonly hands: readonly { readonly objectId: ObjectId; readonly to: Holder }[];
   readonly passes?: readonly OwnershipPass[];
 }
-// Decision: a trade has two sides, and each moves one thing or amount.
+// Decision: a trade has two sides, and each moves one thing or amount. What passes with a thing is
+// bounded by what is in it (`applyTradeMoves`).
 const movesSchema = z.strictObject({
   changes: z
     .array(amountChangeSchema)
@@ -144,7 +148,7 @@ const movesSchema = z.strictObject({
       changes.every(({ type }) => type === "amount.divided" || type === "resource.transferred"),
     ),
   hands: z.array(z.strictObject({ objectId: name, to: holderSchema })).max(2),
-  passes: z.array(z.custom<OwnershipPass>(isOwnershipPass)).min(1).max(2).optional(),
+  passes: z.array(z.custom<OwnershipPass>(isOwnershipPass)).min(1).optional(),
 });
 /** Why an offer ended unanswered: its time was up, or a side could no longer be delivered. */
 export type TradeLapseReason = "time" | "goods";
@@ -163,12 +167,13 @@ export type TradeEventData =
       type: "trade.settled";
       /**
        * `actorId` accepted the offer of `offererActorId`, or of the visitor `offererPersonaId`;
-       * two transfers precede this event, unless it holds all that moved itself (`moves`).
+       * `moves` is all that moved. A journal from before trades settled as one event has none, for
+       * two transfers precede it there.
        */
       payload: Readonly<{
         tradeId: string;
         actorId: ObjectId;
-        receiveObjectId: string;
+        receiveObjectId?: string | undefined;
         moves?: TradeMoves;
       }> &
         Offerer;
@@ -242,12 +247,42 @@ export function tradeParties(offer: ActorTradeOffer | VisitorTradeOffer): {
     to: "toPersonaId" in offer ? persona(offer.toPersonaId) : actor(offer.toActorId),
   };
 }
+/**
+ * The store that whoever made an offer takes `want` into; undefined when they take it by hand. A
+ * visitor takes any whole thing or declared kind by hand, whatever an older offer of theirs names.
+ */
+export function offererStore(offer: ActorTradeOffer | VisitorTradeOffer): string | undefined {
+  const { want, receiveObjectId } = offer;
+  if (!isTradeAmount(want)) return undefined;
+  return isVisitorTradeOffer(offer) && !isBuiltInKind(want.kind) ? undefined : receiveObjectId;
+}
+/** Whether handing `side` over moves its thing itself, with all in it: it is that thing, or all of it by hand. */
+export function goesWhole(state: WorldState, side: TradeSide, into: string | undefined): boolean {
+  if (!isTradeAmount(side)) return true;
+  const held = findEntity(state.entities, side.objectId)?.resource?.quantity;
+  return into === undefined && held === side.quantity;
+}
+/** What `side` hands over into `into`, or by hand: its thing, and all in it when that goes whole. */
+export function handedOver(
+  state: WorldState,
+  side: TradeSide,
+  into: string | undefined,
+): readonly string[] {
+  return goesWhole(state, side, into) ? withInside(state, side.objectId) : [side.objectId];
+}
 /** The state once all that a settlement moves has moved, at its own time and revision. */
 export function applyTradeMoves(state: WorldState, moves: TradeMoves): WorldState {
   if (!movesSchema.safeParse(moves).success)
     throw new EnvironmentValidationError("event.moves", "invalid trade settlement");
   const changed = moves.changes.reduce<WorldState>(changeAmounts, state);
-  const passed = (moves.passes ?? []).reduce(applyOwnershipPass, changed);
+  const { passes = [] } = moves;
+  const along = new Set(moves.hands.flatMap(({ objectId }) => withInside(changed, objectId)));
+  if (
+    passes.some(({ objectId }) => !along.has(objectId)) ||
+    new Set(passes.map(({ objectId }) => objectId)).size < passes.length
+  )
+    throw new EnvironmentValidationError("event.moves.passes", "only what is handed over passes");
+  const passed = passes.reduce(applyOwnershipPass, changed);
   const entities = moves.hands.reduce((things, { objectId, to }) => {
     const thing = findEntity(things, objectId);
     if (thing === undefined)
@@ -273,7 +308,7 @@ export type VisitorTradeFact =
       action: "trade-accept";
       personaId: string;
       tradeId: string;
-      receiveObjectId: string;
+      receiveObjectId?: string | undefined;
       /** As in `trade.settled`. */
       moves?: TradeMoves;
     }>
@@ -284,7 +319,7 @@ const factSchema = z.union([
     action: z.literal("trade-accept"),
     personaId: name,
     tradeId: name,
-    receiveObjectId: name,
+    receiveObjectId: name.optional(),
     moves: movesSchema.optional(),
   }),
   z.strictObject({

@@ -13,8 +13,8 @@ none). Each is `{tradeId, actorId, give, receiveObjectId, toActorId, want, deadl
 
 - `give` and `want` are each `{objectId, kind, quantity}`, some of a `food`, `water` or
   [declared](amounts.md) kind, or `{objectId}`, a whole thing with all that is in it.
-- `receiveObjectId` is the offerer's store that `want` is poured into, or `hands` (`HANDS`) for a whole
-  thing or a declared kind.
+- `receiveObjectId` is the offerer's store that `want` is poured into. Without it, `want` is a whole
+  thing or a declared kind, taken by hand.
 - `deadline` is a day (`OFFER_STANDS_MS`) of the world's time after the offer was made. The reducer sets
   it; no payload holds it.
 
@@ -35,7 +35,7 @@ that is not walking.
 | Command | Payload | Journals |
 | --- | --- | --- |
 | `trade.offer` | an offer's fields | `trade.offered@1` with the same fields; nothing moves |
-| `trade.accept` | `{tradeId, actorId, receiveObjectId}` | `trade.settled@1`, after two `resource.transferred@1` when no hand gives or takes |
+| `trade.accept` | `{tradeId, actorId, receiveObjectId?}` | `trade.settled@1`, which holds all that moved |
 | `trade.decline` | `{tradeId, actorId}` | `trade.declined@1`, `{tradeId, actorId, offererActorId}`; nothing moves |
 | `trade.withdraw` | `{tradeId, actorId}` | `trade.withdrawn@1` with the same fields |
 
@@ -43,11 +43,12 @@ that is not walking.
 - Only `toActorId` accepts, in the offerer's space, or declines, from anywhere. Acceptance checks both
   sides again, each paying from what it held before the trade, under the ordinary rules of a transfer
   (quantity, headroom, perishable single batch), of dividing an amount, and of consent.
-- Food or water poured from store to store is two ordinary transfers. When a hand gives or takes, the
-  one event holds all of it: `trade.settled@1` has `moves: {changes, hands, passes?}`, the amounts
-  divided or poured, whose hands each thing is now in, and what became whose.
-- `trade.settled@1` is `{tradeId, actorId, offererActorId, receiveObjectId, moves?}`; settling, declining or
-  withdrawing removes the offer. Only the offerer withdraws.
+- A thing goes with all that is in it: each thing in it that was its giver's becomes the receiver's, and a
+  third's inside it needs that owner's leave. Nothing is poured into what its receiver hands over.
+- `trade.settled@1` is `{tradeId, actorId, offererActorId, receiveObjectId?, moves}`. `moves` is
+  `{changes, hands, passes?}`: the amounts divided or poured, whose hands each thing is now in, and what
+  became whose. In older journals two `resource.transferred@1` stand before it instead of `moves`.
+- Settling, declining or withdrawing removes the offer. Only the offerer withdraws.
 
 ## When an offer lapses
 
@@ -56,8 +57,8 @@ that is not walking.
 - `time`: the world reached its `deadline`, which wakes a world at rest.
 - `goods`: a side can no longer be delivered. A thing or amount it names is no longer that person's or
   is used up, less of an amount is left in hand than was offered, or a resident party has died. It
-  ends with the act that caused it, or as time next passes. Food and water in a plot's or a resident's own store
-  come and go: too little there refuses an acceptance (`short`) and ends nothing.
+  ends with the act that caused it, or as time next passes. Food and water poured both ways from store to
+  store come and go: too little there refuses an acceptance (`short`) and ends nothing.
 
 Both are told: a resident perceives it and remembers it, wherever it is, and a visitor reads it among
 what they perceived.
@@ -87,15 +88,16 @@ replays a `VisitorTradeFact` without policy.
 | Action | Fact |
 | --- | --- |
 | `{kind: "trade-offer", to, give, giveQuantity?, want, wantQuantity?}` | `{action: "trade-offer", personaId, offer}` |
-| `{kind: "trade-accept", tradeId}` | `{action: "trade-accept", personaId, tradeId, receiveObjectId, moves?}` |
+| `{kind: "trade-accept", tradeId}` | `{action: "trade-accept", personaId, tradeId, receiveObjectId?, moves?}` |
 | `{kind: "trade-decline", tradeId}` | `{action: "trade-decline", personaId, tradeId}` |
 | `{kind: "trade-withdraw", tradeId}` | `{action: "trade-withdraw", personaId, tradeId}` |
 
 - `to` is a resident, by the [public handle](../../kernel/docs/visitor-senses.md) the visitor knows it by
   (its actor id unless the pack hides or groups it), or a persona id. Both stand in one space.
 - With a quantity, `give` and `want` are a kind: the visitor's plot's store of it or, without one, the most
-  of it in their hands; of a resident, the first store it carries. Without a quantity they name a whole
-  thing by the handle the visitor knows it by.
+  of it in their hands; of a resident, the first store it carries. Or they are the thing the amount comes
+  from, such as a satchel in the hands of a visitor with a plot. Without a quantity they are a whole
+  thing. The visitor names things by the handles it knows.
 - Only the offerer withdraws. Only a `toPersonaId` visitor accepts or declines, a resident's offer too.
 - A resident answers an offer made to it only with its own `trade.accept` or `trade.decline`, as its
   [work](work.md#trading) or through its Talk: the world command route refuses `trade.accept`,

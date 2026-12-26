@@ -223,11 +223,15 @@ export const amountChangeSchema = z.discriminatedUnion("type", [
     }),
   }),
 ]);
-/** What a visitor's act on amounts records: every change it made. */
+/**
+ * What a visitor's act on amounts records: every change it made. A journal from before trades settled as
+ * one event has the offer it settled too (`tradeId`), and what that handed over in `passes`.
+ */
 export interface VisitorAmountFact {
   readonly action: "amounts";
   readonly personaId: string;
   readonly changes: readonly AmountChange[];
+  readonly tradeId?: string;
   /** Whose a new thing became by it: its maker's. */
   readonly passes?: readonly OwnershipPass[];
 }
@@ -236,6 +240,7 @@ const factSchema = z.strictObject({
   action: z.literal("amounts"),
   personaId: name,
   changes: z.array(amountChangeSchema).max(2),
+  tradeId: name.optional(),
   passes: z.array(z.custom<OwnershipPass>(isOwnershipPass)).min(1).optional(),
 });
 /** A recorded visitor amounts fact, or undefined when `value` is not one. */

@@ -1,8 +1,8 @@
 // test-tier: 0
 // test-seconds: 25
 // test-claim: In a live Wickerfold guests who hold no plot trade what they picked up with each other
-//   and with a grower, each trade as one journaled event, both are told when an offer lapses, and a
-//   restart rebuilds who holds what
+//   and with a grower, each trade as one journaled event, both are told when an offer lapses, one who
+//   claims a plot may still trade from what they carry, and a restart rebuilds who holds what
 
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -174,6 +174,16 @@ it("lets Wickerfold guests without a plot trade what they carry, and tells both 
       expect(await a.told()).toEqual([`The offer made to you ${terms}: ${late}`]);
       expect(await b.told()).toEqual([`Your offer ${terms}: ${late}`]);
       expect(await b.offers()).toEqual([]);
+
+      // Ada claims a plot, whose basket is empty, and still trades cakes from the satchel in hand.
+      expect(await a.commons({ kind: "plot-claim", plotId: "wick.plot-green-1" })).toMatchObject(
+        done,
+      );
+      const named = { give: "wick.satchel", giveQuantity: 2, want: "wick.whistle" };
+      expect(await a.commons({ kind: "trade-offer", to: ben.personaId, ...named })).toMatchObject(
+        done,
+      );
+      expect(await a.offers()).toMatchObject([{ give: { kind: "food", quantity: 2 } }]);
       return { token: ben.token as string, held: await held() };
     });
 

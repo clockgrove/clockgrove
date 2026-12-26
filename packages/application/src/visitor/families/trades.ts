@@ -128,6 +128,14 @@ export const tradesFamily: VisitorFamily<"trades"> = {
         const kind = state.entities.find((entity) => entity.objectId === objectId)?.resource?.kind;
         return theirs && name !== undefined && !declared(kind) ? [{ objectId, name }] : [];
       });
+    // Without being named, food or water comes from the plot, so what they carry of it is named.
+    const carried = heldAmounts(act.current, personaId).flatMap(({ objectId, resource }) => {
+      const { kind, quantity } = resource!;
+      const name = nameOf(objectId);
+      return name !== undefined && visitorTradeHolder(behavior, state, personaId, kind)
+        ? [{ objectId, name, kind, quantity }]
+        : [];
+    });
     const partners = [...things.filter(({ entity }) => entity.needs), ...people];
     return [
       ...partners.flatMap(({ id, name }) =>
@@ -192,7 +200,25 @@ export const tradesFamily: VisitorFamily<"trades"> = {
             says: says(`some of your ${unitsOf(give)}`, want.name),
           })),
         );
-        return [...swaps, ...bought].flatMap(({ some, asks, says }) => {
+        const sources = carried.flatMap(({ objectId: give, name: from, kind, quantity }) => {
+          const said = `some of the ${unitsOf(kind)} from ${from}`;
+          const giveQuantity = given(kind, quantity);
+          return [
+            ...theirs.map((want) => ({
+              some: { kind: "trade-offer", to: id, give, want: want.objectId } as const,
+              asks: { giveQuantity },
+              says: says(said, want.name),
+            })),
+            ...goodsOf(id)
+              .filter((want) => want !== kind)
+              .map((want) => ({
+                some: { kind: "trade-offer", to: id, give, want } as const,
+                asks: { giveQuantity, wantQuantity: asked(want) },
+                says: says(said, `some ${unitsOf(want)}`),
+              })),
+          ];
+        });
+        return [...swaps, ...bought, ...sources].flatMap(({ some, asks, says }) => {
           const least = Object.fromEntries(Object.keys(asks).map((field) => [field, 1]));
           return decideTrade(act, { ...some, ...least }).ok
             ? [offer(some, says, VISITOR_COMMONS, { action: some }, asks)]

@@ -8,14 +8,17 @@ import type { ObjectId, SimTimeMs, WorldPersonaId } from "@clockgrove/contracts"
 import {
   createWorldState,
   decodeWorldScenario,
+  endPlotClaim,
   type Holder,
   OFFER_STANDS_MS,
+  parseVisitorAmountFact,
   reduceWorldEvent,
   type TradeSide,
   type WorldState,
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
+  applyVisitorAmountFact,
   applyVisitorTradeFact,
   decideVisitorTrade,
   type VisitorTradeAction,
@@ -134,7 +137,7 @@ function offered(room: Room, from: Holder, to: Holder, give: TradeSide, want: Tr
           ...("kind" in want && { wantQuantity: want.quantity }),
         }
       : {
-          ...{ kind: "trade-offer", tradeId: "swap", give, want, receiveObjectId: "hands" },
+          ...{ kind: "trade-offer", tradeId: "swap", give, want },
           ...(to.kind === "persona" ? { toPersonaId: id } : { toActorId: id }),
         },
   );
@@ -162,10 +165,7 @@ const SIDES = [
 it.each(PAIRS)("trades any held thing or amount between %s", async (_pair, from, to) => {
   const room = await roomOf(from, to);
   const before = [inHand(room.state, from), inHand(room.state, to)];
-  const accept = {
-    kind: "trade-accept",
-    ...(to.kind === "character" && { receiveObjectId: "hands" }),
-  };
+  const accept = { kind: "trade-accept" };
   for (const [give, want, mine, theirs] of SIDES) {
     const made = offered(room, from, to, give, want);
     // Nothing moves until it is accepted.
@@ -288,4 +288,165 @@ it("keeps a thing tied to another out of a trade until it is untied", async () =
   expect(decideVisitorTrade(policy, again, visitor("ben"), accept)).toMatchObject(tied);
   const settled = decideVisitorTrade(policy, made.state, visitor("ben"), accept);
   expect(settled.ok && holderOf(settled.state, "drum")).toEqual(BEN);
+});
+
+/** `state` with `more` in it, and `changed` for what it already had. */
+const having = (state: WorldState, more: readonly object[], changed: object = {}) =>
+  createWorldState({
+    ...state,
+    entities: [...state.entities, ...more].toSorted((a, b) =>
+      (a as { objectId: string }).objectId < (b as { objectId: string }).objectId ? -1 : 1,
+    ),
+    ...changed,
+  } as never);
+const near = { archetypeId: body.archetypeId, spaceId: body.spaceId, pose: body.pose };
+const ownedBy = (owner: Holder) => ({ ownership: { owner, by: "claim", since: 0n } });
+/** A store of `kind` on a resident, as they carry their food and water. */
+const store = (objectId: string, containerId: string, kind: string, quantity: number) => ({
+  ...{ objectId, ...near, resource: { kind, quantity } },
+  containment: { kind: "object", capacity: 50, containerId },
+});
+const stores = [
+  store("ann-food", "subject", "food", 9),
+  store("ann-water", "subject", "water", 1),
+  store("peer-food", "peer", "food", 1),
+  store("peer-water", "peer", "water", 9),
+];
+/** `state` with both residents carrying their stores. */
+const storing = (state: WorldState) =>
+  having(
+    createWorldState({
+      ...state,
+      entities: state.entities.map((entity) =>
+        entity.needs ? { ...entity, containment: { kind: "object", capacity: 100 } } : entity,
+      ),
+    } as never),
+    stores,
+  );
+const holds = (state: WorldState, id: string) =>
+  state.entities.find(({ objectId }) => objectId === id)?.resource?.quantity;
+const FOOD = { objectId: "ann-food", kind: "food", quantity: 4 };
+const WATER = { objectId: "peer-water", kind: "water", quantity: 3 };
+
+it("passes all that is in a bag that is handed over, and nothing of a third's", async () => {
+  const room = await roomOf(ANN, PEER);
+  /** A bag of `who`'s, with two cups in it, the second of them `whose`. */
+  const bagOf = (who: Holder, whose: Holder) => [
+    {
+      ...{ objectId: "bag", ...near, heldBy: who, ...ownedBy(who) },
+      containment: { kind: "object", capacity: 4 },
+    },
+    ...[who, whose].map((owner, at) => ({
+      ...{ objectId: `cup-${at}`, ...near, ...ownedBy(owner) },
+      containment: { kind: "object", capacity: 1, containerId: "bag" },
+    })),
+  ];
+  // Two players act here, so what is one's is kept from the others.
+  const visitors = ["ada", "ben"].map((personaId) => ({
+    ...{ principalId: personaId, worldMembershipId: `${personaId}-member`, personaId },
+    ...{ spaceId: body.spaceId, placedBy: "joined", turn: 1, discoveries: [], crossings: [] },
+  }));
+  const settle = (whose: Holder) => {
+    const state = having(room.state, bagOf(ANN, whose), { visitors });
+    const made = offered({ ...room, state }, ANN, PEER, { objectId: "bag" }, HAT);
+    return act(room, made.state!, PEER, { kind: "trade-accept", tradeId: "swap" });
+  };
+  const own = settle(ANN);
+  const owners = ["bag", "cup-0", "cup-1"].map(
+    (id) => own.state!.entities.find(({ objectId }) => objectId === id)!.ownership!.owner,
+  );
+  expect(owners).toEqual([PEER, PEER, PEER]);
+  expect(settle(ADA)).toEqual({ refused: "ownership.consent@1" });
+  // It may go back to the one whose it is.
+  expect(settle(PEER).events).toEqual(["trade.settled"]);
+});
+
+it("settles food for water between two residents' stores as one event", async () => {
+  const room = await roomOf(ANN, PEER);
+  const state = storing(room.state);
+  const made = act(room, state, ANN, {
+    ...{ kind: "trade-offer", tradeId: "swap", toActorId: "peer" },
+    ...{ give: FOOD, receiveObjectId: "ann-water", want: WATER },
+  });
+  const accept = { kind: "trade-accept", tradeId: "swap", receiveObjectId: "peer-food" };
+  expect(made.refused).toBeUndefined();
+  const settled = act(room, made.state!, PEER, accept);
+  expect(settled.events).toEqual(["trade.settled"]);
+  expect(stores.map(({ objectId }) => holds(settled.state!, objectId))).toEqual([5, 4, 5, 6]);
+});
+
+it("takes an amount into the store it names, whatever its id, unless that store is handed over", async () => {
+  const room = await roomOf(ANN, PEER);
+  const purse = {
+    objectId: "hands",
+    ...near,
+    heldBy: ANN,
+    resource: { kind: "coin", quantity: 3 },
+  };
+  const state = having(room.state, [{ ...purse, containment: { kind: "object", capacity: 50 } }]);
+  const offer = { kind: "trade-offer", tradeId: "swap", toActorId: "peer", want: COINS };
+  const settle = (give: object) => {
+    const made = act(room, state, ANN, { ...offer, give, receiveObjectId: "hands" });
+    return act(room, made.state!, PEER, { kind: "trade-accept", tradeId: "swap" });
+  };
+  const settled = settle(DRUM);
+  expect(holds(settled.state!, "hands")).toBe(8);
+  expect(inHand(settled.state!, PEER)).toEqual(["7 coin", "drum", "hat"]);
+  expect(settle({ objectId: "hands" })).toEqual({ refused: expect.stringMatching(/^trade\./u) });
+});
+
+it("ends an offer of a store's food for a thing in a hand once the food runs short", async () => {
+  const room = await roomOf(ANN, PEER);
+  const offer = { kind: "trade-offer", tradeId: "swap", toActorId: "peer", give: FOOD };
+  const lapsed = (more: object) => {
+    const made = act(room, storing(room.state), ANN, { ...offer, ...more });
+    const short = createWorldState({
+      ...made.state!,
+      entities: made.state!.entities.map((entity) =>
+        entity.objectId === "ann-food"
+          ? { ...entity, resource: { ...entity.resource!, quantity: 3 } }
+          : entity,
+      ),
+    });
+    const soon = (short.simulationTime + 1n) as SimTimeMs;
+    return pass(room, short, soon).events.filter(({ type }) => type === "trade.lapsed").length;
+  };
+  expect(lapsed({ want: HAT })).toBe(1);
+  // From store to store it stands, for such stores fill again.
+  expect(lapsed({ want: WATER, receiveObjectId: "ann-water" })).toBe(0);
+});
+
+it("lets a visitor name which of two piles they trade from", async () => {
+  const room = await roomOf(ADA, BEN);
+  const twigs = { objectId: "twigs", ...near, heldBy: ADA, resource: { kind: "log", quantity: 3 } };
+  const state = having(room.state, [{ ...twigs, containment: { kind: "object", capacity: 1 } }]);
+  const swap = { kind: "trade-offer", to: "ben", giveQuantity: 2, want: "hat" };
+  const from = (give: string) => act(room, state, ADA, { ...swap, give }).state!.trades![0]!.give;
+  expect(from("log")).toMatchObject({ objectId: "logs", quantity: 2 });
+  expect(from("twigs")).toEqual({ objectId: "twigs", kind: "log", quantity: 2 });
+  const made = act(room, state, ADA, { ...swap, give: "twigs" });
+  const { tradeId } = made.state!.trades![0]!;
+  const settled = act(room, made.state!, BEN, { kind: "trade-accept", tradeId });
+  expect([holds(settled.state!, "logs"), holds(settled.state!, "twigs")]).toEqual([20, 1]);
+});
+
+it("replays how a journal from before offers lapsed settled and dropped them", async () => {
+  const room = await roomOf(ADA, BEN);
+  const made = offered(room, ADA, BEN, LOGS, COINS) as { state: WorldState };
+  const [open] = made.state.trades!;
+  // A trade by hand was recorded as a change of amounts that names the offer it settled.
+  const fact = parseVisitorAmountFact({
+    ...{ action: "amounts", personaId: "ben", changes: [], tradeId: open!.tradeId },
+  })!;
+  expect(applyVisitorAmountFact(made.state, fact).trades).toEqual([]);
+  expect(() => applyVisitorAmountFact(room.state, fact)).toThrow("unknown offer");
+
+  // The end of a claim took its holder's offers of food or water with it, and no others.
+  const plots = [{ plotId: "bed", grants: [], holderPersonaId: "ada" }];
+  const poured = { ...open!, tradeId: "poured", give: { ...FOOD } };
+  const before = { ...made.state, plots, trades: [open!, poured] } as unknown as WorldState;
+  const left = (offersStand: boolean) =>
+    endPlotClaim(before, "bed", "plant", "stays", offersStand).trades!.map((one) => one.tradeId);
+  expect(left(false)).toEqual([open!.tradeId]);
+  expect(left(true)).toEqual([open!.tradeId, "poured"]);
 });

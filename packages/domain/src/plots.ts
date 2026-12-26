@@ -2,6 +2,7 @@
 
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import { z } from "zod";
+import { isBuiltInKind } from "./amounts.js";
 import {
   type ClaimLapsedPayload,
   type ClaimTerm,
@@ -169,6 +170,8 @@ type VisitorPlotAct =
       standing: PlotStanding;
       /** The growth integration a restart settles first; null when settled or when it stays. */
       growth: GrowthIntegration | null;
+      /** `endPlotClaim`. */
+      offersStand?: true;
     }>
   | Readonly<{
       action: "plot-allow";
@@ -486,13 +489,18 @@ export function plotsHeldBy(
 /**
  * The sections of `state` after the claim on a plot ends: nobody holds it or helps on it, and under
  * `restarts` its settled plant loses its food and grows again from its first stage. The can, basket
- * and seed store keep what they hold. An open offer that needed them lapses next (`trade.lapsed`).
+ * and seed store keep what they hold.
+ *
+ * With `offersStand`, its visitor's open offers outlast it, and each it leaves without its goods ends by
+ * its own `trade.lapsed`. A journal from before offers lapsed does not say so: there the end of the claim
+ * took every offer of theirs in which food or water went either way.
  */
 export function endPlotClaim(
   state: WorldState,
   plotId: string,
   plantId: string,
   standing: PlotStanding,
+  offersStand: boolean,
 ): WorldState {
   const cursor = state.plots?.find((entry) => entry.plotId === plotId);
   if (cursor === undefined) throw new EnvironmentValidationError("plotId", "unknown plot");
@@ -515,6 +523,20 @@ export function endPlotClaim(
           }
         : entry,
     ),
+    ...(offersStand || state.trades === undefined || holderPersonaId === undefined
+      ? {}
+      : {
+          trades: state.trades.filter(
+            (offer) =>
+              !(
+                ("personaId" in offer && offer.personaId === holderPersonaId) ||
+                ("toPersonaId" in offer && offer.toPersonaId === holderPersonaId)
+              ) ||
+              ![offer.give, offer.want].some(
+                (side) => "kind" in side && isBuiltInKind((side as { readonly kind: string }).kind),
+              ),
+          ),
+        }),
   };
   if (standing === "stays") return next;
   const ecology = state.ecology;

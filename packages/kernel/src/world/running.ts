@@ -126,7 +126,7 @@ import {
   wellbeingAt,
 } from "./continuous.js";
 import { advanceElements, elementScene, worldElementRules } from "./elements.js";
-import { handlerTypes, REPEATABLE_MOVING_TYPES, spentBy } from "./events.js";
+import { handlerTypes, spentBy } from "./events.js";
 import { executing, needRoom, thingsInWorld } from "./executing.js";
 import { tradesEnding } from "./held-trades.js";
 import type {
@@ -394,15 +394,18 @@ export function runWorld(
         if (armedDue === undefined || change.dueAt < armedDue) armedDue = change.dueAt;
       }
     }
-    if (REPEATABLE_MOVING_TYPES.has(event.type)) {
-      const spent = objectsOf(before, spentBy(event) ?? "");
-      // What a used-up amount held takes its place, so all of it must be on the place.
-      if (
-        spent?.made &&
-        objectsOf(after, spent.objectId) === undefined &&
-        executing.place?.elsewhere.names(spent.objectId)
-      )
-        needRoom(spent.spaceId);
+    const spentIds = spentBy(event);
+    if (spentIds.length > 0) {
+      for (const id of spentIds) {
+        const spent = objectsOf(before, id);
+        // What a used-up amount held takes its place, so all of it must be on the place.
+        if (
+          spent?.made &&
+          objectsOf(after, spent.objectId) === undefined &&
+          executing.place?.elsewhere.names(spent.objectId)
+        )
+          needRoom(spent.spaceId);
+      }
       for (const { id } of spentDwells(schedules, before, after)) {
         schedules = cancelSchedule(schedules, id);
         scheduleMutations.push(Object.freeze({ kind: "cancel", scheduleId: id }));

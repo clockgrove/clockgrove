@@ -35,7 +35,6 @@ import {
   claimOn,
   compareUtf16,
   cropSpent,
-  HANDS,
   hasSay,
   isBuiltInKind,
   isTradeAmount,
@@ -619,8 +618,10 @@ function commandFieldHint(type: string): string {
   if (type === "trade.offer") {
     const goods =
       '<{"objectId","kind","quantity"} for some of what it holds, or {"objectId"} for a whole thing>';
-    return `"tradeId":<a new id>,"actorId":<your own id>,"give":${goods},"receiveObjectId":<a store of yours, or "${HANDS}" to take it by hand>,"toActorId":<who you offer it to>,"want":${goods}`;
+    return `"tradeId":<a new id>,"actorId":<your own id>,"give":${goods},"receiveObjectId":<a store of yours to take food or water into; leave out to take it by hand>,"toActorId":<the resident you offer it to; for a visitor give "toPersonaId":<their id> instead>,"want":${goods}`;
   }
+  if (type === "trade.accept")
+    return '"tradeId":<an offer made to you>,"actorId":<your own id>,"receiveObjectId":<a store of yours to take food or water into; leave out to take it by hand>';
   if (type === "plot.grant")
     return `"plotId":<your plot id>,"actorId":<your own id>,"granteeActorId":<helper actor id>,"uses":[<any of ${PLOT_USES.join(", ")}; none revokes>]`;
   if (type === "social.lead" || type === "social.invite")
@@ -631,10 +632,13 @@ function commandFieldHint(type: string): string {
     return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>,"placeId":<place object id; only with is-at>,"topic":<instruction topic>,"learningGoal":<learning goal>,"evidence":[<source event id>]`;
   if (type === "social.tell")
     return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>,"placeId":<place object id; only with is-at>`;
-  const { "trade.offer": _offer, ...contained } = CONTAINMENT_PAYLOAD_SCHEMAS;
+  const {
+    "trade.offer": _offer,
+    "trade.accept": _accept,
+    ...contained
+  } = CONTAINMENT_PAYLOAD_SCHEMAS;
   const schemas: Readonly<Record<string, z.ZodReadonly<z.ZodObject>>> = {
     ...contained,
-    "trade.accept": TRADE_PAYLOAD_SCHEMAS["trade.accept"],
     "trade.decline": TRADE_PAYLOAD_SCHEMAS["trade.decline"],
     "trade.withdraw": TRADE_PAYLOAD_SCHEMAS["trade.withdraw"],
   };
@@ -1243,6 +1247,7 @@ export function actorWorldCommand(
             call.type === "social.wait" ||
             call.type === "social.refuse" ||
             call.type === "social.demonstrate" ||
+            call.type === "trade.offer" ||
             call.type === "trade.accept" ||
             call.type === "trade.decline" ||
             call.type === "trade.withdraw" ||

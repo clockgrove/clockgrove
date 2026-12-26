@@ -222,6 +222,20 @@ function factEvents(payload: FactPayload, offers: ReadonlyMap<string, Offer>): A
   }
 }
 
+/** A kernel event as the report reads it, with what a settled trade poured told as transfers of their own. */
+function withPoured(event: AwayReportEvent): readonly AwayReportEvent[] {
+  const { moves } = (event.type === "trade.settled" ? event.payload : {}) as {
+    readonly moves?: TradeMoves;
+  };
+  const { simulationTime } = event;
+  const poured = moves?.changes.flatMap(({ type, payload }) =>
+    type === "resource.transferred" ? [{ type, simulationTime, payload }] : [],
+  );
+  if (!poured) return [event];
+  const { moves: _moves, ...settled } = event.payload as Record<string, unknown>;
+  return [...poured, { ...event, payload: settled }];
+}
+
 /** The payload fields the away report names a party by, and those it names a holder by. */
 const PARTY_FIELDS = [
   "actorId",
@@ -584,14 +598,16 @@ export async function readVisitorPlot(
       typeof offerer === "string"
         ? offerFacts.get(String(payload?.tradeId))
         : undefined;
-    events.push({
-      type: kernel.type,
-      payload:
-        offer === undefined
-          ? kernel.payload
-          : { ...payload, offererReceiveObjectId: offer.receiveObjectId },
-      simulationTime: BigInt(kernel.simulationTime),
-    });
+    events.push(
+      ...withPoured({
+        type: kernel.type,
+        payload:
+          offer === undefined
+            ? kernel.payload
+            : { ...payload, offererReceiveObjectId: offer.receiveObjectId },
+        simulationTime: BigInt(kernel.simulationTime),
+      }),
+    );
   }
   // Every party and holder a line may name, named as visitors may know it: a visitor by its public
   // name, a thing or grower the author shows visitors by its public name, the plot's own things by

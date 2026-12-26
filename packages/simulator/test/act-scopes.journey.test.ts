@@ -840,7 +840,6 @@ it("lapses claims on the crops and rooms they are on, and ends a plot's helpers 
     personaId: "ada",
     toPersonaId: "ben",
     give: goods("log", "stack"),
-    receiveObjectId: "hands",
     want: goods("fence", "ball"),
     deadline: born.simulationTime + 24n * HOUR,
   };

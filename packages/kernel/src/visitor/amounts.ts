@@ -12,6 +12,7 @@ import {
   changeAmounts,
   countInWords,
   createWorldState,
+  DomainValidationError,
   type VisitorAmountFact,
   type WorldBehaviorPolicy,
   type WorldEntity,
@@ -241,8 +242,17 @@ export type VisitorAmountDecision =
 
 /** Applies a recorded change of amounts by a visitor; revision and time stay as they were. */
 export function applyVisitorAmountFact(state: WorldState, fact: VisitorAmountFact): WorldState {
+  const { tradeId, passes = [] } = fact;
   const changed = fact.changes.reduce((at, change) => changeAmounts(at, change), state);
-  return createWorldState((fact.passes ?? []).reduce(applyOwnershipPass, changed));
+  const next = passes.reduce(applyOwnershipPass, changed);
+  if (tradeId === undefined) return createWorldState(next);
+  // Trades by hand were once recorded so, and replay as they were settled.
+  if (!state.trades?.some((open) => open.tradeId === tradeId))
+    throw new DomainValidationError("fact.tradeId", "unknown offer");
+  return createWorldState({
+    ...next,
+    trades: state.trades.filter((open) => open.tradeId !== tradeId),
+  });
 }
 
 /** The decision that makes `changes` and then puts things in `hands`. */

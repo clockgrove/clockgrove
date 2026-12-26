@@ -5,7 +5,6 @@ import {
   type ContainmentPayload,
   createWorldState,
   DomainValidationError,
-  HANDS,
   type Holder,
   isBuiltInKind,
   isTradeAmount,
@@ -16,6 +15,7 @@ import {
   type TradeAcceptPayload,
   type TradeAmount,
   type TradeDeclinePayload,
+  type TradeMoves,
   type TradeOffer,
   type TradeOfferPayload,
   type TradeSide,
@@ -147,8 +147,8 @@ function tradeRefusal(
   /** Whether a side is something its giver has: an amount in a store of theirs, or by hand. */
   const has = (who: Holder, side: TradeSide) => tradeGoods(policy, state, who, side) !== undefined;
   /** Whether `who` could take the side into `intoId`: a store of its kind, or a hand. */
-  const takes = (who: Holder, side: TradeSide, intoId: string) =>
-    intoId === HANDS
+  const takes = (who: Holder, side: TradeSide, intoId: string | undefined) =>
+    intoId === undefined
       ? !isTradeAmount(side) || amountKind(policy, side.kind) !== undefined
       : isTradeAmount(side) && has(who, { ...side, objectId: intoId });
   const p = payload as TradeOfferPayload &
@@ -214,15 +214,20 @@ function tradeRefusal(
     return refuse(`${at}.${side}.objectId`, "holder");
   }
   // Both sides are poured from store to store.
-  if (!isTradeAmount(open.give) || !isTradeAmount(open.want))
+  const { receiveObjectId } = open;
+  if (
+    !isTradeAmount(open.give) ||
+    !isTradeAmount(open.want) ||
+    receiveObjectId === undefined ||
+    p.receiveObjectId === undefined
+  )
     return refuse(`${at}.give.objectId`, "holder");
   if (isVisitorTradeOffer(open)) {
     // A visitor's goods are its plot's can and basket, still in place, where its plot grows.
     const give = visitorTradeHolder(policy, state, open.personaId, open.give.kind);
     const receive = visitorTradeHolder(policy, state, open.personaId, open.want.kind);
     if (give?.objectId !== open.give.objectId) return refuse(`${at}.give.objectId`, "holder");
-    if (receive?.objectId !== open.receiveObjectId)
-      return refuse(`${at}.receiveObjectId`, "holder");
+    if (receive?.objectId !== receiveObjectId) return refuse(`${at}.receiveObjectId`, "holder");
     if (give.spaceId !== actor.spaceId) return refuse("payload.actorId", "reach");
   } else {
     const offerer = trader(open.actorId);
@@ -230,19 +235,14 @@ function tradeRefusal(
     if (offerer.spaceId !== actor.spaceId) return refuse("payload.actorId", "reach");
     if (!holds(open.give.objectId, open.actorId, open.give.kind))
       return refuse(`${at}.give.objectId`, "holder");
-    if (!holds(open.receiveObjectId, open.actorId, open.want.kind))
+    if (!holds(receiveObjectId, open.actorId, open.want.kind))
       return refuse(`${at}.receiveObjectId`, "holder");
   }
   if (!holds(open.want.objectId, p.actorId, open.want.kind))
     return refuse(`${at}.want.objectId`, "holder");
   if (!holds(p.receiveObjectId, p.actorId, open.give.kind))
     return refuse("payload.receiveObjectId", "holder");
-  const [give, want] = tradeTransfers(
-    open.give,
-    open.want,
-    open.receiveObjectId,
-    p.receiveObjectId,
-  );
+  const [give, want] = tradeTransfers(open.give, open.want, receiveObjectId, p.receiveObjectId);
   if (transferBatchPath(state, give) !== undefined)
     return refuse("payload.receiveObjectId", "holder");
   if (transferAvailablePath(state, give) !== undefined)
@@ -266,9 +266,29 @@ function tradeRefusal(
     ? undefined
     : refuse(`${at}.want.quantity`, "quantity");
 }
+/** All that accepting `open` moves, for a command whose checks have passed. */
+function settlement(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  open: TradeOffer,
+  receiveObjectId: string | undefined,
+  spaceId: string,
+): TradeMoves | undefined {
+  if (movesHands(state, open, receiveObjectId)) {
+    const settled = settleByHand({ policy, state, open, receiveObjectId, spaceId });
+    return settled.ok ? settled.moves : undefined;
+  }
+  const { give, want, receiveObjectId: into } = open;
+  if (!isTradeAmount(give) || !isTradeAmount(want) || !into || !receiveObjectId) return undefined;
+  const changes = tradeTransfers(give, want, into, receiveObjectId).map(
+    ({ schemaVersion: _version, ...payload }) =>
+      ({ type: "resource.transferred", payload }) as TradeMoves["changes"][number],
+  );
+  return { changes, hands: [] };
+}
 /**
- * `trades.journaled@1`: every trade event was allowed where it was journaled, and a settlement
- * follows exactly the two transfers its offer and receiving holder name.
+ * `trades.journaled@1`: every trade event was allowed where it was journaled, and a settlement moved
+ * exactly what its offer and receiving holder name.
  */
 function tradeJournalDisagreement(
   initial: WorldState,
@@ -287,10 +307,8 @@ function tradeJournalDisagreement(
         : "state.trades";
   const mismatch = tradeDisagreement(policy, final);
   if (mismatch !== undefined) return mismatch;
-  const states: WorldState[] = [];
   let state = initial;
   for (const [index, event] of events.entries()) {
-    states.push(state);
     const actor = event.attribution.effectiveActorId;
     let problem: string | undefined;
     if (event.type === "trade.offered" || event.type === "trade.withdrawn") {
@@ -312,7 +330,7 @@ function tradeJournalDisagreement(
       );
       if (canonicalSerialize(ends ?? null) !== canonicalSerialize(event.payload))
         problem = "payload.tradeId";
-    } else if (event.type === "trade.settled" && event.payload.moves !== undefined) {
+    } else if (event.type === "trade.settled") {
       const { tradeId, actorId, receiveObjectId, moves, ...offerer } = event.payload;
       const open = state.trades?.find((entry) => entry.tradeId === tradeId);
       const command = { schemaVersion: 1, tradeId, actorId, receiveObjectId };
@@ -321,39 +339,9 @@ function tradeJournalDisagreement(
         problem ??= "payload.tradeId";
       else if (problem === undefined) {
         const spaceId = state.entities.find((entry) => entry.objectId === actorId)!.spaceId;
-        const settled = settleByHand({ policy, state, open, receiveObjectId, spaceId });
-        if (!settled.ok || canonicalSerialize(settled.moves) !== canonicalSerialize(moves))
+        const settled = settlement(policy, state, open, receiveObjectId, spaceId);
+        if (canonicalSerialize(settled ?? null) !== canonicalSerialize(moves ?? null))
           problem = "payload.moves";
-      }
-    } else if (event.type === "trade.settled") {
-      const start = states[index - 2];
-      const open = start?.trades?.find((entry) => entry.tradeId === event.payload.tradeId);
-      const { tradeId, actorId, receiveObjectId } = event.payload;
-      const accepted = { tradeId, actorId, receiveObjectId };
-      const offerer =
-        "offererActorId" in event.payload
-          ? event.payload.offererActorId
-          : event.payload.offererPersonaId;
-      problem =
-        start === undefined ||
-        open === undefined ||
-        (isVisitorTradeOffer(open) ? open.personaId : open.actorId) !== offerer
-          ? "payload.tradeId"
-          : tradeRefusal(start, policy, "trade.accept", { schemaVersion: 1, ...accepted }, actor)
-              ?.path;
-      const expected =
-        open === undefined || !isTradeAmount(open.give) || !isTradeAmount(open.want)
-          ? []
-          : tradeTransfers(open.give, open.want, open.receiveObjectId, receiveObjectId);
-      if (expected.length === 0) problem ??= "payload.moves";
-      for (const [offset, transfer] of expected.entries()) {
-        const journaled = events[index - 2 + offset]!;
-        if (
-          journaled.type !== "resource.transferred" ||
-          canonicalSerialize(journaled.attribution) !== canonicalSerialize(event.attribution) ||
-          canonicalSerialize(journaled.payload) !== canonicalSerialize(withoutVersion(transfer))
-        )
-          problem ??= "type";
       }
     }
     if (problem !== undefined) return `events[${index}].${problem}`;
@@ -374,7 +362,10 @@ export type VisitorTradeAction =
       readonly kind: "trade-offer";
       /** A grower's actor id or another visitor's persona id. */
       readonly to: string;
-      /** With a quantity, a kind: food, water or a declared one. Without, a whole thing they hold. */
+      /**
+       * With a quantity, a kind (food, water or a declared one), or the thing of theirs that holds it.
+       * Without, a whole thing they hold.
+       */
       readonly give: string;
       readonly giveQuantity?: number;
       readonly want: string;
@@ -573,55 +564,69 @@ function offerFromHands(
   me: Holder,
   party: string | undefined,
 ): VisitorTradeFact | Refusal {
-  for (const [kind, quantity] of [
-    [give, giveQuantity],
-    [want, wantQuantity],
+  /** What an amount is named by: its kind, or else the very thing that holds it. */
+  const amountOf = (named: string) => {
+    if (isBuiltInKind(named) || amountKind(policy, named)) return { kind: named };
+    const objectId = thingOf(named);
+    const kind = objectId && entityOf(state, objectId)?.resource?.kind;
+    return { objectId, kind: kind || undefined };
+  };
+  const [gives, wants] = [amountOf(give), amountOf(want)];
+  for (const [named, { kind }, quantity] of [
+    [give, gives, giveQuantity],
+    [want, wants, wantQuantity],
   ] as const) {
     if (quantity === undefined) continue;
-    if (!isBuiltInKind(kind) && amountKind(policy, kind) === undefined)
-      return refuse("unknown-kind", `Nobody here knows what ${kind} is.`);
+    if (kind === undefined) return refuse("unknown-kind", `Nobody here knows what ${named} is.`);
     if (!wholeNumber(quantity))
       return refuse("invalid-quantity", "Give and ask for whole numbers of at least one.");
   }
   /** What `who` has of a side: the named thing whole, or where they have some of the kind. */
-  const goods = (who: Holder, named: string, quantity: number | undefined) => {
-    const objectId = quantity === undefined ? thingOf(named) : storeOf(policy, state, who, named);
+  const goods = (
+    who: Holder,
+    named: string,
+    { kind, objectId: source }: ReturnType<typeof amountOf>,
+    quantity: number | undefined,
+  ) => {
+    const objectId =
+      quantity === undefined ? thingOf(named) : (source ?? storeOf(policy, state, who, kind!));
     if (objectId === undefined) return undefined;
     const side = {
       objectId,
-      ...(quantity !== undefined && { kind: named, quantity }),
+      ...(quantity !== undefined && { kind, quantity }),
     } as TradeSide;
     const thing = tradeGoods(policy, state, who, side);
     return thing && { side, thing };
   };
-  const mine = goods(me, give, giveQuantity);
-  const receive =
-    wantQuantity === undefined || !isBuiltInKind(want) ? HANDS : storeOf(policy, state, me, want);
-  if (mine === undefined && giveQuantity === undefined)
+  const mine = goods(me, give, gives, giveQuantity);
+  const [giveKind, wantKind] = [gives.kind ?? give, wants.kind ?? want];
+  const intoStore = wantQuantity !== undefined && isBuiltInKind(wantKind);
+  const receive = intoStore ? storeOf(policy, state, me, wantKind) : undefined;
+  if (mine === undefined && (giveQuantity === undefined || gives.objectId !== undefined))
     return refuse("short", "You are not holding that, or it is not yours to hand over.");
-  if (mine === undefined && isBuiltInKind(give)) return NO_PLOT;
-  if (receive === undefined) return NO_STORE;
+  if (mine === undefined && isBuiltInKind(giveKind)) return NO_PLOT;
+  if (intoStore && receive === undefined) return NO_STORE;
   const count = mine?.thing.resource?.quantity ?? 0;
   if (mine === undefined || (giveQuantity !== undefined && count < giveQuantity))
-    return refuse("short", `You have less than ${giveQuantity} ${give} to give.`);
+    return refuse("short", `You have less than ${giveQuantity} ${giveKind} to give.`);
   const { objectId, spaceId: at } = mine.thing;
   if (at !== spaceId) return refuse("not-here", "What you offer is not here.");
   if (
     giveQuantity !== undefined &&
-    amountKind(policy, give)?.splits === false &&
+    amountKind(policy, giveKind)?.splits === false &&
     count !== giveQuantity
   )
-    return refuse("invalid-quantity", `The ${give} go all together or not at all.`);
-  const poured = giveQuantity !== undefined && isBuiltInKind(give);
+    return refuse("invalid-quantity", `The ${giveKind} go all together or not at all.`);
+  const poured = giveQuantity !== undefined && isBuiltInKind(giveKind);
   const to = party === undefined ? undefined : tradeHolder(state, party);
   if (to !== undefined && !poured && keptFromTrade(map, state, objectId, me, to))
     return refuse(
       "not-yours",
-      `The ${giveQuantity === undefined ? "thing" : give} you hold is another's, who has not said you may.`,
+      `The ${giveQuantity === undefined ? "thing" : giveKind} you hold is another's, who has not said you may.`,
     );
   const unknown = refuse(
     "unknown-party",
-    `Nobody of that name here has ${wantQuantity === undefined ? "that" : want} to trade.`,
+    `Nobody of that name here has ${wantQuantity === undefined ? "that" : wantKind} to trade.`,
   );
   if (to === undefined || party === personaId) return unknown;
   // Only now are the offerer's roles known; whoever accepts asks again for the rest.
@@ -631,11 +636,11 @@ function offerFromHands(
   const denied =
     map && !poured && givingDenial(map, state, { ...visitor, presentPersonas: [] }, objectId, to);
   if (denied) return refuse("policy-denied", denied);
-  const theirs = goods(to, want, wantQuantity);
+  const theirs = goods(to, want, wants, wantQuantity);
   if (theirs === undefined || theirs.thing.spaceId !== spaceId) return unknown;
   return offered(state, personaId, to, {
     give: mine.side,
-    receiveObjectId: receive,
+    ...(receive !== undefined && { receiveObjectId: receive }),
     want: theirs.side,
   });
 }
@@ -661,18 +666,17 @@ function accept(
   const { personaId } = visitor;
   const { give: gives, want: wants } = open;
   const self = tradeParties(open).to;
-  const into =
-    isTradeAmount(gives) && isBuiltInKind(gives.kind)
-      ? storeOf(policy, state, self, gives.kind)
-      : HANDS;
+  const intoStore = isTradeAmount(gives) && isBuiltInKind(gives.kind);
+  const into = intoStore ? storeOf(policy, state, self, gives.kind) : undefined;
   if (!isVisitorTradeOffer(open) && grower(state, open.actorId)?.movement?.status === "active")
     return refuse("out-of-reach", "They are out walking; accept when they stop.");
   if (
     !isTradeAmount(gives) ||
     !isTradeAmount(wants) ||
+    !intoStore ||
     (into !== undefined && movesHands(state, open, into))
   ) {
-    if (into === undefined) return NO_STORE;
+    if (intoStore && into === undefined) return NO_STORE;
     const { spaceId, policy: map, roles } = visitor;
     const asked = {
       policy,
@@ -689,7 +693,7 @@ function accept(
           action: "trade-accept",
           personaId,
           tradeId: open.tradeId,
-          receiveObjectId: into,
+          ...(into !== undefined && { receiveObjectId: into }),
           moves: settled.moves,
         }
       : refuse(settled.code, settled.reason);
@@ -706,10 +710,11 @@ function accept(
       ? visitorTradeHolder(policy, state, open.personaId, kind)
       : grower(state, open.actorId) && heldBy(state, objectId, open.actorId);
   const give = holder(gives.kind, gives.objectId);
-  const theirs = holder(wants.kind, open.receiveObjectId);
+  const store = open.receiveObjectId!;
+  const theirs = holder(wants.kind, store);
   if (
     give?.objectId !== gives.objectId ||
-    theirs?.objectId !== open.receiveObjectId ||
+    theirs?.objectId !== store ||
     mine.objectId !== wants.objectId
   )
     return refuse("short", "The goods this offer names are no longer where they were.");
@@ -726,7 +731,7 @@ function accept(
     return refuse("not-yours", `The ${gives.kind} is not theirs to trade.`);
   if (give.spaceId !== mine.spaceId)
     return refuse("out-of-reach", "They are not where your plot grows.");
-  const [outward, back] = tradeTransfers(gives, wants, open.receiveObjectId, receive.objectId);
+  const [outward, back] = tradeTransfers(gives, wants, store, receive.objectId);
   if (transferAvailablePath(state, outward) !== undefined)
     return refuse("short", `They no longer have ${gives.quantity} ${gives.kind} to give.`);
   if (transferAvailablePath(state, back) !== undefined)
@@ -853,7 +858,13 @@ export function applyVisitorTradeFact(state: WorldState, fact: VisitorTradeFact)
     try {
       const { give, want, receiveObjectId } = open;
       if (fact.moves !== undefined) next = applyTradeMoves(next, fact.moves);
-      else if (!isTradeAmount(give) || !isTradeAmount(want)) fail("moves", "nothing moves");
+      else if (
+        !isTradeAmount(give) ||
+        !isTradeAmount(want) ||
+        receiveObjectId === undefined ||
+        fact.receiveObjectId === undefined
+      )
+        fail("moves", "nothing moves");
       else
         for (const transfer of tradeTransfers(give, want, receiveObjectId, fact.receiveObjectId))
           next = applyTransfer(next, fact.personaId, transfer);
@@ -898,27 +909,18 @@ const tradeActs: WorldActs = {
     },
     "trade.accept": {
       scope: acceptScope,
-      emits: ["resource.transferred", "trade.settled"],
+      emits: ["trade.settled"],
       bringsDecisionsForward: true,
       run: ({ state, input, payload, emit, find }) => {
         const p = payload as TradeAcceptPayload;
         const open = state.trades!.find((entry) => entry.tradeId === p.tradeId)!;
         const { tradeId, actorId, receiveObjectId } = p;
-        const settled = { tradeId, actorId, ...offererOf(open), receiveObjectId };
-        const { give, want } = open;
-        if (movesHands(state, open, receiveObjectId)) {
-          const { policy } = input.pack.pack;
-          const { spaceId } = find(actorId);
-          const decided = settleByHand({ policy, state, open, receiveObjectId, spaceId });
-          if (!decided.ok) throw new RangeError("an accepted trade settles");
-          emit({ type: "trade.settled", payload: { ...settled, moves: decided.moves } });
-          return;
-        }
-        if (!isTradeAmount(give) || !isTradeAmount(want))
-          throw new RangeError("whole things change hands");
-        for (const transfer of tradeTransfers(give, want, open.receiveObjectId, receiveObjectId))
-          emit({ type: "resource.transferred", payload: withoutVersion(transfer) });
-        emit({ type: "trade.settled", payload: settled });
+        const { policy } = input.pack.pack;
+        const moves = settlement(policy, state, open, receiveObjectId, find(actorId).spaceId);
+        if (moves === undefined) throw new RangeError("an accepted trade settles");
+        const settled = { tradeId, actorId, ...offererOf(open) };
+        const into = receiveObjectId === undefined ? {} : { receiveObjectId };
+        emit({ type: "trade.settled", payload: { ...settled, ...into, moves } });
       },
     },
   },

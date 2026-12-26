@@ -167,17 +167,21 @@ export const REPEATABLE_MOVING_TYPES: ReadonlySet<string> = new Set([
   "resource.transferred",
   "amount.settled",
 ]);
-/** The holder one of those events takes units from, when it takes any. */
-export function spentBy(event: WorldEvent): ObjectId | undefined {
-  switch (event.type) {
-    case "resource.transferred":
-      return event.payload.fromObjectId;
-    case "resource.consumed":
-    case "amount.settled":
-      return event.payload.objectId;
-    default:
-      return undefined;
-  }
+/** What an event pours from one holder into another: a transfer, or each of a settled trade's. */
+export function pouredBy(
+  event: WorldEvent,
+): readonly Extract<WorldEvent, { type: "resource.transferred" }>["payload"][] {
+  if (event.type === "resource.transferred") return [event.payload];
+  if (event.type !== "trade.settled") return [];
+  return (event.payload.moves?.changes ?? []).flatMap((change) =>
+    change.type === "resource.transferred" ? [change.payload] : [],
+  );
+}
+/** The holders an event of the world's time or of a resident's work takes units from. */
+export function spentBy(event: WorldEvent): readonly ObjectId[] {
+  if (event.type === "resource.consumed" || event.type === "amount.settled")
+    return [event.payload.objectId as ObjectId];
+  return pouredBy(event).map(({ fromObjectId }) => fromObjectId);
 }
 /** The movement events that begin, change or end one mover's movement (not its crossings). */
 export const MOVEMENT_LIFECYCLE_TYPES: ReadonlySet<string> = new Set([

@@ -3,10 +3,12 @@ import {
   type AmountChange,
   amountKind,
   applyTradeMoves,
-  HANDS,
+  goesWhole,
   type Holder,
+  handedOver,
   isBuiltInKind,
   isTradeAmount,
+  offererStore,
   passedAlong,
   sameHolder,
   type TradeLapsedPayload,
@@ -123,23 +125,31 @@ export function carriedStore(
     )[0];
 }
 
+/** Whether an offer, whoever accepts it, moves what is in someone's hands. */
+function offersHands(state: WorldState, open: TradeOffer): boolean {
+  const { give, want } = open;
+  const into = offererStore(open);
+  return (
+    !isTradeAmount(give) ||
+    !isTradeAmount(want) ||
+    into === undefined ||
+    [give.objectId, want.objectId, into].some((id) => thingIn(state, id)?.heldBy !== undefined)
+  );
+}
+
 /**
  * Whether settling an offer moves what is in someone's hands. If not, both sides are poured from store
  * to store, as the food and water of plots and residents are.
  */
 export function movesHands(
   state: WorldState,
-  open: Pick<TradeOffer, "give" | "want" | "receiveObjectId">,
-  receiveObjectId: string,
+  open: TradeOffer,
+  receiveObjectId: string | undefined,
 ): boolean {
-  const { give, want, receiveObjectId: into } = open;
   return (
-    !isTradeAmount(give) ||
-    !isTradeAmount(want) ||
-    [into, receiveObjectId].includes(HANDS) ||
-    [give.objectId, want.objectId, into, receiveObjectId].some(
-      (id) => thingIn(state, id)?.heldBy !== undefined,
-    )
+    receiveObjectId === undefined ||
+    thingIn(state, receiveObjectId)?.heldBy !== undefined ||
+    offersHands(state, open)
   );
 }
 
@@ -155,8 +165,8 @@ export interface HandsTradeAsked {
   readonly policy: WorldBehaviorPolicy;
   readonly state: WorldState;
   readonly open: TradeOffer;
-  /** Where whoever accepts receives `give`: a store of theirs, or `HANDS`. */
-  readonly receiveObjectId: string;
+  /** The store of theirs that whoever accepts takes `give` into; by hand without one. */
+  readonly receiveObjectId: string | undefined;
   /** Where whoever accepts stands: both sides' goods must be there. */
   readonly spaceId: string;
   /** The map hands move and are weighed by, where the world has one. */
@@ -219,11 +229,12 @@ export function settleByHand(
   const given: { readonly objectId: ObjectId; readonly from: Holder; readonly to: Holder }[] = [];
   const sides = [
     { name: "give", side: open.give, from: offerer, to: self, into: receiveObjectId },
-    { name: "want", side: open.want, from: self, to: offerer, into: open.receiveObjectId },
+    { name: "want", side: open.want, from: self, to: offerer, into: offererStore(open) },
   ] as const;
-  const whole = (who: Holder) =>
-    sides.flatMap(({ side, from }) =>
-      sameHolder(from, who) && !isTradeAmount(side) ? [side.objectId as ObjectId] : [],
+  /** The things that leave `who` themselves, and not only some of what they hold. */
+  const leaving = (who: Holder) =>
+    sides.flatMap(({ side, from, into }) =>
+      sameHolder(from, who) && goesWhole(state, side, into) ? [side.objectId as ObjectId] : [],
     );
   let at = state;
   for (const { name, side, from, to, into } of sides) {
@@ -245,18 +256,19 @@ export function settleByHand(
       );
     if (thing.spaceId !== spaceId)
       return refuse("out-of-reach", "They and what they trade are no longer here.");
-    if (keptFromTrade(map, state, thing.objectId, from, to))
+    // A bag that is theirs can hold what is another's.
+    if (handedOver(state, side, into).some((id) => keptFromTrade(map, state, id, from, to)))
       return refuse(
         "not-yours",
         mine
           ? `The ${kind} you hold is another's, who has not said you may.`
           : `The ${kind} is not theirs to trade.`,
       );
-    if (isTradeAmount(side) && into !== HANDS) {
+    if (isTradeAmount(side) && into !== undefined) {
       const { quantity } = side;
       const store = tradeGoods(policy, state, to, { objectId: into, kind, quantity });
       // Nothing is poured into what its receiver is handing over.
-      if (store === undefined || withContents(state.entities, whole(to)).has(store.objectId))
+      if (store === undefined || withContents(state.entities, leaving(to)).has(store.objectId))
         return refuse(
           "full",
           to === self
@@ -350,9 +362,10 @@ export function settleByHand(
 /**
  * Whether a side of an open offer can no longer be delivered: what it names is no longer that side's,
  * there is less of an amount in hand than was offered, what it is to go into is no longer theirs, or a
- * resident it is between has died. The food and water of a plot or a resident's own store come and go,
- * so too little there refuses an acceptance and ends nothing. `elsewhere` says whether a thing the
- * state lacks is only out of the part of the world it holds, of which nothing is then said.
+ * resident it is between has died. Food and water poured from store to store come and go by the hour, so
+ * too little there refuses an acceptance and ends nothing, unless a hand gives or takes the other side.
+ * `elsewhere` says whether a thing the state lacks is only out of the part of the world it holds, of
+ * which nothing is then said.
  */
 // package-export
 export function tradeLost(
@@ -362,6 +375,7 @@ export function tradeLost(
   elsewhere: (id: string) => boolean = (id) => executing.place?.elsewhere.names(id) ?? false,
 ): boolean {
   const { from, to } = tradeParties(open);
+  const byHand = offersHands(state, open);
   /** Whether part of what holds the thing is out of sight, so that nobody can say whose it is. */
   const unseen = (id: string): boolean => {
     for (let at: string | undefined = id; at !== undefined; ) {
@@ -376,23 +390,24 @@ export function tradeLost(
     if (unseen(side.objectId)) return false;
     const thing = tradeGoods(policy, state, who, side);
     if (thing === undefined) return true;
-    const store = thing.heldBy === undefined && isBuiltInKind(thing.resource?.kind ?? "");
-    return isTradeAmount(side) && !store && thing.resource!.quantity < side.quantity;
+    const comesAndGoes = !byHand && isBuiltInKind(thing.resource?.kind ?? "");
+    return isTradeAmount(side) && !comesAndGoes && thing.resource!.quantity < side.quantity;
   };
   const dead = (who: Holder): boolean => {
     if (who.kind === "persona") return false;
     const body = thingIn(state, who.objectId);
     return body === undefined ? !elsewhere(who.objectId) : !active(body);
   };
-  const { give, want, receiveObjectId } = open;
+  const { give, want } = open;
+  const store = offererStore(open);
   return (
     dead(from) ||
     dead(to) ||
     gone(from, give) ||
     gone(to, want) ||
-    (receiveObjectId !== HANDS &&
+    (store !== undefined &&
       isTradeAmount(want) &&
-      gone(from, { objectId: receiveObjectId, kind: want.kind, quantity: 0 }))
+      gone(from, { objectId: store, kind: want.kind, quantity: 0 }))
   );
 }
 

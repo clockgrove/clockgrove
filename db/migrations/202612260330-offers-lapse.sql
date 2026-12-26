@@ -87,6 +87,32 @@ CREATE FUNCTION pg_temp.with_member(p_record jsonb, p_name text, p_value jsonb) 
           UNION ALL SELECT jsonb_build_array(p_name, p_value) WHERE p_value IS NOT NULL) AS entries
 $$;
 
+-- When the open offer `p_trade` of a stored state was made: by the last event that made an offer of that
+-- id on its timeline, up to what the state covers, or else on the nearest timeline it was forked from,
+-- up to that fork's cut. An id is free again once its offer ends, so the last one is the open one.
+CREATE FUNCTION pg_temp.offered_at(t text, w text, tl text, p text, p_covered bigint, p_trade text) RETURNS bigint LANGUAGE sql AS $$
+  WITH RECURSIVE lineage(timeline_id, through, depth) AS (
+    SELECT tl, p_covered, 0
+    UNION ALL
+    SELECT manifest.parent_timeline_id, least(lineage.through, (head->>'headSequence')::bigint), lineage.depth + 1
+      FROM lineage JOIN clockgrove.fork_manifests AS manifest
+        ON (manifest.tenant_id, manifest.world_id, manifest.branch_timeline_id) = (t, w, lineage.timeline_id)
+      CROSS JOIN LATERAL jsonb_array_elements(manifest.manifest->'partitionHeads') AS head
+     WHERE head->>'partitionId' = p
+  )
+  SELECT e.simulation_time
+    FROM lineage JOIN clockgrove.events AS e
+      ON (e.tenant_id, e.world_id, e.timeline_id, e.partition_id) = (t, w, lineage.timeline_id, p)
+     AND e.partition_sequence <= lineage.through
+   WHERE CASE e.event_type
+           WHEN 'trade.offered' THEN
+             pg_temp.member(pg_temp.member(e.payload->'kernelEvent', 'payload'), 'tradeId')->>1
+           WHEN 'visitor.commons' THEN
+             CASE WHEN e.payload #>> '{fact,action}' = 'trade-offer' THEN e.payload #>> '{fact,offer,tradeId}' END
+         END = p_trade
+   ORDER BY lineage.depth, e.partition_sequence DESC LIMIT 1
+$$;
+
 CREATE FUNCTION pg_temp.state_hash(t text, tl text, p text, p_document jsonb) RETURNS text LANGUAGE sql AS $$
   WITH header AS (
     SELECT pg_temp.member(p_document, 'header') AS node
@@ -127,13 +153,9 @@ BEGIN
     v_header := pg_temp.member(v_stored.document, 'header');
     v_state := pg_temp.member(v_header, 'state');
     SELECT jsonb_agg(pg_temp.with_member(offer, 'deadline', jsonb_build_array('bigint', (86400000 + coalesce(
-             -- A branch's offer may have been made on the timeline it left.
-             (SELECT max(e.simulation_time) FROM clockgrove.events AS e
-               WHERE (e.tenant_id, e.world_id, e.partition_id) = (v_stored.tenant_id, v_stored.world_id, v_stored.partition_id)
-                 AND e.simulation_time <= v_stored.simulation_time
-                 AND (e.event_type = 'trade.offered'
-                   OR e.event_type = 'visitor.commons' AND e.payload #>> '{fact,action}' = 'trade-offer')
-                 AND position((pg_temp.member(offer, 'tradeId')->1)::text IN e.payload::text) > 0),
+             pg_temp.offered_at(v_stored.tenant_id, v_stored.world_id, v_stored.timeline_id, v_stored.partition_id,
+               v_stored.covered_head_sequence, pg_temp.member(offer, 'tradeId')->>1),
+             -- No event made it, so nothing replays it: its day starts now.
              v_stored.simulation_time))::text)) ORDER BY n)
       INTO v_offers
       FROM jsonb_array_elements(pg_temp.member(v_state, 'trades')->1) WITH ORDINALITY AS offers(offer, n);
@@ -146,6 +168,7 @@ BEGIN
          = (v_stored.tenant_id, v_stored.timeline_id, v_stored.partition_id);
   END LOOP;
 END $$;
+DROP FUNCTION pg_temp.offered_at(text, text, text, text, bigint, text);
 DROP FUNCTION pg_temp.state_hash(text, text, text, jsonb);
 DROP FUNCTION pg_temp.with_member(jsonb, text, jsonb);
 DROP FUNCTION pg_temp.member(jsonb, text);

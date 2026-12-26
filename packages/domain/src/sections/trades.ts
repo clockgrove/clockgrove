@@ -109,7 +109,10 @@ export const tradesSection: WorldSection<"trades"> = {
     "trade.declined": declare(1, ["payload", "actorId"], ["payload", "offererActorId"], null),
     "trade.lapsed": declare(1, null, null, null),
     "trade.offered": declare(1, ["payload", "actorId"], ["payload", "toActorId"], null),
-    "trade.settled": declare(1, ["payload", "actorId"], ["payload", "offererActorId"], null),
+    "trade.settled": {
+      ...declare(1, ["payload", "actorId"], ["payload", "offererActorId"], null),
+      feed: "resource",
+    },
     "trade.withdrawn": declare(1, ["payload", "actorId"], null, null),
   },
   reduce,
