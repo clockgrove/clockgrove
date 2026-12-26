@@ -1690,13 +1690,13 @@ export function openPrivateGames(options: {
         const parsed: unknown = JSON.parse((await body(request, MAX_ANSWER)) ?? "");
         if (parsed && typeof parsed === "object") value = parsed as Record<string, unknown>;
       } catch {}
-      const { key, request: sent, step, holder, bytes, listener, answer } = value;
+      const { key, request: sent, step, holder, bytes, listener, replaces, answer } = value;
       if (
         typeof key !== "string" ||
         key.length < 1 ||
         key.length > 64 ||
         typeof sent !== "string" ||
-        [holder, bytes, listener, answer].some(
+        [holder, bytes, listener, replaces, answer].some(
           (kept) => kept !== undefined && typeof kept !== "string",
         )
       )
@@ -1713,7 +1713,11 @@ export function openPrivateGames(options: {
         return json({ ...state, holder: claim });
       }
       if (step === "bytes" && typeof holder === "string" && typeof bytes === "string") {
-        const state = at({ holder, bytes, ...(typeof listener === "string" && { listener }) });
+        const state = at({
+          ...{ holder, bytes },
+          ...(typeof listener === "string" && { listener }),
+          ...(typeof replaces === "string" && { replaces }),
+        });
         await hook("bytes", key);
         return json(state);
       }
