@@ -583,5 +583,6 @@ keeps the attributed transcript even if the desk is off or over budget.
 A shared-space pass allowing ambient sound admits `POST /ambience` with
 `{memory: {witness, lengthMs, sounds}}`. Each cue starts at `at` milliseconds into
 the clip. Request at most a minute and sixteen sounds at once. The desk mixes
-anonymous effects from the listener's bearings and distances, keeping the result
-on the world's radio shelf. It cannot look up a character or an event.
+anonymous effects from the listener's bearings and distances. The world's sound
+shelf keeps one generated effect per sound kind. The desk mixes each request
+without storing the clip or transcript. It cannot look up a character or an event.

@@ -1,6 +1,7 @@
 // test-tier: 0
 // test-seconds: 8
 // test-claim: A witness's attributed clip uses the owner's shelf and budget and only the selected hearing.
+import { readdir } from "node:fs/promises";
 import { afterEach, expect, it } from "vitest";
 import { closeRadioDesks, radioDesk } from "./radio-desk.js";
 
@@ -26,10 +27,12 @@ it("plays an attributed memory and a window of one hearing, keeping words past b
   });
   expect(mixes[0]?.parts[0]).toMatchObject({ pan: -1, distanceM: 2 });
   expect(JSON.stringify(calls)).not.toMatch(/Ada|private/);
+  const stored = await readdir(kept, { recursive: true });
   const again = await radioDesk({ kept });
   again.client.sound(true);
   expect(await again.client.memory(source)).toEqual(clip);
-  expect(again.mixes).toHaveLength(0);
+  expect(again.calls).toHaveLength(0);
+  expect(again.mixes).toHaveLength(1);
   const { witness, ...cue } = memory;
   const review = await client.review(
     {
@@ -59,6 +62,7 @@ it("plays an attributed memory and a window of one hearing, keeping words past b
     end: 1,
     name: "Ada’s memory of knocking, faintly, from west.",
   });
+  expect((await readdir(kept, { recursive: true })).sort()).toEqual(stored.sort());
   const spent = await radioDesk({ budget: 0 });
   spent.client.sound(true);
   expect(await spent.client.memory(source)).toEqual({

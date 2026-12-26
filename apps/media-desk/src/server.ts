@@ -378,7 +378,7 @@ export function createDeskServer(
     const made =
       alone && body.memory !== undefined
         ? Object.keys(body).length === 1
-          ? await plays.memory(passHolder, body.memory, gone.signal)
+          ? await plays.memory(body.memory, gone.signal)
           : "invalid"
         : alone
           ? await plays.ambience(asked, gone.signal)

@@ -59,7 +59,7 @@ export type Ambience =
   | { readonly silent: true; readonly why?: "budget" };
 
 export interface Radio {
-  memory(holder: PassHolder, body: unknown, signal: AbortSignal): Promise<Ambience | "invalid">;
+  memory(body: unknown, signal: AbortSignal): Promise<Ambience | "invalid">;
   play(
     holder: PassHolder,
     body: TurnBody,
@@ -470,17 +470,13 @@ export function createRadio(deps: RadioDeps): Radio {
       }
     },
 
-    async memory(holder, body, signal) {
+    async memory(body, signal) {
       const account = readMemory(body);
       if (!account) return "invalid";
       const { wants, end } = account;
-      const moment = sha256(
-        JSON.stringify(["memory", holder.world, holder.holder, account, lookDigest]),
-      );
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)]);
       try {
-        const stored = await shelf.read(moment);
-        if (stored) return JSON.parse(new TextDecoder().decode(stored.bytes)) as Ambience;
+        // Only the fixed set of effects is kept. Witness names and timings are caller supplied.
         const found = await have(wants, deadline);
         if (found === "budget") return { silent: true, why: "budget" };
         if (found.had.length !== wants.length) return { silent: true };
@@ -498,7 +494,7 @@ export function createRadio(deps: RadioDeps): Radio {
           });
         }
         const mixed = await mixer.mix(parts, files, { signal: deadline });
-        const clip: Ambience = {
+        return {
           silent: false,
           ...(found.made && { madeBy: "ai" as const }),
           type: mixed.mediaType,
@@ -508,11 +504,6 @@ export function createRadio(deps: RadioDeps): Radio {
             ...merged(mixed.transcript.filter((line) => line.id !== "tail")),
           ],
         };
-        await shelf.put(moment, {
-          bytes: new TextEncoder().encode(JSON.stringify(clip)),
-          mediaType: "application/json",
-        });
-        return clip;
       } catch {
         return { silent: true };
       }

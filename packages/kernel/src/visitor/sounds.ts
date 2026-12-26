@@ -104,7 +104,7 @@ export function heardVisitorSound(
         soundBearing(visitorSoundComesBy(map, state.commons, listener, spaceId, state)),
       );
     const bearing = bearings.get(listener);
-    return { distance: Math.max(1, reach.get(listener) ?? 1), ...(bearing && { bearing }) };
+    return { distance: reach.get(listener) ?? 1, ...(bearing && { bearing }) };
   };
   if (!perceivers) {
     const witnesses = visitorWitnesses(state, spaceId).arrivals;
