@@ -51,7 +51,7 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
   );
   const world = await deskAndWorld(
     1_000_000,
-    await createSounds({ ...look, sounds }, assetgroveMixer()),
+    await createSounds({ ...look!, sounds }, assetgroveMixer()),
   );
   onTestFinished(world.close);
   function serve(url?: string, policy = definition.policy) {
@@ -106,7 +106,11 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
   expect(
     (await call("turn_media", { ...ada, pictures: true, sound: true })).structuredContent,
   ).toEqual({ pictures: true, sound: true });
-  const played = await call("act", { ...both, action: { kind: "wait" }, key: "one" });
+  const played = await call("act", {
+    ...both,
+    action: { kind: "pickup", objectId: "beacon.hammer" },
+    key: "one",
+  });
   expect(played.structuredContent).toMatchObject({ gameId, guestId: answer.guestId, turn: 1 });
   expect(played.content.map((c) => c.type)).toEqual(["text", "text", "image", "text", "audio"]);
   expect(played.content[1]?.text).toContain("Picture description: You are in");
@@ -117,7 +121,11 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
   expect(Buffer.from(played.content[4]!.data!, "base64").length).toBeGreaterThan(1000);
   expect(JSON.stringify(played)).not.toContain(world.url);
   expect(JSON.stringify(played)).not.toContain("mediaPass");
-  const text = await call("act", { ...ada, action: { kind: "wait" }, key: "one" });
+  const text = await call("act", {
+    ...ada,
+    action: { kind: "pickup", objectId: "beacon.hammer" },
+    key: "one",
+  });
   expect(text.content.every((c) => c.type === "text")).toBe(true);
   expect(text.content).toEqual(
     expect.arrayContaining([played.content[0], played.content[1], played.content[3]]),
