@@ -10,6 +10,7 @@ import {
   bracesAfter,
   canBraceAt,
   createWorldState,
+  fitPart,
   goneTo,
   type Holder,
   type OwnershipPass,
@@ -415,7 +416,11 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
     };
   });
   if (moved.size) throw new PartitionStateIntegrityError("malformed-document");
-  const movedState = bracesAfter(state, { ...state, entities });
+  const movedThings = bracesAfter(state, { ...state, entities });
+  const movedState =
+    action.kind === "crossSpace"
+      ? movedThings
+      : fitPart(movedThings, action.objectId, action.kind === "drop");
   return createWorldState({
     ...(event.damage ? applyDamage(state, movedState, event.damage) : movedState),
     revision: state.revision + 1n,

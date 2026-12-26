@@ -306,6 +306,25 @@ function carried(
   };
 }
 
+/** Only an intentional set-down at the site fits loose stock. Replay uses the same act. */
+export function fitPart(state: WorldState, objectId: ObjectId, down: boolean): WorldState {
+  const part = state.structure?.find((item) => item.id === objectId);
+  if (!part?.build || !state.structure) return state;
+  const thing = findEntity(state.entities, objectId);
+  const { standingAt: _, ...loose } = part;
+  const fitted = down && thing?.spaceId === part.build.site ? thing : undefined;
+  if (!fitted && !part.standingAt) return state;
+  const next = fitted
+    ? { ...loose, standingAt: { spaceId: fitted.spaceId, pose: fitted.pose } }
+    : loose;
+  let entities = state.entities;
+  if (fitted?.damage?.fallen) {
+    const { fallen: _, ...damage } = fitted.damage;
+    entities = withEntities(entities, [[objectId, { ...fitted, damage }]]);
+  }
+  return { ...state, entities, structure: state.structure.map((p) => (p === part ? next : p)) };
+}
+
 /** The state after an event of people, beside its revision and time. */
 export function reducePersonEvent(
   state: WorldState,
@@ -380,9 +399,9 @@ export function reducePersonEvent(
         !lift.bearers.every((one) => includes(bearers, one))
       )
         return fail("objectId", "is not borne by them");
-      if (event.type === "lift.raised") return state;
+      if (event.type === "lift.raised") return fitPart(state, objectId, false);
       return event.type === "lift.set-down"
-        ? withLifts(state, others)
+        ? fitPart(withLifts(state, others), objectId, true)
         : carried(state, event.payload);
     }
   }
