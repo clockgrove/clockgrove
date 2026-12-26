@@ -34,5 +34,15 @@ it("answers every act in order and stops at the first refusal", async ({ onTestF
     ],
   });
   expect((await sequence(...back)).structured).toEqual(answer.structured);
+  const refused = await sequence(
+    { tool: "shared_whisper", personId: "absent", text: "Hello." },
+    go("south"),
+  );
+  expect(refused.structured).toMatchObject({
+    results: [
+      { position: 1, outcome: { status: "refused", refusal: { error: "unknown-id" } } },
+      { position: 2, outcome: { status: "skipped", stoppedAt: 1 } },
+    ],
+  });
   expect((await call("shared_look", { token })).value.place.id).toBe("beacon.gallery");
 });
