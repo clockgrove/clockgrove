@@ -1,6 +1,10 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { op, visit } from "./steps.js";
 
+/** Which half of a way between two places this one records; `returns` when the other turned them away. */
+// package-export
+export type PlaceHalf = "departs" | "arrives" | "returns";
+
 /** Facts recorded for one persona in a single timeline, in journal order. */
 // package-export
 export type VisitorTransition =
@@ -12,6 +16,8 @@ export type VisitorTransition =
       readonly spaceId: SpaceId;
       /** A carrying world's visitor crossed heavily laden, and so loudly. */
       readonly laden?: true;
+      /** The other room is in another place of the world, which records its own half of the way. */
+      readonly crossing?: PlaceHalf;
     }
   /** `spaceId` is where they stood; they are nowhere until they join again. */
   | { readonly kind: "left"; readonly spaceId: SpaceId };
@@ -19,7 +25,10 @@ export type VisitorTransition =
 /** Where the transition leaves its visitor: nowhere once they left the world. */
 // package-export
 export function placeAfter(transition: VisitorTransition): SpaceId | null {
-  return transition.kind === "left" ? null : transition.spaceId;
+  if (transition.kind === "left") return null;
+  return transition.kind === "moved" && transition.crossing === "departs"
+    ? null
+    : transition.spaceId;
 }
 
 /** Where the transition took its visitor from: nowhere when they joined. */
@@ -27,6 +36,15 @@ export function placeAfter(transition: VisitorTransition): SpaceId | null {
 export function placeBefore(transition: VisitorTransition): SpaceId | null {
   if (transition.kind === "joined") return null;
   return transition.kind === "left" ? transition.spaceId : transition.fromSpaceId;
+}
+
+/** Whether the transition brings its visitor in from outside the place: a join, or an arrival. */
+// package-export
+export function comesIn(transition: VisitorTransition): boolean {
+  return (
+    transition.kind === "joined" ||
+    (transition.kind === "moved" && transition.crossing === "arrives")
+  );
 }
 
 // package-export

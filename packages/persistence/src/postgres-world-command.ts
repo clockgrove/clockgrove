@@ -63,6 +63,8 @@ import {
   UtilityPrepared,
   undoActionOf,
   VISITOR_ANSWER,
+  VISITOR_JOIN,
+  VISITOR_MOVE,
   visitorsJudged,
   visitorsOf,
 } from "@clockgrove/application";
@@ -84,6 +86,11 @@ import {
   insertPartitionCognition,
   readPartitionCognition,
 } from "./postgres-partition-cognition.js";
+import {
+  PlayerElsewhereError,
+  readMemberships,
+  readPlayersElsewhere,
+} from "./postgres-place-elsewhere.js";
 import {
   type PlaceCaller,
   PlaceVisitors,
@@ -832,12 +839,21 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             };
           }
           if (removing) {
-            // Their body and what it carries are in the first place, so only there can both be taken out.
-            const { place } = locked.document.state;
-            if (place && !place.first) throw new AuthorizationRefusedError("removal refused");
             // The whole person is removed, by whichever name of theirs the room that was asked for knows.
             const theirs = visiting.players?.filter((p) => p.principalId === removing);
             const departing = theirs?.find((p) => p.personaId === this.removePlayer) ?? theirs?.[0];
+            // Their body and what it carries can be taken out only where they are, and whoever is in no
+            // place only where players come in, so nobody joins meanwhile.
+            const home = locked.document.state.place;
+            if (home && !departing) {
+              const { at, present, last } = await readPlayersElsewhere(
+                this.client,
+                place,
+                removing,
+              );
+              if (at && last) throw new PlayerElsewhereError(at, last.personaId);
+              if (present || !home.first) throw new AuthorizationRefusedError("removal refused");
+            }
             // A voluntary leave ends presence only. An absent member still holds
             // a right to return, but there is no second transition to record.
             visiting = {
@@ -846,6 +862,14 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               visitorAnchor: departing?.steppedOut?.returnTo ?? departing?.spaceId ?? null,
             };
           }
+          const travels = [VISITOR_JOIN, VISITOR_MOVE].includes(request.command.type);
+          const elsewhere =
+            caller && travels && locked.document.state.place
+              ? {
+                  ...(await readPlayersElsewhere(this.client, place, caller.principalId)),
+                  memberships: await readMemberships(this.client, place, caller.principalId),
+                }
+              : undefined;
           const stepStarted = Date.now();
           let saved = opened.referee ? record(opened.referee, "referee decision") : undefined;
           let warningActHash: string | undefined;
@@ -908,6 +932,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   ? { live: new LivePartition(locked.document) }
                   : {}),
                 ...visiting,
+                ...(elsewhere && { elsewhere }),
                 // One who came in after the point is not in the world it went back to, and agreed from here.
                 ...(back?.aggregate !== undefined && {
                   visitorAnchor: visiting.visitorAnchor ?? asker?.anchor ?? null,

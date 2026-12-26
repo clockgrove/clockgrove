@@ -6,7 +6,12 @@ import {
   type EventId,
   type SimTimeMs,
 } from "@clockgrove/contracts";
-import { type PlaceDeclaration, type PlaceEventData, placeOfSpace } from "@clockgrove/domain";
+import {
+  type PlaceDeclaration,
+  type PlaceEventData,
+  placeOfSpace,
+  type VisitorIdentity,
+} from "@clockgrove/domain";
 import { canonicalBytes, type PlaceCrossing, sha256Hex } from "@clockgrove/kernel";
 import { TRUSTED_ID_PREFIX } from "../authority-decision.js";
 import { decodeCanonicalNode } from "../canonical-node.js";
@@ -87,6 +92,12 @@ export function refusedDeparture(refusal: RecordedPlaceEvent): EventId {
   return kernelEventOf<Recorded<"place.refused">>(refusal).payload.departureEventId;
 }
 
+/** Who the player on the way is where they go, by an event of `PLACE_MESSAGE_EVENTS`; nobody mostly. */
+export function crossingPlayer(event: RecordedPlaceEvent): VisitorIdentity | undefined {
+  if (event.type !== "place.departed") return undefined;
+  return kernelEventOf<Recorded<"place.departed">>(event).payload.player?.as;
+}
+
 /** The command, in the other place, that answers a crossing's event once it is delivered. */
 export function crossingAnswer(event: StoredEvent): CommandId | undefined {
   const { eventId, type } = event;
@@ -99,12 +110,13 @@ export function crossingAnswer(event: StoredEvent): CommandId | undefined {
 }
 
 /**
- * The messages an event is for other places. `departed` is the departure a refusal answers.
+ * The messages an event is for other places. `departed` is the departure a refusal answers, and
+ * `refuse` why a traveller may no longer come in.
  */
 export function placeMessages(
   places: readonly PlaceDeclaration[],
   event: RecordedPlaceEvent,
-  departed?: RecordedPlaceEvent,
+  { departed, refuse }: { readonly departed?: RecordedPlaceEvent; readonly refuse?: string } = {},
 ): readonly PlaceMessage[] {
   const from = placeOfSpace({ places }, event.spaceId);
   const to = (place: PlaceDeclaration) => ({
@@ -130,6 +142,7 @@ export function placeMessages(
           departureEventId: event.eventId,
           departedAt: event.simulationTime as SimTimeMs,
           departure,
+          ...(refuse !== undefined && { refuse }),
         },
       },
     ];

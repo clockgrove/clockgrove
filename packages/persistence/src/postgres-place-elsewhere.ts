@@ -1,0 +1,98 @@
+import {
+  decodeCanonicalNode,
+  type ElsewhereInWorld,
+  isPlaced,
+  type VisitorBody,
+  type WorldPartitionScope,
+} from "@clockgrove/application";
+import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
+import type { PostgreSqlClient } from "./postgres-transaction.js";
+import { record, text } from "./postgres-world-command.js";
+
+type Timeline = Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">;
+
+/** The rooms of a world a person may play in, for that person's own act or the world's owner. */
+export async function readMemberships(
+  client: PostgreSqlClient,
+  { tenantId, worldId, timelineId }: Timeline,
+  person: string,
+): Promise<ElsewhereInWorld["memberships"]> {
+  const { rows } = await client.query(
+    "SELECT space_id, membership_id, persona_id FROM clockgrove.player_memberships($1,$2,$3,$4)",
+    [tenantId, worldId, timelineId, person],
+  );
+  return rows.map((value) => {
+    const row = record(value, "membership");
+    return {
+      spaceId: decodeOpaqueId(text(row, "space_id"), "SpaceId"),
+      worldMembershipId: decodeOpaqueId(text(row, "membership_id"), "WorldMembershipId"),
+      personaId: decodeOpaqueId(text(row, "persona_id"), "WorldPersonaId"),
+    };
+  });
+}
+
+/** Where a person is in a world of many places, and its other players, whom `partitionId` cannot see. */
+export interface PlayersElsewhere extends Omit<ElsewhereInWorld, "memberships"> {
+  /** The room that names the other place they are in; absent while they are on the way. */
+  readonly at?: SpaceId;
+}
+
+/**
+ * Each player's last coming or going anywhere in the world says where they are: a departure nothing has
+ * answered is on the way. Read as the world's owner. Players join by the first place alone, so while its
+ * row is locked nobody comes into the world anywhere, and one read of the others is enough.
+ */
+export async function readPlayersElsewhere(
+  client: PostgreSqlClient,
+  { tenantId, worldId, timelineId, partitionId }: WorldPartitionScope,
+  person: string,
+): Promise<PlayersElsewhere> {
+  const { rows } = await client.query(
+    `WITH placed AS (
+       SELECT DISTINCT ON (event.principal_id) event.principal_id, body.partition_id, event.event_id,
+              home.space_id, body.value, event.payload->>'crossing' = 'departs' AS leaving
+         FROM clockgrove.partition_state_rows AS body
+         JOIN clockgrove.timeline_partitions AS home USING (tenant_id, timeline_id, partition_id)
+        CROSS JOIN LATERAL jsonb_array_elements(body.value->1) AS field
+         JOIN clockgrove.events AS event
+           ON event.tenant_id = $1 AND event.event_id = field#>>'{1,1}'
+        WHERE body.tenant_id = $1 AND home.world_id = $2 AND body.timeline_id = $3
+          AND body.collection = 'visitor' AND field->>0 = 'placedBy'
+        ORDER BY event.principal_id, event.journal_position DESC)
+     SELECT principal_id, space_id, value, coalesce(leaving, false) AS leaving,
+            clockgrove.visitor_authorized($1,$2,$3,partition_id,space_id,NULL,NULL,NULL,event_id) AS admitted
+       FROM placed WHERE partition_id <> $4 OR leaving`,
+    [tenantId, worldId, timelineId, partitionId],
+  );
+  let players = 0;
+  let theirs: Omit<PlayersElsewhere, "players"> = { present: false };
+  for (const value of rows) {
+    const row = record(value, "player elsewhere");
+    const body = decodeCanonicalNode(row.value) as VisitorBody;
+    const leaving = row.leaving === true;
+    const present = leaving || isPlaced(body) || body.steppedOut !== undefined;
+    if (row.principal_id !== person) {
+      if (present && !body.needs?.diedBy && row.admitted === true) players += 1;
+      continue;
+    }
+    theirs = {
+      present,
+      last: body,
+      ...(present && !leaving && { at: decodeOpaqueId(text(row, "space_id"), "SpaceId") }),
+    };
+  }
+  return { ...theirs, players };
+}
+
+/** Whoever is to be removed is in another place of the world, whose owner alone can take them out. */
+export class PlayerElsewhereError extends Error {
+  override readonly name = "PlayerElsewhereError";
+
+  constructor(
+    /** The room that names the other place. */
+    readonly at: SpaceId,
+    readonly personaId: VisitorBody["personaId"],
+  ) {
+    super("the player is in another place");
+  }
+}

@@ -7,7 +7,8 @@ import type { VisitCheck } from "../visit-rule.js";
 /**
  * In a world of many places a person may be a member of the first room and of the entry room, each by a
  * name of its own. They still have one body: no other name of theirs joins while one is in play or has
- * only stepped out, so whatever takes a person out of the world takes all of them.
+ * only stepped out, here, in another place or on the way between two, so whatever takes a person out of
+ * the world takes all of them.
  */
 const oneBody: VisitCheck = ({ request, locked, state }) => {
   if (state.place === undefined || request.command.type !== "visitor.join") return undefined;
@@ -21,6 +22,11 @@ const oneBody: VisitCheck = ({ request, locked, state }) => {
         visitorKey(body) !== visitorKey(me) &&
         (isPlaced(body) || body.steppedOut !== undefined),
     );
+  if (locked.elsewhere?.present)
+    return {
+      code: "already-here",
+      reason: "You are in another place of this world already. Act there, or leave it first.",
+    };
   return other
     ? {
         code: "already-here",

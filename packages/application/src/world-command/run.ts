@@ -33,6 +33,7 @@ import {
 import { refused } from "../visitor/act.js";
 import { RefereePrepared, withBrought } from "../visitor/families.list.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
+import { withPlayer } from "./arriving.js";
 import { actsAmongPeople } from "./changes.js";
 import {
   GamesUnreadError,
@@ -391,7 +392,7 @@ export async function runWorldCommand(
           visitors && locked.brought?.length
             ? { ...visitors, policy: withBrought(visitors.policy, locked.brought) }
             : visitors;
-        const step = runKernel(
+        const kernelStep = runKernel(
           journalRequest,
           behavior,
           kernel,
@@ -429,6 +430,16 @@ export async function runWorldCommand(
             : undefined,
           { spaces: leaves ? spaces : undefined, message: placeMessage },
         );
+        const step = equipped
+          ? withPlayer(
+              journalRequest,
+              locked,
+              kernelStep,
+              placeMessage,
+              { behavior, installed: equipped },
+              perceived,
+            )
+          : kernelStep;
         const result = settled(
           equipped
             ? withStanding(

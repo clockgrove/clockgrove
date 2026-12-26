@@ -1022,10 +1022,17 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
     return { named: [event.payload.objectId, ...(event.payload.along ?? [])] };
   // A traveller leaves with all they carry; whoever comes is only in the room they come to.
   if (event.type === "place.departed")
-    return { named: event.payload.cargo.entities.map(({ objectId }) => objectId) };
-  if (event.type === "place.arrived") return { spaces: [event.payload.spaceId] };
+    return {
+      named: event.payload.cargo.entities.map(({ objectId }) => objectId),
+      personas: ids([event.payload.cargo.visitor?.personaId]),
+    };
+  if (event.type === "place.arrived")
+    return { spaces: [event.payload.spaceId], personas: ids([event.payload.player?.as.personaId]) };
   if (event.type === "place.returned")
-    return { spaces: event.payload.cargo.entities.slice(0, 1).map(({ spaceId }) => spaceId) };
+    return {
+      spaces: event.payload.cargo.entities.slice(0, 1).map(({ spaceId }) => spaceId),
+      personas: ids([event.payload.cargo.visitor?.personaId]),
+    };
   if (event.type === "place.refused") return {};
   // Those who bear something go with it, and all they hold; a visitor among them by their persona.
   if (event.type === "lift.carried")

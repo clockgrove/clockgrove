@@ -1,5 +1,6 @@
 import { type CanonicalNode, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import { computePayloadHash } from "./journal-verification.js";
+import { VISITOR_TRANSITION } from "./visitor/events.js";
 
 /** Whether a stored document, canonical nodes included, holds an act's `beliefRef`. */
 export function namesActBelief(document: unknown): boolean {
@@ -39,17 +40,32 @@ function withoutActBelief<
 
 const CARGO_EVENTS: readonly string[] = ["place.departed", "place.arrived", "place.returned"];
 
-/** Someone's crossing to another place without what the characters going have heard on their stances. */
-function withoutCarriedStances<E extends Parameters<typeof withoutActBelief>[0]>(event: E): E {
+/**
+ * Someone's crossing to another place without what the characters going have heard on their stances,
+ * and without what a player who goes knows and needs, or who they are there.
+ */
+function withoutCarriedMinds<E extends Parameters<typeof withoutActBelief>[0]>(event: E): E {
   const recorded = event.payload as { readonly kernelEvent: CanonicalNode };
   const crossed = decodeCanonicalNode(recorded.kernelEvent) as {
-    readonly payload: { readonly cargo: Readonly<Record<string, unknown>> };
+    readonly payload: {
+      readonly cargo: Readonly<Record<string, unknown>>;
+      readonly player?: object;
+    };
   };
-  const { stances, ...cargo } = crossed.payload.cargo;
-  if (stances === undefined) return event;
-  const kernelEvent = encodeCanonicalNode({ ...crossed, payload: { ...crossed.payload, cargo } });
+  const { player, ...told } = crossed.payload;
+  const { stances, visitor, ...cargo } = told.cargo;
+  if (stances === undefined && visitor === undefined && player === undefined) return event;
+  const kernelEvent = encodeCanonicalNode({ ...crossed, payload: { ...told, cargo } });
   const payload = { ...recorded, kernelEvent };
   return { ...event, payload, payloadHash: computePayloadHash(payload) };
+}
+
+/** A player's coming in without how they were when they left the world from another of its places. */
+function withoutFormerSelf<E extends Parameters<typeof withoutActBelief>[0]>(event: E): E {
+  const { from, ...payload } = event.payload as Readonly<Record<string, unknown>>;
+  return from === undefined
+    ? event
+    : { ...event, payload, payloadHash: computePayloadHash(payload) };
 }
 
 /**
@@ -58,7 +74,8 @@ function withoutCarriedStances<E extends Parameters<typeof withoutActBelief>[0]>
  * in the journal ([stances](../../kernel/docs/stances.md)), as does what it takes of them to another place.
  */
 export function withoutBeliefs<E extends Parameters<typeof withoutActBelief>[0]>(event: E): E {
-  if (CARGO_EVENTS.includes(event.type)) return withoutCarriedStances(event);
+  if (CARGO_EVENTS.includes(event.type)) return withoutCarriedMinds(event);
+  if (event.type === VISITOR_TRANSITION) return withoutFormerSelf(event);
   if (event.type !== "social.answered") return withoutActBelief(event);
   const recorded = event.payload as { readonly kernelEvent: CanonicalNode };
   const answered = decodeCanonicalNode(recorded.kernelEvent) as {

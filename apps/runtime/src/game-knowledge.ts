@@ -16,7 +16,7 @@ import {
   decodePerceptionRecorded,
 } from "@clockgrove/contracts";
 import { reduceWorldEvent, type WorldState } from "@clockgrove/domain";
-import { type gamesView, perceptionPolicyOf } from "@clockgrove/kernel";
+import { comesIn, type gamesView, perceptionPolicyOf } from "@clockgrove/kernel";
 import {
   type PostgreSqlClient,
   PostgreSqlWorldProvisioningStore,
@@ -163,7 +163,7 @@ export async function withGameKnowledge(read: SightedRead, games: Games) {
       event.principalId === authorization.principalId &&
       event.attribution.personaId === visitor.personaId &&
       event.attribution.worldMembershipId === visitor.worldMembershipId &&
-      decodeVisitorTransition(event).kind === "joined"
+      comesIn(decodeVisitorTransition(event))
     )
       beforeArrival = false;
     if (event.type === VISITOR_SOUND) facts.hearing(event.eventId);

@@ -64,6 +64,7 @@ export * from "./postgres-owner-placements.js";
 export * from "./postgres-partition-cognition.js";
 export * from "./postgres-perceptions.js";
 export * from "./postgres-pilot-budget.js";
+export { PlayerElsewhereError, readMemberships } from "./postgres-place-elsewhere.js";
 export {
   type GlancedPlace,
   LookedPlace,

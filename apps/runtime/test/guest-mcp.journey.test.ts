@@ -967,6 +967,28 @@ it("names where a retried move arrived as the reply's exits name it, and never b
   }
 });
 
+it("gives a guest who goes to another place of the world a token that plays there", async () => {
+  const minted: unknown[] = [];
+  const crossing = { spaceId: "beacon.tower" };
+  const { call, reads } = sharedWorld([200], [], [], undefined, { crossing }, async (request) => {
+    if (request.method === "GET") return Response.json({ scope: SCOPE });
+    minted.push([request.headers.get("authorization"), await request.json()]);
+    return Response.json({ token: "tower-token" }, { status: 201 });
+  });
+  const gone = await call("shared_go", { token: "guest-token", exit: "up" });
+  expect(gone).toMatchObject({
+    ...{ token: "tower-token", unobserved: { error: "on-the-way" } },
+    outcome: {
+      status: "committed",
+      crossing,
+      text: expect.stringMatching(/^You are on your way/u),
+    },
+  });
+  const { worldId, timelineId } = SCOPE;
+  expect(minted).toEqual([["Bearer guest-token", { world: { worldId, timelineId, ...crossing } }]]);
+  expect(reads).toEqual([]);
+});
+
 it("tells a guest how many a use took: named, asked of a character or in their own words", async () => {
   const lost = { kind: "sheep", quantity: 2 };
   const use = { targetId: "flock", use: "strike" };

@@ -16,6 +16,8 @@ import {
   type TenantId,
   type TimelineId,
   type WorldId,
+  type WorldMembershipId,
+  type WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
   type AccountEvidence,
@@ -172,6 +174,8 @@ export interface LockedPartitionState {
   readonly livePromotionAuthorized?: true;
   /** What the command would make has a name that something of the world, in whatever place, has had. */
   readonly nameTaken?: true;
+  /** Read for a player's join or move in a world of many places. */
+  readonly elsewhere?: ElsewhereInWorld;
   readonly branchPriorRule?: WorldKernelInput["branchPriorRule"];
   readonly policyProposalAuthorized?: boolean;
   readonly clockPolicy?: TimelineClockPolicy;
@@ -238,6 +242,22 @@ export interface Dealt {
   readonly held: PrivateHoldings | undefined;
   readonly facts: readonly HoldingFact[];
   readonly randomState: string;
+}
+
+/** What a place asks of its world's others about a player who joins, or takes a way out of it. */
+export interface ElsewhereInWorld {
+  /** The rooms the player may act in, each by the name its membership gives them. */
+  readonly memberships: readonly {
+    readonly spaceId: SpaceId;
+    readonly worldMembershipId: WorldMembershipId;
+    readonly personaId: WorldPersonaId;
+  }[];
+  /** They are in another place, or on the way between two. */
+  readonly present: boolean;
+  /** How many others are, who take up the world's room for players. */
+  readonly players: number;
+  /** Their body in the place they last left the world from, when that was another. */
+  readonly last?: VisitorBody;
 }
 
 /** What the one kernel call decided: append its events and new state, or commit a rejected receipt. */

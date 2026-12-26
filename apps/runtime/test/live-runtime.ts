@@ -33,7 +33,7 @@ export async function liveRuntime({
   readonly sql: ReturnType<typeof truthOf>;
 }) {
   const issuer = await createTestIssuer();
-  const { principalId } = provisioned.authorization;
+  const principalId: string = provisioned.authorization.principalId;
   const privacyCeiling = {
     version: 1 as const,
     allowedCategories: ["public_scene", "operator_evidence"] as const,
@@ -58,8 +58,9 @@ export async function liveRuntime({
       },
     },
   } as unknown as RuntimeEnvironment;
-  const memberOf = (name: string, grants: readonly string[]) => ({
-    ...{ principalId, privacyCeiling, roles: [decodeOpaqueId("member", "RoleId")] },
+  const memberOf = (name: string, grants: readonly string[], who: string) => ({
+    principalId: decodeOpaqueId(who, "PrincipalId"),
+    ...{ privacyCeiling, roles: [decodeOpaqueId("member", "RoleId")] },
     membershipId: decodeOpaqueId(`${name}-member`, "WorldMembershipId"),
     personaId: decodeOpaqueId(`${name}-persona`, "WorldPersonaId"),
     grants: grants.map((grant) => decodeOpaqueId(grant, "GrantRef")),
@@ -91,14 +92,19 @@ export async function liveRuntime({
   vi.stubGlobal("fetch", async () => new Response(""));
   const token = await issuer.mint("player");
   return {
-    /** Gives the principal a membership of the one room. */
-    async join(spaceId: string, name: string, grants: readonly string[]): Promise<void> {
+    /** Gives the principal, or `who`, a membership of the one room. */
+    async join(
+      spaceId: string,
+      name: string,
+      grants: readonly string[],
+      who: string = principalId,
+    ): Promise<void> {
       const { tenantId, worldId, timelineId } = scopeOf(spaceId);
-      const member = memberOf(name, grants);
-      members.set(spaceId, member);
+      const member = memberOf(name, grants, who);
+      members.set(who === principalId ? spaceId : `${who} ${spaceId}`, member);
       await sql(`INSERT INTO clockgrove.world_memberships (tenant_id, world_id, timeline_id, space_id,
           principal_id, membership_id, persona_id, roles, grants, privacy_ceiling, committed_at)
-        VALUES ('${tenantId}', '${worldId}', '${timelineId}', '${spaceId}', '${principalId}',
+        VALUES ('${tenantId}', '${worldId}', '${timelineId}', '${spaceId}', '${who}',
           '${member.membershipId}', '${member.personaId}', ARRAY['member'],
           ARRAY['${grants.join("','")}'], '${JSON.stringify(privacyCeiling)}', now())`);
     },
@@ -116,9 +122,18 @@ export async function liveRuntime({
       return [response.status, await response.json()];
     },
     /** A command handed to its place's owner, as the Worker hands on an admitted request. */
-    async submit(room: string, key: string, type: string, fields: object, revision?: bigint) {
+    async submit(
+      room: string,
+      key: string,
+      type: string,
+      fields: object,
+      revision?: bigint,
+      who: string = principalId,
+    ) {
       const scope = scopeOf(room);
-      const { membershipId, ...member } = members.get(room)!;
+      const { membershipId, ...member } = members.get(
+        who === principalId ? room : `${who} ${room}`,
+      )!;
       const context = constructTrustedExecutionContext({
         ...{ version: 1, ...scope, ...member, worldMembershipId: membershipId },
         ...{ correlationId: "correlation-live", requestId: "request-live" },

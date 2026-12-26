@@ -160,7 +160,8 @@ export function guestScenePosition(
          WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
            AND partition_id=$3 AND space_id=$4 AND principal_id=clockgrove.runtime_principal_id()
            AND attribution->>'personaId'=$5 AND attribution->>'worldMembershipId'=$6
-           AND event_type='VisitorTransition' AND payload->>'kind'='joined'
+           AND event_type='VisitorTransition'
+           AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives')
          ORDER BY partition_sequence LIMIT 1)
       )::text AS sequence`,
       [

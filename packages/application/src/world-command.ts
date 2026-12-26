@@ -70,6 +70,7 @@ export { type HeldChoice, LateChoices } from "./world-command/late-choices.js";
 export {
   answersAnotherPlace,
   crossingAnswer,
+  crossingPlayer,
   isForOtherPlaces,
   PLACE_MESSAGE_EVENTS,
   type PlaceMessage,
@@ -90,6 +91,7 @@ export {
 } from "./world-command/trusted.js";
 export {
   DUE_WORK_ADVANCE_BUDGET,
+  type ElsewhereInWorld,
   type InLine,
   KERNEL_EVENT_PRIVACY_CLASS,
   type LateChoiceStep,

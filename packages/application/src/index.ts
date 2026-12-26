@@ -133,6 +133,7 @@ export * from "./visitor/senses.js";
 export {
   characterPresent,
   decodeVisitorTransition,
+  type PersonAsLeft,
   witnessedVisit,
 } from "./visitor/transitions.js";
 export * from "./visitor-command.js";

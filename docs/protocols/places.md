@@ -73,11 +73,18 @@ limit, and nobody arrives, is made or is conceived there until it is back within
 who would leave: a plot, claim, trade, promise, stall, order, process, encounter, portal, surface, relationship,
 child on its way whose other parent stays, fastened tie, latch that drives its water, built structure or something several people hold up. No order or search sends anyone to another place.
 A photo or recording a player brought stays too (`place.held-by-media`), where it can be shown and deleted.
-A player does not cross yet, nor does what a player has handed over: a way out into another place is refused with
-`other-place`. Players enter by the first place, which the build requires to hold the entry space, so what the pack deals them unseen is dealt there alone.
-They act there by a membership of that place's first room or the entry space; one of another room is refused with
-`other-room`. A person has one body: while it is in the world, joining by their other membership is refused with
-`already-here`. A player is [removed](private-worlds.md) through a room of the first place only.
+A player goes by a way out of a room that leads into another place, with what they hold; the act names the room they act by from
+then on (`crossing.spaceId`), and a guest is given a token for it. The events above hold their body, known in the other place by the membership they have of its first
+room; a `VisitorTransition` beside each says they went, came in or came back. They keep their needs, tiredness and
+know-how, and leave behind their standing instruction and what the pack deals unseen there. Without that membership the way is refused with `other-place`, as it is to an order in a sealed round, a
+follower and whoever lifts something with others; one lost on the way turns them back with `place.no-membership`. Nobody follows them out.
+What a player hands to a character goes where the character goes.
+
+Players enter by the first place, which the build requires to hold the entry space, by a membership of its first room or the
+entry space; one of another room is refused with `other-room`. A person has one body: while it is anywhere in the world or on the way, joining is
+refused with `already-here`, and `maximumPlayers` counts players in every place. Whoever left by one place and
+joins again is as they were when they left. A player is [removed](private-worlds.md) where they stand, by someone who may remove them there too; on the way they
+cannot be.
 
 No time passes for whoever is on the way: their needs stand still, and their next decision
 is as far off on arrival as it was. A message whose deliveries all fail is kept for an operator to

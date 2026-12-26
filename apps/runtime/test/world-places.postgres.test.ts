@@ -336,7 +336,7 @@ it("puts a traveller back where they stood when the other place cannot hold them
   });
 }, 60_000);
 
-it("keeps a player in the place they entered, saying so, until players can cross", async () => {
+it("keeps a player who has no membership of another place in the one they entered, saying so", async () => {
   await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const { sql, submit, route, identity } = await visitorFixture(fixture, "places");
     const at = "FROM clockgrove.partition_states WHERE document::text LIKE '%beacon.below%'";
@@ -560,6 +560,204 @@ it("gives a person one body, whichever room lets them in", async () => {
     await done(act(1, "out", "visitor.leave"));
     await done(act(0, "by-first-now"));
     expect((await act(1, "entry-again")).value).toMatchObject(refused);
+  });
+}, 60_000);
+
+/** A house of two rooms and a garden, which players walk between with a coin in hand. */
+const walking = {
+  ...{ places: 3, change: sharing },
+  visitors: {
+    playerNeeds: {},
+    maximumPlayers: 1,
+    spaces: [
+      { exits: [{ name: "on", to: room(1) }] },
+      {
+        exits: [
+          { name: "on", to: room(2) },
+          { name: "back", to: room(0) },
+        ],
+      },
+      { exits: [{ name: "back", to: room(1) }] },
+    ].map((ways, index) => ({
+      ...{ id: room(index), name: `Room ${index}`, description: "A bare room.", ...ways },
+    })),
+    entities: [
+      { id: coin(0), name: "coin", description: "A coin." },
+      { id: traveller(0), name: "traveller", description: "A traveller." },
+    ],
+    mobility: {
+      archetypes: [{ id: "places.thing-kind", mobility: "world" }],
+      acceptsGifts: [traveller(0)],
+      bindings: [
+        {
+          ...{ policyId: "places.hands", policyVersion: "1" },
+          ...{ scopeType: "world", scopeId: "clockgrove.places-world" },
+          rules: Object.fromEntries(
+            ["drop", "pickup", "give", "moveWithinSpace", "crossSpace"].map((act) => [
+              act,
+              "allow",
+            ]),
+          ),
+        },
+      ],
+    },
+  },
+};
+const guest = ["runtime:world-command", "runtime:world-observe"];
+
+it("takes a player with all they carry to another place, once, and back", async () => {
+  await play(walking, async (played) => {
+    const { answer, deliver, events, messages, sql, where } = played;
+    await using live = await liveRuntime(played);
+    let acts = 0;
+    const act = async (index: number, type: string, fields: object) =>
+      (
+        await live.submit(
+          room(index),
+          `act-${++acts}`,
+          `visitor.${type}`,
+          fields,
+          await played.revisionOf(index),
+        )
+      ).value;
+    const did = async (...asked: Parameters<typeof act>) => {
+      const value = await act(...asked);
+      expect(value.status, inspect(value)).toBe("committed");
+      return value;
+    };
+    const looks = async (index: number) =>
+      (await live.ask("visitors/look", room(index), {}))[0] === 200;
+    const there = { refusal: { code: "other-place" } };
+    await live.join(room(0), "house", guest);
+    await did(0, "join", {});
+    const pickup = { action: { kind: "pickup", objectId: coin(0) } };
+    await did(0, "mobility", pickup);
+    await did(0, "move", { exit: "on" });
+    expect(await act(0, "move", { exit: "on" })).toMatchObject(there);
+
+    await live.join(room(2), "garden", guest);
+    expect(await act(2, "move", { exit: "back" })).toMatchObject(there);
+    const left = await did(0, "move", { exit: "on" });
+    expect(left).toMatchObject({ crossing: { spaceId: room(2) } });
+    // On the way they are in neither place, and do not come into the world a second time.
+    expect((await where())[coin(0)]).toBeUndefined();
+    expect([await looks(0), await looks(2)]).toEqual([false, false]);
+    const again = { refusal: { code: "already-here" } };
+    expect(await act(0, "join", {})).toMatchObject(again);
+
+    const [arrival] = await messages(`act-${acts - 1}`);
+    const first = await answer(arrival!.scope, arrival!.message);
+    expect(await answer(arrival!.scope, arrival!.message)).toEqual(first);
+    await deliver();
+    expect((await where())[coin(0)]).toBe(room(2));
+    expect([await looks(0), await looks(2)]).toEqual([false, true]);
+    expect(await act(0, "join", {})).toMatchObject(again);
+    expect(await act(0, "say", { text: "Hello." })).toMatchObject({ status: "refused" });
+    // It is in their hands there, to put down and to take again.
+    const drop = { action: { kind: "drop", objectId: coin(0) } };
+    await did(2, "mobility", drop);
+    await did(2, "mobility", pickup);
+
+    // A place that cannot hold them sends them back to where they stood.
+    limits.things = 5;
+    await did(2, "move", { exit: "back" });
+    await deliver();
+    limits.things = Number.POSITIVE_INFINITY;
+    expect([(await where())[coin(0)], await looks(2)]).toEqual([room(2), true]);
+    await did(2, "move", { exit: "back" });
+    await deliver();
+    expect([(await where())[coin(0)], await looks(0)]).toEqual([room(0), true]);
+    await did(0, "mobility", drop);
+
+    const crossed = await events();
+    expect(crossed.map(({ place, type }) => [place, type])).toEqual([
+      [room(0), "place.departed"],
+      [room(0), "place.refused"],
+      [room(0), "place.arrived"],
+      [room(2), "place.arrived"],
+      [room(2), "place.departed"],
+      [room(2), "place.returned"],
+      [room(2), "place.departed"],
+    ]);
+    // Their coming in is because of the arrival, which is because of the departure.
+    const ways = await sql(`SELECT json_agg(json_build_array(payload->>'crossing', causation_id)
+        ORDER BY journal_position) FROM clockgrove.events WHERE payload ? 'crossing'`);
+    expect(JSON.parse(ways)).toEqual([
+      ["departs", null],
+      ["arrives", crossed[3]!.id],
+      ["departs", null],
+      ["returns", crossed[5]!.id],
+      ["departs", null],
+      ["arrives", crossed[2]!.id],
+    ]);
+
+    // Out of the world by the garden, they come back in by the house as they were when they left.
+    await did(0, "move", { exit: "on" });
+    await deliver();
+    await did(2, "leave", {});
+    await did(0, "join", {});
+    const [was, is] = JSON.parse(
+      await sql(`SELECT json_agg(field->1 ORDER BY partition_id DESC)
+        FROM clockgrove.partition_state_rows, jsonb_array_elements(value->1) field
+        WHERE collection = 'visitor' AND field->>0 = 'needs'`),
+    ).map((needs: never) => decodeCanonicalNode(needs));
+    expect(is).toEqual(was);
+
+    // Whoever loses their membership on the way there goes back, to act where they still may.
+    for (const _ of [1, 2]) await did(0, "move", { exit: "on" });
+    await sql(
+      `UPDATE clockgrove.world_memberships SET revoked_at = now() WHERE space_id = '${room(2)}'`,
+    );
+    await deliver();
+    const turned = (await events("place.returned")).at(0)!;
+    expect(turned).toMatchObject({ place: room(0), payload: { check: "place.no-membership" } });
+    expect(await looks(0)).toBe(true);
+
+    const read = await played.records();
+    for (const [mismatches] of await played.replay(read)) expect(mismatches).toEqual([]);
+    const ids = readingOrder(read).map(({ eventId }) => eventId);
+    expect(readingOrder([...read].reverse()).map(({ eventId }) => eventId)).toEqual(ids);
+  });
+}, 60_000);
+
+it("takes a player out of the world wherever they walked to, and what they gave goes with who has it", async () => {
+  await play(walking, async (played) => {
+    const { deliver, provisioned, scopeOf, sql, where } = played;
+    await using live = await liveRuntime(played);
+    const { tenantId, worldId } = scopeOf(room(0));
+    await sql(`INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
+        VALUES ('${tenantId}', '${worldId}', '${provisioned.authorization.principalId}', false);
+      INSERT INTO clockgrove.tenant_principals VALUES ('${tenantId}', 'other')`);
+    for (const index of [0, 2]) {
+      await live.join(room(index), `keeper-${index}`, guest);
+      await live.join(room(index), `other-${index}`, guest, "other");
+    }
+    let acts = 0;
+    const act = async (index: number, type: string, fields: object) => {
+      const [key, revision] = [`act-${++acts}`, await played.revisionOf(index)];
+      await done(live.submit(room(index), key, `visitor.${type}`, fields, revision, "other"));
+      await deliver();
+    };
+    const recipient = { kind: "character", objectId: traveller(0) };
+    await act(0, "join", {});
+    await act(0, "mobility", { action: { kind: "pickup", objectId: coin(0) } });
+    await act(0, "mobility", { action: { kind: "give", objectId: coin(0), recipient } });
+    await done(played.act(0, "sent", "place.depart", depart(0, 2)));
+    await deliver();
+    expect((await where())[coin(0)]).toBe(room(2));
+
+    for (let step = 0; step < 2; step += 1) await act(0, "move", { exit: "on" });
+    // The world has room for no more, wherever they are.
+    const full = { refusal: { code: "world-full" } };
+    expect((await live.submit(room(0), "full", "visitor.join", {})).value).toMatchObject(full);
+    const [status] = await live.ask("private-worlds/remove", room(0), {
+      personId: "other-0-persona",
+    });
+    const bodies = await sql(`SELECT count(*) FROM clockgrove.partition_state_rows
+      WHERE collection = 'visitor' AND value::text LIKE '%"spaceId",["string"%'`);
+    const members = await sql(`SELECT count(*) FROM clockgrove.world_memberships
+      WHERE principal_id = 'other' AND revoked_at IS NULL`);
+    expect([status, bodies, members]).toEqual([200, "0", "0"]);
   });
 }, 60_000);
 

@@ -67,6 +67,7 @@ export function visitorVisits(
                  AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9
                  AND partition_sequence>$11::bigint AND partition_sequence<=$12::bigint) visits
         WHERE payload->>'spaceId'=$10 AND payload->>'kind'<>'left'
+          AND payload->>'crossing' IS DISTINCT FROM 'departs'
         ORDER BY sequence DESC LIMIT ${VISITS}`,
       [...values, spaceId, after.toString(), through.toString()],
     );

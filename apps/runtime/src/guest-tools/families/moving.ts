@@ -50,6 +50,14 @@ export const movingGuestFamily: GuestFamily<"moving"> = {
       { order: 10, actions: (seen) => enterable(seen).map((exit) => ({ kind: "go", exit })) },
     ],
   },
+  // The answer's `token` plays in the place they go to (`withPassage`).
+  answered: ({ value: { crossing } }) =>
+    crossing === undefined
+      ? undefined
+      : {
+          crossing,
+          text: "You are on your way to another place of this world. Play with this token from now on, and look to see when you are there. Once you have left the world, the token you came with joins it again.",
+        },
   commands: {
     "visitor.join": { seen: arrive },
     "visitor.move": {

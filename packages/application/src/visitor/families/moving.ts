@@ -1,14 +1,17 @@
 import { decodeOpaqueId, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
-import { borneBy, personaHolder, type WorldState } from "@clockgrove/domain";
+import { borneBy, personaHolder, placeOfSpace, type WorldState } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
   decideVisitorAction,
   type VisitorSenses,
   visitorInventory,
 } from "@clockgrove/kernel";
+import { encodeCanonicalNode } from "../../canonical-node.js";
+import { PlacesUnreadError } from "../../world-command/errors.js";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { carryTogether } from "../bearing.js";
 import { transitionFacts } from "../bodies.js";
+import { crossPlaces, outOfPlace } from "../crossing.js";
 import { actsOfMove, perceivingActs } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
 import { endExchanges } from "../exchanges.js";
@@ -26,7 +29,7 @@ import { witnessedVisit } from "../transitions.js";
 
 export const VISITOR_JOIN = "visitor.join";
 export const VISITOR_LEAVE = "visitor.leave";
-const VISITOR_MOVE = "visitor.move";
+export const VISITOR_MOVE = "visitor.move";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -61,7 +64,7 @@ function worldFull({ policy, locked, principalId, worldMembershipId, personaId }
       visitor.worldMembershipId !== worldMembershipId ||
       visitor.personaId !== personaId,
   );
-  return others.length >= policy.maximumPlayers;
+  return others.length + (locked.elsewhere?.players ?? 0) >= policy.maximumPlayers;
 }
 
 export const movingFamily: VisitorFamily<"moving"> = {
@@ -113,7 +116,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       {},
     ),
   ],
-  reads({ type, payload }, { policy, anchor, personaId, world }) {
+  reads({ type, payload }, { policy, anchor, personaId, world, behavior }) {
     if (type !== VISITOR_MOVE || anchor === undefined) return {};
     // The rooms visitors build have exits too.
     const { spaces } = commonsVisitorMap(
@@ -127,6 +130,9 @@ export const movingFamily: VisitorFamily<"moving"> = {
       .filter(({ id }) => id === anchor)
       .flatMap(({ exits }) => exits.filter(({ name }) => name === payload.exit))
       .map(({ to }) => decodeOpaqueId(to, "SpaceId"));
+    // Whoever leaves the place is settled with it whole.
+    const here = placeOfSpace(behavior, anchor);
+    if (here && destinations.some((to) => !here.spaces.includes(to))) return undefined;
     // Only the parts for this interior need reading outside the crossing.
     const named = world.structure?.flatMap(({ id, build }) =>
       build && destinations.some((to) => to === build.interior) ? [id] : [],
@@ -135,6 +141,9 @@ export const movingFamily: VisitorFamily<"moving"> = {
   },
   run(act, { transition }) {
     const { locked, state, personaId, principalId, worldMembershipId, spaceId } = act;
+    // What the other places know of who comes in is read with the lone act.
+    if (transition?.kind === "joined" && state.place && !locked.elsewhere)
+      throw new PlacesUnreadError();
     // The journal records a full world as a policy denial; the caller gets its own code.
     if (transition?.kind === "joined" && worldFull(act))
       return {
@@ -160,6 +169,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       return perceivingActs(act, append, putDown?.next ?? state);
     }
     const moved = transition?.kind === "moved" ? transition : undefined;
+    if (moved && outOfPlace(act.behavior.policy, state, spaceId)) return crossPlaces(act, moved);
     if (moved && borneBy(state, personaHolder(personaId), moved.fromSpaceId))
       return carryTogether(act, moved);
     let settled: ReturnType<typeof settlingWhoLeft> | undefined;
@@ -172,11 +182,19 @@ export const movingFamily: VisitorFamily<"moving"> = {
     }
     const movement = settled?.movement;
     const settlement = settling(act);
+    const last = transition?.kind === "joined" ? locked.elsewhere?.last : undefined;
     return act.append(
       VISITOR_TRANSITION,
       transition && {
         ...witnessedVisit(movement?.laden && moved ? { ...moved, laden: true } : transition, state),
         ...(transition.kind === "joined" && act.policy.playerNeeds && { playerNeeds: true }),
+        ...(last && {
+          from: encodeCanonicalNode({
+            ...(last.needs && { needs: last.needs }),
+            ...(last.knowHow && { knowHow: last.knowHow }),
+            ...(last.tiredUntil !== undefined && { tiredUntil: last.tiredUntil }),
+          }),
+        }),
       },
       {
         ...settled,

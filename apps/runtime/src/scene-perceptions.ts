@@ -58,6 +58,7 @@ import {
 } from "@clockgrove/domain";
 import {
   CANDIDATE_SOURCES,
+  comesIn,
   commonsVisitorMap,
   elementImpressions,
   emptyVisitorSenses,
@@ -1458,7 +1459,7 @@ export async function readScenePerceptions(
     }
     if (event.type === VISITOR_TRANSITION) {
       if (ownVisit) {
-        if (decodeVisitorTransition(event).kind === "joined")
+        if (comesIn(decodeVisitorTransition(event)))
           request.guestEvidence?.joined(event.partitionSequence);
         if (request.notebook) {
           // As their own look tells it, which knows what a body in this world senses.

@@ -142,6 +142,7 @@ import {
   type PlaceClockFacts,
   type PlaceGlance,
   PlaceTimeStaleError,
+  PlayerElsewhereError,
   type PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
   PostgreSqlCatchUpWorkflowStore,
@@ -156,6 +157,7 @@ import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
   passedAtDesk,
+  readMemberships,
   readTimelineClockPolicy,
   requireVisitor,
   visitorsWhoMay,
@@ -2154,7 +2156,11 @@ export class PostgreSqlCommandOwner {
     }
     return { time: null, budget: true };
   }
-  async removePlayer(scope: RuntimeScope, context: TrustedExecutionContext, personId: string) {
+  async removePlayer(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    personId: string,
+  ): Promise<boolean> {
     const { tenantId, worldId, timelineId } = scope;
     const { routingEpoch, spaceId } = await this.reader.route(worldAuthorization(context), scope);
     const commandId = decodeOpaqueId(crypto.randomUUID(), "CommandId");
@@ -2191,7 +2197,18 @@ export class PostgreSqlCommandOwner {
       return result.value.status === "committed";
     } catch (error) {
       if (error instanceof AuthorizationRefusedError) return false;
-      throw error;
+      if (!(error instanceof PlayerElsewhereError)) throw error;
+      // They walked to another place. Whoever removes them does it there, by their own right in it.
+      const there = await withClientTransaction(
+        this.client,
+        { authorization: worldAuthorization(context) },
+        () => readMemberships(this.client, scope, context.principalId),
+      );
+      const mine = there.find((one) => one.spaceId === error.at);
+      return (
+        mine !== undefined &&
+        this.removePlayer({ ...scope, spaceId: error.at }, { ...context, ...mine }, error.personaId)
+      );
     }
   }
 

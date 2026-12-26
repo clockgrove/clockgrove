@@ -47,8 +47,8 @@ export async function readPlaceMessages(
   );
   const { worldId, timelineId } = scope;
   return {
-    messages: events.flatMap(({ event, departed }) =>
-      placeMessages(policy?.places ?? [], event, departed).map((message) => ({
+    messages: events.flatMap(({ event, ...read }) =>
+      placeMessages(policy?.places ?? [], event, read).map((message) => ({
         scope: {
           tenantId,
           worldId,
