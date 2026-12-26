@@ -2,74 +2,17 @@
 // test-seconds: 20
 // test-claim: A real GroveIndex server indexes only brought items and converges after lost deletions in both directions.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { expect, it, onTestFinished } from "vitest";
-import { fixture, OWNER_TOKEN, smallPhoto, startDesk } from "../apps/media-desk/test/recorded.ts";
+import { expect, it } from "vitest";
+import { fixture, OWNER_TOKEN, smallPhoto } from "../apps/media-desk/test/recorded.ts";
 import { mediaDeskSigner, PostgreSqlMediaItems } from "../apps/runtime/src/media-desk.ts";
 import { mediaSearchIndex } from "../apps/runtime/src/media-search-index.ts";
-import { mediaWorld } from "../apps/runtime/test/media-world.ts";
 import { advanceCommand } from "../apps/runtime/test/world-fixture.ts";
 import { forkFixtureWorld } from "../apps/runtime/test/world-owner/fork.ts";
 import { runNativeWorldOwnerJourney } from "../apps/runtime/test/world-owner/native-harness.ts";
 import { broughtObjectId } from "../packages/application/src/index.ts";
 import { mediaSearchBatch } from "../packages/persistence/src/index.ts";
 
-const bin = process.env.PATH.split(path.delimiter)
-  .map((p) => path.join(p, "gidx"))
-  .find(existsSync);
-const sdk = pathToFileURL(path.join(path.dirname(realpathSync(bin)), "index.js"));
-const { startServer, ScriptedEmbedder, createKey, GroveIndexClient } = await import(
-  /* @vite-ignore */ sdk.href
-);
-
-async function services() {
-  const dir = mkdtempSync(path.join(tmpdir(), "media-index-"));
-  const { entry, secret } = createKey({ label: "proof", scope: "write" });
-  const requests = [];
-  const server = await startServer({
-    keys: [entry],
-    store: { dir },
-    fields: { room: "strings", thing: "string" },
-    embedder: new ScriptedEmbedder(),
-    port: 0,
-    log: ({ event, operation, status }) => {
-      if (event === "request") requests.push({ operation, status });
-    },
-  });
-  let closed = false;
-  const stop = async () => {
-    if (!closed) {
-      closed = true;
-      await server.close();
-    }
-  };
-  onTestFinished(async () => {
-    await stop();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  const client = new GroveIndexClient({ url: server.url, key: secret });
-  const free = { maxCostMicrousd: () => 0 };
-  const desk = await startDesk("clear", {
-    describer: { ...free, describe: async () => ({ text: "A harbour wall.", costMicrousd: 0 }) },
-    transcriber: {
-      ...free,
-      transcribe: async () => ({
-        text: "Red lantern. Yellow cat.",
-        times: [
-          [12, 1000, 2000],
-          [24, 6100, 8100],
-        ],
-        costMicrousd: 0,
-      }),
-    },
-    tellWorld: async () => false,
-  });
-  onTestFinished(() => desk.close());
-  return { desk, server, secret, client, stop, requests };
-}
+import { services } from "./media-search-services.mjs";
 
 it("reconciles brought things with GroveIndex and withdraws a missing recording", async () => {
   const { desk, server, secret, client } = await services();
@@ -237,80 +180,3 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
     { mediaDesk: { desk: { url: desk.url, publicKey }, signingKey: desk.worldSigningKey } },
   );
 });
-
-for (const search of ["room", "world"]) {
-  it(`finds a timed recording through guest MCP with ${search} scope and keeps play available`, async () => {
-    const { desk, server, secret, stop, requests } = await services();
-    const settings = {
-      MEDIA_DESK: JSON.stringify({ url: desk.url, publicKey: desk.tickets.deskPublicKey }),
-      MEDIA_DESK_SIGNING_JWK: JSON.stringify(desk.worldSigningKey),
-    };
-    const bringing = {
-      level: "full",
-      ...(search === "world" && { search }),
-      recording: { becomes: "a tape", needsPlayer: false, perVisitor: 2, worldTotal: 3 },
-    };
-    await mediaWorld(
-      { settings },
-      bringing,
-      async ({ live, app, withSqlClient }) => {
-        const guest = await app();
-        const { token } = (await guest.tool("shared_join", {})).value;
-        const tool = async (name, args = {}) => {
-          const result = await guest.tool(name, { token, ...args });
-          expect(result.error, name).toBe(false);
-          return result.value;
-        };
-        const { notice } = await tool("shared_media");
-        expect(notice.checkedBy.at(-1).service).toContain("GroveIndex");
-        const sent = await tool("shared_media_send", {
-          kind: "sound",
-          agree: notice.version,
-          upload: Buffer.from(fixture("voice-memo.m4a")).toString("base64"),
-        });
-        expect(sent.upload.state).toBe("passed");
-        const { thingId } = (await tool("shared_bring", { item: sent.upload.item })).outcome;
-        expect(thingId).toBe(broughtObjectId(sent.upload.item));
-        await tool("shared_carry", { act: "drop", thingId });
-        const { tenantId, worldId } = live.scope;
-        const index = mediaSearchIndex({
-          MEDIA_SEARCH: JSON.stringify({ tenantId, worldId, url: server.url }),
-          MEDIA_SEARCH_KEY: secret,
-        });
-        await index.reconcile(withSqlClient);
-        const find = () => tool("shared_media_search", { words: "cat" });
-        const matched = {
-          status: "ok",
-          message: "These might match, best matches first.",
-          candidates: [
-            {
-              kind: "recording",
-              objectId: thingId,
-              spaceId: "beacon.hall",
-              time: { startMs: 6100, endMs: 8100 },
-            },
-          ],
-        };
-        requests.length = 0;
-        const first = await find();
-        expect(requests).toContainEqual({ operation: "find", status: 200 });
-        expect(first).toEqual(matched);
-        await tool("shared_go", { exit: "north" });
-        expect(await find()).toEqual(
-          search === "world"
-            ? matched
-            : { status: "ok", message: "Nothing matched. Try adding a detail.", candidates: [] },
-        );
-        if (search === "world") {
-          await stop();
-          expect(await find()).toEqual({
-            status: "unavailable",
-            message: "Media search is unavailable. Try again later.",
-          });
-          expect((await tool("shared_look")).place).toBeDefined();
-        }
-      },
-      { mediaSearch: { url: server.url, key: secret } },
-    );
-  });
-}
