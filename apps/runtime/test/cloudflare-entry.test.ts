@@ -464,18 +464,26 @@ it("creates a place's owner from the Worker, without a hint, before a call that 
   const scope = (spaceId: string) =>
     ({ tenantId: "t", worldId: "w", timelineId: "l", spaceId }) as never;
   const act = (env: native.RuntimeEnvironment, spaceId: string) =>
-    native.submitOwnedWorldCommand(env, { scope: scope(spaceId) } as never, {} as never).catch(
-      // The stand-in owner has no answer to give.
-      () => undefined,
-    );
+    native
+      .submitOwnedWorldCommand(
+        env,
+        { scope: scope(spaceId), command: { type: "object.create" } } as never,
+        {
+          tenantId: "t",
+          worldId: "w",
+          timelineId: "l",
+          spaceId,
+          worldMembershipId: "member",
+          grants: ["runtime:world-command"],
+        } as never,
+      )
+      .catch(
+        // The stand-in owner has no answer to give.
+        () => undefined,
+      );
   await act(environment(), "first");
   await act(environment(), "first");
-  expect(asked.splice(0).sort()).toEqual([
-    "space.present from here",
-    "world.act from here",
-    "world.act from here",
-    "world.present from here",
-  ]);
+  expect(asked.splice(0).sort()).toEqual(["space.act from here", "space.act from here"]);
   await native.composeTurnOwners(environment()).talk(
     "keeper",
     {} as never,
@@ -486,5 +494,5 @@ it("creates a place's owner from the Worker, without a hint, before a call that 
   );
   expect(asked.splice(0)).toEqual(["space.present from here", "actor.talk from here"]);
   await act(environment("hint"), "third");
-  expect(asked).toEqual(["world.act wnam"]);
+  expect(asked).toEqual(["space.act wnam"]);
 });

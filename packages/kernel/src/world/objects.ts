@@ -184,10 +184,15 @@ export const objectActs: WorldActs = {
           name: "object.immutable-scope",
           version: 1,
           readsPolicy: false,
-          check: ({ initial, state }) => {
+          check: ({ initial, state, events }) => {
             for (const key of ["tenantId", "worldId", "timelineId", "partitionId"] as const)
               if (initial[key] !== state[key]) return `state.${key}`;
-            if (removedEntityDisagreement(initial, state)) return "state.entities";
+            const departed = events.flatMap((event) =>
+              event.type === "place.departed"
+                ? event.payload.cargo.entities.map(({ objectId }) => objectId)
+                : [],
+            );
+            if (removedEntityDisagreement(initial, state, departed)) return "state.entities";
             // Entity scope is inherited exclusively from its immutable partition envelope.
             for (const entity of state.entities)
               for (const key of ["tenantId", "worldId", "timelineId", "partitionId"])

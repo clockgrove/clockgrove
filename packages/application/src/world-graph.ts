@@ -11,7 +11,7 @@ import {
   type TimelineId,
   type WorldId,
 } from "@clockgrove/contracts";
-import { compareUtf16, type WorldState } from "@clockgrove/domain";
+import { compareUtf16, type PlaceEventData, type WorldState } from "@clockgrove/domain";
 import { canonicalBytes, sha256Hex, type WorldVersion } from "@clockgrove/kernel";
 
 import { decodeCanonicalNode } from "./canonical-node.js";
@@ -283,6 +283,10 @@ function learn(event: WorldGraphEvent, payload: Rec, entities: WorldGraphEntitie
   }
 }
 
+type PlaceArrival = Pick<Extract<PlaceEventData, { type: "place.arrived" }>["payload"], "cargo"> & {
+  readonly spaceId?: string;
+};
+
 /** The ops of one event, through every table entry of its type in table order. */
 function projectEvent(
   builder: BatchBuilder,
@@ -294,6 +298,18 @@ function projectEvent(
   learn(event, payload, entities);
   const entity = isRecord(payload.object) ? payload.object : undefined;
   let ordinal = 0;
+  // Until they arrive, whoever is on the way is known to those who could see them where they left.
+  if (event.type === "place.arrived" || event.type === "place.returned") {
+    const { cargo, spaceId } = payload as PlaceArrival;
+    for (const thing of cargo.entities) {
+      const to = { id: spaceId ?? thing.spaceId, kind: "space" } as const;
+      remember(entities, { ...thing, spaceId: to.id });
+      const from = object(thing.objectId, entities);
+      builder.open("located-in", from, to, event.eventId, ordinal, event.simulationTime);
+      ordinal += 1;
+    }
+    return;
+  }
   for (const entry of GRAPH_PROJECTION) {
     if (entry.eventType !== event.type) continue;
     const from = endpoint(entry.from, payload, entity, entities, undefined);
@@ -312,6 +328,7 @@ function projectEvent(
 
 /** Whether events of `type` project anything; those that do not need no entities read for them. */
 export function projectsToGraph(type: string): boolean {
+  if (type === "place.arrived" || type === "place.returned") return true;
   return GRAPH_PROJECTION.some((entry) => entry.eventType === type);
 }
 

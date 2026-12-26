@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import {
+  decodeResource,
   describePerception,
   encodeResource,
   NAMED_RANDOM_ALGORITHM,
@@ -147,6 +148,57 @@ it("validates living waters against the clock, place, fastening and stair", asyn
   expect(() => parseVisitorPolicy({ ...mill, waters: [body, body] })).toThrow(
     expect.objectContaining({ code: "INVALID_POLICY", path: "visitorPolicy.waters[1].spaceId" }),
   );
+});
+
+it("refuses a fastened way between two places of a divided world", async () => {
+  const pack = await source(
+    {
+      ...policy,
+      spaces: [
+        { ...hall, exits: [{ name: "up", to: "beacon.loft" }] },
+        { id: "beacon.loft", name: "Loft", description: "A dry loft.", exits: [] },
+      ],
+      fastenings: [
+        { id: "hatch", kind: "latch", on: { spaceId: hall.id, exit: "up" }, withstands: 5 },
+      ],
+    },
+    false,
+    true,
+  );
+  const path = "policies/behavior.json";
+  const behavior = decodeResource(pack.resources[path]!, path) as { policy: object };
+  const loft = encodeResource({
+    ...(decodeResource(pack.resources["spaces/hall.json"]!, "hall") as object),
+    id: "beacon.loft",
+  });
+  const spaces = [
+    ...pack.manifest.spaces,
+    { id: "beacon.loft", version: 1, path: "spaces/loft.json", sha256: await ports.sha256(loft) },
+  ];
+  const validate = async (places: readonly (readonly string[])[]) => {
+    const bytes = encodeResource({
+      ...behavior,
+      policy: {
+        ...behavior.policy,
+        places: places.map((spaces) => ({ placeId: spaces.join("+"), spaces })),
+      },
+    });
+    const sha256 = await ports.sha256(bytes);
+    const policies = pack.manifest.policies.map((item) =>
+      item.path === path ? { ...item, sha256 } : item,
+    );
+    return validateWorldPack(
+      {
+        ...pack,
+        manifest: { ...pack.manifest, spaces, policies },
+        resources: { ...pack.resources, "spaces/loft.json": loft, [path]: bytes },
+      },
+      ports,
+    );
+  };
+  const refusal = { code: "INVALID_POLICY", path: "manifest.policies[0].fastenings[0].on" };
+  expect(await validate([[hall.id], ["beacon.loft"]])).toMatchObject({ ok: false, error: refusal });
+  expect(await validate([[hall.id, "beacon.loft"]])).not.toMatchObject({ error: refusal });
 });
 
 it("leaves player needs absent even with resident wellbeing", async () => {

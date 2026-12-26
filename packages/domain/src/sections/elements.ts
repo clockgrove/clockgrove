@@ -97,12 +97,7 @@ const schema = z.strictObject({
   spilled: z.array(z.strictObject({ spaceId: id, substance: z.enum(FACT_POURABLES), amount })),
 });
 function validate(value: WorldElements) {
-  if (
-    !schema.safeParse(value).success ||
-    (!value.waters &&
-      !value.fuels.length &&
-      !value.water.some(([, depth]) => depth === "deep" || depth === "shallow"))
-  )
+  if (!schema.safeParse(value).success)
     throw new DomainValidationError("state.elements", "invalid material state");
   if (value.waters) {
     const expected = withWaterBodies(value, value.waters).water;
@@ -142,6 +137,15 @@ export const elementsSection: WorldSection<"elements"> = {
     elements: {
       check(state) {
         validateOwnedPart(state.elements!, validate);
+        // One place of a world may hold no fuel or water now, and still take in what comes to it.
+        const { fuels, water, waters } = state.elements!;
+        if (
+          state.place === undefined &&
+          !waters &&
+          !fuels.length &&
+          !water.some(([, depth]) => depth === "deep" || depth === "shallow")
+        )
+          throw new DomainValidationError("state.elements", "invalid material state");
         if (state.elements!.integratedAt > state.simulationTime)
           throw new DomainValidationError("state.elements.integratedAt", "in the future");
       },

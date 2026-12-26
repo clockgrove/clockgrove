@@ -70,6 +70,7 @@ export {
   type PlaceGlance,
 } from "./postgres-place-glance.js";
 export * from "./postgres-place-journal.js";
+export * from "./postgres-place-messages.js";
 export * from "./postgres-policy-bindings.js";
 export * from "./postgres-policy-retirements.js";
 export { PostgreSqlPolicyShadowRetirement } from "./postgres-policy-shadow-retirement.js";

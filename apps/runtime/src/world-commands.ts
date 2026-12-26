@@ -26,6 +26,7 @@ import {
   encodeCanonicalNode,
   executeEcologyControl,
   executeMediaWithdrawal,
+  executePlaceMessage,
   executeRuleCommand,
   executeWorldCommand,
   type InstalledVisitorPolicy,
@@ -43,6 +44,7 @@ import {
   NO_PRIVACY_CEILING,
   PartitionStateIntegrityError,
   type PartitionStateIntegrityReason,
+  type PlaceMessage,
   perceptionPolicyOf,
   plainValue,
   READ_HOLDINGS,
@@ -2479,10 +2481,21 @@ export class PostgreSqlCommandOwner {
     ownerGeneration?: bigint,
     onStep?: (commands: readonly WorldCommandResult[]) => void,
   ) {
+    const owner = await this.reader.clockOwner(scope, ownerGeneration);
+    if (owner?.policy.time === "play")
+      throw new AuthorizationRefusedError("time here moves only with what the player does");
+    return this.advanceTo(scope, target, ownerGeneration, onStep);
+  }
+
+  /** `advanceBy` for the world's own work, which someone coming from another place brings to any clock. */
+  private async advanceTo(
+    scope: RuntimeScope,
+    target: ClockAdvanceTarget,
+    ownerGeneration?: bigint,
+    onStep?: (commands: readonly WorldCommandResult[]) => void,
+  ) {
     let owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
-    if (owner.policy.time === "play")
-      throw new AuthorizationRefusedError("time here moves only with what the player does");
     const sum = "throughMs" in target ? target.throughMs : owner.simulationTime + target.spanMs;
     const through = sum < SPATIAL_MAX_TIME ? sum : SPATIAL_MAX_TIME;
     const commands: WorldCommandResult[] = [];
@@ -2720,6 +2733,60 @@ export class PostgreSqlCommandOwner {
         ...this.behaviorPorts(authorization, scope),
       },
     );
+  }
+
+  /**
+   * Records what another place's event means for this one (issue 1969), once: a second delivery finds
+   * the receipt. Work due here before that event runs first, so nothing is recorded ahead of its
+   * cause. As `submitRule`, under the system principal and fenced by the generation.
+   */
+  async answerPlace(
+    scope: RuntimeScope,
+    message: PlaceMessage,
+    wallTime: () => bigint,
+    ownerGeneration?: bigint,
+  ): Promise<WorldCommandResult> {
+    for (let attempt = 1; ; attempt += 1) {
+      const owner = await this.reader.clockOwner(scope, ownerGeneration);
+      if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+      const { authorization, policy, partitionId, streamId, routingEpoch } = owner;
+      const reach = async (throughMs: bigint) => {
+        const { complete } = await this.advanceTo(scope, { throughMs }, ownerGeneration);
+        if (!complete) throw new WorldCatchingUpError();
+      };
+      // A clock stops, starts or turns here at the world time it did in the first place.
+      if (message.kind === "clock" && owner.simulationTime < message.at) await reach(message.at);
+      try {
+        return await executePlaceMessage(
+          {
+            authorization,
+            target: scope,
+            route: { partitionId, spaceId: scope.spaceId, streamId },
+          },
+          message,
+          {
+            journal: new PostgreSqlWorldCommandJournal(
+              this.client,
+              this.notifier,
+              {},
+              undefined,
+              { routingEpoch, authorityEpoch: routingEpoch },
+              undefined,
+              ownerGeneration,
+              this.metrics,
+            ),
+            ...this.behaviorPorts(authorization, scope),
+          },
+          policy.running ? clockEarnedSimulationTime(policy, wallTime()) : undefined,
+        );
+      } catch (error) {
+        const raced = error instanceof JournalRevisionConflictError && error.kind === "partition";
+        const pending = error instanceof WorldTimeWorkPendingError;
+        if (attempt >= OVERDUE_DEADLINE_LIMIT || !(raced || pending)) throw error;
+        this.retried(scope);
+        if (pending) await reach(error.runAt);
+      }
+    }
   }
 
   /**
@@ -3468,7 +3535,8 @@ export class PostgreSqlCommandOwner {
     return {
       pack,
       visitorPolicy,
-      spaces: visitorPolicy && installedSpaces(installed),
+      spaces:
+        visitorPolicy || pack.policy.places !== undefined ? installedSpaces(installed) : undefined,
       perception,
       beliefs: worldBeliefPolicy(perception, resources),
       relationships: worldRelationshipPolicy(perception, resources),
@@ -3560,7 +3628,8 @@ export function worldCommandGrant(input: WorldCommandInput): string {
   // The owner's read of what visitors hold unseen, which the journal records (issue 2184).
   if (input.command.type === READ_HOLDINGS) return "runtime:world-inspect";
   if (PURCHASE_COMMAND_TYPES.includes(input.command.type)) return PURCHASE_GRANT;
-  if (input.command.type === "object.move_within_space") return "runtime:world-move-object";
+  if (input.command.type === "object.move_within_space" || input.command.type === "place.depart")
+    return "runtime:world-move-object";
   if (isVisitorCommand(input.command.type)) return visitorCommandGrant(input.command.type);
   return OWNERS_REPAIRS.includes(input.command.type)
     ? "runtime:world-repair"

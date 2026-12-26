@@ -21,6 +21,11 @@ export class WorldTimeWorkPendingError extends Error {
   }
 }
 
+/** A traveller another place turned away could not be put back; the message is delivered again. */
+export class PlaceReturnRefusedError extends Error {
+  override readonly name = "PlaceReturnRefusedError";
+}
+
 /**
  * While a player waits, this step went past `at`, where something roused them, or got only as far as
  * `at`. Nothing is written: the world steps to `at` instead.

@@ -1,0 +1,2 @@
+event place.arrived 1
+reducer place.arrived 1

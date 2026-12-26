@@ -52,6 +52,7 @@ import type { VisitorRoles } from "../visitor/lifts.js";
 import type { VisitorMap } from "../visitor/map.js";
 import type { InstalledMap, MobilityState } from "../visitor/possessions.js";
 import type { CharacterRoom } from "./character.js";
+import type { OtherRoom, PlaceCrossing } from "./places.js";
 
 export interface WorldCommandPayload {
   readonly schemaVersion: 1 | 2;
@@ -135,6 +136,10 @@ export interface WorldKernelInput
   readonly passages?: Pick<VisitorMap, "spaces" | "fastenings">;
   /** Who and what goes along with a `character.go` beside what is inside them (`goingAlong`). */
   readonly along?: readonly ObjectId[];
+  /** The rooms of the world's other places, given to whoever may leave this one. */
+  readonly otherRooms?: readonly OtherRoom[];
+  /** The recorded departure a `place.arrive` or `place.return` answers. */
+  readonly crossing?: PlaceCrossing;
   /** What the acts of people read of the installed visitor policy, given to a character's that need it. */
   readonly people?: {
     readonly policy: InstalledMap;

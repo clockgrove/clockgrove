@@ -869,6 +869,7 @@ function validateLearnedEntries(
 
 type ScriptedPolicyHost = Readonly<{ utility?: UtilityPolicy }>;
 type ScriptedStateHost = Readonly<{
+  place?: unknown;
   scriptedCognition?: ScriptedCognitionState;
   entities: readonly WorldEntity[];
 }>;
@@ -903,6 +904,15 @@ export function scriptedCognitionDisagreement(
   for (const [index, entry] of record.entries.entries()) {
     const at = `state.scriptedCognition.entries[${index}]`;
     const actor = findEntity(state.entities, entry.actorId);
+    // In one place of a world, an entry waits for its actor and its target to be here together.
+    if (
+      state.place !== undefined &&
+      (actor === undefined ||
+        findEntity(state.entities, entry.targetObjectId) === undefined ||
+        (entry.attributedTo !== undefined &&
+          findEntity(state.entities, entry.attributedTo) === undefined))
+    )
+      continue;
     if (actor === undefined || actor.needs === undefined) return `${at}.actorId`;
     // A dead actor never decides again, so its entries no longer apply and are not checked further.
     if (actor.lifecycle?.status === "dead") continue;

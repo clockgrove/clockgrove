@@ -2,12 +2,14 @@
 // test-seconds: 0
 // test-claim: The timeline clock installs paused, keeps earned backlog through pauses and clamps
 //   backwards server time; where time moves with play only an act or a wait moves it,
-//   a wait ends at its first rousing event, and a late choice is kept until a step has recorded it
+//   a wait ends at its first rousing event, and a late choice is kept until a step has recorded it;
+//   the world's clock reaches its other places, and no place's own speed does
 
 import { SPATIAL_MAX_TIME } from "@clockgrove/domain";
 import { VISITOR_ACT_KINDS, type WorldSemanticEvent } from "@clockgrove/kernel";
 import { describe, expect, it } from "vitest";
 import {
+  CLOCK_POLICY_CHANGED,
   clockEarnedSimulationTime,
   clockRunsOnItsOwn,
   clockTarget,
@@ -18,10 +20,14 @@ import {
   forkedClockPolicy,
   type HeldChoice,
   LateChoices,
+  placeMessages,
   playedClockPolicy,
   rousedClockPolicy,
+  SET_PLACE_SPEED,
+  slowedSpells,
   transitionTimelineClockPolicy,
 } from "../src/index.js";
+import { clockChange, followedClockPolicy } from "../src/timeline-clock.js";
 import { visitorFamilies } from "../src/visitor/registered.js";
 import { rousedIn, visitorActKind } from "../src/world-command/play-time.js";
 import type { UtilityPick } from "../src/world-command/types.js";
@@ -35,6 +41,76 @@ const genesis = {
 const initial = createTimelineClockPolicy(genesis, 100n, 1_000_000n);
 const resume = decodeClockCommand("ResumeWorld", { schemaVersion: 1 });
 const pause = decodeClockCommand("PauseWorld", { schemaVersion: 1 });
+
+describe("the clock of a world of many places", () => {
+  const resumed = transitionTimelineClockPolicy(initial, resume, 100n, 1_000_000n);
+  const slowed = transitionTimelineClockPolicy(
+    resumed,
+    { type: SET_PLACE_SPEED, schemaVersion: 1, speedPercent: 50, placeTime: 100n },
+    100n,
+    1_000_000n,
+  );
+  const paused = transitionTimelineClockPolicy(resumed, pause, 100n, 1_010_000n);
+
+  it("stops and starts a slow place with the world and leaves it its own speed", () => {
+    const stopped = followedClockPolicy(slowed, paused, 100n);
+    expect(stopped).toMatchObject({
+      version: slowed.version + 1n,
+      running: false,
+      simulationAnchor: 600_100n,
+      pace: { speedPercent: 50, simulationAnchor: 300_100n },
+    });
+    expect(clockEarnedSimulationTime(stopped, 9_000_000n)).toBe(300_100n);
+    const again = transitionTimelineClockPolicy(paused, resume, 600_100n, 2_000_000n);
+    const running = followedClockPolicy(stopped, again, 300_100n);
+    expect(clockEarnedSimulationTime(running, 2_010_000n)).toBe(600_100n);
+    expect(slowedSpells(running, 2_010_000n)).toEqual({
+      times: 2n,
+      wallMs: 20_000n,
+      since: 2_000_000n,
+    });
+    // The first place's own speed is not the world's clock.
+    const first = { ...paused, pace: slowed.pace! };
+    expect(followedClockPolicy(resumed, first, 100n)).not.toHaveProperty("pace");
+  });
+
+  it("leaves whoever a place's players keep busy to that place", () => {
+    const busy = (personaId: string) => ({
+      shared: { start: 100n, busy: [{ personaId, until: 700n }] },
+    });
+    const here = { ...resumed, ...busy("miller") } as typeof resumed;
+    const world = { ...paused, ...busy("ferryman") } as typeof resumed;
+    expect(followedClockPolicy(here, world, 100n).shared).toEqual(here.shared);
+    expect(followedClockPolicy(resumed, world, 100n)).not.toHaveProperty("shared");
+  });
+
+  it("tells every other place of the world's clock, and none of a place's own time", () => {
+    const places = ["quay", "beach", "loft"].map((id) => ({ placeId: id, spaces: [id] }));
+    const told = (spaceId: string, reason: string) =>
+      placeMessages(places, {
+        eventId: "change",
+        commandId: "control",
+        rootActionId: "control",
+        type: CLOCK_POLICY_CHANGED,
+        spaceId,
+        simulationTime: 100n,
+        payload: clockChange(reason, resumed, paused),
+      } as never).map(({ kind, toPlaceId }) => [kind, toPlaceId]);
+    expect(told("quay", "PauseWorld")).toEqual([
+      ["clock", "beach"],
+      ["clock", "loft"],
+    ]);
+    // A game that ended in another place stops the world too, through the first place's order.
+    expect(told("beach", "PauseWorld")).toEqual([["clock", "quay"]]);
+    expect(told("quay", "place.clock")).toEqual([
+      ["clock", "beach"],
+      ["clock", "loft"],
+    ]);
+    expect(told("beach", "place.clock")).toEqual([]);
+    for (const reason of [SET_PLACE_SPEED, "visitor.wait"])
+      expect(told("quay", reason)).toEqual([]);
+  });
+});
 
 describe("committed timeline clock policy", () => {
   it("installs paused with the genesis speed and one-day simulation cap", () => {

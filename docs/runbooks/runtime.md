@@ -207,7 +207,7 @@ Grant these in the member's `clockgrove.world_memberships.grants`.
 caller authority fields cannot substitute. Tenant members get `409 world_not_ready` before readiness;
 unauthenticated callers and outsiders learn nothing about readiness.
 
-- WorldDO routes to the world's single partition SpaceDO. Owner route names survive runtime
+- The Worker calls the [place's](../protocols/places.md) SpaceDO. Owner route names survive runtime
   replacement.
 - A success follows the PostgreSQL commit of receipt, authority decision, events, partition state and
   schedules. Each persistence invocation owns one connection and always cleans it up.
@@ -429,13 +429,13 @@ Cloudflare places an owner once, when it is first asked for, and never moves it.
 - **New owners.** `OWNER_CREATION`, an optional variable in the Wrangler file, picks how each Durable
   Object is created. `worker`, the default: without a hint, from the Worker beside the database.
   `hint`: with `DURABLE_OBJECT_LOCATION_HINT`. A caller elsewhere (cron, Queue, Workflow, far owner)
-  always sends the hint, so the Worker creates a world's and a place's owner itself before a command
-  or a talk reaches them through another owner.
+  always sends the hint, so the Worker creates a place's owner itself before a talk reaches it through
+  another owner.
 - **Which is nearer.** Dispatch Qualification with `hosted: qualify:owner-placement:staging`. It
   creates eight owners each way and prints each one's data center and median round trip, then the
   better setting (`owner-placement.json`). The Worker's own round trip, printed first, is
   Hyperdrive's part. If it says `hint`, set that in staging's Wrangler file and deploy.
-- **Far owners.** Each world, space, actor and private-game owner measures itself once a day: the
+- **Far owners.** Each space, actor and private-game owner measures itself once a day: the
   median of seven `SELECT 1`, `near` under `NEAR_DATABASE_MS` (10 ms). A far one logs
   `owner_far_from_database`. One whose data center can't be read logs `owner_measurement_failed` and
   measures again within the hour. All
@@ -587,7 +587,7 @@ The tuples live only in `runtimeRouteName` (same file); `owners.ts`, `worker.ts`
   migrated ([route names and epochs](../protocols/runtime-world-commands.md#route-names-and-epochs)).
   The unchanged routing epoch does not fence old names.
 - **Old names refuse.** Every entry point that can claim or commit recomputes its own name and throws
-  `RuntimeRouteKeyMismatchError` on mismatch: SpaceDO and WorldDO commands, inspection, alarm
+  `RuntimeRouteKeyMismatchError` on mismatch: SpaceDO commands, inspection, alarm
   reconciliation, the native alarm, catch-up and owner initialization.
 - **Overlapping code is serialized, not stopped.** During a gradual deployment, old- and new-name
   SpaceDOs can both reach a partition; owner generations let one commit at a time. Deploy a version

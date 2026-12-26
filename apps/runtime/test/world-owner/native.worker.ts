@@ -2756,11 +2756,10 @@ export default {
       const spaceName = await stableRuntimeRouteName("space", Object.values(scope));
       const worldId = env.WORLD_DO.idFromName(worldName);
       const spaceId = env.SPACE_DO.idFromName(spaceName);
-      const world = env.WORLD_DO.get(worldId);
       const space = env.SPACE_DO.get(spaceId);
       const result =
         pathname === "/resume"
-          ? unwrapWorldCommandRpc(await world.resumeWorldCommand(scope, context))
+          ? unwrapWorldCommandRpc(await space.resumeWorldCommand(scope, context))
           : {
               worldId: worldId.toString(),
               spaceId: spaceId.toString(),

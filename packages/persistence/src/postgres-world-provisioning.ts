@@ -628,8 +628,28 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
           };
         }),
       };
-      return { birth, seedResources: resources.rows.map(seedResource) };
+      return {
+        birth,
+        seedResources: resources.rows.map(seedResource),
+        ...(await this.placesPolicy(authorization.tenantId, state)),
+      };
     });
+  }
+
+  /** The pack's behavior policy, which only a pack that may declare places need send. */
+  private async placesPolicy(
+    tenantId: string,
+    header: Row,
+  ): Promise<Pick<StoredBirth, "placesPolicy">> {
+    const found = await this.client.query(
+      `SELECT resource_id, resource_version, sha256, path, content
+         FROM clockgrove_birth.pack_artifact_resources
+        WHERE tenant_id = $1 AND pack_id = $2 AND pack_version = $3 AND resource_kind = 'policies'
+          AND position('clockgrove.world-behavior-policy'::bytea IN content) > 0
+          AND position('places'::bytea IN content) > 0`,
+      [tenantId, text(header, "pack_id"), text(header, "pack_version")],
+    );
+    return found.rows.length === 0 ? {} : { placesPolicy: seedResource(found.rows[0]) };
   }
 
   /**
@@ -671,6 +691,7 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
         seedProjectionHash: text(header, "seed_projection_hash"),
       },
       seedResources: resources.rows.map(seedResource),
+      ...(await this.placesPolicy(tenantId, header)),
     };
   }
 
@@ -697,7 +718,10 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
   }
 
   async commitReady(
-    input: CaseScope & { readonly journal: JournalExecuteRequest; readonly live: LiveHandoff },
+    input: CaseScope & {
+      readonly journal: JournalExecuteRequest;
+      readonly live: readonly LiveHandoff[];
+    },
   ): Promise<ProvisionedWorld> {
     const { authorization, caseId, live } = input;
     const tenantId = authorization.tenantId;
@@ -707,7 +731,7 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
       if (current.worldId === undefined)
         throw new TypeError(`provisioning case ${caseId} has no world`);
       await this.journal(input.journal);
-      await insertLivePartition(this.client, input.journal, live);
+      for (const place of live) await insertLivePartition(this.client, input.journal, place);
       await this.client.query(
         `UPDATE clockgrove.worlds SET lifecycle_status = 'ready'
           WHERE tenant_id = $1 AND world_id = $2`,

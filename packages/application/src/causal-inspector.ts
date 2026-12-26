@@ -34,7 +34,7 @@ import type {
 import type { PartitionSnapshotPorts } from "./snapshots.js";
 import { VISITOR_HEARING, VISITOR_HOLDING, VISITOR_SENSE } from "./visitor/events.js";
 import { visitorReceipt } from "./visitor/registered.js";
-import type { WorldPartitionScope } from "./world-command.js";
+import { answersAnotherPlace, crossingAnswer, type WorldPartitionScope } from "./world-command.js";
 
 /** The receipt without its event IDs; `result` only when the ceiling admits `public_scene`. */
 export type CommandReceiptView = Omit<CommandReceipt, "committedEventIds">;
@@ -281,9 +281,11 @@ export async function inspectCommand(
      * were committed in. Checked in the first transaction, before any event is read.
      */
     readonly scope?: InspectionScope;
+    /** A link to another place of the world is followed there: any space of the timeline will do. */
+    readonly elsewhere?: boolean;
   } = {},
 ): Promise<CausalCommandView> {
-  const { scope } = options;
+  const { scope, elsewhere = false } = options;
   const stored = await ports.transactions.withAuthorization(authorization, async (transaction) => {
     const receipt = await transaction.getCommandReceipt(commandId);
     if (receipt === undefined) return undefined;
@@ -307,7 +309,11 @@ export async function inspectCommand(
       eventSpan.spaceId !== routedSpaceId
     )
       return undefined;
-    if (scope !== undefined && (routedSpaceId ?? eventSpan?.spaceId) !== scope.spaceId)
+    if (
+      scope !== undefined &&
+      !elsewhere &&
+      (routedSpaceId ?? eventSpan?.spaceId) !== scope.spaceId
+    )
       return undefined;
     return { receipt, decision, links };
   });
@@ -404,6 +410,7 @@ export async function inspectCommand(
       children: linked([
         ...schedules.filter((row) => row.scheduledBy === commandId).map((row) => row.completedBy),
         ...(scene ? links.chunkChildren : []),
+        ...shown.map(crossingAnswer),
       ]),
     },
   };
@@ -441,9 +448,18 @@ export async function inspectEvent(
   const { scope } = options;
   const { event, command } = await inspectEventCommand(authorization, eventId, ports, options);
   return causalEventView(event, command, (commandId) =>
-    inspectReadable(authorization, commandId, ports, { scope }),
+    inspectReadable(authorization, commandId, ports, {
+      scope,
+      elsewhere: linksElsewhere(command, commandId),
+    }),
   );
 }
+
+/** Whether `linked`, a command `command` names as cause or consequence, is in another place. */
+export const linksElsewhere = (
+  { receipt }: Pick<CausalCommandView, "receipt">,
+  linked: CommandId,
+): boolean => answersAnotherPlace(receipt.commandId) || answersAnotherPlace(linked);
 
 /** Project an event and the command links readable in its timeline's history. */
 export async function causalEventView(

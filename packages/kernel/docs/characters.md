@@ -143,7 +143,7 @@ read. A character never answers what it missed.
 | `character.teach`, `character.lift`, `character.let-go` | `knowHow`, `toId`; `objectId`, `personId`; none | the rules of [people](../../domain/docs/people.md) refuse it |
 | `portal.open`, `portal.close` | `portalId` | the door is not in the character's room |
 
-A rule may name any catalogued command. Each runs as the character; a gone, dead or carried one is refused. `character.go` crosses one room by the visitor policy's ways, without closed rooms and ways that take two people. It ends its walk and records `character.left` and `character.arrived`. What it holds and whoever it leads go too
+Rules may name any catalogued command, each run as the character; a gone, dead or carried one is refused. `character.go` crosses one room by the visitor policy's ways, without closed rooms and ways that take two people. Its walk ends; it records `character.left`, then `character.arrived` or [`place.departed`](../../../docs/protocols/places.md). What it holds and whoever it leads go too
 (`along`); whoever was heading there stops. Others perceive all four `character` events.
 Clients cannot submit `character` commands.
 

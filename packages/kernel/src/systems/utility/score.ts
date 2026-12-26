@@ -206,12 +206,17 @@ function effectiveCognition(
       item.effectiveAt <= time &&
       attributionHolds(state, item.attributedTo, item.effectiveAt),
   );
-  return boundCognition([
+  const known = [
     ...scripted,
     ...(learned?.entries ?? []).filter(
       (item) => item.actorId === actor.objectId && item.effectiveAt <= time,
     ),
-  ]);
+  ];
+  // What someone knows of another place of their world is no choice here.
+  const here = new Set(state.place && state.entities.map(({ objectId }) => objectId));
+  return boundCognition(
+    state.place === undefined ? known : known.filter((item) => here.has(item.targetObjectId)),
+  );
 }
 
 function sameFrameAs(

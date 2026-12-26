@@ -87,6 +87,11 @@ export function goneTogether(
       for (const id of withContents(entities, bodies)) gone.add(id);
       for (const entity of entities)
         if (bodies.has(entity.objectId) && isCharacter(entity)) walkers.add(entity.objectId);
+    } else if (event.type === "place.departed") {
+      const { objectId, along = [], cargo } = event.payload;
+      const bodies = new Set<string>([objectId, ...along]);
+      for (const entity of cargo.entities)
+        if (bodies.has(entity.objectId) && isCharacter(entity)) walkers.add(entity.objectId);
     } else if (event.type === "lift.carried") {
       // Whether the thing, its bearers and what they hold may go was judged of each of them.
       for (const id of withContents(before().entities, carriedAlong(event.payload))) {
@@ -97,6 +102,16 @@ export function goneTogether(
   }
   return { gone, walkers };
 }
+
+/** Whoever went to another place, each as in the room it goes to, for the ceilings to be asked of. */
+export const departedPairs = (events: readonly WorldSemanticEvent[]): readonly ThingPair[] =>
+  events.flatMap((event) =>
+    event.type === "place.departed"
+      ? event.payload.cargo.entities.map(
+          (entity) => [entity, { ...entity, spaceId: event.payload.toSpaceId }] as const,
+        )
+      : [],
+  );
 
 const mobilityCeilings = (policy: InstalledVisitorPolicy["policy"]) =>
   new Map((policy.mobility?.archetypes ?? []).map(({ id, mobility }) => [id, mobility]));
@@ -277,6 +292,7 @@ export function readsPossessions({
   return (
     type.startsWith("containment.") ||
     actsAmongPeople(type) ||
+    type === "place.depart" ||
     type === "object.retire" ||
     type === "object.create" ||
     type === "world.space.move" ||

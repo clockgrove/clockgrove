@@ -22,6 +22,7 @@ import {
   freeTextRefusal,
   type IdentityLinkPort,
   ingestionSystemAuthorization,
+  isVisitorCommand,
   JournalRouteNotFoundError,
   type LifecycleWorkflowEnvelope,
   type McpReadEvidence,
@@ -278,6 +279,7 @@ import {
 } from "./perceptions.js";
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { personalDetailsDecider } from "./personal-details-decider.js";
+import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
 import {
   type PolicyBindingRetireRequest,
   type PolicyBindingsRequest,
@@ -388,13 +390,17 @@ import {
   callWorldOwner,
   clockDue,
   HINT_PASS_DEADLINE_MS,
+  isBranchPhysicalCommand,
   isWorldOnlooker,
+  ownerLogIds,
   PostgreSqlCommandOwner,
   unwrapWorldCommandRpc,
   WorldCatchingUpError,
   type WorldCommandInput,
   WorldOwnerUnavailableError,
   worldAuthorization,
+  worldCommandGrant,
+  worldCommandRpc,
 } from "./world-commands.js";
 import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js";
 import { worldMcpEvents } from "./world-mcp-events.js";
@@ -933,34 +939,26 @@ const presentOwners = new Set<string>();
 const MAX_PRESENT_OWNERS = 1000;
 
 /**
- * Creates the owners of a scope's world and place from here, the Worker beside the database, before
- * a call that reaches them through another owner: `WorldDO` asks for its place's owner and an actor
- * for its world's, and either may run elsewhere or not know yet how far it is. Once for each isolate
- * and place, and only where `OWNER_CREATION` counts on the caller. A failure is left to the call
- * itself, which meets it again.
+ * Creates the owner of a scope's place from here, the Worker beside the database, before a call that
+ * reaches it through another owner: an actor asks for its place's, and may run elsewhere or not know
+ * yet how far it is. Once for each isolate and place, and only where `OWNER_CREATION` counts on the
+ * caller. A failure is left to the call itself, which meets it again.
  */
 async function createOwnersHere(
-  env: OwnerCreationEnvironment & Pick<RuntimeEnvironment, "WORLD_DO" | "SPACE_DO">,
+  env: OwnerCreationEnvironment & Pick<RuntimeEnvironment, "SPACE_DO">,
   scope: RuntimeScope,
 ): Promise<void> {
   if (env.DURABLE_OBJECT_LOCATION_HINT === undefined || ownerLocationHint(env) !== undefined)
     return;
-  const owners = [
-    [env.WORLD_DO, await runtimeRouteName("world", scope)],
-    [env.SPACE_DO, await runtimeRouteName("space", scope)],
-  ] as const;
-  await Promise.all(
-    owners.map(async ([namespace, route]) => {
-      if (presentOwners.has(route)) return;
-      try {
-        await durableObject<Partial<Pick<SpaceDO, "present">>>(env, namespace, route).present?.();
-      } catch {
-        return;
-      }
-      if (presentOwners.size >= MAX_PRESENT_OWNERS) presentOwners.clear();
-      presentOwners.add(route);
-    }),
-  );
+  const route = await runtimeRouteName("space", scope);
+  if (presentOwners.has(route)) return;
+  try {
+    await durableObject<Partial<Pick<SpaceDO, "present">>>(env, env.SPACE_DO, route).present?.();
+  } catch {
+    return;
+  }
+  if (presentOwners.size >= MAX_PRESENT_OWNERS) presentOwners.clear();
+  presentOwners.add(route);
 }
 export interface QueueBinding {
   send(body: unknown): Promise<void>;
@@ -1796,19 +1794,7 @@ function ingestionOptions(
 
 /** One connection's ingestion store and artifact store, for one Workflow step. */
 export function withIngestionPorts<T>(
-  env: Pick<
-    RuntimeEnvironment,
-    | "ARTIFACT_KEYRING"
-    | "ARTIFACTS_BUCKET"
-    | "METRICS"
-    | "HYPERDRIVE"
-    | "COGNITIVE_INDEXING_QUEUE"
-    | ModelGatewayBinding
-    | "RUNTIME_SIGNING_SECRET"
-    | "WORLD_AUTHORIZATION_DATABASE_URL"
-    | "WORLD_DO"
-    | "SPACE_DO"
-  >,
+  env: RuntimeEnvironment,
   operation: (ports: RuntimeIngestionPorts) => Promise<T>,
 ): Promise<T> {
   const session = artifactSession(env, true);
@@ -1869,26 +1855,52 @@ export function withIngestionPorts<T>(
   );
 }
 
+/**
+ * Hands a world command to the owner of the place it names, whose name is worked out from that place
+ * alone: no object for the whole world is asked. Only a branch's space may have to be made first.
+ */
 export async function submitOwnedWorldCommand(
-  env: Pick<
-    RuntimeEnvironment,
-    "WORLD_DO" | "SPACE_DO" | "DURABLE_OBJECT_LOCATION_HINT" | "OWNER_CREATION"
-  >,
+  env: RuntimeEnvironment,
   input: WorldCommandInput,
   context: TrustedContext,
-  placed?: boolean,
+  /** `placed`: the act's own question found its place, under this caller (issue 2051). */
+  { placed, proposingActorId }: { placed?: boolean; proposingActorId?: string } = {},
 ) {
-  await createOwnersHere(env, input.scope);
-  const route = await runtimeRouteName("world", input.scope);
+  const { type, commandId, attribution } = input.command;
+  const byActor =
+    proposingActorId !== undefined && proposingActorId === attribution.effectiveActorId;
+  const grant = worldCommandGrant(input);
+  assertWorldCommandContext(context, input.scope, grant);
+  let { scope } = input;
+  if (!placed && scope.timelineId.startsWith("branch:")) {
+    const ids = {
+      ...ownerLogIds(scope, context, commandId, isVisitorCommand(type)),
+      traceId: currentTrace()?.traceId,
+    };
+    const { spaceId } = unwrapWorldCommandRpc(
+      await worldCommandRpc(runtimeLogger(env), ids, (at) => {
+        at("placement");
+        return physicalCommandRoute(
+          env,
+          context,
+          scope,
+          grant,
+          input.mcpClientId === undefined &&
+            (isBranchPhysicalCommand(type) ||
+              (byActor && (type === "social.tell" || type === "social.teach"))),
+        );
+      }),
+    );
+    scope = { ...scope, spaceId };
+  }
+  const route = await runtimeRouteName("space", scope);
   return unwrapWorldCommandRpc(
     await callWorldOwner(() =>
-      ownerObject(env, env.WORLD_DO, route).submitWorldCommand(
-        input,
+      ownerObject(env, env.SPACE_DO, route).submitWorldCommand(
+        { ...input, scope, ...(byActor && { byActor: true as const }) },
         context,
-        undefined,
         currentTrace()?.traceId,
         currentTrace()?.spanId,
-        placed,
       ),
     ),
   );
@@ -2410,12 +2422,7 @@ export interface RuntimeEnvironment {
   readonly WORLD_DO: DurableObjectNamespace<
     Pick<
       WorldDO,
-      | "initialize"
-      | "validateRequestEpochs"
-      | "submitWorldCommand"
-      | "resumeWorldCommand"
-      | "readVisitorLease"
-      | "replaceVisitorLease"
+      "initialize" | "validateRequestEpochs" | "readVisitorLease" | "replaceVisitorLease"
     > &
       Partial<Pick<WorldDO, "present">> &
       Partial<ReplaceableOwner>
@@ -2442,6 +2449,7 @@ export interface RuntimeEnvironment {
           | "mayRest"
           | "lookAround"
           | "withdrawGoneMedia"
+          | "answerPlace"
           | "takeChoices"
           | "takeOver"
           | "present"
@@ -4661,7 +4669,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.prepareBuilt(scope, principalId, commandId, build, options),
           ),
-        submit: (input, context, placed) => submitOwnedWorldCommand(env, input, context, placed),
+        submit: (input, context, placed) =>
+          submitOwnedWorldCommand(env, input, context, placed ? { placed } : {}),
         plainLine: (scope, context, actorId) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readPlainLine(client, worldAuthorization(context), scope, actorId),
@@ -5654,6 +5663,21 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
     ),
     worldReactions: new TypedQueueConsumer("world-reactions", {
       async handle(message) {
+        // What the batch means for the world's other places is recorded there before it is consumed.
+        const crossing = await withHyperdrivePostgreSqlClient(
+          env.HYPERDRIVE?.connectionString ?? "",
+          (client) =>
+            readPlaceMessages(
+              client,
+              decodeOpaqueId(message.tenantId, "TenantId"),
+              message.messageId,
+            ),
+        );
+        await deliverPlaceMessages(crossing, async (scope, message) => {
+          const owner = ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
+          if (owner.answerPlace === undefined) throw new Error("place owner unavailable");
+          return owner.answerPlace(scope, message);
+        });
         const disposition = await withHyperdrivePostgreSqlClient(
           env.HYPERDRIVE?.connectionString ?? "",
           (client) =>

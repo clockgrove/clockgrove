@@ -108,11 +108,16 @@ export function canRetire(state: WorldState, entity: WorldEntity) {
  * Whether `state` lost an entity of `initial` other than the way #358 lets one leave: a dead actor
  * moved to the lifecycle lineage, or, while that lineage is at its bound, gone altogether (one call
  * can move a dead actor at one birth and evict it from the full lineage at a later birth), or an
- * amount an act made that nothing is left of, whose units conservation accounts for. Shared by
+ * amount an act made that nothing is left of, whose units conservation accounts for. `departed` are
+ * those the act's own `place.departed` took to another place. Shared by
  * `object.immutable-scope@1` and `movement.scope@5`.
  */
-export function removedEntityDisagreement(initial: WorldState, state: WorldState): boolean {
-  const kept = new Set(state.entities.map((entity) => entity.objectId));
+export function removedEntityDisagreement(
+  initial: WorldState,
+  state: WorldState,
+  departed: readonly string[] = [],
+): boolean {
+  const kept = new Set<string>([...state.entities.map((entity) => entity.objectId), ...departed]);
   const lineage = state.lifecycle?.lineage ?? [];
   for (const dead of lineage) kept.add(dead.objectId);
   const full = lineage.length >= LIFECYCLE_MAX_LINEAGE;

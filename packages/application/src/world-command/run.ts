@@ -1,4 +1,4 @@
-import type { ObjectId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import type { LearnedCognition } from "@clockgrove/domain";
 import {
   type BeliefPolicy,
@@ -24,6 +24,9 @@ import {
   type ClockCommand,
   clockChange,
   decodeTimelineClockPolicy,
+  followedClockPolicy,
+  isWorldClockControl,
+  SET_PLACE_SPEED,
   transitionTimelineClockPolicy,
 } from "../timeline-clock.js";
 import { RefereePrepared, withBrought } from "../visitor/families.list.js";
@@ -37,7 +40,8 @@ import {
 } from "./errors.js";
 import { refusedAfterTheEnd, withGames } from "./games.js";
 import { withHoldings } from "./holdings.js";
-import { runKernel } from "./kernel-step.js";
+import { runKernel, WORLD_INPUT_ELSEWHERE } from "./kernel-step.js";
+import type { PlaceMessage } from "./place-message.js";
 import { appendControl, headOf } from "./record.js";
 import { withStanding } from "./standing.js";
 import type {
@@ -84,6 +88,7 @@ export async function runWorldCommand(
     authorityDecision.outcome === "allow" &&
     request.clockCommand === undefined &&
     ruleControl === undefined &&
+    request.placeMessage?.kind !== "clock" &&
     !readsHoldings &&
     goneThing === undefined
       ? await ports.behavior.behaviorFor({
@@ -93,7 +98,11 @@ export async function runWorldCommand(
         })
       : undefined;
   const goes = behavior !== undefined && actsAmongPeople(command.type);
-  const spaces = goes ? await ports.behavior.spacesFor?.() : undefined;
+  const { placeMessage } = request;
+  const leaves =
+    behavior?.policy?.places !== undefined &&
+    (command.type === "character.go" || command.type === "place.depart");
+  const spaces = goes || leaves ? await ports.behavior.spacesFor?.() : undefined;
   const facts = goes ? await ports.behavior.visitorFactsFor?.() : undefined;
   const worldScope = {
     tenantId: command.target.tenantId,
@@ -251,7 +260,13 @@ export async function runWorldCommand(
               ports.visitors.contentHash,
             );
         }
+        const { place } = headOf(locked);
+        if (placeMessage?.kind === "clock")
+          return settled(followClock(journalRequest, placeMessage, locked));
         if (request.clockCommand !== undefined) {
+          // How fast a place's own time runs is its owner's to set; the world's clock is the first's.
+          if (place && !place.first && request.clockCommand.type !== SET_PLACE_SPEED)
+            return WORLD_INPUT_ELSEWHERE;
           if (request.trustedWallTime === undefined)
             throw new TypeError("trusted clock wall time required");
           return settled(
@@ -328,6 +343,7 @@ export async function runWorldCommand(
             : undefined,
           placementPolicy,
           pickFor(locked),
+          { spaces: leaves ? spaces : undefined, message: placeMessage },
         );
         const append = settled(
           equipped ? withStanding(journalRequest, locked, step, behavior, equipped, began) : step,
@@ -468,6 +484,34 @@ function runClock(
     locked,
     CLOCK_POLICY_CHANGED,
     clockChange(request.command.type, locked.clockPolicy, clockPolicy),
-    { clockPolicy },
+    {
+      clockPolicy,
+      announced: headOf(locked).place !== undefined && isWorldClockControl(request.command.type),
+    },
+  );
+}
+
+/**
+ * Records the world's clock as another place changed it. This place keeps its own speed, and the
+ * first place hands the change on.
+ */
+function followClock(
+  request: JournalExecuteRequest,
+  { clockPolicy: world, eventId }: Extract<PlaceMessage, { kind: "clock" }>,
+  locked: LockedPartitionState,
+): WorldCommandAppend {
+  if (locked.clockPolicy === undefined)
+    throw new PartitionStateIntegrityError("malformed-document");
+  const clockPolicy = followedClockPolicy(locked.clockPolicy, world, headOf(locked).simulationTime);
+  return appendControl(
+    request,
+    locked,
+    CLOCK_POLICY_CHANGED,
+    clockChange(request.command.type, locked.clockPolicy, clockPolicy),
+    {
+      clockPolicy,
+      causationId: decodeOpaqueId(eventId, "CausationId"),
+      announced: headOf(locked).place?.first === true,
+    },
   );
 }

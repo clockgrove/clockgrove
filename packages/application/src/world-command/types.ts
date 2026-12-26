@@ -74,6 +74,7 @@ import type { settleVisitorSenses } from "../visitor/senses.js";
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "../world-continuation.js";
 import type { WorldGraphBatch } from "../world-graph.js";
 import type { WorldCommandPerceptions, WorldPerceptionPolicy } from "../world-perception.js";
+import type { PlaceMessage } from "./place-message.js";
 import type { Settlement } from "./record.js";
 
 /**
@@ -452,6 +453,8 @@ export interface WorldCommandRequest {
   readonly ruleFiringId?: RuleFiringId;
   /** The event whose perception fired the rule: the cause of the command's events. */
   readonly perceivedEventId?: EventId;
+  /** The event of another place this command answers (`executePlaceMessage`). */
+  readonly placeMessage?: PlaceMessage;
 }
 
 export type WorldCommandValue =

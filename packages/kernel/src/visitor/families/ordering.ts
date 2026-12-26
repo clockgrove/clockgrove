@@ -160,6 +160,9 @@ function wayBetween(
       const into = spaces.get(exit.to);
       const [room, ...others] = policy.spaceDefinitions.filter(({ id }) => id === exit.to);
       if (!into || into.denyEntry !== undefined || !room || others.length) continue;
+      const frameId = (room.frame?.frameId ?? room.id) as SpatialFrameId;
+      // An order goes no further than the place of the world it is given in.
+      if (state.place && !state.spatialFrames.some((frame) => frame.frameId === frameId)) continue;
       if (!takesExit(policy, state, body, held, next, exit)) continue;
       const takesMs =
         exit.way?.minutes === undefined ? LATER_MS : BigInt(exit.way.minutes) * 60_000n;
@@ -167,7 +170,7 @@ function wayBetween(
       if (known !== undefined && known.at <= at + takesMs) continue;
       const leg = {
         spaceId: exit.to as SpaceId,
-        frameId: (room.frame?.frameId ?? room.id) as SpatialFrameId,
+        frameId,
         takesMs,
         exit,
       };

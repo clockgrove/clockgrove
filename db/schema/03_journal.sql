@@ -2297,6 +2297,10 @@ CREATE INDEX events_visitor_idx ON clockgrove.events USING btree (tenant_id, tim
 
 CREATE INDEX events_clock_policy_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, partition_sequence) WHERE (event_type = 'ClockPolicyChanged'::text);
 
+-- What a world of many places takes from outside, which its first place hands to the others in order.
+CREATE INDEX events_world_inputs_idx ON clockgrove.events (tenant_id, timeline_id, partition_id, partition_sequence)
+  WHERE event_type IN ('ClockPolicyChanged', 'weather.changed');
+
 CREATE INDEX events_command_idx ON clockgrove.events USING btree (tenant_id, command_id);
 
 CREATE INDEX events_commit_order_idx ON clockgrove.events USING btree (tenant_id, world_id, timeline_id, transaction_id, journal_position);

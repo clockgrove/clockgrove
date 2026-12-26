@@ -348,6 +348,10 @@ export function withGames(
     ...(dealt && { dealt }),
     ...(commit && { rowChanges: commit.rowChanges }),
     ...(clockPolicy && { clockPolicy }),
+    // The world's other places stop with the game too.
+    ...(clockPolicy &&
+      headOf(locked).place &&
+      !act.dispatches?.length && { dispatches: worldReactionDispatches(request, all) }),
     stableResult: {
       ...result,
       revision: next.revision.toString(),

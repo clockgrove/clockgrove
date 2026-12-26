@@ -46,6 +46,11 @@ export function liftsAfter(state: WorldState, event: WorldEvent): WorldState {
       return withoutLiftsBy(state, [event.payload.objectId]);
     case "character.arrived":
       return withoutLiftsBy(state, [event.payload.objectId, ...(event.payload.along ?? [])]);
+    case "place.departed":
+      return withoutLiftsBy(
+        state,
+        event.payload.cargo.entities.map(({ objectId }) => objectId),
+      );
     case "order.moved":
       return withoutLiftsBy(state, event.payload.moved);
     case "order.tried":

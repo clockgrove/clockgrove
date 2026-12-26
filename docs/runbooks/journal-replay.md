@@ -20,7 +20,7 @@ World provisioning and runtime no-op share two functions through `clockgrove.exe
 
 No model, MCP, R2, Queue, telemetry or network call runs inside a transaction. External effects exist only as outbox intent. The adapter commits before best-effort notification.
 
-Event payloads are immutable. Stream sequence orders one stream, partition sequence one partition; journal position records ingestion order, not causality.
+Event payloads are immutable. Stream sequence orders one stream, partition sequence one partition ([merged](../protocols/places.md#reading-them-back)); journal position orders ingestion, not causality.
 
 [word-budget]: # (206)
 

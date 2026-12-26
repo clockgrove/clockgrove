@@ -94,6 +94,7 @@ import {
   registerPortalChecks,
 } from "./world/movement.js";
 import { bindNestedWorld, type WorldKernelCreation } from "./world/nested.js";
+import { registerPlaceCommands } from "./world/places.js";
 import { registerPolicyProposals } from "./world/policy-proposals.js";
 import { withoutCaptured } from "./world/results.js";
 import { validateDecisionQueue } from "./world/schedules.js";
@@ -152,7 +153,17 @@ export type {
   WorldScheduleMutation,
   WorldSemanticEvent,
 } from "./world/input.js";
-export { createWorldSchedules, dispatchWorldDecision } from "./world/schedules.js";
+export {
+  type OtherRoom,
+  PLACE_COMMAND_TYPES,
+  type PlaceCommandType,
+  type PlaceCrossing,
+} from "./world/places.js";
+export {
+  createWorldSchedules,
+  dispatchWorldDecision,
+  schedulesOfPlace,
+} from "./world/schedules.js";
 export { transferAvailablePath, transferBatchPath } from "./world/transfers.js";
 
 function buildWorldKernel(): WorldKernelCreation {
@@ -174,6 +185,7 @@ function buildWorldKernel(): WorldKernelCreation {
     () => registerMovementCommands(commands),
     () => registerSocialCommands(commands),
     () => registerCharacterCommands(commands, preconditions),
+    () => registerPlaceCommands(commands),
     () => registerTeaching(commands),
     () => registerPolicyProposals(commands),
     () => registerTelling(commands, preconditions),

@@ -1,0 +1,290 @@
+import type { EventId, ObjectId, SimTimeMs } from "@clockgrove/contracts";
+import {
+  type CharacterEventData,
+  cargoOf,
+  entityIsActive,
+  exchangesBrokenOff,
+  heldInPlace,
+  isCharacter,
+  isCharacterText,
+  LIFECYCLE_MAX_ENTRIES,
+  type PlaceDeparture,
+  type PlaceEventData,
+  pendingTaskOf,
+  WORLD_MAX_THINGS,
+  type WorldState,
+  withContents,
+} from "@clockgrove/domain";
+import { invalid, type RegistrationResult } from "../execute/refusal.js";
+import type { HandlerOutput } from "../execute/registry.js";
+import { WORLD_OWNER } from "../reducers/world.js";
+import { cancelSchedule, upsertSchedule } from "../scheduler.js";
+import { liftingPersonas, type Scope } from "../scopes.js";
+import { fasteningCondition } from "../visitor/fastenings.js";
+import { waterAt, worldContinuousAt } from "./continuous.js";
+import { thingsInWorld } from "./executing.js";
+import type { WorldCommandRegistry, WorldContext, WorldHandlerExtra } from "./input.js";
+import { endDwells, findThing, goesAsOne, refuse, settleLeaving } from "./leaving.js";
+import { immediateCommandResult, physicalEmitter } from "./results.js";
+import { decisionSchedule, decisionsOf } from "./schedules.js";
+
+/** A room of another place of the world, as a departure to it names it. */
+export interface OtherRoom {
+  readonly spaceId: PlaceDeparture["toSpaceId"];
+  readonly frameId: PlaceDeparture["toFrameId"];
+  readonly placeId: string;
+}
+
+/** The recorded departure an arrival or a return answers, as its owner read it from the journal. */
+export interface PlaceCrossing {
+  readonly departureEventId: EventId;
+  readonly departedAt: SimTimeMs;
+  readonly departure: PlaceDeparture;
+  /** Why this place turns an arrival away, once it has found that it cannot hold it. */
+  readonly refuse?: string;
+  /** The other place's refusal, which a return answers. */
+  readonly refusal?: { readonly eventId: EventId; readonly check: string };
+}
+
+const PLACE_COMMANDS = {
+  /** Sends someone or something to a room of another place. */
+  "place.depart": ["objectId", "toSpaceId", "reason"],
+  /** Only a place's owner gives itself these, with the recorded departure (`input.crossing`). */
+  "place.arrive": ["departureEventId"],
+  "place.return": ["departureEventId"],
+} as const;
+export type PlaceCommandType = keyof typeof PLACE_COMMANDS;
+export const PLACE_COMMAND_TYPES = Object.freeze(Object.keys(PLACE_COMMANDS) as PlaceCommandType[]);
+
+function validatePayload(type: PlaceCommandType, payload: unknown): void {
+  const keys: readonly string[] = PLACE_COMMANDS[type];
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
+  const fields = payload as Record<string, unknown>;
+  if (fields.schemaVersion !== 1) invalid("payload.schemaVersion");
+  if (Object.keys(fields).some((key) => key !== "schemaVersion" && !keys.includes(key)))
+    invalid("payload");
+  for (const key of keys) {
+    const value = fields[key];
+    if (key === "reason" ? !isCharacterText(value) : typeof value !== "string" || value === "")
+      invalid(`payload.${key}`);
+  }
+}
+
+const strings = (values: readonly unknown[]): readonly string[] =>
+  values.filter((value): value is string => typeof value === "string");
+
+/** Whoever leaves with their room; an arrival, the room they come to or stood in. */
+const crossingScope: Scope = (payload, input) => {
+  const { crossing } = input;
+  if (crossing === undefined)
+    return {
+      things: strings([payload.objectId]),
+      named: strings([payload.objectId]),
+      // Whether a lift holds is asked of where its bearers stand.
+      personas: liftingPersonas(input.partition.state),
+      timed: true,
+    };
+  const { departure, refusal } = crossing;
+  return { spaces: [refusal === undefined ? departure.toSpaceId : departure.fromSpaceId] };
+};
+
+/**
+ * Sends `objectId`, with all they carry and `along`, to a room of another place. What is recorded of
+ * them is settled to now and leaves with them in the one event, so they are nowhere else from here on.
+ */
+export function departTo(
+  context: WorldContext,
+  {
+    objectId,
+    along,
+    room,
+    reason,
+  }: {
+    readonly objectId: ObjectId;
+    readonly along: readonly ObjectId[];
+    readonly room: OtherRoom;
+    readonly reason: string;
+  },
+): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { state, input } = context;
+  const { policy } = input.pack.pack;
+  const moving = withContents(state.entities, [objectId, ...along]);
+  if (!goesAsOne(state, moving)) return refuse("payload.toSpaceId");
+  const held = heldInPlace(policy, state, moving);
+  if (held !== undefined) return refuse("payload.objectId", `place.held-by-${held}`);
+  const fastenings = (input.passages?.fastenings ?? []).flatMap(({ on, ...item }) =>
+    "entityId" in on ? [{ ...item, on }] : [],
+  );
+  // What is tied to a thing that stays, stays with it.
+  if (
+    fastenings.some(
+      (item) =>
+        item.to !== undefined &&
+        moving.has(item.on.entityId) !== moving.has(item.to) &&
+        fasteningCondition(state.fastenings ?? {}, item) === "fastened",
+    )
+  )
+    return refuse("payload.objectId", "place.held-by-fastening");
+  const traveller = findThing(state, objectId)!;
+  const changes = settleLeaving(
+    context,
+    moving,
+    exchangesBrokenOff(state, moving, { objectId, reason }),
+  );
+  const settle = physicalEmitter(context);
+  const { simulationTime } = state;
+  for (const { objectId: id } of state.ecology?.waterHolders ?? []) {
+    if (!moving.has(id)) continue;
+    const water = waterAt(context.workingState(), id, simulationTime, policy);
+    if (water !== undefined) settle({ type: "resource.weather-integrated", payload: water });
+  }
+  for (const plant of worldContinuousAt(context.workingState(), policy, simulationTime, moving)
+    .plants)
+    settle({ type: "growth.integrated", payload: { ...plant, integratedAt: simulationTime } });
+  if (isCharacter(traveller))
+    (settle as (event: CharacterEventData) => void)({
+      type: "character.left",
+      payload: { objectId, toSpaceId: room.spaceId, reason },
+    });
+  const theirs = decisionsOf(changes.schedules).filter(({ payload }) =>
+    moving.has(payload.objectId),
+  );
+  (settle as (event: PlaceEventData) => void)({
+    type: "place.departed",
+    payload: {
+      objectId,
+      ...(along.length > 0 && { along }),
+      fromPlaceId: state.place!.placeId,
+      fromSpaceId: traveller.spaceId,
+      toPlaceId: room.placeId,
+      toSpaceId: room.spaceId,
+      toFrameId: room.frameId,
+      reason,
+      cargo: cargoOf(
+        context.workingState(),
+        moving,
+        theirs.map(({ payload, dueAt }) => ({ objectId: payload.objectId, dueAt })),
+        fastenings.filter(({ on }) => moving.has(on.entityId)).map(({ id }) => id),
+      ),
+    },
+  });
+  endDwells(context, changes, moving, "object.retired");
+  for (const { id } of theirs) {
+    changes.scheduleMutations.push({ kind: "cancel", scheduleId: id });
+    changes.schedules = cancelSchedule(changes.schedules, id);
+  }
+  return immediateCommandResult(context, changes);
+}
+
+function runDepart(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { state, input } = context;
+  const { objectId, toSpaceId, reason } = context.payload as Record<string, string>;
+  const room = input.otherRooms?.find(({ spaceId }) => spaceId === toSpaceId);
+  if (state.place === undefined || room === undefined) return refuse("payload.toSpaceId");
+  const traveller = findThing(state, objectId!);
+  if (
+    traveller === undefined ||
+    !entityIsActive(traveller) ||
+    traveller.containment?.containerId !== undefined ||
+    traveller.useCondition?.lead !== undefined ||
+    pendingTaskOf(state, traveller.objectId) !== undefined
+  )
+    return refuse("payload.objectId");
+  return departTo(context, {
+    objectId: traveller.objectId,
+    along: input.along ?? [],
+    room,
+    reason: reason!,
+  });
+}
+
+/** Why this place cannot hold who has come; `undefined` when it can. */
+function turnedAway(state: WorldState, { departure, refuse: found }: PlaceCrossing) {
+  if (found !== undefined) return found;
+  const { cargo, toFrameId, toPlaceId } = departure;
+  if (toPlaceId !== state.place?.placeId) return "place.other";
+  if (!state.spatialFrames.some(({ frameId }) => frameId === toFrameId)) return "place.no-room";
+  if (cargo.entities.some(({ objectId }) => findThing(state, objectId) !== undefined))
+    return "place.already-here";
+  if (thingsInWorld(state) + cargo.entities.length > WORLD_MAX_THINGS) return "place.things-full";
+  const actors = [...state.entities, ...cargo.entities].filter(({ needs }) => needs !== undefined);
+  return actors.length > LIFECYCLE_MAX_ENTRIES ? "place.actors-full" : undefined;
+}
+
+function runAnswer(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {
+  const { state, input } = context;
+  const { crossing } = input;
+  const returns = (context.command.type as string) === "place.return";
+  const { departureEventId } = context.payload as unknown as { departureEventId: string };
+  if (
+    crossing?.departureEventId !== departureEventId ||
+    returns !== (crossing.refusal !== undefined) ||
+    crossing.departedAt > state.simulationTime
+  )
+    return refuse("payload.departureEventId");
+  const emit = physicalEmitter(context) as (event: PlaceEventData) => void;
+  const { departure, departedAt } = crossing;
+  const { objectId, cargo, fromPlaceId, fromSpaceId } = departure;
+  const answers = { objectId, departureEventId: crossing.departureEventId };
+  if (crossing.refusal !== undefined) {
+    const { eventId: refusalEventId, check } = crossing.refusal;
+    emit({
+      type: "place.returned",
+      payload: { ...answers, departedAt, refusalEventId, check, cargo },
+    });
+  } else {
+    const check = turnedAway(state, crossing);
+    if (check !== undefined) {
+      emit({ type: "place.refused", payload: { ...answers, fromPlaceId, check } });
+      return immediateCommandResult(context);
+    }
+    const frame = state.spatialFrames.find(({ frameId }) => frameId === departure.toFrameId)!;
+    emit({
+      type: "place.arrived",
+      payload: {
+        ...answers,
+        departedAt,
+        fromPlaceId,
+        fromSpaceId,
+        spaceId: departure.toSpaceId,
+        pose: { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin },
+        cargo,
+      },
+    });
+  }
+  let { schedules } = input;
+  const scheduleMutations = [];
+  for (const { objectId: id, dueAt } of cargo.decisions ?? []) {
+    const item = decisionSchedule(
+      context.workingState(),
+      id,
+      input.ids.next("ScheduleId"),
+      (dueAt + state.simulationTime - departedAt) as SimTimeMs,
+    );
+    scheduleMutations.push({
+      kind: "upsert" as const,
+      scheduleId: item.id,
+      dueAt: item.dueAt,
+      payload: item.payload,
+      item,
+    });
+    schedules = upsertSchedule(schedules, item);
+  }
+  return immediateCommandResult(context, { schedules, scheduleMutations });
+}
+
+export function registerPlaceCommands(commands: WorldCommandRegistry): RegistrationResult {
+  for (const type of PLACE_COMMAND_TYPES) {
+    const registered = commands.register({
+      type,
+      version: 1,
+      owner: WORLD_OWNER,
+      expectedRevision: "required",
+      scope: crossingScope,
+      validatePayload: (payload) => validatePayload(type, payload),
+      handler: type === "place.depart" ? runDepart : runAnswer,
+    });
+    if (!registered.ok) return registered;
+  }
+  return { ok: true };
+}

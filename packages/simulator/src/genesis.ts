@@ -12,6 +12,7 @@ import {
   createDefinitionRegistry,
   createInitialComponentRegistry,
   createWorldState,
+  DomainValidationError,
   deriveComfort,
   deriveEnvironmentState,
   deriveLifecycleStage,
@@ -30,6 +31,7 @@ import {
   lifecycleDisagreement,
   lifecycleForKind,
   type NamedRandomState,
+  packOfPlace,
   plantStageIndex,
   plotDisagreement,
   plotOwnerDisagreement,
@@ -39,6 +41,7 @@ import {
   type ScriptedCognitionState,
   type ScriptedEntry,
   scriptedCognitionDisagreement,
+  splitIntoPlaces,
   surfaceDisagreement,
   type TraitDefinition,
   tradeDisagreement,
@@ -57,6 +60,7 @@ import {
   executeWorldKernel,
   initialWorldElements,
   locateSupports,
+  schedulesOfPlace,
   serializeNamedRandomState,
   simulationTimeMs,
   TIMED_ACT_KINDS,
@@ -833,6 +837,43 @@ interface Execution {
   readonly projection: string;
 }
 
+/**
+ * Why `state` cannot start as the places its pack declares; `undefined` when it can. Each place runs
+ * apart from the rest from birth on, so each must hold by itself.
+ */
+export function divisionDisagreement(
+  pack: ValidatedWorldPack,
+  behaviorPack: ReturnType<typeof behaviorPackOf>,
+  state: WorldState,
+  schedules: readonly unknown[],
+): string | undefined {
+  const policy = pack.behaviorPolicy;
+  if (policy?.places === undefined || behaviorPack === null) return undefined;
+  if (policy.places[0]?.spaces[0] !== pack.spaces[0]?.id)
+    return "the first place must begin with the pack's first space";
+  let parts: ReturnType<typeof splitIntoPlaces>;
+  try {
+    parts = splitIntoPlaces(
+      policy,
+      state,
+      pack.spaces.map(({ id, frame }) => ({ spaceId: id, frameId: frame.frameId })),
+    );
+  } catch (error) {
+    if (!(error instanceof DomainValidationError)) throw error;
+    return error.message;
+  }
+  for (const { declaration, state: part } of parts) {
+    const fails = checkWholeWorld(
+      part,
+      packOfPlace(behaviorPack, part),
+      schedulesOfPlace(schedules as Parameters<typeof schedulesOfPlace>[0], part),
+    );
+    if (fails !== undefined)
+      return `place ${declaration.placeId} fails ${fails.check ?? fails.code} at ${fails.path}`;
+  }
+  return undefined;
+}
+
 async function execute(
   pack: ValidatedWorldPack,
   artifact: WorldPackArtifactRef,
@@ -981,6 +1022,14 @@ async function execute(
       "manifest",
       `the seeded world fails ${refused.check ?? refused.code} at ${refused.path}`,
     );
+
+  const undivided = divisionDisagreement(
+    pack,
+    behaviorPack,
+    state,
+    schedules as readonly unknown[],
+  );
+  if (undivided !== undefined) refuse("INVALID_INITIAL_STATE", "manifest.policies", undivided);
 
   const serializedRandom = serializeNamedRandomState(randomState);
   const projection = await ports.sha256(

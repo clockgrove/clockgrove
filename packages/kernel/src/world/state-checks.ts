@@ -50,6 +50,10 @@ function actorCount(state: WorldState) {
   return actors;
 }
 
+/** Whether `state` is part of what the pack declares: what an act reads, or one place of a world. */
+const inPart = (state: WorldState): boolean =>
+  executing.place !== undefined || state.place !== undefined;
+
 export function registerWorldChecks(
   preconditions: WorldCheckRegistry<WorldPrecondition>,
   invariants: WorldCheckRegistry<WorldInvariantSubject>,
@@ -132,7 +136,7 @@ export function registerWorldChecks(
       version: 1,
       readsPolicy: true,
       check: ({ state, input }) =>
-        (executing.place !== undefined ? ecologyPlaceDisagreement : ecologyDisagreement)(
+        (inPart(state) ? ecologyPlaceDisagreement : ecologyDisagreement)(
           input.pack.pack.policy,
           state,
         ),
@@ -143,9 +147,10 @@ export function registerWorldChecks(
       readsPolicy: true,
       check: ({ initial, state, events }) => {
         if (executing.policy === undefined) return undefined;
-        const disagreement = (
-          executing.place !== undefined ? ecologyPlaceDisagreement : ecologyDisagreement
-        )(executing.policy, state);
+        const disagreement = (inPart(state) ? ecologyPlaceDisagreement : ecologyDisagreement)(
+          executing.policy,
+          state,
+        );
         if (disagreement !== undefined) return disagreement;
         const weatherIndex = events.findIndex(
           (event) =>

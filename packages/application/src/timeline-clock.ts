@@ -155,6 +155,10 @@ export function isClockCommand(type: string): boolean {
   );
 }
 
+/** Whether a clock change's reason is a control of the whole world's clock, not of one place's time. */
+export const isWorldClockControl = (reason: unknown): boolean =>
+  typeof reason === "string" && isClockCommand(reason) && reason !== SET_PLACE_SPEED;
+
 /** Decode the control payload after the transport's canonical-node decoding. */
 export function decodeClockCommand(
   type: "SetClockPolicy",
@@ -637,6 +641,46 @@ export function transitionTimelineClockPolicy(
     ...(pace === undefined ? {} : { pace }),
   };
   const slowed = slowedAfter(policy, next, changedAt);
+  return slowed === undefined ? next : { ...next, slowed };
+}
+
+/**
+ * A place's clock once the world's was changed in another place of it: the world's clock is the same
+ * in both, and the place keeps the time it has lived and its own speed.
+ */
+export function followedClockPolicy(
+  policy: TimelineClockPolicy,
+  world: TimelineClockPolicy,
+  simulationTime: bigint,
+): TimelineClockPolicy {
+  const { pace, slowed: _slowed, shared: _closed, ...held } = policy;
+  const next: TimelineClockPolicy = {
+    ...held,
+    // What the players here are busy with is this place's own.
+    ...(policy.time !== "play" && policy.shared && { shared: policy.shared }),
+    version: policy.version + 1n,
+    running: world.running,
+    // Where time moves with play, each place's stands where play there took it.
+    simulationAnchor: policy.time === "play" ? simulationTime : world.simulationAnchor,
+    wallAnchor: world.wallAnchor,
+    simulationMillisecondsPerWallMillisecond: world.simulationMillisecondsPerWallMillisecond,
+    catchUpCapMs: world.catchUpCapMs,
+    ...(world.forkPauseBoundMs === undefined ? {} : { forkPauseBoundMs: world.forkPauseBoundMs }),
+    ...(world.slowestSpeedPercent === undefined
+      ? {}
+      : { slowestSpeedPercent: world.slowestSpeedPercent }),
+    ...(pace && {
+      pace: {
+        speedPercent: Math.max(pace.speedPercent, slowestSpeedPercent(world)),
+        simulationAnchor: later(
+          simulationTime,
+          clockEarnedSimulationTime(policy, world.wallAnchor),
+        ),
+        wallAnchor: later(world.wallAnchor, pace.wallAnchor),
+      },
+    }),
+  };
+  const slowed = slowedAfter(policy, next, world.wallAnchor);
   return slowed === undefined ? next : { ...next, slowed };
 }
 

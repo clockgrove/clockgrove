@@ -15,8 +15,14 @@ import type { CommittedPartitionState, PartitionSnapshotPorts, SnapshotRef } fro
 import { isSnapshotCompatible, loadPartitionSnapshot, snapshotCompatibility } from "./snapshots.js";
 import { changesWorld, replayVisitorEvent } from "./visitor/registered.js";
 import type { DecodeResource } from "./world-birth.js";
-import { reconstructBirthState, reconstructSeedProjectionHash } from "./world-birth.js";
+import {
+  birthRandomState,
+  birthSpaces,
+  reconstructBirthState,
+  reconstructSeedProjectionHash,
+} from "./world-birth.js";
 import type { WorldPartitionScope } from "./world-command.js";
+import { birthPlaces, placesPolicyOf } from "./world-places.js";
 import type { WorldProvisioningStore } from "./world-provisioning-ports.js";
 
 const REPLAY_PAGE = 2_000n;
@@ -99,7 +105,7 @@ export async function replayBirth(
   scope: WorldPartitionScope,
   ports: PhysicalPartitionReplayPorts,
 ): Promise<ReplayStart> {
-  const { birth, seedResources } = await ports.birth.readBirth({
+  const { birth, seedResources, placesPolicy } = await ports.birth.readBirth({
     authorization,
     worldId: scope.worldId,
     timelineId: scope.timelineId,
@@ -110,10 +116,19 @@ export async function replayBirth(
   ) {
     throw new ReplayIntegrityError("birth");
   }
-  return {
-    state: reconstructBirthState(birth, seedResources, ports.decodeResource),
-    coveredPartitionSequence: 0n,
-  };
+  const whole = reconstructBirthState(birth, seedResources, ports.decodeResource);
+  const policy = placesPolicy && placesPolicyOf([placesPolicy], ports.decodeResource);
+  const state =
+    policy === undefined
+      ? whole
+      : birthPlaces(
+          policy,
+          { state: whole, schedules: [], randomState: birthRandomState(birth) },
+          birthSpaces(birth),
+        ).find(({ partition }) => partition.partitionId === scope.partitionId)?.state;
+  // A place's other spaces have partitions nothing is recorded on.
+  if (state === undefined) throw new ReplayIntegrityError("birth");
+  return { state, coveredPartitionSequence: 0n };
 }
 
 /**

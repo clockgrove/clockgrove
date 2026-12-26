@@ -14,6 +14,7 @@ import {
   describeOwnershipRefusal,
   describeTendingRefusal,
   type LearnedCognition,
+  packOfPlace,
   type WorldBehaviorPack,
   type WorldState,
 } from "@clockgrove/domain";
@@ -59,10 +60,12 @@ import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import { settlePhysicalSounds } from "../visitor/senses.js";
 import { encodeWorldContinuation } from "../world-continuation.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
+import { roomsElsewhere } from "../world-places.js";
 import {
   actsAmongPeople,
   changedThings,
   changesPossessions,
+  departedPairs,
   everyThing,
   exceedsMobilityCeiling,
   goneTogether,
@@ -72,12 +75,14 @@ import {
   thingPairs,
 } from "./changes.js";
 import {
+  PlaceReturnRefusedError,
   UtilityPrepared,
   WorldBehaviorMismatchError,
   WorldContinuationPendingError,
   WorldTimeWorkPendingError,
 } from "./errors.js";
 import { commandPerceptions, holdsAll, spacesOf } from "./perceive.js";
+import type { PlaceMessage } from "./place-message.js";
 import { rousedIn, wakened } from "./play-time.js";
 import { settlePlayerClock } from "./player-clock.js";
 import { draftOf, graphOf, headOf, thingsBefore, worldReactionDispatches } from "./record.js";
@@ -91,6 +96,17 @@ import {
   type WorldKernel,
 } from "./types.js";
 import { runVisit, type Visit, visitorPlace } from "./visit.js";
+
+/** The world's clock and weather are given to its first place, which every other hears them from. */
+export const WORLD_INPUT_ELSEWHERE: WorldCommandAppend = Object.freeze({
+  outcome: "rejected",
+  events: [],
+  projectionDelta: null,
+  stableResult: {
+    status: "refused",
+    refusal: { code: "precondition-failed", path: "command.type", check: "place.world-input" },
+  },
+});
 
 function countDispatchIntents(intents: readonly JournalDispatchIntent[]) {
   const counts: Record<JournalDispatchIntent["channel"], number> = {
@@ -137,7 +153,7 @@ function alongWith(
 
 export function runKernel(
   request: JournalExecuteRequest,
-  behavior: WorldBehaviorPack,
+  installed: WorldBehaviorPack,
   kernel: WorldKernel,
   locked: LockedPartitionState,
   runAt?: bigint,
@@ -161,10 +177,24 @@ export function runKernel(
   visit?: Visit,
   placementPolicy?: InstalledVisitorPolicy["policy"],
   pick?: UtilityPick,
+  /** What a place of many needs of the others: their rooms, or the event of one it answers. */
+  places?: {
+    readonly spaces: InstalledVisitorPolicy["spaceDefinitions"] | undefined;
+    readonly message: PlaceMessage | undefined;
+  },
 ): WorldCommandAppend {
-  if (locked.packContentHash !== behavior.contentHash) {
-    throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
+  if (locked.packContentHash !== installed.contentHash) {
+    throw new WorldBehaviorMismatchError(locked.packContentHash, installed.contentHash);
   }
+  const { place } = headOf(locked);
+  const behavior = packOfPlace(installed, headOf(locked));
+  const message = places?.message;
+  if (place && !place.first && !message && request.command.type === "world.weather.set")
+    return WORLD_INPUT_ELSEWHERE;
+  const otherRooms =
+    place && places?.spaces
+      ? roomsElsewhere(installed.policy, place.placeId, places.spaces)
+      : undefined;
   const { command, authorityDecision } = request;
   // The journal attribution of this command's events: its own, sealed with its own decision.
   const attribution = decodeAttributionEnvelope({
@@ -226,7 +256,8 @@ export function runKernel(
           return outcome;
         };
   const isRuleCommand = firing !== undefined && command.commandId === ruleCommandId(firing.id);
-  const bindLockedRevision = isRuleCommand || locked.branchAuthoringAuthorized === true;
+  const bindLockedRevision =
+    isRuleCommand || message !== undefined || locked.branchAuthoringAuthorized === true;
   const kernelCommand =
     open?.record.originCommand ??
     (bindLockedRevision
@@ -292,6 +323,8 @@ export function runKernel(
       ...(locked.witnessedLead === undefined ? {} : { witnessedLead: locked.witnessedLead }),
       ...(firing?.perceivedEventId && { byCharacter: true }),
       ...(asMember && { asMember: true }),
+      ...(otherRooms && { otherRooms }),
+      ...(message && "crossing" in message && { crossing: message.crossing }),
       ...(placementPolicy &&
         firing?.spaces && { rooms: characterRooms(placementPolicy, firing.spaces, state) }),
       ...outOfReach(
@@ -419,10 +452,20 @@ export function runKernel(
   const committedInput = locked.physicalBranch
     ? input
     : { ...input, retainUtilityInputs: true as const };
-  const outcome =
+  let outcome =
     locked.utilityAnswer !== undefined
       ? replayUtilityCommand(committedInput, locked.utilityAnswer, run)
       : run(committedInput);
+  if (!outcome.ok && message && "crossing" in message) {
+    const { code, path, check } = outcome.error;
+    // Whoever goes back has a place there. Were it ever refused, the message waits: nobody is lost.
+    if (message.kind === "return") throw new PlaceReturnRefusedError(`${code} at ${path}`);
+    // The place cannot hold who has come, so it says so and they go back.
+    outcome = run({
+      ...committedInput,
+      crossing: { ...message.crossing, refuse: String(check ?? code) },
+    });
+  }
   if (!outcome.ok) {
     const { code, path, check } = outcome.error;
     const refused = {
@@ -525,7 +568,10 @@ export function runKernel(
     possessionChange ||
     (placementPolicy?.mobility &&
       exceedsMobilityCeiling(
-        live === undefined ? thingPairs(state, result.state) : changedThings(live),
+        [
+          ...(live === undefined ? thingPairs(state, result.state) : changedThings(live)),
+          ...departedPairs(result.events),
+        ],
         placementPolicy,
         walkers,
       ))
@@ -557,7 +603,7 @@ export function runKernel(
   if (settledState && world) world.adopt(settledState);
   const recorded = elapsed?.events ?? result.events;
   const events = recorded.map((event, index) =>
-    draftOf(request, attribution, event, index, recorded, firing),
+    draftOf(request, attribution, event, index, recorded, firing, message?.eventId),
   );
   const dispatches = worldReactionDispatches(request, events);
   const prefixes = previewPrefix as readonly {
