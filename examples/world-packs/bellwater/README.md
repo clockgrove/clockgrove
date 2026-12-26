@@ -14,8 +14,8 @@ pnpm dev:world --pack examples/world-packs/bellwater
 ```
 
 Call [play_start](../../../docs/protocols/mcp/guest-play.md) over `/mcp`.
-Keep your token. To play together, pass the invitation to one friend for
-`play_join`. Your world waits for you between acts.
+Keep your token. To play together, pass the [invitation](../../../docs/world-and-play.md#invitation)
+to one friend for `play_join`. Your world waits for you between acts.
 
 Use `play_act` with the IDs in your look. Talk to the hermit, pick up the
 lantern with `carry`, then `go` through the mouth and `listen`. Give the
