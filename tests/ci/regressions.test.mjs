@@ -1234,7 +1234,10 @@ it("native recovery expects the runtime tools the lockfile installs, not an earl
     wrangler: locked("wrangler"),
     miniflare: locked("miniflare"),
     workerdPackage: workerd,
-    workerd: execFileSync(path.join(root, binary), ["--version"], { encoding: "utf8" }).trim(),
+    // Its first line; the lines after it name the V8 inside that same workerd.
+    workerd: execFileSync(path.join(root, binary), ["--version"], { encoding: "utf8" }).split(
+      "\n",
+    )[0],
   };
   expect(installedNativeTools()).toEqual(installed);
   const candidate = { clean: true, commit: "a".repeat(40), tree: "b".repeat(40) };

@@ -28,6 +28,7 @@ private-game engine. Use the tool on the right.
 | `game_media`, `game_media_bring`, `shared_media`, `shared_media_bring` | `play_media` |
 | `game_media_send`, `shared_media_send` | `play_media_send` |
 | `game_media_delete`, `shared_media_delete` | `play_media_delete` |
+| `turn_media` | none yet: it still sets a private game's [turn pictures and sound](../private-games/media.md#turn-pictures-and-sound-in-mcp), which come with `look` and `act` when each passes `presents` |
 
 The private-game tools take `{gameId, token}` and answer as the
 [private games HTTP API](../private-games/hosted.md) does ([answers](../private-games/answers.md),

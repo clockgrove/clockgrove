@@ -5,6 +5,7 @@
 // the item's id, kind and words. Before a player's first file it shows them what happens to it and
 // takes their yes, and it records each upload so the player alone can follow it (issue 1929).
 
+import { Buffer } from "node:buffer";
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
   type BringingView,
@@ -16,6 +17,7 @@ import {
   exactKeys,
   literal,
   literalVersion,
+  MAX_SHOWN_BYTES,
   MEDIA_KINDS,
   MEDIA_REFUSAL_SENTENCES,
   type MediaEntitlements,
@@ -1286,6 +1288,131 @@ async function deskBudgetSpent(
     return answer.status === 200 && ((await answer.json()) as { spent?: unknown }).spent === true;
   } catch {
     return false;
+  }
+}
+
+/** The whole body, or undefined once it passes `limit`; a body cut short of its length throws. */
+export async function readCapped(
+  response: Response,
+  limit: number,
+): Promise<Uint8Array | undefined> {
+  const declared = response.headers.get("content-length");
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body!.getReader();
+  const tooLarge = async () => void (await reader.cancel().catch(() => undefined));
+  if (Number(declared) > limit) return tooLarge() as Promise<undefined>;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) return tooLarge() as Promise<undefined>;
+    chunks.push(value);
+  }
+  if (declared !== null && size !== Number(declared)) throw new Error("file cut short");
+  return Buffer.concat(chunks, size);
+}
+
+// One budget-read interval for the whole answer, including both renders. A stalled
+// transport must not hold the words even if it ignores cancellation.
+const TURN_WAIT_MS = BUDGET_TIMEOUT_MS;
+// Bound the desk envelope before decoding it, allowing the same space as an
+// inline file after base64 encoding. The words must survive an oversized reply.
+const MAX_ENCODED = (MAX_SHOWN_BYTES * 4) / 3;
+type TurnKind = "picture" | "ambient_sound";
+type TurnSettings = Awaited<ReturnType<typeof readMediaSettings>>;
+const words = (text: string) => ({ type: "text" as const, text });
+const missing = (kind: TurnKind, reason = "It isn't available just now.") =>
+  words(`${kind === "picture" ? "Picture" : "Sound clip"} unavailable. ${reason}`);
+
+async function makeTurnMedia(
+  desk: DeskAccess,
+  settings: TurnSettings,
+  kind: TurnKind,
+  answer: object,
+  show: boolean,
+) {
+  const gate = settings.media[kind];
+  if (!gate.allowed) return [missing(kind, MEDIA_REFUSAL_SENTENCES[gate.reason])];
+  if (!("mediaPass" in settings)) return [missing(kind)];
+  const picture = kind === "picture";
+  const response = await desk.fetch(`${desk.url}/${picture ? "pictures" : "sounds"}`, {
+    method: "POST",
+    redirect: "error",
+    headers: { authorization: `Bearer ${settings.mediaPass}`, "content-type": "application/json" },
+    body: JSON.stringify({ answer }),
+  });
+  if (!response.ok)
+    return [
+      missing(kind, response.status === 402 ? MEDIA_REFUSAL_SENTENCES.budget_spent : undefined),
+    ];
+  const bytes = await readCapped(response, MAX_ENCODED);
+  if (!bytes) return [missing(kind)];
+  const body = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+  const description = picture
+    ? body.alt
+    : Array.isArray(body.transcript)
+      ? body.transcript.map((line) => (typeof line?.words === "string" ? line.words : "")).join(" ")
+      : "";
+  if (typeof description !== "string" || !description.trim()) return [missing(kind)];
+  const text = words(`${picture ? "Picture description" : "Clip transcript"}: ${description}`);
+  if (!show) return [text, missing(kind, MEDIA_REFUSAL_SENTENCES.client_cannot)];
+  const data =
+    picture && typeof body.svg === "string" && body.svg.trim()
+      ? Buffer.from(body.svg).toString("base64")
+      : !picture && body.type === "audio/mpeg"
+        ? body.audio
+        : undefined;
+  if (typeof data !== "string" || !data || data.length > MAX_ENCODED) return [text, missing(kind)];
+  return [
+    text,
+    { type: picture ? "image" : "audio", mimeType: picture ? "image/svg+xml" : "audio/mpeg", data },
+  ];
+}
+
+export async function renderTurn(
+  desk: DeskAccess | undefined,
+  choices: { pictures: boolean; sound: boolean },
+  answer: object,
+  presents: unknown,
+  settings: (desk: DeskAccess, presents: "pictures" | "sound" | "both") => Promise<TurnSettings>,
+) {
+  const kinds: TurnKind[] = [];
+  if (choices.pictures) kinds.push("picture");
+  if (choices.sound) kinds.push("ambient_sound");
+  if (!desk) return kinds.map((kind) => missing(kind, "This game's media desk is off."));
+  const controller = new AbortController();
+  const { signal } = controller;
+  const timer = setTimeout(() => controller.abort(), TURN_WAIT_MS);
+  const deadline = new Promise<null>((resolve) =>
+    signal.addEventListener("abort", () => resolve(null)),
+  );
+  const bounded: DeskAccess = {
+    ...desk,
+    fetch: (url, init) => desk.fetch(url, { ...init, signal, redirect: "error" }),
+  };
+  try {
+    // The adapter consumes the requested forms for their words. Only the app's
+    // current declaration can authorize including bytes in its response.
+    const read = settings(
+      bounded,
+      choices.pictures ? (choices.sound ? "both" : "pictures") : "sound",
+    );
+    const parts = await Promise.all(
+      kinds.map(async (kind) => {
+        const show =
+          presents === "both" || presents === (kind === "picture" ? "pictures" : "sound");
+        const result = read
+          .then((value) =>
+            signal.aborted ? null : makeTurnMedia(bounded, value, kind, answer, show),
+          )
+          .catch(() => null);
+        return (await Promise.race([result, deadline])) ?? [missing(kind)];
+      }),
+    );
+    return parts.flat();
+  } finally {
+    clearTimeout(timer);
   }
 }
 
