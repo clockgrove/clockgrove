@@ -172,10 +172,11 @@ CREATE FUNCTION clockgrove.visitor_moderation_queue(t text,w text,after_id bigin
 RETURNS SETOF jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT jsonb_build_object(
     'id',r.review_id::text,'eventId',r.event_id,'speaker',r.speaker,'targets',r.targets,
-    -- Empty once the thing it was written on is erased.
+    -- Empty once the thing it was written on is erased. Words an undo took back are set aside.
     'text',CASE WHEN e.event_type='visitor.commons' THEN coalesce((SELECT words FROM clockgrove.game_writings
       WHERE (tenant_id,event_id)=(t,r.event_id)),'') WHEN e.event_type='visitor.written' THEN coalesce((SELECT words FROM clockgrove.media_writings
-      WHERE (tenant_id,world_id,writing_id)=(t,w,e.payload->>'writingId')),'') ELSE e.payload->>'text' END,'flagged',r.flagged,'action',a.action,'moderator',a.moderator,
+      WHERE (tenant_id,world_id,writing_id)=(t,w,e.payload->>'writingId')),(SELECT held->>'words' FROM clockgrove.taken_back_rows
+      WHERE (tenant_id,world_id,timeline_id,store)=(t,w,e.timeline_id,'media_writings') AND held->>'writing_id'=e.payload->>'writingId' LIMIT 1),'') ELSE e.payload->>'text' END,'flagged',r.flagged,'action',a.action,'moderator',a.moderator,
     'context',ARRAY(SELECT prior.line FROM (
       SELECT c.payload->>'text' AS line,c.partition_sequence
       FROM clockgrove.journal_events c

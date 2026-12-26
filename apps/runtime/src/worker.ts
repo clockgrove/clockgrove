@@ -1584,7 +1584,7 @@ export class RuntimeWorker {
         }
         // With no line of the guest's own, this is the first word of a guest the world refuses.
         if (spoken.status >= 500 || said === undefined) return spoken;
-        // The resident left or died while it was answering.
+        // The resident left or died while it was answering, or the guest's words were taken back.
         return answered({ reply: null, reason: "They did not answer." });
       }
       return answered({

@@ -107,6 +107,7 @@ import {
   type TalkRunStart,
 } from "./postgres-runs.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import { talkTakenBack } from "./postgres-undo.js";
 import { worldOfferOf } from "./postgres-usage-admission.js";
 import { worldMode, worldModeRefusesActions } from "./postgres-world-modes.js";
 
@@ -841,7 +842,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
           );
           if (sanction !== null) return sanction;
           await admit?.();
-          return this.client.query(
+          const accepted = await this.client.query(
             `INSERT INTO clockgrove.conversation_turn_fibers (
                tenant_id, session_id, message_id, world_id, timeline_id, actor_id, principal_id,
                persona_id, input_artifact_id, inbound_artifact_id, preview_fixture_run_key
@@ -862,6 +863,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
               request.previewFixtureRunKey ?? null,
             ],
           );
+          // Asked once the turn is written: an undo from here on waits, and ends its conversation.
+          if (await talkTakenBack(this.client, scope.tenantId, messageId))
+            throw new ConversationRefusedError("conversation_not_active");
+          return accepted;
         });
         if (typeof inserted === "string")
           throw new ConversationRefusedError(`principal_${inserted}`);

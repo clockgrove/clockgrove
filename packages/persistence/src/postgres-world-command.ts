@@ -57,6 +57,7 @@ import {
   stateRowChanges,
   UtilityPrepared,
   undoActionOf,
+  VISITOR_ANSWER,
   visitorsJudged,
   visitorsOf,
 } from "@clockgrove/application";
@@ -92,7 +93,7 @@ import {
   installAuthorization,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { takeBack } from "./postgres-undo.js";
+import { takeBack, talkTakenBack } from "./postgres-undo.js";
 import {
   admitVisitor,
   holdMediaWriting,
@@ -562,8 +563,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         };
         const place = { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId };
         let caller: PlaceCaller | undefined;
-        let admitted: Pick<LockedPartitionState, "brought" | "bringing" | "marks" | "withdrawal"> =
-          {};
+        let admitted: Pick<
+          LockedPartitionState,
+          "brought" | "bringing" | "marks" | "withdrawal" | "unsaid"
+        > = {};
         if (isVisitorCommand(request.command.type)) {
           const { worldMembershipId, personaId } = request.command.attribution;
           if (!worldMembershipId || !personaId)
@@ -578,6 +581,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             roles,
             request.command,
           );
+          if (
+            type === VISITOR_ANSWER &&
+            (await talkTakenBack(this.client, key.tenantId, request.command.commandId))
+          )
+            admitted = { ...admitted, unsaid: true };
         } else if (request.command.type === MEDIA_WITHDRAWAL)
           admitted = await lockedGoneThing(this.client, place, request.command.payload);
         // An undo goes on from the world as it was, which every read below then finds in place.

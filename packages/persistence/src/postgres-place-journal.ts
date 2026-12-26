@@ -40,6 +40,7 @@ import {
   recordMetric,
   stateRowChanges,
   undoActionOf,
+  VISITOR_ANSWER,
   VISITOR_HOLDING,
   VISITOR_REPLY,
   VISITOR_WITHDRAW,
@@ -77,6 +78,7 @@ import { encodeSchedules, readContinuation, readPendingSchedules } from "./postg
 import { statementInParts } from "./postgres-statement-parts.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { joinsWorldCommandGroup, withClientTransaction } from "./postgres-transaction.js";
+import { talkTakenBack } from "./postgres-undo.js";
 import { namedDeskItem, placeBrought, readBringingItem } from "./postgres-visitors.js";
 import {
   DECLARES_GAMES_SQL,
@@ -583,6 +585,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const commandHex = hex(request.commandBytes);
     const bytes = JSON.stringify([commandHex, principalId, worldMembershipId, personaId]);
     let evidence: ActEvidence | undefined;
+    let unsaid: { readonly memory: PlaceMemory; readonly gone: boolean } | undefined;
     for (let stale = false; ; ) {
       // An exact retry of an act still waiting for its answer gets that answer, however often the act
       // is stepped again first.
@@ -642,6 +645,24 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       // which no place keeps in memory: they are read, and their memberships locked, with the lone act.
       if (visitorsJudged(request.command, memory.live.head.lifts, memory.live.visitors).length > 0)
         return alone();
+      if (
+        memory.takesBack &&
+        request.command.type === VISITOR_ANSWER &&
+        unsaid?.memory !== memory
+      ) {
+        // An undo ends this memory, so what is read beside it holds for as long as it does.
+        try {
+          const gone = await this.#connect(act, (client) =>
+            withClientTransaction(client, { authorization: request.authorization }, () =>
+              talkTakenBack(client, memory.scope.tenantId, request.command.commandId),
+            ),
+          );
+          unsaid = { memory, gone };
+        } catch {
+          return alone();
+        }
+        continue;
+      }
       const passes = passesOrder(nextStepAt(memory.live.head.orders), request.command);
       const asked = PlaceVisitors.asked(
         request,
@@ -683,6 +704,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             ? { holdings: { possessions: memory.visitors.possessions, presentPersonas: [] } }
             : {}),
           ...(evidence.bringing === undefined ? {} : { bringing: evidence.bringing }),
+          ...(unsaid?.gone && { unsaid: true as const }),
           policyProposalAuthorized: evidence.proposal !== undefined,
           clockPolicy: memory.clockPolicy,
           ...(evidence.witnessedLead === undefined

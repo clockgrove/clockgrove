@@ -28,7 +28,7 @@ DO $$
 DECLARE one regprocedure;
 BEGIN
   FOR one IN SELECT p.oid FROM pg_proc p WHERE p.pronamespace = 'clockgrove'::regnamespace AND p.proname = ANY (ARRAY[
-      'visitor_moderation_queue', 'about_erased_media', 'begin_media_deletion', 'brought_media_words', 'deletable_brought_media',
+      'about_erased_media', 'begin_media_deletion', 'brought_media_words', 'deletable_brought_media',
       'delete_kept_worlds', 'desk_withdraws', 'erased_brought_things', 'forget_brought_media', 'forget_gone_media', 'forget_media_thing',
       'gone_media_places', 'played_media_words', 'expire_idle_worlds', 'fork_barrier', 'retire_physical_branch']) ORDER BY p.proname LOOP
     EXECUTE regexp_replace(pg_get_functiondef(one), 'clockgrove\.events\M', 'clockgrove.journal_events', 'g');
@@ -1952,15 +1952,17 @@ BEGIN
   ELSE
     who := NEW.principal_id;
     persona := NEW.persona_id;
+    acted := NEW.session_id || '/' || NEW.message_id;
     talk := NEW.message_id;
   END IF;
   IF who IS NULL OR who LIKE 'system:%' THEN RETURN NULL; END IF;
+  -- Taken before anything is read, so that an undo either finds this act or was done before it.
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('undo/' || line.tenant_id || '/' || line.timeline_id, 2172));
   -- A guest's Talk is one act: their words, the turn and the answer said aloud.
   IF talk LIKE 'guest-talk:%' AND EXISTS (SELECT FROM clockgrove.undo_points p
       WHERE (p.tenant_id, p.timeline_id) = (line.tenant_id, line.timeline_id) AND starts_with(p.command_id, talk || ':')) THEN
     RETURN NULL;
   END IF;
-  PERFORM pg_advisory_xact_lock_shared(hashtextextended('undo/' || line.tenant_id || '/' || line.timeline_id, 2172));
   INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, persona_id, command_id, entry, xid, seen)
     VALUES (line.tenant_id, line.world_id, line.timeline_id, who, persona, acted,
       coalesce(said ~ '\["type",\["string","visitor\.(join|leave)"\]\]', false), pg_current_xact_id(), pg_current_snapshot());
@@ -2118,6 +2120,15 @@ BEGIN
        AND d.status IN ('pending', 'leased');
   END LOOP;
 
+  -- A turn still being answered has not touched its conversation yet, which is reached into all the same.
+  INSERT INTO undo_first SELECT DISTINCT 'conversation_sessions', jsonb_build_object('session_id', s.session_id), to_jsonb(s)
+    FROM clockgrove.undo_points p JOIN clockgrove.conversation_turn_fibers f ON (f.tenant_id, f.timeline_id) = (p.tenant_id, p.timeline_id)
+     AND p.command_id IN (f.session_id || '/' || f.message_id, f.message_id || ':said')
+    JOIN clockgrove.conversation_sessions s ON (s.tenant_id, s.session_id) = (f.tenant_id, f.session_id)
+   WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND p.point_id >= point.point_id
+     AND f.phase NOT IN ('completed', 'rejected', 'cancelled', 'failed', 'abandoned')
+     AND NOT EXISTS (SELECT FROM undo_first u WHERE u.store = 'conversation_sessions' AND u.row_key ->> 'session_id' = s.session_id);
+
   -- A conversation it reaches into is over; its words stay where they are, marked by their entry here.
   -- Its thread goes by the session's own name from now on, so that the next Talk there opens another.
   WITH ended AS (UPDATE clockgrove.conversation_sessions s SET state = 'archived', updated_at = statement_timestamp()
@@ -2178,6 +2189,18 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.take_back(jsonb,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.take_back(jsonb,boolean) TO clockgrove_runtime;
 
+-- Whether the words a guest's Talk began with are out of play: then nobody answers them any more. `part`
+-- is the Talk's id, or that of any command of it.
+CREATE FUNCTION clockgrove.talk_taken_back(t text, part text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT clockgrove.has_runtime_context(t) AND part LIKE 'guest-talk:%' AND EXISTS (
+    SELECT FROM clockgrove.journal_events said JOIN clockgrove.taken_back gone USING (tenant_id, timeline_id, partition_id)
+     WHERE (said.tenant_id, said.command_id) = (t, left(part, 75) || ':said')
+       AND said.partition_sequence > gone.after_sequence AND said.partition_sequence <= gone.through_sequence)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.talk_taken_back(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.talk_taken_back(text,text) TO clockgrove_runtime;
+
 -- The question open in a world, as its caller may see it: what to agree to, whose act it is about, and
 -- whether it waits for them.
 CREATE FUNCTION clockgrove.asked_undo(w text, tl text) RETURNS TABLE(undo_id text, asked_by text, needs_you boolean)
@@ -2192,3 +2215,42 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.asked_undo(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.asked_undo(text,text) TO clockgrove_runtime;
+
+-- A moderator reads words an undo took back where it set them aside.
+CREATE OR REPLACE FUNCTION clockgrove.visitor_moderation_queue(t text,w text,after_id bigint)
+RETURNS SETOF jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT jsonb_build_object(
+    'id',r.review_id::text,'eventId',r.event_id,'speaker',r.speaker,'targets',r.targets,
+    -- Empty once the thing it was written on is erased. Words an undo took back are set aside.
+    'text',CASE WHEN e.event_type='visitor.commons' THEN coalesce((SELECT words FROM clockgrove.game_writings
+      WHERE (tenant_id,event_id)=(t,r.event_id)),'') WHEN e.event_type='visitor.written' THEN coalesce((SELECT words FROM clockgrove.media_writings
+      WHERE (tenant_id,world_id,writing_id)=(t,w,e.payload->>'writingId')),(SELECT held->>'words' FROM clockgrove.taken_back_rows
+      WHERE (tenant_id,world_id,timeline_id,store)=(t,w,e.timeline_id,'media_writings') AND held->>'writing_id'=e.payload->>'writingId' LIMIT 1),'') ELSE e.payload->>'text' END,'flagged',r.flagged,'action',a.action,'moderator',a.moderator,
+    'context',ARRAY(SELECT prior.line FROM (
+      SELECT c.payload->>'text' AS line,c.partition_sequence
+      FROM clockgrove.journal_events c
+      WHERE c.tenant_id=t AND c.world_id=w AND c.partition_id=e.partition_id
+        AND (c.timeline_id=e.timeline_id OR EXISTS (
+          SELECT FROM clockgrove.public_graph_fork_cut(t,w,e.timeline_id) cut
+          WHERE cut.partition_id=e.partition_id AND c.timeline_id=cut.parent_timeline_id
+            AND c.partition_sequence<=cut.head_sequence))
+        AND c.space_id=e.space_id AND c.payload->>'spaceId'=e.payload->>'spaceId'
+        AND c.partition_sequence<e.partition_sequence
+        AND c.event_type='VisitorSpeech' AND c.payload->>'kind' IN ('say','emote')
+      ORDER BY c.partition_sequence DESC LIMIT 3
+    ) prior ORDER BY prior.partition_sequence))
+  FROM clockgrove.visitor_reviews r JOIN clockgrove.journal_events e USING (tenant_id,event_id)
+  LEFT JOIN clockgrove.visitor_moderator_actions a ON
+    (a.tenant_id,a.world_id,a.review_id)=(r.tenant_id,r.world_id,r.review_id)
+  WHERE r.tenant_id=t AND r.world_id=w AND r.review_id>after_id
+    AND clockgrove.runtime_can_access(t,'public_scene')
+    AND clockgrove.runtime_can_access(t,'conversation')
+    AND clockgrove.runtime_can_access(t,'operator_evidence')
+    AND EXISTS (
+      SELECT FROM clockgrove.world_memberships m
+      WHERE m.tenant_id=t AND m.world_id=w AND m.principal_id=clockgrove.runtime_principal_id()
+        AND clockgrove.membership_in_force(m) AND m.principal_id NOT LIKE 'system:%'
+        AND NOT ('actor'=ANY(m.roles)) AND ('owner'=ANY(m.roles) OR 'runtime:moderation-review'=ANY(m.grants))
+        AND m.privacy_ceiling->'allowedCategories' ?& ARRAY['public_scene','conversation','operator_evidence'])
+  ORDER BY r.review_id LIMIT 50
+$$;

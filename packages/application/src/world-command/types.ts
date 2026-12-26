@@ -154,6 +154,8 @@ export interface LockedPartitionState {
   readonly bringing?: BringingItem;
   /** What is written on the brought things and answers them, for an act that adds to it. */
   readonly marks?: MediaMarks;
+  /** The words an answer answers were taken back (`docs/protocols/undo.md`). */
+  readonly unsaid?: true;
   /** As whom the caller may delete the thing a withdrawal names; absent, they may not. */
   readonly withdrawal?: Withdrawal;
   /** A preview branch keeps cognition in timeline-local rows rather than the physical document. */

@@ -1,8 +1,9 @@
 // test-tier: 1
-// test-seconds: 60
+// test-seconds: 80
 // test-claim: A player takes back their last act in a private Wickerfold: every store is as it was and as in a world that
 //  never saw the act, play goes on alike, the record keeps what was taken back, and a friend who acted since must agree.
 //  An offer, a standing act, a hidden piece, a closed subject, a pursuit, an account and a clash all go back.
+//  An answer still coming to words taken back is never said, and leaves no memory.
 //  Where time moves with play, a wait is taken back with the time it passed.
 // test-reason: Undo spans the guest's tool, the place's owner, the journal and every store the database keeps of a world.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -15,7 +16,7 @@ import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { guestWorlds } from "./guest-shared-world.js";
 import { type Mine, packWith, undoing } from "./private-world-undo-fixture.js";
-import { STILE, serving, wickerfold } from "./wickerfold-world.js";
+import { growersModel, STILE, serving, wickerfold } from "./wickerfold-world.js";
 import { truthOf } from "./world-fixture.js";
 
 /** Where the record stands, and what its readers and the place's owner keep for themselves: an undo moves these on. */
@@ -341,6 +342,76 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         expect(await talk("What of the bed?")).toBe(LIE);
       };
       await Promise.all([lastAct(), friends(), everyKind()]);
+    });
+  });
+}, 300_000);
+
+it("lets no answer still coming into the world gone back to", async ({ onTestFinished }) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "undo-late-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  let asked = () => {};
+  let answering = Promise.resolve();
+  const late = /the late one/u;
+  const heard: string[] = [];
+  const model = await growersModel(async (words, prompt) => {
+    heard.push(prompt);
+    if (late.test(words)) {
+      asked();
+      await answering;
+    }
+    return { reply: [{ text: "Good day to you." }], command: null };
+  }, onTestFinished);
+  const workerScript = bundleLocalWorker(directory);
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const games = path.join(directory, "games");
+    const serve = serving(fixture, workerScript, wickerfold, games, model.origin);
+    await serve("provision", async (world, call) => {
+      const sql = truthOf(fixture);
+      const { say, undo, start } = undoing(world, call, sql);
+      // Their first words to her, and words in a conversation that has begun.
+      for (const begun of [false, true]) {
+        const mine = await start();
+        const talk = async (text: string, talkId = text.replace(/\W+/gu, "-")) =>
+          (await call("shared_talk", { token: mine.token, personId: "wick.bettany", text, talkId }))
+            .value.outcome;
+        const inPlay = () =>
+          sql(`SELECT string_agg(event_id || payload, ' ' ORDER BY partition_sequence)
+            FROM clockgrove.events WHERE timeline_id = '${mine.scope.timelineId}'`);
+        const { reply } = begun ? await talk("Morning, Bettany.") : { reply: undefined };
+        expect(reply?.text).toBe(begun ? "Good day to you." : undefined);
+        await say(mine, "Good morning, all.");
+        const coming = new Promise<void>((done) => {
+          asked = done;
+        });
+        const answer = Promise.withResolvers<void>();
+        answering = answer.promise;
+        const talking = talk("Now for the late one.");
+        await coming;
+        expect(await undo(mine)).toMatchObject({ status: "committed", undone: { acts: 1 } });
+        const before = await inPlay();
+        expect(before).not.toMatch(late);
+        answer.resolve();
+        // Nor do they come back when the same words are sent again.
+        const unanswered = { reply: null, reason: "They did not answer." };
+        expect(await talking).toMatchObject(unanswered);
+        expect(await talk("Now for the late one.")).toMatchObject(unanswered);
+        expect(await inPlay()).toBe(before);
+
+        // She talks as ever, and knows nothing of it.
+        heard.length = 0;
+        expect(await talk("How are the plots?")).toMatchObject({
+          reply: { text: "Good day to you." },
+        });
+        expect(heard).toHaveLength(1);
+        expect(heard[0]).not.toMatch(late);
+        const known = `SELECT count(*) FROM (SELECT payload::text AS held FROM clockgrove.cognitive_events
+          WHERE timeline_id = '${mine.scope.timelineId}') AS all_of_it WHERE held ~ 'the late one'`;
+        expect(await sql(known)).toBe("0");
+        // The late answer was no act: the next undo takes back this last Talk.
+        expect(await undo(mine)).toMatchObject({ status: "committed", undone: { acts: 1 } });
+        expect(await inPlay()).not.toContain("How are the plots?");
+        expect(await inPlay()).toContain("Good morning, all.");
+      }
     });
   });
 }, 300_000);

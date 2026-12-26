@@ -95,8 +95,9 @@ record move whole to `taken_back_rows`.
 - Rule firings: `rule_firings`, `rule_pass_cursors`. A firing's id names the line, so the same firing on
   the new one is another.
 - Conversations: `conversation_sessions`. One the undo reaches into is closed with its words kept, and
-  the next Talk starts afresh.
-- Media: `media_writings`.
+  the next Talk starts afresh. An answer still coming to words that were taken back is never said: the
+  Talk gets `reply: null`, and so does the same Talk sent again.
+- Media: `media_writings`. A moderator still reads the words taken back.
 
 **Follows by being derived or cut.** `snapshots` and `snapshot_cognition` that hold taken-back events are
 deleted, `retrieval_cache` is emptied, the thread in `channel_bindings` of a closed conversation is

@@ -46,6 +46,19 @@ export async function takeBack(
   };
 }
 
+/** Whether the words a guest's Talk began with were taken back, by the id of the Talk or of a part of it. */
+export async function talkTakenBack(
+  client: PostgreSqlClient,
+  tenantId: string,
+  part: string,
+): Promise<boolean> {
+  const { rows } = await client.query("SELECT clockgrove.talk_taken_back($1, $2) AS gone", [
+    tenantId,
+    part,
+  ]);
+  return (rows[0] as { readonly gone: boolean }).gone;
+}
+
 /**
  * What ids derived from a timeline's history name it by. A firing or a job that happens again after an
  * undo is another one: the first keeps its receipts.
