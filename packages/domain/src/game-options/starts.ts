@@ -1,4 +1,13 @@
-import { type GameOption, MAX_GAME_PLAYERS } from "../game-option.js";
+import { z } from "zod";
+import {
+  count,
+  distinct,
+  type GameOption,
+  id,
+  ids,
+  MAX_GAME_PLAYERS,
+  personFields,
+} from "../game-option.js";
 import type { HoldingPiece } from "../private-holdings.js";
 
 // package-export
@@ -13,7 +22,34 @@ export interface PlayerStart {
   readonly holding?: HoldingPiece;
 }
 
+const assignment = z.strictObject({
+  by: z.strictObject(personFields),
+  start: z.strictObject({
+    id,
+    place: id.optional(),
+    held: z.array(id).optional(),
+    amounts: z.array(z.strictObject({ thing: id, quantity: count.min(1) })).optional(),
+    knowHow: ids(MAX_GAME_PLAYERS).optional(),
+    beliefs: ids(MAX_GAME_PLAYERS).optional(),
+    holding: z.strictObject({ id, name: id, description: id.optional() }).optional(),
+  }),
+});
+export const assignedStart = assignment.extend({
+  action: z.literal("assigned-start"),
+  gameId: id,
+  frameId: id,
+});
+export type AssignedStart = Omit<z.infer<typeof assignedStart>, "start"> & {
+  readonly start: PlayerStart;
+};
+
 declare module "../games.js" {
+  interface OpenGame {
+    readonly assignments?: readonly {
+      readonly by: import("../game-option.js").GamePerson;
+      readonly start: PlayerStart;
+    }[];
+  }
   interface GameDeclaration {
     readonly starts?: {
       readonly allocation:
@@ -29,6 +65,10 @@ const CODE = "INVALID_POLICY";
 
 export const option: GameOption = {
   keys: ["starts"],
+  // Seats may be vacated. Keep spent starts until this game closes.
+  open: {
+    assignments: distinct(assignment, MAX_GAME_PLAYERS * 2, (row) => row.start.id).optional(),
+  },
   reader({
     record,
     text,

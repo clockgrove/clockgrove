@@ -7,7 +7,7 @@ import {
   type SimTimeMs,
   type SpaceId,
 } from "@clockgrove/contracts";
-import type { HoldingFact, WorldEntity, WorldState } from "@clockgrove/domain";
+import type { AssignedStart, HoldingFact, WorldEntity, WorldState } from "@clockgrove/domain";
 import {
   type ThingLookup,
   thingsOf,
@@ -81,7 +81,8 @@ export interface ControlRecord {
   /** The senses the act is settled with: what its visitor finds, and who hears a change. */
   readonly settlement?: Omit<Settlement, "firstEventIndex">;
   /** What became of a piece held unseen, as a private event after all the others. */
-  readonly holding?: HoldingFact;
+  readonly holding?: HoldingFact | AssignedStart;
+  readonly randomState?: string;
   /** World events the act caused, such as a death. */
   readonly lifecycle?: readonly WorldSemanticEvent[];
   /** The state the act left, when more than `movement` changed the world. */
@@ -187,14 +188,19 @@ export function appendControl(
   const next = made && recorded(made);
   const mobility = (movement ?? hands ?? putDown)?.evidence;
   const live = next
-    ? locked.live?.move(next, remaining)
+    ? locked.live?.move(next, remaining, record.randomState)
     : events.some(({ type }) => recordsFacts(type))
       ? locked.live?.record(recorded)
       : locked.live?.unchanged();
   const after = live
     ? undefined
     : next
-      ? { ...locked.document, state: next, ...(remaining && { schedules: remaining }) }
+      ? {
+          ...locked.document,
+          state: next,
+          ...(record.randomState && { randomState: record.randomState }),
+          ...(remaining && { schedules: remaining }),
+        }
       : { ...locked.document, state: recorded(locked.document.state) };
   const state = live?.state ?? encodePartitionState(after!);
   return {
@@ -283,7 +289,7 @@ export const holdingEvent = (
   request: JournalExecuteRequest,
   before: readonly JournalEventDraft[],
   simulationTime: SimTimeMs,
-  fact: HoldingFact,
+  fact: HoldingFact | AssignedStart,
 ) =>
   followingEvent(request, before, VISITOR_HOLDING, fact, {
     simulationTime,

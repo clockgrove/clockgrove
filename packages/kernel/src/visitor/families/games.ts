@@ -24,6 +24,10 @@ import {
   samePerson,
   type WorldEntity,
 } from "@clockgrove/domain";
+import { admission, choices, ownStart } from "../game-starts.js";
+
+export { applyPlayerStart, availableStarts, choices as gameChoices } from "../game-starts.js";
+
 import type { VisitorFamily } from "../family.js";
 
 declare module "../family.js" {
@@ -35,14 +39,20 @@ declare module "../family.js" {
 /** What a player does about a game, beside playing it. */
 export type GameAction =
   | GameOptionAction
-  | { readonly kind: "game-start"; readonly sideId?: string; readonly game: string }
+  | {
+      readonly kind: "game-start";
+      readonly startId?: string;
+      readonly sideId?: string;
+      readonly game: string;
+    }
   | {
       readonly kind: "game-invite";
       readonly sideId?: string;
       readonly gameId: string;
       readonly personaId: string;
     }
-  | { readonly kind: "game-join" | "game-give-up" | "game-agree"; readonly gameId: string };
+  | { readonly kind: "game-join"; readonly startId?: string; readonly gameId: string }
+  | { readonly kind: "game-give-up" | "game-agree"; readonly gameId: string };
 
 const isOptionAction = (action: GameAction): action is GameOptionAction =>
   gameActs.some((act) => act.kind === action.kind);
@@ -219,6 +229,8 @@ export function decideGame(
     if (game?.start.on !== "players") return no("unknown-game", "There is no such game to start.");
     if (!mayPlay(game, roles)) return no("not-allowed", "You may not play this game.");
     if (alreadyPlays(game.id)) return no("already-playing", "You are already playing this game.");
+    const refused = admission(game, person, action.startId);
+    if (refused) return refused;
     const side =
       action.sideId === undefined
         ? game.sides?.[0]
@@ -250,6 +262,8 @@ export function decideGame(
       return no("not-invited", "Only someone its players invited can join this game.");
     if (!mayPlay(game, roles)) return no("not-allowed", "You may not play this game.");
     if (alreadyPlays(game.id)) return no("already-playing", "You are already playing this game.");
+    const refused = admission(game, person, action.startId, open);
+    if (refused) return refused;
     if (full || (open.sides && !seatFor(open, invitation.sideId)))
       return no("game-full", "This game has no room for another player.");
     return {
@@ -443,7 +457,12 @@ export function settleGames(
     }
   }
 
-  const pieces = world.dealt?.(games);
+  const dealtPieces = world.dealt?.(games);
+  const pieces: PiecesOf = (player, open) => {
+    const hand = dealtPieces?.(player, open);
+    const role = ownStart(open, player)?.holding;
+    return role ? new Set([...(hand ?? []), role.id]) : hand;
+  };
   const claimedFirst = (games?.open ?? []).toSorted(
     (one, two) =>
       Number(two.gameId === world.tried?.gameId) - Number(one.gameId === world.tried?.gameId),
@@ -617,6 +636,7 @@ export function gamesView(
         return {
           id: open.gameId,
           game: about(game),
+          ...(open.assignments && { start: ownStart(open, person) }),
           status: open.since === undefined ? "gathering" : "playing",
           players: open.players.map(({ awarded: _awarded, activeAt: _activeAt, ...player }) =>
             named(player),
@@ -686,6 +706,7 @@ export function gamesView(
       .map(({ open, game }) => ({
         id: open.gameId,
         game: about(game),
+        ...choices(game, open),
         ...(open.sides && { sideId: open.invited.find(is)?.sideId }),
         players: open.players.map(({ personaId: id }) => ({ id, name: nameOf(id) })),
       })),
@@ -693,6 +714,7 @@ export function gamesView(
       .filter(({ start }) => start.on === "players")
       .map((game) => ({
         ...about(game),
+        ...choices(game),
         players: { min: game.players.min, max: game.players.max },
       })),
     over: games?.over ?? null,

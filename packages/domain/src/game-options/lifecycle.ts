@@ -199,7 +199,7 @@ export const option: GameOption = {
     (policy) =>
     (
       { raw, at, record, fail, isRecord, text, thing, space, whole, oneOf, each, distinct, told },
-      { tests },
+      { tests, starts },
     ) => {
       function condition(input: unknown, at: string, counted: Counted): GameCondition {
         counted.conditions += 1;
@@ -290,7 +290,15 @@ export const option: GameOption = {
         conditions: 0,
         scored: raw.score !== undefined,
         tests: new Set(tests?.map(({ id }) => id)),
-        pieces: policy.pieces(text(raw.id, `${at}.id`, CODE)),
+        pieces: new Set([
+          ...policy.pieces(text(raw.id, `${at}.id`, CODE)),
+          ...(starts
+            ? [
+                ...starts.initial,
+                ...("reserved" in starts.late ? starts.late.reserved : []),
+              ].flatMap((row) => (row.holding ? [row.holding.id] : []))
+            : []),
+        ]),
       };
       let score: GameDeclaration["score"];
       if (raw.score !== undefined) {

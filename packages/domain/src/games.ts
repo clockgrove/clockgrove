@@ -30,6 +30,7 @@ import { sha256Hex } from "./sha256.js";
 
 export type { GamePerson } from "./game-option.js";
 export { onGameSide, sideHolding } from "./game-options/sides.js";
+export { type AssignedStart, assignedStart } from "./game-options/starts.js";
 
 export const gameOptions: readonly GameOption[] = options;
 export const gameActs: readonly OptionDecision[] = gameOptions.flatMap(
