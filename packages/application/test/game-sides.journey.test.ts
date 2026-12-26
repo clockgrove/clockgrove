@@ -35,6 +35,7 @@ import {
   validateWorldPack,
 } from "../../world-pack-sdk/src/index.js";
 import {
+  decodePartitionState,
   executeWorldCommand,
   LivePartition,
   replayVisitorEvent,
@@ -128,6 +129,7 @@ async function play(
     };
     const state = live.document.state;
     const bodies = visitorsOf(state).all();
+    const isLive = !bodies.some(body => body.standing);
     let append!: WorldCommandAppend;
     await executeWorldCommand(
       {
@@ -155,15 +157,15 @@ async function play(
           executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
             append = run({
               ...{ document: live.document, schedules: [], coveredHeadSequence: 0n },
-              ...(!bodies.some(body => body.standing) && { live }),
+              ...(isLive && { live }),
               ...{ revision: head.revision, packContentHash: behavior.contentHash },
               visitorAnchor: bodies.find(({ personaId }) => personaId === name)?.spaceId ?? null,
               visitorListeners: bodies,
               visitorRoles: Object.fromEntries(bodies.map(body => [visitorKey(body), []])),
               holdings: { possessions: [], presentPersonas: [] },
             } as never);
-            if (append.after) live = new LivePartition(append.after);
-            else live.settle(append.outcome === "committed");
+            if (isLive) live.settle(append.outcome === "committed");
+            else if (append.state) live = new LivePartition(decodePartitionState(append.state));
             return { value: append.stableResult, events: [], projectionDelta: null };
           },
         },
