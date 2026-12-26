@@ -1,0 +1,166 @@
+// test-tier: 0
+// test-seconds: 20
+// test-claim: A real GroveIndex server indexes only brought items and converges after lost deletions in both directions.
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { expect, it, onTestFinished } from "vitest";
+import { fixture, OWNER_TOKEN, smallPhoto, startDesk } from "../apps/media-desk/test/recorded.ts";
+import { mediaDeskSigner, PostgreSqlMediaItems } from "../apps/runtime/src/media-desk.ts";
+import { mediaSearchIndex } from "../apps/runtime/src/media-search-index.ts";
+import { advanceCommand } from "../apps/runtime/test/world-fixture.ts";
+import { runNativeWorldOwnerJourney } from "../apps/runtime/test/world-owner/native-harness.ts";
+import { broughtObjectId } from "../packages/application/src/index.ts";
+
+const bin = process.env.PATH.split(path.delimiter)
+  .map((p) => path.join(p, "gidx"))
+  .find(existsSync);
+const sdk = pathToFileURL(path.join(path.dirname(realpathSync(bin)), "index.js"));
+const { startServer, ScriptedEmbedder, createKey, GroveIndexClient } = await import(
+  /* @vite-ignore */ sdk.href
+);
+
+it("reconciles brought things with GroveIndex and withdraws a missing recording", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "media-index-"));
+  const { entry, secret } = createKey({ label: "proof", scope: "write" });
+  const server = await startServer({
+    keys: [entry],
+    store: { dir },
+    fields: { room: "string", thing: "string" },
+    embedder: new ScriptedEmbedder(),
+    port: 0,
+    log: () => {},
+  });
+  onTestFinished(async () => {
+    await server.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const client = new GroveIndexClient({ url: server.url, key: secret });
+  const free = { maxCostMicrousd: () => 0 };
+  const desk = await startDesk("clear", {
+    describer: { ...free, describe: async () => ({ text: "A harbour wall.", costMicrousd: 0 }) },
+    transcriber: {
+      ...free,
+      transcribe: async () => ({
+        text: "Red lantern. Yellow cat.",
+        times: [
+          [12, 1000, 2000],
+          [24, 6100, 8100],
+        ],
+        costMicrousd: 0,
+      }),
+    },
+    tellWorld: async () => false,
+  });
+  onTestFinished(() => desk.close());
+  const publicKey = desk.tickets.deskPublicKey;
+  const signer = mediaDeskSigner(
+    { url: desk.url, worldKey: desk.worldSigningKey, deskKey: publicKey },
+    "https://runtime.example.test",
+  );
+  const principalId = "principal-runtime";
+  await runNativeWorldOwnerJourney(
+    "fixture+recordings",
+    async (owner) => {
+      const { tenantId, worldId } = owner.scope;
+      const world = { tenantId, worldId };
+      const index = mediaSearchIndex({
+        MEDIA_SEARCH: JSON.stringify({ ...world, url: server.url }),
+        MEDIA_SEARCH_KEY: secret,
+      });
+      const sweep = () => index.reconcile((op) => owner.withSqlClient(op));
+      const submit = async (key, type, fields = {}) => {
+        const result = await owner.submit({
+          ...advanceCommand(owner.world, key, 0n, null),
+          type,
+          payload: { schemaVersion: 1, ...fields },
+        });
+        expect(result.status, JSON.stringify(result.body)).toBe(200);
+      };
+      const upload = async (kind, body) => {
+        const ticket = await signer.intake(
+          world,
+          principalId,
+          kind,
+          "invited",
+          "file",
+          { violence: false, hate: false, words: null },
+          randomUUID(),
+        );
+        const answer = await fetch(desk.url + "/intake", {
+          method: "POST",
+          headers: { authorization: "Bearer " + ticket },
+          body,
+        });
+        const receipt = await signer.receipt(world, (await answer.json()).receipt, principalId);
+        await owner.withSqlClient((c) =>
+          new PostgreSqlMediaItems(c).keep(
+            {
+              tenantId,
+              principalId,
+              privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+            },
+            owner.scope,
+            receipt,
+            "kept",
+          ),
+        );
+        return receipt.item;
+      };
+      await submit("join", "visitor.join");
+      await submit("north", "visitor.move", { exit: "north" });
+      const memo = await upload("sound", fixture("voice-memo.m4a"));
+      const photo = await upload("photo", await smallPhoto());
+      await submit("bring-memo", "visitor.bring", { item: memo });
+      await sweep();
+      const id = broughtObjectId(memo);
+      expect((await client.list({})).documents.map((d) => d.id)).toEqual([id]);
+      await submit("bring-photo", "visitor.bring", { item: photo });
+      await sweep();
+      const image = broughtObjectId(photo);
+      expect((await index.rank({ words: "cat", filter: { ids: [id] }, limit: 10 })).hits).toEqual([
+        { objectId: id, time: { startMs: 6100, endMs: 8100 } },
+      ]);
+      const room = (await client.get({ id: image })).fields.room;
+      expect(
+        (await index.rank({ words: "harbour", filter: { rooms: [room] }, limit: 10 })).hits[0]
+          .objectId,
+      ).toBe(image);
+      await client.remove(id);
+      await sweep();
+      const pass = async () => {
+        await owner.sql(
+          "UPDATE clockgrove.media_desk_items SET compared_at=now()-interval '61 minutes'",
+        );
+        await owner.reconcileDispatches();
+      };
+      await pass();
+      expect(
+        (
+          await owner.sql(
+            "SELECT payload->>'mediaId' FROM clockgrove.events WHERE event_type='visitor.withdrawn'",
+          )
+        ).trim(),
+      ).toBe(memo);
+      expect(
+        (
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.media_desk_items WHERE times IS NOT NULL",
+          )
+        ).trim(),
+      ).toBe("0");
+      const erased = await fetch(desk.url + "/owner/items/" + photo, {
+        method: "DELETE",
+        headers: { authorization: "Bearer " + OWNER_TOKEN },
+      });
+      expect(erased.ok).toBe(true);
+      await pass();
+      await pass();
+      await sweep();
+      expect(await client.heldDocuments({ ids: [image, id] })).toEqual({ ids: [], queued: [] });
+    },
+    { mediaDesk: { desk: { url: desk.url, publicKey }, signingKey: desk.worldSigningKey } },
+  );
+});

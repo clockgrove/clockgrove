@@ -242,6 +242,7 @@ import {
   type MediaGonePorts,
   takeGoneMessage,
 } from "./media-gone.js";
+import { mediaSearchIndex } from "./media-search-index.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
 import { featureAccounting, shadowAccountingConnection } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
@@ -678,6 +679,12 @@ async function answerMediaGone(request: Request, env: RuntimeEnvironment): Promi
     env,
     games && ((digest) => ownerObject(env, games, digest)),
   );
+}
+
+async function syncMediaSearch(env: RuntimeEnvironment) {
+  if (!env.MEDIA_SEARCH) return;
+  const ports = mediaGonePorts(env);
+  if (ports) await mediaSearchIndex(env)?.reconcile(ports.sql);
 }
 
 /** Compares the world's kept items with the media desk's, and deletes what the desk no longer has. */
@@ -2353,6 +2360,8 @@ export interface RuntimeEnvironment {
   readonly BRING_MEDIA?: string;
   /** The MCP Apps the world includes: "" or the JSON list the deploy writes (mcp-apps.ts). */
   readonly MCP_APPS?: string;
+  readonly MEDIA_SEARCH?: string;
+  readonly MEDIA_SEARCH_KEY?: string;
   /** The optional media desk: "" or `{ url, publicKey }` (docs/protocols/media-desk.md). */
   readonly MEDIA_DESK?: string;
   /** The desk's own Worker, bound by the deploy that runs it; without it the desk is fetched by URL. */
@@ -4955,6 +4964,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     deletedMedia,
     expiredWorlds,
     mediaDesk,
+    searchSweep,
     newsSignals,
   ] = await Promise.allSettled([
     processWorldReactionDispatches(env),
@@ -4968,6 +4978,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     sweepDeletedMedia(env),
     expireKeptWorlds(env),
     syncMediaDesk(env),
+    syncMediaSearch(env),
     signalNews(env),
   ]);
   if (reactions.status === "rejected") throw reactions.reason;
@@ -4994,6 +5005,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     deletedMedia: deletedMedia.value,
     expiredWorlds: expiredWorlds.value,
     mediaDesk: mediaDesk.value,
+    searchSweep: searchSweep.status,
     newsSignals: newsSignals.value,
   };
 }
