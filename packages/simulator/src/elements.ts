@@ -1,8 +1,8 @@
-import type { Elements, Heat, Wetness } from "@clockgrove/domain";
+import type { Heat, Pourable, Wetness } from "@clockgrove/domain";
 import type { ElementAct, ElementRefusal, ElementRules, Where } from "@clockgrove/kernel";
 import type { PlainFactValue } from "@clockgrove/world-pack-sdk";
 
-export type { ElementChange, Elements, ThingElements } from "@clockgrove/domain";
+export type { ElementChange } from "@clockgrove/domain";
 export {
   type BurnedThing,
   breakElements,
@@ -13,6 +13,35 @@ export {
   stepElements,
   type Where,
 } from "@clockgrove/kernel";
+
+// Keep the turn game's stored fields explicit here. The private-game freeze checks each
+// field independently of the living world's domain state.
+export interface ThingElements {
+  readonly wetness: Wetness;
+  readonly heat: Heat;
+  /** Turns it has burned, while it burns. */
+  readonly burnt?: number;
+  /** Who set it burning: a visitor's guest id; none for a fire the author set. */
+  readonly by?: string;
+  /** How hot it was before it caught, for putting it back. */
+  readonly was?: Heat;
+  /** It burned away; what is left is ash. */
+  readonly ash?: true;
+  /** A holder's contents, when it holds any. */
+  readonly holds?: Pourable;
+  readonly amount?: number;
+}
+
+export interface Elements {
+  /** Each tracked thing by pack id. */
+  readonly things: Readonly<Record<string, ThingElements>>;
+  /** What was spilled and lies or soaked in, one entry per place and substance. */
+  readonly spilled: readonly {
+    readonly spaceId: string;
+    readonly substance: Pourable;
+    readonly amount: number;
+  }[];
+}
 
 /** A pour or hold the elements turn down, in words naming the thing and what it was aimed at. */
 export function elementRefusalReason(
