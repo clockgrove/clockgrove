@@ -415,22 +415,21 @@ export function fullerObservations<P extends RecordedPerception, E extends Recor
   sides: readonly { perceptions: P[]; episodes: E[] }[],
 ) {
   // Whoever could tell it from both rooms knows it as the one they told it better from.
-  const fuller = new Map<string, (typeof sides)[number]>();
-  const clarity = (side: (typeof sides)[number] | undefined, observerId: string) =>
-    ["none", "reduced", "full"].indexOf(
-      side?.perceptions
-        .filter(({ draft }) => draft.actorId === observerId)
-        .map(({ draft }) => decodePerceptionRecorded(draft.payload).detailLevel)[0] ?? "",
-    );
-  for (const side of sides)
-    for (const { draft } of side.perceptions)
-      if (clarity(side, draft.actorId) > clarity(fuller.get(draft.actorId), draft.actorId))
-        fuller.set(draft.actorId, side);
+  const fuller = new Map<string, { side: (typeof sides)[number]; clarity: number }>();
+  for (const side of sides) {
+    for (const { draft } of side.perceptions) {
+      const clarity = ["none", "reduced", "full"].indexOf(
+        decodePerceptionRecorded(draft.payload).detailLevel,
+      );
+      if (clarity > (fuller.get(draft.actorId)?.clarity ?? -1))
+        fuller.set(draft.actorId, { side, clarity });
+    }
+  }
   const kept = <Record extends RecordedPerception>(
     of: (side: (typeof sides)[number]) => readonly Record[],
   ) =>
     sides
-      .flatMap((side) => of(side).filter(({ draft }) => fuller.get(draft.actorId) === side))
+      .flatMap((side) => of(side).filter(({ draft }) => fuller.get(draft.actorId)?.side === side))
       .sort((a, b) => compareText(a.draft.actorId, b.draft.actorId));
   return {
     perceptions: kept(({ perceptions }) => perceptions),

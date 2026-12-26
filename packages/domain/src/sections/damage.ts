@@ -4,7 +4,7 @@ import {
   spatialTransformSchema,
   spatialTransformWireSchema,
 } from "../components/catalog/index.js";
-import { FACT_SIZES, PART_KINDS, STRUCTURE_PARTS, type StructurePart } from "../matter.js";
+import { FACT_SIZES, PART_KINDS, STRUCTURE_PARTS } from "../matter.js";
 import type { WorldSection } from "../section.js";
 import { validateOwnedPart } from "../state-checks.js";
 
@@ -85,9 +85,7 @@ declare module "../section.js" {
 }
 declare module "../world.js" {
   interface WorldState {
-    readonly structure?: readonly (StructurePart & {
-      readonly standingAt?: z.infer<typeof spatialTransformSchema>;
-    })[];
+    readonly structure?: z.infer<typeof structure>;
   }
   interface WorldEntity {
     readonly damage?: z.infer<typeof damage>;

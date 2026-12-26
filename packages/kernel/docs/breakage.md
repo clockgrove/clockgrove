@@ -23,8 +23,8 @@ Reserve room for births. Refuse removal of ecology holders and plants.
 
 ## Reading the result
 
-Apply `withDamage` to a fresh visitor map after naming amounts to expose live facts and pieces.
+Apply `withDamage` to a fresh map after naming amounts to expose live facts and pieces.
 For each recorded break or collapse, `perceiveDamage` takes the record's own identity and the states
-before and after the event. Check both rooms of a fall. Keep each witness’s clearest sight or sound once.
+before and after the event. Check both rooms. Keep each witness’s clearest sight or sound once.
 
 [word-budget]: # (53)

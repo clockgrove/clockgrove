@@ -18,10 +18,11 @@ import { type DamageAct, decideDamage, perceiveDamage } from "../src/visitor/dam
 import { withDamage } from "../src/visitor/damage-matter.js";
 import { visitorFact } from "../src/visitor/loads.js";
 import type { InstalledMap, MobilityState } from "../src/visitor/possessions.js";
+import { executeWorldKernel } from "../src/world.js";
 import {
   climber,
+  movementInput,
   mover,
-  runSpatialStep,
   spatialFixture,
   startPayload,
   toAnchor,
@@ -397,14 +398,12 @@ it("lands on the lost post across events and witnesses the fall from both rooms"
     ["post.heap", "post.piece-1", "post.piece-2"].map((id) => ({ ...claims[0], id })),
   );
   const before = createWorldState(lost.state);
-  await runSpatialStep(
+  const next = movementInput(
     { ...fixture, partition: { ...fixture.partition, state: before } },
-    [],
-    "after-break",
     "movement.start",
     startPayload("witness", toAnchor("trash-front")),
-    "success",
   );
+  expect(executeWorldKernel(next, { mode: "test" })).toMatchObject({ ok: true });
   const result = decide({ ...lost, state: before }, hit(chair), "collapse");
   if (!result.ok) throw new Error(result.reason);
   const after = createWorldState(result.state);
