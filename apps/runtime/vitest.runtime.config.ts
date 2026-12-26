@@ -4,7 +4,12 @@ import { relative } from "node:path";
 import { configDefaults, defineConfig } from "vitest/config";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
 import { writeSourceLists } from "../../scripts/source-lists.mjs";
-import { outsideTier, readTierList, selectedTiers } from "../../scripts/test-tiers.mjs";
+import {
+  outsideTier,
+  readTierList,
+  selectedTiers,
+  shareOfFiles,
+} from "../../scripts/test-tiers.mjs";
 import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
 import { worldOwnerWorker } from "./test/world-owner/worker-bundle.js";
 
@@ -145,6 +150,17 @@ const project = (
  * which spreads nine files; each costs the lane that takes it one new native process.
  */
 class LongWorldsApart extends BaseSequencer {
+  /** A share of a tier (`--shard`, tier1.yml) takes its files by their own `test-seconds`. */
+  override async shard(files: TestSpecification[]) {
+    const { shard } = this.ctx.config;
+    if (!shard) return files;
+    const timed = files.map((file) => {
+      const name = relative(import.meta.dirname, file.moduleId);
+      return { file, name, seconds: tierList[name]?.seconds ?? 0 };
+    });
+    return shareOfFiles(timed, shard).map(({ file }) => file);
+  }
+
   override async sort(files: TestSpecification[]) {
     const sorted = await super.sort(files);
     const long = sorted.filter(
