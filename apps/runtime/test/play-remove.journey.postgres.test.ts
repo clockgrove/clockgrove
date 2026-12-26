@@ -36,6 +36,7 @@ it("removes a player through play tools and admits them again only by fresh invi
     });
     return JSON.parse((content as { text: string }[])[0]!.text);
   };
+  const watch = await ok("play_invite", { token: own.token, kind: "watch" });
   const friend = await ok("play_join", { token: other.token, invitation: own.invitation });
   const { token, personaId } = friend;
   expect(await asOwner(own.world, personaId)).toMatchObject({
@@ -52,6 +53,8 @@ it("removes a player through play tools and admits them again only by fresh invi
   expect((await ok("play_join", { token, invitation: own.invitation })).personaId).toBe(personaId);
   const seen = await ok("play_look", { token: own.token });
   expect(seen.look.people).toContainEqual(expect.objectContaining({ id: personaId }));
+  const go = { kind: "go", exit: "north" };
+  expect((await ok("play_act", { token, action: go })).look.place.id).toBe("beacon.gallery");
   expect(await remove(own.token, personaId)).toMatchObject({
     error: false,
     value: { removed: true },
@@ -61,16 +64,23 @@ it("removes a player through play tools and admits them again only by fresh invi
     await call("play_look", { token }),
     await call("play_act", take),
     await call("play_join", { token }),
+    await call("play_join", { token, invitation: own.invitation }),
+    await call("play_join", { token, worldId: own.world.worldId }),
   ])
     expect(result).toMatchObject({
       error: true,
       value: { error: "player-removed", reason: "You were removed from this world." },
     });
+  expect((await ok("play_act", { token: own.token, action: go })).look.place.id).toBe(
+    "beacon.gallery",
+  );
   expect((await ok("play_act", { token: own.token, action: pickup })).outcome.status).toBe(
     "committed",
   );
   expect((await call("play_join", { invitation: own.invitation })).value.error).toBe("not-invited");
-  expect((await call("play_join", { token, worldId: own.world.worldId })).error).toBe(true);
+  expect((await call("play_join", { invitation: watch.invitation })).value.error).toBe(
+    "not-invited",
+  );
   const { invitation } = await ok("play_invite", { token: own.token });
   expect((await ok("play_join", { token, invitation })).personaId).toBe(personaId);
   await ok("play_leave", { token });
