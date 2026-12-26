@@ -376,13 +376,14 @@ export function placeOwners(
       ) as { messageId: string }[];
       if (waiting.length === 0) return;
       for (const message of waiting) {
-        await deliverPlaceMessages(
+        const undoLine = await deliverPlaceMessages(
           (after) => readPlaceMessages(client, target.tenantId, message.messageId, after),
           answer,
         );
         const disposition = await new PostgreSqlDispatchStore(client).consumeWorldReaction(
           message as never,
           async () => {},
+          undoLine,
         );
         if (disposition === "invalid") throw new Error(`refused ${message.messageId}`);
       }

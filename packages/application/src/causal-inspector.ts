@@ -34,7 +34,7 @@ import type {
 import type { PartitionSnapshotPorts } from "./snapshots.js";
 import { VISITOR_HEARING, VISITOR_HOLDING, VISITOR_SENSE } from "./visitor/events.js";
 import { visitorReceipt } from "./visitor/registered.js";
-import { answersAnotherPlace, crossingAnswer, type WorldPartitionScope } from "./world-command.js";
+import { answersAnotherPlace, type WorldPartitionScope } from "./world-command.js";
 
 /** The receipt without its event IDs; `result` only when the ceiling admits `public_scene`. */
 export type CommandReceiptView = Omit<CommandReceipt, "committedEventIds">;
@@ -412,8 +412,7 @@ export async function inspectCommand(
       ]),
       children: linked([
         ...schedules.filter((row) => row.scheduledBy === commandId).map((row) => row.completedBy),
-        ...(scene ? links.chunkChildren : []),
-        ...shown.map(crossingAnswer),
+        ...(scene ? [...links.chunkChildren, ...links.answers] : []),
       ]),
     },
   };

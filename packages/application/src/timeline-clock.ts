@@ -9,6 +9,9 @@ import type { GenesisClockPolicy } from "./world-birth.js";
 /** The journal event that records each change of a timeline's clock. */
 export const CLOCK_POLICY_CHANGED = "ClockPolicyChanged";
 
+/** Why a place's clock changed when an undo took the world back. */
+export const UNDO = "Undo";
+
 /** Canonical timeline policy; physical simulation state advances independently. */
 export interface TimelineClockPolicy {
   readonly schemaVersion: 1;

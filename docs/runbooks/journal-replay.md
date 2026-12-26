@@ -54,7 +54,7 @@ Event payloads are immutable. Stream sequence orders one stream, partition seque
 
 The kernel call runs while the transaction is idle, so the idle bound (the Workers 30 s CPU limit) caps how long it holds locks. A connection failure after an over-long kernel step also maps to `JournalTimeoutError('idle')`.
 
-**Continuations.** A kernel result with `complete: false` commits its chunk and stores the continuation, with the next chunk's ID `trusted:continue:<originCommandId>:<n>`. While open, the partition accepts only that chunk (`WorldContinuationPendingError`). Each chunk derives every byte from the stored record, so a retry returns the stored outcome.
+**Continuations.** A kernel result with `complete: false` commits its chunk and stores the continuation, with the next chunk's ID `trusted:continue:<originCommandId>:<n>`, or `…:<n>/<line>` once an undo brought it back. While open, the partition accepts only that chunk (`WorldContinuationPendingError`). Each chunk derives every byte from the stored record, so a retry returns the stored outcome.
 
 **Clearing a blocked continuation.** If the kernel refuses a chunk, its rejected receipt commits and the continuation stays open. Every later `advanceDueWork` returns `refused` with that stored outcome, and the partition accepts no other command.
 

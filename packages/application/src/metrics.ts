@@ -18,6 +18,7 @@ const CONFLICT_KINDS = [
   "partition",
   "routing-epoch",
   "clock-policy",
+  "undo-line",
   "owner-generation",
 ] as const satisfies readonly JournalRevisionConflictKind[];
 /** The kinds of work a physical owner admits through its mailbox (`OwnerMailboxEntryKind`). */

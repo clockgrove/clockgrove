@@ -736,6 +736,7 @@ export function runKernel(
           originCommand: kernelCommand,
           attribution: kernelAttribution,
           chunk: (open?.record.chunk ?? 0) + 1,
+          ...(open?.record.line !== undefined && { line: open.record.line }),
           continuation: settledState
             ? settledContinuation(result.continuation, settledState, result.schedules)
             : result.continuation,

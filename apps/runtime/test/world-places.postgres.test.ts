@@ -26,7 +26,6 @@ import { lifecycleChildId } from "@clockgrove/kernel";
 import {
   beginMediaDeletion,
   forgetBroughtMedia,
-  mayUndo,
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlKeptWorldStore,
@@ -352,30 +351,6 @@ it("keeps a player in the place they entered, saying so, until players can cross
     expect(await go("retire", chair, "object.retire")).toMatchObject(outside);
     expect(await go("north")).toMatchObject(done);
     expect(await go("up")).toMatchObject({ status: "refused", refusal: { code: "other-place" } });
-  });
-}, 60_000);
-
-it("refuses to take an act back in a private world of two places, changing nothing", async () => {
-  await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const { authorization, sql, submit, target } = await visitorFixture(fixture, "places");
-    await sql(`INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
-      VALUES ('${target.tenantId}', '${target.worldId}', 'reader', false)`);
-    await submit("join");
-    await submit("hello", { text: "Hello." }, null, undefined, "visitor.say");
-    const kept = `SELECT json_agg(s), (SELECT json_agg(p) FROM clockgrove.undo_points p) FROM clockgrove.partition_states s`;
-    const before = await sql(kept);
-    const [got, may] = await withClient(fixture.environment, (client) =>
-      withClientTransaction(client, { authorization }, async () => {
-        // Another place is in the middle of a write: the refusal does not wait for it.
-        await client.query(`SELECT pg_advisory_xact_lock_shared(hashtextextended(
-          'undo/${target.tenantId}/${target.timelineId}', 2172))`);
-        const undo = { action: { kind: "undo" } };
-        const { value } = await submit("u", undo, null, undefined, "visitor.commons");
-        return [value, await mayUndo(client, target, {} as never)];
-      }),
-    );
-    const refusal = { code: "many-places" };
-    expect([got, may, await sql(kept)]).toMatchObject([{ refusal }, false, before]);
   });
 }, 60_000);
 

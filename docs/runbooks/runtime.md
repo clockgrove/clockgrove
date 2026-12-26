@@ -798,7 +798,7 @@ Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]
 | `command_schedules_written` | as above | family | schedule rows completed plus put / 0 |
 | `command_dispatches_written` | as above | family | dispatch rows / 0 |
 | `transaction_retries` | each command transaction run again (`advanceDueWork`, owner steps, a client command after its boundary step) | `revision_conflict`, `continuation_pending`, `catching_up` | 1 / 0 |
-| `autonomous_conflicts` | each revision conflict of an autonomous command, and each owner-generation or policy conflict of an alarm or catch-up activation | `stream`, `partition`, `routing-epoch`, `clock-policy`, `owner-generation` | 1 / 0 |
+| `autonomous_conflicts` | each revision conflict of an autonomous command, and each owner-generation or policy conflict of an alarm or catch-up activation | `stream`, `partition`, `routing-epoch`, `clock-policy`, `owner-generation`, `undo-line` | 1 / 0 |
 | `learned_read_failures` | a committed command whose learned cognition did not decode or fold | `malformed-row`, `fold-refused` | 1 / 0 |
 | `dispatch_backlog_age_ms` | each dispatch claim, per world (`postgres-dispatches.ts`) | queue channel | oldest claimed age / claimed rows |
 | `replay_events_per_second` | each `replayPartition` | `birth`, `snapshot` | events per s / events |

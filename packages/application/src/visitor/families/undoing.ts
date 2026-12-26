@@ -8,7 +8,12 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { computePayloadHash } from "../../journal-verification.js";
-import { CLOCK_POLICY_CHANGED, clockChange, undoneClockPolicy } from "../../timeline-clock.js";
+import {
+  CLOCK_POLICY_CHANGED,
+  clockChange,
+  UNDO,
+  undoneClockPolicy,
+} from "../../timeline-clock.js";
 import type { WorldCommandAppend } from "../../world-command/types.js";
 import { refused, type VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
@@ -35,8 +40,6 @@ const UNDO_FIELDS: Readonly<Record<UndoAction["kind"], readonly string[]>> = {
 
 const REASONS: Readonly<Record<string, string>> = {
   "not-private": "Only an act in a private world can be taken back.",
-  "many-places":
-    "This world is made of several places that each go on by themselves, so an act here can't be taken back.",
   "world-goes-on":
     "Time here runs on its own and anyone may come in, so an act can't be taken back for everyone.",
   "nothing-to-undo": "There is no act of yours to take back.",
@@ -44,6 +47,8 @@ const REASONS: Readonly<Record<string, string>> = {
   "undo-declined": "You said no, so nothing is taken back.",
   "agreement-needed":
     "Others have acted since, so this is taken back once each of them has agreed. Silence is not agreement.",
+  "other-place":
+    "Something has happened in another part of this world since, so it can't be taken back.",
   previewed: "A preview was made of this world since that act, so it can't be taken back.",
 };
 
@@ -145,7 +150,7 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
     const clockPolicy = undoneClockPolicy(
       back.clock,
       locked.clockPolicy!,
-      state.simulationTime,
+      back.reached,
       back.wallTime,
     );
     const append = act.append(
@@ -158,12 +163,13 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
       {
         changed: next,
         clockPolicy,
+        announced: back.places.length > 0,
         receipt: { undone: { acts, players, kept: told(act, fact) } },
       },
     );
     // Time goes on from the moment the world went back to.
     const [undone] = append.events;
-    const payload = clockChange("Undo", back.clock, clockPolicy);
+    const payload = clockChange(UNDO, back.clock, clockPolicy);
     return {
       ...append,
       events: [
@@ -179,6 +185,12 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
     };
   },
   replay: {
+    // Another place's record of the undo; any other change of a clock leaves the world as it was.
+    [CLOCK_POLICY_CHANGED]: (state, payload) => {
+      if (!isRecord(payload) || payload.reason !== UNDO || typeof payload.revision !== "string")
+        return state;
+      return createWorldState({ ...state, revision: BigInt(payload.revision) });
+    },
     [VISITOR_COMMONS]: (state, payload) => replayFact(state, payload, undoneFactOf, applyKept),
   },
 };

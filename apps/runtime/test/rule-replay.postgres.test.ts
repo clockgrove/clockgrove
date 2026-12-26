@@ -91,6 +91,7 @@ it.skipIf(parent)(
       expect(allowed).toEqual(
         [
           ...WORLD_KERNEL_EVENT_TYPES,
+          "ClockPolicyChanged",
           "VisitorTransition",
           "visitor.brought",
           "visitor.care",

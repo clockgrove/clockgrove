@@ -84,6 +84,10 @@ export interface JournalExecuteRequest<
   readonly projectionDelta: unknown;
   /** The words of a writing, which the commit keeps beside the journal: the command has only their id. */
   readonly writing?: HeldWords;
+  /** An undo in a world of several places, each of which records it too. */
+  readonly everyPlace?: true;
+  /** The undo line the world must still be on: what it answers was read there. */
+  readonly undoLine?: bigint;
   /** As `WorldCommandRequest.byActor`. */
   readonly byActor?: true;
   /** The rule firing whose command this is; refused with `RuleFiringTakenBackError` once an undo set it aside. */
@@ -177,6 +181,7 @@ export type JournalRevisionConflictKind =
   | "partition"
   | "routing-epoch"
   | "clock-policy"
+  | "undo-line"
   | "owner-generation";
 
 export class JournalRevisionConflictError extends Error {
