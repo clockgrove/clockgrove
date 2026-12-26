@@ -1,1 +1,1 @@
-../../world-toolchain/src/simulator.mjs
+../../world-toolchain/simulator.mjs

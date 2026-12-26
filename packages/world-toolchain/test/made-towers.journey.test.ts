@@ -1,27 +1,30 @@
+// test-tier: 0
+// test-seconds: 9
+// test-claim: All 100 seeded tower requests retain their winning inputs and play through living commands with authored checks and deterministic replay.
 import { join } from "node:path";
-import {
-  buildWorldPack,
-  decodeResource,
-  encodeResource,
-  parseVisitorPolicy,
-  validateWorldPack,
-} from "@clockgrove/world-pack-sdk";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { checkMadeGame } from "../../../world-toolchain/src/living-checks.js";
-import { seededPlayWorld } from "../../../world-toolchain/src/play-world.js";
 import {
   type MadeSource,
   type MadeWorldRecord,
   madeFiles,
   makeWorld,
   replayMadeWorld,
-} from "../../cli/make-world.js";
-import { readableSdkSource, readPackDirectory } from "../../cli/pack-source.js";
-import { packPorts, ports } from "../../cli/ports.js";
-import { seedGenesis } from "../../src/index.js";
-import { sha256Hex } from "../fixtures/lamp-hall.js";
+} from "../../simulator/cli/make-world.js";
+import { readableSdkSource, readPackDirectory } from "../../simulator/cli/pack-source.js";
+import { packPorts, ports } from "../../simulator/cli/ports.js";
+import { seedGenesis } from "../../simulator/src/index.js";
+import { sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
+import {
+  buildWorldPack,
+  decodeResource,
+  encodeResource,
+  parseVisitorPolicy,
+  validateWorldPack,
+} from "../../world-pack-sdk/src/index.js";
+import { checkMadeGame } from "../src/living-checks.js";
+import { seededPlayWorld } from "../src/play-world.js";
 
-const TOWER = join(import.meta.dirname, "../fixtures/tower");
+const TOWER = join(import.meta.dirname, "../../simulator/test/fixtures/tower");
 // Before the switch, each successful seed took this many "up" moves.
 // A dot skipped that seed. Request 99 reached seed 100.
 const climbs =
