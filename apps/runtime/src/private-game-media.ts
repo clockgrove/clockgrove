@@ -83,7 +83,8 @@ const MEDIA_PATH = /^\/v1\/private-games\/([a-f0-9-]{36})\/media\/([a-z]+)$/u;
 /** The game and media route a path names, or undefined. */
 export function gameMediaRoute(path: string) {
   const [, gameId, name] = MEDIA_PATH.exec(path) ?? [];
-  const route = MEDIA_ROUTES[`/v1/runtime/media/${name}`];
+  const route =
+    name === "settings" ? ("settings" as const) : MEDIA_ROUTES[`/v1/runtime/media/${name}`];
   return gameId && route ? { gameId, route } : undefined;
 }
 

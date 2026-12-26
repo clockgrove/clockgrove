@@ -1,3 +1,4 @@
+import { gameActFields } from "@clockgrove/domain";
 import type { VisitorMap } from "./map.js";
 import { visitorFamilies } from "./registered.js";
 
@@ -19,6 +20,7 @@ const TIMELESS: ReadonlySet<string> = new Set([
   "detain",
   "emote",
   "examine",
+  ...Object.keys(gameActFields),
   "game-agree",
   "game-give-up",
   "game-invite",

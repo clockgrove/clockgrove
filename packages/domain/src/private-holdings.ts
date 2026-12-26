@@ -2,7 +2,8 @@
 
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
-import { type GamePerson, MAX_GAMES_AT_ONCE, personOf, samePerson } from "./games.js";
+import { MAX_GAMES_AT_ONCE, personOf, samePerson } from "./game-option.js";
+import { type GamePerson } from "./games.js";
 
 /** Something a visitor can hold unseen: a card, a role, a sealed bid. */
 export interface HoldingPiece {

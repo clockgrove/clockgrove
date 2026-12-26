@@ -83,6 +83,43 @@ const modules = (directory) =>
     .map((name) => name.split(path.sep).join("/"))
     .filter((name) => name.endsWith(".ts") && !LIST.test(name));
 
+/** Topological order, breaking ties by filename. Only the checked-in directory supplies imports. */
+function gameOptions(files) {
+  const options = new Map();
+  for (const [file, text] of files.toSorted(([a], [b]) => byText(a, b))) {
+    if (!file.startsWith("game-options/")) continue;
+    const id = file.slice("game-options/".length, -3);
+    if (!/^[a-z][a-zA-Z0-9-]*$/u.test(id)) throw new Error(`invalid game option file ${file}`);
+    options.set(id, { text, needs: new Set() });
+  }
+  for (const [id, { text, needs }] of options) {
+    for (const line of text.split("\n")) {
+      if (!line.trim().startsWith("// game-order")) continue;
+      const [, relation, other] =
+        /^\/\/ game-order: (before|after) ([\w-]+)$/u.exec(line.trim()) ?? [];
+      if (!options.has(other)) throw new Error(`${id}: invalid game order ${line}`);
+      if (relation === "after") needs.add(other);
+      else options.get(other).needs.add(id);
+    }
+  }
+  const ordered = [];
+  while (options.size) {
+    const ready = [...options].find(([, { needs }]) => needs.size === 0);
+    if (!ready) throw new Error(`cyclic game order: ${[...options.keys()].join(", ")}`);
+    ordered.push(ready[0]);
+    options.delete(ready[0]);
+    for (const { needs } of options.values()) needs.delete(ready[0]);
+  }
+  const imports = ordered.map(
+    (id, i) => `import { option as o${i} } from "./game-options/${id}.js";\n`,
+  );
+  return (
+    HEADER +
+    imports.join("") +
+    `export const options = [${ordered.map((_, i) => `o${i}`).join(", ")}] as const;\n`
+  );
+}
+
 const VISITS = "packages/application/src/world-command";
 
 /** A rule's filename names it within its kind. Take the alphabetically first ready rule. */
@@ -146,6 +183,8 @@ export function sourceLists(root) {
       readFileSync(path.join(source, file), "utf8"),
     ]);
     try {
+      if (directory === "packages/domain/src")
+        lists.set(`${directory}/game-options.list.ts`, gameOptions(files));
       lists.set(`${directory}/index.list.ts`, exportList(files));
     } catch (error) {
       throw new Error(`${directory}/${error.message}`, { cause: error });

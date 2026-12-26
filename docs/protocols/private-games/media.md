@@ -1,4 +1,14 @@
-# Bring a photo or recording
+# Private game media
+
+`PrivateGameClient.readSettings(gameId, token, { presents, forms })` calls
+`POST /v1/private-games/{gameId}/media/settings` with `version: 1` and those optional
+[settings](../settings.md). Current players get `media`, any `forms` and, when allowed with a desk,
+`mediaPass`. Guests use `guestMedia` regardless of `sharedGuests`. The desk checks every turn's
+`gameId` and `guestId` against the signed subject `game:<game id>:<player id>`.
+
+[word-budget]: # (58)
+
+## Bring a photo or recording
 
 Where the pack's [bringing rules](../../../packages/world-pack-sdk/docs/visitors.md#bringing-photographs-and-recordings)
 allow it and the world has a [media desk](../media-desk.md), hosted or in `pnpm dev:world`, a player
