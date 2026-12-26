@@ -18,6 +18,7 @@ import {
   type StoredEvent,
   VISITOR_COMMONS,
   VISITOR_EXAMINED,
+  VISITOR_HOLDING,
   VISITOR_MEDIA,
   VISITOR_SOUND,
   VISITOR_TRANSITION,
@@ -38,9 +39,12 @@ import type {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   characterHolder,
+  decodeHoldingFact,
   fixedPoint,
   type Holder,
   heldToHeat,
+  personaHolder,
+  samePerson,
   visitorKey,
   type WorldBehaviorPolicy,
   type WorldState,
@@ -51,6 +55,7 @@ import {
   elementImpressions,
   emptyVisitorSenses,
   FACT_SENSES,
+  holdingPiece,
   isBroughtArchetype,
   lookAsVisitor,
   mediaModality,
@@ -376,6 +381,83 @@ function describeSound(
   return {
     maker: makerId,
     text: `${publicVisitor(makerId).name} is ${doing}${target ? ` toward ${target}` : ""}.`,
+  } as const;
+}
+
+/** The categories of a perception of pieces held unseen: what anyone there perceives, or one alone. */
+const HOLDING = "holding";
+export const HOLDING_ALONE = "holding-alone";
+
+/** The scene protocol's limit on a caption, in UTF-16 units. */
+const CAPTION_LIMIT = 4096;
+
+/** What a holder is told of a deal: each piece by name, or as many as a caption has room for. */
+function dealtCaption(names: readonly string[]): string {
+  for (let named = names.length; ; named--) {
+    const rest = names.length - named;
+    const listed = [...names.slice(0, named), ...(rest > 0 ? [`${rest} more`] : [])];
+    const all = [listed.slice(0, -1).join(", "), listed.at(-1)].filter(Boolean).join(" and ");
+    const text = `You are dealt ${all}.`;
+    if (text.length <= CAPTION_LIMIT || named === 0) return text;
+  }
+}
+
+/**
+ * What one visitor at `spaceId` may know of a private `visitor.holding` event: a piece by its name only
+ * where it was dealt, shown or passed to them, or played. `undefined` where it is none of theirs.
+ */
+function describeHolding(
+  payload: unknown,
+  reader: Parameters<typeof samePerson>[0],
+  spaceId: SpaceId,
+  policy: VisitorMap | undefined,
+) {
+  const fact = decodeHoldingFact(payload);
+  const the = (piece: string) => `the ${holdingPiece(policy?.holdings, fact, piece).name}`;
+  if (fact.action === "returned" || fact.action === "cleared") return undefined;
+  const own = samePerson(fact.by, reader);
+  if (fact.action === "dealt") {
+    const pieces = fact.pieces.map(the);
+    return own && pieces.length
+      ? ({
+          own: false,
+          alone: true,
+          modality: "sight",
+          text: dealtCaption(pieces),
+          people: [],
+        } as const)
+      : undefined;
+  }
+  if (fact.spaceId !== spaceId) return undefined;
+  // Everyone the words name but whoever reads them.
+  const people = ("to" in fact ? [fact.by, fact.to] : [fact.by])
+    .filter((one) => !samePerson(one, reader))
+    .map((one) => personaHolder(one.personaId as WorldPersonaId));
+  const who = own ? "You" : publicVisitor(fact.by.personaId as WorldPersonaId).name;
+  if (fact.action === "played")
+    return {
+      own,
+      alone: false,
+      modality: "sound",
+      text: `${who} played ${the(fact.piece)}.`,
+      people,
+    } as const;
+  const did = fact.action === "shown" ? "showed" : fact.action;
+  if (samePerson(fact.to, reader))
+    return {
+      own: false,
+      alone: true,
+      modality: "sight",
+      text: `${who} ${did} you ${the(fact.piece)}.`,
+      people,
+    } as const;
+  const to = publicVisitor(fact.to.personaId as WorldPersonaId).name;
+  return {
+    own,
+    alone: own,
+    modality: "sight",
+    text: `${who} ${did} ${to} ${own ? the(fact.piece) : "something hidden"}.`,
+    people,
   } as const;
 }
 
@@ -862,8 +944,8 @@ export async function readScenePerceptions(
     if (sequence <= previous) continue;
     if (request.after === undefined && hearings.length > SCENE_FEED_WINDOW) break;
     const why = ` Why? ${change.act} (${change.cause}).`;
-    const suffix = why.length < 4096 ? why : ` Why? ${change.act}.`;
-    const available = 4096 - suffix.length;
+    const suffix = why.length < CAPTION_LIMIT ? why : ` Why? ${change.act}.`;
+    const available = CAPTION_LIMIT - suffix.length;
     const text =
       change.text.length <= available
         ? change.text
@@ -1088,6 +1170,37 @@ export async function readScenePerceptions(
         detailLevel: "full",
         description: ending.says,
       });
+      continue;
+    }
+    if (event.type === VISITOR_HOLDING) {
+      const told = describeHolding(event.payload, identity, spaceId, visitors);
+      // A shared guest is told of their own act by its answer.
+      if (!told || (told.own && request.after !== undefined)) continue;
+      // Whoever is dealt, shown or passed a piece has it in hand, whatever the light.
+      if (!told.alone) {
+        if (dark && told.modality === "sight") continue;
+        if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, told.modality)) continue;
+      }
+      await emit(
+        event.partitionSequence,
+        event,
+        told.alone ? HOLDING_ALONE : HOLDING,
+        {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-holding@1",
+          reasonCode: told.alone ? "direct-target" : "space-contents",
+          modality: told.modality,
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: told.text,
+        },
+        undefined,
+        undefined,
+        told.people,
+      );
       continue;
     }
     if (event.type === VISITOR_MEDIA) {
@@ -1528,7 +1641,7 @@ export async function readScenePerceptions(
     if (added.length) {
       // The caption gives way to the words said and to what came of the event.
       const suffix = ` ${added.join(" ")}`;
-      const available = 4096 - suffix.length;
+      const available = CAPTION_LIMIT - suffix.length;
       if (description.length > available)
         description = `${description
           .slice(0, available - 1)

@@ -57,9 +57,14 @@ export interface GameWorld {
   readonly holds: (personaId: string, thing: string) => boolean;
   /** What the player's client claimed of the act that left the world so, when it claimed anything. */
   readonly tried?: GameTry;
+  /** Deals what these games call for, once every start is settled, and finds what each player holds. */
+  readonly dealt?: (games: GamesState | undefined) => PiecesOf;
 }
 
 export type GameTry = Extract<GameFact, { readonly action: "game-try" }>;
+
+/** The pieces a player holds unseen in a game; `undefined` when they have no hand to ask of. */
+type PiecesOf = (player: GamePerson, game: OpenGame) => ReadonlySet<string> | undefined;
 
 /** What just happened, as the declared starts read it. */
 export interface GameHappenings {
@@ -77,7 +82,11 @@ export interface GameHappenings {
   readonly mayStop: boolean;
 }
 
-type Playing = { readonly game: OpenGame; readonly player: GamePlayer };
+type Playing = {
+  readonly game: OpenGame;
+  readonly player: GamePlayer;
+  readonly pieces: PiecesOf | undefined;
+};
 
 /** How deep a thing may lie in others and still count as inside; a decision of issue 2173. */
 const MAX_NESTING = 16;
@@ -91,8 +100,15 @@ function inside(world: GameWorld, thing: string, container: string): boolean {
   return false;
 }
 
+/** Whether the condition asks for a piece, which nobody can be asked for before they are dealt. */
+function asksForPiece(condition: GameCondition): boolean {
+  if (condition.is === "all" || condition.is === "any") return condition.of.some(asksForPiece);
+  if (condition.is === "not") return asksForPiece(condition.of);
+  return condition.is === "player-holds-piece";
+}
+
 function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing): boolean {
-  const { player, game } = playing;
+  const { player, game, pieces } = playing;
   const present = (id: string) => {
     const thing = world.thing(id);
     return thing !== undefined && entityIsActive(thing) ? thing : undefined;
@@ -121,6 +137,8 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
       return (
         present(condition.thing) !== undefined && world.holds(player.personaId, condition.thing)
       );
+    case "player-holds-piece":
+      return pieces?.(player, game)?.has(condition.piece) === true;
     case "score":
       return player.score >= condition.atLeast;
     case "elapsed": {
@@ -425,6 +443,7 @@ export function settleGames(
     }
   }
 
+  const pieces = world.dealt?.(games);
   const claimedFirst = (games?.open ?? []).toSorted(
     (one, two) =>
       Number(two.gameId === world.tried?.gameId) - Number(one.gameId === world.tried?.gameId),
@@ -455,8 +474,11 @@ export function settleGames(
     if (since === undefined) continue;
     const holding = (condition: GameCondition) => {
       const open = current();
-      return stillPlaying(open).filter((player) =>
-        holdsFor(condition, world, { game: open, player }),
+      const dealt = asksForPiece(condition);
+      return stillPlaying(open).filter(
+        (player) =>
+          (!dealt || pieces?.(player, open) !== undefined) &&
+          holdsFor(condition, world, { game: open, player, pieces }),
       );
     };
     for (const { id, worth, when } of game.score?.points ?? [])
@@ -527,6 +549,27 @@ export const forgottenTables = (
     const key = carried && plays(open, person) && gameTableKey(open.game, open.players);
     return key && !games?.tables.some((table) => table.key === key) ? [key] : [];
   });
+
+/** A game's condition as its players read it: that a piece decides it, never which one. */
+type PublicCondition =
+  | Exclude<GameCondition, { readonly is: "player-holds-piece" | "all" | "any" | "not" }>
+  | { readonly is: "player-holds-piece" }
+  | { readonly is: "all" | "any"; readonly of: readonly PublicCondition[] }
+  | { readonly is: "not"; readonly of: PublicCondition };
+
+function publicCondition(condition: GameCondition): PublicCondition {
+  switch (condition.is) {
+    case "player-holds-piece":
+      return { is: condition.is };
+    case "all":
+    case "any":
+      return { is: condition.is, of: condition.of.map(publicCondition) };
+    case "not":
+      return { is: condition.is, of: publicCondition(condition.of) };
+    default:
+      return condition;
+  }
+}
 
 const about = ({ id, name, about }: GameDeclaration) => ({ id, name, about });
 
@@ -604,7 +647,11 @@ export function gamesView(
           }),
           endsWhen: [
             ...game.endings.map((ending) =>
-              stop(ending, ending.how, { by: "goal", when: ending.when, who: ending.who }),
+              stop(ending, ending.how, {
+                by: "goal",
+                when: publicCondition(ending.when),
+                who: ending.who,
+              }),
             ),
             ...(open.sides
               ? []

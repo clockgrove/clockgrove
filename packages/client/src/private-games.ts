@@ -713,7 +713,9 @@ export const decodePrivateGameAnswer = fields(
     ),
     /** In a game with holdings: the visitor's own pieces, and how many others here hold if told. */
     holding: fields(
-      { pieces: list(fields({ id: string, name: string }, { description: string })) },
+      {
+        pieces: list(fields({ id: string, name: string, private: yes }, { description: string })),
+      },
       { others: list(fields({ id: string, name: string, count: nonNegativeInteger })) },
     ),
     /** Only on an examination sent to act: what that look, touch, smell or listen told. */

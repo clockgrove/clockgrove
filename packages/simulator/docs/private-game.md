@@ -955,7 +955,7 @@ visitor is, never by how anyone came by it.
 
 ## Holdings
 
-When the policy's game declares [holdings](../../world-pack-sdk/docs/visitors.md#holdings), pass
+When the policy's game declares [holdings](../../world-pack-sdk/docs/visitors.md#private-game-holdings), pass
 the seeded bundle's `randomState` as the definition's `randomState`, or creating the world throws.
 Each `start` shuffles the pieces with draws from the pack's stream, from where the previous game
 of this world left it, and deals the starter `deal` pieces. The world's `dealt()` says where the
@@ -966,7 +966,7 @@ store, apart from any game. Resuming a game also moves the next start past that 
 `deal`, `start(issuer, { deal })`, so its acts replay on the same hands. Each joiner is dealt the
 next pieces; a visitor who leaves puts theirs back under the pile, unseen.
 
-Every answer carries `holding`: `pieces`, the visitor's own as `{ id, name, description? }`, and,
+Every answer carries `holding`: `pieces`, the visitor's own as `{ id, name, description?, private: true }`, and,
 when the pack's `outside` is `"count"`, `others`, each other visitor at their place as
 `{ id, name, count }`. No answer, feed, scene, history or character's memory names a piece the
 visitor was never shown, passed or played.
