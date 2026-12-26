@@ -47,7 +47,7 @@ import type {
   WorldCommandResult,
   WorldCommandValue,
 } from "./types.js";
-import { withdrawGone } from "./visit.js";
+import { visitorAnswer, withdrawGone } from "./visit.js";
 
 type InstalledPolicy = NonNullable<WorldCommandPorts["visitors"]>["policy"] | undefined;
 
@@ -261,7 +261,7 @@ export async function runWorldCommand(
             ? {}
             : foldLearned(learning.actorIds, locked.learned, beliefs);
         const over = refusedAfterTheEnd(journalRequest, locked);
-        if (over) return over;
+        if (over) return visit ? visitorAnswer(journalRequest, locked, over) : over;
         const visitors =
           ports.visitors ?? (installed && { policy: installed, contentHash: behavior.contentHash });
         const equipped =
@@ -299,9 +299,10 @@ export async function runWorldCommand(
           placementPolicy,
           pickFor(locked),
         );
-        const append = settled(
+        const result = settled(
           equipped ? withStanding(journalRequest, locked, step, behavior, equipped, began) : step,
         );
+        const append = visit ? visitorAnswer(journalRequest, locked, result) : result;
         if (request.previewStep && append.continuation) {
           return {
             outcome: "rejected",

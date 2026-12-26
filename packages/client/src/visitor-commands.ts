@@ -88,12 +88,14 @@ export interface PersonalDetailsChallenge {
 
 export type VisitorCommandResult =
   | VisitorReceipt
-  | Readonly<{
-      status: "refused";
-      refusal: VisitorRefusal;
-      /** Present when the text was held for personal details: its tickets for the resend. */
-      personalDetails?: PersonalDetailsChallenge;
-    }>
+  | Readonly<
+      VisitorPlayReport & {
+        status: "refused";
+        refusal: VisitorRefusal;
+        /** Present when the text was held for personal details: its tickets for the resend. */
+        personalDetails?: PersonalDetailsChallenge;
+      }
+    >
   | Readonly<{ status: "failed"; refused: string }>;
 
 function decimal(value: unknown, path: string): string {
@@ -166,6 +168,31 @@ export function decodeVisitorRefusal(value: unknown): VisitorRefusal {
   return { code, reason: string(refusal.reason, "reason") };
 }
 
+type VisitorPlayReport = Pick<VisitorReceipt, "others" | "clockChanges">;
+
+function playReport(value: Readonly<Record<string, unknown>>): VisitorPlayReport {
+  return {
+    ...(value.others !== undefined && {
+      others: array(value.others, "others", (item) => {
+        const other = record(item, "other");
+        const personaId = decodeOpaqueId(other.personaId, "WorldPersonaId");
+        const mode = other.steppedOut;
+        if (mode === undefined) return { personaId };
+        if (mode !== "live" && mode !== "out" && mode !== "follow")
+          throw new ContractDecodeError("steppedOut", "unknown body mode");
+        return { personaId, steppedOut: mode } as const;
+      }),
+      clockChanges: array(value.clockChanges, "clockChanges", (item) => {
+        const change = record(item, "change");
+        return {
+          act: string(change.act, "act"),
+          elapsedMs: decimal(change.elapsedMs, "elapsedMs"),
+        };
+      }),
+    }),
+  };
+}
+
 /** Decode a canonical command response, optionally binding it to the submitted request. */
 export function decodeVisitorCommandResult(
   body: unknown,
@@ -188,24 +215,7 @@ export function decodeVisitorCommandResult(
     return {
       status: "committed",
       ...(value.allowSkip !== undefined && { allowSkip: value.allowSkip }),
-      ...(value.others !== undefined && {
-        others: array(value.others, "others", (item) => {
-          const other = record(item, "other");
-          const personaId = decodeOpaqueId(other.personaId, "WorldPersonaId");
-          const mode = other.steppedOut;
-          if (mode === undefined) return { personaId };
-          if (mode !== "live" && mode !== "out" && mode !== "follow")
-            throw new ContractDecodeError("steppedOut", "unknown body mode");
-          return { personaId, steppedOut: mode } as const;
-        }),
-        clockChanges: array(value.clockChanges, "clockChanges", (item) => {
-          const change = record(item, "change");
-          return {
-            act: string(change.act, "act"),
-            elapsedMs: decimal(change.elapsedMs, "elapsedMs"),
-          };
-        }),
-      }),
+      ...playReport(value),
       ...(value.steppedOutBy !== undefined && {
         steppedOutBy: decodeOpaqueId(value.steppedOutBy, "WorldPersonaId"),
       }),
@@ -228,7 +238,11 @@ export function decodeVisitorCommandResult(
   }
   if (result.outcome === "rejected") {
     if (value.status === "refused" && (httpStatus === undefined || httpStatus === 409))
-      return { status: "refused", refusal: decodeVisitorRefusal(value.refusal) };
+      return {
+        status: "refused",
+        refusal: decodeVisitorRefusal(value.refusal),
+        ...playReport(value),
+      };
     if (value.status === "denied" && (httpStatus === undefined || httpStatus === 403))
       return {
         status: "refused",

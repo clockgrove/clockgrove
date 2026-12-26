@@ -16,6 +16,7 @@ it("returns an absent player with their own clock report and peer notice", {
   });
   const mine = (await call("start_world", { key: "ours" })).value;
   const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+  expect(friend.others).toEqual([{ personaId: mine.personaId }]);
   const send = poster(world.origin);
   const post = async (path: string, body: object) => {
     const response = await send("/v1/runtime/" + path, body, friend.token);
@@ -33,13 +34,18 @@ it("returns an absent player with their own clock report and peer notice", {
     return value.outcome;
   };
   const absent = [{ personaId: friend.personaId, steppedOut: "out" }];
-  await act("shared_leave", { stepOut: true, peer: friend.personaId });
+  expect((await act("shared_leave", { stepOut: true, peer: friend.personaId })).others).toEqual(
+    absent,
+  );
   expect(await act("shared_sleep", { minutes: 9 })).toMatchObject({
     others: absent,
     waitingFor: [friend.personaId],
   });
   await act("shared_go", { exit: "north" });
   await act("shared_go", { exit: "south" });
+  const refused = (await call("shared_leave", { token: mine.token, peer: friend.personaId })).value
+    .outcome;
+  expect(refused).toMatchObject({ status: "refused", others: absent, clockChanges: [] });
   const say = { kind: "say", text: "Back." } as const;
   const returned = await app(say);
   expect(returned.steppedOutBy).toBe(mine.personaId);
@@ -56,4 +62,15 @@ it("returns an absent player with their own clock report and peer notice", {
   expect(back.steppedOutBy).toBeUndefined();
   await act("shared_leave", { stepOut: true });
   expect((await app(say)).others).toEqual([{ personaId: mine.personaId, steppedOut: "out" }]);
+  const journal = async (fields: object) => {
+    const answer = await send(
+      "/v1/runtime/journal",
+      { schemaVersion: 1, ...mine.world, ...fields },
+      world.owner.credential,
+    );
+    return (await answer.json()) as Record<string, unknown>;
+  };
+  expect(await journal({ replayTo: (await journal({})).journalHead })).toMatchObject({
+    replay: { status: "replayed", matchesLive: true },
+  });
 });

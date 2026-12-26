@@ -141,7 +141,7 @@ function visitorsAfter(
   events: readonly JournalEventDraft[],
   after: Pick<WorldVisitors, "all">,
 ) {
-  const allowed = new Set((locked.visitorListeners ?? []).map(visitorKey));
+  const allowed = new Set((locked.players ?? locked.visitorListeners ?? []).map(visitorKey));
   let arrived: GamePerson | undefined;
   for (const event of events) {
     if (event.type !== VISITOR_TRANSITION) continue;

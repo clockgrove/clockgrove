@@ -13,6 +13,7 @@ import {
   type VisitorSenses,
   visitorDark,
   visitorStops,
+  visitorsOf,
   withAmounts,
   withOwners,
 } from "@clockgrove/kernel";
@@ -72,10 +73,7 @@ export function visitorPlace(
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
   if (
-    locked.players?.some(
-      (p) =>
-        p.steppedOut && p.worldMembershipId === request.authorityDecision.inputs.worldMembershipId,
-    )
+    locked.players?.some((p) => p.steppedOut && visitorKey(p) === visitorKey(actingPlayer(request)))
   )
     return undefined;
   const personaId = request.authorityDecision.inputs.personaId!;
@@ -121,6 +119,14 @@ export function visitorPlace(
   };
 }
 
+function actingPlayer(request: JournalExecuteRequest) {
+  return {
+    principalId: request.authorization.principalId,
+    worldMembershipId: request.authorityDecision.inputs.worldMembershipId!,
+    personaId: request.authorityDecision.inputs.personaId!,
+  };
+}
+
 /** Judges an admitted act on the locked state: its family records it, or it is refused. */
 export function runVisit(
   { admitted, installed, referee, from, invited }: Visit,
@@ -136,11 +142,7 @@ export function runVisit(
   standing?: { visitor: VisitorIdentity; offset: number; roles: readonly string[] },
 ): WorldCommandAppend {
   const { family } = admitted;
-  const player = {
-    principalId: request.authorization.principalId,
-    worldMembershipId: request.authorityDecision.inputs.worldMembershipId!,
-    personaId: request.authorityDecision.inputs.personaId!,
-  };
+  const player = actingPlayer(request);
   const returning =
     !standing && locked.players?.find((p) => visitorKey(p) === visitorKey(player))?.steppedOut;
   if (returning) {
@@ -235,7 +237,7 @@ export function runVisit(
     : act;
   // A response happens during the triggering step, without advancing the clock again.
   if (standing) return family.run(sent, decided);
-  const answer = takingTime(
+  return takingTime(
     request,
     locked,
     installed.policy,
@@ -244,17 +246,30 @@ export function runVisit(
     carried?.command ?? request.command,
     family.run(sent, decided),
   );
+}
+
+/** The roster after the act, and the changes accumulated before it. Refusals consume neither. */
+export function visitorAnswer(
+  request: JournalExecuteRequest,
+  locked: LockedPartitionState,
+  answer: WorldCommandAppend,
+): WorldCommandAppend {
+  const player = actingPlayer(request);
   if (locked.clockPolicy?.time !== "play" || !locked.players) return answer;
   const key = visitorKey(player);
+  const self = locked.players.find((p) => visitorKey(p) === key);
+  if (!self && answer.outcome !== "committed") return answer;
+  const after = locked.live?.visitors ?? (answer.after && visitorsOf(answer.after.state));
   const others = locked.players
     .filter((p) => visitorKey(p) !== key)
+    .map((p) => after?.body(p) ?? p)
     .map((p) => ({
       personaId: p.personaId,
       ...(p.steppedOut && { steppedOut: p.steppedOut.mode }),
     }));
   const changes = locked.clockPolicy.reports?.find((r) => r.player === key)?.changes ?? [];
   const clockChanges = changes.map(({ act, elapsedMs }) => ({ act, elapsedMs: String(elapsedMs) }));
-  const declaredBy = returning && returning.declaredBy;
+  const declaredBy = self?.steppedOut?.declaredBy;
   return {
     ...answer,
     stableResult: {
