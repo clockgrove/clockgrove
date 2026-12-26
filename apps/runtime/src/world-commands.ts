@@ -958,19 +958,6 @@ export class PostgreSqlCommandOwner {
     };
   }
 
-  async mediaSearchView(scope: RuntimeScope, context: TrustedExecutionContext) {
-    const read = await this.visitorRead(scope, context);
-    const { policy, anchor, observer, possessions } = await this.visitorSight(read);
-    if (!anchor || !policy.bringing || policy.bringing.level === "off") return null;
-    return {
-      policy,
-      room: anchor,
-      visitor: observer,
-      current: { state: read.state.document.state, possessions },
-      searchEveryRoom: policy.bringing.search === "world",
-    };
-  }
-
   async visitorMap(scope: RuntimeScope, context: TrustedExecutionContext) {
     const { authorization, state, installed, visitor } = await this.visitorRead(scope, context);
     await requireVisitor(this.client, authorization, visitor);
