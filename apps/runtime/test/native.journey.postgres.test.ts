@@ -311,9 +311,10 @@ describe("native Durable Object PostgreSQL recovery journey", () => {
                     node: process.versions.node,
                     wrangler: require(wranglerPackage).version,
                     miniflare: miniflare.version,
+                    // Its first line; the lines after it name the V8 inside that same workerd.
                     workerd: execFileSync(workerd.default, ["--version"], {
                       encoding: "utf8",
-                    }).trim(),
+                    }).split("\n")[0],
                     postgres: execFileSync(tools.postgres, ["--version"], {
                       encoding: "utf8",
                     }).trim(),

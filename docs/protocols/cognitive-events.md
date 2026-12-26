@@ -68,6 +68,9 @@ cognition is never broadcast.
 | `perceived` | Unless `none`, includes `simulationTime`, `spaceId` and `regionIds`. Full adds `actorId` and `targetId` where known. Bystanders omit distant participants. Reduced may identify familiar sounds by `recognizedId`. |
 
 Full [material perceptions](../../packages/kernel/docs/elements.md#what-reaches-a-witness) may include `perceived.elementCues` listing firelight, smoke, crackling, floodwater or splashing.
+Only a fully sensed moving water source contributes its current ordinal and public words
+to `perceived.waterLevels` and the visitor look's `waterLevels`. Sight can report a dry mark.
+Hearing needs splashing. Neither field names a source or exposes future marks.
 
 `decodePerceptionRecorded` refuses malformed bodies as `cognitive-provenance-missing`.
 Sound through one open exit carries reduced detail, the listener's space and no source regions

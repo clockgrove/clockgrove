@@ -665,7 +665,8 @@ export function perceiveElements(
   const impressions = elementImpressions(state, policy, source.contact);
   for (const observerId of [...impressions.keys()].sort(compareText)) {
     if (!declared.has(observerId)) continue;
-    const { spaceId, reasonCode, modality, detailLevel, cues } = impressions.get(observerId)!;
+    const { spaceId, reasonCode, modality, detailLevel, cues, waterLevels } =
+      impressions.get(observerId)!;
     const draft = perceptionDraft({
       source: {
         eventId: source.eventId,
@@ -677,7 +678,14 @@ export function perceiveElements(
       resolverVersion: RESOLVER_VERSION,
       revision: state.revision,
       policyVersion: policy.policyVersion,
-      perceived: { spaceId, regionIds: [], actorId: null, targetId: null, elementCues: cues },
+      perceived: {
+        spaceId,
+        regionIds: [],
+        actorId: null,
+        targetId: null,
+        elementCues: cues,
+        waterLevels,
+      },
     });
     perceptions.push({ commandId: source.commandId, draft });
     const episode = formEpisode(draft);
@@ -827,6 +835,7 @@ function perceptionDraft(input: {
     readonly actorId: string | null;
     readonly actorIds?: readonly string[];
     readonly targetId: string | null;
+    readonly waterLevels?: PerceivedEvent["waterLevels"];
     readonly elementCues?: PerceivedEvent["elementCues"];
     readonly recognizedId?: string;
   };
@@ -842,6 +851,8 @@ function perceptionDraft(input: {
           simulationTime: cognitionTime(source.simulationTime),
           spaceId: perceived.spaceId,
           regionIds: perceived.regionIds,
+          ...(reason.detailLevel === "full" &&
+            perceived.waterLevels?.length && { waterLevels: perceived.waterLevels }),
           ...(reason.detailLevel === "full" &&
             perceived.elementCues && { elementCues: perceived.elementCues }),
           ...(reason.detailLevel === "full" && perceived.actorId !== null
