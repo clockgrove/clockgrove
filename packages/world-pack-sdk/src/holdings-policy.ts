@@ -1,4 +1,5 @@
 import {
+  type GameCondition,
   type GameDeclaration,
   type HoldingDeclaration,
   type HoldingPiece,
@@ -38,6 +39,40 @@ export function checkHoldingGames(
   path: string,
   games: readonly GameDeclaration[] = [],
 ): void {
+  for (const game of games) {
+    const decks = holdings?.filter((deck) => deck.game === game.id && deck.piles) ?? [];
+    function check(condition: GameCondition, pile?: string): void {
+      if (condition.is === "any" || condition.is === "all")
+        return condition.of.forEach((child) => check(child, pile));
+      if (condition.is === "not") return check(condition.of, pile);
+      if (condition.is !== "move-is" && condition.is !== "player-laid") return;
+      const target = condition.is === "player-laid" ? condition.pile : pile;
+      const ids = condition.is === "player-laid" ? [condition.piece] : condition.pieces;
+      if (
+        !decks.some(
+          (deck) =>
+            (target === undefined || deck.piles?.some((one) => one.id === target)) &&
+            ids.every((id) => deck.pieces.some((piece) => piece.id === id)),
+        )
+      )
+        fail(CODE, path, `expected pieces of one table pile for ${game.id}`);
+    }
+    for (const point of game.score?.points ?? []) check(point.when);
+    for (const ending of game.endings) check(ending.when);
+    for (const rule of game.actRules ?? []) {
+      check(rule.when, rule.pile);
+      const card = rule.act === "lay" || rule.act === "draw-card";
+      if (card ? !decks.length : !game.turns?.acts.includes(rule.act))
+        fail(CODE, path, `unknown act in rule ${rule.id}`);
+      if (
+        rule.pile !== undefined &&
+        (!card ||
+          (!(rule.act === "draw-card" && rule.pile === "draw") &&
+            !decks.some((deck) => deck.piles?.some((pile) => pile.id === rule.pile))))
+      )
+        fail(CODE, path, `unknown pile in rule ${rule.id}`);
+    }
+  }
   holdings?.forEach(({ game }, i) => {
     if (game !== undefined && !games.some(({ id }) => id === game))
       fail(CODE, `${path}[${i}].game`, "expected a declared game");
@@ -56,7 +91,24 @@ export function parseHoldings(value: unknown, path: string): readonly HoldingDec
     return id;
   };
   return each(value, path, MAX_HOLDINGS, (item, at) => {
-    const raw = exact(item, ["id", "stream", "pieces", "deal", "outside"], ["game"], at, CODE);
+    const raw = exact(
+      item,
+      ["id", "stream", "pieces", "deal", "outside"],
+      ["game", "piles"],
+      at,
+      CODE,
+    );
+    const pilesSeen = new Set(["draw"]);
+    const piles =
+      raw.piles === undefined
+        ? undefined
+        : each(raw.piles, `${at}.piles`, MAX_HOLDING_PIECES, (entry, inner) => {
+            if (raw.game === undefined) fail(CODE, inner, "expected a game holding");
+            const pile = exact(entry, ["id", "face"], [], inner, CODE);
+            const face = pile.face;
+            if (face !== "up" && face !== "down") return fail(CODE, inner, "expected up or down");
+            return { id: once(pilesSeen, pile.id, `${inner}.id`), face } as const;
+          });
     const id = once(ids, raw.id, `${at}.id`);
     const pieces = each(
       raw.pieces,
@@ -85,6 +137,7 @@ export function parseHoldings(value: unknown, path: string): readonly HoldingDec
       pieces,
       deal,
       outside,
+      ...(piles && { piles }),
       ...(raw.game !== undefined && { game: text(raw.game, `${at}.game`, CODE) }),
     };
   });
