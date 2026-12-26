@@ -7,7 +7,6 @@ import {
   gameFactOf,
   ownerOf,
   sideHolding,
-  visitorKey,
   withheldFrom,
 } from "@clockgrove/domain";
 import {
@@ -35,8 +34,6 @@ import {
   validateWorldPack,
 } from "../../world-pack-sdk/src/index.js";
 import {
-  decodePartitionState,
-  encodePartitionCognition,
   executeWorldCommand,
   LivePartition,
   replayVisitorEvent,
@@ -57,14 +54,10 @@ const invite = (personaId: string, sideId: string) => ({
   sideId,
 });
 const strike = { use: swing.use, targetId: swing.targetId, toolId: swing.toolId };
-async function play(
-  kind = "invite",
-  mode: "full" | "solo" | "waiting" | "timed" | "alternating" = "full",
-) {
+async function play(kind = "invite", mode: "full" | "solo" | "waiting" | "timed" = "full") {
   const solo = mode === "solo";
   const declared = {
     id: "climb",
-    ...(mode === "alternating" && { turns: "alternating" }),
     ...(mode === "timed" && { abandonAfterMs: 1 }),
     name: "Climb",
     about: "Reach the gallery.",
@@ -92,12 +85,7 @@ async function play(
       },
     ],
   };
-  const games: object[] = [declared];
-  if (mode === "alternating") {
-    const { sides, ...other } = declared;
-    games.push({ ...other, id: "other", players: { min: 2, max: 2 } });
-  }
-  const source = await lighthouseSource((policy) => ({ ...policy, games }));
+  const source = await lighthouseSource((policy) => ({ ...policy, games: [declared] }));
   const ports = { sha256: sha256Hex };
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
   if (!built.ok) throw new Error(JSON.stringify(built.error));
@@ -109,7 +97,7 @@ async function play(
   const { bundle } = seeded.value;
   const behavior = behaviorPackOf(validated.value, bundle.artifact)!;
 
-  let live = new LivePartition({
+  const live = new LivePartition({
     state: bundle.state,
     schedules: bundle.schedules,
     randomState: serializeNamedRandomState(randomState),
@@ -130,7 +118,6 @@ async function play(
     };
     const state = live.document.state;
     const bodies = visitorsOf(state).all();
-    const isLive = !bodies.some((body) => body.standing);
     let append!: WorldCommandAppend;
     await executeWorldCommand(
       {
@@ -157,19 +144,13 @@ async function play(
         journal: {
           executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
             append = run({
-              ...{ document: live.document, schedules: [], coveredHeadSequence: 0n },
-              ...(isLive && { live }),
+              ...{ document: live.document, live, schedules: [], coveredHeadSequence: 0n },
               ...{ revision: head.revision, packContentHash: behavior.contentHash },
               visitorAnchor: bodies.find(({ personaId }) => personaId === name)?.spaceId ?? null,
               visitorListeners: bodies,
-              visitorRoles: Object.fromEntries(bodies.map((body) => [visitorKey(body), []])),
               holdings: { possessions: [], presentPersonas: [] },
             } as never);
-            if (isLive) live.settle(append.outcome === "committed");
-            else if (append.state)
-              live = new LivePartition(
-                decodePartitionState(append.state, encodePartitionCognition(state)),
-              );
+            live.settle(append.outcome === "committed");
             return { value: append.stableResult, events: [], projectionDelta: null };
           },
         },
@@ -283,55 +264,6 @@ it("shares side holdings and awards the qualifying player's whole side", async (
     ["bo", "north", "win"],
     ["cam", "south", "loss"],
   ]);
-  replay();
-});
-
-it("advances only held turns across opposite seating orders", async () => {
-  const { send, commons, live, replay } = await play("invite", "alternating");
-  const gameId = "game-2";
-  expect((await commons({ kind: "game-start", game: "other" }, "bo")).outcome).toBe("committed");
-  expect((await commons({ kind: "game-invite", gameId, personaId: "ada" }, "bo")).outcome).toBe(
-    "committed",
-  );
-  expect((await commons({ kind: "game-join", gameId }, "ada")).outcome).toBe("committed");
-  const turns = () => live.head.games?.open.map((game) => game.lastPlayer);
-  expect((await send("visitor.use", strike, "ada")).outcome).toBe("committed");
-  expect(turns()).toEqual([0, undefined]);
-  expect(refusal(await send("visitor.use", strike, "ada"))).toBe("out-of-turn");
-  expect((await send("visitor.use", strike, "bo")).outcome).toBe("committed");
-  expect(turns()).toEqual([1, 0]);
-  replay();
-});
-
-it("spends the follower's turn when an outsider leads them to the gallery", async () => {
-  const { send, replay } = await play("invite", "alternating");
-  const instruction = { kind: "follow", personaId: "dee" };
-  expect((await send("visitor.stand", { instruction })).outcome).toBe("committed");
-  const move = await send("visitor.move", { exit: "north" }, "dee");
-  expect(move.events).toContainEqual(
-    expect.objectContaining({
-      type: "VisitorTransition",
-      attribution: expect.objectContaining({ personaId: "ada" }),
-      payload: expect.objectContaining({ kind: "moved", spaceId: "beacon.gallery" }),
-    }),
-  );
-  expect(move.events).toContainEqual(
-    expect.objectContaining({
-      payload: expect.objectContaining({
-        fact: expect.objectContaining({ action: "game-turn", gameId, personaId: "ada" }),
-      }),
-    }),
-  );
-  replay();
-});
-
-it("keeps the next player's turn when the previous player leaves a side", async () => {
-  const { send, commons, view, replay } = await play("invite", "alternating");
-  expect(refusal(await send("visitor.use", strike, "bo"))).toBe("out-of-turn");
-  expect((await send("visitor.use", strike, "ada")).outcome).toBe("committed");
-  expect(view().playing[0]?.turn?.id).toBe("bo");
-  expect((await commons(leave, "ada")).outcome).toBe("committed");
-  expect(view().playing[0]?.turn?.id).toBe("bo");
   replay();
 });
 

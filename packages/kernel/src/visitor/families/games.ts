@@ -19,7 +19,6 @@ import {
   gameOptions,
   gameStarting,
   gameTableKey,
-  gameTurn,
   MAX_GAME_INVITED,
   type OpenGame,
   personOf,
@@ -85,7 +84,6 @@ type PiecesOf = (player: GamePerson, game: OpenGame) => ReadonlySet<string> | un
 /** What just happened, as the declared starts read it. */
 export interface GameHappenings {
   readonly actor?: GamePerson;
-  readonly turnActors?: readonly GamePerson[];
   /** The world time the act began at: that of the world's birth, for its first. */
   readonly from: bigint;
   /** Whoever came into the world with the act. */
@@ -351,7 +349,7 @@ export function settleGames(
   declared: readonly GameDeclaration[],
   before: GamesState | undefined,
   world: GameWorld,
-  { from, arrived, happened, mayStop, actor, turnActors }: GameHappenings,
+  { from, arrived, happened, mayStop, actor }: GameHappenings,
   tableOf: FindTable,
 ): { readonly games: GamesState | undefined; readonly facts: readonly GameFact[] } {
   const facts: GameFact[] = [];
@@ -361,14 +359,6 @@ export function settleGames(
     facts.push(fact);
   };
   if (games?.over !== undefined) return { games, facts };
-  // All responses were admitted against the same turns as the triggering act.
-  if (turnActors?.length)
-    for (const open of before?.open ?? []) {
-      const game = declared.find(({ id }) => id === open.game);
-      const turn = game && gameTurn(game, open);
-      if (turn && turnActors.some((person) => samePerson(turn, person)))
-        record({ action: "game-turn", gameId: open.gameId, ...personOf(turn) });
-    }
   if (world.tried) record(world.tried);
   const end = (
     game: GameDeclaration,
@@ -398,6 +388,7 @@ export function settleGames(
     );
     record({
       action: "game-ended",
+      ...(open.revealKnowledge && open.since !== undefined && { revealKnowledge: true as const }),
       ...(carryover && { carryover }),
       gameId: open.gameId,
       game: game.id,
@@ -649,7 +640,6 @@ export function gamesView(
     playing: opened
       .filter(({ open }) => plays(open, person))
       .map(({ open, game }) => {
-        const turn = gameTurn(game, open);
         const table = runningTable(games, gameTableKey(game.id, open.players), tableOf);
         const sideId = open.sides && stillPlaying(open).find(is)?.sideId;
         return {
@@ -674,7 +664,8 @@ export function gamesView(
               }),
             })),
           }),
-          turn: turn ? named(personOf(turn)) : null,
+          // No game has turns yet.
+          turn: null,
           ...(game.question && {
             question: game.question.map(({ ask, answer }) => ({ ask, answer })),
             ...(open.accountHeld !== undefined && { accountHeld: open.accountHeld }),

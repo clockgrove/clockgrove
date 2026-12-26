@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 8
-// test-claim: A pack checks and replays living games with play time, turns and scoped negative verdicts.
+// test-claim: A pack checks and replays living games with play time, multiple players and explicit limits.
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -13,7 +13,7 @@ import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winn
 import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { installToolchain } from "./installed-runtime.js";
 
-it("checks and replays the lighthouse through both engines, including losses, cutoffs and alternating play", async () => {
+it("checks and replays the lighthouse through both engines, including losses, cutoffs and joint play", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "living-pack-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   await installToolchain(cwd);
@@ -50,6 +50,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       | "elapsed"
       | "disconnected"
       | "rules"
+      | "turns"
       | "timed",
   ) {
     const trap = scenario === "trap";
@@ -214,7 +215,14 @@ it("checks and replays the lighthouse through both engines, including losses, cu
             about: "Light the lamp",
             players: { min: players, max: players },
             start: { on: players === 2 ? "players" : "world" },
-            ...(players === 2 && scenario !== "disconnected" && { turns: "alternating" }),
+            ...(scenario === "turns" && {
+              turns: {
+                acts: ["move"],
+                pieces: ["beacon.hammer"],
+                leaveOnExit: false,
+                phases: [{ id: "race", rule: "ordered", end: { count: 1 } }],
+              },
+            }),
             endings: [
               ...(scenario === "process"
                 ? [
@@ -402,19 +410,23 @@ it("checks and replays the lighthouse through both engines, including losses, cu
   expect(replay(hammer)).toMatchObject({ status: "ok", result: { ending: "light" } });
   await pack(2);
   const together = [solo[0], { ...north, player: 2 }, solo[1]];
-  expect(replay(solo)).toMatchObject({
-    status: "failed",
-    refusal: { message: "out-of-turn" },
-    result: { index: 1 },
-  });
   expect(check()).toMatchObject({
     status: "ok",
-    result: { walkthrough: together, elapsedMs: "2468" },
+    result: { walkthrough: solo, elapsedMs: "2468" },
   });
   expect(replay(together)).toMatchObject({
     status: "ok",
     result: { ending: "light", elapsedMs: "2468" },
   });
+  await pack(2, "turns");
+  for (const reply of [check(), replay(together)]) {
+    expect(reply).toMatchObject({
+      status: "failed",
+      refusal: { code: "INCOMPLETE", message: "Turns were not enforced for game race." },
+      result: { complete: false, stopped: "unsupported-turns" },
+    });
+    expect(reply.result).not.toHaveProperty("unreachable");
+  }
   await pack(1, "visible");
   expect(replay(hammer)).toMatchObject({ status: "ok", result: { ending: "light" } });
   await pack(1, "withheld");

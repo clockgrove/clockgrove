@@ -43,10 +43,12 @@ The conformance journey compares Node and workerd reports and verifies rejection
 Run `clockgrove pack winnability --pack . --game race` for a world- or player-start game in a pack with
 behavior and a play or either clock, without an opening run. The command seats ordinary players
 up to the game and world limits. It tries every player's exits and pickup and drop of listed
-movable objects, in breadth-first order. Time, joint play, turns, points and endings follow world
+movable objects, in breadth-first order. Time, joint play, points and endings follow world
 commands. Other acts are outside the verdict. Roles and event-start games are unsupported.
 Both commands refuse packs with rules (`UNSUPPORTED_RULES`) because they cannot run the
-post-commit rule pass.
+post-commit rule pass. If any game declares [turns](../../domain/docs/game-turns.md),
+both commands stop before play with `INCOMPLETE` and `stopped: "unsupported-turns"` because
+world commands do not yet enforce turns.
 
 A win means at least one player wins. The result includes the shortest winning `walkthrough`,
 a losing or stranded route in `loss` (with `lostEnding` when terminal), and winning endings never reached in `unreachable`.

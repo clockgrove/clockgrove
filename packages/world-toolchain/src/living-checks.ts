@@ -12,7 +12,7 @@ type Step = { player: number } & (
 type Branch = { position: Position; route: Step[]; parents: Set<Branch> };
 
 // Compare untimed worlds by delays, preserving queue order and the age of needs. Each guest has one body, so its last
-// placement event is attribution only. Keep inventory, discoveries, scores and turns.
+// placement event is attribution only. Keep inventory, discoveries and scores.
 function positionParts({ document, clock }: Position) {
   const { simulationTime, revision, visitors, entities, ...state } = document.state;
   // A solo player always starts the next act at now. With another player,
@@ -136,6 +136,12 @@ async function check(options: Options): Promise<Outcome> {
   const world = await playWorld(optionValue(options, "--pack"));
   if (!world.ok) return failed(world.error);
   const { policy, act } = world;
+  const turnGame = policy.games?.find(({ turns }) => turns);
+  if (turnGame)
+    return failure("INCOMPLETE", `Turns were not enforced for game ${turnGame.id}.`, {
+      complete: false,
+      stopped: "unsupported-turns",
+    });
   const game = policy.games?.find(({ id }) => id === options["--game"]);
   if (!game || game.start.on === "event" || game.players.roles)
     return failure(

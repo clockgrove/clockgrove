@@ -77,7 +77,6 @@ export function playClocks(policy: VisitorPolicy, behavior: WorldBehaviorPolicy)
       "players",
       "start",
       "atOnce",
-      "turns",
       "endings",
       "score",
       "givingUp",

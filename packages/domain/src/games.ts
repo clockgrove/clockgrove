@@ -91,21 +91,6 @@ export interface GamePlayer extends GameSeat {
   readonly awarded: readonly string[];
 }
 
-/** A turn passes only when a physical command commits. Table business remains open to everyone. */
-export function takesGameTurn(type: string) {
-  return ["visitor.move", "visitor.mobility", "visitor.use", "visitor.try"].includes(type);
-}
-
-export function gameTurn(game: GameDeclaration, open: OpenGame) {
-  if (!game.turns || open.since === undefined) return undefined;
-  const start = open.lastPlayer === undefined ? 0 : open.lastPlayer + 1;
-  for (let offset = 0; offset < open.players.length; offset++) {
-    const player = open.players[(start + offset) % open.players.length]!;
-    if (player.status === "playing") return player;
-  }
-  return undefined;
-}
-
 export interface OpenGame {
   readonly gameId: string;
   readonly game: string;
@@ -132,6 +117,7 @@ export interface GameTable {
 }
 
 export interface EndedGame {
+  readonly revealKnowledge?: true;
   readonly gameId: string;
   readonly game: string;
   /** The declared ending's id, or how it ended without one. */
@@ -217,6 +203,7 @@ const tableSchema = z.strictObject({
   complete: z.boolean(),
 });
 const endedFields = {
+  revealKnowledge: z.literal(true).optional(),
   gameId: id,
   game: id,
   ending: id,
@@ -428,9 +415,9 @@ export function applyGameFact(
       ...(stops && { over: fact.gameId }),
     };
   }
-  const changed = (next: Partial<OpenGame>, base = open): GamesState => ({
+  const changed = (next: Partial<OpenGame>): GamesState => ({
     ...games,
-    open: games.open.map((one) => (one === open ? { ...base, ...next } : one)),
+    open: games.open.map((one) => (one === open ? { ...open, ...next } : one)),
   });
   if (fact.action === "game-join") {
     if (open.players.some((one) => samePerson(one, fact)))
@@ -466,31 +453,21 @@ export function applyGameFact(
     const left: Partial<OpenGame> = {};
     for (const option of gameOptions) Object.assign(left, option.leaving?.(open, playing, players));
     if (open.sides) {
-      // Removing a seat shifts the turn cursor. Before the first seat, restart at zero.
-      const { lastPlayer, ...withoutTurn } = open;
-      const previous =
-        lastPlayer !== undefined && open.players.indexOf(playing) <= lastPlayer
-          ? lastPlayer - 1
-          : lastPlayer;
       const remaining = players.some((one) => one.sideId === playing.sideId);
       const side = open.sides.find((one) => one.id === playing.sideId);
       if (!side) return refuse("sideId", "no such side");
       const effect = remaining ? ("remaining" as const) : side.onAbandon.kind;
       const departure = { personaId: playing.personaId, effect };
       const sides = open.sides.map((one) => (one === side ? { ...side, departure } : one));
-      return changed(
-        {
-          ...left,
-          players,
-          ...(previous !== undefined && previous >= 0 && { lastPlayer: previous }),
-          sides,
-          invited:
-            effect === "hold" || effect === "dissolve"
-              ? open.invited.filter((one) => one.sideId !== side.id)
-              : open.invited,
-        },
-        withoutTurn,
-      );
+      return changed({
+        ...left,
+        players,
+        sides,
+        invited:
+          effect === "hold" || effect === "dissolve"
+            ? open.invited.filter((one) => one.sideId !== side.id)
+            : open.invited,
+      });
     }
     // Nothing is given up before play begins: whoever leaves makes room, unless nobody else is left.
     if (open.since === undefined && open.players.length > 1) return changed({ ...left, players });

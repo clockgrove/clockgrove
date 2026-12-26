@@ -12,7 +12,7 @@ view), `packages/application/src/world-command/games.ts` (what follows from an a
 
 ## State and events
 
-`WorldState.games` is absent until a game starts. It holds how often each game has started, the
+`WorldState.games` is absent until a game starts. It holds how often each declared game has started, the
 `open` games with their players, scores and invitations, the last 32 `ended`, the last 64 `tables` of scores
 carried across games, and `over`, the game whose ending stopped the world. A table still running that is
 no longer among the 64 is found in the journal by its `key`, the hash of its game and players, when its
@@ -26,6 +26,14 @@ replays it without the pack. An ending holds each player's result (`win`, `loss`
 and the words it is told in, so a later pack never rewrites it.
 
 [word-budget]: # (161)
+
+## Knowledge after play
+
+Set `revealKnowledge: true` on a game to allow its players to review character knowledge after any
+ending, including agreement and giving up. The default is off. The start fact records the opt-in.
+Only games that reached their minimum player count carry it into the ending.
+
+[word-budget]: # (55)
 
 ## An ending in the world
 
@@ -48,7 +56,7 @@ The receipt of the act that brought it about does not say so: only those who may
 `{playing, ended, invitations, mayStart, over}`. Each game in `playing` has its players (`you` marks the one
 asking), `turn`, `score`, any `tests` of skill and `endsWhen`: each declared ending with its condition `when` (which says that a
 [piece](private-holdings.md) decides it, never which) and `who` it must hold for, giving up with the number of players it needs
-(`fewerThan`), and agreeing. `turn` names the next alternating player or is null.
+(`fewerThan`), and agreeing. `turn` is null: no game has turn rules yet.
 
 Players act with `visitor.commons`: `game-start {game}`, `game-invite {gameId, personaId}`, and `game-join`,
 `game-give-up` and `game-agree` with `{gameId}`. Refusals: `unknown-game`, `not-allowed`, `already-playing`,

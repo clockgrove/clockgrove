@@ -1,8 +1,33 @@
-# Alternating turns
+# Game turn declarations
 
-With `turns: "alternating"`, the first player acts first when play begins. A committed
-move, mobility action, use or try records `game-turn` for that player. Replay stores the
-seat in `lastPlayer`. The next turn follows seating order, skipping players who gave up.
-Removing a side seat adjusts the index so the next remaining player keeps their turn.
-Across simultaneous games a player can act when they hold at least one turn. The act
-affects the shared world and advances every turn they hold, leaving the others in place.
+The optional `turns` field of a living-world game describes which acts belong to it
+and how players share them. This contract covers pack validation. Command enforcement
+and runtime scheduling come in later parts.
+
+```json
+{
+  "acts": ["take", "drop"],
+  "pieces": ["counter"],
+  "leaveOnExit": true,
+  "phases": [
+    { "id": "trade", "rule": "free", "end": { "act": "drop" } },
+    { "id": "choose", "rule": "ordered", "end": { "count": 1 } },
+    { "id": "orders", "rule": "together", "lengthMs": 60000, "waitFor": "everyone", "advance": false }
+  ]
+}
+```
+
+A piece names a visitor entity or a private piece dealt in this game. Only one
+turn declaration can claim it and that game runs once at a time. Leaving on exit
+requires the game's `space`.
+
+A named end belongs to `acts`. An ordered turn needs an end, as does a free
+phase that leads to another. A together round gives each player `lengthMs` of
+world time, at most a day. An optional end lets a player finish earlier. The game
+waits for `everyone` or just those `present`. Optional `deadlineMs` measures
+elapsed wall time from opening, including time away.
+
+Only the sole game starting with the world in a pack with `time` set to `play`
+can declare `advance` true.
+
+[word-budget]: # (221)
