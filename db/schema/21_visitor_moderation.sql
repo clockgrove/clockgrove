@@ -117,10 +117,11 @@ BEGIN
       LEFT JOIN cut ON true
       LEFT JOIN clockgrove.fork_manifests f ON f.tenant_id=NEW.tenant_id AND f.world_id=NEW.world_id
         AND f.branch_timeline_id=NEW.timeline_id
-      CROSS JOIN LATERAL (SELECT f.physical_members->NEW.space_id->m.principal_id AS facts,
+      CROSS JOIN LATERAL (SELECT f.physical_members->m.space_id->m.principal_id AS facts,
         clockgrove.branch_membership_revoked(NEW.tenant_id,NEW.world_id,NEW.timeline_id,
-          NEW.space_id,m.principal_id) AS revoked) pinned
-      WHERE m.tenant_id=NEW.tenant_id AND m.world_id=NEW.world_id AND m.space_id=NEW.space_id
+          m.space_id,m.principal_id) AS revoked) pinned
+      WHERE m.tenant_id=NEW.tenant_id AND m.world_id=NEW.world_id
+        AND clockgrove.membership_reaches(m.tenant_id,m.world_id,m.space_id,NEW.space_id)
         AND m.timeline_id=coalesce(cut.parent_timeline_id,NEW.timeline_id)
         AND clockgrove.membership_in_force(m) AND m.principal_id NOT LIKE 'system:%'
         AND NOT ('actor'=ANY(m.roles)) AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'

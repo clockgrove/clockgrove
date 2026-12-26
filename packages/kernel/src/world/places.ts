@@ -1,6 +1,7 @@
 import type { EventId, ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import {
   type CharacterEventData,
+  CONFRONTATION_COMMAND_DEFINITIONS,
   cargoOf,
   entityIsActive,
   exchangesBrokenOff,
@@ -16,18 +17,27 @@ import {
   withContents,
 } from "@clockgrove/domain";
 import { invalid, type RegistrationResult } from "../execute/refusal.js";
-import type { HandlerOutput } from "../execute/registry.js";
+import { CommandRegistry, type HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
 import { cancelSchedule, upsertSchedule } from "../scheduler.js";
 import { liftingPersonas, type Scope } from "../scopes.js";
 import { fasteningCondition } from "../visitor/fastenings.js";
 import { waterAt, worldContinuousAt } from "./continuous.js";
 import { thingsInWorld } from "./executing.js";
-import type { WorldCommandRegistry, WorldContext, WorldHandlerExtra } from "./input.js";
+import type {
+  WorldCommandRegistry,
+  WorldContext,
+  WorldHandlerExtra,
+  WorldKernelInput,
+} from "./input.js";
 import { endDwells, findThing, goesAsOne, refuse, settleLeaving } from "./leaving.js";
 import { immediateCommandResult, physicalEmitter } from "./results.js";
 import { decisionSchedule, decisionsOf } from "./schedules.js";
 import { gestatingCount } from "./things.js";
+
+const CONFRONTATION_TYPES: ReadonlySet<string> = new Set(
+  CONFRONTATION_COMMAND_DEFINITIONS.map(({ type }) => type),
+);
 
 /** A room of another place of the world, as a departure to it names it. */
 export interface OtherRoom {
@@ -289,6 +299,65 @@ function runAnswer(context: WorldContext): HandlerOutput<WorldState, WorldHandle
     schedules = upsertSchedule(schedules, item);
   }
   return immediateCommandResult(context, { schedules, scheduleMutations });
+}
+
+/** Each string a payload gives, by itself or as the `id` or a field of what it gives, and where. */
+function* namesIn(value: unknown, path = "payload"): Generator<readonly [string, string]> {
+  if (typeof value === "string") yield [value, path];
+  else if (typeof value === "object" && value !== null)
+    for (const [key, item] of Object.entries(value)) yield* namesIn(item, `${path}.${key}`);
+}
+
+/** The commands of the production world kernel, by which `outsideRoom` tells what one acts on. */
+export const WORLD_COMMANDS: WorldCommandRegistry = new CommandRegistry({ scoped: true });
+
+/**
+ * Where a member's own command names what stands in another room of its place than the one its sender
+ * was checked for; `undefined` when nothing does. A place runs its rooms as one, so whoever may act in
+ * one of them is held to it here. What a command only asks about may be anywhere, and so may what
+ * time alone changes; the room someone is sent to is no act in it.
+ */
+export function outsideRoom(
+  input: WorldKernelInput,
+  thing: (objectId: string) => WorldState["entities"][number] | undefined,
+): string | undefined {
+  const { asMember, authorizedSpaceId: room, input: stimulus } = input;
+  const { place } = input.partition.state;
+  if (
+    place === undefined ||
+    asMember !== true ||
+    room === undefined ||
+    stimulus.kind !== "command" ||
+    input.crossing !== undefined ||
+    // An author edits the whole of a world.
+    input.branchAuthoringAuthorized === true ||
+    input.livePromotionAuthorized === true
+  )
+    return undefined;
+  const elsewhere = (objectId: string | undefined) => {
+    const found = objectId === undefined ? undefined : thing(objectId);
+    return found !== undefined && found.spaceId !== room;
+  };
+  if (elsewhere(input.attribution.effectiveActorId)) return "input.attribution";
+  const { type } = stimulus.command;
+  const payload = stimulus.command.payload as unknown as Readonly<Record<string, unknown>> | null;
+  if (typeof payload !== "object" || payload === null) return undefined;
+  const { scope } = WORLD_COMMANDS.lookup(type, payload.schemaVersion as number) ?? {};
+  if (scope === undefined) return undefined;
+  const { policy } = input.pack.pack;
+  const names = new Map([...namesIn(payload)].reverse());
+  const { things = [], spaces = [], timed } = scope(payload, input);
+  const encounter = CONFRONTATION_TYPES.has(type)
+    ? policy.confrontations?.find(({ id }) => id === payload.id)
+    : undefined;
+  // An encounter is where it was declared, wherever its outcome sends them both.
+  const acted =
+    encounter === undefined ? things.filter((id) => !timed || names.has(id)) : [encounter.at];
+  const other = acted.find(elsewhere);
+  if (other !== undefined) return names.get(other) ?? "payload";
+  const rooms = policy.places?.find(({ placeId }) => placeId === place.placeId)?.spaces;
+  const reached = spaces.find((id) => id !== room && names.has(id) && rooms?.includes(id));
+  return reached === undefined ? undefined : names.get(reached);
 }
 
 export function registerPlaceCommands(commands: WorldCommandRegistry): RegistrationResult {

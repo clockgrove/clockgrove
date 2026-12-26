@@ -336,6 +336,8 @@ interface SourceFacts {
   readonly covers: NonNullable<WorldState["fastenings"]>["braces"];
   readonly ties: Parameters<typeof initialWorldElements>[4];
   readonly waters: Parameters<typeof initialWorldElements>[3];
+  /** What each fastening on a thing is on. */
+  readonly latches: ReadonlyMap<string, string>;
   readonly scripted: ScriptedSeeds | undefined;
   readonly actorLoc: ReadonlyMap<string, string>;
   readonly structure?: NonNullable<WorldState["structure"]>;
@@ -347,12 +349,13 @@ interface SourceFacts {
 function readVisitorFacts(
   policies: readonly { readonly path: string }[],
   resources: Record<string, Uint8Array>,
-): Pick<SourceFacts, "known" | "fire" | "structure" | "waters" | "ties" | "covers"> {
+): Pick<SourceFacts, "known" | "fire" | "structure" | "waters" | "latches" | "ties" | "covers"> {
   let structure: WorldState["structure"];
   let fire = false;
   let covers: SourceFacts["covers"] = [];
   let ties: SourceFacts["ties"];
   let waters: SourceFacts["waters"];
+  let latches: SourceFacts["latches"] = new Map();
   const known = new Map<string, readonly string[]>();
   policies.forEach(({ path }, index) => {
     const policy = decodeResource(resources[path]!, path);
@@ -373,6 +376,9 @@ function readVisitorFacts(
     ties = visitor.fastenings?.flatMap(({ id, on, to, fastened }) =>
       "entityId" in on && to !== undefined ? [{ id, objectId: on.entityId, to, fastened }] : [],
     );
+    latches = new Map(
+      visitor.fastenings?.flatMap(({ id, on }) => ("entityId" in on ? [[id, on.entityId]] : [])),
+    );
     waters = visitor.waters?.map(({ driver, ...body }) => ({
       ...body,
       phase: 0,
@@ -387,7 +393,7 @@ function readVisitorFacts(
     for (const { id, knownBy = [] } of visitor.knowHow ?? [])
       for (const who of knownBy) known.set(who, [...(known.get(who) ?? []), id].sort(compareUtf16));
   });
-  return { known, fire, waters, ties, covers, ...(structure && { structure }) };
+  return { known, fire, waters, latches, ties, covers, ...(structure && { structure }) };
 }
 
 function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts {
@@ -864,6 +870,7 @@ interface Execution {
  * apart from the rest from birth on, so each must hold by itself.
  */
 export function divisionDisagreement(
+  source: unknown,
   pack: ValidatedWorldPack,
   behaviorPack: ReturnType<typeof behaviorPackOf>,
   state: WorldState,
@@ -884,7 +891,18 @@ export function divisionDisagreement(
     if (!(error instanceof DomainValidationError)) throw error;
     return error.message;
   }
+  const { manifest, resources } = source as {
+    manifest: { policies?: { path: string }[] };
+    resources: Record<string, Uint8Array>;
+  };
+  const { latches } = readVisitorFacts(manifest.policies ?? [], resources);
   for (const { declaration, state: part } of parts) {
+    // A place reads only its own latches, so what drives its water still stands in it.
+    for (const { driver } of part.elements?.waters ?? []) {
+      const latch = typeof driver === "object" ? latches.get(driver.fasteningId) : undefined;
+      if (latch !== undefined && !part.entities.some(({ objectId }) => objectId === latch))
+        return `${latch}, which drives a water of place ${declaration.placeId}, stands in another`;
+    }
     const fails = checkWholeWorld(
       part,
       packOfPlace(behaviorPack, part),
@@ -900,8 +918,9 @@ async function execute(
   pack: ValidatedWorldPack,
   artifact: WorldPackArtifactRef,
   ports: SimulatorPorts,
-  facts: SourceFacts,
+  source: unknown,
 ): Promise<Execution> {
+  const facts = readSourceFacts(pack, source);
   for (const [index, seed] of pack.seedCommands.entries()) {
     const at = `manifest.seedCommands[${index}]`;
     assertData(seed.payload, `${at}.payload`);
@@ -1046,6 +1065,7 @@ async function execute(
     );
 
   const undivided = divisionDisagreement(
+    source,
     pack,
     behaviorPack,
     state,
@@ -1095,7 +1115,7 @@ export async function previewSeedProjection(
   try {
     const { pack, artifact } = await prepare(source, createSimulatorPackPorts(ports));
     checkPolicy(pack);
-    const run = await execute(pack, artifact, ports, readSourceFacts(pack, source));
+    const run = await execute(pack, artifact, ports, source);
     return { ok: true, value: Object.freeze({ actual: run.projection }) };
   } catch (error) {
     return toRefusal(error);
@@ -1127,7 +1147,7 @@ export async function seedGenesis(
           `${field} differs from the built artifact`,
         );
     checkPolicy(pack);
-    const run = await execute(pack, artifact, ports, readSourceFacts(pack, source));
+    const run = await execute(pack, artifact, ports, source);
     if (run.projection !== pack.expectedSeedProjectionHash)
       refuse(
         "SEED_PROJECTION_MISMATCH",

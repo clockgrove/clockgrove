@@ -115,7 +115,7 @@ RETURNS SETOF text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_ca
   SELECT input.writing->>'words' FROM clockgrove_birth.kept_worlds k
   CROSS JOIN LATERAL unnest(k.game_writings) WITH ORDINALITY AS input(writing,n)
   WHERE k.tenant_id=t AND k.world_id=w AND input.writing->>'destination'=place
-    AND clockgrove.runtime_can_access(t,'public_scene') AND clockgrove.runtime_space_caller(t,w,tl,s)
+    AND clockgrove.runtime_can_access(t,'public_scene') AND clockgrove.place_caller(t,w,tl,s)
   ORDER BY input.n
 $$;
 REVOKE ALL ON FUNCTION clockgrove.read_game_writings(text,text,text,text,text) FROM PUBLIC;

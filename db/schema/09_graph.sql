@@ -104,6 +104,15 @@ BEGIN
     GET DIAGNOSTICS affected = ROW_COUNT;
     changed := changed + affected;
     IF affected = 0 THEN
+      -- The name is another kind of thing's: nothing of this batch may be told of that one.
+      IF EXISTS (
+        SELECT 1 FROM clockgrove.graph_nodes AS kept
+         WHERE kept.tenant_id = p_tenant_id AND kept.world_id = p_world_id
+           AND kept.timeline_id = p_timeline_id AND kept.node_id = node->>'nodeId'
+           AND kept.node_kind <> node->>'kind'
+      ) THEN
+        RAISE EXCEPTION 'a graph node keeps its kind: %', node->>'nodeId' USING ERRCODE = 'CG006';
+      END IF;
       UPDATE clockgrove.graph_nodes AS kept SET first_event_id = earlier.event_id
         FROM clockgrove.events AS earlier, clockgrove.events AS named
        WHERE kept.tenant_id = p_tenant_id AND kept.world_id = p_world_id

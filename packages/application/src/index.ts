@@ -145,7 +145,7 @@ export * from "./world-episodes.js";
 export * from "./world-graph.js";
 export * from "./world-mcp-admission.js";
 export * from "./world-perception.js";
-export { homeOf, ownerSpaceOf, placesPolicyOf } from "./world-places.js";
+export { homeOf, placesPolicyOf } from "./world-places.js";
 export * from "./world-provisioning.js";
 export * from "./world-provisioning-errors.js";
 export * from "./world-provisioning-journal.js";

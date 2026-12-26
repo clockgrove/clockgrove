@@ -215,7 +215,11 @@ export function goingAlong(
   if (walkers.some(({ body }) => staysInRoom(policy, body))) return undefined;
   const all = walkers.flatMap(({ cargo }) => cargo);
   const crossing = withContents(state.entities, all);
-  const things = state.entities.filter(({ objectId }) => crossing.has(objectId));
+  // A loose thing sent is itself what crosses, under every rule that what is carried is.
+  const loose = sent && !isCharacter(character);
+  const things = state.entities.filter(
+    (entity) => crossing.has(entity.objectId) || (loose && entity === character),
+  );
   if (!mayTake(policy, character, things, to)) return undefined;
   const takes = (exit: Exit) =>
     walkers.every(({ body, cargo }) => {

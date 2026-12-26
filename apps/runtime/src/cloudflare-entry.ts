@@ -31,11 +31,9 @@ import {
   maintainPartitionSnapshot,
   NO_METRICS,
   NO_PRIVACY_CEILING,
-  ownerSpaceOf,
   PreviewCredentialDenied,
   type ProvisionWorldRequest,
   parseSafetyRules,
-  placesPolicyOf,
   type RuntimeLogger,
   releaseRuntimeLogger,
   remoteMcpUrl,
@@ -1885,27 +1883,20 @@ async function atHome(
   if (home === undefined) {
     if (homes.size >= HOMES_KEPT) homes.clear();
     home = withHyperdrivePostgreSqlClient(connection, async (client) => {
-      const { resources } = await new PostgreSqlWorldOwnerReader(client).installedResources(
+      const found = await new PostgreSqlWorldOwnerReader(client).home(
         worldAuthorization(context),
         scope,
-        "policies",
       );
-      const policy = placesPolicyOf(
-        resources.map(({ content, path }) => ({ bytes: content, path })),
-        decodeResource,
-      );
-      return decodeOpaqueId(ownerSpaceOf(policy, scope.spaceId), "SpaceId");
+      // A world nobody provisioned has no places yet; its owner says so.
+      if (found === undefined) homes.delete(key);
+      return found ?? scope.spaceId;
     });
     homes.set(key, home);
     home.catch(() => {
       homes.delete(key);
     });
   }
-  const spaceId = await home.catch((error: unknown) => {
-    // A world nobody provisioned has no places; its owner says so.
-    if (error instanceof JournalRouteNotFoundError) return scope.spaceId;
-    throw error;
-  });
+  const spaceId = await home;
   return spaceId === scope.spaceId
     ? { scope, context }
     : { scope: { ...scope, spaceId }, context: { ...context, spaceId } };
@@ -3860,7 +3851,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           await callWorldOwner(() =>
             stub.advanceLocalClock!(
               canonicalScope,
-              context,
+              { ...context, spaceId: canonical.spaceId },
               target,
               currentTrace()?.traceId,
               currentTrace()?.spanId,
@@ -4640,23 +4631,29 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             async (owner) => (await owner.lookWithState(scope, context)).look,
           );
         },
-        visitorContext: async (scope, context, revision) => {
+        visitorContext: async (asked, caller, revision) => {
+          const { scope, context } = await atHome(env, asked, caller);
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           if (revision) await livedThrough(scope, context);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorContext(scope, context, revision),
-          );
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => ({
+            ...(await owner.visitorContext(scope, context, revision)),
+            // Acts are asked, and their caller checked, for the room this was asked of.
+            spaceId: asked.spaceId,
+          }));
         },
-        visitorMap: async (scope, context) => {
+        visitorMap: async (asked, caller) => {
+          const { scope, context } = await atHome(env, asked, caller);
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
-          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorMap(scope, context),
-          );
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => ({
+            ...(await owner.visitorMap(scope, context)),
+            spaceId: asked.spaceId,
+          }));
         },
-        visitorEvents: async (scope, context, query) => {
+        visitorEvents: async (asked, caller, query) => {
+          const { scope, context } = await atHome(env, asked, caller);
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
@@ -4672,7 +4669,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             ),
           );
         },
-        visitorPlot: async (scope, context, query) => {
+        visitorPlot: async (asked, caller, query) => {
+          const { scope, context } = await atHome(env, asked, caller);
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
@@ -4680,7 +4678,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorPlot(scope, context, query),
           );
         },
-        visitorGames: async (scope, context) => {
+        visitorGames: async (asked, caller) => {
+          const { scope, context } = await atHome(env, asked, caller);
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
@@ -4688,7 +4687,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorGames(scope, context),
           );
         },
-        visitorLeft: async (scope, context, target, before) => {
+        visitorLeft: async (asked, caller, target, before) => {
+          const { scope, context } = await atHome(env, asked, caller);
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
@@ -4696,7 +4696,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorLeft(scope, context, target, before),
           );
         },
-        notebook: async (scope, context, query) => {
+        notebook: async (asked, caller, query) => {
+          const { scope, context } = await atHome(env, asked, caller);
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
@@ -4712,8 +4713,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           );
         },
         // A shared guest plays only the live timeline it was admitted to.
-        guestPerceptions: (scope, context, eventIds) =>
-          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+        guestPerceptions: async (asked, caller, eventIds) => {
+          const { scope, context } = await atHome(env, asked, caller);
+          return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readGuestPerceptions(
               client,
               composeWorldOwnerReader(env, client),
@@ -4722,7 +4724,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               context,
               eventIds,
             ),
-          ),
+          );
+        },
         prepare: (input, principalId, externalIdentityId, screening) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.prepare(input, principalId, externalIdentityId, screening),

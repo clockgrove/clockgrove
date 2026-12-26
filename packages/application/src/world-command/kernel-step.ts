@@ -28,6 +28,7 @@ import {
   goingAlong,
   type LiveWorld,
   liftingPersonas,
+  outsideRoom,
   type PlaceSeeds,
   type RelationshipPolicy,
   resolveLiveDecision,
@@ -484,6 +485,17 @@ export function runKernel(
     ...(going.length > 0 && { along: going }),
     ...(people && { people }),
   };
+  const outside = open === undefined ? outsideRoom(input, thingsOf(basis)) : undefined;
+  if (outside !== undefined)
+    return {
+      outcome: "rejected",
+      events: [],
+      projectionDelta: null,
+      stableResult: {
+        status: "refused",
+        refusal: { code: "precondition-failed", path: outside, check: "place.other-room" },
+      },
+    };
   // The lazy time probe above never commits its drafts. Only the real command retains inputs.
   const committedInput = locked.physicalBranch
     ? input

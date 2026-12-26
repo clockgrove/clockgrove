@@ -36,6 +36,7 @@ import {
   JournalRouteNotFoundError,
   LivePartition,
   NO_METRICS,
+  namedByCommand,
   readsPossessions,
   recordMetric,
   stateRowChanges,
@@ -632,6 +633,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       )
         return alone();
       if (memory.embeddedCognition) return alone();
+      // Whether a name is taken anywhere in the world is asked, and held, in the transaction that commits
+      // what is made: one creation after another, so the second of a name finds the first.
+      if (memory.live.head.place && namedByCommand(request.command)) return alone();
       // Recheck the memberships of standing visitors under the command lock.
       if (memory.live.visitors.instructed?.()) return alone();
       // Whether everyone in a lift may raise the thing, or go where one leads, reads their roles,

@@ -94,7 +94,7 @@ import {
   registerPortalChecks,
 } from "./world/movement.js";
 import { bindNestedWorld, type WorldKernelCreation } from "./world/nested.js";
-import { registerPlaceCommands } from "./world/places.js";
+import { registerPlaceCommands, WORLD_COMMANDS } from "./world/places.js";
 import { registerPolicyProposals } from "./world/policy-proposals.js";
 import { withoutCaptured } from "./world/results.js";
 import { validateDecisionQueue } from "./world/schedules.js";
@@ -156,6 +156,7 @@ export type {
 } from "./world/input.js";
 export {
   type OtherRoom,
+  outsideRoom,
   PLACE_COMMAND_TYPES,
   type PlaceCommandType,
   type PlaceCrossing,
@@ -168,7 +169,7 @@ export {
 export { transferAvailablePath, transferBatchPath } from "./world/transfers.js";
 
 function buildWorldKernel(): WorldKernelCreation {
-  const commands: WorldCommandRegistry = new CommandRegistry({ scoped: true });
+  const commands = WORLD_COMMANDS;
   const events = new EventRegistry();
   const reducers = new ReducerRegistry<WorldState, WorldEvent>();
   const preconditions = new WorldCheckRegistry<WorldPrecondition>();

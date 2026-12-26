@@ -248,7 +248,48 @@ export class PostgreSqlWorldOwnerReader {
       .find(({ wait }) => wait?.commandId === commandId);
   }
 
-  /** The space's placement under `authorization`, without its state document or schedule queue. */
+  /**
+   * The space whose partition runs the place `scope` names a room of, as the installed pack divides the
+   * world: that room itself in a world of one place or a preview, which is asked for by its places'
+   * first rooms, and `undefined` where no pack is installed.
+   */
+  async home(
+    authorization: RuntimeAuthorizationContext,
+    { tenantId, worldId, timelineId, spaceId }: RuntimeAuthorizationScope,
+  ): Promise<SpaceId | undefined> {
+    if (timelineId.startsWith("branch:")) return spaceId;
+    try {
+      const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+        this.client.query("SELECT clockgrove.home_of_space($1, $2, $3) AS home", [
+          tenantId,
+          worldId,
+          spaceId,
+        ]),
+      );
+      const { home } = record(rows[0], "home of a space");
+      return home === null ? undefined : decodeOpaqueId(home, "SpaceId");
+    } catch (error) {
+      // A database not yet upgraded holds only worlds of one place.
+      if ((error as { readonly code?: unknown } | null)?.code !== "42883") throw error;
+      return spaceId;
+    }
+  }
+
+  /** Where a room without a partition of its own is run; refused when that is nowhere else. */
+  private async homeScope(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+  ): Promise<RuntimeAuthorizationScope> {
+    const home = await this.home(authorization, scope);
+    if (home === undefined || home === scope.spaceId)
+      throw new JournalRouteNotFoundError(scope.spaceId);
+    return { ...scope, spaceId: home };
+  }
+
+  /**
+   * The placement of the space, or of the place it is a room of, under `authorization`, without its
+   * state document or schedule queue.
+   */
   async route(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
@@ -270,7 +311,8 @@ export class PostgreSqlWorldOwnerReader {
     });
     if (stored !== undefined) return stored;
     const base = await this.branches?.readBase(authorization, scope);
-    if (!base) throw new JournalRouteNotFoundError(scope.spaceId);
+    if (!base)
+      return this.route(authorization, await this.homeScope(authorization, scope), requireLive);
     const { partitionId, spaceId, streamId, routingEpoch } = base;
     return { partitionId, spaceId, streamId, routingEpoch };
   }
@@ -328,7 +370,7 @@ export class PostgreSqlWorldOwnerReader {
     });
     if (stored !== undefined) return stored;
     const base = await this.branches?.readBase(authorization, scope);
-    if (!base) throw new JournalRouteNotFoundError(scope.spaceId);
+    if (!base) return this.revision(authorization, await this.homeScope(authorization, scope));
     return base.revision;
   }
 
@@ -510,8 +552,7 @@ export class PostgreSqlWorldOwnerReader {
     );
     if (stored !== undefined) return stored;
     const base = await this.branches?.readBase(authorization, scope);
-    if (!base) throw new JournalRouteNotFoundError(scope.spaceId);
-    return base;
+    return base ?? this.hydrate(authorization, await this.homeScope(authorization, scope));
   }
 
   /**

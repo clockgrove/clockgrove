@@ -35,11 +35,15 @@ At birth each place becomes the partition of its first space, with its own strea
 work and random streams. After an [opening](kept-worlds.md), run as one world, the places divide it as it ended;
 the build refuses an opening that ends with something spanning two. A place's owner is named from tenant, world, timeline and that space
 ([route names](runtime-world-commands.md#route-names-and-epochs)), so a request reaches it directly, whichever of
-the place's rooms it names. Its caller has authority over that room alone.
+the place's rooms it names. The server prepares, admits and reads by the place's record, but judges the caller by
+their membership of the room they named, whose scope the receipt keeps. A person or service changes only
+what is in that room: anything else is refused with `place.other-room`. A preview names the place's first room.
 
-A name is the world's: `object.create` refuses, with `place.name-taken`, an ID that anything in any place has ever had.
+A name is the world's: `object.create` refuses, with `place.name-taken`, an ID that anything in any place has ever had,
+on the way or gone. Whatever makes a thing takes its name under one lock for the world, in the transaction that
+records it. The graph refuses to change what kind of node a name is.
 
-[word-budget]: # (169)
+[word-budget]: # (237)
 
 ## Crossing
 

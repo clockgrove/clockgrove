@@ -97,6 +97,7 @@ export async function recordOpening(
     const actual = await simulate();
     // A world of many places is divided as the opening leaves it, which must be possible too.
     const undivided = divisionDisagreement(
+      source,
       pack,
       behaviorPackOf(pack, bundle.artifact),
       actual.run.finalState,

@@ -285,6 +285,32 @@ it("sends a character that walks on into another place out of this one", async (
     );
   expect([goes(false), goes(true)]).toEqual([undefined, ["beam"]]);
 
+  // A thing sent by itself goes nowhere that the pack forbids it, as if somebody carried it.
+  const alone = (world: string, yardRule: string) => {
+    const binding = (scopeType: string, scopeId: string, crossSpace: string) => ({
+      ...{ policyId: `${scopeType}-rule`, policyVersion: "1", scopeType, scopeId },
+      rules: { crossSpace },
+    });
+    const bindings = [binding("world", "world", world), binding("space", "yard", yardRule)];
+    const thing = here.entities.find(({ objectId }) => objectId === "beam")!;
+    const archetypes = [{ id: thing.archetypeId.split("@")[0], mobility: "world" }];
+    const spaceDefinitions = ["zone", "yard"].map((id) => ({ id, version: 1 }));
+    return goingAlong(
+      {
+        spaces: [],
+        spaceDefinitions,
+        mobility: { bindings, archetypes, acceptsGifts: [] },
+      } as never,
+      { state: here, possessions: [] } as never,
+      thing,
+      "yard" as SpaceId,
+      true,
+    );
+  };
+  expect(alone("allow", "inherit")).toEqual([]);
+  expect(alone("deny", "inherit")).toBeUndefined();
+  expect(alone("allow", "deny")).toBeUndefined();
+
   // Nobody takes away what others are holding up.
   const bearers = [GOER, "stayer" as ObjectId].map(characterHolder);
   const lifting = createWorldState({

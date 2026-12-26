@@ -48,6 +48,8 @@ export const room = numbered("room");
 export const traveller = numbered("traveller");
 export const satchel = numbered("satchel");
 export const coin = numbered("coin");
+export const larder = numbered("larder");
+export const basket = numbered("basket");
 export const place = numbered("place");
 
 /**
@@ -62,6 +64,7 @@ export async function placesSource({
   openingMs,
   visitors,
   escaped = false,
+  stocked = false,
 }: {
   readonly places: number;
   readonly declared?: boolean;
@@ -74,6 +77,8 @@ export async function placesSource({
   readonly visitors?: object;
   /** The pack spells the field that declares its places with an escape, which says the same. */
   readonly escaped?: boolean;
+  /** Each room has a larder and a basket too, with food in them. */
+  readonly stocked?: boolean;
 }): Promise<PackSource> {
   const { source } = await loadPack(`${WORLDS_ROOT}/fixture`);
   const { manifest, resources } = source;
@@ -116,6 +121,17 @@ export async function placesSource({
       traits: [],
       components: containment({ kind: "object", capacity: 1 }),
     },
+    ...(stocked && {
+      "places.larder-kind": {
+        ...{ version: 1, traits: [] },
+        components: {
+          "clockgrove.resource": {
+            ...{ type: "clockgrove.resource", version: 1 },
+            state: { kind: "food", quantity: 3 },
+          },
+        },
+      },
+    }),
   };
   const actor = (id: string, index: number, kind: string) => ({
     id,
@@ -136,6 +152,21 @@ export async function placesSource({
         ...behavior,
         policy: {
           ...behavior.policy,
+          // What passes from the one to the other in a room, which a gift may do too.
+          ...(stocked && {
+            processes: indexes.map((index) => ({
+              id: `places.supper-${index}`,
+              principalId: "principal-places",
+              ...{ firstAtMs: 86_400_000n, periodMs: 86_400_000n },
+              command: {
+                type: "resource.transfer",
+                payload: {
+                  ...{ schemaVersion: 1, kind: "food", quantity: 1 },
+                  ...{ fromObjectId: larder(index), toObjectId: basket(index) },
+                },
+              },
+            })),
+          }),
           ...(declared && {
             places: change(
               indexes.map((index) => ({ placeId: place(index), spaces: [room(index)] })),
@@ -205,6 +236,11 @@ export async function placesSource({
             `actors/${coin(index)}.json`,
             actor(coin(index), index, "places.thing-kind"),
           ),
+          ...(stocked
+            ? [larder(index), basket(index)].map((id) =>
+                write(id, `actors/${id}.json`, actor(id, index, "places.larder-kind")),
+              )
+            : []),
         ]),
       )
     ).flat(),
@@ -212,9 +248,10 @@ export async function placesSource({
       write(`places.${id}`, `policies/${id}.json`, policy),
     ),
     traits: [await write("beacon.needs", "traits/needs.json", read("traits/needs.json"))],
-    components: ["clockgrove.conversation-mode", "clockgrove.needs", "clockgrove.containment"].map(
-      (type) => ({ type, version: 1 }),
-    ),
+    components: [
+      ...["clockgrove.conversation-mode", "clockgrove.needs", "clockgrove.containment"],
+      ...(stocked ? ["clockgrove.resource"] : []),
+    ].map((type) => ({ type, version: 1 })),
     rules: [],
     cognitiveSeeds: [],
     capabilities: [],

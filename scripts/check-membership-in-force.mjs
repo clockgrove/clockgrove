@@ -153,6 +153,7 @@ export const BESIDE = new Set([
   "pg_visible_in_snapshot",
   "clockgrove.changeset_author",
   "clockgrove.mcp_install_authorized",
+  "clockgrove.membership_reaches",
   "clockgrove.physical_branch_member",
   "clockgrove.runtime_actor_memory_reader",
   "clockgrove.runtime_can_access",

@@ -39,15 +39,6 @@ export function placesPolicyOf(
 /** The space whose partition a place runs on, which its owner is named by. */
 export const homeOf = ({ spaces }: PlaceDeclaration): string => spaces[0]!;
 
-/** The space whose owner answers for `spaceId`: that of its place, or of the whole world as one. */
-export function ownerSpaceOf(
-  policy: Pick<WorldBehaviorPolicy, "places"> | undefined,
-  spaceId: string,
-): string {
-  const place = policy && placeOfSpace(policy, spaceId);
-  return place === undefined ? spaceId : homeOf(place);
-}
-
 /** The rooms of every place but `placeId`, as someone who leaves it may name them. */
 export function roomsElsewhere(
   policy: Pick<WorldBehaviorPolicy, "places">,

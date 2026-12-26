@@ -157,6 +157,7 @@ import {
   withAtomicWorldCommands,
   withClientTransaction,
   worldMode,
+  worldModeRefusesActions,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { now, nowDate } from "./clock.js";
@@ -653,7 +654,9 @@ function builtFieldsOf(bytes: Uint8Array, commandId: CommandId): PreparedCommand
 export function worldCommandBytes(input: WorldCommandInput, principalId: string): Uint8Array {
   return canonicalBytes({
     schemaVersion: 1,
-    scope: input.scope,
+    // The room asked for, wherever its place is run: a request is sealed alike before and after that
+    // is looked up.
+    scope: input.room === undefined ? input.scope : { ...input.scope, spaceId: input.room },
     epochs: input.epochs,
     command: input.command,
     ...(input.effect === undefined ? {} : { effect: input.effect }),
@@ -661,7 +664,6 @@ export function worldCommandBytes(input: WorldCommandInput, principalId: string)
     ...(input.mcpClientId === undefined ? {} : { mcpClientId: input.mcpClientId }),
     ...(input.capturedWeather === true ? { capturedWeather: true } : {}),
     ...(input.previewStep ? { previewStep: input.previewStep } : {}),
-    ...(input.room === undefined ? {} : { room: input.room }),
   });
 }
 
@@ -1207,7 +1209,36 @@ export class PostgreSqlCommandOwner {
       const { result: stored } = replayedCommand(commandId, outcome);
       return { tenantMember: true, ready: true, stored, ...standing };
     }
-    return undecidedAct(input.scope, asked, screening);
+    return undecidedAct(
+      input.scope,
+      await this.placeAsked(input.scope, principalId, asked),
+      screening,
+    );
+  }
+  /**
+   * What was asked of a room that is run with others of its place, whose mode stops its acts too. The
+   * act is still unplaced: its submission finds the place's owner.
+   */
+  private async placeAsked<Asked extends Extract<WorldActAnswer<unknown>, { tenantMember: true }>>(
+    scope: RuntimeScope,
+    principalId: import("@clockgrove/contracts").PrincipalId,
+    asked: Asked,
+  ): Promise<Asked> {
+    if (
+      asked.place !== undefined ||
+      !asked.ready ||
+      worldModeRefusesActions(asked.mode) ||
+      scope.timelineId.startsWith("branch:")
+    )
+      return asked;
+    const authorization = {
+      tenantId: scope.tenantId,
+      principalId,
+      privacyCeiling: NO_PRIVACY_CEILING,
+    };
+    const home = await this.reader.home(authorization, scope);
+    if (home === undefined || home === scope.spaceId) return asked;
+    return { ...asked, mode: await this.mode({ ...scope, spaceId: home }, authorization) };
   }
   /**
    * Prepares a command the server builds (an Influence intent, issue 811) in one round trip:
@@ -1271,7 +1302,8 @@ export class PostgreSqlCommandOwner {
           ...needed,
         };
       }
-      return { ...undecidedAct(scope, asked, screening), input, ...needed };
+      const placed = await this.placeAsked(scope, principalId, asked);
+      return { ...undecidedAct(scope, placed, screening), input, ...needed };
     }
     const authorization = {
       tenantId: scope.tenantId,
@@ -1279,7 +1311,8 @@ export class PostgreSqlCommandOwner {
       ...(correlationId === undefined ? {} : { correlationId }),
       privacyCeiling: NO_PRIVACY_CEILING,
     };
-    // A branch not yet written has no place of its own: the reader answers from what it forked.
+    // A branch not yet written has no place of its own: the reader answers from what it forked. Nor
+    // has a room run with others: the reader answers from its place.
     const { routingEpoch } = asked.place ?? (await this.reader.route(authorization, scope));
     const input = buildCommand({
       epochs: { routingEpoch, authorityEpoch: routingEpoch },
@@ -1290,7 +1323,8 @@ export class PostgreSqlCommandOwner {
           }
         : {}),
     });
-    return { ...undecidedAct(scope, asked, screening), input, ...needed };
+    const placed = await this.placeAsked(scope, principalId, asked);
+    return { ...undecidedAct(scope, placed, screening), input, ...needed };
   }
   /** The space's mode (0085): a `read_only` or `paused` space takes no command but the clock's. */
   mode(scope: RuntimeScope, authorization?: RuntimeAuthorizationContext): Promise<WorldModeState> {
@@ -1354,7 +1388,7 @@ export class PostgreSqlCommandOwner {
         commandBytes: worldCommandBytes(input, principalId),
         route: {
           partitionId: canonical.partitionId,
-          spaceId: input.scope.spaceId,
+          spaceId: canonical.spaceId,
           streamId: canonical.streamId,
         },
         authorityDecision: denyDecision(

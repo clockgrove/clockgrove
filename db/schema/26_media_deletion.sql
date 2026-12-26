@@ -122,7 +122,8 @@ RETURNS text LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalo
       FROM clockgrove.timelines AS line
       JOIN clockgrove.timeline_partitions AS place ON place.tenant_id = t AND place.world_id = w
        AND place.timeline_id = tl AND place.space_id = s
-      JOIN clockgrove.world_memberships AS m ON m.tenant_id = t AND m.world_id = w AND m.space_id = s
+      JOIN clockgrove.world_memberships AS m ON m.tenant_id = t AND m.world_id = w
+       AND clockgrove.membership_reaches(m.tenant_id, m.world_id, m.space_id, s)
        AND m.timeline_id = coalesce(line.parent_timeline_id, tl)
        AND m.principal_id = clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
      WHERE (line.tenant_id, line.world_id, line.timeline_id) = (t, w, tl)
@@ -132,6 +133,7 @@ RETURNS text LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalo
     FROM caller
    WHERE clockgrove.visitor_authorized(t, w, tl, caller.partition_id, s, caller.membership_id,
      caller.persona_id, NULL, NULL, 'runtime:world-observe')
+   ORDER BY 1 LIMIT 1
 $$;
 REVOKE ALL ON FUNCTION clockgrove.deletes_brought_as(text,text,text,text,text,boolean) FROM PUBLIC;
 
