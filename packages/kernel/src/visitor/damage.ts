@@ -5,7 +5,6 @@ import {
   findEntity,
   hasCharacter,
   isBorne,
-  type StructurePart,
   WORLD_MAX_THINGS,
   type WorldEntity,
   type WorldState,
@@ -71,14 +70,13 @@ function children(state: WorldState, id: string) {
   return [...all].map((key) => findEntity(state.entities, key)!);
 }
 
-/** Decide a single visitor event against the locked world. Structure is the validated support graph. */
+/** Decide a single visitor event against the locked world. */
 export function decideDamage(
   policy: InstalledMap,
   current: MobilityState,
   visitor: Visitor,
   act: DamageAct,
   cause: EventId,
-  structure: readonly StructurePart[] = [],
 ) {
   let { state, possessions } = current;
   const { personaId, spaceId } = visitor;
@@ -137,6 +135,7 @@ export function decideDamage(
     taken ??= new Set([
       ...current.state.entities.map((t) => t.objectId),
       ...policy.entities.map((t) => t.id),
+      ...(state.structure ?? []).map((part) => part.id),
     ]);
     const parts = fragments(policy, state, thing, cause, taken);
     if (state.entities.length - 1 + parts.length > WORLD_MAX_THINGS)
@@ -227,6 +226,8 @@ export function decideDamage(
       });
     }
     const uses = (tool.damage?.uses ?? 0) + 1;
+    if (!Number.isSafeInteger(uses))
+      return refuse("too-many-uses", "That tool has reached its use limit.");
     const worn = { ...tool, damage: { ...tool.damage, cause, uses } };
     replace(worn);
     return strain(worn, wearSteps(weight, uses), "wear");
@@ -259,7 +260,7 @@ export function decideDamage(
       }
     }
   }
-  const ordered = settlingOrder(structure);
+  const ordered = settlingOrder(state.structure ?? []);
   const held = new Set<string>(possessions.map((p) => p.objectId));
   const standing = (id: string) => {
     const t = get(id);
@@ -335,7 +336,7 @@ export function perceiveDamage(
 ) {
   if (change.to !== "broken" && change.to !== "fallen") return [];
   // The resolver needs the target at the source. A break has already removed it.
-  const origin = change.to === "broken" ? {...before, revision:state.revision} : state;
+  const origin = change.to === "broken" ? { ...before, revision: state.revision } : state;
   return perceiveVisitorDeed(
     origin,
     {

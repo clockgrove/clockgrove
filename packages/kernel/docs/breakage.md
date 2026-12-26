@@ -1,7 +1,7 @@
 # Breakage in a living world
 
 `decideDamage` decides one visitor event on a locked world and its possessions. Pass the installed map,
-the initiating event id and any validated support graph in declaration order. A hit or mend needs a
+and the initiating event id. World state holds the bounded support graph in declaration order. A hit or mend needs a
 held tool and distinct reachable things. Pickup, drop and placement go through the ordinary mobility
 decision. Commit the result only on success. In a shared world supply the map with ownership and
 consent installed. The entire cascade needs permission, including the tool when it wears, the
@@ -24,7 +24,7 @@ A full world refuses a break that cannot fit.
 ## Reading the result
 
 Apply `withDamage` to a fresh visitor map after naming amounts to expose live facts and pieces.
-For each recorded break or collapse, `perceiveDamage` takes the record's own identity and the state
-at the event. The ordinary perception rules prefer sight in the light, then sound, once per witness.
+For each recorded break or collapse, `perceiveDamage` takes the record's own identity and the states
+before and after the event. The ordinary perception rules prefer sight in the light, then sound, once per witness.
 
 [word-budget]: # (53)

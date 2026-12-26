@@ -1,10 +1,50 @@
 import { z } from "zod";
 import { materialQuantitySchema } from "../components/catalog/index.js";
-import { FACT_SIZES } from "../matter.js";
+import { FACT_SIZES, PART_KINDS, STRUCTURE_PARTS, type StructurePart } from "../matter.js";
 import type { WorldSection } from "../section.js";
 import { validateOwnedPart } from "../state-checks.js";
 
-const event = z.string().trim().min(1);
+const event = z
+  .string()
+  .min(1)
+  .refine((id) => id === id.trim());
+const supports = z
+  .array(event)
+  .max(STRUCTURE_PARTS)
+  .refine((ids) => new Set(ids).size === ids.length)
+  .readonly();
+const structure = z
+  .array(
+    z
+      .strictObject({
+        id: event,
+        part: z.enum(PART_KINDS),
+        bears: materialQuantitySchema,
+        restsOn: supports,
+        joinedTo: supports,
+      })
+      .readonly(),
+  )
+  .min(1)
+  .max(STRUCTURE_PARTS)
+  .refine((parts) => {
+    // Lost parts stay in the graph so a fall can follow the supports to the ground.
+    const remaining = new Map(parts.map((p) => [p.id, p]));
+    if (remaining.size !== parts.length) return false;
+    const grounded = new Set<string>();
+    while (remaining.size) {
+      const before = remaining.size;
+      for (const [id, part] of remaining) {
+        if ([...part.restsOn, ...part.joinedTo].every((key) => grounded.has(key))) {
+          grounded.add(id);
+          remaining.delete(id);
+        }
+      }
+      if (remaining.size === before) return false;
+    }
+    return true;
+  }, "Support must lead to ground through known parts")
+  .readonly();
 const damage = z
   .strictObject({
     cause: event,
@@ -30,10 +70,13 @@ const damage = z
 
 declare module "../section.js" {
   interface WorldSections {
-    damage: { thing: "damage" };
+    damage: { thing: "damage"; state: "structure"; command: "structure" };
   }
 }
 declare module "../world.js" {
+  interface WorldState {
+    readonly structure?: readonly StructurePart[];
+  }
   interface WorldEntity {
     readonly damage?: z.infer<typeof damage>;
   }
@@ -41,6 +84,12 @@ declare module "../world.js" {
 
 export const damageSection: WorldSection<"damage"> = {
   id: "damage",
+  state: {
+    structure: {
+      check: (state) => validateOwnedPart(state.structure, structure.parse),
+      decode: (value) => structure.parse(value),
+    },
+  },
   thing: {
     damage: {
       check: (thing) => validateOwnedPart(thing.damage, damage.parse),
