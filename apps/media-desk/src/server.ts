@@ -7,6 +7,7 @@ import type { ReadableStream as WebStream } from "node:stream/web";
 import { type Desk, MAX_BYTES, type PassHolder } from "./desk.js";
 import { notebookBoard } from "./picture/board.js";
 import type { Paintings, Pictures, Sounds, WhyStrips } from "./picture/index.js";
+import { pendingRadio } from "./radio/pending.js";
 import type { Radio } from "./radio/play.js";
 import { REFUSAL_STATUS, type Refusal } from "./refusals.js";
 
@@ -166,6 +167,7 @@ export function createDeskServer(
     options.ownerToken.trim().length < MIN_OWNER_TOKEN_LENGTH
   )
     throw new Error(`The owner token must be at least ${MIN_OWNER_TOKEN_LENGTH} characters`);
+  const pending = pendingRadio();
   const ownerDigest = digest(options.ownerToken);
   const isOwner = (request: IncomingMessage) => {
     const presented = bearer(request);
@@ -383,6 +385,13 @@ export function createDeskServer(
     const gone = new AbortController();
     response.on("close", () => gone.abort());
     const asked = { answer: body.answer, world: body.world, before: body.before };
+    if (!alone && (body.defer === true || typeof body.clip === "string")) {
+      const result =
+        typeof body.clip === "string"
+          ? pending.collect(passHolder, body.clip)
+          : await pending.start(plays, passHolder, asked);
+      return send(response, result.status, result.body);
+    }
     const made =
       alone && body.memory !== undefined
         ? Object.keys(body).length === 1

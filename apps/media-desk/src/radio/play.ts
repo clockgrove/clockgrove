@@ -393,7 +393,11 @@ export function createRadio(deps: RadioDeps): Radio {
       const words = turn.lines.map(({ text }) => text).filter((text) => text.trim() !== "");
       const unsent = (why: Unsent): Played => ({ sent: false, why, words });
       const wants = wantsOf(turn, radio, script);
-      if (script.length === 0 && !wants.some(({ role }) => role === "effect"))
+      if (
+        script.length === 0 &&
+        turn.heard.length === 0 &&
+        !wants.some(({ role }) => role === "effect")
+      )
         return unsent("quiet");
       const moment = sha256(
         JSON.stringify([holder.world, holder.holder, turn.moment, script, wants, lookDigest]),
@@ -420,6 +424,8 @@ export function createRadio(deps: RadioDeps): Radio {
       }
       if (sounds === "budget") return unsent("budget");
       const { had } = sounds;
+      if (!script.length && turn.heard.length && had.length !== wants.length)
+        return failed("failed");
       const spoken =
         script.length === 0
           ? { ok: true as const, value: [] }
