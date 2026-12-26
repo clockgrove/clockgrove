@@ -18,7 +18,7 @@ import { type DamageAct, decideDamage, perceiveDamage } from "../src/visitor/dam
 import { withDamage } from "../src/visitor/damage-matter.js";
 import { visitorFact } from "../src/visitor/loads.js";
 import type { InstalledMap, MobilityState } from "../src/visitor/possessions.js";
-import { executeWorldKernel } from "../src/world.js";
+import { checkWorldInvariants, executeWorldKernel } from "../src/world.js";
 import {
   climber,
   movementInput,
@@ -398,12 +398,24 @@ it("lands on the lost post across events and witnesses the fall from both rooms"
     ["post.heap", "post.piece-1", "post.piece-2"].map((id) => ({ ...claims[0], id })),
   );
   const before = createWorldState(lost.state);
+  const payload = startPayload("witness", toAnchor("trash-front"));
   const next = movementInput(
     { ...fixture, partition: { ...fixture.partition, state: before } },
     "movement.start",
-    startPayload("witness", toAnchor("trash-front")),
+    payload,
   );
-  expect(executeWorldKernel(next, { mode: "test" })).toMatchObject({ ok: true });
+  const outcome = executeWorldKernel(next, { mode: "test" });
+  if (!outcome.ok) throw new Error(outcome.error.code);
+  expect(
+    checkWorldInvariants(
+      before,
+      outcome.result.state,
+      outcome.result.events,
+      "movement.start",
+      fixture.pack.pack.policy,
+      payload,
+    ),
+  ).toBeUndefined();
   const result = decide({ ...lost, state: before }, hit(chair), "collapse");
   if (!result.ok) throw new Error(result.reason);
   const after = createWorldState(result.state);
