@@ -1774,6 +1774,7 @@ export interface OpeningCause {
   readonly simulationTime: string;
   readonly call: number;
   readonly actor?: string;
+  readonly target?: string;
   readonly root?: string;
   readonly rule?: {
     readonly id: string;
@@ -1786,15 +1787,21 @@ export interface OpeningCause {
 
 function decodeOpeningCause(value: unknown, path: string): OpeningCause {
   const v = record(value, path);
-  exactKeys(v, ["eventId", "type", "simulationTime", "call"], ["actor", "root", "rule"], path);
+  exactKeys(
+    v,
+    ["eventId", "type", "simulationTime", "call"],
+    ["actor", "target", "root", "rule"],
+    path,
+  );
   const r = v.rule === undefined ? undefined : record(v.rule, path + ".rule");
   if (r) exactKeys(r, ["id", "commandId", "trigger", "key"], ["source"], path + ".rule");
   return {
     eventId: decodeOpaqueId(v.eventId, "EventId"),
     type: string(v.type, path + ".type"),
-    simulationTime: string(v.simulationTime, path + ".simulationTime"),
+    simulationTime: observationUnsigned(v.simulationTime, path + ".simulationTime"),
     call: nonNegativeInteger(v.call, path + ".call"),
     ...(v.actor !== undefined && { actor: string(v.actor, path + ".actor") }),
+    ...(v.target !== undefined && { target: string(v.target, path + ".target") }),
     ...(v.root !== undefined && { root: string(v.root, path + ".root") }),
     ...(r && {
       rule: {
@@ -2097,8 +2104,10 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
     spaceId: v.spaceId,
     commandId: v.commandId,
   });
+  if (v.opening !== undefined && v.counterfactual !== undefined)
+    throw new ContractDecodeError("why.opening", "opening and preview evidence are separate");
   const disclosure =
-    v.opening !== undefined && v.counterfactual === undefined
+    v.opening !== undefined
       ? {
           privacyClass: literal(v.privacyClass, ["operator_evidence"] as const, "why.privacyClass"),
           opening: array(v.opening, "why.opening", decodeOpeningCause),

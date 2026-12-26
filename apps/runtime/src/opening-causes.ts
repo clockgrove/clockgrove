@@ -5,18 +5,12 @@ import {
   WORLD_GENESIS_CREATED,
 } from "@clockgrove/application";
 import { decodeOpaqueId, type EventId, type OpeningCause } from "@clockgrove/contracts";
+import { type WorldEvent, worldEventRole } from "@clockgrove/domain";
 import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
 import type { RuntimeScope } from "./types.js";
 
 interface RecordedRun {
-  events: readonly {
-    eventId: string;
-    call: number;
-    type: string;
-    simulationTime: bigint;
-    ruleFiringId?: string;
-    attribution?: { effectiveActorId?: string; causalRootActionId?: string };
-  }[];
+  events: readonly (WorldEvent & { eventId: string; call: number; ruleFiringId?: string })[];
   rules: {
     firings?: readonly {
       firingId: string;
@@ -55,14 +49,18 @@ export async function openingCauses(
   const id = (event: string) => decodeOpaqueId(`opening:${scope.worldId}:${event}`, "EventId");
   const opening = run.events.map((event): OpeningCause => {
     const firing = event.ruleFiringId ? firings.get(event.ruleFiringId) : undefined;
-    const actor = event.attribution?.effectiveActorId;
-    const root = event.attribution?.causalRootActionId;
+    const actor = worldEventRole(event, "actor") ?? event.attribution.effectiveActorId;
+    const target = worldEventRole(event, "target");
+    const root = event.attribution.causalRootActionId;
+    const trigger = firing?.trigger;
+    const parent = trigger?.kind === "event" ? trigger.key : trigger?.perceived?.eventId;
     return {
       eventId: id(event.eventId),
       type: event.type,
       simulationTime: event.simulationTime.toString(),
       call: event.call,
       ...(actor && { actor }),
+      ...(target && { target }),
       ...(root && { root }),
       ...(firing && {
         rule: {
@@ -70,7 +68,7 @@ export async function openingCauses(
           commandId: firing.commandId,
           trigger: firing.trigger.kind,
           key: firing.trigger.key,
-          ...(firing.trigger.perceived && { source: id(firing.trigger.perceived.eventId) }),
+          ...(parent && { source: id(parent) }),
         },
       }),
     };

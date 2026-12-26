@@ -104,7 +104,11 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
         }),
       );
       const drink = page.opening.find((e) => e.type === "resource.consumed")!;
-      expect(drink.simulationTime).toBe("9000");
+      expect(drink).toMatchObject({
+        simulationTime: "9000",
+        actor: "mirror-room.witness",
+        target: "mirror-room.weights",
+      });
       const why = (credential: string, entry: object) =>
         post("/v1/runtime/why", { version: 1, ...scope, ...entry }, credential);
       const source = { eventId: drink.eventId };
@@ -116,6 +120,7 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
       );
       expect(chain.status).toBe(200);
       expect(decodeCanonicalNode(await chain.json())).toMatchObject({ opening: page.opening });
+      expect((await why(owner, { eventId: drink.eventId + "-unknown" })).status).toBe(404);
       for (const entry of [source, birth]) {
         const response = await why(owner, entry);
         expect(response.status).toBe(200);
