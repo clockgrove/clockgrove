@@ -8,10 +8,10 @@ Code: `packages/application/src/world-start.ts`, `packages/persistence/src/postg
 ## Birth
 
 `preparePackBirth` takes a seeded pack once. `startWorld` then bears a world in one transaction, for a
-case ID the caller names. It has the first state and events `provisionWorld` gives that pack, under
-IDs of its own, which derive from the tenant and the case (`renameBirth`). Only the IDs the genesis
-minted are replaced, never text of the pack that looks like one. The same case answers with
-the same world; with another person or pack it is refused.
+case ID the caller names. Without an opening it has the first state and events `provisionWorld`
+gives that pack. Each world has IDs of its own, derived from the tenant and case (`renameBirth`).
+The replacement set includes genesis IDs and generated schedule IDs still present at arrival.
+The same case answers with the same world. Another person or pack is refused.
 
 A birth takes 13 round trips, whatever the pack's size and whether or not it has private cognition.
 The first birth of a pack version takes two more, to store the pack's resources, birth state and
