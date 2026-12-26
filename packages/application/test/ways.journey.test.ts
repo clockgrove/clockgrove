@@ -2,7 +2,16 @@
 // test-seconds: 3
 // test-claim: Pry up a floor, hear and see through it, lay a load-limited ramp, lead a dog and block the span with a cart.
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { heardStandingSounds, sensesOf, visitorDark, visitorsOf } from "@clockgrove/kernel";
+import {
+  heardStandingSounds,
+  sensesOf,
+  standingSoundChanges,
+  standingSoundHeard,
+  thingsOf,
+  versionOf,
+  visitorDark,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { lighthouseSource } from "../../simulator/test/fixtures/winnability.js";
 import { living } from "./living-lighthouse.js";
@@ -129,10 +138,33 @@ it("opens a floor, builds a ramp for a dog and tips a cart across it", async () 
     heardStandingSounds(world.policy, store, new Set(), world.state()).map((s) => s.exit),
   ];
   expect(senses()).toEqual([true, []]);
+  const covered = thingsOf(versionOf(world.state()));
+  const pulse = {
+    ...world.policy,
+    standingSounds: [{ ...world.policy.standingSounds![0]!, spaceId: store, silentWhenLit: true }],
+  };
+  const command = decodeOpaqueId("light", "CommandId");
+  const listeners = new Map([[world.body("ada")!.personaId, store]]);
+  const burning = new Set([hall]);
+  expect(
+    standingSoundChanges(pulse, command, listeners, new Set(), burning, {
+      before: covered,
+      after: covered,
+    }),
+  ).toEqual([]);
+  expect(standingSoundHeard(world.policy, "wind", store, covered)).toBeUndefined();
   expect((await move("east")).code).toBe("fastened");
   const forced = await ok(act("force", { target: "east", toolId: hammer }));
   expect(forced[0]?.payload).toMatchObject({ outcome: "forced", displaced: [first, second] });
   expect(senses()).toEqual([false, ["west"]]);
+  const opened = thingsOf(versionOf(world.state()));
+  expect(
+    standingSoundChanges(pulse, command, listeners, burning, burning, {
+      before: covered,
+      after: opened,
+    }).map((change) => change.kind),
+  ).toEqual(["sound-stopped"]);
+  expect(standingSoundHeard(world.policy, "wind", store, opened)?.exit).toBe("west");
   await ok(move("east"));
   await ok(move("west"));
   await ok(hand("pickup", first));
