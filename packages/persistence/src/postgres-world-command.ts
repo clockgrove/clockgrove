@@ -688,7 +688,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             request,
             caller,
             visitorPolicy,
-            passes || standing.length > 0,
+            passes || standing.length > 0 || (caller !== undefined && clockPolicy.time === "play"),
           );
           const holds = readsPossessions(request.command) || learning?.possessions || passes;
           let visiting: Partial<LockedPartitionState> = {};

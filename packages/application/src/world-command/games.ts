@@ -101,8 +101,12 @@ export function withoutGames<
       if (!isRecord(change) || change.reason !== visitorCommand) return [];
       if (change.clockPolicy === undefined) return [event];
       const policy = decodeCanonicalNode(change.clockPolicy);
-      if (!isRecord(policy) || (!("shared" in policy) && !("skip" in policy))) return [event];
-      const { shared: _shared, skip: _skip, ...visible } = policy;
+      if (
+        !isRecord(policy) ||
+        (!("shared" in policy) && !("skip" in policy) && !("reports" in policy))
+      )
+        return [event];
+      const { shared: _shared, skip: _skip, reports: _reports, ...visible } = policy;
       const payload = { ...change, clockPolicy: encodeCanonicalNode(visible) };
       return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
     }
@@ -336,6 +340,7 @@ export function withGames(
   const next =
     commit?.state ?? encodePartitionState({ ...after!, state: { ...after!.state, ...header } });
   const ended = settled.facts.some(({ action }) => action === "game-ended");
+  const { reports: _reports, skip: _skip, shared: _shared, ...visibleClock } = clockPolicy ?? {};
   const result = act.stableResult as Readonly<Record<string, unknown>>;
   // `eventCount` stays the act's own: its receipt never says that a game elsewhere went on or ended.
   return {
@@ -350,7 +355,7 @@ export function withGames(
       simulationTime: next.simulationTime.toString(),
       stateHash: next.stateHash,
       // A clock control answers with the policy it leaves.
-      ...(clockPolicy && act.clockPolicy && { clockPolicy: encodeCanonicalNode(clockPolicy) }),
+      ...(clockPolicy && act.clockPolicy && { clockPolicy: encodeCanonicalNode(visibleClock) }),
     },
     projectionDelta: {
       fromRevision: locked.revision.toString(),

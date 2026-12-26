@@ -358,7 +358,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (value?.status === "committed") {
       const committed = { value, events: list(result?.events), plain };
       const said: Fields = Object.assign(
-        {},
+        {
+          ...(value.others !== undefined && {
+            others: value.others,
+            clockChanges: value.clockChanges,
+          }),
+          ...(value.steppedOutBy !== undefined && { steppedOutBy: value.steppedOutBy }),
+        },
         ...guestFamilies.map((family) => family.answered?.(committed)),
       );
       return said.status === "refused"

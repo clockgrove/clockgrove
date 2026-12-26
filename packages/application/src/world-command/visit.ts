@@ -5,9 +5,11 @@ import type {
   WorldBehaviorPack,
   WorldState,
 } from "@clockgrove/domain";
+import { visitorKey } from "@clockgrove/domain";
 import {
   liftingPersonas,
   type PlaceSeeds,
+  returnBody,
   type VisitorSenses,
   visitorDark,
   visitorStops,
@@ -69,6 +71,13 @@ export function visitorPlace(
   world: CommandWorld,
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
+  if (
+    locked.players?.some(
+      (p) =>
+        p.steppedOut && p.worldMembershipId === request.authorityDecision.inputs.worldMembershipId,
+    )
+  )
+    return undefined;
   const personaId = request.authorityDecision.inputs.personaId!;
   const anchor = locked.visitorAnchor ?? undefined;
   // An act that carries another reads what that one reads.
@@ -127,6 +136,24 @@ export function runVisit(
   standing?: { visitor: VisitorIdentity; offset: number; roles: readonly string[] },
 ): WorldCommandAppend {
   const { family } = admitted;
+  const player = {
+    principalId: request.authorization.principalId,
+    worldMembershipId: request.authorityDecision.inputs.worldMembershipId!,
+    personaId: request.authorityDecision.inputs.personaId!,
+  };
+  const returning =
+    !standing && locked.players?.find((p) => visitorKey(p) === visitorKey(player))?.steppedOut;
+  if (returning) {
+    state = returnBody(state, player);
+    if (returning.returnTo)
+      locked = {
+        ...locked,
+        visitorListeners: [
+          ...(locked.visitorListeners ?? []),
+          { ...player, spaceId: returning.returnTo },
+        ],
+      };
+  }
   if (from !== undefined && locked.visitorAnchor && locked.visitorAnchor !== from)
     return {
       ...refused({
@@ -175,7 +202,7 @@ export function runVisit(
       ...(standing && { standingRoles: standing.roles }),
       commandId,
       attribution,
-      eventId: controlEventId(request),
+      eventId: controlEventId(request, returning ? 1 : 0),
       referee,
       perception,
       offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),
@@ -189,6 +216,7 @@ export function runVisit(
             visitorSpaceId: spaceId,
             simulationTime: state.simulationTime,
             ...record,
+            ...(returning && { returning: true }),
           },
           standing?.offset,
         ),
@@ -207,7 +235,7 @@ export function runVisit(
     : act;
   // A response happens during the triggering step, without advancing the clock again.
   if (standing) return family.run(sent, decided);
-  return takingTime(
+  const answer = takingTime(
     request,
     locked,
     installed.policy,
@@ -216,6 +244,26 @@ export function runVisit(
     carried?.command ?? request.command,
     family.run(sent, decided),
   );
+  if (locked.clockPolicy?.time !== "play" || !locked.players) return answer;
+  const key = visitorKey(player);
+  const others = locked.players
+    .filter((p) => visitorKey(p) !== key)
+    .map((p) => ({
+      personaId: p.personaId,
+      ...(p.steppedOut && { steppedOut: p.steppedOut.mode }),
+    }));
+  const changes = locked.clockPolicy.reports?.find((r) => r.player === key)?.changes ?? [];
+  const clockChanges = changes.map(({ act, elapsedMs }) => ({ act, elapsedMs: String(elapsedMs) }));
+  const declaredBy = returning && returning.declaredBy;
+  return {
+    ...answer,
+    stableResult: {
+      ...(answer.stableResult as object),
+      others,
+      clockChanges,
+      ...(declaredBy && answer.outcome === "committed" && { steppedOutBy: declaredBy }),
+    },
+  };
 }
 
 /** An act its family declines before it runs, with the denial the journal keeps of it. */

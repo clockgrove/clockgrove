@@ -20,6 +20,9 @@ export interface VisitorReceipt {
   readonly revision: string;
   readonly simulationTime: string;
   readonly complete: boolean;
+  readonly others?: readonly { personaId: string; steppedOut?: "live" | "follow" | "out" }[];
+  readonly clockChanges?: readonly { act: string; elapsedMs: string }[];
+  readonly steppedOutBy?: string;
   readonly waitingFor?: readonly string[];
   readonly allowSkip?: boolean;
   readonly waited?: Readonly<{
@@ -185,6 +188,27 @@ export function decodeVisitorCommandResult(
     return {
       status: "committed",
       ...(value.allowSkip !== undefined && { allowSkip: value.allowSkip }),
+      ...(value.others !== undefined && {
+        others: array(value.others, "others", (item) => {
+          const other = record(item, "other");
+          const personaId = decodeOpaqueId(other.personaId, "WorldPersonaId");
+          const mode = other.steppedOut;
+          if (mode === undefined) return { personaId };
+          if (mode !== "live" && mode !== "out" && mode !== "follow")
+            throw new ContractDecodeError("steppedOut", "unknown body mode");
+          return { personaId, steppedOut: mode } as const;
+        }),
+        clockChanges: array(value.clockChanges, "clockChanges", (item) => {
+          const change = record(item, "change");
+          return {
+            act: string(change.act, "act"),
+            elapsedMs: decimal(change.elapsedMs, "elapsedMs"),
+          };
+        }),
+      }),
+      ...(value.steppedOutBy !== undefined && {
+        steppedOutBy: decodeOpaqueId(value.steppedOutBy, "WorldPersonaId"),
+      }),
       ...(value.waitingFor !== undefined && {
         waitingFor: array(value.waitingFor, "waitingFor", (id) =>
           decodeOpaqueId(id, "WorldPersonaId"),
@@ -242,6 +266,7 @@ export type AskedAction =
   | { kind: "use"; toolId: string; targetId: string; use: ObjectUse };
 
 export type VisitorAction =
+  | { kind: "stand"; stepOut: true; peer?: string; follow?: string }
   | { kind: "join"; allowSkip?: boolean }
   | { kind: "wait"; allowSkip: boolean }
   | { kind: "wait"; minutes?: number; until?: string }

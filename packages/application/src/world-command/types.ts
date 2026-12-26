@@ -20,6 +20,7 @@ import {
 import {
   type GameTable,
   MAX_SCRIPTED_ENTRIES,
+  type VisitorBody,
   type WorldBehaviorPack,
   type WorldEntity,
 } from "@clockgrove/domain";
@@ -104,6 +105,8 @@ export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
 export interface LockedPartitionState {
   readonly warningActHash?: string;
   readonly visitorSenses?: Settlement["senses"];
+  /** Authorized players, including those whose bodies are temporarily out of play. */
+  readonly players?: readonly VisitorBody[];
   readonly visitorListeners?: Settlement["listeners"];
   readonly utilityAnswer?: unknown;
   readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };

@@ -46,6 +46,7 @@ export interface VisitorBody extends VisitorIdentity {
     readonly cause: EventId;
     readonly mode: "live" | "out" | "follow";
     readonly returnTo?: SpaceId;
+    readonly declaredBy?: WorldPersonaId;
   };
   /** Null while out of play or once they left the world, until they join again. */
   readonly spaceId: SpaceId | null;
@@ -105,6 +106,7 @@ const visitorBodySchema = z.strictObject({
       cause: id,
       mode: z.enum(["live", "out", "follow"]),
       returnTo: id.optional(),
+      declaredBy: id.optional(),
     })
     .optional(),
   standing: standingAct.optional(),
