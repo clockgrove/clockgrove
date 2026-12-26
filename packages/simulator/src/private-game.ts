@@ -894,8 +894,10 @@ export interface SoundExplanation {
   readonly sound?: string;
   /** The exit it was heard through, as `heard` gives it; absent when it is in the hearer's room. */
   readonly exit?: string;
-  readonly distanceM?: number;
 }
+
+/** Mix distance belongs to the listener's answer, never to stored turn state. */
+type HeardChange = SoundExplanation & Pick<HeardSound, "distanceM">;
 
 /** One position of a game's shared world, with each visitor's place in it. */
 interface Turn extends MobilityState {
@@ -1153,13 +1155,13 @@ export interface GameAnswer extends Guest {
     readonly left: number;
     readonly capacity: number;
   };
-  readonly changes?: readonly SoundExplanation[];
+  readonly changes?: readonly HeardChange[];
   /**
    * The sound changes others' actions made this visitor hear since their own action before this
    * answer's, in order, as `whySounds()` gives them. In a game played in rounds it goes back a
    * round of orders and has their own too, because a settled round is read, not answered.
    */
-  readonly heardSince?: readonly SoundExplanation[];
+  readonly heardSince?: readonly HeardChange[];
   readonly found?: readonly {
     readonly id: ObjectId;
     readonly name: string;
@@ -1290,7 +1292,7 @@ export interface PrivateGameSession {
   hintScreen?(): HintScreen | undefined;
   hintCosts(): { cause: number; cost: number }[];
   history(): { entry: GameEvent; place: string | undefined }[];
-  whySounds(): SoundExplanation[];
+  whySounds(): HeardChange[];
   snapshot(): PrivateGameSnapshot;
   /**
    * For the host only, never a visitor: the game's world as it stands, one row per thing, and the
@@ -3828,17 +3830,28 @@ export function createPrivateGameWorld(
       return { pieces, others: counted.map(({ id, name, count }) => ({ id, name, count })) };
     }
     /** These turns' sound changes as this visitor heard them, in their own positions. */
-    function heardIn(span: readonly Turn[]): SoundExplanation[] {
-      const mine = span.flatMap(({ heard }) =>
-        heard.filter((hearing) => hearing.guestId === guestId),
+    function heardIn(span: readonly Turn[]): HeardChange[] {
+      const mine = span.flatMap(({ heard, state }) =>
+        heard
+          .filter((hearing) => hearing.guestId === guestId)
+          .map(({ change }) => ({ change, state })),
       );
       if (!mine.length) return [];
       const { at } = ownJournal(journal, guestId);
-      return mine.map(({ change: { act, ...change } }) => {
+      return mine.map(({ state, change: { act, ...change } }) => {
+        // Use the journal position before translating it to this guest's numbering.
+        // The source may have moved since the listener heard it.
+        const event = journal[change.position - 1];
+        const distanceM =
+          event?.kind === "hearing"
+            ? standingSoundHeard(policy, event.hearing.soundId, event.hearing.spaceId, state)
+                ?.distanceM
+            : undefined;
         // Another visitor's action is not the hearer's to know: only what they heard.
         const cause = at(change.cause);
         return {
           ...change,
+          ...(distanceM === undefined ? {} : { distanceM }),
           cause: cause ?? at(change.position)!,
           ...(cause !== undefined && { act }),
           position: at(change.position)!,
@@ -3856,7 +3869,7 @@ export function createPrivateGameWorld(
     function read(
       refusal?: Refusal,
       found?: GameAnswer["found"],
-      changes?: readonly SoundExplanation[],
+      changes?: readonly HeardChange[],
       ruling?: RefereeAnswer,
       speech?: readonly PrivateGameSpeech[],
     ): GameAnswer {
@@ -7680,7 +7693,7 @@ export function createPrivateGameWorld(
           tired = changed;
         }
       }
-      const changes: SoundExplanation[] = [];
+      const changes: HeardChange[] = [];
       const heard: Turn["heard"][number][] = [];
       const echoes: NonNullable<Turn["echoes"]>[number][] = [];
       if (hasSounds) {
@@ -7721,12 +7734,12 @@ export function createPrivateGameWorld(
             act: kind,
             position,
             sound,
-            ...(distanceM === undefined ? {} : { distanceM }),
             ...(exit === undefined ? {} : { exit }),
           };
           const listener = members.find((member) => member.personaId === hearing.personaId)!;
           heard.push({ guestId: listener.guestId, change });
-          if (listener.guestId === guestId) changes.push(change);
+          if (listener.guestId === guestId)
+            changes.push(distanceM === undefined ? change : { ...change, distanceM });
           // A sound change is the actor's doing: its cause is the actor's own hearing of it, or
           // the action when the actor was out of range.
           const own = listener.guestId === guestId;
