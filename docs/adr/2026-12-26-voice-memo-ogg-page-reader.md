@@ -1,7 +1,12 @@
-# Our own check for joined Ogg recordings
+# ADR: The runtime checks for joined Ogg recordings itself
 
-- Status: accepted
-- Date: 2026-12-26
+**Status:** Accepted
+
+**Date:** December 26, 2026
+
+**Applies to:** implementation Wave 9 (voice memo check, #2407)
+
+---
 
 ## Context
 
@@ -9,6 +14,12 @@ A voice memo must be one recording. Ogg lets recordings follow each other in one
 file). `music-metadata` 13.6, which reads our voice memos, adds their lengths together and reports
 one track, with no warning and no option to refuse them. Without a length it reads only the start of
 the file, so it can't be asked that way either.
+
+## Alternatives
+
+- `music-metadata` 13.3 stopped after the first recording, so the bytes left over gave a second one
+  away. Staying on it would keep the check working only until the next update.
+- A second Ogg library would read the whole file again to answer one question.
 
 ## Decision
 
