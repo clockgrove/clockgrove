@@ -500,7 +500,7 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
           WHERE table_schema LIKE 'clockgrove%' AND table_type='BASE TABLE'`),
       ) as string[];
       const known: Record<string, string> = {
-        "clockgrove.events": "event_type<>'visitor.holding'",
+        "clockgrove.journal_events": "event_type<>'visitor.holding'",
       };
       const holds = await sql(
         tables
