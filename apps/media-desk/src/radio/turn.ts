@@ -10,8 +10,8 @@ export interface TurnLine {
   readonly speaker?: { readonly name: string; readonly kind: "visitor" | "inhabitant" };
   readonly change?: {
     readonly sound?: string;
-    /** The exit it was heard through; absent when it is where the visitor is. */
     readonly distanceM?: number;
+    /** The exit it was heard through; absent when it is where the visitor is. */
     readonly exit?: string;
     readonly kind: "sound-stopped" | "sound-returned";
   };

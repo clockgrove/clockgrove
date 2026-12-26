@@ -695,8 +695,8 @@ export interface VisitorHeard {
   readonly spaceId: SpaceId;
   /** The pack's own id of the sound, which no player is shown. */
   readonly soundId: string;
-  /** The exit it was heard through then, where the journal recorded one. */
   readonly distanceM?: number;
+  /** The exit it was heard through then, where the journal recorded one. */
   readonly exit: string | undefined;
 }
 

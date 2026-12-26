@@ -87,8 +87,8 @@ export interface HeardSound {
   readonly sound: string;
   /** Exactly what `audibleStandingSounds` gives for it. */
   readonly text: string;
-  /** The first exit on the shortest open route towards a source in another room. */
   readonly distanceM?: number;
+  /** The first exit on the shortest open route towards a source in another room. */
   readonly exit?: string;
 }
 

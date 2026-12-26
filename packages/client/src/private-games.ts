@@ -615,6 +615,8 @@ function knowHowCause(value: unknown, path: string) {
   }
 }
 
+export const decodeMixDistance = positiveInteger;
+
 /** A standing sound as heard from a place: by its description, with the exit it comes through. */
 export const decodeHeardSound = fields(
   { sound: string, text: string },

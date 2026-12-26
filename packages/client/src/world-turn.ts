@@ -2,13 +2,17 @@
 // them: their look after the turn, and what they perceived since the one before.
 import {
   ContractDecodeError,
-  nonNegativeInteger,
   record,
   type ScenePerception,
   string,
 } from "@clockgrove/contracts/client";
 import { choice, type Decode, type Fields, fieldsAt, list, yes } from "./decode.js";
-import { decodeHeardSound, decodePerformed, decodePrivateGamePerson } from "./private-games.js";
+import {
+  decodeHeardSound,
+  decodeMixDistance,
+  decodePerformed,
+  decodePrivateGamePerson,
+} from "./private-games.js";
 
 import type { VisitorAction, VisitorCommandResult } from "./visitor-commands.js";
 
@@ -61,7 +65,7 @@ const look = lenient(
     soundChanges: list(
       lenient(
         { kind: soundChange, text: string, cause: string, act: string, eventId: string },
-        { sound: string, exit: string, distanceM: nonNegativeInteger },
+        { sound: string, exit: string, distanceM: decodeMixDistance },
       ),
     ),
   },
@@ -158,7 +162,7 @@ export const decodeWorldTurnRecord = fields(
           speaker: fields({ name: string, kind: choice("visitor", "inhabitant") }),
           change: fields(
             { kind: soundChange },
-            { sound: string, exit: string, distanceM: nonNegativeInteger },
+            { sound: string, exit: string, distanceM: decodeMixDistance },
           ),
         },
       ),

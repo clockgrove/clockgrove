@@ -96,6 +96,7 @@ it("mixes at the distance of the listener's own hearing", async () => {
         sampleRate: 24000,
         loudness: { target: -40, tolerance: 1, truePeakCeiling: -1, encoderHeadroom: 1 },
       },
+      { signal: new AbortController().signal },
     );
     gains.push(measured.provenance.gainDb);
     expect(JSON.stringify(body.transcript)).not.toContain("private-source");
@@ -126,6 +127,19 @@ it("names directions in words and keeps vertical and front/back sounds centered"
 
 it("plays successful acts by handle and way, charging nothing for an unmapped act", async () => {
   const play = await cave();
+  let before = play();
+  const route = [take, go("mouth"), light, light, go("seep"), out].map(play);
+  const touch = play({ kind: "touch" });
+  const stone = decodeOpaqueId(touch.found?.[0]?.id, "ObjectId");
+  const plain = play({ kind: "pickup", objectId: stone });
+  play(go("mouth"));
+  const home = play(go("hut"));
+  const placed = play({
+    kind: "put",
+    objectId: stone,
+    containerId: decodeOpaqueId("cave.shelf", "ObjectId"),
+  });
+  expect(placed.performed).toEqual({ kind: "put", target: stone });
   const { post, mixes, calls } = await radioDesk({
     radio: {
       ...RADIO,
@@ -133,35 +147,27 @@ it("plays successful acts by handle and way, charging nothing for an unmapped ac
         pickup: { [lamp]: "door" },
         light: { [lamp]: "water" },
         extinguish: { [lamp]: "wind" },
-        put: { cup: "door" },
+        put: { [stone]: "door" },
       },
       ways: { seep: "water" },
     },
   });
-  let before = play();
-  const step = async (action: GameAction) => {
-    const now = play(action);
+  const effects = [];
+  for (const now of route) {
     const { body } = await post("/radio", { answer: now, before });
-    expect(body).toMatchObject({ sent: true });
+    expect(body.sent).toBe(true);
+    effects.push(
+      body.transcript
+        .filter((line: { name?: string }) => line.name && line.name !== "Made by AI.")
+        .map((line: { name: string }) => line.name),
+    );
     before = now;
-    return body.transcript
-      ?.filter((line: { name?: string }) => line.name && line.name !== "Made by AI.")
-      .map((line: { name: string }) => line.name);
-  };
-  expect(await step(take)).toEqual(["door."]);
-  expect(await step(go("mouth"))).toEqual(["Footsteps."]);
-  expect(await step(light)).toEqual(["water."]);
-  expect(await step(light)).toEqual([]);
-  expect(await step(go("seep"))).toEqual(["Movement."]);
-  expect(await step(out)).toEqual(["wind."]);
+  }
+  expect(effects).toEqual([["door."], ["Footsteps."], ["water."], [], ["Movement."], ["wind."]]);
   const count = calls.length;
-  const plain = answer(7, "Hall", { performed: { kind: "pickup", target: "stone" } });
-  expect((await post("/radio", { answer: plain, before: answer(6, "Hall") })).body.why).toBe(
-    "quiet",
-  );
+  expect((await post("/radio", { answer: plain, before: touch })).body.why).toBe("quiet");
   expect(calls).toHaveLength(count);
-  const placed = answer(8, "Hall", { performed: { kind: "put", target: "cup" } });
-  expect((await post("/radio", { answer: placed, before: plain })).body.sent).toBe(true);
+  expect((await post("/radio", { answer: placed, before: home })).body.sent).toBe(true);
   expect(mixes.at(-1)!.parts).toMatchObject([{ role: "effect", name: "door." }]);
 });
 

@@ -55,8 +55,8 @@ type Listener = Visitor & { readonly spaceId: SpaceId };
 type Hearing = SoundHearing &
   Visitor & {
     readonly act: Act;
-    /** The exit it was heard through then; absent when it was in the listener's room. */
     readonly distanceM?: number;
+    /** The exit it was heard through then; absent when it was in the listener's room. */
     readonly exit?: string;
   };
 type Draft = Pick<
