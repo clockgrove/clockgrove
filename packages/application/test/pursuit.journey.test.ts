@@ -180,7 +180,7 @@ class Play {
               coveredHeadSequence: 0n,
               revision: state.revision,
               packContentHash: pack.contentHash,
-              visitorAnchor: state.visitors?.[0]?.spaceId,
+              visitorAnchor: state.visitors?.[0]?.spaceId ?? null,
               visitorSenses: sensesOf(visitors, undefined),
               visitorListeners: state.visitors ?? [],
               holdings: { possessions: visitors.held(), presentPersonas: [] },
