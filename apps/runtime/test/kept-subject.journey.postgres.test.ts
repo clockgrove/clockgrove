@@ -14,10 +14,7 @@ import { type Call, serving, wickerfold } from "./wickerfold-world.js";
 import { truthOf } from "./world-fixture.js";
 
 const talk = async (call: Call, token: string, text: string) => {
-  const args = { token, personId: "wick.bettany", text, talkId: crypto.randomUUID() };
-  let { outcome } = (await call("shared_talk", args)).value;
-  while (outcome.status === "pending" && outcome.code === "talk-unanswered")
-    ({ outcome } = (await call("shared_talk", args)).value);
+  const { outcome } = (await call("shared_talk", { token, personId: "wick.bettany", text })).value;
   expect(outcome).toHaveProperty("reply.text");
   return outcome.reply.text;
 };
@@ -68,6 +65,7 @@ it("keeps the subject closed through undo, resume and replay", async ({ onTestFi
     const mine = await serve("provision", async (world, call) => {
       const { start, undo } = undoing(world, call, truthOf(fixture));
       const player = await start();
+      expect(await talk(call, player.token, "What about the bed?")).toBe("I dug it.");
       expect(await talk(call, player.token, "I say you found it dug.")).toBe(
         "We are done with that.",
       );
@@ -75,6 +73,7 @@ it("keeps the subject closed through undo, resume and replay", async ({ onTestFi
         text: "Taken back. Kept all the same: the subject “the bed” stays closed.",
         undone: { kept: ["the subject “the bed” stays closed"] },
       });
+      expect(await talk(call, player.token, "What about the bed?")).toBe("We are done with that.");
       return player;
     });
     await serve("resume", async (world, call) => {
