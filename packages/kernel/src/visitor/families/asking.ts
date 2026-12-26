@@ -289,4 +289,8 @@ declare module "../family.js" {
   }
 }
 
-export const askingFamily: VisitorFamily<"asking"> = { id: "asking", lengths: { ask: 0 } };
+export const askingFamily: VisitorFamily<"asking"> = {
+  id: "asking",
+  timeless: ["ask"],
+  lengths: { ask: 0 },
+};

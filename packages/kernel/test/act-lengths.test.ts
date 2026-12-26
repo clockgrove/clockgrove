@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 0
-// test-claim: Every kind of visitor act has a length, which a pack may change unless it is talk, an order, a close look, a game's or an undo, and a wait ends at the time its words name or at the first marked event.
+// test-claim: Every kind of visitor act has a length, which a pack may change unless its family marks it timeless, and a wait ends at the time its words name or at the first marked event.
 import { describe, expect, it } from "vitest";
 import {
   decideVisitorWait,
@@ -9,6 +9,9 @@ import {
   VISITOR_ACT_KINDS,
   visitorActLength,
 } from "../src/index.js";
+
+import { collectActLengths } from "../src/visitor/lengths.js";
+import { visitorFamilies } from "../src/visitor/registered.js";
 
 const HOUR = 3_600_000n;
 const day = {
@@ -22,26 +25,39 @@ const day = {
 const marks = [{ event: "weather.changed", text: "Rain.", when: { rainIntensity: 10_000 } }];
 
 describe("an act's length", () => {
-  it("is nothing for talk, orders, close looks, a game's acts and undo, and the pack's where it says so", () => {
-    const free = VISITOR_ACT_KINDS.filter((kind) => visitorActLength({}, kind) === 0);
-    expect(free).toEqual(
-      "answer ask decline detain draw-card emote examine game-account game-agree game-choose game-give-up game-invite game-join game-orders game-pass game-start game-withdraw hear join keep lay leave listen order own-keep own-release pass play-piece plot-release question release reply say show sound stand touch undo undo-agree undo-decline whisper withdraw"
-        .split(" ")
-        .sort(),
-    );
+  it("respects pack overrides except for timeless acts", () => {
+    const families = visitorFamilies();
+    const kinds = families.flatMap(({ lengths }) => Object.keys(lengths)).sort();
+    expect(VISITOR_ACT_KINDS).toEqual(kinds);
+    for (const { lengths } of families) {
+      for (const [kind, length] of Object.entries(lengths)) {
+        expect(visitorActLength({}, kind), kind).toBe(length);
+        const override = { actLengths: { [kind]: 5 } };
+        expect(visitorActLength(override, kind), kind).toBe(TIMED_ACT_KINDS.includes(kind) ? 5 : 0);
+      }
+    }
+    expect(visitorActLength({ actLengths: { say: 5 } }, "say")).toBe(0);
     expect(visitorActLength({}, "plot-water")).toBe(180_000);
     for (const kind of ["tear", "write"]) expect(visitorActLength({}, kind)).toBe(10_000);
     expect(visitorActLength({ actLengths: { "plot-water": 0 } }, "plot-water")).toBe(0);
     expect(visitorActLength({ actLengths: { join: 5 } }, "join")).toBe(5);
-    const always = VISITOR_ACT_KINDS.filter((kind) => !TIMED_ACT_KINDS.includes(kind));
-    expect(always).toEqual(
-      "answer ask detain draw-card emote examine game-account game-agree game-choose game-give-up game-invite game-join game-orders game-pass game-start game-withdraw hear lay listen order pass play-piece question reply say show sound touch undo undo-agree undo-decline whisper".split(
-        " ",
-      ),
-    );
-    for (const kind of always)
-      expect(visitorActLength({ actLengths: { [kind]: 5 } }, kind)).toBe(0);
     expect(() => visitorActLength({}, "juggle")).toThrow("no length for the visitor act juggle");
+  });
+
+  it("allows exactly the overrides declared by each family", () => {
+    const timed = visitorFamilies().flatMap(({ lengths, timeless }) =>
+      Object.keys(lengths).filter((kind) => !timeless?.includes(kind)),
+    );
+    expect(TIMED_ACT_KINDS).toEqual(timed.sort());
+  });
+
+  it.each(["write", "say"])("rejects invalid timeless act %s in its declaring family", (kind) => {
+    expect(() =>
+      collectActLengths([
+        { id: "speech", lengths: { say: 0 } },
+        { id: "marking", lengths: { write: 10_000 }, timeless: [kind] },
+      ]),
+    ).toThrow(`marking marks ${kind} timeless`);
   });
 });
 
