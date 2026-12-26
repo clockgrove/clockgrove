@@ -10,10 +10,18 @@ declare module "../declaration.js" {
   interface VisitorDeclarations {
     conditions: {
       policy: "stateConditions";
+      exit: "requires";
     };
   }
 }
 declare module "../visitor-policy.js" {
+  interface VisitorExit {
+    readonly requires?: {
+      readonly entityId: string;
+      readonly state: "held" | "burning" | "opened";
+      readonly reason: string;
+    };
+  }
   interface VisitorPolicy {
     readonly stateConditions?: readonly StateCondition[];
   }
@@ -82,6 +90,36 @@ function stateConditions(
 
 export const conditionsDeclaration: VisitorDeclaration<"conditions"> = {
   id: "conditions",
+  exit: {
+    requires: {
+      read(value, path) {
+        const row = exact(value, ["entityId", "state", "reason"], [], path, "INVALID_POLICY");
+        const state = row.state;
+        if (state !== "held" && state !== "burning" && state !== "opened")
+          return fail("INVALID_POLICY", path + ".state", "expected held, burning or opened");
+        return {
+          state,
+          entityId: text(row.entityId, path + ".entityId", "INVALID_POLICY"),
+          reason: text(row.reason, path + ".reason", "INVALID_POLICY"),
+        };
+      },
+    },
+  },
+  agrees: {
+    order: 121,
+    check({ policy, path, entityIds }) {
+      policy.spaces.forEach((space, i) =>
+        space.exits.forEach(({ requires }, j) => {
+          if (requires && !entityIds.has(requires.entityId))
+            fail(
+              "INVALID_POLICY",
+              `${path}.spaces[${i}].exits[${j}].requires.entityId`,
+              "expected a listed entity",
+            );
+        }),
+      );
+    },
+  },
   policy: {
     stateConditions: {
       order: 120,

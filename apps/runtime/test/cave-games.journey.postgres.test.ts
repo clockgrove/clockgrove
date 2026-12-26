@@ -64,7 +64,7 @@ it("isolates private caves and asks their characters by the visitor's name acros
     const player = join(directory, "light.mjs");
     await writeFile(player, lightPlayer);
     const store = join(directory, "state");
-    const pack = join(import.meta.dirname, "../../../examples/world-packs/bellwater");
+    const pack = join(import.meta.dirname, "../../../packages/simulator/test/fixtures/cave-engine");
     async function install(
       play: (world: LocalWorldReady) => Promise<void>,
       gatewayOrigin?: string,

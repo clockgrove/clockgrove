@@ -70,7 +70,7 @@ const said = (ruling: Offer) =>
         .join(" ");
 
 const source = await localWorldSource(
-  join(import.meta.dirname, "../../../examples/world-packs/bellwater"),
+  join(import.meta.dirname, "../../../packages/simulator/test/fixtures/cave-engine"),
 );
 const { definition } = (await privateGameDefinition(source))!;
 const issuer = { issue: () => ({ gameId: "attempts", guestId: "guest" }) };

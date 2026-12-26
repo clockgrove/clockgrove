@@ -748,6 +748,20 @@
             "properties": {
               "kind": {
                 "type": "string",
+                "const": "listen"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false,
+            "description": "Listen for sounds here."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
                 "const": "touch"
               }
             },

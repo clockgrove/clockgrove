@@ -106,6 +106,7 @@ it("gives every act the shared tools send a length where time moves with play", 
       action: { kind },
     })),
     "visitor.sense": [
+      { action: { kind: "listen" } },
       { action: { kind: "touch" } },
       ...["light", "extinguish"].map((kind) => ({ action: { kind, target: "lamp" } })),
     ],

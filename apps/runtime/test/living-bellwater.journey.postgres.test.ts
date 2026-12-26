@@ -1,0 +1,117 @@
+// test-tier: 1
+// test-seconds: 60
+// test-claim: Both Bellwater walks win on the living path through guarded passages and shared deposits.
+// test-reason: Private guest actions, possessions and game settlement cross the Worker and PostgreSQL.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import * as database from "../../../scripts/database/lib.mjs";
+import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { serving } from "./wickerfold-world.js";
+
+it("wins Bellwater alone and with a companion who banks the bell", async ({ onTestFinished }) => {
+  const work = await mkdtemp(join(tmpdir(), "living-bellwater-"));
+  onTestFinished(() => rm(work, { recursive: true, force: true }));
+  const pack = join(import.meta.dirname, "../../../examples/world-packs/bellwater");
+  const worker = bundleLocalWorker(work);
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const serve = serving(fixture, worker, pack, join(work, "games"));
+    await serve("provision", async (_world, call) => {
+      expect(await call("start_game")).toMatchObject({
+        error: true,
+        value: { error: "living-only" },
+      });
+      for (const together of [false, true]) {
+        const start = await call("play_start");
+        expect(start).toMatchObject({ error: false, value: { time: { moves: "play" } } });
+        const { token, invitation } = start.value;
+        const friend = together ? (await call("play_join", { invitation })).value.token : token;
+        if (together) expect(friend).toBeTruthy();
+        const act = async (action: object, who = token) => {
+          const reply = await call("play_act", { token: who, action });
+          expect(
+            reply,
+            JSON.stringify([action, reply.value.outcome ?? reply.value.error]),
+          ).toMatchObject({ error: false, value: { outcome: { status: "committed" } } });
+          return reply.value.look;
+        };
+        const walk = async (...exits: string[]) => {
+          for (const exit of exits) await act({ kind: "go", exit });
+        };
+        const refused = async (exit: string, code = "state-condition") => {
+          const reply = await call("play_act", { token, action: { kind: "go", exit } });
+          expect(reply.value.outcome, exit).toMatchObject({ status: "refused", code });
+        };
+        const take = (thingId: string, who = token) =>
+          act({ kind: "carry", act: "pickup", thingId }, who);
+        const deposit = (objectId: string, who = token) =>
+          act({ kind: "put", objectId, containerId: "bellwater.hooks" }, who);
+        const target = "bellwater.lantern";
+        const bell = "bellwater.bell";
+        const fork = "bellwater.fork";
+        const hermit = "bellwater.hermit";
+        const games = async () => (await call("play_games", { token: friend })).value;
+        if (!together) await act({ kind: "talk", personId: hermit, text: "What do you need?" });
+        await take(target);
+        await walk("mouth");
+        if (!together) {
+          await refused("stairs");
+          expect((await act({ kind: "listen" })).heard).toMatchObject([{ exit: "seep" }]);
+        }
+        await walk("seep");
+        if (!together)
+          expect((await act({ kind: "listen" })).heard).toMatchObject([{ exit: "choir" }]);
+        await walk("choir");
+        await take(fork);
+        await take(bell);
+        await walk("seep", "mouth", "hut");
+        await act({ kind: "carry", act: "give", thingId: fork, toId: hermit });
+        if (together) {
+          await act({ kind: "carry", act: "drop", thingId: bell });
+          await take(bell, friend);
+        } else {
+          await take("bellwater.key");
+          await walk("mouth", "stairs", "ledge", "gallery", "roost", "gallery");
+          await refused("span", "too-heavy-for-way");
+          await walk("ledge", "stairs", "mouth", "hut");
+        }
+        await deposit(bell, friend);
+        const one = { score: 1 };
+        expect(await games()).toMatchObject({
+          playing: [{ players: together ? [one, one] : [one] }],
+          ended: [],
+        });
+        if (together) await take("bellwater.key");
+        await walk("mouth", "stairs", "ledge", "gallery", "span");
+        if (!together) await refused("kiln");
+        await act({ kind: "light", target });
+        await walk("kiln");
+        if (!together) {
+          await act({ kind: "extinguish", target });
+          await refused("well", "too-dark");
+          await act({ kind: "light", target });
+        }
+        await walk("well");
+        if (!together) await refused("vault");
+        await act({ kind: "use", toolId: target, targetId: "bellwater.latch", use: "open" });
+        const vault = await act({ kind: "go", exit: "vault" });
+        if (!together)
+          expect(vault.things).toEqual(
+            expect.arrayContaining(
+              ["pearl stone", "chalk stone"].map((name) => expect.objectContaining({ name })),
+            ),
+          );
+        await take("bellwater.stone");
+        await walk("well", "kiln", "span", "gallery", "ledge", "stairs", "mouth", "hut");
+        expect((await games()).ended).toEqual([]);
+        await deposit("bellwater.stone");
+        const win = { result: "win", score: 2 };
+        expect((await games()).ended).toMatchObject([
+          { ending: "home", players: together ? [win, win] : [win] },
+        ]);
+      }
+    });
+  });
+});
