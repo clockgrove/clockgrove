@@ -453,3 +453,16 @@ Logs, metrics and analytics name cognitive events by opaque IDs and safe categor
 and counts. Raw perception, memory, belief or source text is never logged.
 
 [word-budget]: # (30)
+
+## Before private arrival
+
+A private start projects the installed opening's drafts into each recorded actor's
+stream under the world's system principal and birth decision. The shared event
+named by `opening:<worldId>:<eventId>` lives in the pack's opening record. Its
+private name determines perception and episode identities. Beliefs and relationships
+use the new world and timeline for their revision chains. Rebuild starts with the
+same evidence before folding later physical events. The perception and rule cursors
+start at the birth head with rule cooldowns and depth preserved. The visitor gains
+no perception of the run.
+
+[word-budget]: # (96)

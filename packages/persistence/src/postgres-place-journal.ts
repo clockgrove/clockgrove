@@ -982,9 +982,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   ): PlaceGlance | undefined {
     const memory = this.clockFacts(scope) && this.#memory;
     if (memory === undefined) return undefined;
-    const { live, visitors, headSequence, locked } = memory;
+    const { live, visitors, headSequence, locked, clockPolicy } = memory;
     const { revision, packContentHash } = locked;
-    const at = { headSequence, revision, packContentHash, brought: visitors.brought };
+    const at = { headSequence, revision, packContentHash, clockPolicy, brought: visitors.brought };
     const glance = glanceAt(live, at, visitor, seeds);
     if (glance !== undefined) this.#glanced.set(glance, memory);
     return glance;
