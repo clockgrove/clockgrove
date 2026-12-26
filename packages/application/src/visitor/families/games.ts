@@ -6,7 +6,7 @@ import {
   gameActs,
   gameFactOf,
   personOf,
-  visitorKey,
+  samePerson,
 } from "@clockgrove/domain";
 import {
   decideGame,
@@ -127,8 +127,12 @@ export const gamesFamily: VisitorFamily<"games"> = {
             // Whoever acts is back in play by it. The dead have no say either.
             away: [
               ...(act.locked.players ?? []).filter(({ steppedOut }) => steppedOut),
-              ...(account?.players ?? []).filter((player) => visitors.body(player)?.needs?.diedBy),
-            ].filter((one) => visitorKey(one) !== visitorKey(act)),
+              ...(account?.players ?? []).filter((player) =>
+                visitors
+                  .using(player.personaId)
+                  .some((body) => body.needs?.diedBy && samePerson(body, player)),
+              ),
+            ].filter((one) => !samePerson(one, act)),
           }
         : undefined,
     );
