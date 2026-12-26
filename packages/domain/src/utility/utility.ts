@@ -877,7 +877,7 @@ export function scriptedAbout(
   return entries.length === record.entries.length ? record : { ...record, entries };
 }
 
-type ScriptedPolicyHost = Pick<import("../world.js").WorldBehaviorPolicy,"utility"|"shops">;
+type ScriptedPolicyHost = Pick<import("../world.js").WorldBehaviorPolicy, "utility" | "shops">;
 type ScriptedStateHost = Readonly<{
   scriptedCognition?: ScriptedCognitionState;
   entities: readonly WorldEntity[];
@@ -918,10 +918,22 @@ export function scriptedCognitionDisagreement(
     if (actor.lifecycle?.status === "dead") continue;
     if (!entityActive(actor)) return `${at}.actorId`;
     const target = findEntity(state.entities, entry.targetObjectId);
-    if (target === undefined || (!isUtilityTarget(target) && !(
-      entry.kind==="belief" && entityActive(target) && target.resource &&
-      policy.shops?.listings.some(({actorId,pricing})=>actorId===entry.actorId && pricing?.inputId===entry.targetObjectId && pricing.beliefRef===entry.ref)
-    ))) return `${at}.targetObjectId`;
+    if (
+      target === undefined ||
+      (!isUtilityTarget(target) &&
+        !(
+          entry.kind === "belief" &&
+          entityActive(target) &&
+          target.resource &&
+          policy.shops?.listings.some(
+            ({ actorId, pricing }) =>
+              actorId === entry.actorId &&
+              pricing?.inputId === entry.targetObjectId &&
+              pricing.beliefRef === entry.ref,
+          )
+        ))
+    )
+      return `${at}.targetObjectId`;
     if (entry.attributedTo !== undefined) {
       const source = findEntity(state.entities, entry.attributedTo);
       if (source === undefined || source.needs === undefined) return `${at}.attributedTo`;

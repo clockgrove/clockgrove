@@ -1,11 +1,11 @@
+import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
-import type {ObjectId} from "@clockgrove/contracts";
-import {DomainValidationError} from "../actor-process.js";
-import type {ContainmentEventData} from "../events/containment-events.js";
-import {declare} from "../events/declaration.js";
-import { changeAmounts, amountKind } from "../amounts.js";
+import { DomainValidationError } from "../actor-process.js";
+import { amountKind, changeAmounts } from "../amounts.js";
 import { materialQuantitySchema, resourceKindSchema } from "../components/catalog/index.js";
 import { EnvironmentValidationError } from "../environment/environment.js";
+import type { ContainmentEventData } from "../events/containment-events.js";
+import { declare } from "../events/declaration.js";
 import type { WorldSection } from "../section.js";
 
 // Same id and catalog bounds as amounts, keeping a scan of posted stock small.
@@ -15,15 +15,22 @@ const id = z
   .max(512)
   .refine((value) => value.trim() === value);
 const positive = materialQuantitySchema.refine((price) => price > 0);
-const pricing = z.strictObject({
- inputId:id, lowAt:materialQuantitySchema, replacementCost:positive,
- beliefRef:id, premium:positive, reason:id,
-}).readonly();
+const pricing = z
+  .strictObject({
+    inputId: id,
+    lowAt: materialQuantitySchema,
+    replacementCost: positive,
+    beliefRef: id,
+    premium: positive,
+    reason: id,
+  })
+  .readonly();
 const listing = z
   .strictObject({
     actorId: id,
     stockId: id,
-    unitPrice: positive, pricing:pricing.optional(),
+    unitPrice: positive,
+    pricing: pricing.optional(),
   })
   .readonly();
 const shops = z
@@ -34,10 +41,17 @@ const shops = z
   })
   .readonly();
 
-type Transfer = Extract<ContainmentEventData,{type:"resource.transferred"}>["payload"];
-type Payment = Readonly<{type:"shop.paid"; payload: Readonly<{
-actorId:ObjectId; payeeId:ObjectId; money:Transfer;
-} & ({purpose:"sale"; goods:Transfer; unitPrice:number} | {purpose:"wages"|"rent"})>}>;
+type Transfer = Extract<ContainmentEventData, { type: "resource.transferred" }>["payload"];
+type Payment = Readonly<{
+  type: "shop.paid";
+  payload: Readonly<
+    {
+      actorId: ObjectId;
+      payeeId: ObjectId;
+      money: Transfer;
+    } & ({ purpose: "sale"; goods: Transfer; unitPrice: number } | { purpose: "wages" | "rent" })
+  >;
+}>;
 
 declare module "../section.js" {
   interface WorldSections {
@@ -53,14 +67,28 @@ declare module "../world.js" {
 
 export const shopsSection: WorldSection<"shops"> = {
   id: "shops",
-  events: {"shop.paid":{...declare(1,["payload","actorId"],["payload","payeeId"],null),feed:"resource"}},
-  reduce: (_state,event,advanced)=>{
-    const p=event.payload;
-    if(event.attribution.effectiveActorId!==p.actorId || p.actorId===p.payeeId ||
-      (p.purpose==="sale" && (p.goods.kind===p.money.kind || !Number.isSafeInteger(p.unitPrice) || p.unitPrice<1 || p.goods.quantity*p.unitPrice!==p.money.quantity)))
-      throw new DomainValidationError("event.payload","invalid payment");
-    const paid=changeAmounts(advanced,{type:"resource.transferred",payload:p.money});
-    return p.purpose==="sale" ? changeAmounts(paid,{type:"resource.transferred",payload:p.goods}) : paid;
+  events: {
+    "shop.paid": {
+      ...declare(1, ["payload", "actorId"], ["payload", "payeeId"], null),
+      feed: "resource",
+    },
+  },
+  reduce: (_state, event, advanced) => {
+    const p = event.payload;
+    if (
+      event.attribution.effectiveActorId !== p.actorId ||
+      p.actorId === p.payeeId ||
+      (p.purpose === "sale" &&
+        (p.goods.kind === p.money.kind ||
+          !Number.isSafeInteger(p.unitPrice) ||
+          p.unitPrice < 1 ||
+          p.goods.quantity * p.unitPrice !== p.money.quantity))
+    )
+      throw new DomainValidationError("event.payload", "invalid payment");
+    const paid = changeAmounts(advanced, { type: "resource.transferred", payload: p.money });
+    return p.purpose === "sale"
+      ? changeAmounts(paid, { type: "resource.transferred", payload: p.goods })
+      : paid;
   },
   policy: {
     shops: {
@@ -87,8 +115,16 @@ export const shopsSection: WorldSection<"shops"> = {
               `policy.shops.listings.${index}.stockId`,
               "expected distinct stock separate from sellers",
             );
-          if(entry.pricing && !Number.isSafeInteger(entry.unitPrice+entry.pricing.replacementCost+entry.pricing.premium))
-            throw new EnvironmentValidationError(`policy.shops.listings.${index}.pricing`,"price exceeds safe units");
+          if (
+            entry.pricing &&
+            !Number.isSafeInteger(
+              entry.unitPrice + entry.pricing.replacementCost + entry.pricing.premium,
+            )
+          )
+            throw new EnvironmentValidationError(
+              `policy.shops.listings.${index}.pricing`,
+              "price exceeds safe units",
+            );
           stock.add(entry.stockId);
         }
       },

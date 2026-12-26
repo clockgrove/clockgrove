@@ -971,9 +971,18 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
     crosses ? payload.portalId : undefined,
     isRecord(action) ? action.targetObjectId : undefined,
   ]);
-  if(event.type==="shop.paid"){
-    const {money}=event.payload;
-    return {things:ids([money.fromObjectId,money.toObjectId,...(event.payload.purpose==="sale"?[event.payload.goods.fromObjectId,event.payload.goods.toObjectId]:[])]),referenced};
+  if (event.type === "shop.paid") {
+    const { money } = event.payload;
+    return {
+      things: ids([
+        money.fromObjectId,
+        money.toObjectId,
+        ...(event.payload.purpose === "sale"
+          ? [event.payload.goods.fromObjectId, event.payload.goods.toObjectId]
+          : []),
+      ]),
+      referenced,
+    };
   }
   // What a settlement moves by hand it names itself; everything else of an offer is in the header.
   if (event.type === "trade.settled" && event.payload.moves !== undefined) {
