@@ -19,7 +19,7 @@ import {
   type PrivateGameDefinition,
   seedGenesis,
 } from "../../src/index.js";
-import { caveFixture } from "../cave-fixture.js";
+import { engineFixture } from "../engine-fixture.js";
 import { loadPack } from "../conformance/pack-source.js";
 import { type FixtureSource, type Json, sha256Hex } from "./lamp-hall.js";
 import { editVisitorPolicy } from "./winnability.js";
@@ -108,12 +108,12 @@ async function furnished(source: FixtureSource, facts: readonly Fact[], fire: bo
   });
 }
 
-/** The six-room cave of `caveFixture`, furnished. */
+/** The six-room cave of `engineFixture`, furnished. */
 export async function caveSource(
   facts: readonly Fact[],
   { fire = false, visitors }: { fire?: boolean; visitors?: number } = {},
 ) {
-  const { source } = await caveFixture();
+  const { source } = await engineFixture();
   const cave = await furnished(source as unknown as FixtureSource, facts, fire);
   if (visitors === undefined) return cave;
   return editVisitorPolicy(cave, (policy) => ({

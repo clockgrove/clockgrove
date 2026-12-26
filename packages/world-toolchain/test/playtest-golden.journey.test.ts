@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { caveFixture } from "../../simulator/test/cave-fixture.js";
+import { engineFixture } from "../../simulator/test/engine-fixture.js";
 import { sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { installRuntime } from "./installed-runtime.js";
 
@@ -20,7 +20,7 @@ it("saves a recorded cave win as a golden, replays it and names the step a broke
   const options = await installRuntime(cwd);
   const {
     source: { manifest, resources },
-  } = await caveFixture();
+  } = await engineFixture();
   const writePack = async (pack: string) => {
     for (const [path, bytes] of Object.entries(resources)) {
       await mkdir(dirname(join(cwd, pack, "resources", path)), { recursive: true });

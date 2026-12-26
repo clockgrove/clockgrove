@@ -2,10 +2,10 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { LiveDecisionPoint } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { type CharacterContext, createPrivateGameWorld } from "../src/index.js";
-import { caveFixture } from "./cave-fixture.js";
+import { engineFixture } from "./engine-fixture.js";
 
 it("asks a character by the acting visitor's name with only what it perceived, and lets its place hear it", async () => {
-  const { definition } = await caveFixture();
+  const { definition } = await engineFixture();
   const together = {
     ...definition,
     policy: {
@@ -70,7 +70,7 @@ it("asks a character by the acting visitor's name with only what it perceived, a
 });
 
 it("lets whoever stays call back what a leaver held, and a pack character tell visitors apart", async () => {
-  const { definition } = await caveFixture();
+  const { definition } = await engineFixture();
   const guide = {
     id: "cave.guide",
     placeId: "cave.hut",
@@ -141,7 +141,7 @@ it("lets whoever stays call back what a leaver held, and a pack character tell v
 });
 
 it("keeps the tinker from trading away the only key a leaver left on his round", async () => {
-  const { definition } = await caveFixture();
+  const { definition } = await engineFixture();
   const { policy } = definition;
   const { cave } = policy.game!;
   const together = {

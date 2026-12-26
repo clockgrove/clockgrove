@@ -25,7 +25,7 @@ import {
   SPREAD_TABLE,
 } from "@clockgrove/simulator";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
+import { engineFixture } from "../../../packages/simulator/test/engine-fixture.js";
 import { play as playElements } from "../../../packages/simulator/test/fixtures/elements-game.js";
 import { loadExpedition } from "../../../packages/simulator/test/fixtures/expedition.js";
 import {
@@ -216,7 +216,7 @@ it("keeps the world the journal replays to, through acts and undo", async () => 
 });
 
 it("keeps a row for each thing a cave or an expedition moves", async () => {
-  const { definition } = await caveFixture();
+  const { definition } = await engineFixture();
   const cave = await play(definition);
   cave.writes.length = 0;
   await cave.act({ kind: "pickup", objectId: "cave.key" });

@@ -1775,6 +1775,7 @@ export function openPrivateGames(options: {
     const resumedId = program?.[1];
     const programStart = program !== null && resumedId === undefined;
     const start = programStart || (request.method === "POST" && path === "/v1/private-games");
+    if (start && options.definition.policy.livingOnly) return refused({code:"living-only",reason:"Start a private world with play_start."},409);
     const join = request.method === "POST" && path === "/v1/private-games/join";
     const route = /^\/v1\/private-games\/([^/]+)(?:\/([^/]+))?$/u.exec(path);
     const complete =
