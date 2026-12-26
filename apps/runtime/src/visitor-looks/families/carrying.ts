@@ -13,7 +13,13 @@ declare module "../family.js" {
 export const carryingLookFamily: LookFamily<"carrying"> = {
   id: "carrying",
   // Whom to ask, and to do what, is told by the same rules as doing it oneself.
-  acts: ({ installed: { policy } }) => (policy.mobility ? actsOf("carry", "use", "ask") : []),
+  acts: ({ installed: { policy } }) =>
+    policy.mobility
+      ? [
+          ...actsOf("carry", "use", "ask"),
+          ...(policy.mobility.archetypes.some((item) => item.container) ? actsOf("put") : []),
+        ]
+      : [],
   looks: [
     {
       order: 70,

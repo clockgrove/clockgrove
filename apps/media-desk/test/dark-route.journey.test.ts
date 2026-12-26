@@ -23,7 +23,7 @@ import {
   createSimulatorPackPorts,
   seedGenesis,
 } from "../../../packages/simulator/src/index.js";
-import { hummingCaveSource } from "../../../packages/simulator/test/fixtures/humming-cave.js";
+import { engineShelf } from "../../../packages/simulator/test/fixtures/engine-shelf.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { playerAnswer } from "../../runtime/src/private-game-view.js";
@@ -32,7 +32,7 @@ import { createPaintings, createPictures } from "../src/picture/index.js";
 import { createDeskServer } from "../src/server.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
-async function worldOf(source: Awaited<ReturnType<typeof hummingCaveSource>>) {
+async function worldOf(source: Awaited<ReturnType<typeof engineShelf>>) {
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
   const built = await buildWorldPack(source, packPorts);
@@ -52,7 +52,7 @@ async function worldOf(source: Awaited<ReturnType<typeof hummingCaveSource>>) {
 }
 
 async function cave() {
-  const { world, issuer } = await worldOf(await hummingCaveSource());
+  const { world, issuer } = await worldOf(await engineShelf());
   return world.start(issuer);
 }
 

@@ -18,7 +18,7 @@ import {
   type GameAction,
   seedGenesis,
 } from "../../../packages/simulator/src/index.js";
-import { hummingCaveSource } from "../../../packages/simulator/test/fixtures/humming-cave.js";
+import { engineShelf } from "../../../packages/simulator/test/fixtures/engine-shelf.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { playerAnswer } from "../../runtime/src/private-game-view.js";
 import { readySet } from "../src/radio/set.js";
@@ -32,7 +32,7 @@ const out = { kind: "extinguish", target: lamp } as const;
 const go = (exit: string) => ({ kind: "move", exit }) as const;
 
 async function cave(hum = false) {
-  const source = await hummingCaveSource();
+  const source = await engineShelf();
   const ports = { sha256: sha256Hex };
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
   if (!built.ok) throw new Error(JSON.stringify(built.error));

@@ -74,7 +74,7 @@ For several acts in one message, send each in order with a `key` of its own, and
 `committed` nor `waiting`: one that waits keeps its place, and the next waits behind it. Say which acts were done and which were not. If a call gave no answer, send that act again with
 its own `key`; without one, look first, since it may have been done.
 
-Acts by `kind` include `light` and `extinguish` (pass the light’s ID as `target`), `go`, `say`, `emote`, `whisper`, `attempt`, `wait`;
+Acts by `kind` include `touch` (feel for things here), `put` (place a held `objectId` in `containerId`), `light` and `extinguish` (pass the light’s ID as `target`), `go`, `say`, `emote`, `whisper`, `attempt`, `wait`;
 [`talk`](../guest-talk.md); [`examine`](../../../packages/kernel/docs/examining.md);
 [`carry`, `use` and `ask`](../../../packages/kernel/docs/characters.md);
 [`order`](../../../packages/kernel/docs/orders.md), which sends a character somewhere;

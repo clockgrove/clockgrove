@@ -3,7 +3,7 @@ import { privateGameCommand } from "../../cli/commands/winnability.js";
 import { checkSharedPlay } from "../../cli/shared-play.js";
 import { WINNABILITY_POSITION_LIMIT } from "../../cli/winnability.js";
 import { createPrivateGameWorld } from "../../src/index.js";
-import { writeHummingCave } from "../fixtures/humming-cave.js";
+import { writeEngineShelf } from "../fixtures/engine-shelf.js";
 import { temporaryDirectory } from "./helpers.js";
 
 /**
@@ -14,7 +14,7 @@ import { temporaryDirectory } from "./helpers.js";
 it("proves the humming cave winnable for two visitors, whoever leaves with the lantern or the stone", async () => {
   const { path, dispose } = await temporaryDirectory();
   onTestFinished(dispose);
-  await writeHummingCave(path);
+  await writeEngineShelf(path);
   const issuer = { issue: () => ({ gameId: "game-check", guestId: "guest-check" }) };
   const command = privateGameCommand((definition) => {
     const outcome = checkSharedPlay(
