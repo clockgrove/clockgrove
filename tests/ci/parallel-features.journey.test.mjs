@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 15
-// test-claim: Two branches that each add a family of visitor act, two event types and exports that
+// test-claim: Two branches that each add a visitor family, visit rules, events and exports that
 //   other packages use, under neighbouring names, merge without a conflict into a tree that has both
 import { execFile, execFileSync } from "node:child_process";
 import {
@@ -77,6 +77,20 @@ function addFeature({ id, begun, done, minute }) {
 export const may${Name} = (times: number) => times < MOST_${id.toUpperCase()};
 `,
   );
+  const rules = "packages/application/src/world-command";
+  write(`${rules}/checks/${id}.ts`, `import type { VisitCheck } from "../visit-rule.js";
+const check: VisitCheck = ({locked}) => locked.visitorAnchor === "${id}"
+  ? {code: "closed", reason: "${id}"} : undefined;
+export default check;
+`);
+  write(`${rules}/reads/${id}.ts`, `import type { VisitRead } from "../visit-rule.js";
+const read: VisitRead = (_, place) => { place.named.add("${id}"); };
+export default read;
+`);
+  write(`${rules}/policies/${id}.ts`, `import type { VisitPolicy } from "../visit-rule.js";
+const apply: VisitPolicy = policy => ({...policy, entrySpaceId: policy.entrySpaceId + "/${id}"});
+export default apply;
+`);
   const declared = (kind, member) =>
     `declare module "../family.js" {\n  interface ${kind} {\n    ${id}: ${member};\n  }\n}\n`;
   const families = {
@@ -87,6 +101,7 @@ export const ${id}Family: VisitorFamily<"${id}"> = { id: "${id}", lengths: {} };
 `,
     "packages/application/src/visitor": `import { may${Name} } from "@clockgrove/kernel";
 import type { VisitorFamily } from "../family.js";
+import { refused } from "../act.js";
 import { holdsOnly, joined } from "../reading.js";
 
 ${declared("VisitorFamilies", "{ readonly times: number }")}
@@ -98,7 +113,8 @@ export const ${id}Family: VisitorFamily<"${id}"> = {
   decode: ({ payload }) =>
     holdsOnly(payload) && may${Name}(1) ? joined({ times: 1 }) : undefined,
   offers: () => [],
-  run: (act) => act.append("${begun}", null, {}),
+  reads: () => ({}),
+  run: (act) => refused({code: "entry", reason: act.policy.entrySpaceId}),
   replay: { "${done}": (state) => state },
 };
 `,
@@ -207,7 +223,22 @@ it("merges two features built side by side, whichever is first", { timeout: 120_
     // As the runtime does: its registry first, which the families' own files import from.
     await import("./apps/runtime/src/visitor-looks/registered.ts");
     const looks = await import("./apps/runtime/src/visitor-looks/families.list.ts");
+    const {visitorPlace, runVisit} = await import("./packages/application/src/world-command/visit.ts");
+    const {hummingFamily} = await import("./packages/application/src/visitor/families.list.ts");
+    const visit = {
+      admitted: {family: hummingFamily, decide: () => ({ok: true, spaceId: "hall", times: 1})},
+      installed: {policy: {entrySpaceId: "hall", spaces: [], entities: []}},
+    };
+    const request = {
+      command: {type: "visitor.hum", commandId: "hum", payload: {}},
+      authorityDecision: {inputs: {personaId: "guest"}}, authorization: {principalId: "guest"},
+    };
+    const act = (visitorAnchor, choice = {}) => runVisit({...visit,...choice}, request, {visitorAnchor},
+      {}, {policy: {}}, {entities: []}, {burning: []}, undefined, false).stableResult.refusal;
+    const invited = {spaceId: "hall", personaIds: ["guest"]};
     console.log(JSON.stringify({
+      refusals: [act("humming"), act("hushing"), act("hall"), act("hall", {from: "away", invited}), act("hall", {invited})],
+      named: visitorPlace(visit, request, {}, {}, {}).named,
       types: [...VISITOR_PERCEIVED_TYPES, ...VISITOR_REPLAYED_TYPES].filter((type) => type.startsWith("visitor.hu")),
       exports: [kernel.mayHumming(2), kernel.mayHushing(3)],
       kernel: Object.keys(kernel).filter((name) => /^hu.*Family$/u.test(name)),
@@ -222,10 +253,28 @@ it("merges two features built side by side, whichever is first", { timeout: 120_
     run("scripts/check-feature-lists.mjs"),
   ]);
   expect(JSON.parse(stdout)).toEqual({
+    refusals: [
+      {code: "closed", path:"payload", reason:"humming"},
+      {code: "closed", path:"payload", reason:"hushing"},
+      {code: "entry", path:"payload", reason:"hall/humming/hushing"},
+      {code: "scene-changed", path:"payload", reason:"You have moved on since you said that. Say it again if you still mean it."},
+      {code: "scene-changed", path:"payload", reason:"Who is invited there has changed since you said that. Say it again if you still mean it."},
+    ],
+    named: ["humming","hushing"],
     types: ["visitor.hum", "visitor.hush", "visitor.hummed", "visitor.hushed"],
     exports: [true, false],
     kernel: ["hummingFamily", "hushingFamily"],
     guests: ["humming", "hushing"],
     looks: ["hummingLookFamily", "hushingLookFamily"],
   });
+
+  const file = "packages/application/src/world-command/policies/humming.ts";
+  const original = readFileSync(path.join(clone,file),"utf8");
+  write(file, "// visit-after: hushing\n" + original);
+  const reversed = await run("--input-type=module", "-e", probe);
+  expect(JSON.parse(reversed.stdout).refusals[2].reason).toBe("hall/hushing/humming");
+  write(file, "// visit-after: hushing\n// visit-before: hushing\n" + original);
+  await expect(run("scripts/source-lists.mjs")).rejects.toThrow("policies: cyclic visit rules");
+  write(file, "// visit-before: absent\n" + original);
+  await expect(run("scripts/source-lists.mjs")).rejects.toThrow("policies/humming: invalid dependency");
 });
