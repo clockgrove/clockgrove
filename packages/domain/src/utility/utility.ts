@@ -867,6 +867,16 @@ function validateLearnedEntries(
   }
 }
 
+/** The record without the entries about a thing that is gone: they were fixed at birth and it broke since. */
+// package-export
+export function scriptedAbout(
+  record: ScriptedCognitionState,
+  present: (objectId: string) => boolean,
+): ScriptedCognitionState {
+  const entries = record.entries.filter(({ targetObjectId }) => present(targetObjectId));
+  return entries.length === record.entries.length ? record : { ...record, entries };
+}
+
 type ScriptedPolicyHost = Readonly<{ utility?: UtilityPolicy }>;
 type ScriptedStateHost = Readonly<{
   scriptedCognition?: ScriptedCognitionState;

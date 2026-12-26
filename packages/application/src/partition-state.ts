@@ -1,5 +1,5 @@
 import type { ScriptedCognitionState, WorldState } from "@clockgrove/domain";
-import { physicalWorldState } from "@clockgrove/domain";
+import { physicalWorldState, scriptedAbout } from "@clockgrove/domain";
 import type { ScheduledItem, ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
 import {
   canonicalBytes,
@@ -185,14 +185,20 @@ function decodePartitionCognition(stored: EncodedPartitionCognition): ScriptedCo
   return value.scriptedCognition as unknown as ScriptedCognitionState;
 }
 
-/** `state` with the partition's private cognition record joined in, when one was read. */
+/**
+ * `state` with the partition's private cognition record joined in, when one was read. The stored record
+ * is as it was at birth, so its entries about things that have gone since are left out.
+ */
 export function joinPartitionCognition(
   state: WorldState,
   cognition: EncodedPartitionCognition | undefined,
 ): WorldState {
-  return cognition === undefined
-    ? state
-    : { ...physicalWorldState(state), scriptedCognition: decodePartitionCognition(cognition) };
+  if (cognition === undefined) return state;
+  const here = new Set<string>(state.entities.map(({ objectId }) => objectId));
+  return {
+    ...physicalWorldState(state),
+    scriptedCognition: scriptedAbout(decodePartitionCognition(cognition), (id) => here.has(id)),
+  };
 }
 
 /** The hash a version-2 document records for its schedule queue. */

@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import {
   decodeCanonicalNode,
   decodePartitionState,
+  encodePartitionCognition,
   encodePartitionState,
   PartitionStateIntegrityError,
   previousWorldStateHash,
@@ -117,6 +118,15 @@ const readCognition = {
     },
   ],
 } as unknown as ScriptedCognitionState;
+
+it("leaves beliefs about things that have gone out of the record of birth it joins", () => {
+  const [entry] = readCognition.entries;
+  const about = (ref: string, targetObjectId: string) => ({ ...entry!, ref, targetObjectId });
+  const here = about("scripted:here", "object-1");
+  const born = { ...readCognition, entries: [about("scripted:gone", "object-0"), here] };
+  const cognition = encodePartitionCognition({ ...state, scriptedCognition: born } as never)!;
+  expect(decodePartitionState(encoded, cognition).state.scriptedCognition?.entries).toEqual([here]);
+});
 
 it("values the refs the cognition holds and records any other named ref without a value", () => {
   // A kernel other than the Wave 1 one may name refs the cognition does not hold; its command

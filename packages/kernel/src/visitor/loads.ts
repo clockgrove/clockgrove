@@ -1,7 +1,7 @@
 // package-export: *
 
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
-import { amountKind, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import { amountKind, isBuiltInKind, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import type { VisitorMap } from "./map.js";
 import { supportedExit } from "./spans.js";
 import { visitorItemById } from "./things.js";
@@ -185,11 +185,31 @@ function contents(state: WorldState, id: string): string[] {
   return inside.flatMap((child) => [child, ...contents(state, child)]);
 }
 
-/** What the units of an amount weigh: each unit's grams, however many there are. */
+/**
+ * Whether a thing is the units it counts, as ten cups are, and not a holder of them, as a purse of
+ * coins is: an act made it, or its kind is declared and the pack gives it no mass of its own.
+ */
+export function isAmount(policy: CarryingMap, thing: WorldEntity): boolean {
+  const { damage, made, objectId, resource } = thing;
+  if (!resource || isBuiltInKind(resource.kind) || damage?.piece) return false;
+  return (
+    made === true ||
+    (amountKind(policy, resource.kind) !== undefined &&
+      visitorFact(policy, objectId, "mass") === undefined)
+  );
+}
+
+/** What the units of an amount weigh: each unit's grams, or what a mend made the one of them. */
+export function amountMass(policy: CarryingMap, thing: WorldEntity): number {
+  const { damage, resource } = thing;
+  if (damage?.mass !== undefined && isAmount(policy, thing)) return damage.mass;
+  return (amountKind(policy, resource?.kind)?.mass ?? 0) * (resource?.quantity ?? 0);
+}
+
 function unitsMass(policy: CarryingMap, state: WorldState, id: string) {
   if (policy.amounts === undefined) return 0;
-  const resource = state.entities.find((entity) => entity.objectId === id)?.resource;
-  return (amountKind(policy, resource?.kind)?.mass ?? 0) * (resource?.quantity ?? 0);
+  const thing = state.entities.find((entity) => entity.objectId === id);
+  return thing ? amountMass(policy, thing) : 0;
 }
 
 /** A thing's own mass, its units' and its contents', in grams. */
