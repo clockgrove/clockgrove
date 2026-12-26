@@ -38,10 +38,18 @@ export const owningLookFamily: LookFamily<"owning"> = {
   looks: [
     {
       order: 55,
-      show({ view, state, person, sight: { policy, possessions, observer } }) {
+      show({
+        authorization,
+        visitor,
+        view,
+        state,
+        person,
+        sight: { policy, possessions, observer },
+      }) {
         const { spaceId } = view;
         const { personaId, senses } = observer;
         const me = { kind: "persona", personaId } as const;
+        const actor = { ...visitor, principalId: authorization.principalId };
         const lit = !visitorDark(policy, spaceId, state, senses);
         const inView = visitorInView(policy, { state, possessions }, observer, spaceId) ?? [];
         const owners = [...inView].flatMap(([id, { held }]) => {
@@ -70,7 +78,9 @@ export const owningLookFamily: LookFamily<"owning"> = {
               by: found.by,
               ...(yours && { yours }),
               ...(!yours &&
-                !withheldFrom(state, policy.ownership, id, me) && { allowed: true as const }),
+                !withheldFrom(state, policy.ownership, id, me, actor) && {
+                  allowed: true as const,
+                }),
               ...(claim && { lapsesAt: claim.deadline.toString() }),
               ...(notice && { notice }),
             },

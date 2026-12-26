@@ -463,6 +463,7 @@ function listScene(
     const ownership = focus.policy?.ownership;
     const found = ownerOf(state, ownership, objectId);
     if (!found?.owner || found.by === "kept") return "";
+    if (found.owner.kind === "side") return ", belongs to a side in a game";
     const self = { kind: "character", objectId: focus.actorId as ObjectId } as const;
     if (focus.actorId === undefined) return `, belongs to ${ownerId(found.owner)}`;
     if (owns(state, ownership, found.owner, self)) return ", yours";

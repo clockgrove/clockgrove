@@ -55,6 +55,14 @@ export interface SceneFeedStart {
   readonly state: WorldState;
 }
 
+/** Decision: rows held at once while a long stretch is replayed: as many as any catch-up may. */
+const ROWS = BigInt(FLASHBACK_BOUNDS.catchUpEvents);
+
+/** How many more events a read may replay; what one replays is taken off it. */
+export interface ReplayBudget {
+  left: bigint;
+}
+
 export async function* sceneHistory(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
@@ -64,6 +72,8 @@ export async function* sceneHistory(
   head: bigint,
   request: SceneFeedRequest & {
     readonly firstEventIsVisitor?: boolean;
+    /** With it, a range whose nearest start is further back than what is left is a gap. */
+    readonly replay?: ReplayBudget;
   },
   onComplete?: (state: WorldState) => void,
 ) {
@@ -134,45 +144,54 @@ export async function* sceneHistory(
       through = 0n;
     }
   }
+  if (request.replay) {
+    if (head - through > request.replay.left) {
+      yield null;
+      return;
+    }
+    if (head > through) request.replay.left -= head - through;
+  }
   // Row-level security hides private entries. Their positions are holes in a public read,
   // so verify each visible envelope without requiring consecutive sequence numbers.
   if (through >= head) return onComplete?.(state);
-  const range = { from: through + 1n, to: head };
   const decode = (bytes: Uint8Array): StoredEvent =>
     decodeEventBytes(bytes, actorDecodeOptions(bytes));
-  const rows = await source.readPartitionRows(scope, range);
-  // What visitors found and lit is private evidence, but the state every reader is shown a part of
-  // holds it: it is folded here and never yielded.
-  const sensed = (await visitorSenseEvents(client, authorization, scope, range)).map(decode);
-  const events = [...rows.eventBytes.map(decode), ...sensed].sort((a, b) =>
-    a.partitionSequence < b.partitionSequence ? -1 : 1,
-  );
-  for (const event of events) {
-    resolveEventType(JOURNAL_EVENT_REGISTRY, event.type, event.schemaVersion);
-    if (
-      event.tenantId !== scope.tenantId ||
-      event.worldId !== scope.worldId ||
-      event.timelineId !== scope.timelineId ||
-      event.partitionId !== scope.partitionId ||
-      event.privacyClass !==
-        (event.type === VISITOR_SENSE ? "operator_evidence" : "public_scene") ||
-      event.partitionSequence <= through ||
-      event.partitionSequence > head
-    )
-      throw new JournalReadIntegrityError("malformed-event", event.eventId);
-    if (computePayloadHash(event.payload) !== event.payloadHash)
-      throw new JournalReadIntegrityError("payload-hash-mismatch", event.eventId);
-    through = event.partitionSequence;
-    let kernelEvent: WorldEvent | undefined;
-    if (physical.has(event.type)) {
-      kernelEvent = plainValue(
-        decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
-      ) as WorldEvent;
-      state = reduceWorldEvent(state, kernelEvent);
-    } else if (changesWorld(event.type) && through > covered)
-      state = replayVisitorEvent(state, event);
-    if (through > after && (kernelEvent !== undefined || isShown(event)))
-      yield { state, event, kernelEvent };
+  for (let from = through + 1n; from <= head; from += ROWS) {
+    const range = { from, to: from + ROWS > head ? head : from + ROWS - 1n };
+    const rows = await source.readPartitionRows(scope, range);
+    // What visitors found and lit is private evidence, but the state every reader is shown a part of
+    // holds it: it is folded here and never yielded.
+    const sensed = (await visitorSenseEvents(client, authorization, scope, range)).map(decode);
+    const events = [...rows.eventBytes.map(decode), ...sensed].sort((a, b) =>
+      a.partitionSequence < b.partitionSequence ? -1 : 1,
+    );
+    for (const event of events) {
+      resolveEventType(JOURNAL_EVENT_REGISTRY, event.type, event.schemaVersion);
+      if (
+        event.tenantId !== scope.tenantId ||
+        event.worldId !== scope.worldId ||
+        event.timelineId !== scope.timelineId ||
+        event.partitionId !== scope.partitionId ||
+        event.privacyClass !==
+          (event.type === VISITOR_SENSE ? "operator_evidence" : "public_scene") ||
+        event.partitionSequence <= through ||
+        event.partitionSequence > head
+      )
+        throw new JournalReadIntegrityError("malformed-event", event.eventId);
+      if (computePayloadHash(event.payload) !== event.payloadHash)
+        throw new JournalReadIntegrityError("payload-hash-mismatch", event.eventId);
+      through = event.partitionSequence;
+      let kernelEvent: WorldEvent | undefined;
+      if (physical.has(event.type)) {
+        kernelEvent = plainValue(
+          decodeCanonicalNode((event.payload as { kernelEvent: never }).kernelEvent),
+        ) as WorldEvent;
+        state = reduceWorldEvent(state, kernelEvent);
+      } else if (changesWorld(event.type) && through > covered)
+        state = replayVisitorEvent(state, event);
+      if (through > after && (kernelEvent !== undefined || isShown(event)))
+        yield { state, event, kernelEvent };
+    }
   }
   onComplete?.(state);
 }
