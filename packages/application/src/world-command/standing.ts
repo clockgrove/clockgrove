@@ -40,6 +40,8 @@ export function withStanding(
   let after = step.after;
   let state = step.state;
   const events = [...step.events];
+  const privateResponses: string[] = [];
+  const caller = request.command.attribution;
   const { rousing } = installed.policy;
   const mark = rousing?.length ? firstRousing(rousing, step.events.map(semantic)) : undefined;
   const crossings = step.events
@@ -78,7 +80,9 @@ export function withStanding(
       );
     const arrival = crossings.find(
       ({ event, way }) =>
-        way.kind !== "left" && way.spaceId === spaceId && event.attribution.personaId !== personaId,
+        way.kind !== "left" &&
+        way.spaceId === spaceId &&
+        visitorKey(visitorOf(event.attribution)) !== key,
     );
     const sound = step.events.find(
       ({ type, payload }) =>
@@ -92,15 +96,17 @@ export function withStanding(
       endings.get(cause) ??
       (mark
         ? { ended: mark.text }
-        : !roles
-          ? { ended: "You can no longer act here." }
-          : standingResponse(instruction, {
-              time,
-              elapsed: time > from,
-              arrival: !!arrival,
-              sound: !!sound,
-              ...(leader && leader.way.kind === "moved" && { exit: leader.way.exit }),
-            }));
+        : !locked.physicalBranch && after.state.games?.over !== undefined
+          ? { ended: "This world's game has ended, and the world with it." }
+          : !roles
+            ? { ended: "You can no longer act here." }
+            : standingResponse(instruction, {
+                time,
+                elapsed: time > from,
+                arrival: !!arrival,
+                sound: !!sound,
+                ...(leader && leader.way.kind === "moved" && { exit: leader.way.exit }),
+              }));
     if (!response) continue;
     const by =
       endings.get(cause)?.by ??
@@ -186,6 +192,13 @@ export function withStanding(
       throw new TypeError("standing response requires a locked world");
     after = result.after;
     state = result.state;
+    // A response belongs to its player even when somebody else's command triggered it.
+    if (
+      caller.principalId !== principalId ||
+      caller.worldMembershipId !== worldMembershipId ||
+      caller.personaId !== personaId
+    )
+      for (const event of result.events) privateResponses.push(event.eventId);
     for (const event of result.events)
       events.push({ ...event, causationId: decodeOpaqueId(cause, "CausationId") });
   }
@@ -203,6 +216,7 @@ export function withStanding(
     after,
     state,
     events,
+    privateResponses,
     stableResult: {
       ...(step.stableResult as object),
       stateHash: state.stateHash,

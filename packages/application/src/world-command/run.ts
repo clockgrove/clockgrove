@@ -253,6 +253,12 @@ export async function runWorldCommand(
             : foldLearned(learning.actorIds, locked.learned, beliefs);
         const over = refusedAfterTheEnd(journalRequest, locked);
         if (over) return over;
+        const visitors =
+          ports.visitors ?? (installed && { policy: installed, contentHash: behavior.contentHash });
+        const equipped =
+          visitors && locked.brought?.length
+            ? { ...visitors, policy: withBrought(visitors.policy, locked.brought) }
+            : visitors;
         const step = runKernel(
           journalRequest,
           behavior,
@@ -272,15 +278,10 @@ export async function runWorldCommand(
           request.previewPrefix,
           request.previewStartRevision,
           request.previewRoots,
-          visit && anchor !== undefined && ports.visitors
+          visit && anchor !== undefined && equipped
             ? {
                 admitted: visit,
-                installed: locked.brought?.length
-                  ? {
-                      ...ports.visitors,
-                      policy: withBrought(ports.visitors.policy, locked.brought),
-                    }
-                  : ports.visitors,
+                installed: equipped,
                 referee: ports.referee,
                 ...(request.visitorSpaceId && { from: request.visitorSpaceId }),
                 ...(request.visitorInvited && { invited: request.visitorInvited }),
@@ -290,16 +291,7 @@ export async function runWorldCommand(
           pickFor(locked),
         );
         const append = settled(
-          installed
-            ? withStanding(
-                journalRequest,
-                locked,
-                step,
-                behavior,
-                ports.visitors ?? { policy: installed, contentHash: behavior.contentHash },
-                began,
-              )
-            : step,
+          equipped ? withStanding(journalRequest, locked, step, behavior, equipped, began) : step,
         );
         if (request.previewStep && append.continuation) {
           return {

@@ -264,6 +264,7 @@ function encodeAppend(
     commandId: request.command.commandId,
     outcome: append.outcome,
     visitorDenial: append.visitorDenial,
+    privateResponses: append.privateResponses,
     mobility: append.mobility,
     referee: append.referee,
     events: append.events,

@@ -45,11 +45,11 @@ it("follows, searches and waits only while allowed, and records what roused the 
     const bo = {
       principalId: decodeOpaqueId("bo", "PrincipalId"),
       worldMembershipId: decodeOpaqueId("bo-member", "WorldMembershipId"),
-      personaId: decodeOpaqueId("bo-persona", "WorldPersonaId"),
+      personaId: decodeOpaqueId("reader-persona", "WorldPersonaId"),
     };
     await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','bo');
  INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
- SELECT tenant_id,world_id,timeline_id,space_id,'bo','bo-member','bo-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
+ SELECT tenant_id,world_id,timeline_id,space_id,'bo','bo-member','reader-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
     const stand = async (key: string, instruction: object) => {
       expect((await submit(key, { instruction }, null, identity, "visitor.stand")).outcome).toBe(
         "committed",
@@ -65,7 +65,15 @@ it("follows, searches and waits only while allowed, and records what roused the 
       );
     await submit("join");
     await stand("watch", { kind: "wait", perception: "arrival" });
-    await submit("bo-here", undefined, null, bo);
+    const arrival = await submit("bo-here", undefined, null, bo);
+    expect(arrival.events.map((event) => event.type)).toEqual(["VisitorTransition"]);
+    expect(
+      JSON.parse(
+        await sql(
+          "SELECT result->'events' FROM clockgrove.command_receipts WHERE command_id='bo-here'",
+        ),
+      ),
+    ).toMatchObject([{ type: "VisitorTransition" }]);
     expect(await facts()).toEqual([
       ["visitor.standing", "reader", "watch:event:0", null, "Someone arrived."],
     ]);

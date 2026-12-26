@@ -202,6 +202,8 @@ export interface WorldCommandAppend {
   readonly takesNoTime?: true;
   readonly outcome: "committed" | "rejected";
   readonly visitorDenial?: string;
+  /** Event IDs retained in the journal but omitted from the triggering command's receipt. */
+  readonly privateResponses?: readonly string[];
   readonly referee?: RefereeEvidence;
   readonly mobility?: AuthorityDecisionInputs["mobility"];
   readonly events: readonly JournalEventDraft[];
