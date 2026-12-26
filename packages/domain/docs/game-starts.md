@@ -12,7 +12,7 @@ persona knowledge. Beliefs and the private role stay with the game. The role
 counts for `player-holds-piece`. Visible inventory travels with the persona.
 A missing, held or depleted allocation refuses admission.
 
-The private `visitor.holding` fact records the assignment beside the public
-admission. Spent starts stay with the open game even after a seat is vacated.
+The admission records only physical placement for rule replay. The private
+`visitor.holding` fact records the assignment for recovery. Spent starts stay with the open game even after a seat is vacated.
 
 [word-budget]: # (160)

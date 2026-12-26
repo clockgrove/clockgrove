@@ -6,10 +6,9 @@ import {
   type SpaceId,
 } from "@clockgrove/contracts";
 import {
-  type AssignedStart,
   applyHoldingFact,
   applyOwnershipPass,
-  assignedStart,
+  assignedStartOf,
   createWorldState,
   DomainValidationError,
   decodeHoldingFact,
@@ -83,17 +82,12 @@ export const senseFacts = (state: WorldState, event: VisitorFactEvent) =>
       : recordFlame(state, fact.objectId, fact.burning);
   });
 
-/** `visitor.holding`: a hand was dealt or given back, or a piece of one moved. */
+/** `visitor.holding`: a start was assigned, a hand dealt or returned, or a piece moved. */
 export const holdingFacts = (state: WorldState, payload: unknown) =>
   recorded(() => {
-    if (
-      typeof payload === "object" &&
-      payload &&
-      "action" in payload &&
-      payload.action === "assigned-start"
-    ) {
-      const parsed = assignedStart.safeParse(payload);
-      const next = parsed.success && applyPlayerStart(state, parsed.data as AssignedStart);
+    const assignment = assignedStartOf(payload);
+    if (assignment) {
+      const next = applyPlayerStart(state, assignment);
       if (!next) throw new PartitionStateIntegrityError("malformed-document");
       return next;
     }

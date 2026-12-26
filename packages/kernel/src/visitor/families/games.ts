@@ -24,6 +24,7 @@ import {
   samePerson,
   type WorldEntity,
 } from "@clockgrove/domain";
+import type { VisitorFamily } from "../family.js";
 import { admission, choices, ownStart } from "../game-starts.js";
 
 export {
@@ -32,8 +33,6 @@ export {
   choices as gameChoices,
   placePlayer,
 } from "../game-starts.js";
-
-import type { VisitorFamily } from "../family.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DomainValidationError } from "../actor-process.js";
 import {
   count,
   distinct,
@@ -35,7 +36,7 @@ const assignment = z.strictObject({
     holding: z.strictObject({ id, name: id, description: id.optional() }).optional(),
   }),
 });
-export const assignedStart = assignment.extend({
+const assignedStart = assignment.extend({
   action: z.literal("assigned-start"),
   gameId: id,
 });
@@ -45,6 +46,20 @@ export type StartPlacement = z.infer<typeof placement>;
 export type AssignedStart = Omit<z.infer<typeof assignedStart>, "start"> & {
   readonly start: PlayerStart;
 };
+
+/** The private assignment shares visitor.holding with ordinary deck facts. */
+export function assignedStartOf(payload: unknown): AssignedStart | undefined {
+  if (
+    typeof payload !== "object" ||
+    !payload ||
+    !("action" in payload) ||
+    payload.action !== "assigned-start"
+  )
+    return;
+  const parsed = assignedStart.safeParse(payload);
+  if (!parsed.success) throw new DomainValidationError("visitor.holding", "invalid player start");
+  return parsed.data as AssignedStart;
+}
 
 declare module "../games.js" {
   interface GameStart {
@@ -72,7 +87,7 @@ const CODE = "INVALID_POLICY";
 export const option: GameOption = {
   keys: ["starts"],
   start: { placement: placement.optional() },
-  // Seats may be vacated. Keep spent starts until this game closes.
+  // Seats may be vacated. Keep both seat-sized lists (initial and reserved) until close.
   open: {
     assignments: distinct(assignment, MAX_GAME_PLAYERS * 2, (row) => row.start.id).optional(),
   },

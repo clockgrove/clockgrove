@@ -23,7 +23,11 @@
     }
   },
   "optional": {
-    "sideId": {"type":"string","minLength":1},"startId": {
+    "sideId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "startId": {
       "type": "string",
       "minLength": 1
     }

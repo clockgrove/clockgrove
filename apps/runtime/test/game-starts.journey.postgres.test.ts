@@ -174,6 +174,12 @@ it("gives four players different starts and Jo alone the ferry knot", async ({
         reason: "The ferry has left.",
       });
       const second = others[0]!;
+      expect((await games(captain)).mayStart).toContainEqual(
+        expect.objectContaining({ id: "choice", startIds: ["a", "b"] }),
+      );
+      expect(await act(captain, "game-start", { game: "choice" })).toMatchObject({
+        code: "start-unavailable",
+      });
       await play(captain, "game-start", { game: "choice", startId: "b" });
       const choice = { gameId: "game-2" };
       await invite(second, choice.gameId);
