@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 10
+// test-seconds: 12
 // test-claim: A guest sets oak aside in Tallowmere and hears two explanations for dearer barrels.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

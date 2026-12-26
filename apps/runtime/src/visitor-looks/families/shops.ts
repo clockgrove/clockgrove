@@ -49,7 +49,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
           if (!quote?.available) return [];
           const speakers = [{ id: seller, reason: quote.reason }];
           const dissent = listing.pricing?.dissent;
-          if (quote.premium && dissent) {
+          if ("premium" in quote && quote.premium && dissent) {
             const id = known(dissent.actorId);
             if (id) speakers.push({ id, reason: dissent.reason });
           }
