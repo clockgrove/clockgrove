@@ -9,6 +9,7 @@ import {
   ownerOf,
   owns,
   passedAlong,
+  sameOwner,
   type ThingOwner,
   type WorldBehaviorPolicy,
   type WorldEntity,
@@ -109,8 +110,11 @@ function goesBack(
   const to = typeof intoId === "string" ? ownerOf(state, policy.ownership, intoId)?.owner : null;
   if (!to || !owner) return false;
   return (
-    owns(state, policy.ownership, to, owner as Parameters<typeof owns>[3]) ||
-    (to.kind !== "household" && owns(state, policy.ownership, owner, to))
+    sameOwner(owner, to) ||
+    (owner.kind !== "household" &&
+      owner.kind !== "side" &&
+      owns(state, policy.ownership, to, owner)) ||
+    (to.kind !== "household" && to.kind !== "side" && owns(state, policy.ownership, owner, to))
   );
 }
 
@@ -213,7 +217,7 @@ function harmPath(
   const harms = HARMS[type] !== undefined || type === "trade.accept";
   if (!harms || !sharedWorld(state)) return undefined;
   return harmsOf(state, type, payload, actorOf(state, sender)).find(({ id, who, into }) => {
-    const theirs = withheldFrom(state, policy.ownership, id, who);
+    const theirs = withheldFrom(state, policy.ownership, id, who, sender.attribution);
     return theirs !== undefined && !goesBack(state, policy, theirs, into);
   })?.path;
 }
