@@ -22,7 +22,7 @@ it("leaves east, west and local audio unchanged", async () => {
 
 it("keeps an unnamed bearing neutral", async () => {
   const { post, mixes } = await radioDesk();
-  await post("/ambience", turn(hum("northgate", " from the passage."), hum()));
+  await post("/ambience", turn(hum("northgate", " from the passage."), hum("hall", "s"), hum()));
   expect(mixes[0]!.parts.map((p) => [p.direction, p.pan ?? 0])).toEqual(
     mixes[0]!.parts.map(() => [undefined, 0]),
   );
@@ -101,7 +101,7 @@ it("renders audible cues from the listener's phrases even through opaque exits",
     for (const part of mixes.at(-1)!.parts)
       expect([part.direction, part.pan ?? 0]).toEqual([direction, 0]);
     const clip = await envelope(body.audio);
-    if (direction === "front") expect(clip.mean).toBeLessThan(clips[0]!.mean);
+    if (direction === "front") expect(clip.mean / clips[0]!.mean).toBeCloseTo(0.5, 1);
     else
       for (const other of clips) {
         // Decision: require at least 8% RMS variation after removing gain, well above codec noise.

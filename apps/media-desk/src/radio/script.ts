@@ -113,10 +113,16 @@ const aliases = new Map([
 /** Only the listener's added phrase can describe an opaque exit. The sound itself is a label. */
 export function placedSound(sound: string, words: string, exit?: string) {
   if (!exit) return { name: words };
-  const phrase = words.startsWith(sound) ? words.slice(sound.length).trim().toLowerCase() : "";
+  const phrase = words.startsWith(`${sound} `)
+    ? words.slice(sound.length).trim().toLowerCase()
+    : "";
   const label = phrase.replace(/^(?:comes? )?from (?:the )?/, "").replace(/[.!?]$/, "");
-  const stated = bearings.get(aliases.get(label) ?? label);
-  if (stated) return { name: words, ...stated };
+  const named = aliases.get(label) ?? label;
+  const stated = bearings.get(named);
+  if (stated) {
+    const name = label.length <= 2 && named !== label ? `${words} (${named})` : words;
+    return { name, ...stated };
+  }
 
   const key = exit.trim().toLowerCase();
   const compass = aliases.get(key) ?? key;
