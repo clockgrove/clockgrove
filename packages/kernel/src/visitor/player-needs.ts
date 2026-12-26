@@ -16,7 +16,7 @@ import {
   wellbeingSystemState,
 } from "../systems/wellbeing/index.js";
 import { integrateNeedsWith } from "../world/continuous.js";
-import { visitorsOf, withBody } from "./bodies.js";
+import { heldAtBody, visitorsOf, withBody } from "./bodies.js";
 import { exposed } from "./light.js";
 import type { VisitorMap } from "./map.js";
 
@@ -29,18 +29,13 @@ export function dressPlayer(
 ) {
   const visitors = visitorsOf(state);
   const body = visitors.body(visitor);
-  const thing = state.entities.find((t) => t.objectId === objectId);
   if (
     !body?.spaceId ||
     body.steppedOut ||
     !body.needs ||
     body.needs.diedBy ||
     !map.playerNeeds?.clothing?.includes(objectId) ||
-    !thing ||
-    !exposed(thing) ||
-    thing.spaceId !== body.spaceId ||
-    thing.heldBy?.kind !== "persona" ||
-    thing.heldBy.personaId !== body.personaId ||
+    !heldAtBody(state, body, objectId) ||
     (wear
       ? visitors.using(body.personaId).some((b) => b.needs?.worn.includes(objectId))
       : !body.needs.worn.includes(objectId))
@@ -54,17 +49,15 @@ export function dressPlayer(
 
 function warmth(state: WorldState) {
   const fires = new Set<string>();
-  const held = new Map<string, string>();
   for (const thing of state.entities) {
     if (!exposed(thing)) continue;
     if (thing.burning || state.elements?.things[thing.objectId]?.heat === "burning")
       fires.add(thing.spaceId);
-    if (thing.heldBy?.kind === "persona") held.set(thing.objectId, thing.heldBy.personaId);
   }
   return (body: VisitorBody) =>
     !!body.spaceId &&
     (fires.has(body.spaceId) ||
-      body.needs?.worn.some((id) => held.get(id) === body.personaId) === true);
+      body.needs?.worn.some((id) => heldAtBody(state, body, id)) === true);
 }
 
 /** Fold a clock change before any movement or transfer at the new time. Use the old weather. */

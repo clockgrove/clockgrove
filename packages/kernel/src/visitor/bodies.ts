@@ -2,6 +2,7 @@ import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
   createWorldState,
   DomainValidationError,
+  findEntity,
   type Holder,
   sha256Hex,
   type VisitorBody,
@@ -20,6 +21,7 @@ import {
   type VisitorSenses,
   type VisitorTransition,
 } from "./knowledge.js";
+import { exposed } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import type { Possession } from "./possessions.js";
 
@@ -150,6 +152,28 @@ export function withBody(state: WorldState, body: VisitorBody): WorldState {
   return createWorldState({ ...state, visitors });
 }
 
+export function heldAtBody(state: WorldState, body: VisitorBody, id: string) {
+  const thing = findEntity(state.entities, id);
+  return (
+    thing?.spaceId === body.spaceId &&
+    exposed(thing) &&
+    thing.heldBy?.kind === "persona" &&
+    thing.heldBy.personaId === body.personaId
+  );
+}
+
+// Inventory travels with a persona, but only the body still with a garment can wear it.
+function withPlacedBody(state: WorldState, body: VisitorBody) {
+  function dressed(other: VisitorBody) {
+    if (other.personaId !== body.personaId || !other.needs?.worn.length) return other;
+    const worn = other.needs.worn.filter((id) => heldAtBody(state, other, id));
+    return worn.length === other.needs.worn.length
+      ? other
+      : { ...other, needs: { ...other.needs, worn } };
+  }
+  return withBody({ ...state, visitors: state.visitors?.map(dressed) ?? [] }, dressed(body));
+}
+
 function bodyIn(state: WorldState, visitor: VisitorIdentity): VisitorBody {
   const key = visitorKey(visitor);
   const body = state.visitors?.find((other) => visitorKey(other) === key);
@@ -207,7 +231,7 @@ export function placeBody(
       integratedAt: state.simulationTime,
       worn: [],
     });
-  return withBody(withoutLiftsOf(state, { person, others }), {
+  return withPlacedBody(withoutLiftsOf(state, { person, others }), {
     ...identityOf(visitor),
     ...(needs && {
       needs:
@@ -286,7 +310,7 @@ export function stepOutBody(
     const { heldBy: _, ...dropped } = thing;
     return dropped;
   });
-  return withBody(
+  return withPlacedBody(
     { ...released, entities },
     {
       ...rest,

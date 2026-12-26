@@ -3,7 +3,7 @@
 import type { EventId } from "@clockgrove/contracts";
 import { sha256Hex, type VisitorIdentity, visitorKey, type WorldState } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
-import { sensesOf, visitorsOf, withBody } from "./bodies.js";
+import { heldAtBody, sensesOf, visitorsOf, withBody } from "./bodies.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { knownTo } from "./know-how.js";
 import { lighting } from "./light.js";
@@ -125,7 +125,7 @@ export function observePlayer(
       (k) => k.id === diagnosis,
     );
   return {
-    worn: needs.worn,
+    worn: needs.worn.filter((id) => heldAtBody(state, body, id)),
     injured: !!needs.injury,
     ill: !!needs.illness,
     treated: !!needs.treatedBy,

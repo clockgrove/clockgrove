@@ -5,6 +5,7 @@
 import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
   createWorldState,
+  goneTo,
   reduceWorldEvent,
   type VisitorIdentity,
   type WorldState,
@@ -118,6 +119,40 @@ it("only worn clothing and exposed nearby fire give warmth", async () => {
   const lit = recordFlame(dropped, coat, true);
   expect(facts(advance(lit, 12000n)).wetness).toBe(0);
   expect(playerCondition(recordFlame(lit, coat, false), policy, player)?.warm).toBe(false);
+});
+
+it("keeps a worn coat with its wearer only while shared inventory stays nearby", async () => {
+  const { state, policy } = await setup();
+  const twin = { ...person("twin"), personaId: player.personaId };
+  const joined = placeBody(state, twin, { kind: "joined", spaceId: room }, event("twin"), map);
+  const held = recordHolder(joined, coat, { kind: "persona", personaId: player.personaId });
+  const dressed = success(dressPlayer(held, map, player, coat, true));
+  expect(observePlayer(dressed, map, healer, player)?.worn).toEqual([coat]);
+  const move = {
+    kind: "moved",
+    fromSpaceId: room,
+    exit: "north",
+    spaceId: "annex" as SpaceId,
+  } as const;
+  const carried = createWorldState({
+    ...dressed,
+    entities: dressed.entities.map((thing) =>
+      thing.objectId === coat ? goneTo(thing, move.spaceId, thing.pose) : thing,
+    ),
+  });
+  expect(playerCondition(carried, policy, player)?.warm).toBe(false);
+  expect(observePlayer(carried, map, healer, player)?.worn).toEqual([]);
+  expect(facts(placeBody(carried, player, move, event("walk"))).worn).toEqual([coat]);
+  const apart = placeBody(carried, twin, move, event("walk"));
+  expect(facts(apart).worn).toEqual([]);
+  const redressed = success(dressPlayer(apart, map, twin, coat, true));
+  expect(playerCondition(redressed, policy, twin)?.warm).toBe(true);
+  expect(facts(stepOutBody(carried, twin, event("out"), { steppedOutBody: "out" })).worn).toEqual(
+    [],
+  );
+  expect(facts(stepOutBody(dressed, twin, event("out"), { steppedOutBody: "out" })).worn).toEqual([
+    coat,
+  ]);
 });
 
 it("applies live, follow and suspended absence without back charge", async () => {
