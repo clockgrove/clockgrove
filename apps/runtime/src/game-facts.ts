@@ -2,6 +2,7 @@ import {
   type BeliefRevisedPayload,
   beliefWords,
   type PerceptionRecordedPayload,
+  type SoundCue,
 } from "@clockgrove/contracts";
 import {
   positionAt,
@@ -119,6 +120,17 @@ export function gameFacts(
       });
     }
   }
+  const sounds = new Map<string, (SoundCue & { at: number })[]>();
+  function hearing(id: string) {
+    for (const { actor, sense } of evidence.witnesses.get(id) ?? []) {
+      const heard = sense.perceived;
+      if (sense.modality !== "sound" || !heard?.sound) continue;
+      cast.add(actor);
+      const list = sounds.get(actor) ?? [];
+      list.push({ at: heard.simulationTime, ...heard.sound });
+      sounds.set(actor, list);
+    }
+  }
   function record(
     eventId: string,
     event: WorldEvent,
@@ -127,6 +139,7 @@ export function gameFacts(
     opening: boolean,
     evidenceId = eventId,
   ) {
+    hearing(evidenceId);
     const actor = worldEventRole(event, "actor") ?? event.attribution.effectiveActorId;
     const target = worldEventRole(event, "target");
     const at = event.simulationTime.toString();
@@ -236,7 +249,11 @@ export function gameFacts(
   function view(state: WorldState) {
     for (const e of state.entities) if (isSomeone(e)) cast.add(e.objectId);
     const byActor = Map.groupBy(facts, (f) => f.actor);
-    const characters = [...cast].map((actor) => ({ actor, facts: byActor.get(actor) ?? [] }));
+    const characters = [...cast].map((actor) => ({
+      actor,
+      facts: byActor.get(actor) ?? [],
+      ...(sounds.has(actor) && { sounds: [...sounds.get(actor)!] }),
+    }));
     const words = characters
       .map(
         ({ actor, facts }) =>
@@ -249,5 +266,5 @@ export function gameFacts(
     );
     return { characters, moments: [...moments], words: [words, ...opening].join("\n") };
   }
-  return { record, view };
+  return { record, hearing, view };
 }

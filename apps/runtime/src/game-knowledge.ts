@@ -5,6 +5,7 @@ import {
   plainValue,
   type RuntimeAuthorizationContext,
   VISITOR_COMMONS,
+  VISITOR_SOUND,
   VISITOR_TRANSITION,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldPartitionScope,
@@ -71,7 +72,7 @@ async function evidenceOf(
         timelineId,
         visitor.partitionId,
         through.toString(),
-        [...WORLD_KERNEL_EVENT_TYPES],
+        [...WORLD_KERNEL_EVENT_TYPES, VISITOR_SOUND],
       ],
     );
     for (const row of rows as {
@@ -165,6 +166,7 @@ export async function withGameKnowledge(read: SightedRead, games: Games) {
       decodeVisitorTransition(event).kind === "joined"
     )
       beforeArrival = false;
+    if (event.type === VISITOR_SOUND) facts.hearing(event.eventId);
     if (kernelEvent)
       facts.record(event.eventId, kernelEvent, previous ?? after, after, beforeArrival);
     previous = after;
