@@ -1,5 +1,5 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { type PersonEventData, visitorKey } from "@clockgrove/domain";
+import { type PersonEventData, personOf, visitorKey } from "@clockgrove/domain";
 import {
   decideLiftAccept,
   firstRousing,
@@ -42,15 +42,16 @@ export function advanceLift(
   const afterAsk = followed(state, asked);
   const senses = sensesOf(visitorsOf(afterAsk), helper);
   const current = { ...act.current, state: afterAsk };
+  const helperPolicy = policy.gameActor ? { ...policy, gameActor: personOf(helper) } : policy;
   const found = resolveVisitorTarget(
-    policy,
+    helperPolicy,
     current,
     { spaceId, senses, personaId: helper.personaId },
     instruction.objectId,
   );
   if (!found.ok || found.objectId !== objectId) return;
   const answer = decideLiftAccept(
-    installedMap(act.installed),
+    installedMap({ ...act.installed, policy: helperPolicy }),
     current,
     { person, roles, spaceId, senses },
     objectId,
