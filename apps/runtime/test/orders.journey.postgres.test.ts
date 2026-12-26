@@ -1,13 +1,17 @@
 // test-tier: 0
-// test-seconds: 20
+// test-seconds: 25
 // test-claim: In a hosted world a player sends two characters off with an order each, another visitor
 //   stops one of them on the way, and the player's account shows one report and one silence, as does
-//   Why to them; an inspector's Why shows where the other stopped, before it was ever carried out; and replaying the journal changes nothing
+//   Why to them; an inspector's Why shows where the other stopped, before it was ever carried out; the player's
+//   notebook has the no, the word and the lesson each by whoever gave it, a preview's starts at its fork, and
+//   replaying the journal changes nothing
 
-import { decodeRecordedWhy } from "@clockgrove/contracts";
+import { decodeNotebookPage, decodeRecordedWhy } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { decodeVisitorReceipt } from "../../../packages/client/src/index.js";
-import { PERSON, startPrivateWorld } from "./private-world-fixture.js";
+import { PERSON, privateWorld, startPrivateWorld } from "./private-world-fixture.js";
+import { advanceCommand } from "./world-fixture.js";
+import { forkFixtureWorld } from "./world-owner/fork.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
@@ -42,6 +46,11 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
 
     await act("visitor.join", {}, PERSON);
     await act("visitor.join", {});
+    const knots = { kind: "teach", knowHow: "knots" };
+    await act("visitor.commons", { action: { kind: "read", objectId: "beacon.desk" } });
+    const pupil = "persona-person";
+    await act("visitor.commons", { action: { ...knots, to: pupil } });
+    await command("visitor.ask", { characterId: KEEPER, action: knots }, PERSON, 409);
     await act("visitor.move", { exit: "north" });
     const send = (characterId: string, place: string, objectId: string) =>
       act(
@@ -78,6 +87,33 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
     ]);
     // Nothing in the account tells a lost order from one that is late.
     expect(JSON.stringify(orders)).not.toMatch(/stopped|lost|kept/u);
+
+    // The notebook of whoever sent them has the no, the word brought back and who taught them, by name.
+    const read = async (about: string) => {
+      const asked = { scope: { version: 1, ...scope }, about };
+      const { entries } = decodeNotebookPage((await post("visitors/notebook", asked, PERSON)).body);
+      return entries.filter(({ kind, text }) => kind === "told" || text.includes("teaches"));
+    };
+    const place = { kind: "place", id: "beacon.hall", name: "Lighthouse hall" };
+    const told = (id: string, name: string, said: string) => ({
+      kind: "told",
+      by: { id, name, kind: "inhabitant" },
+      said,
+      about: [{ kind: "person", id, name }, place],
+    });
+    expect(await read(KEEPER)).toMatchObject([
+      told(KEEPER, "Keeper", "The keeper will not do that when asked."),
+      told(KEEPER, "Keeper", "The keeper sets out for the lantern room."),
+    ]);
+    const word = "The pilot says: the lamp was not to be found in the chart gallery.";
+    expect(await read(PILOT)).toMatchObject([
+      told(PILOT, "Pilot", "The pilot sets out for the chart gallery."),
+      told(PILOT, "Pilot", word),
+    ]);
+    const teacher = { kind: "person", id: "persona-runtime", name: "A visitor" };
+    expect(await read(teacher.id)).toMatchObject([
+      { text: "A visitor teaches you tying knots.", about: [teacher, place] },
+    ]);
 
     const asked = async (commandId: string, who?: string) => {
       const answer = await post("why", { commandId }, who);
@@ -117,5 +153,31 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
         await town.sql("SELECT count(*) FROM clockgrove.usage_events WHERE category='model_call'"),
       );
     await expectHistoryReplayInert({ ...town, scope }, calls);
+
+    // A preview's notebook starts at its fork.
+    await town.sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-author')
+      WHERE principal_id='principal-runtime'`);
+    const live = await privateWorld(town, town.scope);
+    await live.command("visitor.join", {});
+    const { branchTimelineId: timelineId } = await forkFixtureWorld(town, "noted");
+    const noted = async (timelineId: string) => {
+      const asked = { scope: { version: 1, ...town.scope, timelineId } };
+      const { entries } = decodeNotebookPage((await live.post("visitors/notebook", asked)).body);
+      return entries.map(({ eventId }) => eventId);
+    };
+    expect(await noted(timelineId)).toEqual([]);
+    const north = advanceCommand(town.world, "preview-north", 0n, null);
+    const moved = await town.submit(
+      {
+        ...north,
+        target: { ...north.target, timelineId },
+        type: "visitor.move",
+        payload: { schemaVersion: 1, exit: "north" },
+      },
+      { timelineId },
+    );
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(await noted(timelineId)).toEqual(["preview-north:event:0"]);
+    expect(await noted(town.scope.timelineId)).toEqual(["town-1:event:0"]);
   });
 }, 90_000);
