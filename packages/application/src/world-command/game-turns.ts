@@ -1,9 +1,52 @@
-import { eventRefersTo, gamePhase, personOf, samePerson, turnRefusal } from "@clockgrove/domain";
-import { type GameMove, visitorActLength } from "@clockgrove/kernel";
+import {
+  eventRefersTo,
+  findEntity,
+  type GameDeclaration,
+  type GamePlayer,
+  gamePhase,
+  type OpenGame,
+  personOf,
+  samePerson,
+  turnRefusal,
+} from "@clockgrove/domain";
+import { type GameMove, gameActRefusal, piecesAsked, visitorActLength } from "@clockgrove/kernel";
 import { refused, type VisitorAct } from "../visitor/act.js";
 import { isRecord } from "../visitor/reading.js";
 import { visitorActKind } from "./play-time.js";
 import type { WorldCommandAppend } from "./types.js";
+
+export function checkActRules(
+  act: VisitorAct,
+  game: GameDeclaration,
+  open: OpenGame,
+  player: GamePlayer,
+  kind: string,
+  pile?: string,
+  move?: readonly string[],
+) {
+  if (!game.actRules) return undefined;
+  const { state, policy } = act;
+  const thing = (id: string) => findEntity(state.entities, id);
+  return gameActRefusal(
+    game,
+    open,
+    player,
+    {
+      time: state.simulationTime,
+      visitors: act.locked.visitorListeners ?? [],
+      thing,
+      ...(state.privateHoldings && { holdings: state.privateHoldings }),
+      holds: (persona, id) => {
+        const holder = thing(id)?.heldBy;
+        return holder?.kind === "persona" && holder.personaId === persona;
+      },
+    },
+    piecesAsked(policy.holdings, state.privateHoldings),
+    kind,
+    pile,
+    move,
+  );
+}
 
 const observation = new Set(["visitor.examined", "visitor.sound"]);
 
@@ -63,7 +106,8 @@ export function playingGame(
           ),
       );
       if (!pass && !(addressed && named) && !touches) continue;
-      if (!open.players.some((one) => one.status === "playing" && samePerson(one, act)))
+      const player = open.players.find((one) => one.status === "playing" && samePerson(one, act));
+      if (!player)
         return { code: "not-playing", reason: "Only players may act on this game's pieces." };
       if (!pass && !named)
         return { code: "not-allowed", reason: "That is not a declared act for this piece." };
@@ -78,6 +122,11 @@ export function playingGame(
       const denial = turnRefusal(game, open, act, duration);
       if (denial) return denial;
 
+      // Table moves check their rules with the validated selection and destination.
+      if (named && named !== "lay" && named !== "draw-card") {
+        const failure = checkActRules(act, game, open, player, named);
+        if (failure) return failure;
+      }
       moves.push({
         ...personOf(act),
         gameId: open.gameId,

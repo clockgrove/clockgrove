@@ -432,6 +432,17 @@ function describeHolding(
     .filter((one) => !samePerson(one, reader))
     .map((one) => personaHolder(one.personaId as WorldPersonaId));
   const who = own ? "You" : publicVisitor(fact.by.personaId as WorldPersonaId).name;
+  if (fact.action === "laid" || fact.action === "drew") {
+    const text =
+      fact.action === "drew"
+        ? own
+          ? `You drew ${the(fact.piece)}.`
+          : `${who} drew a piece.`
+        : fact.face === "up"
+          ? `${who} laid ${fact.pieces.map(the).join(", ")}.`
+          : `${who} laid pieces face down.`;
+    return { own, alone: fact.action === "drew" && own, modality: "sight", text, people } as const;
+  }
   if (fact.action === "played")
     return {
       own,
