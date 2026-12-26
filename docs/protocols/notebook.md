@@ -29,6 +29,7 @@ Reading takes no time and leaves nothing on the record. In a world without the d
 | Field | Meaning |
 | --- | --- |
 | `kind` | `perceived`, or `told` for what somebody said to them or near them |
+| `heard` | Perceived only. `true` for a listen or a sound perception |
 | `text` | The entry in plain words: `Told by Bettany Crake: “The well is sweet. A visitor told me.”` |
 | `eventId`, `at` | The recorded event, or the command of an act a character declined, and the world's own time, in milliseconds |
 | `about` | `{kind,id,name}` of each `person`, `place` and `thing` in it |
