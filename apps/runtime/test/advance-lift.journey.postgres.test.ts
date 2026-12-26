@@ -63,12 +63,27 @@ it("raises a joint load once on the agreed player’s request", async () => {
     await sql(
       "UPDATE clockgrove.world_memberships SET roles=ARRAY['member'] WHERE principal_id='reader'",
     );
-    await act("manual", identity, {
-      kind: "accept",
-      personId: bo.personaId,
-      help: "lift",
-      objectId,
-    });
+    const manual = await submit(
+      "manual",
+      {
+        action: {
+          kind: "accept",
+          personId: bo.personaId,
+          help: "lift",
+          objectId,
+        },
+      },
+      BigInt(await sql("SELECT revision FROM clockgrove.partition_states")),
+      identity,
+      "visitor.commons",
+    );
+    expect(manual.outcome).toBe("committed");
+    expect(manual.value).toMatchObject({ eventCount: 2 });
+    expect(manual.events.map((event) => event.type)).toEqual([
+      "lift.answered",
+      "lift.raised",
+      "visitor.standing",
+    ]);
     expect(await count()).toBe(1);
     await act("put-down", bo, release);
     await act("after-manual", bo, ask);
