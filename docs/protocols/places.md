@@ -37,7 +37,9 @@ the build refuses an opening that ends with something spanning two. A place's ow
 ([route names](runtime-world-commands.md#route-names-and-epochs)), so a request reaches it directly, whichever of
 the place's rooms it names. The server prepares, admits and reads by the place's record, but judges the caller by
 their membership of the room they named, whose scope the receipt keeps. A person or service changes only
-what is in that room, the surfaces of its things and ground included: anything else is refused with `place.other-room`. A preview names the place's first room.
+what is in that room, the surfaces of its things and ground included: anything else is refused with `place.other-room`.
+A player's body is not held to that room: it stands where it entered or walked within the place, and does there what
+the pack lets any player do. A preview names the place's first room.
 
 A name is the world's: `object.create` refuses, with `place.name-taken`, an ID that anything in any place has ever had,
 on the way or gone, and any name of the forms the engine gives what it makes itself (`isEngineName`). Whatever makes a thing takes its name under one lock for the world, in the transaction that

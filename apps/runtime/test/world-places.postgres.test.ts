@@ -335,14 +335,19 @@ it("puts a traveller back where they stood when the other place cannot hold them
 
 it("keeps a player in the place they entered, saying so, until players can cross", async () => {
   await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const { sql, submit } = await visitorFixture(fixture, "places");
-    const go = async (exit: string) => {
-      const revision = await sql(`SELECT revision FROM clockgrove.partition_states
-        WHERE document::text LIKE '%beacon.below%'`);
-      return (await submit(exit, exit, BigInt(revision))).value;
-    };
-    expect((await submit("join")).value).toMatchObject({ status: "committed" });
-    expect(await go("north")).toMatchObject({ status: "committed" });
+    const { sql, submit, route, identity } = await visitorFixture(fixture, "places");
+    const at = "FROM clockgrove.partition_states WHERE document::text LIKE '%beacon.below%'";
+    const go = async (key: string, act: string | object = key, type?: string) =>
+      (await submit(key, act, BigInt(await sql(`SELECT revision ${at}`)), identity, type)).value;
+    // Whoever enters is a member of the first room alone, but plays wherever the pack lets a body in.
+    const { visitorSpaceId } = (await submit("join")).value as any;
+    expect([route.spaceId, visitorSpaceId]).toEqual(["beacon.gallery", "beacon.hall"]);
+    const [done, hammer] = [{ status: "committed" }, { kind: "pickup", objectId: "beacon.hammer" }];
+    expect(await go("take", hammer)).toMatchObject(done);
+    const chair = { objectId: "beacon.chair", disposition: "discard" };
+    const outside = { refusal: { check: "place.other-room" } };
+    expect(await go("retire", chair, "object.retire")).toMatchObject(outside);
+    expect(await go("north")).toMatchObject(done);
     expect(await go("up")).toMatchObject({ status: "refused", refusal: { code: "other-place" } });
   });
 }, 60_000);
