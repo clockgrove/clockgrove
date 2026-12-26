@@ -54,20 +54,17 @@ it("consumes the message of an act that changes a standing sound a guest hears",
     const pack = await mkdtemp(join(tmpdir(), "reaction-hearing-"));
     try {
       await writePack(pack);
-      await runNativeWorldOwnerProcess(
-        "apps/runtime/test/reaction-hearing.journey.postgres.test.ts",
-        pack,
-        {
-          queues: true,
-          async prepare(fixture) {
-            const births = "clockgrove_birth.world_birth_states";
-            const born = await truthOf(fixture)(`SELECT clock_policy FROM ${births}`);
-            const clock = { ...(decodeCanonicalNode(JSON.parse(born)) as object), time: "play" };
-            await truthOf(fixture)(`SET session_replication_role = replica;
+      const file = "apps/runtime/test/reaction-hearing.journey.postgres.test.ts";
+      await runNativeWorldOwnerProcess(file, pack, {
+        queues: true,
+        async prepare(fixture) {
+          const births = "clockgrove_birth.world_birth_states";
+          const born = await truthOf(fixture)(`SELECT clock_policy FROM ${births}`);
+          const clock = { ...(decodeCanonicalNode(JSON.parse(born)) as object), time: "play" };
+          await truthOf(fixture)(`SET session_replication_role = replica;
               UPDATE ${births} SET clock_policy = '${JSON.stringify(encodeCanonicalNode(clock))}'`);
-          },
         },
-      );
+      });
     } finally {
       await rm(pack, { recursive: true, force: true });
     }
@@ -76,13 +73,8 @@ it("consumes the message of an act that changes a standing sound a guest hears",
   const modelTransport = async () => recordedResponse('{"proposal":{"kind":"kill"}}');
   await withNativeWorldOwner(
     async ({ sql, submit, request, world, scope, logs }) => {
-      const act = async (
-        key: string,
-        type: string,
-        fields: object,
-        status = 200,
-        credential?: string,
-      ) => {
+      const act = async (key: string, type: string, fields: object, status = 200) => {
+        const credential = key.startsWith("guest") ? "outsider-session-token" : undefined;
         const attempt = async () => {
           const revision = BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
           const command = { ...advanceCommand(world, key, 0n, revision), type };
@@ -98,7 +90,7 @@ it("consumes the message of an act that changes a standing sound a guest hears",
       /** The act's events in order, and its message once it is settled. */
       const settled = async (key: string) => {
         const message = `FROM clockgrove.event_dispatches WHERE dispatch_id='${key}:dispatch:world-reactions'`;
-        const done = "(consumed_at IS NOT NULL OR dead_lettered_at IS NOT NULL)";
+        const done = "coalesce(consumed_at, dead_lettered_at) IS NOT NULL";
         await waitForOwnerSql(sql, `SELECT count(*) ${message} AND ${done}`, "1");
         return [
           await sql(`SELECT string_agg(event_type, ',' ORDER BY partition_sequence)
@@ -106,7 +98,6 @@ it("consumes the message of an act that changes a standing sound a guest hears",
           JSON.parse(await sql(`SELECT payload ${message} AND consumed_at IS NOT NULL`)),
         ];
       };
-      const guest = "outsider-session-token";
       await sql(`INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd)
           VALUES ('${scope.tenantId}','${scope.worldId}',true,1000000);
         INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id)
@@ -117,11 +108,11 @@ it("consumes the message of an act that changes a standing sound a guest hears",
             roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'`);
       await act("join", "visitor.join", {});
       await sense("listen", { kind: "listen" });
-      await act("guest-join", "visitor.join", {}, 200, guest);
+      await act("guest-join", "visitor.join", {});
       const lamp = "beacon.hammer";
       await sense("light", { kind: "light", target: lamp });
-      const wait = { instruction: { kind: "wait", perception: "sound" } };
-      await act("wait", "visitor.stand", wait, 200, guest);
+      const wait = { kind: "wait", perception: "sound" };
+      await act("guest-wait", "visitor.stand", { instruction: wait });
       await act("cover", "containment.put", { objectId: lamp, containerId: "beacon.chest" });
       // A message names the act's first event and counts its public ones: it says nothing of a hearing.
       expect(await settled("cover")).toEqual([
@@ -154,8 +145,7 @@ it("consumes the message of an act that changes a standing sound a guest hears",
         INSERT INTO clockgrove.consolidation_jobs (${place},actor_id,consolidation_id,slot,simulation_time,
             policy_version,state,reserved_microusd,principal_id)
           SELECT ${place},'beacon.master','consolidation:${"0".repeat(64)}',1,1,'1','requested',0,principal_id ${from}`);
-      const strike = "Strike the keeper with the hammer.";
-      const blow = { toolId: lamp, targetId: "visitor-object-0", action: strike };
+      const blow = { toolId: lamp, targetId: "visitor-object-0", action: "Strike the keeper." };
       await act("warn", "visitor.referee", blow, 409);
       await act("lethal", "visitor.referee", { ...blow, confirmCommandId: "warn" });
       expect(await settled("lethal")).toEqual([
