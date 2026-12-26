@@ -25,6 +25,7 @@ export async function caveFixture() {
     ...read(clock),
     time: "play",
   });
+  // Use the lamp-hall fixture’s baseline needs rates and equal weights.
   const behavior = "policies/behavior.json";
   manifest.policies.push({
     id: "cave.behavior",
@@ -114,6 +115,8 @@ export async function caveFixture() {
         },
       ],
     },
+    standingSounds:[{id:"hum",entityId:stone,radius:1,description:"A low hum.",stopped:"The hum stops.",returned:"The hum returns."}],
+    fastenings:[{id:"gate",kind:"lock",on:{spaceId:"cave.stairs",exit:"ledge"},keyId:"cave.key",withstands:60}],
     game: { fire: true },
     games: [
       {

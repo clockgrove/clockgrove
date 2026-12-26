@@ -60,8 +60,10 @@ it("wins every recorded cave journey and lets either player move time", async ({
       const win = { result: "win", score: 1 };
       const files = await readdir(records);
       expect(files).toHaveLength(3);
-      for (const file of files) {
-        const { calls } = JSON.parse(await readFile(join(records, file), "utf8"));
+      let first:string|undefined;
+      for (const file of files.sort()) {
+        const { calls,won } = JSON.parse(await readFile(join(records, file), "utf8"));
+        expect(won).toBe(true);
         expect(calls.map((c: { name: string }) => c.name)).toEqual([
           "start_game",
           "look",
@@ -71,8 +73,12 @@ it("wins every recorded cave journey and lets either player move time", async ({
           "act",
           "act",
         ]);
-        const { token } = await play("play_start", undefined, calls[0].input);
-        expect((await play("play_look", token)).look).toMatchObject({
+        const started=await play("play_start",undefined,calls[0].input);
+        const {token}=started;
+        const seen=await play("play_look",token);
+        const told=({look,perceived,time,may}:typeof started)=>({look,perceived,time,undo:may.undo});
+        const transcript=[told(started),told(seen)];
+        expect(seen.look).toMatchObject({
           place: { id: "cave.hut" },
           elements: [{ id: "cave.lantern", heat: "burning" }],
         });
@@ -80,8 +86,14 @@ it("wins every recorded cave journey and lets either player move time", async ({
         for (const { input } of calls.slice(2)) {
           const answer = await act(token, actionOf(input.action));
 
+          transcript.push(told(answer));
           places.push([answer.look.place.id, answer.look.inventory]);
         }
+        const text=JSON.stringify(transcript,null,2)+"\n";
+        if(first===undefined){
+          await expect(text).toMatchFileSnapshot("./living-cave.golden.json");
+          first=text;
+        }else expect(text).toBe(first);
         expect(places).toEqual([
           ["cave.hut", ["cave.key"]],
           ["cave.mouth", ["cave.key"]],

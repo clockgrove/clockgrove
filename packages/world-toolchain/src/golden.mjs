@@ -312,7 +312,7 @@ export function livingAction(action) {
         thingId: action.objectId,
       };
     default:
-      throw new Error(`Unsupported living replay act: ${action.kind}`);
+      return undefined;
   }
 }
 
@@ -366,14 +366,19 @@ async function play(client, steps, living) {
     );
     if (!action) return fail(index, problem ?? "nothing to act on");
     if (living) {
-      const acted = await tool(client, "play_act", { token, action: livingAction(action) });
+      const act=livingAction(action);
+      if(!act)return fail(index,"unsupported living replay act");
+      const acted = await tool(client, "play_act", { token, action:act });
       if (acted.error) return fail(index, acted.error);
       const { outcome, look: after } = acted.value;
+      if(!after || !outcome)return fail(index,"act gave no observation");
       const games = await tool(client, "play_games", { token });
       if (games.error) return fail(index, games.error);
       const { playing, ended } = games.value;
       if (playing.length + ended.length !== 1) return fail(index, "expected one game");
-      const [player] = (playing[0] ?? ended[0]).players;
+      const {players}=(playing[0]??ended[0]);
+      if(players.length!==1)return fail(index,"expected a solo game");
+      const [player]=players;
       const found = difference(
         step,
         observe({
