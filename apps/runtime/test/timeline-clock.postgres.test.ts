@@ -285,7 +285,8 @@ describe("journal-backed native timeline clock", () => {
         expect(pausedPending.version).toBe(5n);
         expect(await sql(physical)).toBe(pendingPhysical);
         await owner.replace(true);
-        await configureAutonomousOwner(owner, undefined, 4, false);
+        // Observe each continuation chunk before the same alarm can run newly due work.
+        await configureAutonomousOwner(owner, undefined, 1, false);
         const recoveredPending = await inspect();
         expect(recoveredPending.continuation).toEqual(pending.continuation);
         expect(recoveredPending.document).toEqual(pending.document);
