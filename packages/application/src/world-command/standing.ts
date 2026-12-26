@@ -11,6 +11,7 @@ import { decodeCanonicalNode } from "../canonical-node.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash } from "../journal-verification.js";
 import { plainValue } from "../partition-state.js";
+import type { ActPerception } from "../visitor/act.js";
 import { visitorOf } from "../visitor/bodies.js";
 import { VISITOR_HEARING, VISITOR_TRANSITION } from "../visitor/events.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
@@ -37,6 +38,7 @@ export function withStanding(
   behavior: WorldBehaviorPack,
   installed: InstalledVisitorPolicy,
   began: bigint,
+  noticing: ActPerception | undefined,
 ): WorldCommandAppend {
   if (!step.after || !step.state || !locked.visitorRoles) return step;
   const active = locked.document.state.visitors?.filter(
@@ -215,7 +217,7 @@ export function withStanding(
         sensesOf(visitors, body),
         undefined,
         visitors.shared(),
-        { visitor: body, offset: events.length, roles },
+        { visitor: body, offset: events.length, roles, noticing },
       );
       if (result.outcome === "rejected") return end("You cannot do that now.");
       return result;
@@ -232,8 +234,13 @@ export function withStanding(
       caller.personaId !== personaId
     )
       for (const event of result.events) privateResponses.push(event.eventId);
+    // Whoever goes after the player does so for the response, not for the instruction.
     for (const event of result.events)
-      events.push({ ...event, causationId: decodeOpaqueId(cause, "CausationId") });
+      events.push(
+        event.type.startsWith("pursuit.")
+          ? event
+          : { ...event, causationId: decodeOpaqueId(cause, "CausationId") },
+      );
   }
   if (step.continuation)
     return {

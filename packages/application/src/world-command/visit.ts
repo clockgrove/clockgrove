@@ -123,7 +123,13 @@ export function runVisit(
   perception: ActPerception | undefined,
   /** Whether more than one player has been in the world: then whose a thing is, is asked. */
   shared: boolean,
-  standing?: { visitor: VisitorIdentity; offset: number; roles: readonly string[] },
+  standing?: {
+    visitor: VisitorIdentity;
+    offset: number;
+    roles: readonly string[];
+    /** What says who may notice the player. Of the response itself, no resident is told. */
+    noticing: ActPerception | undefined;
+  },
 ): WorldCommandAppend {
   const { admitted, installed, referee, accountEvidence } = visit;
   const { family } = admitted;
@@ -215,7 +221,7 @@ export function runVisit(
               attribution,
               commandId,
               actor,
-              perception,
+              perception: standing ? standing.noticing : perception,
             }),
             simulationTime: state.simulationTime,
             ...record,

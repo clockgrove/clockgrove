@@ -346,7 +346,9 @@ export async function runWorldCommand(
             : undefined,
         );
         const result = settled(
-          equipped ? withStanding(journalRequest, locked, step, behavior, equipped, began) : step,
+          equipped
+            ? withStanding(journalRequest, locked, step, behavior, equipped, began, perceived)
+            : step,
         );
         // What followed in the world and its games is in the same public count.
         const counted = result.dispatches?.length

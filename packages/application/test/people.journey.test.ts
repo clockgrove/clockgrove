@@ -513,6 +513,27 @@ it("tells a helper's reply from what else the asker's own act holds", async () =
   expect(privateResponses).toEqual([2, 3, 5].map((index) => events[index]!.eventId));
 });
 
+it("judges a follower's step by who may notice it, and by the step itself", async () => {
+  const follow = async (perception: object) => {
+    const world = await living(pursued, CARRIED, {}, perception);
+    for (const who of ["bo", "ada"] as const) {
+      await world.join(who);
+      await world.act(who, "visitor.move", { exit: "north" });
+    }
+    const instruction = { kind: "follow", personaId: PLAYERS.ada };
+    const { append } = await world.act("bo", "visitor.stand", { instruction });
+    const { events } = (await world.act("ada", "visitor.move", { exit: "south" })).append;
+    const cause: string = append.events[0]!.eventId;
+    return events.map((e) => [e.type, e.causationId === cause ? "told to" : e.causationId]);
+  };
+  const steps = [
+    ["VisitorTransition", undefined],
+    ["VisitorTransition", "told to"],
+  ];
+  expect(await follow({ ...PERCEPTION, actors: [] })).toEqual(steps);
+  expect(await follow(PERCEPTION)).toEqual([...steps, ["pursuit.found", "act-6:event:1"]]);
+});
+
 it("ends an offer once whoever would hand its goods over steps out of play", async () => {
   const edit = (policy: Policy) => ({ ...policy, steppedOutBody: "out" });
   const world = await living(edit, CARRIED, {}, PERCEPTION, undefined, true);
