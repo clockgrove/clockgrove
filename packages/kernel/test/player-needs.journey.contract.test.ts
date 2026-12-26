@@ -34,7 +34,7 @@ const person = (id: string) =>
 const player = person("player"),
   healer = person("healer");
 const room = "zone" as SpaceId;
-const coat = "shelter-10000" as ObjectId;
+const coat = "coat" as ObjectId;
 const event = (id: string) => id as EventId;
 const map: VisitorMap & { game: { harm: true } } = {
   entrySpaceId: room,
@@ -57,7 +57,16 @@ async function setup(urgentThirst = 5) {
     wellbeing: { ...COMFORT_SPEC.wellbeing, urgentThirst },
   });
   const policy = world.template.pack.pack.policy;
-  const one = placeBody(world.state, player, { kind: "joined", spaceId: room }, event("join"), map);
+  const { pose, archetypeId } = world.state.entities.find(
+    (thing) => thing.objectId === "shelter-10000",
+  )!;
+  const initial = createWorldState({
+    ...world.state,
+    entities: [...world.state.entities, { objectId: coat, spaceId: room, pose, archetypeId }].sort(
+      (a, b) => (a.objectId < b.objectId ? -1 : 1),
+    ),
+  });
+  const one = placeBody(initial, player, { kind: "joined", spaceId: room }, event("join"), map);
   const state = placeBody(one, healer, { kind: "joined", spaceId: room }, event("join2"), map);
   const schedules = new Map([[state.simulationTime, world.schedules]]);
   function advance(before: WorldState, time: bigint) {
