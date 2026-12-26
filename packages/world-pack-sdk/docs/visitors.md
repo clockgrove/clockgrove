@@ -100,9 +100,9 @@ Set `sharedGuests: true` to let [guests](../../../docs/world-and-play.md#player)
 `/mcp` ([guest shared play](../../../docs/protocols/mcp/guest-shared-play.md)). Omitted or false,
 guests play only private games.
 
-A guest's token grants no media. Optional `guestMedia` lists the kinds the world's owner grants every
-guest of the shared space, each at most once and within `allowedMedia`, which it never widens. They
-spend from the owner's media budget. Absent, guests get words alone.
+Optional `guestMedia` grants guests distinct kinds within `allowedMedia`, charged to the owner's budget.
+It applies to [private games](../../../docs/protocols/private-games/media.md) even without `sharedGuests`.
+Without `guestMedia`, guests get words alone.
 
 ```json
 "guestMedia": ["ambient_sound", "voice"]
