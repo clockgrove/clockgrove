@@ -685,14 +685,39 @@ function checkRelationshipPolicy(value: unknown, actorIds: ReadonlySet<string>, 
 function parseOpeningRun(manifest: Rec, epoch: bigint) {
   if (!Object.hasOwn(manifest, "openingRun")) return undefined;
   const path = "manifest.openingRun";
-  const { durationMs } = exact(manifest.openingRun, ["durationMs"], [], path);
+  const { durationMs, alternatives } = exact(
+    manifest.openingRun,
+    ["durationMs"],
+    ["alternatives"],
+    path,
+  );
   if (typeof durationMs !== "bigint" || durationMs <= 0n || durationMs > MAX_SIM_TIME - epoch)
     return fail(
       "INVALID_CLOCK_POLICY",
       `${path}.durationMs`,
       "expected a positive bigint duration within remaining simulation time",
     );
-  return { durationMs };
+  if (!Object.hasOwn(manifest.openingRun as Rec, "alternatives")) return { durationMs };
+  const choices = array(alternatives, path + ".alternatives");
+  // Bound both the number of live advances and the size multiplier on the private record.
+  if (choices.length > 8)
+    fail("INVALID_RULE", path + ".alternatives", "expected at most eight alternatives");
+  const ids = new Set<string>();
+  return {
+    durationMs,
+    alternatives: choices.map((choice, i) => {
+      const loc = path + ".alternatives[" + i + "]";
+      const raw = exact(choice, ["id", "skipRule", "occurrence"], [], loc);
+      const id = identity(raw.id, loc + ".id");
+      if (ids.has(id)) fail("INVALID_RULE", loc + ".id", "duplicate alternative");
+      ids.add(id);
+      const skipRule = identity(raw.skipRule, loc + ".skipRule");
+      const occurrence = raw.occurrence;
+      if (typeof occurrence !== "number" || !Number.isSafeInteger(occurrence) || occurrence < 1)
+        return fail("INVALID_RULE", loc + ".occurrence", "expected a positive occurrence number");
+      return { id, skipRule, occurrence };
+    }),
+  };
 }
 
 function parseClockPolicy(value: unknown, loc: string): ClockPolicy {
@@ -1398,6 +1423,13 @@ export async function validateWorldPackSource(
       (left, right) =>
         compareText(left.rule.id, right.rule.id) || left.rule.version - right.rule.version,
     );
+  for (const [i, choice] of (openingRun?.alternatives ?? []).entries())
+    if (!ruleList.some(({ rule }) => rule.id === choice.skipRule))
+      fail(
+        "INVALID_RULE",
+        "manifest.openingRun.alternatives[" + i + "].skipRule",
+        "expected a pack rule",
+      );
   // A character perceives only as the perception policy's actor, so another's rule would never fire.
   const perceivers = (perceptionPolicy?.actors ?? []) as readonly unknown[];
   for (const { rule, loc } of ruleList)
