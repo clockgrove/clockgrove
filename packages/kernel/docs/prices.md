@@ -46,3 +46,12 @@ Put both down in the same space. Use these `visitor.commons` actions while joine
 
 Leaving the world does not close a stall. The piles must remain loose in that space and
 belong to the seller at purchase time. Normal claim lapse rules still apply.
+
+## Resident quotes
+
+A lit guest look shows `quotes` for stock still available when both seller and goods are
+visible and known. Each quote gives the stock handle, money kind, unit price and `speakers`
+with public handles and reasons. The seller speaks first. Pricing may include
+`dissent: { actorId, reason }` from another placed resident. That resident speaks only
+when visible and known and the seller adds the belief premium. Private belief references
+stay out of the look.
