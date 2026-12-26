@@ -114,7 +114,9 @@ export async function recordedGameFacts(
     let before = record.startState;
     for (const event of record.run.events) {
       const after = reduceWorldEvent(before, event);
-      facts.record(`opening:${visitor.worldId}:${event.eventId}`, event, before, after, true);
+      // Opening cognition remaps evidence references but retains the original deed subjects.
+      const evidenceId = `opening:${visitor.worldId}:${event.eventId}`;
+      facts.record(event.eventId, event, before, after, true, evidenceId);
       before = after;
     }
     arrival = before;

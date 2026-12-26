@@ -101,7 +101,7 @@ export function gameFacts(
   const cast = new Set(policy?.actors);
   const facts: Fact[] = [];
   const moments: Moment[] = [];
-  const latest = new Map<string, Fact>();
+  const latest = new Map<string, { id: string; belief: BeliefRevisedPayload }>();
   const revisions = new Map<string, string>();
   const deeds = new Map<string, DoneDeed>();
   const claims = stances?.subjects.flatMap((s) => s.facts.flatMap((f) => f.claims)) ?? [];
@@ -125,6 +125,7 @@ export function gameFacts(
     before: WorldState,
     state: WorldState,
     opening: boolean,
+    evidenceId = eventId,
   ) {
     const actor = worldEventRole(event, "actor") ?? event.attribution.effectiveActorId;
     const target = worldEventRole(event, "target");
@@ -132,7 +133,7 @@ export function gameFacts(
     const id = `event-${facts.length + 1}`;
     const momentId = `moment-${moments.length + 1}`;
     if (opening) {
-      const witnesses = (evidence.witnesses.get(eventId) ?? []).flatMap(({ actor, sense }) => {
+      const witnesses = (evidence.witnesses.get(evidenceId) ?? []).flatMap(({ actor, sense }) => {
         const observer = state.entities.find((e) => e.objectId === actor);
         if (!sense.perceived || !observer) return [];
         cast.add(actor);
@@ -193,13 +194,13 @@ export function gameFacts(
         actor,
         at,
         source: "testimony",
-        words: held?.words ?? "No recorded belief",
-        truth: held?.truth ?? null,
+        words: held ? beliefWords(held.belief) : "No recorded belief",
+        truth: held ? truthOf(held.belief, state, deeds) : null,
         said: `${subjectId} ${relation} ${placeId ?? telling.recipientId}`,
         causes: held ? [held.id] : [],
       });
     }
-    for (const { actor: holder, belief } of evidence.revisions.get(eventId) ?? []) {
+    for (const { actor: holder, belief } of evidence.revisions.get(evidenceId) ?? []) {
       cast.add(holder);
       const { subject, relation } = belief.proposition;
       const causes = new Set<string>();
@@ -229,7 +230,7 @@ export function gameFacts(
             : event.type,
         causes: [...causes],
       });
-      latest.set(key(holder, subject, relation), facts.at(-1)!);
+      latest.set(key(holder, subject, relation), { id: revision, belief });
     }
   }
   function view(state: WorldState) {
