@@ -434,6 +434,8 @@ export interface PlaceCargoElement {
 export interface PlayerCrossing {
   /** Who they are there, by the membership they hold of the place. */
   readonly as: VisitorIdentity;
+  /** The room that membership is of: the same IDs in another room are another membership. */
+  readonly memberSpaceId: SpaceId;
   readonly exit: string;
 }
 

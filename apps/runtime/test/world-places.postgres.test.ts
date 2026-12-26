@@ -746,6 +746,39 @@ it("takes a player with all they carry to another place, once, and back", async 
   });
 }, 60_000);
 
+it("turns a player back whose membership there is gone, though one elsewhere has the same names", async () => {
+  await play(walking, async (played) => {
+    const { deliver, events, sql, where } = played;
+    await using live = await liveRuntime(played);
+    let acts = 0;
+    const act = async (type: string, fields: object) => {
+      const [key, revision] = [`act-${++acts}`, await played.revisionOf(0)];
+      await done(live.submit(room(0), key, `visitor.${type}`, fields, revision));
+    };
+    // One membership ID and one persona, in two rooms.
+    for (const index of [0, 2]) await live.join(room(index), "same", guest);
+    await act("join", {});
+    await act("mobility", { action: { kind: "pickup", objectId: coin(0) } });
+    for (const _way of [1, 2]) await act("move", { exit: "on" });
+    expect((await where())[coin(0)]).toBeUndefined();
+    await sql(
+      `UPDATE clockgrove.world_memberships SET revoked_at = now() WHERE space_id = '${room(2)}'`,
+    );
+    await deliver();
+    expect(await events("place.returned")).toMatchObject([
+      { place: room(0), payload: { check: "place.no-membership" } },
+    ]);
+    expect((await where())[coin(0)]).toBe(room(0));
+    // They stand in the room they left by, and the coin is still in their hands.
+    const bodies = await sql(`SELECT json_agg(field->1) FROM clockgrove.partition_state_rows,
+      jsonb_array_elements(value->1) field WHERE collection = 'visitor' AND field->>0 = 'spaceId'`);
+    expect(JSON.parse(bodies)).toEqual([["string", room(1)]]);
+    await act("mobility", { action: { kind: "drop", objectId: coin(0) } });
+    for (const [mismatches] of await played.replay(await played.records()))
+      expect(mismatches).toEqual([]);
+  });
+}, 60_000);
+
 it("takes a player out of the world wherever they walked to, and what they gave goes with who has it", async () => {
   await play(walking, async (played) => {
     const { deliver, provisioned, scopeOf, sql, where } = played;
@@ -826,6 +859,38 @@ it("removes whom the keeper names, though another goes by their persona where th
       clockgrove.world_memberships WHERE principal_id IN ('other', 'third') AND revoked_at IS NULL`);
     expect([status, JSON.parse(members)]).toEqual([200, ["third"]]);
   });
+}, 60_000);
+
+it("removes a player by the entry they came in by, though a room elsewhere has the same names", async () => {
+  const { spaces: _, ...visitors } = walking.visitors;
+  // The first place is the least room and the entry; a room between them is another place. The runtime
+  // keeps where a room is run for as long as it lives, so these are rooms no other test divides.
+  const change = (places: Declared) => [
+    { ...places[0]!, spaces: [room(0), room(4)] },
+    ...places.slice(1, 4),
+  ];
+  await play(
+    { places: 5, change, visitors: { ...visitors, entrySpaceId: room(4) } },
+    async (played) => {
+      const { provisioned, scopeOf, sql } = played;
+      await using live = await liveRuntime(played);
+      const { tenantId, worldId } = scopeOf(room(0));
+      await sql(`INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
+        VALUES ('${tenantId}', '${worldId}', '${provisioned.authorization.principalId}', false);
+      INSERT INTO clockgrove.tenant_principals VALUES ('${tenantId}', 'other')`);
+      for (const index of [3, 4]) {
+        await live.join(room(index), `keeper-${index}`, guest);
+        await live.join(room(index), "other", guest, "other");
+      }
+      await done(live.submit(room(4), "in", "visitor.join", {}, undefined, "other"));
+      const [status] = await live.ask("private-worlds/remove", room(3), {
+        personId: "other-persona",
+      });
+      const members = await sql(`SELECT count(*) FROM clockgrove.world_memberships
+      WHERE principal_id = 'other' AND revoked_at IS NULL`);
+      expect([status, members]).toEqual([200, "0"]);
+    },
+  );
 }, 60_000);
 
 it("asks an owner's yes in every place once two players have been in the world", async () => {

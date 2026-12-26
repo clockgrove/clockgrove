@@ -9,8 +9,8 @@ import {
 import {
   type PlaceDeclaration,
   type PlaceEventData,
+  type PlayerCrossing,
   placeOfSpace,
-  type VisitorIdentity,
 } from "@clockgrove/domain";
 import { canonicalBytes, type PlaceCrossing, sha256Hex } from "@clockgrove/kernel";
 import { TRUSTED_ID_PREFIX } from "../authority-decision.js";
@@ -93,12 +93,12 @@ export function refusedDeparture(refusal: RecordedPlaceEvent): EventId {
   return kernelEventOf<Recorded<"place.refused">>(refusal).payload.departureEventId;
 }
 
-/** Who the player on the way is where they go, by an event of `PLACE_MESSAGE_EVENTS`; nobody mostly. */
+/** Who the player on the way is where they go, and by which room's membership, by an event of `PLACE_MESSAGE_EVENTS`; nobody mostly. */
 export function crossingPlayer(
   event: Pick<RecordedPlaceEvent, "type" | "payload">,
-): VisitorIdentity | undefined {
+): PlayerCrossing | undefined {
   if (event.type !== "place.departed") return undefined;
-  return kernelEventOf<Recorded<"place.departed">>(event).payload.player?.as;
+  return kernelEventOf<Recorded<"place.departed">>(event).payload.player;
 }
 
 /** The command, in the other place, that answers a crossing's event once it is delivered. */

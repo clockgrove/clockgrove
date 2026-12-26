@@ -2211,13 +2211,16 @@ export class PostgreSqlCommandOwner {
       );
       for (const { spaceId, personaId } of error.rooms) {
         const mine = own.find((one) => one.spaceId === spaceId);
-        if (mine !== undefined)
-          return this.removePlayer(
+        if (
+          mine !== undefined &&
+          (await this.removePlayer(
             { ...scope, spaceId },
             { ...context, ...mine },
             personaId,
             error.principalId,
-          );
+          ))
+        )
+          return true;
       }
       return false;
     }

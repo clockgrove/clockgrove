@@ -204,7 +204,9 @@ export function departTo(
     type: "place.departed",
     payload: {
       ...(objectId !== undefined && { objectId }),
-      ...(player && { player: { as: player.as, exit: player.exit } }),
+      ...(player && {
+        player: { as: player.as, memberSpaceId: player.memberSpaceId, exit: player.exit },
+      }),
       ...(along.length > 0 && { along }),
       fromPlaceId: state.place!.placeId,
       fromSpaceId: player?.body.spaceId ?? traveller!.spaceId,

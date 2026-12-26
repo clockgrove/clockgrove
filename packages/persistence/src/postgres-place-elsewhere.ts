@@ -37,7 +37,7 @@ export async function readMemberships(
 
 /**
  * Whether the player a `place.arrive` brings may still act here, by the very membership and persona
- * they come as; `undefined` when it brings none.
+ * they come as, of the very room they come by; `undefined` when it brings none.
  */
 export async function readArrivalAdmitted(
   client: PostgreSqlClient,
@@ -51,12 +51,49 @@ export async function readArrivalAdmitted(
     [tenantId, worldId, timelineId, departureEventId],
   );
   const departure = record(rows[0], "departure");
-  const as = crossingPlayer({ type: text(departure, "event_type"), payload: departure.payload });
-  if (as === undefined) return undefined;
+  const player = crossingPlayer({
+    type: text(departure, "event_type"),
+    payload: departure.payload,
+  });
+  if (player === undefined) return undefined;
+  const { as, memberSpaceId } = player;
   const theirs = await readMemberships(client, { tenantId, worldId, timelineId }, as.principalId);
   return theirs.some(
-    (one) => one.worldMembershipId === as.worldMembershipId && one.personaId === as.personaId,
+    (one) =>
+      one.spaceId === memberSpaceId &&
+      one.worldMembershipId === as.worldMembershipId &&
+      one.personaId === as.personaId,
   );
+}
+
+/**
+ * The memberships that may name the player whose body stands in the place of `at`: of the place's own
+ * room, then of the world's entry when it is a room of that place and they act by it. IDs alone say
+ * nothing, since a membership of another place may have the same.
+ */
+export async function readMembershipsAt(
+  client: PostgreSqlClient,
+  timeline: Timeline,
+  at: SpaceId,
+  body: VisitorBody,
+  entrySpaceId: string | undefined,
+): Promise<ElsewhereInWorld["memberships"]> {
+  const theirs = await readMemberships(client, timeline, body.principalId);
+  const own = theirs.filter(({ spaceId }) => spaceId === at);
+  const entry = theirs.find(
+    (one) =>
+      one.spaceId === entrySpaceId &&
+      one.spaceId !== at &&
+      one.worldMembershipId === body.worldMembershipId &&
+      one.personaId === body.personaId,
+  );
+  if (entry === undefined) return own;
+  const { rows } = await client.query("SELECT clockgrove.home_of_space($1, $2, $3) AS home", [
+    timeline.tenantId,
+    timeline.worldId,
+    entry.spaceId,
+  ]);
+  return record(rows[0], "entry home").home === at ? [...own, entry] : own;
 }
 
 /**
@@ -143,7 +180,7 @@ export class PlayerElsewhereError extends Error {
     readonly at: SpaceId,
     /** Whom to remove, whichever persona a room there knows them by. */
     readonly principalId: VisitorBody["principalId"],
-    /** The rooms there whose membership may name them: the place's own, then the one they act by. */
+    /** The rooms there whose membership may name them: the place's own, then the entry, if they act by it. */
     readonly rooms: ElsewhereInWorld["memberships"],
   ) {
     super("the player is in another place");

@@ -142,7 +142,10 @@ export function crossPlaces(
     otherRooms: [room],
     along,
     passages: installed.policy,
-    player: { body, as: identityOf(member, principalId), exit: moved.exit },
+    player: {
+      ...{ body, as: identityOf(member, principalId) },
+      ...{ memberSpaceId: member.spaceId, exit: moved.exit },
+    },
   } as unknown as WorldKernelInput);
   if (!left.ok) {
     const { check, code, path } = left.error;

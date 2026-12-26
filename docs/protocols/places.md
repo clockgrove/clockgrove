@@ -77,7 +77,7 @@ A player goes by a way out of a room that leads into another place, with what th
 then on (`crossing.spaceId`), and a guest is given a token for it. The events above hold their body, known in the other place by the membership they have of its first
 room; a `VisitorTransition` beside each says they went, came in or came back. They keep their needs, tiredness and
 know-how, and leave behind their standing instruction and what the pack deals unseen there. Without that membership the way is refused with `other-place`, as it is to an order in a sealed round, a
-follower and whoever lifts something with others. It is checked again, and held, in the transaction that records the arrival: one lost on the way turns them back with `place.no-membership`. Nobody follows them out.
+follower and whoever lifts something with others. The same membership, of the same room, is checked again, and held, in the transaction that records the arrival: one lost on the way turns them back with `place.no-membership`, whatever others they hold. Nobody follows them out.
 What a player hands to a character goes where the character goes, and nowhere without them.
 
 Players enter by the first place, which the build requires to hold the entry space, by a membership of its first room or the

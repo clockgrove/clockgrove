@@ -89,6 +89,7 @@ import {
   PlayerElsewhereError,
   readArrivalAdmitted,
   readMemberships,
+  readMembershipsAt,
   readPlayersElsewhere,
   readSharedWorld,
 } from "./postgres-place-elsewhere.js";
@@ -869,11 +870,12 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 removing,
               );
               if (at && last) {
-                const members = await readMemberships(this.client, place, removing);
-                throw new PlayerElsewhereError(at, last.principalId, [
-                  ...members.filter(({ spaceId }) => spaceId === at),
-                  ...members.filter((one) => one.worldMembershipId === last.worldMembershipId),
-                ]);
+                const entry = visitorPolicy?.entrySpaceId;
+                throw new PlayerElsewhereError(
+                  at,
+                  last.principalId,
+                  await readMembershipsAt(this.client, place, at, last, entry),
+                );
               }
               if (present || !home.first) throw new AuthorizationRefusedError("removal refused");
             }
