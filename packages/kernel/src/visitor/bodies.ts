@@ -236,10 +236,13 @@ export function recordHolder(
   objectId: ObjectId,
   holder: Holder | null,
 ): WorldState {
-  const facts=state.fastenings;
- if(holder && facts?.braces.some(b=>b.objectId===objectId))
- state={...state,fastenings:{...facts,braces:facts.braces.filter(b=>b.objectId!==objectId)}};
- return withThing(state, objectId, ({ heldBy: _, ...thing }) =>
+  const facts = state.fastenings;
+  if (holder && facts?.braces.some((b) => b.objectId === objectId))
+    state = {
+      ...state,
+      fastenings: { ...facts, braces: facts.braces.filter((b) => b.objectId !== objectId) },
+    };
+  return withThing(state, objectId, ({ heldBy: _, ...thing }) =>
     holder === null ? thing : { ...thing, heldBy: holder },
   );
 }

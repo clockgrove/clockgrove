@@ -463,7 +463,7 @@ export function decideLiftCarried(
   const exit = wayOn(led);
   if (frame === undefined || exit === undefined)
     return refuse("no-exit", "There is no such exit here.");
-  if(passageHeld(led,state,from,exit.name)) return refuse("fastened","That way is held shut.");
+  if (passageHeld(led, state, from, exit.name)) return refuse("fastened", "That way is held shut.");
   const along = new Set<ObjectId>();
   for (const person of bearers) {
     const own = sameHolder(person, by);

@@ -1,19 +1,29 @@
-import {z} from "zod";
+import { z } from "zod";
 import type { WorldSection } from "../section.js";
 import { validateOwnedPart } from "../state-checks.js";
 
-const name=z.string().min(1);
-const facts=z.strictObject({
- latches:z.record(name,z.enum(["fastened","open","broken"])).readonly(),
- braces:z.array(z.strictObject({objectId:name,spaceId:name,exit:name}).readonly()).refine(items=>new Set(items.map(item=>item.objectId)).size===items.length).readonly()
-}).readonly();
+const name = z.string().min(1);
+const facts = z
+  .strictObject({
+    latches: z.record(name, z.enum(["fastened", "open", "broken"])).readonly(),
+    braces: z
+      .array(z.strictObject({ objectId: name, spaceId: name, exit: name }).readonly())
+      .refine((items) => new Set(items.map((item) => item.objectId)).size === items.length)
+      .readonly(),
+  })
+  .readonly();
 
 declare module "../section.js" {
- interface WorldSections {fastenings:{state:"fastenings";command:"fastenings"}}
+  interface WorldSections {
+    fastenings: { state: "fastenings"; command: "fastenings" };
+  }
 }
 declare module "../world.js" {
- interface WorldState {readonly fastenings?:z.infer<typeof facts>}
+  interface WorldState {
+    readonly fastenings?: z.infer<typeof facts>;
+  }
 }
-export const fasteningsSection:WorldSection<"fastenings">={
- id:"fastenings",state:{fastenings:{check: state=>validateOwnedPart(state.fastenings,facts.parse)}}
+export const fasteningsSection: WorldSection<"fastenings"> = {
+  id: "fastenings",
+  state: { fastenings: { check: (state) => validateOwnedPart(state.fastenings, facts.parse) } },
 };

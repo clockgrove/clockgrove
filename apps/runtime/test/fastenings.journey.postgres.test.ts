@@ -2,67 +2,120 @@
 // test-seconds: 35
 // test-claim: Two players meet the same fastening, hear both pushes and spend their time in living worlds.
 // test-reason: The same pack and inputs cross the running town and an invited world's command and journal boundaries.
-import {expect,it} from "vitest";
-import {decodeVisitorCommandResult,visitorRequest,type VisitorAction} from "../../../packages/client/src/index.js";
-import {massSum} from "../../../packages/simulator/test/fixtures/fastenings-playtest.js";
-import {guestScope,guestWorlds,journalOf,poster} from "./guest-shared-world.js";
-import {truthOf} from "./world-fixture.js";
+import { expect, it } from "vitest";
+import {
+  decodeVisitorCommandResult,
+  type VisitorAction,
+  visitorRequest,
+} from "../../../packages/client/src/index.js";
+import { massSum } from "../../../packages/simulator/test/fixtures/fastenings-playtest.js";
+import { guestScope, guestWorlds, journalOf, poster } from "./guest-shared-world.js";
+import { truthOf } from "./world-fixture.js";
 
-it("holds against the recorded mass sum and gives to a pry in town and private play",async({onTestFinished})=>{
- const running=await (await guestWorlds(onTestFinished))("fastenings",true,undefined,{
- time:"play",
- facts:[{subject:"beacon.chair",fact:"mass",value:24900},{subject:"beacon.hammer",fact:"mass",value:25100}],
- policy:policy=>({
- actLengths:{pickup:0,brace:0,unfasten:0,fasten:0},
- entities:policy.entities.map(item=>item.id==="beacon.master"?{...item,manner:{heeds:["go"]}}:item.id==="beacon.axe-01"?{...item,toolUses:["pry"]}:item),
- fastenings:[
- {id:"beacon.blue-door",kind:"lock",on:{spaceId:"beacon.hall",exit:"north"},keyId:"beacon.hammer",withstands:60,fastened:false},
- {id:"lid",kind:"lock",on:{entityId:"beacon.chest"},keyId:"beacon.hammer",withstands:30}
- ]})
- });
- const {world,call,fixture}=running;
- const post=poster(world.origin);
- const player=async({token}:{token:string})=>{
- const scope=await guestScope(world.origin,token);
- return async(action:VisitorAction)=>{
- const context=await post("/v1/runtime/visitors/context",{version:1,...scope},token);
- const {body,commandId}=visitorRequest(scope as never,await context.json(),action);
- const response=await post("/v1/runtime/commands",body,token);
- return decodeVisitorCommandResult(await response.json(),commandId);
- };
- };
- const play=async(first:{token:string},second:{token:string},timed=false)=>{
- const ada=await player(first),bo=await player(second);
- const {worldId}=await guestScope(world.origin,first.token);
- const time=async()=>Number(await truthOf(fixture! as never)(`SELECT simulation_time FROM clockgrove.partition_states WHERE world_id='${worldId}'`));
- const push=async(action:VisitorAction,outcome:string)=>{
- const before=await time();
- expect(await bo(action)).toMatchObject({status:"committed",fastening:outcome});
- if(timed)expect(await time()-before).toBe(60000);
- };
- for(const [who,action] of massSum){
- if(action.kind==="force")await push(action,"held");
- else expect(await ({ada,bo}[who])(action.kind==="pickup"?{kind:"mobility",action}:action)).toMatchObject({status:"committed"});
- }
- expect(await bo({kind:"move",exit:"south"})).toMatchObject({status:"refused",refusal:{code:"fastened"}});
- const ask={kind:"ask",characterId:"beacon.master",action:{kind:"go",exit:"north"}} as const;
- expect(await ada(ask)).toMatchObject({status:"refused"});
- expect(await ada({kind:"mobility",action:{kind:"pickup",objectId:"beacon.hammer"}})).toMatchObject({status:"committed"});
- expect(await ada({kind:"unfasten",target:"beacon.chest"})).toMatchObject({fastening:"open"});
- expect(await ada({kind:"fasten",target:"north"})).toMatchObject({fastening:"fastened"});
- expect(await bo({kind:"unfasten",target:"south"})).toMatchObject({status:"refused"});
- expect(await ada({kind:"unfasten",target:"north"})).toMatchObject({fastening:"open"});
- await push({kind:"force",target:"south"},"forced");
- expect(await bo({kind:"move",exit:"south"})).toMatchObject({status:"committed"});
- expect(await ada(ask)).toMatchObject({status:"committed"});
- expect(await ada({kind:"fasten",target:"north"})).toMatchObject({fastening:"fastened"});
- expect(await bo({kind:"mobility",action:{kind:"pickup",objectId:"beacon.axe-01"}})).toMatchObject({status:"committed"});
- await push({kind:"force",target:"north",toolId:"beacon.axe-01"},"forced");
- };
- await play((await call("shared_join")).value,(await call("shared_join")).value);
- const {events,replays}=journalOf(running);
- expect((await events()).filter(e=>e.type==="visitor.sound").map(e=>e.payload.carries)).toEqual([2,2,2]);
- await replays();
- const mine=(await call("start_world",{entry:"invited",time:"play"})).value;
- await play(mine,(await call("enter_world",{invitation:mine.invitation})).value,true);
+it("holds against the recorded mass sum and gives to a pry in town and private play", async ({
+  onTestFinished,
+}) => {
+  const running = await (await guestWorlds(onTestFinished))("fastenings", true, undefined, {
+    time: "play",
+    facts: [
+      { subject: "beacon.chair", fact: "mass", value: 24900 },
+      { subject: "beacon.hammer", fact: "mass", value: 25100 },
+    ],
+    policy: (policy) => ({
+      actLengths: { pickup: 0, brace: 0, unfasten: 0, fasten: 0 },
+      entities: policy.entities.map((item) =>
+        item.id === "beacon.master"
+          ? { ...item, manner: { heeds: ["go"] } }
+          : item.id === "beacon.axe-01"
+            ? { ...item, toolUses: ["pry"] }
+            : item,
+      ),
+      fastenings: [
+        {
+          id: "beacon.blue-door",
+          kind: "lock",
+          on: { spaceId: "beacon.hall", exit: "north" },
+          keyId: "beacon.hammer",
+          withstands: 60,
+          fastened: false,
+        },
+        {
+          id: "lid",
+          kind: "lock",
+          on: { entityId: "beacon.chest" },
+          keyId: "beacon.hammer",
+          withstands: 30,
+        },
+      ],
+    }),
+  });
+  const { world, call, fixture } = running;
+  const post = poster(world.origin);
+  const player = async ({ token }: { token: string }) => {
+    const scope = await guestScope(world.origin, token);
+    return async (action: VisitorAction) => {
+      const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
+      const { body, commandId } = visitorRequest(scope as never, await context.json(), action);
+      const response = await post("/v1/runtime/commands", body, token);
+      return decodeVisitorCommandResult(await response.json(), commandId);
+    };
+  };
+  const play = async (first: { token: string }, second: { token: string }, timed = false) => {
+    const ada = await player(first),
+      bo = await player(second);
+    const { worldId } = await guestScope(world.origin, first.token);
+    const time = async () =>
+      Number(
+        await truthOf(fixture! as never)(
+          `SELECT simulation_time FROM clockgrove.partition_states WHERE world_id='${worldId}'`,
+        ),
+      );
+    const push = async (action: VisitorAction, outcome: string) => {
+      const before = await time();
+      expect(await bo(action)).toMatchObject({ status: "committed", fastening: outcome });
+      if (timed) expect((await time()) - before).toBe(60000);
+    };
+    for (const [who, action] of massSum) {
+      if (action.kind === "force") await push(action, "held");
+      else
+        expect(
+          await { ada, bo }[who](action.kind === "pickup" ? { kind: "mobility", action } : action),
+        ).toMatchObject({ status: "committed" });
+    }
+    expect(await bo({ kind: "move", exit: "south" })).toMatchObject({
+      status: "refused",
+      refusal: { code: "fastened" },
+    });
+    const ask = {
+      kind: "ask",
+      characterId: "beacon.master",
+      action: { kind: "go", exit: "north" },
+    } as const;
+    expect(await ada(ask)).toMatchObject({ status: "refused" });
+    expect(
+      await ada({ kind: "mobility", action: { kind: "pickup", objectId: "beacon.hammer" } }),
+    ).toMatchObject({ status: "committed" });
+    expect(await ada({ kind: "unfasten", target: "beacon.chest" })).toMatchObject({
+      fastening: "open",
+    });
+    expect(await ada({ kind: "fasten", target: "north" })).toMatchObject({ fastening: "fastened" });
+    expect(await bo({ kind: "unfasten", target: "south" })).toMatchObject({ status: "refused" });
+    expect(await ada({ kind: "unfasten", target: "north" })).toMatchObject({ fastening: "open" });
+    await push({ kind: "force", target: "south" }, "forced");
+    expect(await bo({ kind: "move", exit: "south" })).toMatchObject({ status: "committed" });
+    expect(await ada(ask)).toMatchObject({ status: "committed" });
+    expect(await ada({ kind: "fasten", target: "north" })).toMatchObject({ fastening: "fastened" });
+    expect(
+      await bo({ kind: "mobility", action: { kind: "pickup", objectId: "beacon.axe-01" } }),
+    ).toMatchObject({ status: "committed" });
+    await push({ kind: "force", target: "north", toolId: "beacon.axe-01" }, "forced");
+  };
+  await play((await call("shared_join")).value, (await call("shared_join")).value);
+  const { events, replays } = journalOf(running);
+  expect(
+    (await events()).filter((e) => e.type === "visitor.sound").map((e) => e.payload.carries),
+  ).toEqual([2, 2, 2]);
+  await replays();
+  const mine = (await call("start_world", { entry: "invited", time: "play" })).value;
+  await play(mine, (await call("enter_world", { invitation: mine.invitation })).value, true);
 });

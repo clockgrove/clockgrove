@@ -6,7 +6,13 @@ import { op, visit } from "./steps.js";
 
 export type VisitorRefusal = {
   readonly ok: false;
-  readonly code: "not-joined" | "unknown-space" | "no-exit" | "too-dark" | "entry-denied" | "fastened";
+  readonly code:
+    | "not-joined"
+    | "unknown-space"
+    | "no-exit"
+    | "too-dark"
+    | "entry-denied"
+    | "fastened";
   readonly reason: string;
 };
 

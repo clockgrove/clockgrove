@@ -1,4 +1,3 @@
-import {passageHeld} from "../fastenings.js";
 import type {
   EventId,
   ObjectId,
@@ -32,6 +31,7 @@ import {
 } from "../characters.js";
 import { replayVisitorUse, visitorUseDenial, visitorUseLimit } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
+import { passageHeld } from "../fastenings.js";
 import { decideTeaching, tiredDenial } from "../know-how.js";
 import type { VisitorSenses } from "../knowledge.js";
 import { bearingDenial } from "../lifts.js";
@@ -162,7 +162,7 @@ export function decideAskedAct(
       .find(({ id }) => id === spaceId)
       ?.exits.find(({ name }) => name === asked.exit);
     if (!exit || !crossing) return refuse("no-exit", "There is no such exit here.");
-    if(passageHeld(policy,state,spaceId,exit.name))return unable("That way is held shut.");
+    if (passageHeld(policy, state, spaceId, exit.name)) return unable("That way is held shut.");
     if (character.useCondition?.lead) return declined(`${who} is on a lead.`);
     if (staysInRoom(policy, character)) return declined(`${who} never leaves this room.`);
     const climb = climbDenial(policy, character, exit);

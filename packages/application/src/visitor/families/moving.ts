@@ -70,7 +70,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
   // What several carry out together is seen from both rooms, and nothing is learned of a walk.
   perceived: [VISITOR_LEAVE, VISITOR_MOVE],
   unlearned: [VISITOR_MOVE],
-  recordedDenials: ["entry-denied", "too-dark","fastened"],
+  recordedDenials: ["entry-denied", "too-dark", "fastened"],
   decode({ type, payload, installed, personaId }) {
     if (type === VISITOR_JOIN && holdsOnly(payload))
       return (anchor, context) =>

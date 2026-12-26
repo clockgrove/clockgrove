@@ -51,7 +51,8 @@ export function decideVisitorAction(
   )
     return { ok: false, code: "too-dark", reason: "It is too dark to find that way." };
   if (!exit) return { ok: false, code: "no-exit", reason: "There is no such exit here." };
-  if(visitor && passageHeld(policy,visitor.state,anchor,exit.name)) return {ok:false,code:"fastened",reason:"That way is held shut."};
+  if (visitor && passageHeld(policy, visitor.state, anchor, exit.name))
+    return { ok: false, code: "fastened", reason: "That way is held shut." };
   const destination = policy.spaces.find(({ id }) => id === exit.to);
   if (!destination) return unknownSpace;
   if (destination.denyEntry !== undefined) return entryDenial(destination.denyEntry);
