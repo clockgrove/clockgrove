@@ -21,6 +21,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     entryPoints: [join(import.meta.dirname, "../src/clockgrove.mjs")],
     outfile: cli,
     bundle: true,
+    minifyIdentifiers: true,
     platform: "node",
     format: "esm",
     define: { CLOCKGROVE_STANDALONE: "true", "console.info": "console.error" },
