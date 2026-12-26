@@ -35,6 +35,8 @@ it("checks and replays the lighthouse through both engines, including losses, cu
   async function pack(
     players: number,
     scenario?:
+      | "visible"
+      | "withheld"
       | "trap"
       | "retrieval"
       | "missing"
@@ -52,7 +54,21 @@ it("checks and replays the lighthouse through both engines, including losses, cu
   ) {
     const trap = scenario === "trap";
     const retrieval = scenario === "retrieval";
-    const source = await buildVisitorWorldSource();
+    const pursuit = scenario === "visible" || scenario === "withheld";
+    const source = await buildVisitorWorldSource(pursuit);
+    if (pursuit) {
+      source.manifest.facts = [
+        { subject: "beacon.axe-01", fact: "heat", status: "confirmed", value: "burning" },
+        { subject: "beacon.axe-01", fact: "material", status: "confirmed", value: "linen" },
+      ];
+      source.manifest.elementClasses = [{ material: "linen", status: "confirmed", class: "cloth" }];
+      if (scenario === "withheld") {
+        const path = "policies/perception.json";
+        const senses = decodeResource(source.resources[path]!, path) as Json;
+        source.resources[path] = encodeResource({ ...senses, actors: ["beacon.master"] });
+        source.manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(source.resources[path]);
+      }
+    }
     const keeper = ["repeating", "changing", "process", "elapsed"].includes(scenario ?? "");
     const loop = ["loop", "guest-loop", "repeating", "changing", "elapsed"].includes(
       scenario ?? "",
@@ -138,8 +154,12 @@ it("checks and replays the lighthouse through both engines, including losses, cu
           opening: "The lighthouse has gone dark.",
           presentation: { voice: "Keep it brief.", media: ["text"] },
         }),
+        ...(pursuit && {
+          entities: policy.entities.map(e => e.id === "beacon.pilot" ? {...e, pursuitMs: 100} : e),
+        }),
         spaces: policy.spaces.map(({ denyEntry: _deny, ...s }) => ({
           ...s,
+          ...(pursuit && s.id === "beacon.hall" && { lights: ["beacon.gallery"] }),
           exits: loop
             ? s.exits.map((e) => {
                 if (e.name === "west") return { ...e, to: "beacon.tower" };
@@ -151,7 +171,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
                   !retrieval &&
                   (corridor
                     ? ["north", "south"]
-                    : ["north", "up", ...(cyclic ? ["south"] : []), ...(trap ? ["east"] : [])]
+                    : ["north", "up", ...(cyclic || pursuit ? ["south"] : []), ...(trap ? ["east"] : [])]
                   ).includes(name),
               ),
         })),
@@ -160,12 +180,12 @@ it("checks and replays the lighthouse through both engines, including losses, cu
           archetypes: policy.mobility!.archetypes.map((a) => ({
             ...a,
             mobility:
-              (retrieval || scenario === "missing") && a.id === "beacon.hammer-kind"
+              (pursuit && a.id === "beacon.axe-01-kind") || ((retrieval || scenario === "missing") && a.id === "beacon.hammer-kind")
                 ? "world"
                 : "anchored",
           })),
         },
-        game: { win: { kind: "moved", spaceId: "beacon.tower" } },
+        game: { ...(pursuit && {fire:true}), win: { kind: "moved", spaceId: "beacon.tower" } },
         actLengths: { move: scenario === "water" ? 6000 : keeper ? 60000 : 1234 },
         ...(scenario === "water" && {
           waters: [
@@ -201,6 +221,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
                     },
                   ]
                 : []),
+              pursuit ? {...goal, when: { is:"thing-in", thing:"beacon.pilot", space:"beacon.hall" }} :
               scenario === "elapsed"
                 ? { ...goal, when: { is: "elapsed", ms: 6000000 } }
                 : scenario === "timed"
@@ -349,7 +370,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
   // Four crossing histories per player. The same pair can have different busy players.
   await pack(2, "disconnected");
   expect(check("--max-positions", "16")).toMatchObject({
-    refusal: { code: "INCOMPLETE" },
+    refusal: { code: "INCOMPLETE", message: expect.stringContaining("overlapping acts") },
     result: { complete: false, positions: 16, stopped: "max-positions" },
   });
   await pack(1, "timed");
@@ -388,6 +409,11 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     status: "ok",
     result: { ending: "light", elapsedMs: "2468" },
   });
+  const light = [{ player: 1, kind: "pickup", objectId: "beacon.axe-01" }];
+  await pack(1, "visible");
+  expect(replay(light)).toMatchObject({status:"ok", result:{ending:"light"}});
+  await pack(1, "withheld");
+  expect(replay(light)).toMatchObject({refusal:{code:"NOT_WON"}});
   await pack(1, "rules");
   for (const reply of [check(), replay(solo)]) {
     expect(reply).toMatchObject({ status: "failed", refusal: { code: "UNSUPPORTED_RULES" } });

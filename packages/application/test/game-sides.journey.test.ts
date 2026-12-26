@@ -7,6 +7,7 @@ import {
   gameFactOf,
   ownerOf,
   sideHolding,
+  visitorKey,
   withheldFrom,
 } from "@clockgrove/domain";
 import {
@@ -157,6 +158,7 @@ async function play(
               ...{ revision: head.revision, packContentHash: behavior.contentHash },
               visitorAnchor: bodies.find(({ personaId }) => personaId === name)?.spaceId ?? null,
               visitorListeners: bodies,
+              visitorRoles: Object.fromEntries(bodies.map(body => [visitorKey(body), []])),
               holdings: { possessions: [], presentPersonas: [] },
             } as never);
             live.settle(append.outcome === "committed");
@@ -290,6 +292,19 @@ it("advances only held turns across opposite seating orders", async () => {
   expect(refusal(await send("visitor.use", strike, "ada"))).toBe("out-of-turn");
   expect((await send("visitor.use", strike, "bo")).outcome).toBe("committed");
   expect(turns()).toEqual([1, 0]);
+  replay();
+});
+
+it("spends the follower's turn when an outsider leads them to the gallery", async () => {
+  const { send, replay } = await play("invite", "alternating");
+  const instruction = { kind: "follow", personaId: "dee" };
+  expect((await send("visitor.stand", { instruction })).outcome).toBe("committed");
+  const move = await send("visitor.move", { exit: "north" }, "dee");
+  expect(move.events).toContainEqual(expect.objectContaining({
+    payload: expect.objectContaining({
+      fact: expect.objectContaining({ action: "game-turn", gameId, personaId: "ada" }),
+    }),
+  }));
   replay();
 });
 
