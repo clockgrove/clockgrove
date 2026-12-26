@@ -543,6 +543,14 @@ it("settles an away stall at the posted price after its owner leaves", async () 
   expect(await world.say(bob, "amount-divide", { objectId: "logs", quantity: 7 })).toBe("");
   const receiveId = world.state.entities.find((row) => row.partOf === "logs")!.objectId;
   expect(await world.hand(bob, "drop", "logs")).toBe("");
+  expect(
+    await world.act(KEEPER, "object.allow", {
+      actorId: KEEPER,
+      objectId: "purse",
+      to: persona(bob),
+      allowed: true,
+    }),
+  ).toBe("");
   expect(await world.hand(bob, "pickup", "purse")).toBe("");
   const post = { stockId: "logs", tillId: "coins", unitPrice: 2 };
   const buy = { stockId: "logs", purseId: "purse", receiveId, unitPrice: 2 };
