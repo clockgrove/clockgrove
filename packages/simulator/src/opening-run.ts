@@ -84,19 +84,18 @@ export async function recordOpening(
         "manifest.openingRun",
         "opening did not reach its target with matching replay",
       );
-    return {
-      ok: true,
-      value: canonicalBytes({
-        kind: "clockgrove.opening-run",
-        version: 1,
-        genesisBundleHash: bundle.bundleHash,
-        artifact: bundle.artifact,
-        durationMs,
-        run,
-        resume,
-        cognitiveEvents: plain(cognitiveEvents),
-      }),
+    const record = {
+      kind: "clockgrove.opening-run",
+      version: 1,
+      genesisBundleHash: bundle.bundleHash,
+      artifact: bundle.artifact,
+      durationMs,
+      run,
+      resume,
+      cognitiveEvents: plain(cognitiveEvents),
     };
+    const checksum = await ports.sha256(canonicalBytes(record));
+    return { ok: true, value: canonicalBytes({ ...record, checksum }) };
   } catch (error) {
     if (!(error instanceof ScenarioRefusal)) throw error;
     const { code, path, message } = error;
