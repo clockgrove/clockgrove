@@ -392,7 +392,9 @@ it("takes an amount into the store it names, whatever its id, unless that store 
   const settled = settle(DRUM);
   expect(holds(settled.state!, "hands")).toBe(8);
   expect(inHand(settled.state!, PEER)).toEqual(["7 coin", "drum", "hat"]);
-  expect(settle({ objectId: "hands" })).toEqual({ refused: expect.stringMatching(/^trade\./u) });
+  // All of an amount goes as the thing it is.
+  for (const whole of [{ objectId: "hands" }, { objectId: "hands", kind: "coin", quantity: 3 }])
+    expect(settle(whole)).toEqual({ refused: expect.stringMatching(/^trade\./u) });
 });
 
 it("ends an offer of a store's food for a thing in a hand once the food runs short", async () => {
