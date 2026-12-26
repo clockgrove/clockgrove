@@ -6,6 +6,7 @@ import { serializeNamedRandomState } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { COMFORT_SPEC, wellbeingWorld } from "../../kernel/test/wellbeing.scenario.js";
 import {
+  decodePartitionState,
   executeWorldCommand,
   LivePartition,
   replayPartition,
@@ -109,7 +110,7 @@ function world(enabled: boolean, hot: boolean) {
     );
     expect(append.stableResult).toMatchObject({ status: "committed" });
     if (hot) live.settle(true);
-    document = hot ? live.document : append.after!;
+    document = hot ? live.document : decodePartitionState(append.state!);
     for (const event of append.events)
       journal.push({ ...structuredClone(event), partitionSequence: head() + 1n });
     const replay = await replayPartition(
