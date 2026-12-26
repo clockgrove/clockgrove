@@ -357,8 +357,9 @@ it("takes back whoever was turned away, however full it is, and lets no more in"
     place: { placeId: "inside", first: true },
   });
   const depart = (objectId: string) => ({ objectId, toSpaceId: "yard", reason: "To the yard." });
-  const from = (spaceId: string) => ({ otherRooms: [yard], authorizedSpaceId: spaceId });
-  const left = step(inside, "place.depart", depart(GOER), from("zone"));
+  // The world's own command, as a rule's, is given by the place's first room and holds in every other.
+  const from = { otherRooms: [yard], authorizedSpaceId: "first-room" };
+  const left = step(inside, "place.depart", depart(GOER), from);
   if (!left.ok) throw new Error(JSON.stringify(left.error));
   const departure = left.result.events.at(-1)!.payload as unknown as PlaceDeparture;
   const departureEventId = "left" as EventId;
@@ -385,7 +386,7 @@ it("takes back whoever was turned away, however full it is, and lets no more in"
   if (!back.ok) throw new Error(JSON.stringify(back.error));
   expect(back.result.state.entities).toHaveLength(LIFECYCLE_MAX_ENTRIES + 1);
   // It goes on as before, and a world that is one place still holds no more than its limit.
-  expect(step(back.result.state, "place.depart", depart("actor-7"), from("zone")).ok).toBe(true);
+  expect(step(back.result.state, "place.depart", depart("actor-7"), from).ok).toBe(true);
 });
 
 it("looks for someone only by the ways of its own place", async () => {

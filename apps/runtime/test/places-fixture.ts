@@ -332,8 +332,6 @@ export function placeOwners(
     actor?: string,
     /** The place's revision the act was made against; else the one it is at. A clock control has none. */
     revision?: bigint | null,
-    /** The room of the place it was given for; else the one its owner is named by. */
-    authorizedSpaceId?: string,
   ): Promise<WorldCommandResult> => {
     const place = at(index);
     const expected = revision === undefined ? await revisionOf(index) : revision;
@@ -346,7 +344,6 @@ export function placeOwners(
           payload: { schemaVersion: 1, ...fields },
           attribution: { ...command.attribution, ...(actor && { effectiveActorId: actor }) },
         }),
-        ...(authorizedSpaceId && { authorizedSpaceId: authorizedSpaceId as never }),
         ...(revision === null && { trustedWallTime: () => BigInt(Date.now()) }),
       },
       {

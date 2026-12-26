@@ -216,9 +216,7 @@ function runDepart(context: WorldContext): HandlerOutput<WorldState, WorldHandle
     !entityIsActive(traveller) ||
     traveller.containment?.containerId !== undefined ||
     traveller.useCondition?.lead !== undefined ||
-    pendingTaskOf(state, traveller.objectId) !== undefined ||
-    // Whoever may act in one room of a place sends nobody out of another.
-    (input.authorizedSpaceId !== undefined && input.authorizedSpaceId !== traveller.spaceId)
+    pendingTaskOf(state, traveller.objectId) !== undefined
   )
     return refuse("payload.objectId");
   return departTo(context, {

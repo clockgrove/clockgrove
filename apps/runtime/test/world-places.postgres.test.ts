@@ -397,10 +397,8 @@ it("reaches the owner of the place a request names, and no object for the whole 
       [await owner(2), room(2), room(2), undefined],
     ]);
 
-    // Authority over one room of a place sends nobody out of another.
-    const refused = { status: "refused", refusal: { path: "payload.objectId" } };
-    expect((await act(0, "not-mine", "place.depart", depart(1, 2))).value).toMatchObject(refused);
-    await done(act(0, "mine", "place.depart", depart(1, 2), undefined, undefined, room(1)));
+    // The world's own command, as a rule's, sends whoever is in any room of the place.
+    await done(act(0, "sent", "place.depart", depart(1, 2)));
     await deliver();
     expect((await where())[traveller(1)]).toBe(room(2));
     for (const [mismatches] of await played.replay(await played.records()))
@@ -453,6 +451,8 @@ it("lets whoever may act in a room that is not its place's first do so there alo
     };
     const outside = { status: "refused", refusal: { check: "place.other-room" } };
     expect((await retire(satchel(0))).value).toMatchObject(outside);
+    const sent = live.submit(room(1), "sent", "place.depart", depart(0, 2), next);
+    expect((await sent).value).toMatchObject(outside);
     expect((await retire(satchel(1))).value).toMatchObject({ status: "committed" });
 
     // Why something happened is read where the place's record is, and kept as asked of their room.
