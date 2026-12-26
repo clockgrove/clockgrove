@@ -7,24 +7,29 @@ function unknownParts(reasons: Set<string>, value: object, safe: readonly string
   for (const key of Object.keys(value)) if (!safe.includes(key)) reasons.add(key);
 }
 
-function untimed(condition: GameCondition): boolean {
+function checkCondition(condition: GameCondition, where: string, reasons: Set<string>) {
   switch (condition.is) {
     case "not":
-      return untimed(condition.of);
+      checkCondition(condition.of, where, reasons);
+      break;
     case "all":
     case "any":
-      return condition.of.every(untimed);
+      for (const part of condition.of) checkCondition(part, where, reasons);
+      break;
     default:
-      return [
-        "thing-in",
-        "thing-inside",
-        "thing-state",
-        "amount",
-        "player-in",
-        "player-holds",
-        "score",
-        "tried",
-      ].includes(condition.is);
+      if (
+        ![
+          "thing-in",
+          "thing-inside",
+          "thing-state",
+          "amount",
+          "player-in",
+          "player-holds",
+          "score",
+          "tried",
+        ].includes(condition.is)
+      )
+        reasons.add(`${condition.is === "elapsed" ? "elapsed time" : condition.is} in ${where}`);
   }
 }
 
@@ -70,9 +75,9 @@ export function playClocks(policy: VisitorPolicy, behavior: WorldBehaviorPolicy)
     ]);
     if (game.abandonAfterMs !== undefined) reasons.add(`abandonment of ${game.id}`);
     for (const ending of game.endings)
-      if (!untimed(ending.when)) reasons.add(`elapsed time in ending ${game.id}/${ending.id}`);
-    if (game.score?.points.some((point) => !untimed(point.when)))
-      reasons.add(`elapsed time in score for ${game.id}`);
+      checkCondition(ending.when, `ending ${game.id}/${ending.id}`, reasons);
+    for (const point of game.score?.points ?? [])
+      checkCondition(point.when, `score for ${game.id}/${point.id}`, reasons);
   }
   return reasons;
 }
@@ -90,10 +95,13 @@ export function canMerge(state: Partial<WorldState>, reasons: Set<string>) {
     "simulationTime",
     "weather",
     "spatialFrames",
+    "spatialRegions",
     "entities",
     "visitors",
     "games",
   ]);
+  for (const region of state.spatialRegions ?? [])
+    if (region.dwell) reasons.add(`dwell in ${region.regionId}`);
   for (const entity of state.entities ?? [])
     unknownParts(reasons, entity, [
       "authoredComponentIds",

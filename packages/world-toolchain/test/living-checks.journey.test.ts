@@ -310,8 +310,21 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     refusal: { code: "NOT_WON" },
     result: { ending: "dry", steps: 7 },
   });
+  await pack(1, "water");
+  const stairs = (moves: number) => [
+    ...Array.from({ length: moves }, (_, i) => laps[i % 2]),
+    solo[1],
+  ];
+  expect(replay(stairs(9))).toMatchObject({ status: "ok", result: { elapsedMs: "60000" } });
+  expect(replay(stairs(11))).toMatchObject({
+    refusal: { message: "fastened" },
+    result: { index: 11 },
+  });
+  expect(check("--max-positions", "20")).toMatchObject({
+    refusal: { code: "INCOMPLETE", message: expect.stringContaining("elements") },
+    result: { complete: false, stopped: "max-positions" },
+  });
   for (const [scenario, reason] of [
-    ["water", "elements"],
     ["environment", "environment"],
     ["elapsed", "elapsed time in ending race/light"],
     ["process", "process drain"],
