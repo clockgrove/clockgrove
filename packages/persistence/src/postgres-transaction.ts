@@ -315,18 +315,26 @@ class PostgreSqlAuthorizedTransaction implements AuthorizedPersistenceTransactio
       [tenantId, commandId],
     );
     // Chunk IDs are trusted (clients cannot use the namespace) and numbered from 1 without gaps, so
-    // the walk is one primary-key lookup per chunk.
+    // the walk is one primary-key lookup per chunk, and one more for each undo that may have had it
+    // run again.
     const chunks = await this.client.query(
-      `WITH RECURSIVE chunk (n, command_id) AS (
-         SELECT 1, receipt.command_id FROM clockgrove.command_receipts AS receipt
-          WHERE receipt.tenant_id = $1 AND receipt.command_id = $2 || '1'
+      `WITH RECURSIVE ran (line, suffix) AS (
+         SELECT 0::bigint, '' UNION ALL SELECT one.line, '/' || one.line FROM clockgrove.undo_lines AS world
+           CROSS JOIN LATERAL generate_series(1, world.line) AS one(line)
+          WHERE world.tenant_id = $1 AND world.timeline_id = $3
+       ), chunk (n, ids) AS (
+         SELECT 0, ARRAY[$2::text]
          UNION ALL
-         SELECT chunk.n + 1, receipt.command_id
-           FROM chunk JOIN clockgrove.command_receipts AS receipt
-             ON receipt.tenant_id = $1 AND receipt.command_id = $2 || (chunk.n + 1)::text
+         SELECT chunk.n + 1, found.ids FROM chunk CROSS JOIN LATERAL (
+           SELECT array_agg(receipt.command_id ORDER BY ran.line) AS ids
+             FROM ran JOIN clockgrove.command_receipts AS receipt
+               ON receipt.tenant_id = $1 AND receipt.command_id = $2 || (chunk.n + 1)::text || ran.suffix
+         ) AS found
+          WHERE chunk.ids IS NOT NULL
        )
-       SELECT command_id FROM chunk ORDER BY n`,
-      [tenantId, continuationIdPrefix(commandId)],
+       SELECT one.command_id FROM chunk CROSS JOIN LATERAL unnest(chunk.ids) WITH ORDINALITY AS one(command_id, nth)
+        WHERE chunk.n > 0 ORDER BY chunk.n, one.nth`,
+      [tenantId, continuationIdPrefix(commandId), timelineId],
     );
     // Every step of an order cites its giving, whoever's command committed it. The last ones are read,
     // which say where it stopped.

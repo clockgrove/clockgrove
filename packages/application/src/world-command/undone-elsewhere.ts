@@ -3,6 +3,7 @@ import { createWorldState, type PlaceDeclaration } from "@clockgrove/domain";
 import type { JournalExecuteRequest } from "../journal.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import { CLOCK_POLICY_CHANGED, clockChange, UNDO, undoneClockPolicy } from "../timeline-clock.js";
+import { resumedContinuation } from "../world-continuation.js";
 import { placeMessageCommand, placeMessages } from "./place-message.js";
 import { appendControl, headOf } from "./record.js";
 import { trustedRequest } from "./trusted.js";
@@ -61,19 +62,28 @@ export function undoneElsewhere(
           back.wallTime,
         );
         const revision = left.revision + 1n;
-        const { state } = locked.document;
-        return appendControl(
+        const { state, schedules } = locked.document;
+        const changed = createWorldState({ ...state, revision });
+        const append = appendControl(
           request,
           locked,
           CLOCK_POLICY_CHANGED,
           { ...clockChange(UNDO, left.clock, clockPolicy), revision: revision.toString() },
           {
-            changed: createWorldState({ ...state, revision }),
+            changed,
             clockPolicy,
             simulationTime: headOf(locked).simulationTime,
             causationId: decodeOpaqueId(undone.eventId, "CausationId"),
           },
         );
+        // An advance the place had not finished at the point goes on from the state it now has.
+        if (locked.continuation === undefined) return append;
+        if (back.line === undefined) throw new PartitionStateIntegrityError("malformed-document");
+        const { record } = locked.continuation;
+        return {
+          ...append,
+          continuation: resumedContinuation(record, back.line, { state: changed, schedules }),
+        };
       },
     };
   });

@@ -1,10 +1,12 @@
 import {
+  continuationChunkOf,
+  continuationCommandId,
   decodeCanonicalNode,
   plainValue,
   type RuleControl,
   type RuntimeAuthorizationContext,
 } from "@clockgrove/application";
-import type { RuleFiringView } from "@clockgrove/contracts";
+import { type CommandId, decodeOpaqueId, type RuleFiringView } from "@clockgrove/contracts";
 import type { AuthoredRuleChange } from "@clockgrove/domain";
 
 import type { PostgreSqlClient } from "./postgres-transaction.js";
@@ -399,6 +401,56 @@ export class PostgreSqlRuleFiringStore {
         status: text(row, "status") as "committed" | "rejected",
         result: row.result,
         ...(type === undefined ? {} : { type }),
+      };
+    });
+  }
+
+  /**
+   * The terminal receipt of a chunk of an unfinished command, which undos may have had run more than
+   * once: the last one's, or undefined while the partition has yet to run it, or run it again.
+   */
+  async chunkReceipt(
+    authorization: RuntimeAuthorizationContext,
+    scope: RulePassScope,
+    commandId: string,
+  ): Promise<
+    | {
+        readonly commandId: CommandId;
+        readonly status: "committed" | "rejected";
+        readonly result: unknown;
+      }
+    | undefined
+  > {
+    const next = continuationChunkOf(commandId);
+    if (next === undefined) throw new TypeError("a held rule group waits for a chunk");
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT run.command_id, run.status, run.result->'value' AS result,
+                (SELECT continuation_command_id FROM clockgrove.partition_states
+                  WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3) AS open
+           FROM generate_series(coalesce((SELECT line FROM clockgrove.undo_lines
+                  WHERE tenant_id = $1 AND timeline_id = $2), 0), 0, -1) AS ran(line)
+           JOIN clockgrove.command_receipts AS run ON run.tenant_id = $1
+            AND run.command_id = $4 || CASE ran.line WHEN 0 THEN '' ELSE '/' || ran.line END
+          WHERE run.status IN ('committed', 'rejected')
+          ORDER BY ran.line DESC LIMIT 1`,
+        [
+          scope.tenantId,
+          scope.timelineId,
+          scope.partitionId,
+          continuationCommandId(next.origin, next.chunk),
+        ],
+      );
+      const row = result.rows[0] as Record<string, unknown> | undefined;
+      if (row === undefined) return undefined;
+      const open = row.open === null ? undefined : continuationChunkOf(text(row, "open"));
+      // What waits at this chunk or before it has not run it: the receipt is of a line left behind.
+      if (open?.origin === next.origin && open.chunk <= next.chunk && row.open !== row.command_id)
+        return undefined;
+      return {
+        commandId: decodeOpaqueId(text(row, "command_id"), "CommandId"),
+        status: text(row, "status") as "committed" | "rejected",
+        result: row.result,
       };
     });
   }

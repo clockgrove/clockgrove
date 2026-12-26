@@ -193,7 +193,7 @@ export async function runWorldCommand(
     ...(request.writing && { writing: request.writing }),
     ...(places.length > 1 &&
       undoActionOf(command.type, command.payload) && { everyPlace: true as const }),
-    ...(placeMessage?.undoLine !== undefined && { undoLine: placeMessage.undoLine }),
+    ...(request.undoLine !== undefined && { undoLine: request.undoLine }),
     ...(request.byActor && { byActor: true }),
     ...(request.ruleFiringId && { ruleFiringId: request.ruleFiringId }),
     ...(request.authorizedSpaceId && { authorizedSpaceId: request.authorizedSpaceId }),

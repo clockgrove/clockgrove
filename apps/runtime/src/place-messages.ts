@@ -1,4 +1,5 @@
 import {
+  JournalRevisionConflictError,
   type PlaceMessage,
   placeMessages,
   placesPolicyOf,
@@ -80,6 +81,10 @@ export async function deliverPlaceMessages(
   do {
     page = await read(page?.after);
     undoLine ??= page.undoLine;
+    // An undo since the first page may have taken back what that page was answered with, so this one
+    // no longer follows on from it: all of it is read again.
+    if (undoLine !== undefined && page.undoLine !== undefined && page.undoLine !== undoLine)
+      throw new JournalRevisionConflictError("undo-line", undoLine, page.undoLine);
     for (const { scope, message } of page.messages) {
       const { outcome } = await answer(scope, message);
       if (outcome === "rejected")

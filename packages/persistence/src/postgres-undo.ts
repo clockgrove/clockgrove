@@ -56,19 +56,26 @@ export async function takeBack(
     throw new TypeError("PostgreSQL returned a malformed undo");
   // The world's clock is one, so it goes on from where the place that had got furthest stood.
   let reached = BigInt(text(record(aggregate, "partition state"), "simulationTime"));
+  let line: bigint | undefined;
   if (before.places.length > 0) {
     const furthest = await client.query(
-      `SELECT max(simulation_time)::text AS reached FROM clockgrove.partition_states
-        WHERE tenant_id = $1 AND timeline_id = $2`,
+      `SELECT max(simulation_time)::text AS reached,
+              (SELECT line::text FROM clockgrove.undo_lines WHERE tenant_id = $1 AND timeline_id = $2) AS line
+         FROM clockgrove.partition_states WHERE tenant_id = $1 AND timeline_id = $2`,
       [scope.tenantId, scope.timelineId],
     );
-    reached = BigInt(text(record(furthest.rows[0], "time reached"), "reached"));
+    const row = record(furthest.rows[0], "time reached");
+    reached = BigInt(text(row, "reached"));
+    line = BigInt(text(row, "line"));
   }
   // One that the world went back to with its character, in another place or on the way, is there already.
   const there = new Set((await closedElsewhere()).map(({ id }) => id));
   const lost = closed.filter(({ id }) => !there.has(id));
   const taken = { acts, players, facts, engine, wallTime: BigInt(wallTime), closures: lost };
-  return { takenBack: { ...before, ...taken, reached }, aggregate };
+  return {
+    takenBack: { ...before, ...taken, reached, ...(line !== undefined && { line }) },
+    aggregate,
+  };
 }
 
 /**

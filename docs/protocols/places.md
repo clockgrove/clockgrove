@@ -115,14 +115,15 @@ is on its way exactly when its event is in play and no answer to it is:
 | before the point | not yet | It is delivered once. |
 | after the point | or not | It never happened, and no place records it. |
 
-An answer names the undo line its message was read on. If an undo came between, it is refused as an
-`undo-line` conflict, records nothing, and the message is read again.
+An answer names the undo line its message was read on, and so does whatever a place must live through before it.
+If an undo came between, each is refused as an `undo-line` conflict, records nothing, and the message is read again.
 
 Every other place records the undo too, reached or not, in the undo's own transaction: `ClockPolicyChanged` with the
 reason `Undo`, caused by the `undone` event. Its revision and clock version go on from its last ones, and
 its clock goes on from the time the furthest place had at the point. A clock change still on its way then
 tells of the clock as the undo set it going. Until a pause on its way arrives, the other
-place's time runs on, as with any pause.
+place's time runs on, as with any pause. An advance that a place had not finished at the point goes on
+from there, its chunks under IDs that name the new undo line.
 
 [word-budget]: # (190)
 

@@ -137,6 +137,8 @@ export type TakenBack =
       readonly places: readonly PlaceLeft[];
       /** How far any place had got by the moment the world went back to: all of it goes on from there. */
       readonly reached: bigint;
+      /** The undo line the world is on since; read only where there are other places. */
+      readonly line?: bigint;
     };
 
 /** A place an undo took back along with its caller's. */
@@ -505,6 +507,8 @@ export interface WorldCommandRequest {
   readonly commandBytes: Uint8Array;
   /** The partition and stream that hold the world's kernel state. */
   readonly route: WorldRoute;
+  /** As `JournalExecuteRequest.undoLine`. */
+  readonly undoLine?: bigint;
   readonly authorityDecision: JournalAuthorityDecision;
   /**
    * The character the attribution names proposed the command itself, in a conversation the server ran.

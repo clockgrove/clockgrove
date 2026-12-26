@@ -44,6 +44,8 @@ export interface WorldPartitionRequest {
   readonly authorization: RuntimeAuthorizationContext;
   readonly target: Readonly<{ tenantId: TenantId; worldId: WorldId; timelineId: TimelineId }>;
   readonly route: WorldRoute;
+  /** As `JournalExecuteRequest.undoLine`: what is done for a message holds only on the line it was read on. */
+  readonly undoLine?: bigint | undefined;
 }
 
 /** The world's own command, as its system principal is allowed to give it. */
@@ -51,12 +53,13 @@ export function trustedRequest(
   request: WorldPartitionRequest,
   command: CommandEnvelope<string, unknown>,
 ): WorldCommandRequest {
-  const { authorization, route } = request;
+  const { authorization, route, undoLine } = request;
   return {
     authorization,
     command,
     commandBytes: canonicalBytes(command),
     route,
+    ...(undoLine !== undefined && { undoLine }),
     authorityDecision: allowDecision({
       tenantId: command.target.tenantId,
       worldId: command.target.worldId,

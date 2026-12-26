@@ -352,14 +352,13 @@ export async function recordCommittedRuleFirings(
   }).ruleSources(authorization, scope);
   const cursor = stored ?? branch?.cursor ?? { coveredSequence: 0n, carry: {} };
   const { carry, coveredSequence: covered } = cursor;
-  const held =
+  const kept =
     carry.held === undefined
       ? undefined
       : (plainValue(decodeCanonicalNode(carry.held as never)) as HeldTransition);
-  const nextReceipt =
-    held === undefined
-      ? undefined
-      : await store.receipt(authorization, tenantId, held.nextCommandId);
+  const nextReceipt = kept && (await store.chunkReceipt(authorization, scope, kept.nextCommandId));
+  // An undo may have brought the chunk back to run again, under an ID of its line.
+  const held = kept && nextReceipt ? { ...kept, nextCommandId: nextReceipt.commandId } : kept;
   const nextValue =
     nextReceipt?.status === "committed"
       ? (nextReceipt.result as { readonly complete?: boolean; readonly eventCount?: number })
@@ -555,7 +554,7 @@ export async function recordCommittedRuleFirings(
       ? undefined
       : (plainValue(decodeCanonicalNode(carry.depth as never)) as CarriedRuleDepth);
   const atCarriedTime = carried?.at === from;
-  const receipt =
+  const receipt: Awaited<ReturnType<typeof store.receipt>> =
     held === undefined
       ? await store.receipt(
           authorization,

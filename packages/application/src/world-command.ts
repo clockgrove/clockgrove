@@ -321,7 +321,7 @@ export function continuationCommand(
   record: WorldContinuationRecord,
 ): CommandEnvelope<string, unknown> {
   const origin = record.originCommand;
-  if (commandId !== continuationCommandId(origin.commandId, record.chunk)) {
+  if (commandId !== continuationCommandId(origin.commandId, record.chunk, record.line)) {
     throw new TypeError("a continuation chunk ID derives from its origin and chunk number");
   }
   return {
@@ -582,9 +582,10 @@ export function executePlaceMessage(
     authorization.principalId !== `system:world:${target.worldId}`
   )
     throw new TypeError("a place message requires the world system principal");
+  const { undoLine } = message;
   return runWorldCommand(
     {
-      ...trustedRequest(request, placeMessageCommand(request, message)),
+      ...trustedRequest({ ...request, undoLine }, placeMessageCommand(request, message)),
       placeMessage: message,
       runAt: earned !== undefined && earned > message.at ? earned : message.at,
     },
