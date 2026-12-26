@@ -19,7 +19,7 @@ it("plays a hand of rummy with a named refusal and ordered piles", async () => {
         stream: "weather",
         deal: 4,
         outside: "count",
-        pieces: cards.map((id) => ({ id, name: id })),
+        pieces: cards.map((id) => ({ id, name: id === "7C" ? "Seven of clubs" : id })),
         piles: [
           { id: "meld", face: "up" },
           { id: "discard", face: "up" },
@@ -122,7 +122,12 @@ it("plays a hand of rummy with a named refusal and ordered piles", async () => {
   });
   expect(bad.events).toEqual([]);
   expect(world.state()).toEqual(before);
-  await play("ada", lay("meld", ...meld));
+  const visible = await act("ada", lay("meld", ...meld));
+  expect(visible.refusal).toBeUndefined();
+  expect(visible.events.find((event) => event.type === "visitor.commons")?.payload).toMatchObject({
+    fact: { action: "play", says: "A visitor laid Seven of clubs, 7D, 7H face up." },
+  });
+  expect(visible.append.perceptions).toBeDefined();
   const score = () => world.state().games!.open[0]!.players[0]!.score;
   expect(score()).toBe(0);
   await play("ada", draw("draw"));
@@ -141,7 +146,16 @@ it("plays a hand of rummy with a named refusal and ordered piles", async () => {
   ).not.toContain("2C");
   expect(view("ada")?.tables?.[0]?.piles).toEqual([
     { id: "draw", face: "down", count: 1 },
-    { id: "meld", face: "up", count: 3, pieces: meld.map((id) => ({ id, name: id })) },
+    {
+      id: "meld",
+      face: "up",
+      count: 3,
+      pieces: [
+        { id: "7C", name: "Seven of clubs" },
+        { id: "7D", name: "7D" },
+        { id: "7H", name: "7H" },
+      ],
+    },
     { id: "discard", face: "up", count: 1, pieces: [{ id: "4C", name: "4C" }] },
     { id: "reserve", face: "down", count: 1 },
   ]);

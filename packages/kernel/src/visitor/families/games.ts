@@ -156,7 +156,7 @@ export function gameActRefusal(
   game: OpenGame,
   player: GamePlayer,
   world: GameWorld,
-  held: PiecesOf,
+  held: PiecesOf | undefined,
   act: string,
   pile?: string,
   move?: readonly string[],
@@ -534,7 +534,8 @@ export function settleGames(
     }
   }
 
-  const pieces = withStartPiece(world.dealt?.(games));
+  const dealtPieces = world.dealt?.(games);
+  const pieces = withStartPiece(dealtPieces);
   const claimedFirst = (games?.open ?? []).toSorted(
     (one, two) =>
       Number(two.gameId === world.tried?.gameId) - Number(one.gameId === world.tried?.gameId),
@@ -598,6 +599,7 @@ export function settleGames(
         (who) => character(who) || (world.present?.(who) ?? true),
         world.wallTime,
         record,
+        (player) => !gameActRefusal(game, current(), player, world, dealtPieces, "game-agree"),
         world.chooseCharacter,
       );
       if (earned && mayStop && declared.length === 1 && game.start.on === "world")

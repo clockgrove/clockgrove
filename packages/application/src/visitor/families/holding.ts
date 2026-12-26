@@ -34,7 +34,7 @@ const HOLDING_ACTION_FIELDS: Readonly<
 };
 
 /**
- * What everyone may know of the act. Only a play says which piece it was; who held it, and what was
+ * What everyone may know of the act. Only a public play names pieces; who held it, and what was
  * shown or passed, is in the private `visitor.holding` event beside it.
  */
 type PublicAct =
@@ -98,17 +98,19 @@ export const holdingFamily: VisitorFamily<"holding"> = {
         fact.action === "laid" ? fact.pieces : undefined,
       );
       if (rule) return recordFact(act, { ok: false, ...rule });
+      const visible = fact.action === "laid" && fact.face === "up";
       const says =
         fact.action === "drew"
           ? "A visitor drew a piece."
-          : fact.face === "down"
-            ? "A visitor laid pieces face down."
-            : "A visitor laid pieces face up.";
-      return recordFact(
+          : visible
+            ? `A visitor laid ${fact.pieces.map((id) => holdingPiece(policy.holdings, fact, id).name).join(", ")} face up.`
+            : "A visitor laid pieces face down.";
+      const append = recordFact(
         act,
         { ok: true, state, fact: { action: "play", says, spaceId } },
         { holding: fact },
       );
+      return visible && act.perception ? { ...append, perceptions: act.perception } : append;
     }
     const decision = decideHolding(
       state.privateHoldings,

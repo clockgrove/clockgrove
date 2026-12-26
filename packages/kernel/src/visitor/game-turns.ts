@@ -2,6 +2,7 @@ import {
   type GameDeclaration,
   type GameFact,
   type GamePerson,
+  type GamePlayer,
   gamePhase,
   nextPlayer,
   type OpenGame,
@@ -63,6 +64,7 @@ export function settleTurn(
   present: (who: GamePerson) => boolean,
   wallTime: (() => bigint) | undefined,
   record: (fact: GameFact) => void,
+  canAgree: (player: GamePlayer) => boolean,
   choose?: CharacterChoice,
 ): number {
   const phase = gamePhase(game, open);
@@ -99,7 +101,8 @@ export function settleTurn(
     if (expired || (!changed && phase.rule !== "ordered")) break;
     if (phase.rule === "free" && seats.some((one) => one.done)) break;
     const who = characterSeat(character.actorId);
-    if (!active.some((player) => samePerson(player, who))) continue;
+    const player = active.find((one) => samePerson(one, who));
+    if (!player) continue;
     const now = { ...open, turn: { phase: phase.id, seats } };
     if (turnRefusal(game, now, who, 0)) continue;
     const { gameId } = open;
@@ -109,7 +112,7 @@ export function settleTurn(
       record({ action: kind, ...who, gameId });
       apply({ ...who, gameId, kind, duration: 0, together: phase.rule === "together" });
     };
-    play(action);
+    play(action === "game-agree" && !canAgree(player) ? "game-pass" : action);
     if (!seats.some((one) => samePerson(one, who) && one.done)) play("game-pass");
   }
   const waiting =
