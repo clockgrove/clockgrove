@@ -41,7 +41,10 @@ export async function qualifyScenario(
 ) {
   const { input, journal } = (await request.json()) as { input?: unknown; journal?: unknown };
   const encoder = new TextEncoder();
-  if (typeof input !== "string" || !QUALIFICATION_INPUTS.has(await sha256Hex(encoder.encode(input)))) {
+  if (
+    typeof input !== "string" ||
+    !QUALIFICATION_INPUTS.has(await sha256Hex(encoder.encode(input)))
+  ) {
     throw new Error("Unrecognized qualification scenario");
   }
   const { manifest, resources, scenario } = JSON.parse(input) as {
