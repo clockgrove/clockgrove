@@ -2846,8 +2846,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
     input: string,
     stances: Hearing,
   ) {
-    if (!this.readStances || !stances.reading) return stances.heard;
-    const plan = this.readStances(participant, fiber, input, stances.reading);
+    if (!this.readStances) return stances.heard;
+    const reading = stances.reading;
+    if (!reading) return stances.heard;
+    const plan = this.readStances(participant, fiber, input, reading);
     if (!plan) return stances.heard;
     const key = [participant.tenantId, fiber.sessionId, fiber.messageId, fiber.leaseEpoch];
     const policy = plan.policy;

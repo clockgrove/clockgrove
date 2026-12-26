@@ -316,7 +316,8 @@ export const stanceSelection = z.strictObject({
 /** Only vocabulary goes to the reader. Eligibility and the mapping to IDs stay here. */
 export function stanceReading(policy: StancesPolicy | undefined, actorId: string, text: string) {
   const character = characterOf(policy, actorId);
-  if (!policy || !character) return undefined;
+  if (!policy || !character || (!character.subjects.length && !character.believes.length))
+    return undefined;
   const choices = policy.subjects.flatMap((subject) =>
     subject.facts.flatMap((fact) => fact.claims.map((claim) => ({ subject, fact, claim }))),
   );
