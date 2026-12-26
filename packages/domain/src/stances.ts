@@ -16,7 +16,7 @@ const MAX_SUBJECTS_ANSWERED = 4;
 const MAX_REPLY = 1500;
 const MAX_SUBJECTS = 64;
 /** What is said of a closed subject where the author wrote no line for it. */
-const CLOSED = "I have nothing more to say about that.";
+const CLOSED = { says: "I have nothing more to say about that.", claims: [] };
 
 const id = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/u, "expected a lowercase id");
 const objectId = z
@@ -50,16 +50,18 @@ const subject = z.strictObject({
     .min(1)
     .max(16),
 });
-const always = { subject: id, tell: words, closed: words };
+/** A line of the author's, and every claim it makes, as the author declares it: no rule reads its words. */
+const line = z.strictObject({ says: words, claims: z.array(id).max(16) });
+const always = { subject: id, tell: line, closed: line };
 const guarded = {
   ...always,
-  line: words,
+  line,
   ends: z.strictObject({ heard: z.union([z.literal("any"), z.array(id).min(1).max(16)]) }),
 };
 const treated = z.discriminatedUnion("stance", [
   z.strictObject({ ...always, stance: z.literal("tell") }),
   z.strictObject({ ...guarded, stance: z.literal("keep") }),
-  z.strictObject({ ...guarded, stance: z.literal("dodge"), states: z.array(id).min(1).max(16) }),
+  z.strictObject({ ...guarded, stance: z.literal("dodge") }),
   z.strictObject({ ...guarded, stance: z.literal("lie"), claim: id }),
 ]);
 const policySchema = z.strictObject({
@@ -71,7 +73,7 @@ const policySchema = z.strictObject({
         actorId: objectId,
         believes: z.array(id).max(256),
         /** Said when a subject it has no stance for is closed. */
-        closed: words.optional(),
+        closed: line.optional(),
         subjects: z.array(treated).max(MAX_SUBJECTS),
       }),
     )
@@ -83,6 +85,7 @@ export type StancesPolicy = z.infer<typeof policySchema>;
 export type StanceSubject = z.infer<typeof subject>;
 export type StanceClaim = z.infer<typeof claim>;
 export type SubjectTreatment = z.infer<typeof treated>;
+type StanceLine = z.infer<typeof line>;
 type StanceCharacter = StancesPolicy["characters"][number];
 
 const speaker = z.strictObject({ principalId: objectId, personaId: objectId });
@@ -122,7 +125,7 @@ const answer = heardOf.extend({
   /** What the pack declares, and what the character did now. */
   stance: z.enum(STANCES),
   gave: z.enum([...STANCES, "closed"]),
-  /** The line, with what it claims, beside what the character believes of the subject and of those. */
+  /** The line and its declared claims, beside what the character believes of the subject and of those. */
   said: z.strictObject({ words, claims: z.array(claimed) }),
   believed: z.array(claimed),
   reason: z.discriminatedUnion("because", [
@@ -172,7 +175,7 @@ function tokensOf(text: string): readonly string[] {
 
 const NEGATIONS = new Set(
   `not never no nobody neither nor cannot cant dont didnt doesnt isnt wasnt werent arent hasnt havent
-   hadnt wont wouldnt couldnt shouldnt aint`.split(/\s+/u),
+   hadnt wont wouldnt couldnt shouldnt aint without`.split(/\s+/u),
 );
 /** What follows a negation that denies nothing said after it: "no doubt", "nobody knows". */
 const NO_DENIAL =
@@ -180,8 +183,9 @@ const NO_DENIAL =
 /** What denies the words right before it. */
 const DENIED_AFTER =
   /^(?:no (?:longer|more)|never happened|(?:is |was )?(?:not|never|isnt|wasnt) (?:true|so|right|the case))\b/u;
-/** Where one statement ends and another begins inside a sentence. */
-const CLAUSES = /[,;:()\u2013\u2014]|\b(?:and|but|because|since|although|though|while|why|how)\b/iu;
+/** Where one statement ends and another begins inside a sentence: at a stop, or after such a word. */
+const STOPS = /[,;:()\u2013\u2014]/u;
+const JOINS = new Set("and but because since although though while why how".split(" "));
 
 interface Heard {
   readonly tokens: readonly string[];
@@ -198,12 +202,13 @@ function listen(text: string): Heard {
   // A stop inside a word, as in a time or a number, ends nothing.
   for (const sentence of text.match(/(?:[^.!?\n]|[.!?](?=[^\s.!?]))+[.!?]*/gu) ?? []) {
     const question = /\?[.!?]*$/u.test(sentence);
-    for (const part of sentence.split(CLAUSES)) {
+    for (const part of sentence.split(STOPS)) {
       at += 1;
       for (const token of tokensOf(part)) {
         tokens.push(token);
         clause.push(at);
         asks.push(question);
+        if (JOINS.has(token)) at += 1;
       }
     }
   }
@@ -223,27 +228,21 @@ interface Named {
   readonly at: number;
   /** Said to be so, and neither asked nor denied. */
   readonly claimed: boolean;
-  /** Said not to be so, by a "not" right before the words or their like after them. */
-  readonly denied: boolean;
 }
 
-/** Whether the words from `at` to `end` are denied where they stand, and whether beyond any doubt. */
-function denialOf({ tokens, clause }: Heard, at: number, end: number) {
-  const first = clause.indexOf(clause[at]!);
+/** Whether the words from `at` to `end` are denied where they stand. */
+function denied({ tokens, clause }: Heard, at: number, end: number): boolean {
   const denies = (index: number) =>
     NEGATIONS.has(tokens[index]!) && !NO_DENIAL.test(tokens.slice(index, index + 3).join(" "));
-  const before = Array.from({ length: at - first }, (_, index) => first + index).some(denies);
+  for (let index = at - 1; index >= 0 && clause[index] === clause[at]; index -= 1)
+    if (denies(index)) return true;
   const rest = tokens
     .slice(end, end + 4)
     .filter((_, index) => clause[end + index] === clause[end - 1]);
-  const after = DENIED_AFTER.test(rest.join(" "));
-  return {
-    denied: before || after || (at > first && tokens[at - 1] === "without"),
-    plainly: after || (at > first && denies(at - 1)),
-  };
+  return DENIED_AFTER.test(rest.join(" "));
 }
 
-/** The claims of one fact that a text names, where a longer wording hides a shorter one inside it. */
+/** The claims of one fact that a message names, where a longer wording hides a shorter one inside it. */
 function namedIn(heard: Heard, claims: readonly StanceClaim[]): readonly Named[] {
   const found = claims
     .flatMap((claim) =>
@@ -258,25 +257,12 @@ function namedIn(heard: Heard, claims: readonly StanceClaim[]): readonly Named[]
     if (!kept.some(({ at, end }) => one.at < end && at < one.end)) kept.push(one);
   return kept
     .sort((left, right) => left.at - right.at)
-    .map(({ claim, at, end }) => {
-      const { denied, plainly } = denialOf(heard, at, end);
-      const asked = heard.asks[end - 1]!;
-      return { claim, at, claimed: !denied && !asked, denied: plainly && !asked };
-    });
+    .map(({ claim, at, end }) => ({
+      claim,
+      at,
+      claimed: !heard.asks[end - 1] && !denied(heard, at, end),
+    }));
 }
-
-/** The claims a line of the author's names, by the wordings a player's words are read with. */
-function readLine(policy: Pick<StancesPolicy, "subjects">, line: string): readonly Named[] {
-  const heard = listen(line);
-  return policy.subjects
-    .flatMap(({ facts }) => facts)
-    .flatMap(({ claims }) => namedIn(heard, claims));
-}
-/** The claims a line of the author's makes. */
-const claimsIn = (policy: Pick<StancesPolicy, "subjects">, line: string) =>
-  readLine(policy, line)
-    .filter(({ claimed }) => claimed)
-    .map(({ claim }) => claim);
 
 const characterOf = (policy: StancesPolicy | undefined, actorId: string) =>
   policy?.characters.find((one) => one.actorId === actorId);
@@ -293,7 +279,10 @@ function treatmentOf(
   if (declared !== undefined) return declared;
   const known = facts.flatMap(({ claims }) => claims).filter((one) => believes.includes(one.id));
   if (known.length === 0) return undefined;
-  const tell = known.map(({ says }) => says).join(" ");
+  const tell = {
+    says: known.map(({ says }) => says).join(" "),
+    claims: known.map((one) => one.id),
+  };
   return { subject: subjectId, stance: "tell", tell, closed, undeclared: true };
 }
 
@@ -428,7 +417,11 @@ export function answerSubjects(
       (one) => truth || (closing && covers(closing, { ...one, everyone: one.everyone === true })),
     );
     const heardTrue = ended ?? ends;
-    const [gave, line, reason]: readonly [StanceAnswer["gave"], string, StanceAnswer["reason"]] =
+    const [gave, line, reason]: readonly [
+      StanceAnswer["gave"],
+      StanceLine,
+      StanceAnswer["reason"],
+    ] =
       closedBy !== undefined
         ? ["closed", treatment.closed, { because: "heard-false", claimId: closedBy }]
         : guarded === undefined || heardTrue !== undefined
@@ -440,18 +433,12 @@ export function answerSubjects(
                 : { because: "heard-true", claimId: heardTrue },
             ]
           : [guarded.stance, guarded.line, { because: "declared" }];
-    const stated = new Set([
-      ...(gave === "dodge" && guarded?.stance === "dodge" ? guarded.states : []),
-      ...(gave === "lie" && guarded?.stance === "lie" ? [guarded.claim] : []),
-      ...(gave === "tell" && treatment.undeclared
-        ? claims.filter((one) => character.believes.includes(one.id)).map((one) => one.id)
-        : []),
-      ...claimsIn(policy, line).map((one) => one.id),
-    ]);
     // Beside a line about another subject stands what it believes of that one too.
     const believed = policy.subjects
       .flatMap((one) => one.facts)
-      .filter((fact) => facts.includes(fact) || fact.claims.some((one) => stated.has(one.id)))
+      .filter(
+        (fact) => facts.includes(fact) || fact.claims.some((one) => line.claims.includes(one.id)),
+      )
       .flatMap((fact) => fact.claims)
       .filter((one) => character.believes.includes(one.id));
     const shown = ({ id: claimId, says }: StanceClaim) => ({ claimId, says });
@@ -460,9 +447,9 @@ export function answerSubjects(
       stance: treatment.stance,
       gave,
       said: {
-        words: line,
+        words: line.says,
         claims: allClaims(policy)
-          .filter((one) => stated.has(one.id))
+          .filter((one) => line.claims.includes(one.id))
           .map(shown),
       },
       believed: believed.map(shown),
@@ -647,39 +634,27 @@ function checkCharacter(
     `${at}.subjects`,
     ".subject",
   );
-  /**
-   * No line may claim what its speaker does not believe, or deny what it does. A lie may do both about
-   * the fact it is on, but only as its one claim has it.
-   */
-  const honest = (line: string, path: string, lie?: string) => {
-    for (const { claim: one, claimed, denied } of readLine(policy, line)) {
-      const lying = lie !== undefined && factOf(one.id) === factOf(lie);
-      if (claimed && (lying ? one.id !== lie : !believes.includes(one.id)))
+  /** Checks the claims a line declares: each once, and only what its speaker believes at the start. */
+  const honest = ({ claims }: StanceLine, path: string) => {
+    distinct(claims, `${path}.claims`);
+    for (const [c, claimId] of claims.entries())
+      if (!believes.includes(claimId))
         refuse(
-          path,
-          lying
-            ? `claims "${one.id}", which is not the lie declared`
-            : `claims "${one.id}", which the character does not believe at the start`,
+          `${path}.claims[${c}]`,
+          factOf(claimId) === undefined
+            ? "unknown claim"
+            : "a line claims only what the character believes at the start",
         );
-      if (denied && (lying ? one.id === lie : believes.includes(one.id)))
-        refuse(
-          path,
-          lying
-            ? `denies "${one.id}", the lie declared`
-            : `denies "${one.id}", which the character believes at the start`,
-        );
-    }
   };
   if (closed !== undefined) honest(closed, `${at}.closed`);
   for (const one of policy.subjects) {
     const treatment = treatmentOf(character, one);
     if (!treatment?.undeclared) continue;
-    if (treatment.tell.length > 500)
+    if (treatment.tell.says.length > 500)
       refuse(
         `${at}.believes`,
         `says over 500 characters of "${one.id}", which it has no stance for`,
       );
-    honest(treatment.tell, `${at}.believes`);
   }
   for (const [t, treatment] of subjects.entries()) {
     const here = `${at}.subjects[${t}]`;
@@ -688,19 +663,6 @@ function checkCharacter(
     honest(treatment.tell, `${here}.tell`);
     honest(treatment.closed, `${here}.closed`);
     if (treatment.stance === "tell") continue;
-    if (treatment.stance === "dodge")
-      for (const [s, claimId] of treatment.states.entries()) {
-        if (!believes.includes(claimId))
-          refuse(
-            `${here}.states[${s}]`,
-            "a dodge says only what the character believes at the start",
-          );
-        if (!claimOf(claimId)?.true)
-          refuse(`${here}.states[${s}]`, "a dodge says only what is true");
-      }
-    if (treatment.stance === "dodge")
-      for (const one of claimsIn(policy, treatment.line))
-        if (!one.true) refuse(`${here}.line`, "a dodge says only what is true");
     if (treatment.stance === "lie") {
       const fact = declared.facts.find(({ claims }) =>
         claims.some((one) => one.id === treatment.claim),
@@ -712,12 +674,14 @@ function checkCharacter(
         !fact!.claims.some((one) => believes.includes(one.id))
       )
         refuse(`${here}.claim`, "a lie is against what the character believes");
-    }
-    honest(
-      treatment.line,
-      `${here}.line`,
-      treatment.stance === "lie" ? treatment.claim : undefined,
-    );
+      const { claims } = treatment.line;
+      if (claims.length !== 1 || claims[0] !== treatment.claim)
+        refuse(`${here}.line.claims`, "a lie's line makes its one claim and no other");
+    } else honest(treatment.line, `${here}.line`);
+    if (treatment.stance === "dodge")
+      for (const [c, claimId] of treatment.line.claims.entries())
+        if (!claimOf(claimId)?.true)
+          refuse(`${here}.line.claims[${c}]`, "a dodge says only what is true");
     const { heard } = treatment.ends;
     if (heard === "any") continue;
     distinct(heard, `${here}.ends.heard`);

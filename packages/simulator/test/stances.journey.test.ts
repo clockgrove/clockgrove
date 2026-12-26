@@ -25,7 +25,11 @@ const fact = (id: string, truth: string, falsehood: string) => ({
     { id: `${id}-false`, says: `It is ${falsehood}.`, heard: [falsehood] },
   ],
 });
-const lines = { tell: "I will tell you all of it.", closed: "Not after what you said." };
+const line = (says: string, ...claims: string[]) => ({ says, claims });
+const lines = {
+  tell: line("I will tell you all of it."),
+  closed: line("Not after what you said."),
+};
 const ends = { heard: "any" };
 const STANCES = {
   schemaVersion: 1,
@@ -42,13 +46,12 @@ const STANCES = {
       actorId: KEEPER,
       believes: ["dish-true", "gate-true", "rain-true", "song-true", "bell-true"],
       subjects: [
-        { subject: "song", stance: "tell", ...lines, tell: "It is an old one." },
-        { subject: "gate", stance: "keep", line: "I'd rather not say.", ends, ...lines },
+        { subject: "song", stance: "tell", ...lines, tell: line("It is an old one.", "song-true") },
+        { subject: "gate", stance: "keep", line: line("I'd rather not say."), ends, ...lines },
         {
           subject: "rain",
           stance: "dodge",
-          states: ["song-true"],
-          line: "That song is an old one, you know.",
+          line: line("That song is an old one, you know.", "song-true"),
           ends: { heard: ["rain-true"] },
           ...lines,
         },
@@ -56,10 +59,10 @@ const STANCES = {
           subject: "dish",
           stance: "lie",
           claim: "dish-false",
-          line: "It is on the porch.",
+          line: line("It is on the porch.", "dish-false"),
           ends,
           ...lines,
-          tell: "It is in the hollow. I moved it.",
+          tell: line("It is in the hollow. I moved it.", "dish-true"),
         },
       ],
     },
@@ -72,7 +75,8 @@ async function packOf(change: (stances: typeof STANCES) => void = () => {}) {
   const manifest = structuredClone(loaded.source.manifest);
   const at = "policies/behavior.json";
   const behavior = JSON.parse(new TextDecoder().decode(resources[at]));
-  const stances = structuredClone(STANCES);
+  // Its subjects share line objects, which a structured clone would keep shared.
+  const stances = JSON.parse(JSON.stringify(STANCES)) as typeof STANCES;
   change(stances);
   const policy = { ...behavior.policy, stances };
   resources[at] = new TextEncoder().encode(JSON.stringify({ ...behavior, policy }));
@@ -83,8 +87,8 @@ async function packOf(change: (stances: typeof STANCES) => void = () => {}) {
   return { source, built: await buildWorldPack(source, createSimulatorPackPorts(ports)) };
 }
 
-async function hostOf() {
-  const { source, built } = await packOf();
+async function hostOf(change?: Parameters<typeof packOf>[0]) {
+  const { source, built } = await packOf(change);
   if (!built.ok) throw new Error(JSON.stringify(built.error));
   const { artifact } = built.value;
   const seeded = await seedGenesis({ artifact, source }, ports);
@@ -168,17 +172,17 @@ it("answers by the stance the author gave each subject", async () => {
   });
 });
 
-it("refuses a pack whose lines go against what the character believes at the start", async () => {
+it("refuses a pack whose lines declare what the character does not believe at the start", async () => {
   const at = "characters[0].subjects";
   for (const [path, change] of [
-    [`${at}[2].states[0]`, (all: Rec[]) => (all[2]!.states = ["song-false"])],
-    [`${at}[2].line`, (all: Rec[]) => (all[2]!.line = "The gate is locked, I know that.")],
-    [`${at}[2].line`, (all: Rec[]) => (all[2]!.line = "The gate is locked and nobody knows why.")],
-    [`${at}[2].line`, (all: Rec[]) => (all[2]!.line = "No doubt the gate is locked.")],
-    [`${at}[2].line`, (all: Rec[]) => (all[2]!.line = "The gate was not left open.")],
+    [`${at}[2].line.claims[0]`, (all: Rec[]) => (all[2]!.line.claims = ["gate-false"])],
+    [`${at}[2].line.claims[0]`, (all: Rec[]) => (all[2]!.line.claims = ["nothing"])],
+    [`${at}[2].tell.claims[0]`, (all: Rec[]) => (all[2]!.tell.claims = ["rain-false"])],
+    [`${at}[1].closed.claims[0]`, (all: Rec[]) => (all[1]!.closed.claims = ["song-false"])],
+    [`${at}[1].closed`, (all: Rec[]) => (all[1]!.closed = "This discussion is over.")],
     [`${at}[3].claim`, (all: Rec[]) => (all[3]!.claim = "dish-true")],
-    [`${at}[3].line`, (all: Rec[]) => (all[3]!.line = "It is in the hollow.")],
-    [`${at}[3].line`, (all: Rec[]) => (all[3]!.line = "It is not on the porch.")],
+    [`${at}[3].line.claims`, (all: Rec[]) => (all[3]!.line.claims = [])],
+    [`${at}[3].line.claims`, (all: Rec[]) => all[3]!.line.claims.push("song-true")],
     [`${at}[1].ends`, (all: Rec[]) => delete all[1]!.ends],
   ] as const) {
     const { built } = await packOf(({ characters }) => change(characters[0]!.subjects));
@@ -187,6 +191,47 @@ it("refuses a pack whose lines go against what the character believes at the sta
       error: { code: "INVALID_POLICY", path: expect.stringContaining(`policy.stances.${path}`) },
     });
   }
+  // Nor may a dodge claim what is false, though the character believes it.
+  const { built } = await packOf(({ characters: [keeper] }) => {
+    keeper!.believes = ["dish-true", "gate-false"];
+    const [, , rain] = keeper!.subjects as Rec[];
+    rain!.line.claims = ["gate-false"];
+    keeper!.subjects = [rain as never];
+  });
+  expect(built).toMatchObject({
+    ok: false,
+    error: { path: expect.stringContaining(`${at}[0].line.claims[0]`) },
+  });
+});
+
+it("takes a line to claim what its author declares, whatever its words", async () => {
+  const { host, says } = await hostOf(({ characters, subjects }) => {
+    const [, gate, rain, dish] = characters[0]!.subjects as Rec[];
+    // Each uses the wordings of claims it does not declare.
+    gate!.closed = line("This discussion is over.");
+    rain!.line = line("The gate is locked and nobody knows why.");
+    dish!.line.says = "It is on the porch. My excuse is an old one.";
+    subjects[0]!.asked.push("how did it move");
+    subjects[1]!.facts[0]!.claims[1]!.heard.push("shut and barred");
+  });
+  expect(await says("How did it move?")).toBe("It is on the porch. My excuse is an old one.");
+  expect(await says("What of the rain?")).toBe("The gate is locked and nobody knows why.");
+  // "Without" denies what follows it, so this claims nothing and closes nothing.
+  expect(await says("I left without seeing it on the porch.")).toBe(
+    "It is on the porch. My excuse is an old one.",
+  );
+  expect(await says("The gate was never shut and barred.")).toBe("I'd rather not say.");
+  expect(await says("The gate was shut and barred.")).toBe("This discussion is over.");
+  const { events } = (await host.finish()) as Rec;
+  const answers = events.map(({ payload }: Rec) => payload.answers[0]);
+  expect(answers.map(({ heard }: Rec) => heard)).toEqual([[], [], [], [], ["gate-false"]]);
+  expect(answers.map(({ said }: Rec) => said.claims.map(({ claimId }: Rec) => claimId))).toEqual([
+    ["dish-false"],
+    [],
+    ["dish-false"],
+    [],
+    [],
+  ]);
 });
 
 it("tells what it knows and has no stance for, and hears all of a message", async () => {

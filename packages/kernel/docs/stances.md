@@ -28,22 +28,26 @@ A character has an `actorId`, the claims it `believes` at the start, its `subjec
 | --- | --- |
 | `tell` | none |
 | `keep` | `line`, `ends` |
-| `dodge` | `line`, `ends`, and `states`: the true claims the line makes |
+| `dodge` | `line`, `ends` |
 | `lie` | `line`, `ends`, and `claim`: the one false claim it makes |
+
+Each line is an object: what it `says`, and `claims`, the IDs of every claim it makes, or `[]` for
+none. A lie's `line` lists its one `claim`. The author answers for a line saying what it declares:
+nothing reads its words.
 
 Every stance also has `tell`, said once the character tells, and `closed`, said when the subject is
 closed. A character tells a subject it has no stance for and has a belief on: its line is what the
 claims it believes `say`, and its `closed` line, or a plain one, serves when the subject is closed. A
 subject it has no belief on is ordinary talk.
 
-[word-budget]: # (275)
+[word-budget]: # (315)
 
 ## What a message says
 
 A message raises a subject when it holds one of the subject's wordings or its claims' wordings.
 Case and punctuation do not matter. It makes a claim when it uses that claim's wording, outside a
-question, unless a "not" or its like comes before it in the same clause. "And", "but" and "because"
-begin a new clause, and "no doubt" or "nobody knows" denies nothing. The last claim about a fact
+question, unless a "not", "without" or the like comes before it in the same clause. "And", "but" and "because"
+end a clause, and "no doubt" or "nobody knows" denies nothing. The last claim about a fact
 counts. All a message says is heard; the reply speaks to the first four subjects named, or fewer when
 their lines pass 1,500 characters. Other wordings raise nothing, and the character talks as it always
 does. A right guess is as good as knowledge.
@@ -73,7 +77,7 @@ open it for others. Where none can merge, the subject closes to everyone.
 Its ID comes from the conversation and the message, so a retry gives the same answer. It writes one
 `social.answered` event, which holds for each subject:
 
-- `said`, the line and the claims it makes, beside `believed`, what the character believes of the
+- `said`, the line and the claims it declares, beside `believed`, what the character believes of the
   subject and of anything else the line speaks of;
 - `stance`, what the pack declares, and `gave`, what the character did, which may be `closed`;
 - `reason`: `declared`, `undeclared`, `heard-true` or `heard-false`, with the claim heard;
@@ -97,13 +101,14 @@ message and says nothing, and the record says so. The simulator's questions foll
 
 A pack is refused, with the path at fault, when:
 
-- a dodge states something the character does not believe at the start, or that is false;
-- a line makes a claim the character does not believe, or plainly denies one it does; a lie's `line`
-  may, but only as its own `claim` has it;
+- a line has no `claims`, or declares one the character does not believe at the start; only a lie's
+  `line` may, and it declares its `claim` alone;
+- a dodge declares a claim that is false, even one the character believes;
 - a lie's `claim` is true, is believed, or is about a fact the character has no belief on;
 - a stance other than `tell` has no `ends`, or `ends` names a claim that is not true;
 - it names a person, thing, subject or claim that is not there.
 
-The check reads a line by the same wordings as a message. It cannot see a claim worded another way.
+The check compares only what is declared. Whether a line's words say more, less or the opposite is the
+author's to get right.
 
 [word-budget]: # (140)
