@@ -464,9 +464,6 @@
       "ExpeditionState.won"
     ]
   },
-  "packages/simulator/src/fastenings.ts": {
-    "fields": ["Brace.exit", "Brace.objectId", "Brace.spaceId"]
-  },
   "packages/simulator/src/hints.ts": {
     "fields": ["Hint.cost", "Hint.level", "Hint.text", "HintVerdict.key", "HintVerdict.reveals"]
   },

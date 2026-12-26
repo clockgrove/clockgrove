@@ -28,34 +28,34 @@ export interface Fastening {
 }
 
 export type PassageMap = readonly {
-    readonly id: string;
-    readonly exits: readonly {
-      readonly name: string;
-      readonly to: string;
-      readonly reverse?: string;
-    }[];
+  readonly id: string;
+  readonly exits: readonly {
+    readonly name: string;
+    readonly to: string;
+    readonly reverse?: string;
   }[];
+}[];
 
 /**
  * The exit of `exit`'s destination that leads back to `spaceId`, the door's other side: the one
  * `exit` names as its `reverse`, else the one that names `exit` as its own, else the only way back
  * when no other way joins the two places. Undefined when no return is paired with it.
  */
-export function returnExit(
-  spaces: PassageMap,
-  spaceId: string,
-  exit: string,
-): string | undefined {
+export function returnExit(spaces: PassageMap, spaceId: string, exit: string): string | undefined {
   const room = spaces.find((space) => space.id === spaceId);
   const way = room?.exits.find((e) => e.name === exit);
   if (!room || !way) return undefined;
-  return pairedExit(spaces,room,way);
+  return pairedExit(spaces, room, way);
 }
 
 /** Also used where the visitor already resolved the passage. */
-export function pairedExit(spaces: PassageMap, room: PassageMap[number], way: PassageMap[number]["exits"][number]) {
-  const spaceId=room.id;
-  const exit=way.name;
+export function pairedExit(
+  spaces: PassageMap,
+  room: PassageMap[number],
+  way: PassageMap[number]["exits"][number],
+) {
+  const spaceId = room.id;
+  const exit = way.name;
   if (way.reverse !== undefined) return way.reverse;
   const returns =
     spaces.find((space) => space.id === way.to)?.exits.filter((e) => e.to === spaceId) ?? [];
@@ -69,4 +69,3 @@ export function pairedExit(spaces: PassageMap, room: PassageMap[number], way: Pa
     return returns[0]!.name;
   return undefined;
 }
-

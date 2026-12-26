@@ -1,5 +1,18 @@
-import { FASTENING_KINDS, type Fastening, type FasteningPlace, returnExit } from "@clockgrove/domain";
-export { FASTENING_KINDS, type Fastening, type FasteningKind, type FasteningPlace, returnExit } from "@clockgrove/domain";
+import {
+  FASTENING_KINDS,
+  type Fastening,
+  type FasteningPlace,
+  returnExit,
+} from "@clockgrove/domain";
+
+export {
+  FASTENING_KINDS,
+  type Fastening,
+  type FasteningKind,
+  type FasteningPlace,
+  returnExit,
+} from "@clockgrove/domain";
+
 import { fail } from "../../errors.js";
 import { exact, isRecord, nonNegativeInteger, text } from "../../validation/shape.js";
 import type { VisitorPolicy } from "../../visitor-policy.js";

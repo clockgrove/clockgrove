@@ -4,6 +4,7 @@ import {
   canonicalSerialize,
   carriedLoad,
   emptyVisitorSenses,
+  fasteningOn,
   remembersVisitorExit,
   resolveVisitorTarget,
   VISITOR_BODY_KIND,
@@ -12,7 +13,6 @@ import {
   visitorHandle,
   visitorItem,
 } from "@clockgrove/kernel";
-import { fasteningOn } from "@clockgrove/kernel";
 import {
   type GameAction,
   type GameSnapshot,

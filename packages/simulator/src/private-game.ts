@@ -12,9 +12,11 @@ import {
   withoutThing,
 } from "@clockgrove/domain";
 import {
+  activeBraces,
   addVisitorItem,
   audibleStandingSounds,
   BROUGHT_ARCHETYPES,
+  type Brace,
   type BroughtKind,
   bodyKind,
   bodyOf,
@@ -25,6 +27,9 @@ import {
   canonicalBytes,
   canonicalSerialize,
   carriedLoad,
+  changeFastening,
+  fasteningCondition as conditionOf,
+  conditionWords,
   decideVisitorAction,
   decideVisitorMedia,
   decideVisitorMobility,
@@ -33,13 +38,21 @@ import {
   decideVisitorSense,
   decideVisitorUse,
   describeUseCondition,
+  doorHold,
   emptyVisitorSenses,
+  type FasteningCondition,
+  type FasteningHold,
   fitDenial,
+  forceFastening,
+  forcingHeard,
+  forcingMemory,
   freeHands,
   type HeardSound,
   type HelpKind,
   heardStandingSounds,
   helperDenial,
+  fasteningResistance as holding,
+  holdsFast as holds,
   indexVisitorMap,
   isBroughtArchetype,
   issuedVisitorHandle,
@@ -55,12 +68,16 @@ import {
   nameReading,
   type ObjectUse,
   perceivedWords,
+  push,
+  refusalWords,
   remembersVisitorExit,
   replayVisitorSense,
   resolveVisitorTarget,
   type SoundHearing,
+  sensing,
   standingSoundChanges,
   standingSoundHeard,
+  thingFasteningHold,
   VISITOR_BODY_KIND,
   type VisitorMap,
   type VisitorSenseFact,
@@ -141,18 +158,6 @@ import {
 import { bindExpedition } from "./expedition.js";
 import { expeditionSessions } from "./expedition-game.js";
 import { expeditionGames } from "./expedition-session.js";
-import {
-  type Brace,
-  activeBraces, changeFastening, doorHold, type FasteningHold, fasteningCondition as conditionOf, fasteningResistance as holding, forceFastening, holdsFast as holds,
-  conditionWords,
-  type FasteningCondition,
-  thingFasteningHold,
-  forcingHeard,
-  forcingMemory,
-  push,
-  refusalWords,
-  sensing,
-} from "@clockgrove/kernel";
 import {
   type Hint,
   type HintResult,
@@ -4548,13 +4553,22 @@ export function createPrivateGameWorld(
      * this side and on the far side, or undefined for no such exit.
      */
     function doorAt(before: Seat, exit: string) {
-      const door=doorHold(fastenings,policy.spaces,{spaceId:before.spaceId,latches:before.latches,braces:activeBraces(before)},exit);
-      return door && {...door, subject:`the way ${exit}`,target:exit};
+      const door = doorHold(
+        fastenings,
+        policy.spaces,
+        { spaceId: before.spaceId, latches: before.latches, braces: activeBraces(before) },
+        exit,
+      );
+      return door && { ...door, subject: `the way ${exit}`, target: exit };
     }
-    type Hold = FasteningHold & {readonly subject:string; readonly target:string; readonly to?:string};
+    type Hold = FasteningHold & {
+      readonly subject: string;
+      readonly target: string;
+      readonly to?: string;
+    };
     /** What a thing's own fastening, or its container's, holds it by, as a `Hold`. */
     function thingHold(before: Seat, objectId: string, subject: string): Hold | undefined {
-      const hold = thingFasteningHold(fastenings,before,objectId);
+      const hold = thingFasteningHold(fastenings, before, objectId);
       if (!hold) return undefined;
       const to = hold.fastening.to && entityOf(hold.fastening.to);
       return {
@@ -6504,22 +6518,42 @@ export function createPrivateGameWorld(
           const held = holdOf(before, input.target);
           if (!held.ok) return held;
           const { hold } = held;
-          const result=changeFastening(hold,kind,{
-            carries:(id)=>carries(before,id),
-            liesHere:(id)=>liesHere(before,id),
-            ...(input.word!==undefined && {word:input.word}),
+          const result = changeFastening(hold, kind, {
+            carries: (id) => carries(before, id),
+            liesHere: (id) => liesHere(before, id),
+            ...(input.word !== undefined && { word: input.word }),
           });
           if (!result.ok) {
-            switch(result.code) {
-              case "not-fastened": return unchanged(result.code,"Nothing fastens that.");
-              case "broken": return unchanged(result.code,`${conditionWords(hold.fastening!, "broken", hold.subject)} It no longer fastens.`);
-              case "fastening-unchanged": return unchanged(result.code, kind==="unfasten" ? `${capitalized(hold.subject)} is not fastened.` : `${capitalized(hold.subject)} is already fastened.`);
-              case "apart": return unchanged(result.code,`${capitalized(hold.subject)} must lie here beside ${hold.to} to be fastened to it.`);
-              case "fastened": return holdRefusal(before,{...hold,condition:"fastened"},input.word);
+            switch (result.code) {
+              case "not-fastened":
+                return unchanged(result.code, "Nothing fastens that.");
+              case "broken":
+                return unchanged(
+                  result.code,
+                  `${conditionWords(hold.fastening!, "broken", hold.subject)} It no longer fastens.`,
+                );
+              case "fastening-unchanged":
+                return unchanged(
+                  result.code,
+                  kind === "unfasten"
+                    ? `${capitalized(hold.subject)} is not fastened.`
+                    : `${capitalized(hold.subject)} is already fastened.`,
+                );
+              case "apart":
+                return unchanged(
+                  result.code,
+                  `${capitalized(hold.subject)} must lie here beside ${hold.to} to be fastened to it.`,
+                );
+              case "fastened":
+                return holdRefusal(before, { ...hold, condition: "fastened" }, input.word);
             }
           }
-          latches={...latches,[result.fasteningId]:result.condition};
-          event={kind:"fastening",change:kind==="unfasten"?"unfastened":"fastened",fasteningId:result.fasteningId};
+          latches = { ...latches, [result.fasteningId]: result.condition };
+          event = {
+            kind: "fastening",
+            change: kind === "unfasten" ? "unfastened" : "fastened",
+            fasteningId: result.fasteningId,
+          };
           deed = { kind, subject: hold.subject };
           break;
         }
@@ -6540,15 +6574,26 @@ export function createPrivateGameWorld(
               return unchanged("not-held", "You are not carrying that.");
             prying = entityOf(tool.objectId)?.toolUses?.includes("pry") === true;
           }
-          const result=forceFastening(hold,liveFacts(before.book),prying);
-          if(!result.ok) {
-            if(result.code==="sealed") return unchanged(result.code,`${capitalized(hold.subject)} will not give to force: nothing but its own key opens it.`);
-            if(result.code==="not-fastened") return unchanged(result.code,`Nothing holds ${hold.subject} shut.`);
-            return holdRefusal(before,hold);
+          const result = forceFastening(hold, liveFacts(before.book), prying);
+          if (!result.ok) {
+            if (result.code === "sealed")
+              return unchanged(
+                result.code,
+                `${capitalized(hold.subject)} will not give to force: nothing but its own key opens it.`,
+              );
+            if (result.code === "not-fastened")
+              return unchanged(result.code, `Nothing holds ${hold.subject} shut.`);
+            return holdRefusal(before, hold);
           }
-          if(result.fasteningId!==undefined) latches={...latches,[result.fasteningId]:"broken"};
-          if(result.displaced.length) braces=activeBraces(before).filter(brace=>!result.displaced.includes(brace));
-          event={kind:"fastening",change:"forced",...(result.fasteningId!==undefined && {fasteningId:result.fasteningId})};
+          if (result.fasteningId !== undefined)
+            latches = { ...latches, [result.fasteningId]: "broken" };
+          if (result.displaced.length)
+            braces = activeBraces(before).filter((brace) => !result.displaced.includes(brace));
+          event = {
+            kind: "fastening",
+            change: "forced",
+            ...(result.fasteningId !== undefined && { fasteningId: result.fasteningId }),
+          };
           deed = { kind, subject: hold.subject };
           break;
         }

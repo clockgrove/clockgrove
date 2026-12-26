@@ -1,5 +1,5 @@
-import { pairedExit } from "@clockgrove/domain";
 import { decodeOpaqueId } from "@clockgrove/contracts";
+import { pairedExit } from "@clockgrove/domain";
 import { remembersPassage, type VisitorObserver } from "./knowledge.js";
 import type { VisitorMap } from "./map.js";
 import { op, visit } from "./steps.js";

@@ -1,6 +1,12 @@
-import { type LiveDecisionPoint, nameReading, type VisitorMap, wayBears } from "@clockgrove/kernel";
+import {
+  type LiveDecisionPoint,
+  nameReading,
+  opener,
+  sealedLock,
+  type VisitorMap,
+  wayBears,
+} from "@clockgrove/kernel";
 import type { Rules } from "./cave-choices.js";
-import { opener, sealedLock } from "@clockgrove/kernel";
 
 type Room = VisitorMap["spaces"][number];
 type Entity = VisitorMap["entities"][number];

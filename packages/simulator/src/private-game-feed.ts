@@ -1,13 +1,14 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import {
+  forcingHeard,
+  forcingWords,
   type VisitorMap,
   type VisitorSenses,
   visitorDark,
   visitorItem,
   visitorItemById,
 } from "@clockgrove/kernel";
-import { forcingHeard, forcingWords } from "@clockgrove/kernel";
 import type {
   PrivateGameLight,
   PrivateGameLightChange,

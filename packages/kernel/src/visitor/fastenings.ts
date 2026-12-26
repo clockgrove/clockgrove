@@ -1,6 +1,6 @@
 // package-export: *
 
-import {type Fastening, type PassageMap as Spaces, returnExit} from "@clockgrove/domain";
+import { type Fastening, returnExit, type PassageMap as Spaces } from "@clockgrove/domain";
 import type { CarryingFact } from "./loads.js";
 import type { MobilityState } from "./possessions.js";
 
@@ -276,95 +276,134 @@ export function forcingMemory(heard: { readonly distance: number; readonly exit?
   return `I heard a ${heard.distance > 1 ? "distant " : ""}crash${way}.`;
 }
 
-
 export interface FasteningState {
- readonly latches?: Readonly<Record<string,FasteningCondition>> | undefined;
- readonly braces?: readonly Brace[];
+  readonly latches?: Readonly<Record<string, FasteningCondition>> | undefined;
+  readonly braces?: readonly Brace[];
 }
-  /** A fastening's condition at `turn`: as the pack starts it until an act changes it. */
-  export function fasteningCondition(turn: FasteningState, fastening: Fastening): FasteningCondition {
-    // Only the turn's own entries: an id such as `constructor` must not read an inherited value.
-    const latched =
-      turn.latches && Object.hasOwn(turn.latches, fastening.id)
-        ? turn.latches[fastening.id]
-        : undefined;
-    return latched ?? (fastening.fastened ? "fastened" : "open");
-  }
-  /** The braces whose things still lie loose where they were set. */
-  export function activeBraces(turn: MobilityState & FasteningState): Brace[] {
-    return (turn.braces ?? []).filter((brace) => {
-      if (turn.possessions.some(({ objectId }) => objectId === brace.objectId)) return false;
-      const entity = turn.state.entities.find(({ objectId }) => objectId === brace.objectId);
-      return entity?.spaceId === brace.spaceId && entity.containment?.containerId === undefined;
-    });
-  }
+/** A fastening's condition at `turn`: as the pack starts it until an act changes it. */
+export function fasteningCondition(turn: FasteningState, fastening: Fastening): FasteningCondition {
+  // Only the turn's own entries: an id such as `constructor` must not read an inherited value.
+  const latched =
+    turn.latches && Object.hasOwn(turn.latches, fastening.id)
+      ? turn.latches[fastening.id]
+      : undefined;
+  return latched ?? (fastening.fastened ? "fastened" : "open");
+}
+/** The braces whose things still lie loose where they were set. */
+export function activeBraces(turn: MobilityState & FasteningState): Brace[] {
+  return (turn.braces ?? []).filter((brace) => {
+    if (turn.possessions.some(({ objectId }) => objectId === brace.objectId)) return false;
+    const entity = turn.state.entities.find(({ objectId }) => objectId === brace.objectId);
+    return entity?.spaceId === brace.spaceId && entity.containment?.containerId === undefined;
+  });
+}
 
 export interface FasteningHold {
- readonly fastening: Fastening | undefined;
- readonly condition: FasteningCondition | undefined;
- readonly inside: boolean;
- readonly own: readonly Brace[];
- readonly far: readonly Brace[];
+  readonly fastening: Fastening | undefined;
+  readonly condition: FasteningCondition | undefined;
+  readonly inside: boolean;
+  readonly own: readonly Brace[];
+  readonly far: readonly Brace[];
 }
 
 /** A lid or tie can be reached from the side of the thing itself. */
-export function thingFasteningHold(fastenings: readonly Fastening[], state: FasteningState, entityId:string) {
- const fastening = fasteningOn(fastenings,[],{entityId});
- if (!fastening) return undefined;
- return {fastening,condition:fasteningCondition(state,fastening),inside:true,own:[],far:[]} as const;
+export function thingFasteningHold(
+  fastenings: readonly Fastening[],
+  state: FasteningState,
+  entityId: string,
+) {
+  const fastening = fasteningOn(fastenings, [], { entityId });
+  if (!fastening) return undefined;
+  return {
+    fastening,
+    condition: fasteningCondition(state, fastening),
+    inside: true,
+    own: [],
+    far: [],
+  } as const;
 }
 
 /** Resolve both faces to one fastening. Braces on the near side must be picked up. */
-export function doorHold(fastenings: readonly Fastening[], spaces: Spaces, before: FasteningState & { readonly spaceId:string }, exit:string) {
-      const way = spaces
-        .find(({ id }) => id === before.spaceId)
-        ?.exits.find(({ name }) => name === exit);
-      if (!way) return undefined;
-      const fastening = fasteningOn(fastenings, spaces, { spaceId: before.spaceId, exit });
-      const back = returnExit(spaces, before.spaceId, exit);
-      const braces = before.braces ?? [];
-      return {
-        fastening,
-        condition: fastening && fasteningCondition(before, fastening),
-        inside:
-          fastening !== undefined && "spaceId" in fastening.on
-            ? fastening.on.spaceId === before.spaceId
-            : true,
-        own: braces.filter((brace) => brace.spaceId === before.spaceId && brace.exit === exit),
-        far: braces.filter((brace) => brace.spaceId === way.to && brace.exit === back),
-        farSpace: way.to,
-      };
-    }
-    /**
-     * The force that keeps a hold shut against a push from this side, by the things' masses as
-     * they are now: a board broken off a mended chair weighs what it does, not what the pack says.
-     */
-    export function fasteningResistance(hold: FasteningHold, facts: readonly CarryingFact[]) {
-      const fastened = hold.condition === "fastened" ? hold.fastening!.withstands : 0;
-      return fastened + braceHold(facts, hold.far);
-    }
-    export function holdsFast(hold: FasteningHold) {
-      return hold.condition === "fastened" || hold.own.length > 0 || hold.far.length > 0;
-    }
+export function doorHold(
+  fastenings: readonly Fastening[],
+  spaces: Spaces,
+  before: FasteningState & { readonly spaceId: string },
+  exit: string,
+) {
+  const way = spaces
+    .find(({ id }) => id === before.spaceId)
+    ?.exits.find(({ name }) => name === exit);
+  if (!way) return undefined;
+  const fastening = fasteningOn(fastenings, spaces, { spaceId: before.spaceId, exit });
+  const back = returnExit(spaces, before.spaceId, exit);
+  const braces = before.braces ?? [];
+  return {
+    fastening,
+    condition: fastening && fasteningCondition(before, fastening),
+    inside:
+      fastening !== undefined && "spaceId" in fastening.on
+        ? fastening.on.spaceId === before.spaceId
+        : true,
+    own: braces.filter((brace) => brace.spaceId === before.spaceId && brace.exit === exit),
+    far: braces.filter((brace) => brace.spaceId === way.to && brace.exit === back),
+    farSpace: way.to,
+  };
+}
+/**
+ * The force that keeps a hold shut against a push from this side, by the things' masses as
+ * they are now: a board broken off a mended chair weighs what it does, not what the pack says.
+ */
+export function fasteningResistance(hold: FasteningHold, facts: readonly CarryingFact[]) {
+  const fastened = hold.condition === "fastened" ? hold.fastening!.withstands : 0;
+  return fastened + braceHold(facts, hold.far);
+}
+export function holdsFast(hold: FasteningHold) {
+  return hold.condition === "fastened" || hold.own.length > 0 || hold.far.length > 0;
+}
 
 /** Decide an ordinary opening or closing after the caller has established reach. */
-export function changeFastening(hold: FasteningHold, kind: "fasten" | "unfasten", attempt: Omit<OpeningTry,"inside"> & { readonly liesHere:(id:string)=>boolean }) {
- const {fastening,condition,inside}=hold;
- if (!fastening) return {ok:false,code:"not-fastened"} as const;
- if (condition==="broken") return {ok:false,code:"broken"} as const;
- if ((kind==="unfasten") !== (condition==="fastened")) return {ok:false,code:"fastening-unchanged"} as const;
- const by=opener(fastening,{...attempt,inside});
- if (!by) return {ok:false,code:"fastened"} as const;
- if (kind==="fasten" && fastening.to!==undefined && "entityId" in fastening.on && !(attempt.liesHere(fastening.on.entityId) && attempt.liesHere(fastening.to))) return {ok:false,code:"apart"} as const;
- return {ok:true,by, fasteningId:fastening.id, condition:kind==="unfasten"?"open":"fastened"} as const;
+export function changeFastening(
+  hold: FasteningHold,
+  kind: "fasten" | "unfasten",
+  attempt: Omit<OpeningTry, "inside"> & { readonly liesHere: (id: string) => boolean },
+) {
+  const { fastening, condition, inside } = hold;
+  if (!fastening) return { ok: false, code: "not-fastened" } as const;
+  if (condition === "broken") return { ok: false, code: "broken" } as const;
+  if ((kind === "unfasten") !== (condition === "fastened"))
+    return { ok: false, code: "fastening-unchanged" } as const;
+  const by = opener(fastening, { ...attempt, inside });
+  if (!by) return { ok: false, code: "fastened" } as const;
+  if (
+    kind === "fasten" &&
+    fastening.to !== undefined &&
+    "entityId" in fastening.on &&
+    !(attempt.liesHere(fastening.on.entityId) && attempt.liesHere(fastening.to))
+  )
+    return { ok: false, code: "apart" } as const;
+  return {
+    ok: true,
+    by,
+    fasteningId: fastening.id,
+    condition: kind === "unfasten" ? "open" : "fastened",
+  } as const;
 }
 
 /** A push must exceed the combined resistance. Only a fastening still shut breaks. */
-export function forceFastening(hold:FasteningHold, facts: readonly CarryingFact[], prying:boolean) {
- if (hold.own.length) return {ok:false,code:"fastened"} as const;
- const fastened=hold.condition==="fastened";
- if (fastened && hold.fastening?.sealed) return {ok:false,code:"sealed"} as const;
- if (!fastened && !hold.far.length) return {ok:false,code:"not-fastened"} as const;
- if (push(facts,prying)<=fasteningResistance(hold,facts)) return {ok:false,code:"fastened"} as const;
- return {ok:true, ...(fastened && {fasteningId:hold.fastening!.id}), displaced:hold.far} as const;
+export function forceFastening(
+  hold: FasteningHold,
+  facts: readonly CarryingFact[],
+  prying: boolean,
+) {
+  if (hold.own.length) return { ok: false, code: "fastened" } as const;
+  const fastened = hold.condition === "fastened";
+  if (fastened && hold.fastening?.sealed) return { ok: false, code: "sealed" } as const;
+  if (!fastened && !hold.far.length) return { ok: false, code: "not-fastened" } as const;
+  if (push(facts, prying) <= fasteningResistance(hold, facts))
+    return { ok: false, code: "fastened" } as const;
+  return {
+    ok: true,
+    ...(fastened && { fasteningId: hold.fastening!.id }),
+    displaced: hold.far,
+  } as const;
 }
