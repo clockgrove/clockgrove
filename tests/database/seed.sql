@@ -844,6 +844,8 @@ INSERT INTO clockgrove.waiting_acts
  ('tenant-a','world-a','timeline-a','space-a','waiting-a','principal-a','persona-a','move',60000,repeat('a',64),'[]'),
  ('tenant-b','world-b','timeline-b','space-b','waiting-b','principal-b','persona-b','move',60000,repeat('b',64),'[]');
 
+INSERT INTO clockgrove.media_search_items (destination,thing)
+  VALUES (sha256(convert_to('tenant-a','UTF8') || '\x00'::bytea || convert_to('world-a','UTF8')), 'search-fixture');
 INSERT INTO clockgrove.media_desk_items (tenant_id,world_id,item_id,principal_id,kind,state,words) VALUES
  ('tenant-a','world-a','00000000-0000-4000-8000-00000000000a','principal-a','photo','kept','a sender''s photo'),
  ('tenant-a','world-a','00000000-0000-4000-8000-0000000000a2','cursor-peer','sound','words','a peer''s sound'),
