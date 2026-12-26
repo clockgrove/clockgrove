@@ -1,0 +1,71 @@
+{
+  "order": 90,
+  "description": "; or, with a piece in your look's `holding` that only you can see, show it to one person here (`pieceId`, `personId`), pass it to them, or play it for all here to know",
+  "acts": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "show"
+        },
+        "pieceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "personId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "pieceId",
+        "personId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "pass"
+        },
+        "pieceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "personId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "pieceId",
+        "personId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "play-piece"
+        },
+        "pieceId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "pieceId"
+      ],
+      "additionalProperties": false,
+      "description": "Play a piece you hold unseen, for all here to know."
+    }
+  ]
+}

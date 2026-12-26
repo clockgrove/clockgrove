@@ -5,7 +5,7 @@ import {
   visitorDark,
   withAmounts,
 } from "@clockgrove/kernel";
-import type { LookFamily } from "../family.js";
+import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -21,6 +21,10 @@ declare module "../family.js" {
 
 export const amountsLookFamily: LookFamily<"amounts"> = {
   id: "amounts",
+  acts: ({ installed: { policy } }) =>
+    policy.amounts
+      ? actsOf("amount-divide", "amount-join", "amount-single", "amount-give", "amount-make")
+      : [],
   // What acts divided off or made is seen like any other thing in the room or the visitor's hands.
   map: {
     order: 15,

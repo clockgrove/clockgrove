@@ -50,5 +50,6 @@ import "./pass.js";
 import "./private-world.js";
 import "./shared-stand.js";
 import "./shared-sequence.js";
+import "./play.js";
 
 export { type GuestTool, type GuestToolContext, guestTools } from "./registry.js";

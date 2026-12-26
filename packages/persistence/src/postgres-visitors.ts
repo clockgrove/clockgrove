@@ -777,26 +777,36 @@ export function visitorEvidenceEvents(
  * listed only when exactly one person who may still visit uses it here: the rule a whisper's recipient
  * is resolved by, so every listed persona is one a whisper can reach.
  */
-export function presentVisitors(
+export async function presentVisitors(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
   beside: readonly VisitorBody[],
 ): Promise<WorldPersonaId[]> {
-  if (beside.length === 0) return Promise.resolve([]);
+  const here = await visitorsWhoMay(client, authorization, scope, beside);
+  return here
+    .map(({ personaId }) => personaId)
+    .filter((persona, _, all) => all.indexOf(persona) === all.lastIndexOf(persona))
+    .sort(compareIds);
+}
+
+/** Those of `bodies` who may still visit, read as a caller who may. */
+export function visitorsWhoMay(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  bodies: readonly VisitorBody[],
+): Promise<readonly VisitorBody[]> {
+  if (bodies.length === 0) return Promise.resolve([]);
   return withClientTransaction(client, { authorization }, async () => {
     await authorizeReader(client, authorization, scope);
     const { rows } = await client.query(
       `SELECT placed AS id FROM unnest($8::text[]) AS placed
         WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,NULL,placed,$9)`,
-      [...visitorValues(scope), beside.map(({ placedBy }) => placedBy), readGrant(scope)],
+      [...visitorValues(scope), bodies.map(({ placedBy }) => placedBy), readGrant(scope)],
     );
     const rights = new Set((rows as { id: string }[]).map(({ id }) => id));
-    const here = beside.filter(({ placedBy }) => rights.has(placedBy));
-    return here
-      .map(({ personaId }) => personaId)
-      .filter((persona, _, all) => all.indexOf(persona) === all.lastIndexOf(persona))
-      .sort(compareIds);
+    return bodies.filter(({ placedBy }) => rights.has(placedBy));
   });
 }
 

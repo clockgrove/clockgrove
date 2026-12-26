@@ -1,6 +1,6 @@
 import { personaHolder } from "@clockgrove/domain";
 import { knownTo, tirednessOf } from "@clockgrove/kernel";
-import type { LookFamily } from "../family.js";
+import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -16,6 +16,7 @@ declare module "../family.js" {
 
 export const knowingLookFamily: LookFamily<"knowing"> = {
   id: "knowing",
+  acts: ({ installed: { policy } }) => (policy.knowHow ? actsOf("teach", "read") : []),
   looks: [
     {
       order: 72,

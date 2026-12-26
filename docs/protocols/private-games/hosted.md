@@ -57,7 +57,7 @@ A start without a credential returns a guest token as described in
 random signing key and keeps it in the Durable Object's storage. A token from one deployed
 world is refused by another. The runtime's own trusted issuers accept a guest token only in a
 world whose visitor policy sets `sharedGuests: true`, and then only as verified by the store
-that signed it ([guest shared play](../mcp/guest-shared-play.md)); elsewhere they never do.
+that signed it ([guest play](../mcp/guest-play.md)); elsewhere they never do.
 The guest issuer's name is reserved: the environment schema refuses a trusted issuer named
 `<RUNTIME_ORIGIN>/private-games`, and the Worker trusts none of that name but its own.
 A caller with a token from one of the world's `TRUSTED_ISSUERS` plays as that visitor.

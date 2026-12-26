@@ -1,0 +1,59 @@
+{
+  "name": "play_look",
+  "description": "Look around, which takes no time. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended, and their `acts` that wait for an earlier one, or how those that waited turned out. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "placeId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "plot": {
+        "type": "object",
+        "properties": {
+          "plotId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "since": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "description": "`{}` for the plot the player holds, or, holding none, the open plots here to claim; plotId for one they hold, help on or stand by. Answers its crop, what its can, basket and store hold, the wells it can be filled from, its trade offers, and `report.lines`: what happened to it after `since` (simulation milliseconds)."
+      },
+      "presents": {
+        "type": "string",
+        "enum": [
+          "pictures",
+          "sound",
+          "both",
+          "text"
+        ],
+        "description": "What this app can show the player: pictures, sound, both or only text (the default). It decides whether the file comes with the answer or `media` says why there are only words."
+      },
+      "turnMedia": {
+        "type": "string",
+        "enum": [
+          "pictures",
+          "sound",
+          "both"
+        ],
+        "description": "Only when the player asked for pictures or sound clips of their turns: which. Pass it each time until they say stop, with `presents`. The answer then ends with a picture description or clip transcript, the picture or sound itself where this app presents it, or why there is none."
+      }
+    },
+    "required": [
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": true
+  }
+}

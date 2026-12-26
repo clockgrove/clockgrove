@@ -18,7 +18,7 @@ and `dissolve` closes the side and releases its title.
 
 ## What a side can see
 
-In `shared_commons`, start and invite take an optional `sideId`. In `shared_games` and the
+In `play_act`, start and invite take an optional `sideId`. In `play_games` and the
 visitor games route, players see each side's id, name, capacity and latest departure.
 Only current members see their side's `holds` and its pending invitees in `invited`.
 An invitation tells its recipient which side they could join. It gives no access to

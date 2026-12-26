@@ -58,6 +58,8 @@ export interface GuestCommonsAction {
   /** The fields it needs, as the kernel's `CommonsAction` names them. */
   readonly fields: readonly string[];
   readonly optional?: readonly string[];
+  /** Its `kind` in `play_act`, and what is said of it, where another act there has its name. */
+  readonly played?: { readonly kind: string; readonly description: string };
 }
 
 /** A family's part of the `shared_commons` tool; the families' parts go by `order`. */

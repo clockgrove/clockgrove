@@ -14,7 +14,7 @@ what is another's needs their yes. Land is held as [claims](claims.md) on places
 3. what it is inside, by the same steps; and what a character has on it or holds is that character's (`kept`).
 
 `owner` is `{kind: "persona", personaId}`, `{kind: "character", objectId}`,
-`{kind: "household", householdId}` or null. A [look](../../../docs/protocols/mcp/guest-shared-play/commons.md)
+`{kind: "household", householdId}` or null. A [look](../../../docs/protocols/mcp/guest-play.md#commons-amounts-and-owners)
 tells whoever can see a thing whose it is in `owners`, and a character's scene says so in Talk.
 
 [word-budget]: # (100)

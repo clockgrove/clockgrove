@@ -13,7 +13,7 @@ declare module "../group.js" {
 
 declare module "../visitor-read.js" {
   interface VisitorReads {
-    /** What the visitor perceived and was told, a page at a time (`shared_notebook`). */
+    /** What the visitor perceived and was told, a page at a time (`play_notebook`). */
     notebook?(
       scope: RuntimeScope,
       context: TrustedContext,

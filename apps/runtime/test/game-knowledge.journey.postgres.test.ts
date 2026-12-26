@@ -168,6 +168,9 @@ it("keeps the account shut through play and opens it only to the players on surr
     expect(JSON.stringify(answer)).not.toContain(privateWords);
     const { knowledge } = answer.value.ended[0];
     expect(answer.content[1]?.text).toBe(knowledge.words);
+    const played = await call("play_games", { token });
+    expect(played.value.ended[0].knowledge).toEqual(knowledge);
+    expect(played.content[1]?.text).toBe(knowledge.words);
     expect(knowledge.words).toContain(hidden);
     expect(knowledge.words).toContain(lie);
     const actors = knowledge.characters;

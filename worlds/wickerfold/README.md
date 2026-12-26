@@ -56,7 +56,7 @@ speak in an `interpreted` voice, and the actor-command policy `wick.actor-comman
 own Talk propose `trade.accept`, its plot commands (`plot.claim`, `plot.grant`, `plot.water`, `plot.harvest`,
 `plot.clear` and `plot.plant`) and `water.draw`, one call a turn and nothing else. Watering and
 harvesting through Talk move one unit. Its day of work runs the same commands. So a grower answers an offer and tends its plot only through
-its own capability. A guest asks aloud with `shared_talk`; a world member Talks in private.
+its own capability. A guest asks aloud with `play_act`'s `talk`; a world member Talks in private.
 
 The perception policy `wick.perception` lets every grower see and hear 40 metres, the whole village.
 Growers remember what they are told, and a grower who hears another say it knows it too. The visitor
