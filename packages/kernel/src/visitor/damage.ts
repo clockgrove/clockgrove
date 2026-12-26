@@ -110,12 +110,12 @@ function claimsAfter(state: WorldState, changes: readonly DamageChange[]) {
 
 export function locateSupports(before: WorldState, state: WorldState) {
   // Keep the standing place even after a post is carried away or replaced by pieces.
-  if (state.structure?.some((part) => !part.standingAt)) {
+  if (state.structure?.some((part) => !part.build && !part.standingAt)) {
     state = {
       ...state,
       structure: state.structure.map((part) => {
         const thing = findEntity(before.entities, part.id);
-        if (part.standingAt || !thing) return part;
+        if (part.build || part.standingAt || !thing) return part;
         return { ...part, standingAt: { spaceId: thing.spaceId, pose: thing.pose } };
       }),
     };
@@ -548,7 +548,9 @@ function settleDamage(
   state = locateSupports(current.state, state);
   const ordered = settlingOrder(state.structure ?? []);
   const held = new Set<string>(possessions.map((p) => p.objectId));
+  const loose = new Set(state.structure?.filter((p) => p.build && !p.standingAt).map((p) => p.id));
   const standing = (id: string) => {
+    if (loose.has(id)) return false;
     const t = get(id);
     return (
       !!t &&

@@ -411,6 +411,8 @@ export const askingFamily: VisitorFamily<"asking"> = {
         actsOfMove({ ...act, after: next }, held, done, characterId)),
       ...(passes.length > 0 && { passes }),
       ...evidence,
+      ...(action.kind !== "crossSpace" &&
+        state.structure?.some((p) => p.build && p.id === action.objectId) && { fitPart: true }),
       ...stamp,
       action,
       witnesses: mobilityWitnesses(state, spaceId),

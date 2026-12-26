@@ -244,6 +244,11 @@ export async function living(
               (body) => body.standing && "instruction" in body.standing,
             );
             const live = new LivePartition(document as never);
+            // Exercise rule firings on a live header, as after an earlier place update.
+            if (byCharacter && state.structure?.some((part) => part.build)) {
+              live.begin(pack).moveClock(state.simulationTime);
+              live.settle(true);
+            }
             const anchor = bodies.find(({ personaId }) => personaId === persona)?.spaceId ?? null;
             const command = {
               type,

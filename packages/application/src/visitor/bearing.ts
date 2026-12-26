@@ -29,7 +29,12 @@ export function settleRaised(
   lifecycle: ReturnType<typeof causedEvents>,
   after: VisitorAct["state"],
 ) {
-  const raised = lifecycle.findIndex((event) => event.type === "lift.raised");
+  const raised = lifecycle.findIndex(
+    (event) =>
+      event.type === "lift.raised" ||
+      (event.type === "lift.set-down" &&
+        after.structure?.some((p) => p.build && p.id === event.payload.objectId)),
+  );
   const told = { lifecycle, changed: after, remaining: act.locked.document.schedules };
   if (raised < 0) return { ok: true, record: told } as const;
   const result = afterSupportChange(act, after, act.current.possessions, act.eventAt(raised));
