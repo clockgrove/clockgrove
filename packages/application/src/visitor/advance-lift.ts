@@ -1,11 +1,16 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { type PersonEventData, visitorKey } from "@clockgrove/domain";
-import { decideLiftAccept, firstRousing, sensesOf, visitorsOf } from "@clockgrove/kernel";
+import {
+  decideLiftAccept,
+  firstRousing,
+  resolveVisitorTarget,
+  sensesOf,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import { computePayloadHash } from "../journal-verification.js";
 import type { VisitorAct } from "./act.js";
 import { causedEvents, followed } from "./causing.js";
 import { VISITOR_TRANSITION } from "./events.js";
-import { findOperands } from "./finding.js";
 import { installedMap } from "./mobility.js";
 
 /** Judge the reply on the state just after the ask. Commit both together so the clock,
@@ -37,11 +42,13 @@ export function advanceLift(
   const afterAsk = followed(state, asked);
   const senses = sensesOf(visitorsOf(afterAsk), helper);
   const current = { ...act.current, state: afterAsk };
-  const found = findOperands(
-    { policy, current, spaceId, senses, personaId: helper.personaId },
-    decodeOpaqueId(instruction.objectId, "ObjectId"),
+  const found = resolveVisitorTarget(
+    policy,
+    current,
+    { spaceId, senses, personaId: helper.personaId },
+    instruction.objectId,
   );
-  if (!found.ok || found.first !== objectId) return;
+  if (!found.ok || found.objectId !== objectId) return;
   const answer = decideLiftAccept(
     installedMap(act.installed),
     current,
@@ -83,6 +90,7 @@ export function advanceLift(
   return act.perceiveEvents(changed, {
     ...append,
     events,
+    stableResult: { ...(append.stableResult as object), eventCount: asked.length },
     privateResponses: events.slice(asked.length).map((event) => event.eventId),
   });
 }

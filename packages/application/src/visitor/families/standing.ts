@@ -1,16 +1,14 @@
-import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   type StandingInstruction,
   standingAct,
   standingInstruction,
   visitorKey,
 } from "@clockgrove/domain";
-import { peopleToLift, recordStanding } from "@clockgrove/kernel";
+import { peopleToLift, recordStanding, resolveVisitorTarget } from "@clockgrove/kernel";
 import { computePayloadHash } from "../../journal-verification.js";
 import { refused } from "../act.js";
 import { visitorOf } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
-import { findOperands } from "../finding.js";
 import { installedMap } from "../mobility.js";
 import { holdsOnly, joined } from "../reading.js";
 
@@ -46,11 +44,11 @@ export const standingFamily: VisitorFamily<"standing"> = {
       if (instruction.kind === "lift") {
         if (!act.installed.spaceDefinitions || instruction.personaId === act.personaId)
           return refused({ code: "policy-denied", reason: "Choose another persona to lift with." });
-        const found = findOperands(act, decodeOpaqueId(instruction.objectId, "ObjectId"));
+        const found = resolveVisitorTarget(act.policy, act.current, act, instruction.objectId);
         if (!found.ok) return refused(found);
-        if (peopleToLift(installedMap(act.installed), found.first) !== 2)
+        if (peopleToLift(installedMap(act.installed), found.objectId) !== 2)
           return refused({ code: "policy-denied", reason: "Choose a two-person lift." });
-        leader = computePayloadHash([partner, found.first]);
+        leader = computePayloadHash([partner, found.objectId]);
       } else leader = computePayloadHash(partner);
     }
     if (instruction.kind === "until" && BigInt(instruction.time) <= act.state.simulationTime)

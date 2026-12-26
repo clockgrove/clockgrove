@@ -33,6 +33,14 @@ it("raises a joint load once on the agreed player’s request", async () => {
     await submit("bo-here", undefined, null, bo);
     const objectId = "beacon.chest";
     const instruction = { kind: "lift", personaId: bo.personaId, objectId };
+    const unknown = await submit(
+      "unknown",
+      { instruction: { ...instruction, objectId: "missing" } },
+      null,
+      identity,
+      "visitor.stand",
+    );
+    expect(unknown.value.status).toBe("refused");
     expect((await submit("agree", { instruction }, null, identity, "visitor.stand")).outcome).toBe(
       "committed",
     );
@@ -42,6 +50,7 @@ it("raises a joint load once on the agreed player’s request", async () => {
       const revision = BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
       const result = await submit(key, { action }, revision, player, "visitor.commons");
       expect(result.outcome).toBe("committed");
+      expect(result.value).toMatchObject({ eventCount: result.events.length });
       return result.events.map((event) => event.type);
     };
     const release = { kind: "let-go" };
