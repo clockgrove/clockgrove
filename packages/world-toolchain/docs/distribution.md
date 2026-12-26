@@ -45,10 +45,14 @@ behavior and a play or either clock, without an opening run. The command seats o
 up to the game and world limits. It tries every player's exits and pickup and drop of listed
 movable objects, in breadth-first order. Time, joint play, turns, points and endings follow world
 commands. Other acts are outside the verdict. Roles and event-start games are unsupported.
+Both commands refuse packs with rules (`UNSUPPORTED_RULES`) because they cannot run the
+post-commit rule pass.
 
 A win means at least one player wins. The result includes the shortest winning `walkthrough`,
 a losing or stranded route in `loss` (with `lostEnding` when terminal), and winning endings never reached in `unreachable`.
-A trap or missing goal fails the check. Distinct histories count separately, even in cycles.
+A trap or missing goal fails the check. The search traces wins backwards to find traps,
+including rooms where play can continue forever. Equivalent positions count once when time
+cannot affect play. Pending schedules, elapsed conditions and abandonment timers keep histories distinct.
 `--max-positions` defaults to 1000 because branches retain full worlds. A bound or unfinished due
 work fails with `complete: false` and a reason in `stopped`, without an unreachable claim.
 

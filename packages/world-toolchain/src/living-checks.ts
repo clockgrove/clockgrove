@@ -1,4 +1,5 @@
-import { ceilingOf } from "../../kernel/src/index.js";
+import type { GameCondition } from "../../domain/src/index.js";
+import { canonicalSerialize, ceilingOf } from "../../kernel/src/index.js";
 import { type CommandSpec, type Options, optionValue } from "../../simulator/cli/args.js";
 import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelope.js";
 import { readingOption } from "../../simulator/cli/reading.js";
@@ -8,7 +9,33 @@ type Step = { player: number } & (
   | { kind: "move"; exit: string }
   | { kind: "pickup" | "drop"; objectId: string }
 );
-type Branch = { position: Position; route: Step[] };
+type Branch = { position: Position; route: Step[]; parents: Set<Branch> };
+
+function timed(condition: GameCondition): boolean {
+  switch (condition.is) {
+    case "elapsed":
+      return true;
+    case "not":
+      return timed(condition.of);
+    case "all":
+    case "any":
+      return condition.of.some(timed);
+    default:
+      return false;
+  }
+}
+
+// Only compare settled, untimed worlds. Each guest has one body, so its last
+// placement event is attribution only. Keep inventory, discoveries, scores and turns.
+function positionKey({ document }: Position) {
+  const { simulationTime, revision, visitors, ...state } = document.state;
+  if (document.schedules.length || visitors?.some((v) => v.tiredUntil !== undefined)) return;
+  return canonicalSerialize([
+    state,
+    visitors?.map(({ placedBy, ...body }) => body),
+    document.randomState,
+  ]);
+}
 
 // A full command and world snapshot per branch make the old compact solver's bound impractical.
 const DEFAULT_POSITIONS = 1000;
@@ -132,7 +159,12 @@ async function check(options: Options): Promise<Outcome> {
       ? succeed(result)
       : failure("NOT_WON", "The walkthrough did not win.", result);
   }
-  // Explore distinct histories. Even a return to the same room can have changed time or due work.
+  const timeMatters = policy.games?.some(
+    (g) =>
+      g.abandonAfterMs !== undefined ||
+      g.endings.some((e) => timed(e.when)) ||
+      g.score?.points.some((p) => timed(p.when)),
+  );
   const movable = new Set(
     initial.document.state.entities
       .filter((e) => ceilingOf(policy, e.archetypeId) !== "anchored")
@@ -150,7 +182,26 @@ async function check(options: Options): Promise<Outcome> {
         for (const kind of ["pickup", "drop"] as const) yield { player, kind, objectId };
     }
   }
-  const queue: Branch[] = [{ position: initial, route: [] }];
+  const queue: Branch[] = [];
+  const seen = new Map<string, Branch>();
+  const winning = new Set<Branch>();
+  function admit(position: Position, parent?: Branch, step?: Step) {
+    const key = timeMatters ? undefined : positionKey(position);
+    let branch = key === undefined ? undefined : seen.get(key);
+    if (!branch) {
+      if (queue.length >= limit) return false;
+      branch = {
+        position,
+        route: parent && step ? [...parent.route, step] : [],
+        parents: new Set(),
+      };
+      queue.push(branch);
+      if (key !== undefined) seen.set(key, branch);
+    }
+    if (parent) branch.parents.add(parent);
+    return true;
+  }
+  admit(initial);
   const reached = new Set<string>();
   let walkthrough: Step[] | undefined;
   let loss: Step[] | undefined;
@@ -158,10 +209,12 @@ async function check(options: Options): Promise<Outcome> {
   let stopped: string | undefined;
   let attempts = 0;
   let winTime: string | undefined;
-  search: for (const { position, route } of queue) {
+  search: for (const branch of queue) {
+    const { position, route } = branch;
     const end = ending(position);
     if (end) {
       if (won(position)) {
+        winning.add(branch);
         reached.add(end.ending);
         walkthrough ??= route;
         winTime ??= elapsed(position);
@@ -182,14 +235,20 @@ async function check(options: Options): Promise<Outcome> {
         continue search;
       }
       if (!next.position) continue;
-      if (queue.length >= limit) {
+      if (!admit(next.position, branch, step)) {
         stopped = "max-positions";
         continue search;
       }
       advanced = true;
-      queue.push({ position: next.position, route: [...route, step] });
     }
     if (!advanced) loss ??= route;
+  }
+  if (!stopped && winning.size) {
+    // Set iteration visits newly added predecessors until no more can reach a win.
+    for (const branch of winning) for (const parent of branch.parents) winning.add(parent);
+    const trapped = queue.find((branch) => !winning.has(branch));
+    loss = trapped?.route;
+    lostEnding = trapped && ending(trapped.position)?.ending;
   }
   const result = {
     scope: { game: game.id, players: seated, acts: ["move", "pickup", "drop"], objects },

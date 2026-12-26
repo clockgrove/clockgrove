@@ -32,10 +32,32 @@ it("checks and replays the lighthouse through both engines, including losses, cu
   const check = (...args: string[]) => run("winnability", "--game", "race", ...args);
   const replay = (route: unknown) =>
     run("walkthrough", "--game", "race", "--steps", JSON.stringify(route));
-  async function pack(players: number, scenario?: "trap" | "retrieval" | "missing") {
+  async function pack(
+    players: number,
+    scenario?: "trap" | "retrieval" | "missing" | "loop" | "rules" | "timed",
+  ) {
     const trap = scenario === "trap";
     const retrieval = scenario === "retrieval";
     const source = await buildVisitorWorldSource();
+    const loop = scenario === "loop";
+    const cyclic = loop || scenario === "missing" || scenario === "timed";
+    if (scenario !== "rules") {
+      for (const { path } of source.manifest.rules) delete source.resources[path];
+      source.manifest.rules = [];
+    }
+    // Leave no recurring keeper decisions or dependent cognition in the cyclic maps.
+    if (cyclic) {
+      for (const { path } of source.manifest.cognitiveSeeds) delete source.resources[path];
+      source.manifest.cognitiveSeeds = [];
+      const path = "archetypes/keeper.json";
+      source.resources[path] = encodeResource({
+        ...(decodeResource(source.resources[path]!, path) as object),
+        traits: [],
+      });
+      source.manifest.archetypes.find((a: Json) => a.path === path).sha256 = await sha256Hex(
+        source.resources[path],
+      );
+    }
     const clock = "policies/clock.json";
     source.resources[clock] = encodeResource({
       ...(decodeResource(source.resources[clock]!, clock) as object),
@@ -54,21 +76,36 @@ it("checks and replays the lighthouse through both engines, including losses, cu
         ? { is: "player-holds", thing: "beacon.hammer" }
         : { is: "player-in", space: "beacon.tower" },
     };
+    if (loop) goal.when.space = "beacon.gallery";
+    await rm(join(cwd, "resources"), { recursive: true, force: true });
     await writePack(
       cwd,
       await editVisitorPolicy(source, (policy) => ({
         ...policy,
         spaces: policy.spaces.map(({ denyEntry: _deny, ...s }) => ({
           ...s,
-          exits: s.exits.filter(
-            ({ name }) => !retrieval && ["north", "up", ...(trap ? ["east"] : [])].includes(name),
-          ),
+          exits: loop
+            ? s.exits.map((e) => {
+                if (e.name === "west") return { ...e, to: "beacon.tower" };
+                if (e.name === "down") return { ...e, to: "beacon.store" };
+                return e;
+              })
+            : s.exits.filter(
+                ({ name }) =>
+                  !retrieval &&
+                  ["north", "up", ...(cyclic ? ["south"] : []), ...(trap ? ["east"] : [])].includes(
+                    name,
+                  ),
+              ),
         })),
         mobility: {
           ...policy.mobility,
           archetypes: policy.mobility!.archetypes.map((a) => ({
             ...a,
-            mobility: retrieval && a.id === "beacon.hammer-kind" ? "world" : "anchored",
+            mobility:
+              (retrieval || scenario === "missing") && a.id === "beacon.hammer-kind"
+                ? "world"
+                : "anchored",
           })),
         },
         game: { win: { kind: "moved", spaceId: "beacon.tower" } },
@@ -83,7 +120,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
             start: { on: players === 2 ? "players" : "world" },
             ...(players === 2 && { turns: "alternating" }),
             endings: [
-              goal,
+              scenario === "timed" ? { ...goal, when: { is: "elapsed", ms: 7404 } } : goal,
               ...(trap
                 ? [
                     {
@@ -153,6 +190,21 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       unreachable: ["never"],
     },
   });
+  await pack(1, "loop");
+  expect(check("--max-positions", "20")).toMatchObject({
+    refusal: { code: "TRAP" },
+    result: {
+      complete: true,
+      walkthrough: [solo[0]],
+      loss: [{ player: 1, kind: "move", exit: "east" }],
+      lostEnding: null,
+      unreachable: [],
+    },
+  });
+  await pack(1, "timed");
+  expect(check("--max-positions", "20")).toMatchObject({
+    result: { complete: true, elapsedMs: "7404", reached: ["light"] },
+  });
   await pack(1, "trap");
   expect(check()).toMatchObject({
     status: "failed",
@@ -184,4 +236,9 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     status: "ok",
     result: { ending: "light", elapsedMs: "2468" },
   });
+  await pack(1, "rules");
+  for (const reply of [check(), replay(solo)]) {
+    expect(reply).toMatchObject({ status: "failed", refusal: { code: "UNSUPPORTED_RULES" } });
+    expect(reply.result).toBeNull();
+  }
 });

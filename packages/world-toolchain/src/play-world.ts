@@ -57,6 +57,15 @@ export async function playWorld(directory: string) {
   );
   if (!seed.ok) return seed;
   const pack = seededPack(seed.value)!;
+  if (pack.rules.length)
+    return {
+      ok: false,
+      error: {
+        code: "UNSUPPORTED_RULES",
+        path: "manifest.rules",
+        message: "Living checks cannot settle post-commit pack rules.",
+      },
+    } as const;
   const bundle = seed.value.bundle;
   const behavior = behaviorPackOf(pack, bundle.artifact);
   const raw = pack.policies
