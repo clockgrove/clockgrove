@@ -159,7 +159,7 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
             WHERE world_id = '${still.scope.worldId}' AND NOT entry`)
         ).split(" ") as [string];
         const { worldId, timelineId } = invited.scope;
-        const told = async (as: string, by: string, of: string, first = "") =>
+        const told = async (as: string, by: string, of: string | undefined, first = "") =>
           (
             await sql(`BEGIN; ${first}; SET LOCAL app.tenant_id = '${as}'; SET LOCAL app.principal_id = '${by}';
               SET LOCAL ROLE clockgrove_runtime; SELECT clockgrove.may_undo('${of}', '${timelineId}', true); ROLLBACK`)
