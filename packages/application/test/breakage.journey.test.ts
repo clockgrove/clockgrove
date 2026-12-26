@@ -256,6 +256,8 @@ it("leaves both ways open when the hammer falls during bracing", async () => {
   expect(world.thing(objectId)?.spaceId).toBe("beacon.hall");
   expect(world.state().fastenings?.braces ?? []).toEqual([]);
   expect((await world.act("ada", "visitor.move", { exit: "south" })).refusal).toBeUndefined();
+  // The post itself cannot cross a room boundary.
+  await world.act("bo", "visitor.mobility", { action: { kind: "drop", objectId: "beacon.chair" } });
   expect((await world.act("bo", "visitor.move", { exit: "north" })).refusal).toBeUndefined();
 });
 

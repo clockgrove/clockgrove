@@ -156,6 +156,9 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
     source.manifest.expectedSeedProjectionHash =
       "fc7b2bb7c4dfe00792be39bb7b1e21ee478078edf229c688ce22452b318ae9c7";
   } else if (variant === "two-players" || variant === "falling-light") {
+    if (variant === "falling-light")
+      source.manifest.expectedSeedProjectionHash =
+        "a622080c956082dcde631284aeea0ade3dae7887b17437618647e7986150723c";
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     const bytes = encodeResource({
