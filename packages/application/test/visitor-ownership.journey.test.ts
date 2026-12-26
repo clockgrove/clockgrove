@@ -574,6 +574,11 @@ it("settles an away stall at the posted price after its owner leaves", async () 
     expect(await world.say(ada, "own-claim", { objectId })).toBe("");
     expect(await world.hand(ada, "drop", objectId)).toBe("");
   }
+  for (const id of ["logs", "coins"]) {
+    expect(world.thing(id)).toMatchObject({ spaceId: den.spaceId });
+    expect(world.thing(id).heldBy).toBeUndefined();
+    expect(world.owner(id)).toEqual(["ada", "claim"]);
+  }
   expect(await world.say(bob, "stall-post", post)).toContain("stall-unavailable");
   expect(await world.say(ada, "stall-post", post)).toBe("");
   expect(await world.say(bob, "stall-withdraw", {})).toContain("stall-unavailable");

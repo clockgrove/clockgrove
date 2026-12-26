@@ -66,9 +66,10 @@ export function installedSpaces({ resources }: Pick<InstalledWorldResources, "re
 }
 
 /** What the world's behavior policy says of things: which come in amounts, and whose they are. */
-function declaredThings({
-  resources,
-}: InstalledWorldResources): Pick<WorldBehaviorPolicy, "amounts" | "ownership"> & {
+function declaredThings({ resources }: InstalledWorldResources): Pick<
+  WorldBehaviorPolicy,
+  "amounts" | "ownership"
+> & {
   stallMoney?: string;
 } {
   for (const { kind, content, path } of resources) {
