@@ -74,7 +74,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       scenario ?? "",
     );
     const corridor = ["timed", "disconnected", "environment"].includes(scenario ?? "");
-    const cyclic = scenario === "water" || keeper || loop || scenario === "missing" || corridor;
+    const cyclic = pursuit || scenario === "water" || keeper || loop || scenario === "missing" || corridor;
     if (scenario !== "rules") {
       for (const { path } of source.manifest.rules) delete source.resources[path];
       source.manifest.rules = [];
@@ -171,7 +171,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
                   !retrieval &&
                   (corridor
                     ? ["north", "south"]
-                    : ["north", "up", ...(cyclic || pursuit ? ["south"] : []), ...(trap ? ["east"] : [])]
+                    : ["north", "up", ...(cyclic ? ["south"] : []), ...(trap ? ["east"] : [])]
                   ).includes(name),
               ),
         })),
@@ -410,8 +410,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     result: { ending: "light", elapsedMs: "2468" },
   });
   await pack(1, "visible");
-  const visible = replay(hammer);
-  expect(visible, JSON.stringify(visible)).toMatchObject({status:"ok", result:{ending:"light"}});
+  expect(replay(hammer)).toMatchObject({status:"ok", result:{ending:"light"}});
   await pack(1, "withheld");
   expect(replay(hammer)).toMatchObject({refusal:{code:"NOT_WON"}});
   await pack(1, "rules");

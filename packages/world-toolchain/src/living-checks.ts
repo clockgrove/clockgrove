@@ -51,7 +51,7 @@ function positionParts({ document, clock }: Position) {
 
 // Only for explaining a cutoff. Never use this coarser comparison for admission.
 function cutoffDetail(queue: Branch[], overflow: Position) {
-  const windows = new Map<string,string>();
+  const windows = new Set<string>();
   let overlap = false;
   const samples = new Map<string, Map<string, string>>();
   const changed = new Set<string>();
@@ -60,10 +60,9 @@ function cutoffDetail(queue: Branch[], overflow: Position) {
     if (!overlap && rest.visitors.length > 1) {
       const { shared, ...other } = rest;
       const key = canonicalSerialize([other, entities, schedules]);
-      const window = canonicalSerialize(shared ?? null);
-      const previous = windows.get(key);
-      if (previous !== undefined && previous !== window) overlap = true;
-      else windows.set(key, window);
+      // Admission already distinguished every full key, including the overflow.
+      overlap = windows.has(key);
+      windows.add(key);
     }
     const ids = new Set(schedules.map(({ payload }) => payload.objectId));
     if (!ids.size) continue;
