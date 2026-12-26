@@ -397,8 +397,8 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
         const { value } = answer;
         expect(answer.commandId).toBe(read.commandId);
         expect(value.revision).toBe(
-          await sql(`SELECT revision FROM clockgrove.partition_states
-            WHERE timeline_id='${scope.timelineId}' AND space_id='${scope.spaceId}'`),
+          await sql(`SELECT result->'value'->>'revision' FROM clockgrove.command_receipts
+            WHERE command_id='${answer.events[0].eventId.replace(/:event:0$/u, "")}'`),
         );
         expect(BigInt(value.revision)).toBeGreaterThan(BigInt(readings[0].value.revision));
         readings.push(answer);
