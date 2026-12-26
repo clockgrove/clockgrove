@@ -44,7 +44,13 @@ if (!built.ok || !validated.ok) throw new Error("the village's pack is refused")
 const { artifact } = built.value;
 const seeded = await seedGenesis({ artifact, source }, { sha256: sha256Hex });
 if (!seeded.ok) throw new Error(seeded.error.code);
-const born: WorldState = seeded.value.bundle.state;
+/** The village without what lies by its well: each test here lays out the loose things it counts. */
+const born: WorldState = {
+  ...seeded.value.bundle.state,
+  entities: seeded.value.bundle.state.entities.filter(
+    ({ objectId }) => !/^wick\.(?:flask|satchel|whistle)$/u.test(objectId),
+  ),
+};
 const villagePack = behaviorPackOf(validated.value, artifact)!;
 const comesInAmounts = (one: string, more: object = {}) => ({
   kind: one,
