@@ -1,7 +1,7 @@
 // The tools that play any world (issue 2187): a town, a private world and a game in either. Each does
 // its work with the code of the shared tools before it, and says in every answer how time moves in
 // the world and what the player may do there. The older tools go with the old private-game engine.
-import { WORLD_ENTRIES } from "@clockgrove/application";
+import { WORLD_ENTRIES, WORLD_TIMES } from "@clockgrove/application";
 import { GAME_HINT_LEVELS } from "@clockgrove/domain";
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
@@ -56,6 +56,8 @@ async function tell(
   fresh: boolean,
 ): Promise<Fields> {
   const { suggestions: _suggestions, ...told } = result;
+  // The world is still living through the time an act took: a look would wait as long again.
+  if (message(result.unobserved)?.error === "world_catching_up") return told;
   const seen = message(result.look);
   try {
     const scope = await shared.authorizedScope(token);
@@ -112,13 +114,13 @@ async function tokenOf({ token, guest }: Entering, { program }: GuestToolContext
   return String((await accepted(await program.guest(guest))).token);
 }
 
-definePlayTool<Entering & { entry?: string; key?: string }>({
+definePlayTool<Entering & { entry?: string; time?: string; key?: string }>({
   name: "play_start",
   commands: ["visitor.join"],
   description:
-    "Start a world of the player's own from this world's pack and join it. It is the same kind of place, with its own people and its story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, the player alone. Returns world, the invitation to pass on (unless `one`), and what play_join returns. To be able to ask again safely, pass a new key of your choosing with the player's token: the same token and key answer with the same world and a new invitation in place of the last. A key without a token starts nothing and is refused with a new token (`token-needed`): call again with that token and the same key.",
-  properties: { token: text, entry: kind(...WORLD_ENTRIES), key },
-  optional: ["token", "entry", "key"],
+    "Start a world of the player's own from this world's pack and join it. It is the same kind of place, with its own people and its story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, the player alone. time, where the world leaves it to the player, says how its time runs: `own` (the default), by itself, or `play`, only as the player acts, waiting for them between. Returns world, the invitation to pass on (unless `one`), and what play_join returns. To be able to ask again safely, pass a new key of your choosing with the player's token: the same token and key answer with the same world and a new invitation in place of the last. A key without a token starts nothing and is refused with a new token (`token-needed`): call again with that token and the same key.",
+  properties: { token: text, entry: kind(...WORLD_ENTRIES), time: kind(...WORLD_TIMES), key },
+  optional: ["token", "entry", "time", "key"],
   programProperties,
   run: async (shared, { guest, token, ...args }, context) => {
     const player = await tokenOf({ guest, token } as Entering, context);
@@ -299,7 +301,7 @@ definePlayTool<{
 definePlayTool({
   name: "play_games",
   description:
-    "The games of this world. `playing`: each game the player is in, with its players, whose go it is (`turn`, null when it has none), its score and `endsWhen`, everything that would end it and what that is for whoever brings it about (`result`) and the others. `ended`: how their past games ended. `invitations`: the games they may join. `mayStart`: the games players start. `over`: the game whose ending stopped this world, if one did. Start, join or leave a game with play_act.",
+    "The games of this world. `playing`: each game the player is in, with its players, whose go it is (`turn`, null when it has none), its score, its `tests` of skill (the act `try`) if it has any, and `endsWhen`, everything that would end it and what that is for whoever brings it about (`result`) and the others. `ended`: how their past games ended. `invitations`: the games they may join. `mayStart`: the games players start. `over`: the game whose ending stopped this world, if one did. Start, join or leave a game with play_act.",
   properties: { token: text },
   readOnly: true,
   run: sharedRun("shared_games"),

@@ -3,6 +3,8 @@
 Each [Talk claim](conversation-fibers.md) opens a PostgreSQL cognition run with ordered steps.
 Protected artifacts hold raw model text. See [conversations](conversations.md).
 
+[word-budget]: # (24)
+
 ## Runs and steps
 
 A run (`clockgrove.agent_runs`, `db/schema/07_actors.sql`) records:
@@ -33,6 +35,8 @@ Talk without research records three to five steps in order.
 Other step kinds include `policy_evaluation`, `policy_shadow`, `tool_proposal`, `approval`,
 `tool_execution` and `delivery`.
 
+[word-budget]: # (189)
+
 ## State machines
 
 ```text
@@ -57,6 +61,8 @@ Late commits roll back with their messages (`CG020`). Committed turns cannot reo
 After local storage loss, runs stay `running` until the participant calls again or retries
 the message ([turn fibers](conversation-fibers.md#known-gaps)).
 
+[word-budget]: # (185)
+
 ## Protected payloads
 
 The prompt (the assembled context, [context assembly](context-assembly.md#context-assembly)) and the
@@ -70,6 +76,8 @@ reply are AES-256-GCM artifacts in the [artifact store](../runbooks/database.md#
 A `private_cognition` prompt's text is never copied into a `conversation` artifact. The run's
 `prompt_privacy_class` and the model step's `input_privacy_class` carry the class. A Talk past the
 run limit is refused before its prompt is stored.
+
+[word-budget]: # (95)
 
 ## Inspector API
 
@@ -124,18 +132,20 @@ Absent commands resolve from the run or checkpointed reply’s retry, otherwise 
 Calls bind before dispatch and settle despite cancellation. Evidence and breaker failures log
 `model_call_evidence_not_recorded` and `breaker_transitions_not_recorded` independently.
 
-The same search covers `wake-triage`, `moderation-shadow`, `belief-check-shadow`, `policy-shadow`,
+The same search covers `wake-triage`, `moderation-shadow`, `reply-judge`, `belief-check-shadow`, `policy-shadow`,
 `consolidation`, `graph-extraction` and `qualification-demo`. The world system principal appends
 one immutable `clockgrove.feature_model_calls` row per invocation. Moderation rows expire
 with their session, others with their world. Missing actor/session/run IDs are null. Autonomous calls
 carry traces and null commands. Only Talk resolves proposals. Decisions add `label`,
-`confidence` and `providerCalled`, with outcome in `decision` and usage/latency on one route.
+`confidence` and `providerCalled`, outcome in `decision` and usage/latency on one route.
 Unavailable measurements and decision output hashes are null.
 
 Participants read/write their sessions’ runs. `operator_evidence` permits tenant-wide database
 reads. Routes restrict results to authorized worlds, timelines and spaces (the session-opening space for Talk).
 
 See [model costs and previews](model-costs.md).
+
+[word-budget]: # (499)
 
 ## Limits and retention
 
@@ -146,6 +156,8 @@ See [model costs and previews](model-costs.md).
 | Runs per walk, per search page | 100 |
 
 Excess Talk attempts return `409 conversation_full`. Runs and steps retire with sessions (`db/retention.json`).
+
+[word-budget]: # (59)
 
 ## Research evidence
 
@@ -174,6 +186,8 @@ Call, model-step and spend reservations survive attempts; a lost owner cannot re
 research service failure ends the run `failed`, keeps the output message and releases the turn.
 Empty, non-printable or oversized capability names are rejected before a tool wait.
 
+[word-budget]: # (213)
+
 ## Approval checkpoint evidence
 
 The approval hook checkpoints the tool call in `approval_waiting` and records an `approval` step
@@ -181,6 +195,8 @@ linking the same call and effect as the proposal. Argument bytes stay in encrypt
 Denial, expiry or revocation appears as a fixed tool refusal in the tool-execution evidence. The
 effect intent and attempt record dispatch and result. A resolved uncertain attempt stays uncertain,
 and an approved retry has its own call and effect identity.
+
+[word-budget]: # (73)
 
 ## Deterministic policy evidence
 
@@ -198,4 +214,4 @@ durable claim prevents repeat calls on recovery. Run abandonment closes unfinish
 
 Policy comparisons at `POST /v1/runtime/why/counterfactual` require inspection, authorship and private source access. Supply the run, evaluation, child preview and one intervention. Only the preview records comparison evidence.
 
-[word-budget]: # (1500)
+[word-budget]: # (163)

@@ -1,4 +1,4 @@
-import type { DisclosureMemoryKind, VoiceMode } from "@clockgrove/contracts";
+import type { DisclosureMemoryKind, ReplySource, VoiceMode } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import { worldRegistryIdentity } from "@clockgrove/kernel";
 import type { WorldPackArtifactRef } from "@clockgrove/world-pack-sdk";
@@ -59,6 +59,8 @@ export interface ScenarioAnswer {
   readonly answer: string;
   readonly cited: readonly ScenarioMemoryCitation[];
   readonly withheld: readonly (ScenarioMemoryCitation & { readonly policyRule: string })[];
+  /** How the actor knows each thing the answer says about the world; absent when it says none. */
+  readonly sources?: readonly ReplySource[];
 }
 
 export interface ScenarioRun {
@@ -286,7 +288,7 @@ export function engineRegistry(): ScenarioBundle["kernel"] {
 /**
  * What a scenario's committed reference covers: the whole bundle without `kernel`, the engine's own
  * list, and without `bundleHash`, which covers that list. The list is committed once, in
- * `packages/simulator/engine-list.txt`.
+ * `packages/simulator/engine-list/`.
  */
 export function referencedBundle(
   bundle: ScenarioBundle,

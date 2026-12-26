@@ -1,3 +1,5 @@
+// package-export: *
+
 import {
   BELIEF_RELATIONS,
   BELIEF_REVISED_SCHEMA_VERSION,

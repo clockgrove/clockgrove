@@ -1,5 +1,5 @@
 import { commonsClaimsOf } from "@clockgrove/domain";
-import { commonsVisitorMap, visitorDark } from "@clockgrove/kernel";
+import { commonsVisitorMap, isSightless, UNSEEN, visitorDark } from "@clockgrove/kernel";
 import { lapseNotice } from "@clockgrove/simulator";
 import { actsOf, type LookFamily } from "../family.js";
 
@@ -73,7 +73,11 @@ export const commonsLookFamily: LookFamily<"commons"> = {
           policy.commons && !visitorDark(policy, view.spaceId, state, observer.senses)
             ? (state.commons?.objects ?? [])
                 .filter(({ spaceId }) => spaceId === view.spaceId)
-                .map(({ objectId, name, description }) => ({ id: objectId, name, description }))
+                .map(({ objectId, name, description }) => ({
+                  id: objectId,
+                  name,
+                  description: isSightless(policy) ? UNSEEN : description,
+                }))
                 .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
             : [];
         return made.length > 0 ? { made } : {};

@@ -14,7 +14,7 @@ private-game engine. Use the tool on the right.
 | `remove_visitor` | none yet: it still works for private games, but a private world's keeper cannot put a player out through the new tools |
 | `look`, `view_state`, `shared_look`, `shared_plot` | `play_look` |
 | `act`, `view_act` | `play_act` |
-| `shared_go`, `shared_carry`, `shared_use`, `shared_ask`, `shared_say`, `shared_emote`, `shared_whisper`, `shared_talk`, `shared_wait`, `shared_bring`, `shared_play`, `shared_write`, `shared_tear`, `shared_reply` | `play_act`, with the name after `shared_` as `kind` |
+| `shared_examine`, `shared_go`, `shared_carry`, `shared_use`, `shared_ask`, `shared_order`, `shared_say`, `shared_emote`, `shared_whisper`, `shared_talk`, `shared_wait`, `shared_sleep`, `shared_try`, `shared_bring`, `shared_play`, `shared_write`, `shared_tear`, `shared_reply` | `play_act`, with the name after `shared_` as `kind` |
 | `shared_attempt` | `play_act` with `words` |
 | `shared_commons` | `play_act`, with the same `kind` |
 | `shared_retry` | `play_act` with `retry` |

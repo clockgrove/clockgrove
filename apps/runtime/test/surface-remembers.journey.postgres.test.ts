@@ -279,6 +279,11 @@ it("remembers a scratched cedar, heals it by band crossings, is repaired by its 
         await expect(issue(key, "surface.repair", repair, "owner", ctx)).rejects.toBeInstanceOf(
           AuthorizationRefusedError,
         );
+      // Putting a broken thing back is the owner's right too.
+      const restore = { schemaVersion: 1, objectId: "cedar-bark" };
+      await expect(
+        issue("commander-restore", "object.restore", restore, "owner", commander),
+      ).rejects.toBeInstanceOf(AuthorizationRefusedError);
       expect(await truth(head)).toBe(unrepaired);
       auth.grant("runtime:world-repair");
       const repairer = await authorize("runtime:world-repair");

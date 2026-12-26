@@ -1,0 +1,54 @@
+import { type Fields, kind, text } from "./schema.js";
+import { after, defineSharedTool } from "./shared-play.js";
+
+/** The ordinary command each act is, with the fields it takes. */
+const ACTS: Readonly<Record<string, (args: Record<string, string>) => readonly [string, Fields]>> =
+  {
+    go: ({ exit }) => ["visitor.move", { exit }],
+    use: ({ thingId, targetId, use }) => ["visitor.use", { toolId: thingId, targetId, use }],
+    pickup: ({ thingId }) => [
+      "visitor.mobility",
+      { action: { kind: "pickup", objectId: thingId } },
+    ],
+    drop: ({ thingId }) => ["visitor.mobility", { action: { kind: "drop", objectId: thingId } }],
+    put: ({ thingId, targetId }) => [
+      "visitor.mobility",
+      { action: { kind: "placeInContainer", objectId: thingId, containerId: targetId } },
+    ],
+    listen: () => ["visitor.sense", { action: { kind: "listen" } }],
+    touch: () => ["visitor.sense", { action: { kind: "touch" } }],
+    light: ({ thingId }) => ["visitor.sense", { action: { kind: "light", target: thingId } }],
+    extinguish: ({ thingId }) => [
+      "visitor.sense",
+      { action: { kind: "extinguish", target: thingId } },
+    ],
+  };
+
+defineSharedTool({
+  name: "shared_try",
+  commands: ["visitor.try"],
+  keyed: true,
+  description: `For an app that runs a test of skill with its player: report how the player's own try at an act went (\`result\`), in a game (\`gameId\`) whose \`tests\` in \`shared_games\` cover that act. Never judge or make up a result; without such an app, send the act itself. The world decides the act first, then \`outcome.skill\` says what the result caused. \`go\` takes \`exit\`; \`use\` takes \`thingId\`, \`targetId\` and \`use\`; \`put\` takes \`thingId\` and the container as \`targetId\`; \`listen\` and \`touch\` take nothing; the rest take \`thingId\`. \`confirm\` repeats a warned act.${after}`,
+  properties: {
+    token: text,
+    gameId: text,
+    result: kind("good", "fair", "poor"),
+    act: kind(...Object.keys(ACTS)),
+    exit: text,
+    thingId: text,
+    targetId: text,
+    use: kind("strike", "pry", "open", "consume"),
+    confirm: text,
+  },
+  optional: ["exit", "thingId", "targetId", "use", "confirm"],
+  run(shared, { token, gameId, result, act, confirm, ...args }) {
+    const [type, action] = ACTS[act!]!(args);
+    return shared.act(token!, "try", {
+      gameId,
+      result,
+      type,
+      action,
+      ...(confirm !== undefined && { confirmCommandId: confirm }),
+    });
+  },
+});

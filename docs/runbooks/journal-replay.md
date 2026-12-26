@@ -4,6 +4,8 @@ Application owns `Journal` and `JournalEventReader`. Persistence owns `PostgreSq
 
 See [visitor anchors](../protocols/visitor-anchors.md).
 
+[word-budget]: # (21)
+
 ## Canonical transaction
 
 `Journal.execute()` runs one short transaction with tenant, principal and privacy installed by transaction-local `set_config`. Each request carries an allow or deny `authorityDecision` without the database-assigned `decidedAt`.
@@ -20,6 +22,8 @@ No model, MCP, R2, Queue, telemetry or network call runs inside a transaction. E
 
 Event payloads are immutable. Stream sequence orders one stream, partition sequence one partition; journal position records ingestion order, not causality.
 
+[word-budget]: # (206)
+
 ## World commands
 
 `executeWorldCommand` (application) runs a kernel command through `PostgreSqlWorldCommandJournal` in one transaction: `begin_command` with `aggregate: true`, one synchronous `executeWorldKernel` call, `append_command`, COMMIT. No I/O runs under locks. Pack behavior, read beforehand, must match the installed pack (`WorldBehaviorMismatchError`).
@@ -33,6 +37,8 @@ Event payloads are immutable. Stream sequence orders one stream, partition seque
 - **Outcomes:** a kernel refusal commits a rejected receipt with `{status: 'refused', refusal}`. A stale expected revision raises `JournalRevisionConflictError` and writes no receipt. An existing event ID is `JournalEventIdCollisionError` (`CG010`, or `23505` on a concurrent insert).
 - **Trusted IDs:** a client command ID starting `trusted:` is refused (`TrustedCommandIdRefusedError`) before any read or write. Each decision ID is `authority:<commandId>`, so a retry derives the same one.
 - **Fault points** (tests only) run after each stage (`after-receipt` through `after-state`), `before-commit`, and as response loss after COMMIT.
+
+[word-budget]: # (273)
 
 ### Timeline clock policy journal
 
@@ -83,6 +89,8 @@ The kernel call runs while the transaction is idle, so the idle bound (the Worke
 
 ID `trusted:advance:<timelineId>:<partitionId>:<revision>:<targetTime>`, expected revision `<revision>`, budget `DUE_WORK_ADVANCE_BUDGET` (16 inputs, 4096 events). A stale revision re-reads and retries; trusted IDs make a retry append nothing twice.
 
+[word-budget]: # (441)
+
 ## Dispatch delivery
 
 `sweepDispatches` (`packages/application/src/dispatch.ts`) claims one tenant channel's due rows under RLS and publishes each as a `QueueEnvelope` with `messageId = dispatchId` and `attemptHint = attempt`. It settles each:
@@ -99,6 +107,8 @@ Delivery is at least once. Concurrent sweeps claim disjoint rows. After a crash 
 
 `apps/runtime/test/dispatch-delivery.postgres.test.ts` proves these with a fake publisher.
 
+[word-budget]: # (139)
+
 ## Idempotency, conflicts, and failure semantics
 
 A receipt is scoped by tenant and command ID and stores exact command bytes with their SHA-256. A concurrent contender waits on the same receipt. Identical bytes get the stored response; different bytes fail with `CommandIdempotencyInvariantError`. Expected values are checked only after head locking.
@@ -110,6 +120,8 @@ Crash contract:
 - before commit, every change rolls back;
 - after commit but before reply, an exact retry returns the stored response with no new event or dispatch;
 - a lost post-commit hint leaves pending dispatches for the next sweep.
+
+[word-budget]: # (153)
 
 ## Payload hashes, the event registry and verified appends
 
@@ -128,6 +140,8 @@ Crash contract:
 
 `VerifiedJournal` wraps a `Journal` and applies the check before delegating; the runtime space owner uses it. World provisioning verifies each stage request when it builds it.
 
+[word-budget]: # (167)
+
 ## Range reads
 
 `JournalRangeReader` serves `readStream({tenantId, timelineId, streamId}, range?)` and `readPartition({tenantId, timelineId, partitionId}, range?)`. `range` is an inclusive `{from?, to?}`, defaulting to 1 through the head. Events are decoded and checked against the registry and `computePayloadHash`. A read returns the whole range or throws `JournalReadIntegrityError` with `reason`:
@@ -141,6 +155,8 @@ Crash contract:
 
 `PostgreSqlJournalRangeSource` reads under RLS, so events hidden by the privacy ceiling make the range fail with `sequence-gap`.
 
+[word-budget]: # (132)
+
 ## Snapshots
 
 A snapshot is a verified copy of one partition's state and pending schedules at a committed head. It only accelerates replay; nothing writes it back.
@@ -150,6 +166,8 @@ A snapshot is a verified copy of one partition's state and pending schedules at 
 - **Scheduled job:** `sweepPartitionSnapshots` verifies each due partition with `verifyPartitionReplay` in `exact` mode, then snapshots exactly the verified head (`maintainPartitionSnapshot`). A verification failure writes no snapshot. Cadence and bounds are in [runtime.md](runtime.md#scheduled-snapshots-and-verification-replay) and [the database runbook](database.md#deploying-a-kernel-registry-change).
 
 The format is v1 (`packages/application/src/snapshots.ts`), pinned by the golden `packages/application/test/goldens/partition-snapshot-v1.json`; changing the bytes needs a new version. `requireSnapshotCompatibility` compares codec, document version, canonical encoding, random contract, kernel registry hash and pack content hash. No code hash is included, so a deploy alone never invalidates snapshots.
+
+[word-budget]: # (222)
 
 ## Causal inspector
 
@@ -165,6 +183,8 @@ The format is v1 (`packages/application/src/snapshots.ts`), pinned by the golden
 
 **Flashbacks** use the same parts: one `flashbackEvidence` access, then a bounded `replayPartition` ([observation protocol](../protocols/living-yard-observation.md#flashback)).
 
+[word-budget]: # (254)
+
 ## Replay and acceleration metadata
 
 Partition replay (`packages/application/src/partition-replay.ts`) decodes `event_bytes` in journal-position order with `decodeEventBytes` (v2 only).
@@ -176,6 +196,8 @@ Partition replay (`packages/application/src/partition-replay.ts`) decodes `event
 
 `verifyPartitionReplay(authorization, scope, mode, ports)` reads the committed target once and replays from birth and the latest snapshot. During full replay, `diagnostic` also checks each snapshot’s `state_hash`. Differences yield `verified: false` and `mismatches` (`full-vs-live`, `snapshot-vs-live`, `checkpoint:<snapshotId>`). Corrupt births, events or snapshots raise typed errors.
 
+[word-budget]: # (145)
+
 ## Replay bundle
 
 `packages/application/src/replay-bundle.ts` exports one partition’s public PostgreSQL events for offline verification. v1 is hashed and **unsigned**.
@@ -184,6 +206,8 @@ Partition replay (`packages/application/src/partition-replay.ts`) decodes `event
 - **Export:** `exportReplayBundle(authorization, scope, ports)` is read-only under caller authorization. Gaps from privacy ceilings prevent verification.
 - **Verify:** `verifyReplayBundle(bytes, { decodeResource })` checks format, section hashes and compatibility, replays over in-memory ports, and requires the final hash and privacy classes. Failures are `ReplayBundleIntegrityError` (`malformed`, `section-hash`, `final-state`, `privacy`) or `ReplayBundleIncompatibleError(field)`.
 - **Authenticity:** a hash proves integrity, not origin. Compare `finalStateHash` with an independent reference, such as the golden.
+
+[word-budget]: # (132)
 
 ## World birth events
 
@@ -197,6 +221,8 @@ World provisioning commits through `clockgrove.execute_journal`, in order:
 | `WorldReady` | `<genesisCommandId>:world-ready` |
 
 Each command ID is `trusted:world-provisioning:<stage>` and its event ID `<command ID>:event`; the runtime gateway refuses client IDs starting `trusted:`. All four go to the first declared space's partition, privacy `public_scene`, with no dispatches. Each stage is its own transaction, so a retried stage returns its stored receipt. `WorldReady` also writes the first partition state; a world without it is not ready.
+
+[word-budget]: # (112)
 
 ## Evidence commands
 
@@ -216,4 +242,4 @@ Journal parity (`apps/runtime/test/journal-parity.ts`) runs committed scenarios 
 
 The [rule projection](../protocols/rules.md#physical-rule-replay) reads private positions without content.
 
-[word-budget]: # (2520)
+[word-budget]: # (123)

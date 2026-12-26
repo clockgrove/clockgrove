@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ChangesetCommandEffect, CommandId } from "@clockgrove/contracts";
 import {
   type ContainmentCommandType,
@@ -127,6 +129,7 @@ export type {
   LeadKernelInput,
   LeadPayload,
   MovementKernelInput,
+  OrderFacts,
   OutOfReach,
   PolicyProposalPayload,
   PortalKernelInput,

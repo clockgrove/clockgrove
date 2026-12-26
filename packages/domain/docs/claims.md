@@ -1,16 +1,17 @@
 # Claims
 
 A claim is a hold on a place: an [open or owned plot](plots.md), a claimable space or a room built on
-a lot ([commons](commons.md)). Its holder gives it up by an act. Under a pack's lapse rule it also
+a lot ([commons](commons.md)), or on a [thing](ownership.md). Its holder gives it up by an act. Under a pack's lapse rule it also
 ends when nobody tends it in time. Either way the place is open to the next claimant.
 
 ## The pack's rule
 
-`policy.plots.claims` and the visitor policy's `commons.claims` are optional `ClaimRule`s:
+`policy.plots.claims`, `policy.ownership.claims` and the visitor policy's `commons.claims` are optional
+`ClaimRule`s:
 
 | Field | Contract |
 | --- | --- |
-| `standing` | what becomes of what stood there: plots `stays` or `restarts`, commons `stays` or `clears` |
+| `standing` | what becomes of what stood there: plots `stays` or `restarts`, commons `stays` or `clears`, things `stays` |
 | `lapse` | optional `{afterMs, warnMs, tending}`; without it a claim ends only when given up |
 | `lapse.afterMs` | world milliseconds an untended claim lasts |
 | `lapse.warnMs` | how long before the lapse the holder is told; less than `afterMs` |
@@ -18,7 +19,7 @@ ends when nobody tends it in time. Either way the place is open to the next clai
 
 Tending acts are `allow`, `clear`, `fill`, `harvest`, `plant` and `water` on a plot, by its holder or
 anyone they allow, and `access`, `build`, `describe`, `keep`, `make` and `share` in a commons space, by
-any of its owners. Claiming always starts the clock. No rule means `stays` and no lapse.
+any of its owners. A thing's owner tends it by `keep`. Claiming always starts the clock, and a part divided from a claimed thing is on the same one. No rule means `stays` and no lapse.
 
 - `restarts`: the plant is settled, its food is removed as a recorded loss, and it grows again from its
   first stage. The can, basket and seed store keep what they hold. A dead or missing plant stays as is.
@@ -29,7 +30,7 @@ any of its owners. Claiming always starts the clock. No rule means `stays` and n
 ## State
 
 `WorldState.claims` lists the claims under a lapse rule, sorted by place and id and absent when there
-are none: `{place: "plot" | "space", id, tendedAt, tendedBy, act, warnAt, deadline, standing}`. An act
+are none: `{place: "plot" | "space" | "thing", id, tendedAt, tendedBy, act, warnAt, deadline, standing}`. An act
 that tends records its `term {afterMs, warnMs, standing}`, so replay needs no policy, and a changed
 rule reaches a claim at its next tending. A world older than its pack's rule starts a claim's clock
 at the next act that tends it.
@@ -45,7 +46,7 @@ plot's state entry is `vacated`, and `holderActorId` names an actor that claims 
 | `plot.claimed@1` | `{plotId, actorId, objectId}`, `objectId` the plot's plant |
 | `plot.released@1` | `{plotId, actorId, objectId, standing, lost?}` |
 | `claim.tended@1` | `{plotId, actorId, act, afterMs, warnMs, standing}`, after the actor's act |
-| `claim.lapsed@1` | `{place, holders, tendedAt, tendedBy, act, standing}` with `plotId`, `objectId` and `lost?`, or `spaceId` |
+| `claim.lapsed@1` | `{place, holders, tendedAt, tendedBy, act, standing}` with `plotId`, `objectId` and `lost?`, or `spaceId`, or a thing's `objectId` |
 
 The kernel fires `claim.lapsed` when world time reaches `deadline`, and a live world wakes for it. Its
 payload is its cause: who held the place, and when, how and by whom it was last tended. Visitors'

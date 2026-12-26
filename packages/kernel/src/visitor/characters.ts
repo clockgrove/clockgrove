@@ -1,6 +1,7 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   isCharacter,
+  orderCarriedBy,
   pendingTaskOf,
   type WorldEntity,
   type WorldState,
@@ -8,22 +9,55 @@ import {
 } from "@clockgrove/domain";
 import { bodyKind, bodyOf, type CarryingMap, capital, thingName, wayDenial } from "./loads.js";
 import type { VisitorMap } from "./map.js";
-import { type InstalledMap, type MobilityState, resolve } from "./possessions.js";
+import { type InstalledMap, type MobilityState, resolve, type Visitor } from "./possessions.js";
+import { visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
 
 type Exit = VisitorMap["spaces"][number]["exits"][number];
 
 /** The pack's name for someone, as it begins a sentence. */
+// package-export
 export const personName = (policy: VisitorMap, id: string) => capital(thingName(policy, id));
 
 /** What the pack says of how a character answers visitors. */
+// package-export
 export const mannerOf = (policy: VisitorMap, id: string) => visitorItemById(policy, id)?.manner;
 
 /** Whether `ids` names the thing itself or its kind. */
 export const namesThing = (ids: readonly string[], thing: WorldEntity) =>
   ids.includes(thing.objectId) || ids.includes(bodyKind(thing));
 
+/** What a character is about that it finishes before it does anything else. */
+export function busyWith({ movement, selectedAction }: WorldEntity): string | undefined {
+  if (movement?.status === "active") return "walking somewhere";
+  switch (selectedAction?.kind) {
+    case "rest":
+      return "resting";
+    case "seek-food":
+      return "looking for food";
+    case "seek-water":
+      return "looking for water";
+    default:
+      return undefined;
+  }
+}
+
+/** A character as a persona of its own that holds what it holds, for the rules of visitors' hands. */
+export function actingAs({ state, possessions }: MobilityState, characterId: ObjectId) {
+  const self = characterId as string as WorldPersonaId;
+  const theirs: MobilityState = {
+    state,
+    possessions: possessions.map((held) =>
+      held.holder.kind === "character" && held.holder.objectId === characterId
+        ? { ...held, holder: { kind: "persona", personaId: self } }
+        : held,
+    ),
+  };
+  return { self, theirs };
+}
+
 /** What a character holds, in stable identity order. */
+// package-export
 export function heldByCharacter(possessions: MobilityState["possessions"], id: ObjectId) {
   return possessions
     .flatMap(({ objectId, holder }) =>
@@ -32,7 +66,7 @@ export function heldByCharacter(possessions: MobilityState["possessions"], id: O
     .sort();
 }
 
-/** Why someone who has promised to go somewhere, or is led by them, takes on nothing else first. */
+/** Why someone who promised to go somewhere, or was sent, or is led by them, takes on nothing else first. */
 export function promisedDenial(
   policy: VisitorMap,
   state: WorldState,
@@ -40,6 +74,8 @@ export function promisedDenial(
   /** What to call them, when the visitor has not found them. */
   who = personName(policy, id),
 ) {
+  if (orderCarriedBy(state, id))
+    return `${who} is on an errand for someone, and will do nothing else first.`;
   const promise = pendingTaskOf(state, id);
   if (promise === undefined) return undefined;
   return promise.promisorId === id
@@ -95,6 +131,37 @@ export function climbDenial(
   return `${who} has no hands to climb ${exit.name} with.`;
 }
 
+/** Decision: who rests, or looks for food or water, goes five world minutes later. */
+// package-export
+export const LATER_MS = 300_000n;
+
+/** The character or animal `characterId` names, where the visitor stands and can tell them. */
+export function characterHere(
+  policy: VisitorMap,
+  state: WorldState,
+  { personaId, spaceId, senses }: Pick<Visitor, "personaId" | "spaceId" | "senses">,
+  characterId: ObjectId,
+) {
+  const unseen = visitorTargetDenial(
+    policy,
+    state,
+    spaceId,
+    characterId,
+    senses && { personaId, senses },
+  );
+  if (unseen) return unseen;
+  const character = state.entities.find(({ objectId }) => objectId === characterId);
+  return character?.spaceId === spaceId &&
+    visitorItemById(policy, characterId) &&
+    isCharacter(character)
+    ? ({ ok: true, character } as const)
+    : ({
+        ok: false,
+        code: "target-unreachable",
+        reason: "Choose a character or an animal here.",
+      } as const);
+}
+
 /**
  * Whether the pack's mobility lets a character take `things` to `to`: every binding on them and on
  * the rooms, and each one's ceiling, as when a visitor carries them. A pack without it says nothing.
@@ -125,6 +192,7 @@ function mayTake(
  * it leads with what they hold. Undefined when one of them stays in the room or cannot take any way
  * there, or something with them may not leave, as when a visitor leads or asks them.
  */
+// package-export
 export function goingAlong(
   policy: InstalledMap,
   { state, possessions }: MobilityState,

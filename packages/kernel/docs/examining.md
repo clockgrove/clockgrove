@@ -1,0 +1,53 @@
+# Looking closely
+
+In every living [world](../../../docs/world-and-play.md#world), shared or started from a pack, a visitor can look closely at one
+thing and learn its plain facts ([vocabulary](../../world-pack-sdk/docs/facts.md)).
+`examineThing` in `src/visitor/families/examining.ts` is the one rule. It changes nothing
+and takes no time.
+
+## What is told
+
+The answer comes from the world's state and the pack's facts, never from who asks:
+
+- `material` is the thing's own, or that of the amount it was divided from.
+- `condition` is what visitors changed (marked, opened, broken, used up, bound, on a lead), and
+  whether it burns. Once a thing is marked, opened, broken or used up, the `condition` the pack gave
+  it is no longer told.
+- An amount is told in words as it is now, and its `value` is the number only for whoever holds it.
+- `mass` is what the thing weighs now, with its units and what is in it. Something inside whose mass
+  is `secret` is left out of it.
+- `heldBy` and `restsOn` are told only of a thing nobody can move, since they say where the
+  pack first put it.
+- `writing` is told to a body that `reads` its `script`, or to anyone when it has none.
+
+Each fact comes with the senses that told it:
+
+| Sense | Facts |
+| --- | --- |
+| `sight` | all but `mass`; needs light |
+| `touch` | `mass`, `size`, `material`, `condition`, amounts |
+| `smell` | `material`, and the pack's `condition` |
+
+The body fact `senses` limits a visitor to those it lists; without it they have all of them. A
+character is seen, never handled. To a visitor without sight, a look names what is there and
+describes none of it. A look gives an exact count (`counted`), and what can be made from those counts
+(`makes`), only of held amounts whose number looking closely would tell, under the handle it takes
+(`countedHandle`): none for a thing the light shows only as its group. What acts divided off or made
+is called `one` or `many` by its number only in the light, to a body that can count it. Anyone else
+knows it as `many`, in the look, the answer and what they name. So the look tells no more than the
+answer. Nor is a body without sight told what others there do in sight alone.
+
+## What is not told
+
+A `secret` fact, one no sense there reaches and writing the visitor can't read are left out, and
+nothing says so. A thing with nothing to tell reads "You notice nothing more about it." either way.
+In the dark, only a thing in the visitor's hands or one they
+[found](visitor-senses.md) can be examined. Any other is refused as `unknown-target`, as a thing
+that isn't there is.
+
+## Who sees it
+
+`examiningWitnesses` gives the living characters who see the visitor look, those with needs alone included: by sight,
+in the same room, and nobody in the dark. The
+[event](../../../docs/protocols/visitor-anchors.md#looking-closely) records them.
+

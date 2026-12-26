@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId } from "@clockgrove/contracts";
 import { entitiesInside, entitiesNaming, findEntity, withEntities } from "./entity-list.js";
 import type { WorldEntity } from "./world.js";
@@ -93,14 +95,15 @@ export function applyBeliefAct(
   ]);
 }
 
-/** What the dead held is put down where they lie. */
+/** What the dead held is put down where they lie; with `only`, that thing alone is, if held. */
 export function releaseHeld(
   entities: readonly WorldEntity[],
   holder: WorldEntity,
+  only?: ObjectId,
 ): readonly WorldEntity[] {
-  const held = [...entitiesInside(entities, holder.objectId)].map(
-    (id) => findEntity(entities, id)!,
-  );
+  const held = [...entitiesInside(entities, holder.objectId)]
+    .filter((id) => only === undefined || id === only)
+    .map((id) => findEntity(entities, id)!);
   if (held.length === 0) return entities;
   return withEntities(
     entities,

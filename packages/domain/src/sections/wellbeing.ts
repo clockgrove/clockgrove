@@ -1,0 +1,210 @@
+import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
+import { DomainValidationError } from "../actor-process.js";
+import { decimal, fail, integer, list, object, version } from "../decode.js";
+import { declare } from "../events/declaration.js";
+import { LIFECYCLE_MAX_ENTRIES } from "../lifecycle/lifecycle.js";
+import type { SectionReducer, WorldSection } from "../section.js";
+import {
+  byObjectId,
+  listPart,
+  requireBasisPoints,
+  requireWellbeingEntry,
+  validateOwnedPart,
+} from "../state-checks.js";
+import {
+  validateWellbeingPolicy,
+  validateWellbeingState,
+  type WellbeingEventData,
+  type WellbeingPolicy,
+  type WellbeingState,
+} from "../wellbeing/wellbeing.js";
+
+declare module "../section.js" {
+  interface WorldSections {
+    wellbeing: {
+      policy: "wellbeing";
+      state: "wellbeing";
+      events: WellbeingEventData;
+    };
+  }
+}
+declare module "../world.js" {
+  interface WorldBehaviorPolicy {
+    /** Optional, versioned and allowed only with `environment`; absent keeps the canonical encoding. */
+    readonly wellbeing?: WellbeingPolicy;
+  }
+  interface WorldState {
+    /** Present exactly when the policy declares a wellbeing. */
+    readonly wellbeing?: WellbeingState;
+  }
+}
+
+const reduce: SectionReducer<"wellbeing"> = (state, event, advanced) => {
+  switch (event.type) {
+    case "wellbeing.integrated": {
+      const { wellbeing, entry } = requireWellbeingEntry(state, event.payload.objectId);
+      requireBasisPoints(event.payload.thirst, "event.thirst");
+      requireBasisPoints(event.payload.health, "event.health");
+      for (const key of ["thirstRemainder", "healthRemainder"] as const)
+        if (typeof event.payload[key] !== "bigint" || event.payload[key] < 0n)
+          throw new DomainValidationError(`event.${key}`, "must be a nonnegative bigint");
+      if (
+        event.payload.integratedAt !== event.simulationTime ||
+        event.payload.integratedAt < entry.integratedAt
+      )
+        throw new DomainValidationError(
+          "event.integratedAt",
+          "must integrate forward through the event simulation time",
+        );
+      return {
+        ...advanced,
+        wellbeing: {
+          entries: wellbeing.entries.map((candidate) =>
+            candidate === entry
+              ? {
+                  ...candidate,
+                  thirst: event.payload.thirst,
+                  thirstRemainder: event.payload.thirstRemainder,
+                  health: event.payload.health,
+                  healthRemainder: event.payload.healthRemainder,
+                  integratedAt: event.payload.integratedAt,
+                }
+              : candidate,
+          ),
+        },
+      };
+    }
+    case "needs.threshold-crossed":
+      requireWellbeingEntry(state, event.payload.objectId);
+      if (!["hunger", "thirst"].includes(event.payload.need))
+        throw new DomainValidationError("event.need", "unsupported need");
+      requireBasisPoints(event.payload.value, "event.value");
+      return advanced;
+    case "comfort.changed": {
+      const { wellbeing, entry } = requireWellbeingEntry(state, event.payload.objectId);
+      if (!["comfortable", "uncomfortable"].includes(event.payload.comfort))
+        throw new DomainValidationError("event.comfort", "unsupported comfort");
+      const causes = event.payload.causes;
+      if (
+        !Array.isArray(causes) ||
+        causes.some(
+          (cause, index) =>
+            !["hungry", "thirsty", "wet"].includes(cause) ||
+            (index > 0 && !(causes[index - 1]! < cause)),
+        )
+      )
+        throw new DomainValidationError("event.causes", "must be sorted unique comfort causes");
+      if ((causes.length === 0) !== (event.payload.comfort === "comfortable"))
+        throw new DomainValidationError("event.causes", "must be empty exactly when comfortable");
+      return {
+        ...advanced,
+        wellbeing: {
+          entries: wellbeing.entries.map((candidate) =>
+            candidate === entry ? { ...candidate, comfort: event.payload.comfort } : candidate,
+          ),
+        },
+      };
+    }
+    case "health.threshold-crossed":
+      requireWellbeingEntry(state, event.payload.objectId);
+      if (event.payload.threshold !== "critical")
+        throw new DomainValidationError("event.threshold", "unsupported health threshold");
+      if (!["entered", "left"].includes(event.payload.direction))
+        throw new DomainValidationError("event.direction", "unsupported crossing direction");
+      requireBasisPoints(event.payload.health, "event.health");
+      return advanced;
+  }
+};
+
+export const wellbeingSection: WorldSection<"wellbeing"> = {
+  id: "wellbeing",
+  policy: {
+    wellbeing: {
+      order: 140,
+      check: (policy) => validateWellbeingPolicy(policy.wellbeing, policy.environment),
+      decode: wellbeingPolicy,
+    },
+  },
+  state: {
+    wellbeing: {
+      order: 160,
+      check: (state) => validateOwnedPart(state.wellbeing, validateWellbeingState),
+      change: listPart("wellbeing", validateWellbeingState, byObjectId, LIFECYCLE_MAX_ENTRIES),
+      decode: wellbeingState,
+    },
+  },
+  events: {
+    "wellbeing.integrated": declare(1, null, ["payload", "objectId"], { quantities: [] }),
+    "needs.threshold-crossed": {
+      ...declare(1, null, ["payload", "objectId"], null),
+      feed: "wellbeing",
+    },
+    "comfort.changed": declare(1, null, ["payload", "objectId"], null),
+    "health.threshold-crossed": {
+      ...declare(1, null, ["payload", "objectId"], null),
+      feed: "wellbeing",
+    },
+  },
+  reduce,
+};
+
+function wellbeingPolicy(input: unknown, path: string): WellbeingPolicy {
+  const raw = object(
+    input,
+    [
+      "schemaVersion",
+      "thirstPerInterval",
+      "healthLossPerInterval",
+      "healthRecoveryPerInterval",
+      "urgentHunger",
+      "urgentThirst",
+      "criticalHealth",
+    ],
+    path,
+  );
+  version(raw, path);
+  return {
+    schemaVersion: 1,
+    thirstPerInterval: integer(raw.thirstPerInterval, `${path}.thirstPerInterval`),
+    healthLossPerInterval: integer(raw.healthLossPerInterval, `${path}.healthLossPerInterval`),
+    healthRecoveryPerInterval: integer(
+      raw.healthRecoveryPerInterval,
+      `${path}.healthRecoveryPerInterval`,
+    ),
+    urgentHunger: integer(raw.urgentHunger, `${path}.urgentHunger`),
+    urgentThirst: integer(raw.urgentThirst, `${path}.urgentThirst`),
+    criticalHealth: integer(raw.criticalHealth, `${path}.criticalHealth`),
+  };
+}
+
+function wellbeingState(input: unknown, path: string): WellbeingState {
+  const raw = object(input, ["entries"], path);
+  return {
+    entries: list(raw.entries, `${path}.entries`, (value, at) => {
+      const entry = object(
+        value,
+        [
+          "objectId",
+          "thirst",
+          "thirstRemainder",
+          "health",
+          "healthRemainder",
+          "comfort",
+          "integratedAt",
+        ],
+        at,
+      );
+      if (entry.comfort !== "comfortable" && entry.comfort !== "uncomfortable")
+        fail(`${at}.comfort`, "expected comfortable or uncomfortable");
+      return {
+        objectId: decodeOpaqueId(entry.objectId, "ObjectId", `${at}.objectId`),
+        thirst: integer(entry.thirst, `${at}.thirst`),
+        thirstRemainder: decimal(entry.thirstRemainder, `${at}.thirstRemainder`),
+        health: integer(entry.health, `${at}.health`),
+        healthRemainder: decimal(entry.healthRemainder, `${at}.healthRemainder`),
+        comfort: entry.comfort,
+        integratedAt: decimal(entry.integratedAt, `${at}.integratedAt`) as SimTimeMs,
+      };
+    }),
+  };
+}

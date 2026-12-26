@@ -84,6 +84,8 @@ export interface JournalExecuteRequest<
   readonly projectionDelta: unknown;
   /** The words of a writing, which the commit keeps beside the journal: the command has only their id. */
   readonly writing?: HeldWords;
+  /** As `WorldCommandRequest.byActor`. */
+  readonly byActor?: true;
 }
 
 /** Words kept apart from the journal, and the id a command and its event carry in their place. */

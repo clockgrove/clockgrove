@@ -2,10 +2,12 @@ import { amountKind, parseVisitorAmountFact } from "@clockgrove/domain";
 import {
   applyVisitorAmountFact,
   countedAmounts,
+  countedHandle,
   decideVisitorAmount,
   mostVisitorAmount,
   type VisitorAmountAction,
   type VisitorAmountAsk,
+  visitorDark,
   withAmounts,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
@@ -62,7 +64,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     return amount && joined({ amount });
   },
   offers(scene) {
-    const { act, behavior, things, personaId } = scene;
+    const { act, behavior, things } = scene;
     if (!behavior.amounts) return [];
     const judged = judging(act);
     const mostOf = (ask: VisitorAmountAsk) => mostVisitorAmount(...judged, ask);
@@ -73,14 +75,14 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       decideVisitorAmount(...judged, action).ok
         ? [offer(action, says, VISITOR_COMMONS, { action })]
         : [];
-    // As in a look, only what is in the visitor's own hands is told by number.
-    const counted = new Map(
-      countedAmounts(behavior, act.current, personaId as VisitorAct["personaId"]).map(
-        ({ id, count, unit }) => [id, `${count} ${unit}`],
-      ),
+    // As in a look, only what is in the visitor's own hands, and they can count, is told by number.
+    const counted = new Map<string, string>(
+      countedAmounts(behavior, act.current, act.personaId, (thing) =>
+        countedHandle(handsMap(act.installed), act.state, act, thing),
+      ).map(({ id, count, unit }) => [id, `${count} ${unit}`]),
     );
-    const told = ({ objectId, name }: SceneThing) =>
-      counted.has(objectId) ? `${name} (${counted.get(objectId)})` : name;
+    const told = ({ id, name }: SceneThing) =>
+      counted.has(id) ? `${name} (${counted.get(id)})` : name;
     // Dividing leaves many alike, which no words tell apart: two of them stand for all, and can be
     // joined, so what is judged under the lock grows with how many differ and not with how many lie here.
     const alike = new Map<string, number>();
@@ -206,7 +208,12 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       const possessions = [...holdings.possessions, own];
       const giver = { ...held, holdings: { ...holdings, possessions } };
       // The part given is a thing of its own only now, so it is named now.
-      const named = withAmounts(policy, behavior.policy.amounts, state);
+      const named = withAmounts(
+        policy,
+        behavior.policy.amounts,
+        state,
+        !visitorDark(policy, act.spaceId, act.state, act.senses),
+      );
       const giving = { ...act, state, policy: named, installed: { ...installed, policy: named } };
       const movement = movePossessions(giving, giver, given);
       if (!movement.ok) return refusedMovement(movement);

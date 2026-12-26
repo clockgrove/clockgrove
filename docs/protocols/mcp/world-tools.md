@@ -24,6 +24,8 @@ Only successful single-world reads include owner-only same-origin `debugger` pat
 Talk stays session-only. Adapters cannot query SQL or grant access. Exchanges reauthenticate.
 Dispatch rechecks identity/membership/grants/privacy for untrusted scopes.
 
+[word-budget]: # (165)
+
 ## Command attribution and receipts
 
 `command_submit` requires strict `/v1/runtime/commands` v1, returning a client-bound
@@ -34,6 +36,8 @@ The command owner seals `channel: mcp:<clientIdentity>` (verifying `<issuer>#<cl
 token `azp` or fallback `client_id`, 1–128 printable characters) and required world persona
 (initiator/effective actor). Headers/initialization cannot override either. Why shows channel.
 
+[word-budget]: # (57)
+
 ## Input and principal limits
 
 Arguments allow 64 KiB UTF-8 JSON, requests 128 KiB before parsing (`WORLD_MCP_MAX_REQUEST_BYTES`).
@@ -43,4 +47,4 @@ Each UTC database minute allows 60 exchanges and 240 units (1/exchange plus 1/st
 4 KiB, 32 for invalid/oversized bodies). No refunds. Storage failures deny.
 Errors have fixed categories. Tools trigger no models or billable actions.
 
-[word-budget]: # (286)
+[word-budget]: # (64)

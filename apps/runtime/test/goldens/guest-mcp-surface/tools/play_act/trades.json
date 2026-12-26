@@ -1,0 +1,98 @@
+{
+  "order": 30,
+  "description": "; or trade your plot's water and food: offer a grower or a neighbour holding a plot (`to`) some `give` for some `want`, and accept or decline an offer made to you, or withdraw your own (`tradeId`, listed by `play_look`); with a visitor here, `give` or `want` may instead be a kind of thing in your hands or theirs, such as `log`",
+  "acts": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "trade-offer"
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1
+        },
+        "give": {
+          "type": "string",
+          "minLength": 1
+        },
+        "giveQuantity": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "want": {
+          "type": "string",
+          "minLength": 1
+        },
+        "wantQuantity": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "kind",
+        "to",
+        "give",
+        "giveQuantity",
+        "want",
+        "wantQuantity"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "trade-accept"
+        },
+        "tradeId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "tradeId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "trade-decline"
+        },
+        "tradeId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "tradeId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "trade-withdraw"
+        },
+        "tradeId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "tradeId"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+event space.authored 1
+reducer space.authored 1

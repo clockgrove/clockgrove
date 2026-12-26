@@ -1,0 +1,2 @@
+event resource.spoiled 1
+reducer resource.spoiled 1

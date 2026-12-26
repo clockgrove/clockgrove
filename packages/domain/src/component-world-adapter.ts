@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ZodType } from "zod";
 import type { EffectiveObject } from "./archetypes/index.js";
 import {

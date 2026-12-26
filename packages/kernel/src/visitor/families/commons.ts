@@ -371,4 +371,19 @@ declare module "../family.js" {
   }
 }
 
-export const commonsFamily: VisitorFamily<"commons"> = { id: "commons" };
+export const commonsFamily: VisitorFamily<"commons"> = {
+  id: "commons",
+  lengths: {
+    claim: 60_000,
+    keep: 0,
+    release: 0,
+    build: 3_600_000,
+    describe: 60_000,
+    share: 60_000,
+    access: 60_000,
+    make: 600_000,
+    name: 60_000,
+    propose: 60_000,
+    vote: 60_000,
+  },
+};

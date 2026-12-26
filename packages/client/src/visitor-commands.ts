@@ -1,4 +1,5 @@
 import {
+  array,
   type BrowserScope,
   type CommandId,
   ContractDecodeError,
@@ -23,15 +24,40 @@ export interface VisitorReceipt {
   readonly stateHash: string;
   /** What a character asked to act answered; a no is a refusal with code `declined`. */
   readonly answer?: VisitorAnswer;
+  /** What looking closely at a thing told. */
+  readonly examined?: VisitorExamined;
 }
 
-export interface VisitorAnswer {
-  readonly characterId: string;
-  readonly outcome: "done" | "later";
-  /** Why later, in the world's words, and the simulation time it will be. */
-  readonly reason?: string;
-  readonly at?: string;
+export interface VisitorExamined {
+  readonly targetId: string;
+  readonly name: string;
+  readonly text: string;
+  readonly facts: readonly {
+    readonly fact: string;
+    /** The senses that told it. */
+    readonly senses: readonly string[];
+    /** The fact itself: an amount is a number only to whoever holds it. */
+    readonly value: number | string | readonly string[];
+    readonly words: string;
+  }[];
 }
+
+export type VisitorAnswer =
+  | {
+      readonly characterId: string;
+      readonly outcome: "done" | "later";
+      /** Why later, in the world's words, and the simulation time it will be. */
+      readonly reason?: string;
+      readonly at?: string;
+    }
+  /** About an order: it was `sent`, its carrier `answered` or is `kept`, or its word was `heard`. */
+  | {
+      readonly characterId?: string;
+      readonly outcome: (typeof ORDER_ANSWERS)[number];
+      readonly reason: string;
+    };
+
+const ORDER_ANSWERS = ["sent", "answered", "kept", "heard"] as const;
 
 export interface VisitorRefusal {
   readonly code: string;
@@ -70,12 +96,44 @@ function decimal(value: unknown, path: string): string {
 
 function decodeAnswer(value: unknown): VisitorAnswer {
   const answer = record(value, "answer");
+  const ordered = ORDER_ANSWERS.find((outcome) => outcome === answer.outcome);
+  if (ordered !== undefined)
+    return {
+      ...(answer.characterId !== undefined && {
+        characterId: string(answer.characterId, "answer.characterId"),
+      }),
+      outcome: ordered,
+      reason: string(answer.reason, "answer.reason"),
+    };
   const characterId = string(answer.characterId, "answer.characterId");
   if (answer.outcome === "done") return { characterId, outcome: "done" };
   if (answer.outcome !== "later")
     throw new ContractDecodeError("answer.outcome", "expected done or later");
   const reason = string(answer.reason, "answer.reason");
   return { characterId, outcome: "later", reason, at: decimal(answer.at, "answer.at") };
+}
+
+function factValue(value: unknown, path: string): number | string | readonly string[] {
+  if (typeof value === "number") return nonNegativeInteger(value, path);
+  return Array.isArray(value) ? array(value, path, string) : string(value, path);
+}
+
+function decodeExamined(value: unknown): VisitorExamined {
+  const { targetId, name, text, facts } = record(value, "examined");
+  return {
+    targetId: string(targetId, "examined.targetId"),
+    name: string(name, "examined.name"),
+    text: string(text, "examined.text"),
+    facts: array(facts, "examined.facts", (each, path) => {
+      const { fact, senses, value, words } = record(each, path);
+      return {
+        fact: string(fact, `${path}.fact`),
+        senses: array(senses, `${path}.senses`, string),
+        value: factValue(value, `${path}.value`),
+        words: string(words, `${path}.words`),
+      };
+    }),
+  };
 }
 
 export function decodeVisitorRefusal(value: unknown): VisitorRefusal {
@@ -112,6 +170,7 @@ export function decodeVisitorCommandResult(
       eventCount: nonNegativeInteger(value.eventCount, "eventCount"),
       stateHash: string(value.stateHash, "stateHash"),
       ...(value.answer !== undefined && { answer: decodeAnswer(value.answer) }),
+      ...(value.examined !== undefined && { examined: decodeExamined(value.examined) }),
     };
   }
   if (result.outcome === "rejected") {
@@ -156,6 +215,8 @@ export type AskedAction =
 export type VisitorAction =
   | { kind: "join" }
   | { kind: "move"; exit: string }
+  /** Looks closely at a thing, by the id or name a look gives it. */
+  | { kind: "examine"; target: string }
   | { kind: "say" | "emote"; text: string }
   | { kind: "whisper"; text: string; recipient: { kind: "persona"; personaId: string } }
   | {

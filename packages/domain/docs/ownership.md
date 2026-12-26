@@ -1,0 +1,97 @@
+# Whose things are
+
+A thing can be a player's, a character's, a household's or nobody's. In a world players share, harm to
+what is another's needs their yes. Land is held as [claims](claims.md) on places instead.
+
+[word-budget]: # (37)
+
+## Who owns a thing
+
+`ownerOf(state, policy, thingId)` answers with the first of these that says:
+
+1. the thing's own `ownership` record, `{owner, by, since, allows?}`, which an act wrote;
+2. the pack's `belongings`, for it or for the amount it was divided from;
+3. what it is inside, by the same steps; and what a character has on it or holds is that character's (`kept`).
+
+`owner` is `{kind: "persona", personaId}`, `{kind: "character", objectId}`,
+`{kind: "household", householdId}` or null. A [look](../../../docs/protocols/mcp/guest-play.md#commons-amounts-and-owners)
+tells whoever can see a thing whose it is in `owners`, and a character's scene says so in Talk.
+
+[word-budget]: # (100)
+
+## The pack's word
+
+`policy.ownership` of the `clockgrove.world-behavior-policy`, `schemaVersion` 1, every other member
+optional:
+
+| Member | Contract |
+| --- | --- |
+| `belongings` | `{objectId, owner}`, each thing once; a null `owner` keeps it everyone's, never claimed |
+| `households` | `{id, members}` of characters, beside the [lifecycle](lifecycle.md)'s own households |
+| `open` | the rooms where anyone may do as they like with anyone's things |
+| `claims` | a [claim rule](claims.md#the-packs-rule) for things: `standing: "stays"`, tended by `keep` |
+
+[word-budget]: # (84)
+
+## Consent
+
+The rule holds once two different players have ever been in the world (`sharedWorld`). Before that
+nobody is asked, and every act does what it always did.
+
+Taking, giving away, putting in something, leading, feeding from, breaking, tearing, forcing and using
+up or trading away what is another's are refused `not-yours`, naming the thing and its owner only as
+far as the visitor could know them, unless:
+
+- it is the doer's own, or their household's;
+- its owner said yes to them (`allows`, at most `MAX_ALLOWED`);
+- it stands in a room the pack holds `open`; or
+- it goes back to its owner.
+
+Setting a thing down and carrying it through a door are never refused. When a visitor asks a character
+to do it, [sends one](../../kernel/docs/orders.md) for the thing or [lifts it with others](people.md#lifts), all
+need the owner's yes; when one is the owner, that is the yes.
+
+The other two consent rules hold beside this one. What use does to a thing is on record, and the
+world's owner puts it back with `object.restore {objectId}` (`runtime:world-repair`; refused to
+characters). Nobody's body is harmed but as its author declared in `visitorUses`; `open` opens no body.
+
+A character leaves another's food, water and wanted things alone (`anothers` among a decision's
+exclusions). Commands meet the same rule as `ownership.consent@1`, a `boundary.exchange` export and
+each side of a `trade.accept` too. A person's or a service's command acts for their persona, whatever
+character it names, and without a persona nobody has said yes to them. Only a character's own proposal
+or rule acts for the character; the world's own processes, which act for no one, are not asked.
+
+[word-budget]: # (279)
+
+## How it passes
+
+| Cause (`by`) | When |
+| --- | --- |
+| `claim` | a visitor claims nobody's thing in their own hands |
+| `made` | a visitor makes it by a recipe |
+| `gift` | an owner gives it to someone, or a character puts its own on another |
+| `trade` | a trade settles |
+| `release` | its owner gives it up |
+| `lapse` | nobody tended the claim in time; the thing is nobody's |
+
+What is inside goes with it where it was the giver's too; what is a third person's stays theirs. A
+passing ends every yes the last owner gave.
+
+Visitors act by `visitor.commons`: `own-claim`, `own-keep`, `own-release` with `objectId`, and
+`own-allow`, `own-disallow` with `to` as well. A character says yes by
+`object.allow {actorId, objectId, to, allowed}` (`ownership.owner@1`).
+
+[word-budget]: # (142)
+
+## Records
+
+`ownership.passed {objectId, from, owner, by, term?}`, `ownership.allowed {objectId, owner, to, allowed}`
+and `object.restored {objectId}` are world events. Visitors' acts are `visitor.commons` facts
+`own-pass`, `own-allow` and `own-keep`, or `passes` of the act that caused them. Replay
+needs no policy. A lapse is `claim.lapsed` with `place: "thing"`. A part divided from a claimed amount
+is under the same claim and deadline until it is tended itself.
+
+A witness who can sense a taking or harm learns of it as a [deed](../../kernel/docs/deeds.md) against the
+owner; one who cannot, learns nothing. A taking the owner allowed is seen as one, marked `allowed`.
+
+[word-budget]: # (100)

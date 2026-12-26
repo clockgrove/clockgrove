@@ -1,7 +1,7 @@
 import type { WorldState } from "@clockgrove/domain";
 import type { StoredEvent } from "../journal-reader.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
-import * as listed from "./families.js";
+import * as listed from "./families.list.js";
 import type {
   PerceiveRecorded,
   RecordedVisitorEvent,
@@ -10,7 +10,7 @@ import type {
   VisitorFamilyId,
 } from "./family.js";
 
-// Fails to compile while a family's file is missing from the list in `families.ts`.
+// Every file in families/, as scripts/source-lists.mjs lists them.
 const complete: { readonly [Id in VisitorFamilyId as `${Id}Family`]: VisitorFamily<Id> } = listed;
 
 /** Every listed family, in the order they are asked: by `order`, then by id. */
@@ -40,6 +40,14 @@ export const familiesRecording = (event: string) => byEvent.get(event) ?? [];
 
 /** The journal event types visitors' acts record beside the kernel's own. */
 export const VISITOR_EVENT_TYPES: readonly string[] = [...byEvent.keys()];
+
+/** The visitor event types a replay folds into the state the kernel's own events made. */
+export const VISITOR_REPLAYED_TYPES: readonly string[] = [...byReplay.keys()].sort();
+
+/** The visitor event types whose content perception replay gives beside what rule replay does. */
+export const VISITOR_PERCEIVED_TYPES: readonly string[] = [
+  ...byType((family) => family.perceivedEvents ?? []).keys(),
+].sort();
 
 /** The visitor event types whose facts a world's state holds. */
 export const VISITOR_FACT_TYPES: readonly string[] = [...byFacts.keys()].sort();

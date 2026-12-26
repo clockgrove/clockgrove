@@ -7,6 +7,8 @@ Code: `packages/domain/src/belief-acts.ts` (acts, wants, reducer),
 `packages/kernel/src/systems/utility/belief-acts.ts` (the choice) and
 `packages/kernel/src/world/belief-acts.ts` (what comes of it).
 
+[word-budget]: # (52)
+
 ## The belief
 
 `is-at` holds that a thing (`subject`) is at a place, or in someone's hands (`object`). It comes from:
@@ -24,6 +26,8 @@ Beliefs still held reach a decision as `learnedCognition.whereabouts`, apart fro
 broken](deeds.md#answers-and-choices), only those learned from that deed or since,
 not counting upkeep.
 
+[word-budget]: # (138)
+
 ## The wants
 
 `policy.utility.wants` says what the world's rules have characters do once they believe where a thing
@@ -35,6 +39,8 @@ is: 1 to 64 entries sorted by unique `actorId` and `thingId`.
 | `want` | `look`: see for itself where it was told. `take`: have it. `put`: have it at `placeId` |
 | `placeId` | exactly with `put` |
 | `weight` | 1 to 10000 |
+
+[word-budget]: # (85)
 
 ## The choice
 
@@ -54,6 +60,8 @@ hold really is, so a false belief is chosen exactly as a true one is, and withou
 candidate. A place that can itself be carried (it has `containment` and no shelter, portal or
 `blockingRadius`) is `not-perceived` unless the actor sees it standing there. `RoutineAction` carries
 the `thingId` and `beliefRef`; the target is the place.
+
+[word-budget]: # (176)
 
 ## The act
 
@@ -79,6 +87,8 @@ off (`missing`) and things the visitor policy has `fixed` in place (`refused`).
 The act forms an episode for those who fully perceive it. The doer learns whether the thing was there;
 a witness learns of a take or a put.
 
+[word-budget]: # (209)
+
 ## Why
 
 `beliefRef` names the belief revision that led to the act. [Following a decision
@@ -87,4 +97,4 @@ gives that revision, its episode, its perceptions and the world event it came fr
 public Why show the action's kind and place only. Command results and the causal chain leave out
 `beliefRef`, and a choice's `thingId`; the journal keeps both.
 
-[word-budget]: # (725)
+[word-budget]: # (65)

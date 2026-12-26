@@ -27,7 +27,7 @@
   },
   "type": "module",
   "scripts": {
-    "check": "tsc --noEmit --project tsconfig.json && tsc --project tsconfig.node24.json && node release/check-host.mjs",
+    "check": "node ../../scripts/feature-lists.mjs && tsc --noEmit --project tsconfig.json && tsc --project tsconfig.node24.json && node release/check-host.mjs",
     "test": "vitest run --config vitest.config.ts",
     "release:pack": "node release/pack.mjs"
   },

@@ -56,6 +56,7 @@ import {
   recordMetric,
   stateRowChanges,
   UtilityPrepared,
+  visitorsJudged,
   visitorsOf,
 } from "@clockgrove/application";
 import {
@@ -64,6 +65,7 @@ import {
   decodeEpisodeRecorded,
   isAuthoringCommandType,
 } from "@clockgrove/contracts";
+import { nextStepAt, passesOrder } from "./place-deadline.js";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import type { JournalFailureStage } from "./postgres-journal.js";
@@ -94,6 +96,7 @@ import {
   lockedGoneThing,
   placeBrought,
   readGameTable,
+  visitorRoles,
   withVisitorEvidence,
 } from "./postgres-visitors.js";
 import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
@@ -324,6 +327,19 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     });
   }
 
+  async recordedUtilityDecisions(request: JournalExecuteRequest, commandId: string) {
+    const { authorization } = request;
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        `SELECT result#>'{projectionDelta,utilityDecisions}' AS decisions
+           FROM clockgrove.command_receipts
+          WHERE tenant_id=$1 AND command_id=$2 AND status='committed'`,
+        [authorization.tenantId, commandId],
+      ),
+    );
+    return (rows[0] as { decisions: unknown } | undefined)?.decisions ?? undefined;
+  }
+
   async recordRefereeAnswer(
     request: JournalExecuteRequest,
     answer: NonNullable<LockedPartitionState["refereeDecision"]>["answer"],
@@ -537,8 +553,6 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           );
         } else if (request.command.type === MEDIA_WITHDRAWAL)
           admitted = await lockedGoneThing(this.client, place, request.command.payload);
-        const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
-        const holds = readsPossessions(request.command) || learning?.possessions;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
         const clockPolicy = await readTimelineClockPolicy(this.client, key);
@@ -664,6 +678,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               >;
             }
           }
+          const passes = passesOrder(nextStepAt(locked.document.state.orders), request.command);
+          const asked = PlaceVisitors.asked(request, caller, visitorPolicy, passes);
+          const holds = readsPossessions(request.command) || learning?.possessions || passes;
           let visiting: Partial<LockedPartitionState> = {};
           if (caller !== undefined || asked.everyone || holds) {
             const visitors = new PlaceVisitors(
@@ -671,6 +688,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               admitted.brought ?? (await placeBrought(this.client, place, physicalBranch)),
             );
             await visitors.readRights(this.client, place, asked);
+            const { state } = locked.document;
+            const led = visitorsJudged(request.command, state.lifts, visitorsOf(state));
             visiting = {
               ...(caller !== undefined
                 ? visitors.visitorFacts({ ...asked, caller }, request.command.payload).locked
@@ -679,6 +698,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   : {}),
               ...(holds && {
                 holdings: { possessions: visitors.possessions, presentPersonas: [] },
+              }),
+              ...(led.length > 0 && {
+                visitorRoles: await visitorRoles(this.client, place, led),
               }),
             };
           }
@@ -689,6 +711,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           if (
             (request.command.type === "visitor.use" ||
               request.command.type === "visitor.tear" ||
+              request.command.type === "visitor.try" ||
               request.command.type === "visitor.referee") &&
             fields &&
             typeof fields === "object" &&
@@ -781,7 +804,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         if (append instanceof UtilityPrepared) {
           const claim = await this.client.query(
             `UPDATE clockgrove.command_receipts SET utility_dispatch=$3::jsonb
-              WHERE tenant_id=$1 AND command_id=$2 AND status='pending' AND utility_dispatch IS NULL
+              WHERE tenant_id=$1 AND command_id=$2 AND status='pending' AND utility_answer IS NULL
+                AND (utility_dispatch IS NULL OR utility_dispatch=$3::jsonb AND $4)
               RETURNING command_id`,
             [
               request.authorization.tenantId,
@@ -790,7 +814,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 route: request.route,
                 principalId: request.authorization.principalId,
                 authorityDecisionId: request.authorityDecision.authorityDecisionId,
+                ...(append.held && { held: true }),
               }),
+              append.held,
             ],
           );
           if (!claim.rows.length) throw new Error("Utility dispatch already claimed");

@@ -24,6 +24,16 @@ const RAMBLE = {
   start: { on: "players" },
   atOnce: 2,
   score: { name: "Sights", points: [{ id: "up", worth: 2, when: at(GALLERY) }] },
+  tests: [
+    {
+      id: "climb",
+      act: { kind: "moved", spaceId: GALLERY },
+      does: "Climb the stair.",
+      good: { happens: true, words: "Up in a breath." },
+      fair: { happens: true, words: "Up you go." },
+      poor: { happens: false, words: "You slip back down." },
+    },
+  ],
   hints: [{ point: "up", ...hint("Up") }, hint("Home")],
   endings: [
     {
@@ -38,11 +48,18 @@ const RAMBLE = {
 };
 
 type Call = World["call"];
+const OWN = { moves: "own", running: expect.any(Boolean), speed: 1 };
+const PLAY = { moves: "play", running: true };
 /** Every answer says how time moves here and what this player may do now. */
-async function answered(call: Call, tool: string, args: Record<string, unknown>) {
+async function answered(
+  call: Call,
+  tool: string,
+  args: Record<string, unknown>,
+  time: object = OWN,
+) {
   const { error, value, text } = await call(tool, args);
   expect(error, `${tool}: ${text}`).toBe(false);
-  expect(value.time, tool).toEqual({ moves: "own", running: expect.any(Boolean), speed: 1 });
+  expect(value.time, tool).toEqual(time);
   expect(value.may, tool).toEqual({ act: expect.any(Array), undo: false });
   return value;
 }
@@ -62,6 +79,13 @@ async function visit(call: Call, ada: string, ben: string) {
 
   const marked = await play("play_act", { words: scratch });
   expect(marked.outcome).toMatchObject({ status: "committed" });
+
+  const desk = { kind: "examine", target: "beacon.desk" };
+  expect(seen.may.act).toContainEqual({ kind: "examine" });
+  const { examined } = (await play("play_act", { action: desk })).outcome;
+  expect(examined).toMatchObject({ targetId: "beacon.desk", text: expect.any(String) });
+  // Time passes here by itself, so nobody is offered to sleep it away.
+  expect(seen.may.act).not.toContainEqual({ kind: "sleep" });
 
   // The same key is the same act, once; and a player hears the other.
   const say = { action: { kind: "say", text: "Up we go." }, key: "once" };
@@ -92,6 +116,16 @@ async function visit(call: Call, ada: string, ben: string) {
   ]);
   expect(gamesFor((await play("play_recap", {}, ben)).may.act)).toEqual([start]);
   expect((await play("play_hint")).hint).toMatchObject({ level: "nudge", text: "Up: a nudge." });
+
+  // A test of skill is offered in the game that has one, and a poor try leaves her where she was.
+  const test = began.may.act.find(({ kind }: { kind: string }) => kind === "try");
+  expect(test).toEqual({ kind: "try", gameId: expect.any(String) });
+  const poor = { ...test, result: "poor", act: "go", exit: go.exit };
+  const slipped = await play("play_act", { action: poor });
+  expect(slipped).toMatchObject({
+    outcome: { status: "committed", text: "You slip back down.", skill: { happens: false } },
+    look: { place: { id: HALL } },
+  });
 
   // An act `may` lists is an act play_act takes.
   const went = await play("play_act", { action: go });
@@ -125,6 +159,7 @@ it("plays one pack as a town and as a private world with the same tools", {
   const start = await guestWorlds(onTestFinished);
   const media = { kind: "recording", transcript: "Wind, then a bell." } as const;
   const { world, call } = await start("town", true, undefined, {
+    time: "either",
     policy: ({ entities }) => ({
       games: [RAMBLE],
       entities: entities.map((thing) => (thing.id === "beacon.desk" ? { ...thing, media } : thing)),
@@ -139,6 +174,18 @@ it("plays one pack as a town and as a private world with the same tools", {
   const friend = await answered(call, "play_join", { invitation: own.invitation });
   expect(friend).toMatchObject({ as: "play", world: own.world });
   expect(await visit(call, own.token, friend.token)).toEqual(town);
+
+  // Where time moves with play, every answer says so, and a player alone may let it pass.
+  const timed = { token: ben.token, entry: "invited", time: "play", key: "timed" };
+  const alone = await answered(call, "play_start", timed, PLAY);
+  expect(alone.may.act).toContainEqual({ kind: "sleep" });
+  const nap = { token: alone.token, action: { kind: "sleep", minutes: 5 } };
+  const slept = await answered(call, "play_act", nap, PLAY);
+  expect(slept.outcome).toMatchObject({ status: "committed" });
+  expect(slept.outcome.simulationTime).toEqual(expect.any(String));
+  const { token } = await answered(call, "play_join", { invitation: alone.invitation }, PLAY);
+  const together = (await answered(call, "play_look", { token }, PLAY)).may.act;
+  expect(together).not.toContainEqual({ kind: "sleep" });
 
   // Someone new gets their token before a start they could repeat, so a repeat is the same world.
   const nobody = await call("play_start", { key: "mine" });

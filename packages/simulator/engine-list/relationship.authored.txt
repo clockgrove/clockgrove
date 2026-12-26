@@ -1,0 +1,2 @@
+event relationship.authored 1
+reducer relationship.authored 1

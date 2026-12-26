@@ -7,6 +7,8 @@ import {
   type DocumentKind,
   type DocumentOperation,
   type DocumentRefusalCode,
+  type KnownFrom,
+  type KnownRecord,
   MAX_ACTOR_DOCUMENTS,
   MAX_DOCUMENT_OCTETS,
   resolveDocumentPath,
@@ -238,6 +240,21 @@ export interface PromptPart {
   readonly label: string;
   readonly version: number;
   readonly text: string;
+  /** How the actor knows a memory; absent for any other part and where its records do not say. */
+  readonly known?: MemorySource;
+}
+
+/** How an actor knows one of its memories, and the record that says so (`answer-grounding.md`). */
+export interface MemorySource extends KnownFrom {
+  /** What the pack calls each teller of it, by ID. */
+  readonly names?: Readonly<Record<string, string>>;
+  readonly record: KnownRecord;
+}
+
+/** One memory of a prompt that a reply can say, under the key the prompt gives it. */
+export interface PromptMemory extends MemorySource {
+  readonly key: string;
+  readonly text: string;
 }
 
 export interface AssembledContext {
@@ -421,6 +438,7 @@ interface Draft {
   entry: Omit<ContextManifestEntry, "promptOrder">;
   text: string;
   order: number;
+  known?: MemorySource | undefined;
 }
 
 /**
@@ -428,7 +446,8 @@ interface Draft {
  * them under the budget: the input first, then documents by kind and path, then retrieved memories
  * in rank order against the budget less the history reserve, then history newest first, keeping a
  * contiguous newest suffix. Protected documents can only enter the protected
- * section and every untrusted source carries the untrusted label.
+ * section and every untrusted source carries the untrusted label. `known` holds how the actor knows
+ * each memory, by `memoryKey`: it travels with the memory's part, outside the manifest and its hash.
  */
 export async function assembleContext(
   inputs: ContextInputs,
@@ -436,6 +455,7 @@ export async function assembleContext(
   readMemory: (memory: MemoryCandidate) => Promise<string> = async () => {
     throw new Error("retrieved memory unreadable");
   },
+  known: ReadonlyMap<string, MemorySource> = new Map(),
 ): Promise<AssembledContext> {
   const drafts: Draft[] = [];
   const input = await read({ source: "input" });
@@ -617,6 +637,7 @@ export async function assembleContext(
       drafts.push({
         entry: { ...base, decision: "included", rule: null, section: "untrusted", rank },
         text,
+        known: known.get(memoryKey(memory)),
         // After the actor-writable documents, before history.
         order: 3.5,
       });
@@ -743,6 +764,7 @@ export async function assembleContext(
       label: draft.entry.label,
       version: draft.entry.version,
       text: draft.text,
+      ...(draft.known === undefined ? {} : { known: draft.known }),
     })),
     input,
     ...(inputs.declaresDisclosure === true
@@ -880,6 +902,9 @@ export function renderPrompt(
   header: Readonly<Record<string, string | number>>,
   context: AssembledContext,
 ): string {
+  const keys = new Map(
+    context.parts.filter((part) => part.known).map((part, index) => [part, `m${index + 1}`]),
+  );
   const section = (name: ContextSection) =>
     context.parts
       .filter((part) => part.section === name)
@@ -887,6 +912,7 @@ export function renderPrompt(
         ...(name === "untrusted" ? { trust: "untrusted" } : {}),
         source: part.label,
         version: part.version,
+        ...(part.known === undefined ? {} : { key: keys.get(part), known: part.known }),
         text: part.text,
       }));
   return JSON.stringify({
@@ -900,37 +926,65 @@ export function renderPrompt(
   });
 }
 
-/** Reads the trusted header and the admitted memories of a stored prompt. Tool evidence, if any,
- * is framed after its first JSON line. */
-export function promptDisclosure(
-  prompt: string,
-): { readonly withheld: number; readonly texts: readonly string[] } | undefined {
+/** What a stored prompt says of the actor's memories. */
+export interface PromptDisclosure {
+  readonly withheld: number;
+  /** Every admitted belief and episode. */
+  readonly texts: readonly string[];
+  /** The memories whose source is recorded, which are all a reply may say. */
+  readonly memories: readonly PromptMemory[];
+}
+
+/** Reads a stored prompt's first JSON line. Tool evidence, if any, is framed after it. */
+function storedPrompt(prompt: string) {
   const [header] = prompt.split("\n", 1);
   if (header === undefined || !header.startsWith("{")) return undefined;
   let value: {
     promptVersion?: unknown;
     withheld?: unknown;
-    untrusted?: readonly { readonly source?: string; readonly text?: unknown }[];
+    untrusted?: readonly {
+      readonly source?: string;
+      readonly text?: unknown;
+      readonly key?: string;
+      readonly known?: MemorySource;
+    }[];
   };
   try {
     value = JSON.parse(header);
   } catch {
     return undefined;
   }
+  const { promptVersion, withheld, untrusted } = value;
+  return promptVersion === CONTEXT_PROMPT_VERSION && Array.isArray(untrusted)
+    ? { withheld, untrusted }
+    : undefined;
+}
+
+/** The memories of a stored prompt whose source is recorded, whichever voice it is for. */
+export function promptMemories(prompt: string): readonly PromptMemory[] {
+  return (storedPrompt(prompt)?.untrusted ?? []).flatMap(({ key, known, text }) =>
+    key !== undefined && known !== undefined && typeof text === "string"
+      ? [{ key, text, ...known }]
+      : [],
+  );
+}
+
+/** The withheld count and admitted memories of a stored prompt whose pack declares disclosure. */
+export function promptDisclosure(prompt: string): PromptDisclosure | undefined {
+  const stored = storedPrompt(prompt);
   if (
-    value.promptVersion !== CONTEXT_PROMPT_VERSION ||
-    typeof value.withheld !== "number" ||
-    !Number.isSafeInteger(value.withheld) ||
-    value.withheld < 0 ||
-    !Array.isArray(value.untrusted)
+    stored === undefined ||
+    typeof stored.withheld !== "number" ||
+    !Number.isSafeInteger(stored.withheld) ||
+    stored.withheld < 0
   )
     return undefined;
-  const texts = value.untrusted.flatMap((part) =>
+  const texts = stored.untrusted.flatMap((part) =>
     (part?.source === "belief" || part?.source === "episode") && typeof part.text === "string"
       ? [part.text]
       : [],
   );
-  return { withheld: value.withheld, texts };
+  return { withheld: stored.withheld, texts, memories: promptMemories(prompt) };
 }
 
 /** A document change a model proposes: a path it returned and the content to write there. */

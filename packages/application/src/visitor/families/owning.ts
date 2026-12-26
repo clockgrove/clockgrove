@@ -1,0 +1,101 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { applyOwningFact, parseOwningFact } from "@clockgrove/domain";
+import {
+  decideVisitorOwning,
+  resolveVisitorParty,
+  type VisitorOwningAction,
+} from "@clockgrove/kernel";
+import { refused, type VisitorAct } from "../act.js";
+import { VISITOR_COMMONS } from "../events.js";
+import { recordFact, replayFact } from "../facts.js";
+import type { VisitorFamily } from "../family.js";
+import { findOperands } from "../finding.js";
+import { offer } from "../offers.js";
+import { decodeAction, holdsOnly, joined, textsIn } from "../reading.js";
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    owning: { readonly owning: VisitorOwningAction };
+  }
+}
+
+const OWNING_ACTION_FIELDS: Readonly<Record<VisitorOwningAction["kind"], readonly string[]>> = {
+  "own-claim": ["objectId"],
+  "own-keep": ["objectId"],
+  "own-release": ["objectId"],
+  "own-allow": ["objectId", "to"],
+  "own-disallow": ["objectId", "to"],
+};
+
+function decide(act: VisitorAct, action: VisitorOwningAction) {
+  const { presentPersonas = [] } = act.locked.holdings ?? {};
+  const { ownership } = act.behavior.policy;
+  const visitor = { ...act, presentPersonas };
+  return decideVisitorOwning(ownership, act.policy, act.current, visitor, action);
+}
+
+export const owningFamily: VisitorFamily<"owning"> = {
+  id: "owning",
+  commands: [VISITOR_COMMONS],
+  events: [VISITOR_COMMONS],
+  decode({ payload }) {
+    if (!holdsOnly(payload, "action")) return undefined;
+    const owning = decodeAction<VisitorOwningAction>(
+      OWNING_ACTION_FIELDS,
+      payload.action,
+      (_field, value) => typeof value === "string",
+    );
+    return owning && joined({ owning });
+  },
+  offers({ act, policy, things, people, personaId }) {
+    // Alone in the world, nobody asks whose a thing is.
+    if (policy.consent === undefined) return [];
+    const others = [
+      ...people.filter(({ id }) => id !== personaId).map(({ id, name }) => ({ id, name, who: id })),
+      ...things
+        .filter(({ entity }) => entity.needs || entity.conversationMode)
+        .map(({ id, name, objectId }) => ({ id, name, who: objectId as string })),
+    ];
+    return things.flatMap(({ id, name, objectId }) => {
+      const open = (kind: "own-claim" | "own-keep" | "own-release", says: string) =>
+        decide(act, { kind, objectId }).ok
+          ? [
+              offer({ kind, objectId: id }, says, VISITOR_COMMONS, {
+                action: { kind, objectId: id },
+              }),
+            ]
+          : [];
+      const say = (kind: "own-allow" | "own-disallow", says: (to: string) => string) =>
+        others.flatMap(({ id: to, name: whom, who }) =>
+          decide(act, { kind, objectId, to: who }).ok
+            ? [
+                offer({ kind, objectId: id, to }, says(whom), VISITOR_COMMONS, {
+                  action: { kind, objectId: id, to },
+                }),
+              ]
+            : [],
+        );
+      return [
+        ...open("own-claim", `claim ${name}, which is nobody's, as your own`),
+        ...open("own-keep", `tend your claim on ${name}, so it goes on`),
+        ...open("own-release", `give up ${name}, so it is nobody's`),
+        ...say("own-allow", (to) => `let ${to} do as they like with ${name}, which is yours`),
+        ...say("own-disallow", (to) => `no longer let ${to} do as they like with ${name}`),
+      ];
+    });
+  },
+  reads: ({ payload }) => ({ named: textsIn(payload) }),
+  run(act, { owning }) {
+    // Whose hands it is in is read under the act's own lock, so it names no revision.
+    const found = findOperands(act, decodeOpaqueId(owning.objectId, "ObjectId"));
+    if (!found.ok) return refused(found);
+    const named = { ...owning, objectId: found.first };
+    if (!("to" in named)) return recordFact(act, decide(act, named));
+    const to = resolveVisitorParty(act.policy, act.current, act, named.to);
+    return recordFact(act, decide(act, { ...named, to: to ?? named.to }));
+  },
+  replay: {
+    [VISITOR_COMMONS]: (state, payload) =>
+      replayFact(state, payload, parseOwningFact, applyOwningFact),
+  },
+};

@@ -14,7 +14,7 @@
 // it was. Each pack under the worlds root must have some rule emit an intent in some scenario; that
 // rule-intent check is made over every scenario, from the replays and the proofs of the rest. A proof
 // is recorded with the inputs as they were when the unit was replayed, and only while they still are.
-// First it writes the engine's list of commands, events and reducers, packages/simulator/engine-list.txt,
+// First it writes the engine's list of commands, events and reducers, packages/simulator/engine-list/,
 // which no reference holds, and names each entry that changed; --engine-list does only that.
 // Options: --all replays whatever is unproven, though nothing differs from main;
 // --jobs=<n> lowers how many simulations run at once; --scenario=<name> replays each scenario or long run of that name and --scenario=<pack>/<name> (the pack as the command's lines print it,
@@ -579,13 +579,13 @@ async function main() {
     throw new Failure(`--jobs takes a positive whole number, not ${requestedJobs}`, 1);
   // Written from the code, not from a replay, so a failed replay leaves it right.
   if (worldsArgument === undefined) {
-    const { ENGINE_LIST_FILE, writeEngineList } = await import(
+    const { ENGINE_LIST, writeEngineList } = await import(
       "../packages/simulator/cli/engine-list.ts"
     );
     const changes = writeEngineList();
     for (const change of changes) log(`engine list: ${change}`);
     log(
-      `${relative(process.cwd(), ENGINE_LIST_FILE)} ${changes.length > 0 ? "rewritten" : "is current"}`,
+      `${relative(process.cwd(), ENGINE_LIST)} ${changes.length > 0 ? "rewritten" : "is current"}`,
     );
   }
   if (process.argv.includes("--engine-list")) return;

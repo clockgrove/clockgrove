@@ -1,7 +1,7 @@
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { VisitorMap } from "@clockgrove/kernel";
 import type { RuntimeScope } from "../types.js";
-import * as list from "./families.js";
+import * as list from "./families.list.js";
 import type {
   ActsRead,
   Look,
@@ -16,7 +16,7 @@ import type {
   Standing,
 } from "./family.js";
 
-// A family that declares its id and is missing from the list does not compile here.
+// Every file in families/, as scripts/source-lists.mjs lists them.
 const listed: {
   readonly [K in keyof LookFamilies as `${K}LookFamily`]: LookFamily<K>;
 } = list;

@@ -49,6 +49,7 @@ export interface MapSight {
   readonly state: WorldState;
   readonly personaId: WorldPersonaId;
   readonly anchor: SpaceId | null;
+  readonly senses: VisitorObserver["senses"];
   readonly brought: PlaceGlance["brought"];
 }
 
@@ -108,6 +109,8 @@ export interface MapPart extends Ordered {
 export interface ActsRead
   extends Pick<SightedRead, "authorization" | "installed" | "state" | "visitor"> {
   readonly roles: readonly string[];
+  /** Whether the world's time moves with play, so that a player may let it pass. */
+  readonly timed: boolean;
   /** Everyone in the world who may still visit, each where they stand; read only when asked for. */
   readonly visitors: () => Promise<readonly (VisitorIdentity & { readonly spaceId: SpaceId })[]>;
 }

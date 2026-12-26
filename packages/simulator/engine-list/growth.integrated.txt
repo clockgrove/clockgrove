@@ -1,0 +1,2 @@
+event growth.integrated 1
+reducer growth.integrated 1

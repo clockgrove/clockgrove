@@ -8,17 +8,11 @@ import {
   type PhysicalReplayReader,
   type RuntimeAuthorizationContext,
   type SequenceRange,
-  VISITOR_BROUGHT,
-  VISITOR_COMMONS,
-  VISITOR_MEDIA,
-  VISITOR_MOBILITY,
-  VISITOR_REFEREE,
+  VISITOR_FACT_TYPES,
+  VISITOR_PERCEIVED_TYPES,
+  VISITOR_REPLAYED_TYPES,
   VISITOR_SENSE,
-  VISITOR_SOUND,
   VISITOR_SPEECH,
-  VISITOR_TRANSITION,
-  VISITOR_USE,
-  VISITOR_WITHDRAWN,
   WORLD_KERNEL_EVENT_TYPES,
 } from "@clockgrove/application";
 import {
@@ -29,17 +23,13 @@ import {
 } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
-const physicalTypes = new Set([
-  ...WORLD_KERNEL_EVENT_TYPES,
-  VISITOR_BROUGHT,
-  VISITOR_COMMONS,
-  VISITOR_MOBILITY,
-  VISITOR_REFEREE,
-  VISITOR_TRANSITION,
-  VISITOR_USE,
-  VISITOR_WITHDRAWN,
-]);
-const perceivedTypes = new Set([...physicalTypes, VISITOR_MEDIA, VISITOR_SOUND, VISITOR_SPEECH]);
+// What a visitor senses is their own evidence: `senseCrosses` says which of it is given.
+const physicalTypes = new Set(
+  [...WORLD_KERNEL_EVENT_TYPES, ...VISITOR_REPLAYED_TYPES, ...VISITOR_FACT_TYPES].filter(
+    (type) => type !== VISITOR_SENSE,
+  ),
+);
+const perceivedTypes = new Set([...physicalTypes, ...VISITOR_PERCEIVED_TYPES]);
 
 /** Lighting a thing is a fact of the thing. What a visitor found is theirs alone: only recovery reads it. */
 const senseCrosses = (type: string, payload: unknown, recovery: boolean) => {
@@ -61,10 +51,10 @@ const PROJECTIONS = {
 
 /**
  * The database redacts nonphysical entries before they cross the world system principal's boundary.
- * `rules` leaves visitor media, sounds and room speech as positions. `perceptions`, for rule evaluation in
- * a world whose characters' rules may answer what they perceive, also carries them as the public_scene
- * content characters perceive; a whisper to a persona stays a position. `recovery` adds what visitors
- * found, as the state it rebuilds is compared by hash: no rule evaluation reads it.
+ * `rules` leaves visitor media, sounds, close looks and room speech as positions. `perceptions`, for
+ * rule evaluation in a world whose characters' rules may answer what they perceive, also carries them
+ * as the public_scene content characters perceive; a whisper to a persona stays a position. `recovery`
+ * adds what visitors found, as the state it rebuilds is compared by hash: no rule evaluation reads it.
  */
 export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
   constructor(

@@ -1,0 +1,165 @@
+// package-export: *
+
+import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
+import {
+  type Holder,
+  type PersonEventData,
+  personIn,
+  sameHolder,
+  standsIn,
+  type WorldState,
+} from "@clockgrove/domain";
+import type { VisitorMap } from "./map.js";
+
+/** What people here can know and how work tires them ([people](../../../domain/docs/people.md)). */
+type PeopleMap = Pick<VisitorMap, "knowHow" | "tiredness">;
+
+type People = Pick<WorldState, "entities" | "visitors">;
+
+const refuse = <Code extends string>(code: Code, reason: string) =>
+  ({ ok: false, code, reason }) as const;
+
+const nameOf = ({ knowHow }: PeopleMap, id: string) =>
+  knowHow?.find((kind) => kind.id === id)?.name ?? id;
+
+/** What someone knows, by name, in the pack's order. */
+export function knownTo(policy: PeopleMap, state: People, person: Holder) {
+  const known = personIn(state, person)?.knowHow ?? [];
+  return (policy.knowHow ?? []).flatMap(({ id, name }) =>
+    known.includes(id) ? [{ id, name }] : [],
+  );
+}
+
+/** Why someone may not use a thing so: the pack says it takes know-how, and they lack it. */
+export function knowHowDenial(
+  policy: PeopleMap,
+  state: People,
+  person: Holder,
+  use: string,
+  targetId: string,
+) {
+  const known = personIn(state, person)?.knowHow ?? [];
+  // It takes every kind that opens it.
+  const lacking = (policy.knowHow ?? []).find(
+    ({ id, opens }) =>
+      !known.includes(id) && opens.some((one) => one.use === use && one.targetId === targetId),
+  );
+  return lacking && refuse("know-how", `That takes know-how you lack: ${lacking.name}.`);
+}
+
+type Learned = Extract<PersonEventData, { type: "person.learned" }>;
+
+/** What a use someone just did taught them, when it is what works something out. */
+export function workedOut(
+  policy: PeopleMap,
+  state: People,
+  person: Holder,
+  use: string,
+  targetId: string,
+): readonly Learned[] {
+  const known = personIn(state, person)?.knowHow ?? [];
+  return (policy.knowHow ?? [])
+    .filter(
+      ({ id, workedOutBy }) =>
+        workedOutBy?.use === use && workedOutBy.targetId === targetId && !known.includes(id),
+    )
+    .map(({ id }) => ({
+      type: "person.learned",
+      payload: { person, knowHow: id, by: { kind: "worked-out" } },
+    }));
+}
+
+/**
+ * The one act of teaching: whoever knows something tells someone in the room, a visitor or a
+ * character alike. The refusals are worded for the teacher.
+ */
+export function decideTeaching(
+  policy: PeopleMap,
+  state: People,
+  /** Who teaches, and the room they do it in: of two visitors with one persona, the one who acts. */
+  { person: teacher, spaceId }: { readonly person: Holder; readonly spaceId: string },
+  knowHow: string,
+  learner: Holder,
+  /** What the teacher calls the learner, as a sentence begins with it. */
+  who = "That person",
+) {
+  const from = personIn(state, teacher);
+  const to = personIn(state, learner);
+  if (from === undefined || to === undefined || !standsIn(state, learner, spaceId))
+    return refuse("not-present", `${who} is not here.`);
+  if (sameHolder(teacher, learner)) return refuse("same-person", "Choose someone else to teach.");
+  if (!policy.knowHow?.some(({ id }) => id === knowHow) || !from.knowHow?.includes(knowHow))
+    return refuse("not-known", "You do not know how to do that.");
+  if (to.knowHow?.includes(knowHow)) return refuse("already-known", "They already know that.");
+  const event: Learned = {
+    type: "person.learned",
+    payload: { person: learner, knowHow, by: { kind: "taught", teacher } },
+  };
+  return { ok: true, name: nameOf(policy, knowHow), events: [event] } as const;
+}
+
+/** Reading a thing at hand for what it teaches. Nothing in it that is new is an answer, not an act. */
+export function decideReading(
+  policy: PeopleMap,
+  state: People,
+  person: Holder,
+  objectId: ObjectId,
+) {
+  const kinds = (policy.knowHow ?? []).filter(({ readIn }) => readIn?.includes(objectId));
+  if (kinds.length === 0) return refuse("nothing-to-learn", "There is nothing to learn from that.");
+  const known = personIn(state, person)?.knowHow ?? [];
+  const learned = kinds.filter(({ id }) => !known.includes(id));
+  if (learned.length === 0) return refuse("already-known", "You already know what it says.");
+  return {
+    ok: true,
+    learned: learned.map(({ id, name }) => ({ id, name })),
+    events: learned.map(
+      ({ id }): Learned => ({
+        type: "person.learned",
+        payload: { person, knowHow: id, by: { kind: "read", objectId } },
+      }),
+    ),
+  } as const;
+}
+
+/** How tired someone is now, from 0 to the pack's `limit`, in acts of work not yet rested from. */
+export function tirednessOf(
+  { tiredness }: PeopleMap,
+  state: People & Pick<WorldState, "simulationTime">,
+  person: Holder,
+): number {
+  const until = personIn(state, person)?.tiredUntil ?? 0n;
+  if (tiredness === undefined || until <= state.simulationTime) return 0;
+  const rest = BigInt(tiredness.restMs);
+  return Number((until - state.simulationTime + rest - 1n) / rest);
+}
+
+/** Why someone can do no work now: one more act would leave them past the pack's limit. */
+export function tiredDenial(
+  policy: PeopleMap,
+  state: People & Pick<WorldState, "simulationTime">,
+  person: Holder,
+) {
+  return policy.tiredness !== undefined &&
+    tirednessOf(policy, state, person) >= policy.tiredness.limit
+    ? refuse("tired", "You are too tired for that work. Rest a while first.")
+    : undefined;
+}
+
+/** What one act of work does to whoever does it: the time by which they will be rested moves on. */
+export function workDone(
+  { tiredness }: PeopleMap,
+  state: People & Pick<WorldState, "simulationTime">,
+  person: Holder,
+): readonly Extract<PersonEventData, { type: "person.worked" }>[] {
+  if (tiredness === undefined) return [];
+  const now = state.simulationTime;
+  const until = personIn(state, person)?.tiredUntil ?? now;
+  const from = until > now ? until : now;
+  return [
+    {
+      type: "person.worked",
+      payload: { person, until: (from + BigInt(tiredness.restMs)) as SimTimeMs },
+    },
+  ];
+}

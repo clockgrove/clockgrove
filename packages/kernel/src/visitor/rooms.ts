@@ -42,6 +42,7 @@ function reverseExit(policy: VisitorMap, room: Room, exit: Room["exits"][number]
   return;
 }
 
+// package-export
 export function remembersVisitorExit(
   policy: VisitorMap,
   visitor: VisitorObserver,
@@ -72,6 +73,7 @@ export function indexedSpaces({ spaces }: Pick<VisitorMap, "spaces">): ReadonlyM
 }
 
 /** The pack's space `id`, found through the pack's index. */
+// package-export
 export function visitorSpace(
   policy: VisitorMap,
   id: string,

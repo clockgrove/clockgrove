@@ -1,3 +1,5 @@
+// package-export: *
+
 import {
   decidePossessionAct,
   type PossessionAct,

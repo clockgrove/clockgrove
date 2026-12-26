@@ -1,0 +1,95 @@
+import { claimOn, ownerId, ownerOf, sameOwner, withheldFrom } from "@clockgrove/domain";
+import {
+  ownerInWords,
+  visitorDark,
+  visitorHandle,
+  visitorInView,
+  visitorItem,
+  visitorItemById,
+} from "@clockgrove/kernel";
+import { lapseNotice } from "@clockgrove/simulator";
+import { actsOf, type LookFamily } from "../family.js";
+
+declare module "../family.js" {
+  interface LookFamilies {
+    owning: true;
+  }
+  interface LookFields {
+    /** Whose each thing in view is, where the world says: a thing left out is nobody's. */
+    readonly owners: readonly {
+      id: string;
+      name: string;
+      /** Whose, in words, naming nobody the looker could not know. */
+      whose: string;
+      yours?: true;
+      /** What made it theirs. */
+      by: string;
+      /** The owner lets the looker do as they like with it. */
+      allowed?: true;
+      /** When the looker's own claim on it lapses untended, with its notice once it is due. */
+      lapsesAt?: string;
+      notice?: string;
+    }[];
+  }
+}
+
+export const owningLookFamily: LookFamily<"owning"> = {
+  id: "owning",
+  acts({ installed: { policy }, state, visitor: { personaId } }) {
+    const me = { kind: "persona", personaId } as const;
+    // What is theirs by itself, not by what it is inside.
+    const mine = state.entities.some(({ objectId }) => {
+      const found = ownerOf(state, policy.ownership, objectId);
+      return found?.on === objectId && sameOwner(found.owner, me);
+    });
+    return [
+      ...(policy.mobility ? actsOf("own-claim") : []),
+      ...(mine ? actsOf("own-keep", "own-release", "own-allow", "own-disallow") : []),
+    ];
+  },
+  looks: [
+    {
+      order: 55,
+      show({ view, state, person, sight: { policy, possessions, observer } }) {
+        const { spaceId } = view;
+        const { personaId, senses } = observer;
+        const me = { kind: "persona", personaId } as const;
+        const lit = !visitorDark(policy, spaceId, state, senses);
+        const inView = visitorInView(policy, { state, possessions }, observer, spaceId) ?? [];
+        const owners = [...inView].flatMap(([id, { held }]) => {
+          const found = ownerOf(state, policy.ownership, id);
+          // What someone only has on them is seen to be on them.
+          if (!found?.owner || found.by === "kept") return [];
+          const { owner } = found;
+          const item = visitorItemById(policy, id);
+          const seen = item && visitorItem(policy, observer, item, lit);
+          // Only a thing they can tell from the rest: not one of a group, nor what the dark hides.
+          if (!item || !seen || seen.id !== visitorHandle(policy, item)) return [];
+          if (!lit && !held && !item.discoverBy) return [];
+          const yours = sameOwner(owner, me);
+          const claim = yours ? claimOn(state, "thing", id) : undefined;
+          const notice = claim && lapseNotice(claim, seen.name, state.simulationTime);
+          const whose = yours
+            ? "you"
+            : owner.kind === "persona"
+              ? person(ownerId(owner)).name
+              : ownerInWords(policy, state, { personaId, spaceId, senses }, owner);
+          return [
+            {
+              id: seen.id,
+              name: seen.name,
+              whose,
+              by: found.by,
+              ...(yours && { yours }),
+              ...(!yours &&
+                !withheldFrom(state, policy.ownership, id, me) && { allowed: true as const }),
+              ...(claim && { lapsesAt: claim.deadline.toString() }),
+              ...(notice && { notice }),
+            },
+          ];
+        });
+        return owners.length > 0 ? { owners } : {};
+      },
+    },
+  ],
+};

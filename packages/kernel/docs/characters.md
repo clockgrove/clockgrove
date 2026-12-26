@@ -6,12 +6,16 @@ All of it runs in towns and private worlds, with no model. It turns on
 [plain facts](../../world-pack-sdk/docs/facts.md) of a thing or a kind of body, or the character's
 [`manner`](../../world-pack-sdk/docs/visitors.md#manner) in the visitor policy, never on one creature.
 
+[word-budget]: # (77)
+
 ## Giving
 
 `give` in a `visitor.mobility` command reaches the characters `acceptsGifts` lists. One whose
 `manner` has `wants` takes only those things (else `gift-refused`). It holds what it takes, and takes
 it along when it leaves. A no to part of an [amount](../../domain/docs/amounts.md) divides nothing;
 `wants` admits the part by its archetype.
+
+[word-budget]: # (51)
 
 ## Tending
 
@@ -33,6 +37,8 @@ Feeding a body with no needs changes only the food. Binding heals nothing by its
 A pack's condition on the food or bandage being `consumed` is asked first. A receipt never says which
 lead someone is on.
 
+[word-budget]: # (203)
+
 ## Leading
 
 Whoever holds the lead brings the animal through an exit, with all it holds. A kind without `hands`
@@ -43,7 +49,11 @@ carrying world the way must take each animal's load, and bear everyone's at once
 something that stays cannot be led out. Of an animal they have not found, a visitor is told only
 "what you lead".
 
+[word-budget]: # (111)
+
 ## Asking
+
+To send one on an errand, see [orders](orders.md).
 
 `visitor.ask` holds a `characterId` and one `action`:
 
@@ -51,6 +61,7 @@ something that stays cannot be led out. Of an animal they have not found, a visi
 - `{kind:"take", objectId}` or `{kind:"drop", objectId}`
 - `{kind:"give", objectId, recipient}`
 - `{kind:"use", toolId, targetId, use}`, with `strike`, `pry`, `open` or `consume`
+- `{kind:"teach", knowHow}`: it [teaches](../../domain/docs/people.md#know-how) the asker, as `taught` says
 
 The character does only what its `manner.heeds` lists, never parts with what `keeps`
 lists, and does nothing irreversible. The act is judged as the asker's own,
@@ -73,6 +84,8 @@ what goes with it. Until then it and those it leads take on
 nothing else, no rule sends them away, and visitors put nothing in them.
 
 Whoever crosses has their needs settled under the shelter they leave.
+
+[word-budget]: # (288)
 
 ## Rules
 
@@ -101,6 +114,8 @@ A pack gives a character ordinary [rules](../../domain/docs/rules.md) with a `pe
 
 The character must be in the pack's [perception](perception.md) policy.
 
+[word-budget]: # (77)
+
 ### When a rule runs
 
 `perceivedRuleEvents` (`src/rules/perceived.ts`) turns a command's perceptions into events rules
@@ -116,18 +131,23 @@ read. A character never answers what it missed.
 - What privacy or another room hides never matches a named thing.
 - A character may perceive its own act. `maxDepth` ends a chain.
 
+[word-budget]: # (135)
+
 ### What a rule can have it do
 
 | Command | Payload | Refused when |
 | --- | --- | --- |
 | `character.turn` | `towardId` | the thing is not in the character's room |
 | `character.call` | `text`, at most 512 characters | |
-| `character.go` | `toSpaceId`, `reason` | no open exit of its room leads there; it is on a lead or has promised to go; it, or whoever it leads, cannot take the way ([leading](#leading)), or the mobility policy keeps something they take in the room |
+| `character.go` | `toSpaceId`, `reason` | no open exit of its room leads there; it is on a lead or errand, or promised to go; it, or whoever it leads, cannot take the way ([leading](#leading)), or the mobility policy keeps something they take in the room |
+| `character.teach`, `character.lift`, `character.let-go` | `knowHow`, `toId`; `objectId`, `personId`; none | the rules of [people](../../domain/docs/people.md) refuse it |
 | `portal.open`, `portal.close` | `portalId` | the door is not in the character's room |
 
 A rule may name any catalogued command. Each runs as the character; a gone, dead or carried one is refused. `character.go` crosses one room by the visitor policy's ways, without closed rooms and ways that take two people. It ends its walk and records `character.left` and `character.arrived`. What it holds and whoever it leads go too
 (`along`); whoever was heading there stops. Others perceive all four `character` events.
 Clients cannot submit `character` commands.
+
+[word-budget]: # (200)
 
 ## Exchanges
 
@@ -135,14 +155,14 @@ A character stays while a [player](../../../docs/world-and-play.md#player) talks
 
 - It opens when the character hears words (`visitor.say` with `actorId`, or
   [guest talk](../../../docs/protocols/guest-talk.md)) or a [sound](../../../docs/protocols/visitor-anchors.md#sounds)
-  meant for it, or answers the player. The character stops walking.
-- While open, the character's routine decisions wait.
-- Each word keeps it open five minutes of the player's time.
-- It ends when the player leaves the room or the world or [asks](#asking) the character to go, the
-  character dies or it lapses.
-- It is broken off when the character goes by its own rule, keeps a promise to go, or is led away. The
-  player is told why: the rule's `reason`, its promise or the lead.
+  meant for it, or answers the player. It stops walking.
+- Meanwhile its routine decisions wait.
+- Each word keeps it open five minutes of the player's time, or [the world's where play moves it](../../../docs/protocols/time-with-play.md).
+- It ends when the player leaves the room or world or [asks](#asking) the character to go, or it
+  dies or the talk lapses.
+- It breaks off when the character goes by its own rule, a promise or an errand, or is led away. The
+  player is told why.
 
-Whispers, emotes and a member's private Talk open none.
+Whispers, emotes and members' private Talk open none.
 
-[word-budget]: # (1236)
+[word-budget]: # (124)

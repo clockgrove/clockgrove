@@ -157,7 +157,7 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
   ]);
   // The referee spent the $0.0005 the gateway reported for one ruled call. The failed call and the
   // ruled call the gateway gave token counts but no cost for are counted as unpriced: the failed
-  // call's whole $0.001478 reservation and the other's $0.00006 tariff estimate hold only against
+  // call's whole $0.001484 reservation and the other's $0.00006 tariff estimate hold only against
   // the world's cap. The world set aside the most each of the three could cost, so it refused the
   // fourth itself and the host was never asked. The players' $0.25 is not the referee's.
   expect(report).toMatchObject({ oddActionsNotRuled: 2 });
@@ -167,11 +167,11 @@ it("rules odd actions with a capped referee and counts only the ruled ones, keep
     pricedCalls: 1,
     unpricedCalls: 2,
     refusedCalls: 0,
-    worldSpentMicrousd: 2038,
+    worldSpentMicrousd: 2044,
     code: null,
   });
   expect(stdout).toContain(
-    "\nOdd actions not ruled on: 2\nReferee: $0.000500 spent of $0.004700 cap, 2 unpriced calls, 0 refused calls (world $0.002038 held against the cap)\n",
+    "\nOdd actions not ruled on: 2\nReferee: $0.000500 spent of $0.004700 cap, 2 unpriced calls, 0 refused calls (world $0.002044 held against the cap)\n",
   );
   // The world host sent the key with each call it made; the over-budget action never reached it.
   const bearer = createHash("sha256").update(`Bearer ${key}`).digest("hex");

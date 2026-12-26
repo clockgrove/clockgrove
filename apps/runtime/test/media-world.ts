@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { type IncomingMessage, request } from "node:http";
+import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { json } from "node:stream/consumers";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { onTestFinished } from "vitest";
@@ -64,15 +69,44 @@ export interface MediaWorld {
 }
 export type Answer = { status: number; body: Body };
 
+/**
+ * A connection that still reads after a write fails. A server may answer and close while a file is
+ * on its way: the next write then fails, and Node would drop the answer waiting to be read. Here the
+ * failed write is left unfinished, and reading ends the connection.
+ */
+class AnsweredSocket extends Socket {
+  override _write(...[chunk, encoding, done]: Parameters<Socket["_write"]>) {
+    super._write(chunk, encoding, (error) => error || done());
+  }
+  override _writev(...[chunks, done]: Parameters<NonNullable<Socket["_writev"]>>) {
+    super._writev?.(chunks, (error) => error || done());
+  }
+}
+
 /** Posts to the world; what is left of a streamed body once it answered is never sent. */
 export async function exchange(url: string, init: RequestInit): Promise<Answer> {
-  const answered = new AbortController();
-  const { signal } = answered;
+  const { hostname, port } = new URL(url);
+  const sending = request(url, {
+    method: "POST",
+    headers: init.headers as Record<string, string>,
+    createConnection: () => new AnsweredSocket().connect(Number(port), hostname),
+  });
+  // The connection may fail once more after its answer was read.
+  sending.on("error", () => {});
+  const file = init.body as string | Parameters<typeof Readable.fromWeb>[0];
+  const streamed = typeof file === "string" ? undefined : Readable.fromWeb(file);
   try {
-    const response = await fetch(url, { method: "POST", ...init, signal });
-    return { status: response.status, body: (await response.json()) as Body };
+    const answered = once(sending, "response");
+    if (streamed) streamed.pipe(sending);
+    else sending.end(file);
+    const [response] = (await answered) as [IncomingMessage];
+    return { status: response.statusCode!, body: (await json(response)) as Body };
+  } catch (cause) {
+    if ((cause as { code?: string }).code !== "ECONNRESET") throw cause;
+    throw new Error("the server closed the connection without a whole answer", { cause });
   } finally {
-    answered.abort();
+    streamed?.destroy();
+    sending.destroy();
   }
 }
 

@@ -320,8 +320,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         body = { error: "runtime_unreachable" };
       }
       if (status < 500) break;
-      // The world is living through the time since anyone was last there: nothing was decided yet.
-      if (message(body)?.error === "world_catching_up" && nowDate().getTime() < deadline) {
+      // The world is living through the time since anyone was last there, or the time this act took.
+      if (message(body)?.error === "world_catching_up") {
+        if (nowDate().getTime() >= deadline) break;
         await new Promise((resolve) => setTimeout(resolve, 1000));
         attempt = -1;
       }
@@ -508,6 +509,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const words = outcome.status === "committed" ? guestCommands.get(String(type)) : undefined;
     const sent = { payload, listener };
     if (words?.told) outcome = { ...outcome, text: words.told(sent) };
+    // Nor can it be looked at yet: a look would wait as long again.
+    if (outcome.status === "pending" && outcome.code === "world_catching_up")
+      return { outcome, unobserved: { ok: false, error: outcome.code } };
     try {
       const look = await lookAt(token, scope);
       if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };

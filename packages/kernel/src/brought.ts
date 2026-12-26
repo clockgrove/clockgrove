@@ -1,3 +1,5 @@
+// package-export: *
+
 import { type BringingPolicy, decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/domain";
 import type { VisitorMap } from "./visitor/map.js";

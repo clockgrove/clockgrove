@@ -18,11 +18,16 @@ import { expect, it } from "vitest";
 import { recordPilot } from "../../../scripts/ci/record-rubric-pilot.mjs";
 // @ts-expect-error -- repository-local evidence helper has no declarations.
 import { checkConversation } from "../../../scripts/ci/rubric-pilot-evidence.mjs";
+import { judgeResponse } from "./reply-judge.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("routes only pilot Talk, journals rain, refuses an ungranted command and stops before overspend", async () => {
   const requests: string[] = [];
   const pilotTransport = async (request: Request) => {
+    // The judge of each reply is asked on the pilot's own key; `requests` counts the replies.
+    const judged =
+      request.url.endsWith("/decision-model") && judgeResponse(await request.clone().text());
+    if (judged) return judged;
     requests.push(request.url);
     const input =
       requests.length === 1
@@ -34,7 +39,7 @@ it("routes only pilot Talk, journals rain, refuses an ungranted command and stop
             kind: "water",
           };
     const delta = JSON.stringify({
-      reply: "I'll ask for that change.",
+      reply: [{ text: "I'll ask for that change." }],
       command: { capability: "world.command", input: JSON.stringify(input) },
     });
     return new Response(

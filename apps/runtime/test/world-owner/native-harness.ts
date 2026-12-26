@@ -1011,7 +1011,10 @@ export async function withNativeWorldOwner(
       r2Buckets: { ARTIFACTS_BUCKET: "clockgrove-local-artifacts" },
       bindings: {
         ...worldBindings,
-        ...(eventWebhook && { MCP_EVENT_WEBHOOK_URL: eventWebhook.url }),
+        ...(eventWebhook && {
+          MCP_EVENT_WEBHOOK_URL: eventWebhook.url,
+          CLIENT_ORIGINS: JSON.stringify([new URL(eventWebhook.url).origin]),
+        }),
         ...(mediaDesk && {
           MEDIA_DESK: JSON.stringify(mediaDesk.desk),
           MEDIA_DESK_SIGNING_JWK: JSON.stringify(mediaDesk.signingKey),

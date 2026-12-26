@@ -42,7 +42,11 @@ export interface GameWorld {
   readonly visitors: readonly (GamePerson & { readonly spaceId: string })[];
   /** Hands are a persona's, whoever uses it. */
   readonly holds: (personaId: string, thing: string) => boolean;
+  /** What the player's client claimed of the act that left the world so, when it claimed anything. */
+  readonly tried?: GameTry;
 }
+
+export type GameTry = Extract<GameFact, { readonly action: "game-try" }>;
 
 /** What just happened, as the declared starts read it. */
 export interface GameHappenings {
@@ -108,6 +112,16 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
     case "elapsed": {
       const from = game.from ?? game.since;
       return from !== undefined && world.time - from >= BigInt(condition.ms);
+    }
+    case "tried": {
+      const { tried } = world;
+      return (
+        tried !== undefined &&
+        tried.gameId === game.gameId &&
+        samePerson(tried, player) &&
+        tried.test === condition.test &&
+        tried.result === condition.result
+      );
     }
     case "all":
       return condition.of.every((one) => holdsFor(one, world, playing));
@@ -225,10 +239,12 @@ function runningTable(
 }
 
 /**
- * What follows in the world's games from an act that left the world as `world` shows it: the games
- * that start with it, the points it earned, and the endings it brought. Each fact applies to the
- * games the ones before it left. Endings are asked in the pack's order, and the first that holds ends
- * the game. `tableOf` finds a carried table the state no longer keeps.
+ * What follows in the world's games from an act that left the world as `world` shows it: the claim made
+ * of it (`tried`), the games that start with it, the points it earned, and the endings it brought. Each fact applies to the
+ * games the ones before it left. The game a claim names is settled first, so that no other game's
+ * ending, which stops only some worlds, decides what the claim comes to. Endings are asked in the
+ * pack's order, and the first that holds ends the game. `tableOf` finds a carried table the state no
+ * longer keeps.
  */
 export function settleGames(
   declared: readonly GameDeclaration[],
@@ -244,6 +260,7 @@ export function settleGames(
     facts.push(fact);
   };
   if (games?.over !== undefined) return { games, facts };
+  if (world.tried) record(world.tried);
   const end = (
     game: GameDeclaration,
     open: OpenGame,
@@ -338,7 +355,11 @@ export function settleGames(
     }
   }
 
-  for (const { gameId } of games?.open ?? []) {
+  const claimedFirst = (games?.open ?? []).toSorted(
+    (one, two) =>
+      Number(two.gameId === world.tried?.gameId) - Number(one.gameId === world.tried?.gameId),
+  );
+  for (const { gameId } of claimedFirst) {
     const current = () => games!.open.find((open) => open.gameId === gameId)!;
     const game = declared.find(({ id }) => id === current().game);
     // Its declaration is gone from the pack: nothing can judge it.
@@ -507,6 +528,7 @@ export function gamesView(
           invited: open.invited.map(named),
           // No game has turns yet (issue 1990 and its sides): nobody's is it.
           turn: null,
+          ...(game.tests && { tests: game.tests }),
           ...(game.score && {
             score: {
               name: game.score.name,
@@ -559,4 +581,13 @@ export function gamesView(
   };
 }
 
-export const gamesFamily: VisitorFamily<"games"> = { id: "games" };
+export const gamesFamily: VisitorFamily<"games"> = {
+  id: "games",
+  lengths: {
+    "game-start": 0,
+    "game-invite": 0,
+    "game-join": 0,
+    "game-give-up": 0,
+    "game-agree": 0,
+  },
+};

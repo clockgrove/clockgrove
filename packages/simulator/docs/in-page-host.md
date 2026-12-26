@@ -63,7 +63,7 @@ in memory, rather than restoring a world after the page closes.
 
 ## Scripted Talk
 
-`await host.talk({ actorId: "fixture.keeper", text: "Hello" })` returns `{ text }` using the
+`await host.talk({ actorId: "fixture.keeper", text: "Hello" })` returns `{ text, sources? }` using the
 same scripted fixture wording as the runtime. A live cognitive pack actor's Personality supplies its
 communication style. The optional `messageCount` is the positive safe-integer count of player messages
 in the caller's conversation, including this one; it defaults to one. For example, supply
@@ -72,10 +72,13 @@ The caller owns progress; no session, transcript or count is retained by the hos
 the runtime's 1024-octet text bound.
 
 Authored `scriptedConversationLines` take precedence: an exact matching line answers the input,
-otherwise the first line answers it. Without authored lines, questions ending in `?`, except inputs
+otherwise the first line answers it. What a line says of the world has
+[its author as its source](../../../docs/protocols/answer-grounding.md#how-a-speaker-knows) in `sources`, and "How do you know?" says so. Without authored lines, questions ending in `?`, except inputs
 whose trimmed text starts with `fixture:`, use an actor's authored disclosure policy and model-free
 admitted-memory answer, met by its [regard](../../kernel/docs/deeds.md#regard) for an optional `from`, including `I don't know.` when no memories are admitted. Remaining inputs
-use the styled count reply (so `fixture:snack?` bypasses memory disclosure). The host executes no
+use the styled count reply. Each memory it answers with names
+[its source](../../../docs/protocols/answer-grounding.md#how-a-speaker-knows), in the words and in `sources`; "How do you know?" gives the sources of
+what the actor last told the same `from`. `fixture:snack?` bypasses memory disclosure. The host executes no
 fixture tool or command directives and calls no model.
 
 Direct Talk uses English Snowball stemming and accessible direct episodes independently of

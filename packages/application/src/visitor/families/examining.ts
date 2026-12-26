@@ -1,0 +1,151 @@
+import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
+import {
+  examineThing,
+  examiningWitnesses,
+  perceiveVisitorSpeech,
+  type SpeechSource,
+  validSpeechText,
+  visitorDark,
+} from "@clockgrove/kernel";
+import type { StoredEvent } from "../../journal-reader.js";
+import { computePayloadHash } from "../../journal-verification.js";
+import { PartitionStateIntegrityError } from "../../partition-state.js";
+import { refused, withPerceptions } from "../act.js";
+import type { VisitorFamily } from "../family.js";
+import { offer } from "../offers.js";
+import { holdsOnly, isRecord, isStringArray, joined, textsIn } from "../reading.js";
+import { atRecordedTime } from "../recorded.js";
+import { witnessIds } from "../transitions.js";
+
+/** Looking closely at a thing: its plain facts, by the senses and know-how of whoever looks. */
+export const VISITOR_EXAMINE = "visitor.examine";
+export const VISITOR_EXAMINED = "visitor.examined";
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    examining: { readonly examine: { readonly target: string } };
+  }
+}
+
+/** That a player looked closely at a thing, and who saw it. What they learned is theirs alone. */
+export interface VisitorExamined {
+  readonly objectId: ObjectId;
+  readonly spaceId: SpaceId;
+  readonly witnesses: readonly string[];
+}
+
+export function decodeVisitorExamined(
+  event: Pick<StoredEvent, "payload" | "payloadHash"> | object,
+): VisitorExamined {
+  const { payload, payloadHash } = event as { payload?: unknown; payloadHash?: unknown };
+  if (
+    !isRecord(payload) ||
+    Object.keys(payload).length !== 3 ||
+    !isStringArray(payload.witnesses) ||
+    computePayloadHash(payload) !== payloadHash
+  )
+    throw new PartitionStateIntegrityError("malformed-document");
+  return {
+    objectId: decodeOpaqueId(payload.objectId, "ObjectId"),
+    spaceId: decodeOpaqueId(payload.spaceId, "SpaceId"),
+    witnesses: witnessIds(payload.witnesses),
+  };
+}
+
+/** Command and inspection surfaces never carry who saw it, nor the thing's own id. */
+export function examinedReceipt(event: StoredEvent): StoredEvent {
+  const payload = {};
+  return { ...event, payload, payloadHash: computePayloadHash(payload) };
+}
+
+/** Who perceives a recorded examination: those who saw it, each told which thing it was of. */
+const seenBy = (
+  { objectId, spaceId, witnesses }: VisitorExamined,
+  eventId: string,
+  commandId: string,
+): SpeechSource => ({
+  type: VISITOR_EXAMINED,
+  eventId,
+  commandId,
+  spaceId,
+  targetId: objectId,
+  observers: witnesses.map((observerId) => ({
+    observerId,
+    modality: "sight",
+    reasonCode: "space-contents",
+  })),
+});
+
+export const examiningFamily: VisitorFamily<"examining"> = {
+  id: "examining",
+  commands: [VISITOR_EXAMINE],
+  events: [VISITOR_EXAMINED],
+  perceivedEvents: [VISITOR_EXAMINED],
+  perceived: true,
+  decode({ payload }) {
+    const { target } = payload;
+    return holdsOnly(payload, "target") && validSpeechText(target)
+      ? joined({ examine: { target } })
+      : undefined;
+  },
+  offers: ({ things }) =>
+    things.length
+      ? [
+          {
+            ...offer(
+              { kind: "examine" },
+              "look closely",
+              VISITOR_EXAMINE,
+              {},
+              {
+                target: {
+                  kind: "one",
+                  needed: true,
+                  says: "the thing they look closely at",
+                  of: things.map(({ id, name }) => ({
+                    value: id,
+                    says: name,
+                    tells: `at ${name}`,
+                    gives: { target: id },
+                  })),
+                },
+              },
+            ),
+            hint: "to learn how a thing is, or read it",
+            everywhere: true,
+          },
+        ]
+      : [],
+  reads: ({ payload }) => ({ named: textsIn(payload) }),
+  run(act, { examine }) {
+    const { policy, installed, current, state, spaceId, personaId, senses, commandId } = act;
+    const facts = installed.facts && { facts: installed.facts };
+    const looked = examineThing({ ...policy, ...facts }, current, act, examine.target);
+    if (!looked.ok) return refused(looked);
+    const recorded: VisitorExamined = {
+      objectId: looked.objectId,
+      spaceId,
+      witnesses: examiningWitnesses(
+        state,
+        spaceId,
+        personaId,
+        visitorDark(policy, spaceId, state, senses),
+        act.perception?.policy,
+      ),
+    };
+    const append = act.append(VISITOR_EXAMINED, recorded, {
+      receipt: { examined: looked.examined },
+    });
+    const source = seenBy(recorded, append.events[0]!.eventId, commandId);
+    return withPerceptions(act, append, state, (perceivers, options) =>
+      perceiveVisitorSpeech(state, source, perceivers, options),
+    );
+  },
+  recover(event) {
+    const source = seenBy(decodeVisitorExamined(event), event.eventId, event.commandId);
+    return atRecordedTime(event, (state, policy, options) =>
+      perceiveVisitorSpeech(state, source, policy, options),
+    );
+  },
+  receipt: examinedReceipt,
+};

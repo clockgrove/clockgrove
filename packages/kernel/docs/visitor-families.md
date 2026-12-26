@@ -3,38 +3,46 @@
 What a visitor can do in a living world is a file per family of act (carrying, speech), so features
 merge side by side.
 
+[word-budget]: # (29)
+
 ## Where things are
 
 | File | What it holds |
 | --- | --- |
 | `packages/kernel/src/visitor/families/<id>.ts` | Its pure rules and refusals |
 | `packages/application/src/visitor/families/<id>.ts` | Its commands, reads, records and replay |
-| `families.ts` beside each | One line per family, sorted by the formatter |
-| `family.ts` beside each | What a family is |
-| The other files beside them | What families share |
-| `apps/runtime/src/guest-tools/families/<id>.ts` | What the guest tools show, say and ask of it, if anything |
+| `families.list.ts` beside each | Every file there: made by `scripts/source-lists.mjs`, never committed |
+| `family.ts` and the rest beside them | What a family is, and shares |
+| `apps/runtime/src/guest-tools/families/<id>.ts` | What guest tools show, say and ask, if anything |
 | `apps/runtime/src/visitor-looks/families/<id>.ts` | What it adds to a look, if anything |
+| `apps/runtime/test/guest-shared-words/<id>.ts` | Its words' case |
+| `apps/runtime/test/goldens/guest-mcp-surface/tools/<tool>/<id>.json` | Its recorded acts, if any, in `shared_commons` and in `play_act` |
 
-`act.ts` in the application is one act's locked state and the ways to answer it. The kernel's
-`things.ts` finds a thing by name, `knowledge.ts` holds what a visitor knows, and `scene.ts` reads out
-a scene. `world.ts`, `world-command.ts`, `visitor-command.ts` and
+The application's `act.ts` is one act's locked state and its answers. The kernel's
+`things.ts` finds things by name, `knowledge.ts` holds what a visitor knows, `scene.ts` reads out
+scenes. `world.ts`, `world-command.ts`, `visitor-command.ts` and
 `shared-play.ts` keep entry points and wiring.
+
+[word-budget]: # (148)
 
 ## Adding a family
 
 1. Write its file in both packages. Each adds the id to `VisitorFamilies` and exports `<id>Family`.
-   `sensing.ts` is a short pair to copy. `offers` lists its open acts for a
+   `sensing.ts` is a short pair. `offers` lists its open acts for a
    player's [own words](../../../docs/protocols/visitor-anchors.md), with `asks` for operands.
-2. Add its line to both lists. The compiler refuses a family that is not listed.
-3. Run `pnpm format`, which sorts them.
+   The kernel's gives [`lengths`](../../../docs/protocols/time-with-play.md).
+2. Give each event type its row, in
+   [a schema file of its own](../../domain/docs/sections.md#event-types).
 
 Families that share a command or event type, as commons, plots and trades do, are asked by `order`,
-then by id, never by place in the list.
+then by id.
+
+[word-budget]: # (78)
 
 ## What the check refuses
 
-`scripts/check-visitor-families.mjs`, part of `pnpm check`, names the file when a list and its
-directory differ, families share an id, a family is in one package only, a family reaches another
+`scripts/check-visitor-families.mjs`, part of `pnpm check`, names the file when it exports
+no family of its name, families share an id, a family is in one package only, a family reaches another
 or an entry file, or a rule goes into an entry file or a look's builder.
 
-[word-budget]: # (314)
+[word-budget]: # (52)

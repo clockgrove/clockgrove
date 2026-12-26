@@ -7,17 +7,21 @@ import type {
   WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
-  isCharacter,
+  characterHolder,
   movementCompletionTime,
   openExchanges,
+  personaHolder,
   relocated,
-  type WorldEntity,
   withContents,
 } from "@clockgrove/domain";
 import {
+  actingAs,
+  busyWith,
+  characterHere,
   climbDenial,
   giftDenial,
   heldByCharacter,
+  LATER_MS,
   mannerOf,
   namesThing,
   onLead,
@@ -27,12 +31,13 @@ import {
 } from "../characters.js";
 import { replayVisitorUse, visitorUseDenial, visitorUseLimit } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
+import { decideTeaching, tiredDenial } from "../know-how.js";
 import type { VisitorSenses } from "../knowledge.js";
+import { bearingDenial } from "../lifts.js";
 import { bodyKind, thingName } from "../loads.js";
 import type { AskedActKind, ObjectUse } from "../map.js";
 import { decideVisitorMobility } from "../mobility.js";
 import type { InstalledMap, MobilityAction, MobilityState, Visitor } from "../possessions.js";
-import { visitorTargetDenial } from "../reach.js";
 import { visitorItemById } from "../things.js";
 
 type Recipient = Extract<MobilityAction, { kind: "give" }>["recipient"];
@@ -41,6 +46,8 @@ type Recipient = Extract<MobilityAction, { kind: "give" }>["recipient"];
 export type AskedAct =
   | { readonly kind: "go"; readonly exit: string }
   | { readonly kind: "take" | "drop"; readonly objectId: ObjectId }
+  /** To teach whoever asks: the act of teaching itself, done by the character. */
+  | { readonly kind: "teach"; readonly knowHow: string }
   | { readonly kind: "give"; readonly objectId: ObjectId; readonly recipient: Recipient }
   | {
       readonly kind: "use";
@@ -48,24 +55,6 @@ export type AskedAct =
       readonly targetId: ObjectId;
       readonly use: ObjectUse;
     };
-
-/** Decision: who rests, or looks for food or water, goes five world minutes later. */
-export const LATER_MS = 300_000n;
-
-/** What a character is about that it finishes before it goes anywhere. */
-function busyWith({ movement, selectedAction }: WorldEntity): string | undefined {
-  if (movement?.status === "active") return "walking somewhere";
-  switch (selectedAction?.kind) {
-    case "rest":
-      return "resting";
-    case "seek-food":
-      return "looking for food";
-    case "seek-water":
-      return "looking for water";
-    default:
-      return undefined;
-  }
-}
 
 /** `senses` with what `from` has found out known to `to`. */
 const knownTo = (senses: VisitorSenses, from: WorldPersonaId, to: WorldPersonaId) => ({
@@ -83,6 +72,7 @@ const CANNOT: Readonly<Record<string, string>> = {
   absent: "does not see them here",
   "tool-unreachable": "has no such thing at hand",
   "target-unreachable": "cannot reach that",
+  "know-how": "does not know how to do that",
 };
 
 /**
@@ -105,22 +95,9 @@ export function decideAskedAct(
   const { personaId, spaceId, senses } = visitor;
   const refuse = <C extends string>(code: C, reason: string) =>
     ({ ok: false, code, reason }) as const;
-  const unseen = visitorTargetDenial(
-    policy,
-    state,
-    spaceId,
-    characterId,
-    senses && { personaId, senses },
-  );
-  if (unseen) return unseen;
-  const character = state.entities.find(({ objectId }) => objectId === characterId);
-  if (
-    !character ||
-    character.spaceId !== spaceId ||
-    !visitorItemById(policy, characterId) ||
-    !isCharacter(character)
-  )
-    return refuse("target-unreachable", "Choose a character or an animal here.");
+  const met = characterHere(policy, state, visitor, characterId);
+  if (!met.ok) return met;
+  const { character } = met;
   const who = personName(policy, characterId);
   const manner = mannerOf(policy, characterId);
   const declined = (reason: string) => refuse("declined", reason);
@@ -132,21 +109,36 @@ export function decideAskedAct(
   if (promised) return declined(promised);
   const busy = busyWith(character);
   if (busy && kind !== "go") return declined(`${who} is ${busy}, and will not do that now.`);
+  const person = characterHolder(characterId);
+  if (asked.kind === "teach") {
+    const taught = decideTeaching(
+      policy,
+      state,
+      { person, spaceId },
+      asked.knowHow,
+      personaHolder(personaId),
+    );
+    if (taught.ok) return { ok: true, outcome: "taught", events: taught.events } as const;
+    return refuse(
+      taught.code,
+      taught.code === "not-known"
+        ? `${who} does not know how to do that.`
+        : taught.code === "already-known"
+          ? "You already know that."
+          : taught.reason,
+    );
+  }
+  const bearing = bearingDenial(policy, state, characterId);
+  if (bearing) return declined(bearing);
+  const works = kind === "take" || (asked.kind === "use" && asked.use !== "consume");
+  if (works && tiredDenial(policy, state, person)) return unable(`${who} is too tired for that.`);
   // Whoever talks with someone else finishes that before it goes; the asker may send it from their own.
   const talks = openExchanges(state).filter(
     (exchange) => exchange.actorId === characterId && exchange.personaId !== personaId,
   );
 
   // The character acts as a persona of its own that holds what it holds, under the asker's rules.
-  const self = characterId as string as WorldPersonaId;
-  const theirs: MobilityState = {
-    state,
-    possessions: possessions.map((held) =>
-      held.holder.kind === "character" && held.holder.objectId === characterId
-        ? { ...held, holder: { kind: "persona", personaId: self } }
-        : held,
-    ),
-  };
+  const { self, theirs } = actingAs(current, characterId);
   const mover: Visitor = {
     ...visitor,
     personaId: self,
@@ -154,7 +146,7 @@ export function decideAskedAct(
     asked: { by: personaId, body: bodyKind(character) },
   };
   const cannot = ({ code, reason }: { readonly code: string; readonly reason: string }) =>
-    code === "policy-denied"
+    code === "policy-denied" || code === "not-yours"
       ? refuse(code, reason)
       : unable(`${who} ${CANNOT[code] ?? "cannot do that here"}.`);
   const back = (list: MobilityState["possessions"]): MobilityState["possessions"] =>
@@ -233,7 +225,13 @@ export function decideAskedAct(
     const limit = visitorUseLimit(
       policy,
       theirs,
-      { personaId: self, spaceId, ...(senses && { senses: knownTo(senses, personaId, self) }) },
+      {
+        personaId: self,
+        person,
+        spaceId,
+        asked: { by: personaId },
+        ...(senses && { senses: knownTo(senses, personaId, self) }),
+      },
       { toolId, targetId, use },
       eventId,
     );
@@ -289,4 +287,4 @@ declare module "../family.js" {
   }
 }
 
-export const askingFamily: VisitorFamily<"asking"> = { id: "asking" };
+export const askingFamily: VisitorFamily<"asking"> = { id: "asking", lengths: { ask: 0 } };

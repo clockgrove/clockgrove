@@ -1,3 +1,5 @@
+// package-export: *
+
 export {
   lifecycleChildId,
   lifecycleScheduleId,

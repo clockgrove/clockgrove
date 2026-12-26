@@ -32,10 +32,12 @@ import worker, {
   guestGazette,
   guestMcpCharge,
   injectRuntimeComposition,
+  newsKeys,
   ActorAgentDO as ProductionActorAgentDO,
   IngestionWorkflow as ProductionIngestionWorkflow,
   McpOperatorDO as ProductionMcpOperatorDO,
   type RuntimeEnvironment,
+  signalNews,
   syncMediaDesk,
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
@@ -332,8 +334,13 @@ const ledgerReads = new Set([
 
 export default {
   ...worker,
-  /** Nothing fires a cron here: `world.ts` runs this to catch up with the world's media desk. */
-  scheduled: (_controller: unknown, env: LocalEnvironment) => syncMediaDesk(env),
+  /** Nothing fires a cron here: `world.ts` runs this for the world's media desk and signals of news. */
+  async scheduled(_controller: unknown, env: LocalEnvironment) {
+    await compose(env);
+    const [desk, news] = await Promise.allSettled([syncMediaDesk(env), signalNews(env)]);
+    for (const { status, reason } of [desk, news] as PromiseRejectedResult[])
+      if (status === "rejected") throw reason;
+  },
   async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
     const { pathname, searchParams } = new URL(request.url);
     const spend = pathname === "/v1/runtime/spend" ? env.LOCAL_SPEND : undefined;
@@ -411,6 +418,7 @@ export default {
               games: (inner: Request) => games.fetch(inner),
               runtime: (inner: Request) => worker.fetch(inner, runtimeEnv),
               retrySecret: env.RUNTIME_SIGNING_SECRET,
+              newsKeys: newsKeys(env),
               charge: guestMcpCharge(runtimeEnv),
               gazette: guestGazette(runtimeEnv),
               citations: guestCitations(runtimeEnv),

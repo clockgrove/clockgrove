@@ -1,6 +1,6 @@
 {
   "name": "play_games",
-  "description": "The games of this world. `playing`: each game the player is in, with its players, whose go it is (`turn`, null when it has none), its score and `endsWhen`, everything that would end it and what that is for whoever brings it about (`result`) and the others. `ended`: how their past games ended. `invitations`: the games they may join. `mayStart`: the games players start. `over`: the game whose ending stopped this world, if one did. Start, join or leave a game with play_act.",
+  "description": "The games of this world. `playing`: each game the player is in, with its players, whose go it is (`turn`, null when it has none), its score, its `tests` of skill (the act `try`) if it has any, and `endsWhen`, everything that would end it and what that is for whoever brings it about (`result`) and the others. `ended`: how their past games ended. `invitations`: the games they may join. `mayStart`: the games players start. `over`: the game whose ending stopped this world, if one did. Start, join or leave a game with play_act.",
   "inputSchema": {
     "type": "object",
     "properties": {
