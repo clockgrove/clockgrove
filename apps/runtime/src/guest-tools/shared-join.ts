@@ -14,7 +14,20 @@ export async function join(shared: SharedPlay, resume?: string, allowSkip?: bool
       : await required("games", GUEST_PATH, resume);
   const token = resume ?? String(identity.token);
   const scope = sharedScope(identity.scope);
-  const admitted = await required("runtime", GUEST_JOIN_ROUTE, token, scope);
+  const admitted = await required("runtime", GUEST_JOIN_ROUTE, token, scope).catch(
+    async (error) => {
+      // Guest admission deliberately hides a private world's entry rule. On a return,
+      // ask the member route for the caller's own removal notice before reporting it.
+      if (resume && shared.refusalOf(error)?.error === "guests-not-shared") {
+        try {
+          await shared.observe("/v1/runtime/visitors/context", token, scope, { revision: false });
+        } catch (notice) {
+          if (shared.refusalOf(notice)?.error === "player-removed") throw notice;
+        }
+      }
+      throw error;
+    },
+  );
   try {
     await charge(token);
     const joined = await command(
