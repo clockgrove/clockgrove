@@ -27,6 +27,14 @@ and the words it is told in, so a later pack never rewrites it.
 
 [word-budget]: # (161)
 
+## Knowledge after play
+
+Set `revealKnowledge: true` on a game to allow its players to review character knowledge after any
+ending, including agreement and giving up. The default is off. The start fact records the opt-in.
+Only games that reached their minimum player count carry it into the ending.
+
+[word-budget]: # (55)
+
 ## An ending in the world
 
 An ending is heard as words said aloud are, in the game's place or wherever its players stand. A character

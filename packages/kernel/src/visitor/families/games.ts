@@ -388,6 +388,7 @@ export function settleGames(
     );
     record({
       action: "game-ended",
+      ...(open.revealKnowledge && open.since !== undefined && { revealKnowledge: true as const }),
       ...(carryover && { carryover }),
       gameId: open.gameId,
       game: game.id,
