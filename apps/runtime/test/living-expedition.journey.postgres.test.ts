@@ -32,6 +32,7 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
       for (const refill of [false, true]) {
         const start = await call("play_start");
         expect(start).toMatchObject({ error: false, value: { time: { moves: "play" } } });
+        expect(start.value.may.act).toContainEqual({ kind: "light" });
         const { token, personaId, invitation } = start.value;
         const scope = await guestScope(world.origin, token);
         const who = { token, personaId };

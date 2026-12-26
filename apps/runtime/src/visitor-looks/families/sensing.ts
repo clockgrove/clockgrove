@@ -4,6 +4,7 @@ import type { WorldState } from "@clockgrove/domain";
 import {
   burningSpaces,
   type HeardSound,
+  hasVisitorLights,
   heardStandingSounds,
   standingSoundHeard,
   usesVisitorSenses,
@@ -11,7 +12,7 @@ import {
 } from "@clockgrove/kernel";
 import { type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
 import { readVisitorTurn } from "../../visitor-turn.js";
-import type { LookFamily } from "../family.js";
+import { actsOf, type LookFamily } from "../family.js";
 import { peopleHere } from "../people.js";
 
 declare module "../family.js" {
@@ -80,6 +81,8 @@ function heardIn(
 
 export const sensingLookFamily: LookFamily<"sensing"> = {
   id: "sensing",
+  acts: ({ installed: { policy } }) =>
+    hasVisitorLights(policy) ? actsOf("light", "extinguish") : [],
   glanced: ({ observer }) => observer.senses.burning,
   reads: { visitorTurn: (read) => readVisitorTurn(read) },
   looks: [

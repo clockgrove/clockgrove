@@ -232,7 +232,7 @@ phrase or route, listeners hear the description alone.
 ## Conditions on state changes
 
 The optional `stateConditions` array can contain one row per visitor entity and
-destination state (`found`, `marked`, `broken`, `opened` or `consumed`). For example,
+destination state (`picked-up`, `found`, `marked`, `broken`, `opened` or `consumed`). For example,
 a hidden object can require darkness and a sound before a visitor can find it.
 
 ```json
@@ -251,7 +251,8 @@ the time of the change. Set `dark` to true for darkness or false for light in
 the acting visitor's room. A `soundId` must name a standing sound whose source
 must still exist and whose sound must be unsilenced.
 
-If supplied, `actions` accepts any one of a nonempty list of distinct actions
+For `picked-up`, omit `actions`. The condition applies when taking a loose object.
+For other states, `actions` accepts any one of a nonempty list of distinct actions
 from `listen`, `touch`, `strike`, `pry`, `open`, `consume` and `referee`. A referee
 blow counts as `strike`. Conditions preserve existing object permissions.
 The `found` state belongs to the individual visitor and requires `discoverBy`.
@@ -567,8 +568,8 @@ piece: "7C", pile: "meld"}` while that player's card remains there.
 ## Single-player game
 
 The visitor policy can include a `game` ([what a game is](../../../docs/world-and-play.md#game)) for [private play](../../simulator/docs/private-game.md).
-For a retrieval game, supply `expedition` inside `game`, and optionally `characters` and `fire`. See the
-[fixture policy](../../simulator/test/fixtures/expedition/resources/policies/visitors.json).
+For retrieval, see the [living game](../../simulator/test/fixtures/expedition/resources/policies/visitors.json).
+The old engine accepts `expedition` inside `game`, optionally with `characters` and `fire`.
 Name two distinct entities (`lightId`, `treasureId`) and two distinct spaces
 (`source`, `hazard`). Return the treasure to the entry space to win. The light
 and reservoir each hold `capacity` units (1–6 to bound exhaustive search).

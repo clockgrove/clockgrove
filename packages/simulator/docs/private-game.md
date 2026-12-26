@@ -1079,9 +1079,25 @@ there, if any: a forcing it only heard gains that height.
 
 ## Play the humming stone cave
 
-Use the [fixture pack](../test/fixtures/expedition/manifest.json) to create a private
-world as above. For a policy with `game.expedition`, use the issuer to open its expedition
-instead of an ordinary session. Give each visitor a separate game.
+The [Expedition fixture](../test/fixtures/expedition/manifest.json) uses [private world play](../../../docs/protocols/mcp/guest-play.md).
+Take the lantern, walk through mouth, seep, stairs and ledge, light it, enter the gallery,
+take the stone and retrace the route. The following changes apply to both winning walks.
+
+- `play_start` returns a token and invitation. A companion can share the win. The bearer scores
+  the point on arriving home. Read the result in `play_games`.
+- `go` and `carry` replace move and pickup. Each walk, pickup and lighting takes one minute.
+  The shared clock burns one measure per minute while lit. Read oil in `look.counted` in place
+  of `lightLeft` and low or empty sound cues.
+- On the longer route, wait with `sleep` for one minute at a time. Darkness refuses pickup as
+  `state-condition`. Refill at the seep with `amount-join` from `cave.oil` into `cave.lantern`.
+  The six spare measures are a finite supply.
+- Body exhaustion replaces the gallery exposure counter and air warnings. At zero health the
+  [fatal act](../../../docs/protocols/visitor-anchors.md) requires the player's explicit agreement
+  and the stored warning ID. Repeating a move gives no consent.
+
+### Old engine tests
+
+For an engine test with `game.expedition`, use the issuer to open its expedition.
 
 ```ts
 const expedition = world.expedition(issuer);
@@ -1143,7 +1159,7 @@ a separate game from it, so never accept visitor-supplied history as authority.
 
 ## Expedition winnability
 
-`pack winnability --pack packages/simulator/test/fixtures/expedition` checks the same seeded game. It explores every
+The old engine test runs `pack winnability` on its own generated map. It explores every
 reachable physical position, accepting every fatal turn. Cancelling, undoing and restoring
 only revisit positions. The check follows edges backwards from wins to verify that every
 position, including every return to the hut after death, has a route to victory.

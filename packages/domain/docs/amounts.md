@@ -59,7 +59,9 @@ kind. These are new, each by whole units:
 A [declared process](ecology.md#declared-process-inventory-causes) may take a turn of `amount.settle`:
 `{schemaVersion: 1, objectId, kind, change: "make" | "use", quantity, perObjectId?, when?}`. `quantity`
 is for each unit of `perObjectId` when it is given, such as a ration for each soldier. `when:
-{phases?, temperatures?}` leaves out turns at other times. A rule takes what there is, and
+{phases?, temperatures?, burning?}` limits turns to those conditions. With `burning: true`,
+the holder must be lit. A `use` rule spends its fuel, recording `extinguish: true` when the last
+unit goes. The light stays out until refuelled and lit again. A rule takes what there is, and
 `amount.settled.short` says how much was lacking. Only the process itself may send the command, at its
 own time, so a month settled at once equals one lived through.
 
