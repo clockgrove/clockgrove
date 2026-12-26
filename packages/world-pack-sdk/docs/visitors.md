@@ -823,6 +823,13 @@ other up. The simulator's [structures](../../simulator/docs/structures.md) settl
 - `bears` is the load in grams it bears on top of its own `mass` fact, a nonnegative
   integer.
 
+In a living world, add `"build": { "site": "yard", "interior": "barn" }` to
+each part that starts loose. Both are listed spaces. The interior must differ
+from the site and the entry space. Give it ordinary ways in and out. A grounded
+part can serve as a footing, a post rests on it, a beam rests on posts and
+floorboards rest on the beam. Set the beam's `people` fact to 4 for a four-person
+lift. See [placing parts](../../kernel/docs/breakage.md#placing-parts).
+
 Faults refuse the pack with `INVALID_POLICY` at the field.
 
 ### Know-how
