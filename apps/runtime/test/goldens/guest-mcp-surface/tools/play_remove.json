@@ -1,0 +1,25 @@
+{
+  "name": "play_remove",
+  "description": "Remove another player by their id in play_look. Only the person who started the world, or the owner in a town, can do this. They leave what they held behind. Existing invitations stop working. Returns {removed: true}.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "personId": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "token",
+      "personId"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

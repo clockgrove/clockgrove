@@ -121,7 +121,7 @@ import { withGameWritings } from "./game-carryover.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
-import { type ReplayBudget, sceneHistory } from "./scene-perception-history.js";
+import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
 import { describeTradeLapse, tradeSideWords } from "./scene-trades.js";
@@ -390,7 +390,7 @@ function describeSound(
 const HOLDING = "holding";
 export const HOLDING_ALONE = "holding-alone";
 /** The category of a sealed round that waits for its reader, which is their turn. */
-export const ROUND_TURN = "turn";
+const ROUND_TURN = "turn";
 const ROUND = "round";
 /** What came of the reader's own orders. A guest reads its category without the mark: `round`. */
 export const ROUND_ALONE = "round-alone";
@@ -1066,6 +1066,42 @@ export async function readScenePerceptions(
       event.attribution.personaId === personaId &&
       event.attribution.worldMembershipId === worldMembershipId;
     const spaceId = anchorIn(at);
+    // Seat notices belong to the player even while their body is stepped out.
+    const opening = event.type === VISITOR_COMMONS && turnOpening(event.payload);
+    if (opening) {
+      if (opening.turn.holder && samePerson(identity, opening.turn.holder))
+        await emit(event.partitionSequence, event, "turn", {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-turn@1",
+          reasonCode: "space-contents",
+          modality: "sound",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: `It is your turn in ${opening.gameId}.`,
+        });
+      continue;
+    }
+    if (event.type === VISITOR_COMMONS || event.type === VISITOR_HOLDING) {
+      const round = describeRound(event, visitors?.games, at, identity);
+      if (round) {
+        await emit(event.partitionSequence, event, round.category, {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-round@1",
+          reasonCode: round.category === ROUND_ALONE ? "direct-target" : "space-contents",
+          modality: "sound",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: round.text,
+        });
+        continue;
+      }
+    }
     // A guest who left perceives nothing until they join again.
     if (request.after !== undefined && placeIn(at) === null && !ownVisit) continue;
     if (request.notebook && !placeIn(at)) continue;
@@ -1212,24 +1248,6 @@ export async function readScenePerceptions(
               }),
       });
       continue;
-    }
-    if (event.type === VISITOR_COMMONS || event.type === VISITOR_HOLDING) {
-      const round = describeRound(event, visitors?.games, at, identity);
-      if (round) {
-        await emit(event.partitionSequence, event, round.category, {
-          protocolVersion: 1,
-          type: "perception",
-          cursor: position(event.partitionSequence),
-          resolverVersion: "visitor-round@1",
-          reasonCode: round.category === ROUND_ALONE ? "direct-target" : "space-contents",
-          modality: "sound",
-          simulationTime: event.simulationTime,
-          spaceId,
-          detailLevel: "full",
-          description: round.text,
-        });
-        continue;
-      }
     }
     if (event.type === VISITOR_COMMONS) {
       // An ending is told aloud where its game was played; its own players hear it like anyone there.

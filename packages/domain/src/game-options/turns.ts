@@ -33,7 +33,13 @@ interface Character {
 type TurnEnd = { readonly count: number } | { readonly act: string };
 type Phase = { readonly id: string } & (
   | { readonly rule: "free"; readonly end?: TurnEnd }
-  | { readonly rule: "ordered"; readonly end: TurnEnd }
+  | {
+      readonly rule: "ordered";
+      readonly end: TurnEnd;
+      readonly first?: number;
+      readonly deadlineMs?: number;
+      readonly onTimeout?: "pass" | "advance";
+    }
   | {
       readonly rule: "together";
       readonly lengthMs: number;
@@ -60,6 +66,7 @@ const progress = z.strictObject({
 const wall = z.string().regex(/^[0-9]+$/u);
 const turn = z.strictObject({
   phase: id,
+  holder: z.strictObject(personFields).optional(),
   seats: z.array(progress).max(MAX_GAME_PLAYERS),
   deadline: wall.optional(),
   /** The number of the game's latest sealed round. */
@@ -88,6 +95,7 @@ declare module "../games.js" {
     pass: { readonly action: "game-pass" };
     turn: {
       readonly action: "game-turn";
+      readonly beginsTurn?: true;
       readonly turn: z.infer<typeof turn>;
       /** What the players' accounts say of it: a sealed round opened, or its reminder is due. */
       readonly news?: "opened" | "reminder";
@@ -108,7 +116,7 @@ const CODE = "INVALID_POLICY";
 // One round can earn at most the longest visitor wait, a day of world work.
 const DAY_MS = 86_400_000;
 
-function readPhases(input: GameInput, value: unknown, acts: readonly string[]) {
+function readPhases(input: GameInput, value: unknown, acts: readonly string[], minimum: number) {
   const { at, each, record, oneOf, isRecord, told, whole, distinct, fail } = input;
   const path = `${at}.turns.phases`;
   function ending(raw: unknown, field: string): TurnEnd {
@@ -128,8 +136,21 @@ function readPhases(input: GameInput, value: unknown, acts: readonly string[]) {
     ]);
     const common = ["id", "rule"];
     if (rule === "ordered") {
-      const row = record(raw, field, [...common, "end"]);
-      return { id: told(row.id, `${field}.id`), rule, end: ending(row.end, `${field}.end`) };
+      const row = record(raw, field, [...common, "end"], ["first", "deadlineMs", "onTimeout"]);
+      if (row.onTimeout !== undefined && row.deadlineMs === undefined)
+        fail(CODE, field + ".deadlineMs", "expected a deadline for the timeout");
+      return {
+        id: told(row.id, field + ".id"),
+        rule,
+        end: ending(row.end, field + ".end"),
+        ...(row.first !== undefined && { first: whole(row.first, field + ".first", 1, minimum) }),
+        ...(row.deadlineMs !== undefined && {
+          deadlineMs: whole(row.deadlineMs, field + ".deadlineMs", 1),
+        }),
+        ...(row.onTimeout !== undefined && {
+          onTimeout: oneOf(row.onTimeout, field + ".onTimeout", ["pass", "advance"]),
+        }),
+      };
     }
     const shared = [...common, "lengthMs", "advance"];
     const row =
@@ -184,12 +205,18 @@ export function gamePhase(game: GameDeclaration, open: OpenGame) {
 }
 
 // package-export
-export function nextPlayer(open: OpenGame) {
-  return open.players.find(
-    (player) =>
-      player.status === "playing" &&
-      !open.turn?.seats.some((seat) => samePerson(seat, player) && seat.done),
-  );
+export function nextPlayer(open: OpenGame, first = 1) {
+  const { players, turn } = open;
+  const eligible = (player: (typeof players)[number]) =>
+    player.status === "playing" &&
+    !turn?.seats.some((seat) => samePerson(seat, player) && seat.done);
+  // Joining or losing another seat must never interrupt a turn in progress.
+  const holder = turn?.holder;
+  const current =
+    holder && players.find((player) => samePerson(player, holder) && eligible(player));
+  if (current) return current;
+  const start = first <= players.length ? first - 1 : 0;
+  return [...players.slice(start), ...players.slice(0, start)].find(eligible);
 }
 
 // package-export
@@ -208,7 +235,7 @@ export function turnRefusal(
       reason: "This round takes its orders in secret and settles them together. Give yours for it.",
     };
   if (phase.rule === "ordered") {
-    const next = nextPlayer(open);
+    const next = nextPlayer(open, phase.first);
     if (next && !samePerson(next, who))
       return { code: "out-of-turn", reason: `It is ${next.personaId}'s turn.` };
   }
@@ -249,6 +276,7 @@ export const option: GameOption = {
       schema: z.strictObject({
         action: z.literal("game-turn"),
         ...person,
+        beginsTurn: z.literal(true).optional(),
         turn,
         news: z.enum(["opened", "reminder"]).optional(),
       }),
@@ -285,7 +313,7 @@ export const option: GameOption = {
         allocated.add(id);
         return id;
       });
-      const phases = readPhases(input, row.phases, acts);
+      const phases = readPhases(input, row.phases, acts, game.players.min);
       const turns = { acts, pieces: owned, leaveOnExit: row.leaveOnExit, phases };
       if (row.characters === undefined) return { turns };
       const seats = path + ".characters";

@@ -111,7 +111,7 @@ it("keeps a planted order out of every other guest's answers and tells each of t
   expect(bos.map(({ category, text, private: own }) => [category, text, own])).toEqual([
     ["round", closing, undefined],
     ["round", expect.stringContaining("You gave nothing for it."), true],
-    ["turn", waiting, undefined],
+    ["turn", waiting, true],
   ]);
   // What came of Ada's orders is theirs alone, and `why` names the closing that it came of.
   const came = expect.stringMatching(

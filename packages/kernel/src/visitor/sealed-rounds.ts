@@ -33,38 +33,23 @@ const waiting = (
       }
     : {};
 
-/** A phase as it begins. `idle` says that nobody gave anything in the sealed round before it. */
-function opening(phase: Phase, before: GameTurn | undefined, wallTime: WallTime, idle = false) {
-  const turn = { phase: phase.id, seats: [] };
-  const { round } = before ?? {};
-  if (phase.rule !== "sealed")
-    return {
-      turn: {
-        ...turn,
-        ...(phase.rule === "together" && waiting(phase, wallTime)),
-        ...(round && { round }),
-      },
-    };
+/** A sealed round as it opens. `idle` says that nobody gave anything in the one before it. */
+export function openRound(
+  phase: SealedPhase,
+  before: GameTurn | undefined,
+  wallTime: WallTime,
+  idle = false,
+) {
   return {
     turn: {
-      ...turn,
-      round: (round ?? 0) + 1,
+      phase: phase.id,
+      seats: [],
+      round: (before?.round ?? 0) + 1,
       waits: true as const,
       ...(idle ? { idle: true as const } : waiting(phase, wallTime)),
     },
     news: "opened" as const,
   };
-}
-
-/** The phase after `phase`, as it begins. */
-export function nextTurn(
-  { phases }: Turns,
-  phase: Phase,
-  before: GameTurn | undefined,
-  wallTime: WallTime,
-  idle = false,
-) {
-  return opening(phases[(phases.indexOf(phase) + 1) % phases.length]!, before, wallTime, idle);
 }
 
 const hasGiven = (open: OpenGame, who: GamePerson) =>
@@ -73,7 +58,7 @@ const hasGiven = (open: OpenGame, who: GamePerson) =>
 /**
  * What follows for a sealed round from an act or a tick: it opens, its reminder falls due, or it
  * closes. The world's own `world.game-deadline` alone settles a closed one (`game-closed`), after
- * which this goes on to the next phase and answers the time the round earned.
+ * which `settleTurn` goes on to the next phase.
  */
 export function settleRound(
   game: GameDeclaration,
@@ -82,25 +67,21 @@ export function settleRound(
   by: GamePerson,
   wallTime: WallTime,
   record: (fact: GameFact) => void,
-): number {
+): void {
   const { turn } = open;
   const turned = (next: { readonly turn: GameTurn; readonly news?: "opened" | "reminder" }) =>
     record({ action: "game-turn", gameId: open.gameId, ...personOf(by), ...next });
   if (!turn?.waits) {
-    if (!turn?.closed) {
-      turned(opening(phase, turn, wallTime));
-      return 0;
-    }
-    turned(nextTurn(game.turns!, phase, turn, wallTime, turn.seats.length === 0));
-    return phase.advance ? phase.lengthMs : 0;
+    turned(openRound(phase, turn, wallTime));
+    return;
   }
-  if (turn.closed) return 0;
+  if (turn.closed) return;
   const { remindAt, ...rest } = turn;
   const owing = orderers(game, open, phase).filter((who) => !hasGiven(open, who));
   if (!owing.length) {
     // The deadline is now, so the world's alarm settles it as soon as this act is kept.
     turned({ turn: { ...rest, closed: "everyone", deadline: String(wallTime?.() ?? 0n) } });
-    return 0;
+    return;
   }
   if (turn.deadline === undefined) {
     const begun = !turn.idle || turn.seats.length > 0 ? waiting(phase, wallTime) : {};
@@ -108,13 +89,13 @@ export function settleRound(
       const { idle: _idle, ...going } = turn;
       turned({ turn: { ...going, ...begun } });
     }
-    return 0;
+    return;
   }
   if (wallTime && wallTime() >= BigInt(turn.deadline))
     turned({ turn: { ...rest, closed: "time" } });
   else if (wallTime && remindAt !== undefined && wallTime() >= BigInt(remindAt))
     turned({ turn: rest, news: "reminder" });
-  return 0;
+  return;
 }
 
 /** Whether the world's own command settles this round now. */

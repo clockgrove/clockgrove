@@ -13,12 +13,14 @@ export const WORLD_MCP_OPERATION_TOOLS = [
   "world_start",
   "world_enter",
   "world_invite",
+  "play_remove",
 ] as const;
 /** A private world's tools, each by the route that does it. */
 const PRIVATE_WORLD_TOOLS = {
   world_start: "start",
   world_enter: "enter",
   world_invite: "invite",
+  play_remove: "remove",
 } as const;
 const privateWorldTool = (name: WorldMcpOperationTool) =>
   Object.hasOwn(PRIVATE_WORLD_TOOLS, name)

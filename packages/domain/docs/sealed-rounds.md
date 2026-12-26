@@ -67,6 +67,6 @@ player's own answers show them under `yours` with `private: true`.
 Afterwards players perceive that the round closed and what was chosen, and whatever their characters
 could perceive of the acts. Each alone is told what became of their own orders, also in `lastRound`.
 Each of these cites the closing as its cause. An opening or reminder is an entry of category `turn` in the
-account of whoever owes orders, and [news](../../../docs/protocols/world-news.md) of kind `turn`.
+account of whoever owes orders, marked private and told even while they are stepped out, and [news](../../../docs/protocols/world-news.md) of kind `turn`.
 
-[word-budget]: # (112)
+[word-budget]: # (122)

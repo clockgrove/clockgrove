@@ -83,7 +83,12 @@ export function playingGame(
         wallTime &&
         wallTime() >= BigInt(open.turn.deadline)
       )
-        return { code: "out-of-turn", reason: "The deadline for this round has passed." };
+        return {
+          code: "out-of-turn",
+          reason: open.turn.holder
+            ? `The deadline for ${open.turn.holder.personaId}'s turn has passed.`
+            : "The deadline for this round has passed.",
+        };
       const duration = visitorActLength(act.policy, kind);
       const denial = turnRefusal(game, open, act, duration);
       if (denial) return denial;

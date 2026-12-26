@@ -43,16 +43,16 @@ const residents = z.object({
 
 /**
  * The rules of the world `policies` are installed in; `forOne`, it was started for its keeper alone.
- * Skips are not built in the living path yet, so no pack has them.
  */
 export function worldNewsRules(policies: readonly unknown[], forOne: boolean): WorldNewsRules {
   const policy = visitorPolicyOf(policies);
   return {
+    turns:
+      policy?.games?.some((game) =>
+        game.turns?.phases.some(({ rule }) => rule === "ordered" || rule === "sealed"),
+      ) ?? false,
     others: policy !== undefined && !forOne && (policy.maximumPlayers ?? Infinity) > 1,
     residents: policies.some((value) => residents.safeParse(value).success),
-    turns:
-      policy?.games?.some((game) => game.turns?.phases.some(({ rule }) => rule === "sealed")) ===
-      true,
     lapses:
       policy !== undefined &&
       (policy.commons?.claims?.lapse ?? behaviorPolicyOf(policies)?.plots?.claims?.lapse) !==

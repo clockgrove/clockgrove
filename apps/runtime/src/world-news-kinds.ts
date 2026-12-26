@@ -13,7 +13,7 @@ export interface WorldNewsRules {
   readonly others?: boolean;
   /** Someone who lives there may act where a player can perceive it. */
   readonly residents?: boolean;
-  /** A game there takes orders in sealed rounds, which wait for its players. */
+  /** A game there has ordered turns or sealed rounds, which wait for its players. */
   readonly turns?: boolean;
   /** Time skips ahead only on every player's word. */
   readonly skips?: boolean;
@@ -24,7 +24,7 @@ export interface WorldNewsRules {
 interface NewsKindRule {
   readonly where: keyof WorldNewsRules;
   /**
-   * Time alone can bring it, so a private world stays awake for it. A round needs none of that: its
+   * Time alone can bring it, so a private world stays awake for it. A turn needs none of that: its
    * own deadline or reminder wakes the world.
    */
   readonly byTime?: true;
