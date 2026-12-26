@@ -217,7 +217,7 @@ function harmPath(
   const harms = HARMS[type] !== undefined || type === "trade.accept";
   if (!harms || !sharedWorld(state)) return undefined;
   return harmsOf(state, type, payload, actorOf(state, sender)).find(({ id, who, into }) => {
-    const theirs = withheldFrom(state, policy.ownership, id, who);
+    const theirs = withheldFrom(state, policy.ownership, id, who, sender.attribution);
     return theirs !== undefined && !goesBack(state, policy, theirs, into);
   })?.path;
 }

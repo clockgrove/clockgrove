@@ -8,6 +8,7 @@ import {
   claimTerm,
   commonsStanding,
   type GamesState,
+  onGameSide,
   sideHolding,
 } from "@clockgrove/domain";
 import { commonsVisitorMap, currentOption, empty, ownersOf } from "../commons-map.js";
@@ -147,12 +148,7 @@ function decide(
   const owns = (spaceId: string, who = personaId) => {
     const side = held(spaceId);
     if (!side) return ownersOf(commons, spaceId).includes(who);
-    return (
-      actor.games?.open
-        .find((one) => one.gameId === side.gameId)
-        ?.players.some((player) => player.sideId === side.sideId && player.personaId === who) ===
-      true
-    );
+    return onGameSide(actor.games, side, who, policy.gameActor);
   };
   if ((action.kind === "release" || action.kind === "share") && held(action.spaceId))
     return refuse("not-owner", "That place belongs to a side.");

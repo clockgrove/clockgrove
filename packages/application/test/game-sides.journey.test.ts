@@ -2,7 +2,12 @@
 // test-seconds: 2
 // test-claim: Shared property, side results and departure rules survive play and journal replay.
 import { createWorldState, ownerOf, sideHolding, withheldFrom } from "@clockgrove/domain";
-import { gamesView, serializeNamedRandomState, visitorsOf } from "@clockgrove/kernel";
+import {
+  decideCommons,
+  gamesView,
+  serializeNamedRandomState,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { scenarioInput, scenarios } from "../../kernel/test/weather-needs.scenario.js";
 import {
@@ -69,7 +74,7 @@ async function play(kind = "invite") {
       },
     ],
   };
-  const source = await lighthouseSource((policy) => ({ ...policy, games: [declared].flat() }));
+  const source = await lighthouseSource((policy) => ({ ...policy, games: [declared] }));
   const ports = { sha256: sha256Hex };
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
   if (!built.ok) throw new Error(JSON.stringify(built.error));
@@ -79,8 +84,8 @@ async function play(kind = "invite") {
   const path = "policies/visitors.json";
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
   const { bundle } = seeded.value;
-  const pack = behaviorPackOf(validated.value, bundle.artifact)!;
-  const behavior = pack;
+  const behavior = behaviorPackOf(validated.value, bundle.artifact)!;
+
   const live = new LivePartition({
     state: bundle.state,
     schedules: bundle.schedules,
@@ -165,13 +170,13 @@ async function play(kind = "invite") {
     expect(journal.reduce(replayVisitorEvent, createWorldState(bundle.state))).toEqual(
       live.document.state,
     );
-  return { send, commons, live, replay, view };
+  return { send, commons, live, replay, view, policy };
 }
 const refusal = ({ stableResult }: WorldCommandAppend) =>
   (stableResult as { refusal?: { code: string } }).refusal?.code;
 
 it("shares side holdings and awards the qualifying player's whole side", async () => {
-  const { send, live, replay } = await play();
+  const { send, live, replay, policy } = await play();
   const state = live.document.state;
   const title = { kind: "side", gameId, sideId: "north" };
   expect(sideHolding(state.games, "place", "beacon.hall")).toEqual(title);
@@ -183,6 +188,37 @@ it("shares side holdings and awards the qualifying player's whole side", async (
     } as never);
     expect(denied?.owner).toEqual(personaId === "cam" ? title : undefined);
   }
+  const build = (personaId: string) =>
+    decideCommons(
+      {
+        ...policy,
+        commons: {
+          claimable: ["beacon.hall"],
+          builderRoles: ["builder"],
+          residentRoles: ["resident"],
+          lots: ["lot"],
+          materials: [],
+          recipes: [],
+          settings: [],
+          quorum: 2,
+        },
+      },
+      undefined,
+      { personaId, roles: ["builder"], spaceId: "beacon.hall", games: state.games! },
+      { kind: "build", name: "Home", description: "A house.", exit: "in", returnExit: "out" },
+    );
+  expect(build("cam")).toMatchObject({ ok: false, code: "not-owner" });
+  expect(build("bo")).toMatchObject({
+    ok: true,
+    fact: { action: "build", fromSpaceId: "beacon.hall" },
+  });
+  expect(
+    withheldFrom(state, undefined, "beacon.desk", { kind: "persona", personaId: "ada" } as never, {
+      principalId: "other",
+      worldMembershipId: "other",
+      personaId: "ada",
+    })?.owner,
+  ).toEqual(title);
   expect(refusal(await send("visitor.use", strike, "cam"))).toBe("not-yours");
   expect((await send("visitor.use", strike, "bo")).outcome).toBe("committed");
   expect((await send("visitor.move", { exit: "north" })).outcome).toBe("committed");
@@ -226,7 +262,7 @@ it("holds a side closed or releases its property on dissolution", async () => {
       kind === "hold" ? "north" : undefined,
     );
     expect((await send("visitor.use", strike, "cam")).outcome).toBe(
-      kind === "hold" ? "refused" : "committed",
+      kind === "hold" ? "rejected" : "committed",
     );
     replay();
   }

@@ -205,6 +205,28 @@ export function sideHolding(games: GamesState | undefined, kind: "place" | "enti
   return undefined;
 }
 
+/** A command names a particular user of a persona. Physical holders alone can only name the persona. */
+export function onGameSide(
+  games: GamesState | undefined,
+  title: NonNullable<ReturnType<typeof sideHolding>>,
+  personaId: string,
+  actor?: Partial<GamePerson>,
+) {
+  return (
+    games?.open
+      .find((game) => game.gameId === title.gameId)
+      ?.players.some(
+        (player) =>
+          player.status === "playing" &&
+          player.sideId === title.sideId &&
+          player.personaId === personaId &&
+          (actor?.personaId !== personaId ||
+            (player.principalId === actor.principalId &&
+              player.worldMembershipId === actor.worldMembershipId)),
+      ) === true
+  );
+}
+
 export interface GamePlayer extends GameSeat {
   readonly status: "playing" | "gave-up";
   /** They agree to stop. */
@@ -599,26 +621,18 @@ export function applyGameFact(
       if (open.sides) {
         const players = open.players.filter((one) => one !== playing);
         const remaining = players.some((one) => one.sideId === playing.sideId);
-        const sides = open.sides.map((side) =>
-          side.id !== playing.sideId
-            ? side
-            : {
-                ...side,
-                departure: {
-                  personaId: playing.personaId,
-                  effect: remaining ? ("remaining" as const) : side.onAbandon.kind,
-                },
-              },
-        );
+        const side = open.sides.find((one) => one.id === playing.sideId);
+        if (!side) return refuse("sideId", "no such side");
+        const effect = remaining ? ("remaining" as const) : side.onAbandon.kind;
+        const departure = { personaId: playing.personaId, effect };
+        const sides = open.sides.map((one) => (one === side ? { ...side, departure } : one));
         return changed({
           players,
           sides,
-          invited: open.invited.filter(
-            (one) =>
-              remaining ||
-              one.sideId !== playing.sideId ||
-              sides.some((side) => side.id === one.sideId && side.onAbandon.kind === "invite"),
-          ),
+          invited:
+            effect === "hold" || effect === "dissolve"
+              ? open.invited.filter((one) => one.sideId !== side.id)
+              : open.invited,
         });
       }
       // Nothing is given up before play begins: whoever leaves makes room, unless nobody else is left.

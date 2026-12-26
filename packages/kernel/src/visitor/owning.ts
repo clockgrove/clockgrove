@@ -115,7 +115,7 @@ export function consentDenial(
     typeof to === "string" ? (ownerOf(state, ownership, to)?.owner ?? undefined) : to;
   const acting = doers(taker);
   for (const id of ids) {
-    const theirs = withheldFromDoers(state, ownership, id, acting);
+    const theirs = withheldFromDoers(state, ownership, id, acting, policy.gameActor);
     if (theirs === undefined) continue;
     const { owner } = theirs;
     if (receiver !== undefined) {
@@ -136,13 +136,13 @@ export function consentDenial(
 
 /** Whether `from` may not trade the thing away to `to`: it is a third's, who has not said they may. */
 export function keptFromTrade(
-  policy: Pick<VisitorMap, "consent" | "ownership"> | undefined,
+  policy: Pick<VisitorMap, "consent" | "ownership" | "gameActor"> | undefined,
   state: WorldState,
   id: string,
   from: Holder,
   to: Holder,
 ): boolean {
   if (policy?.consent === undefined) return false;
-  const theirs = withheldFrom(state, policy.ownership, id, from);
+  const theirs = withheldFrom(state, policy.ownership, id, from, policy.gameActor);
   return theirs !== undefined && !owns(state, policy.ownership, theirs.owner, to);
 }

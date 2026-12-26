@@ -15,7 +15,7 @@ import {
   withClaims,
 } from "./claims.js";
 import { entitiesInside, findEntity, withEntities } from "./entity-list.js";
-import { sideHolding } from "./games.js";
+import { type GamePerson, onGameSide, sideHolding } from "./games.js";
 import { type Holder, holderSchema } from "./visitor-body.js";
 import type { WorldBehaviorPolicy, WorldEntity, WorldState } from "./world.js";
 
@@ -228,19 +228,10 @@ export function owns(
   policy: OwnershipPolicy | undefined,
   owner: EffectiveOwner,
   who: Holder,
+  actor?: Partial<GamePerson>,
 ): boolean {
   if (owner.kind === "side")
-    return (
-      who.kind === "persona" &&
-      games?.open
-        .find((game) => game.gameId === owner.gameId)
-        ?.players.some(
-          (player) =>
-            player.status === "playing" &&
-            player.sideId === owner.sideId &&
-            player.personaId === who.personaId,
-        ) === true
-    );
+    return who.kind === "persona" && onGameSide(games, owner, who.personaId, actor);
   if (owner.kind !== "household") return owner.kind === who.kind && ownerId(owner) === ownerId(who);
   if (who.kind !== "character") return false;
   const { householdId } = owner;
@@ -269,12 +260,14 @@ export function withheldFrom(
   policy: OwnershipPolicy | undefined,
   thingId: string,
   who: Holder | null,
+  actor?: Partial<GamePerson>,
 ): (ThingOwner & { readonly owner: EffectiveOwner }) | undefined {
   const found = ownerOf(state, policy, thingId);
   if (found === undefined || found.owner === null) return undefined;
   const { owner, on } = found;
   if (found.by === "kept" && on === thingId) return undefined;
-  if (who !== null && (owns(state, policy, owner, who) || isAllowed(found, who))) return undefined;
+  if (who !== null && (owns(state, policy, owner, who, actor) || isAllowed(found, who)))
+    return undefined;
   const thing = findEntity(state.entities, thingId)!;
   if (!hasCharacter(thing) && policy?.open?.includes(thing.spaceId)) return undefined;
   return { ...found, owner };
@@ -289,9 +282,10 @@ export function withheldFromDoers(
   policy: OwnershipPolicy | undefined,
   thingId: string,
   doers: readonly Holder[],
+  actor?: Partial<GamePerson>,
 ): ReturnType<typeof withheldFrom> {
-  const [theirs] = doers.flatMap((who) => withheldFrom(state, policy, thingId, who) ?? []);
-  return theirs && !doers.some((who) => owns(state, policy, theirs.owner, who))
+  const [theirs] = doers.flatMap((who) => withheldFrom(state, policy, thingId, who, actor) ?? []);
+  return theirs && !doers.some((who) => owns(state, policy, theirs.owner, who, actor))
     ? theirs
     : undefined;
 }
@@ -329,7 +323,9 @@ export function passTo(
   by: OwnershipPass["by"],
 ): OwnershipPass {
   const term = owner?.kind === "persona" ? claimTerm(policy?.claims, "claim") : undefined;
-  const from = ownerOf({ entities: state.entities }, policy, objectId)?.owner ?? null;
+  const from = ownerOf(state, policy, objectId)?.owner ?? null;
+  if (from?.kind === "side")
+    throw new DomainValidationError("event.from", "a side title cannot be transferred");
   return { objectId, from, owner, by, ...(term && { term }) };
 }
 
