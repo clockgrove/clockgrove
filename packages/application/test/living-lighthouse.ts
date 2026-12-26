@@ -1,5 +1,4 @@
-export type Policy = ReturnType<typeof parseVisitorPolicy>;
-export import {decodeCanonicalNode,decodeOpaqueId} from "@clockgrove/contracts";
+import {decodeCanonicalNode,decodeOpaqueId} from "@clockgrove/contracts";
 
 import {
   createWorldState,
@@ -17,7 +16,7 @@ import {
   serializeNamedRandomState,
   visitorsOf,
 } from "@clockgrove/kernel";
-import { expect, it } from "vitest";
+import { expect } from "vitest";
 import {
   behaviorPackOf,
   createSimulatorPackPorts,
@@ -44,7 +43,8 @@ import {
 } from "../src/index.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
-const PLAYERS = {
+export type Policy = ReturnType<typeof parseVisitorPolicy>;
+export const PLAYERS = {
   ada: "visitor-person-1",
   ana: "visitor-person-1",
   bo: "visitor-person-2",
