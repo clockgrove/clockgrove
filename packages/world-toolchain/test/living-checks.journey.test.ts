@@ -144,6 +144,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
         ...policy,
         ...(scenario === "guest-loop" && {
           sharedGuests: true,
+          opening: "The lighthouse has gone dark.",
           presentation: { voice: "Keep it brief.", media: ["text"] },
         }),
         spaces: policy.spaces.map(({ denyEntry: _deny, ...s }) => ({

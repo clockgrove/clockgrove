@@ -61,6 +61,7 @@ export function playClocks(policy: VisitorPolicy, behavior: WorldBehaviorPolicy)
     "allowedMedia",
     "guestMedia",
     "presentation",
+    "opening",
     "narrator",
     "eventPhrasing",
     "gazette",
