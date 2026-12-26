@@ -17,6 +17,7 @@ The world alarm wakes for the earliest open deadline, even when time follows pla
 }
 ```
 
+A phase with rule `sealed` takes [orders in secret](sealed-rounds.md).
 A piece names a visitor entity or a private piece dealt in this game. Only one
 turn declaration can claim it and that game runs once at a time. Leaving on exit
 requires the game's `space`.
@@ -32,7 +33,7 @@ world keeps its deadline until play resumes.
 Only the sole game starting with the world in a pack with `time` set to `play`
 can declare `advance` true.
 
-[word-budget]: # (221)
+[word-budget]: # (232)
 
 ## Playing
 

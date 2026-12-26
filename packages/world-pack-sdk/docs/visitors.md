@@ -507,6 +507,7 @@ A condition, at most 128 in a game, is one of:
 | `player-holds-piece` | `piece` | the player holds that [piece](#holdings) unseen |
 | `score` | `atLeast` | the player has that score in this game |
 | `elapsed` | `ms` | the game, or for one that starts with the world the world, has run that long in world time |
+| `chosen` | `phase`, `option?`, `who?` | that [sealed round](../../domain/docs/sealed-rounds.md) last chose this option; with `who: "another"`, that another player won it |
 | `tried` | `test`, `result` | the player's client claimed that result for the act just done; only for `points` |
 | `all`, `any` | `of`, a list | every one, or some one, holds |
 | `not` | `of`, one | it does not hold |

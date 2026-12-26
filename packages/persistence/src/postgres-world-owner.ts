@@ -676,7 +676,7 @@ export class PostgreSqlWorldOwnerReader {
   }
 }
 
-// Project just the earliest wall deadline from header.state.games.open[*].turn.
+// Project just the earliest wall deadline or reminder from header.state.games.open[*].turn.
 // Other clock reads stay on the clock row and the indexed simulation schedule.
 const GAME_DEADLINE_SQL = `CASE WHEN timeline.kind <> 'branch' THEN (
   SELECT min((deadline #>> '{}')::bigint)::text FROM jsonb_path_query(state.document,
@@ -684,6 +684,6 @@ const GAME_DEADLINE_SQL = `CASE WHEN timeline.kind <> 'branch' THEN (
       ? (@[0] == "state")[1][1][*]
       ? (@[0] == "games")[1][1][*]
       ? (@[0] == "open")[1][1][*][1][*] ? (@[0] == "turn")[1][1][*]
-      ? (@[0] == "deadline")[1][1]'
+      ? (@[0] == "deadline" || @[0] == "remindAt")[1][1]'
   ) deadlines(deadline)
 ) END AS game_deadline,`;

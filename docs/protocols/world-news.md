@@ -25,13 +25,13 @@ A world offers a kind only where its rules let that happen while the player is a
 
 | Kind | Tells of | Offered where | Stale after |
 | --- | --- | --- | --- |
-| `turn` | It is your turn. | A game waits for whose go it is. | 72 h |
+| `turn` | It is your turn. | A game there takes orders in [sealed rounds](../../packages/domain/docs/sealed-rounds.md). | 72 h |
 | `skip` | The others wait for your word to skip ahead. | Time skips on every player's word. | 24 h |
 | `friend` | Someone you share the world with did something. | Its pack admits more than one player, and it was not started for one person. | 24 h |
 | `resident` | Someone who lives there said or did something where you are. | Its pack's perception policy names actors. | 24 h |
 | `claim` | A place you claimed is about to lapse. | Its pack says when an untended [claim](../../packages/domain/docs/claims.md) lapses. | 24 h |
 
-Turns and skips are not in the shared runtime yet, so no world offers those two today. Each rule, when it
+Skips are not in the shared runtime yet, so no world offers them today. The rule, when it
 lands, sets its field in `worldNewsRules` and adds where `news-signals.ts` reads its news.
 
 ## Where it is kept
@@ -87,5 +87,5 @@ addresses in it:
 A repeated or lost signal does no harm: the storyteller reads the member's account as it always does
 (`play_act` with `wait`, or [Visitor Events](mcp/visitor-events.md)), from its own position.
 
-`turn`, `resident` and `claim` can come with time alone. While someone with an address agreed to one of
+`resident` and `claim` can come with time alone. While someone with an address agreed to one of
 them and has signals left, a private world [does not rest](private-worlds.md#its-clock).

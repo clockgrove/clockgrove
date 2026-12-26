@@ -14,6 +14,7 @@ import {
   type RuntimeAuthorizationContext,
   replayBirth,
   replayVisitorEvent,
+  roundNewsOf,
   SET_PLACE_SPEED,
   type StoredEvent,
   snapshotCompatibility,
@@ -221,6 +222,7 @@ const isShown = ({ type, payload }: StoredEvent) =>
   (type === CLOCK_POLICY_CHANGED && (payload as { reason?: unknown }).reason === SET_PLACE_SPEED) ||
   (type === VISITOR_COMMONS &&
     (gameEndingOf(payload) !== undefined ||
+      roundNewsOf(payload) !== undefined ||
       heldToHeat(payload) !== undefined ||
       clashOf(payload) !== undefined)) ||
   (type === VISITOR_REFEREE && (payload as VisitorRefereePayload).effect.transition !== undefined);

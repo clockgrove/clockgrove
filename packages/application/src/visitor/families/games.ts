@@ -58,7 +58,7 @@ function sealing(by: GamePerson, action: GameAction): SealedFact | undefined {
     action.kind === "game-orders"
       ? { orders: sealedOrders(action.orders) }
       : action.kind === "game-choose"
-        ? { choice: action.choice }
+        ? { choice: action.option }
         : undefined;
   if (!given || !("round" in action)) return undefined;
   const { gameId, round } = action;
@@ -71,6 +71,18 @@ export function gameEndingOf(
 ): Extract<GameFact, { readonly action: "game-ended" }> | undefined {
   const fact = isRecord(payload) ? gameFactOf(payload.fact) : undefined;
   return fact?.action === "game-ended" ? fact : undefined;
+}
+
+/** What a recorded `visitor.commons` event tells the players of a sealed round, if it is one's. */
+export function roundNewsOf(
+  payload: unknown,
+):
+  | Extract<GameFact, { readonly action: "game-closed" }>
+  | (Extract<GameFact, { readonly action: "game-turn" }> & { readonly news: string })
+  | undefined {
+  const fact = isRecord(payload) ? gameFactOf(payload.fact) : undefined;
+  if (fact?.action === "game-closed") return fact;
+  return fact?.action === "game-turn" && fact.news ? { ...fact, news: fact.news } : undefined;
 }
 
 /** The visitor as the rules of the world's games read them. */
@@ -153,7 +165,7 @@ export const gamesFamily: VisitorFamily<"games"> = {
                 ...(phase.choose && phase.choose.by !== "bid" ? phase.choose.options : []).flatMap(
                   (option) =>
                     open(
-                      { kind: "game-choose", gameId, round, choice: option.id },
+                      { kind: "game-choose", gameId, round, option: option.id },
                       `choose ${option.name} in secret in ${told}`,
                     ),
                 ),

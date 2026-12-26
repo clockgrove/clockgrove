@@ -178,7 +178,10 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
       }
       const told = { ...personOf(who), round, by, outcomes: mine };
       const fact = { action: "round-told" as const, gameId: open.gameId, told };
-      events.push(holdingEvent(request, events, time, fact));
+      events.push({
+        ...holdingEvent(request, events, time, fact),
+        causationId: decodeOpaqueId(cause, "CausationId"),
+      });
       const games = applySealedFact(after.state.games, fact);
       after = { ...after, state: createWorldState({ ...after.state, games }) };
     }

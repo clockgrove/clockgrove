@@ -384,6 +384,14 @@ BEGIN
      CROSS JOIN LATERAL (SELECT statement_timestamp()
        - make_interval(days => CASE WHEN k.guest THEN r.guest_idle_days ELSE r.person_idle_days END) AS since) idle
      WHERE NOT k.waiting AND k.played_at <= idle.since
+       -- A sealed round that is open waits for its players, however long that is.
+       AND NOT EXISTS (SELECT FROM clockgrove.partition_states p
+         JOIN clockgrove.timelines l USING (tenant_id, world_id, timeline_id)
+        WHERE (p.tenant_id, p.world_id) = (k.tenant_id, k.world_id) AND l.kind <> 'branch'
+          AND jsonb_path_exists(p.document, 'strict $[1][*] ? (@[0] == "header")[1][1][*]
+            ? (@[0] == "state")[1][1][*] ? (@[0] == "games")[1][1][*]
+            ? (@[0] == "open")[1][1][*][1][*] ? (@[0] == "turn")[1][1][*] ? (@[0] == "waits")',
+            silent => true))
        AND NOT EXISTS (SELECT FROM clockgrove.moderation_cases m WHERE (m.tenant_id, m.world_id) = (k.tenant_id, k.world_id))
        AND NOT EXISTS (SELECT FROM clockgrove.principal_sanction_journal s WHERE (s.tenant_id, s.world_id) = (k.tenant_id, k.world_id))
      ORDER BY k.played_at LIMIT greatest(p_limit, 0) FOR UPDATE OF k SKIP LOCKED

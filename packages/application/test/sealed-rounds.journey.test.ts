@@ -69,8 +69,8 @@ async function table(phase: object, when: object = never, players = ["ada", "bo"
     world.act(who, "visitor.commons", { action: { gameId: "game-1", ...action } }, clock, at);
   const give = (who: Player, orders: object[], round = 1, at = NOW) =>
     act(who, { kind: "game-orders", round, orders }, at);
-  const choose = (who: Player, choice: string, round = 1) =>
-    act(who, { kind: "game-choose", round, choice });
+  const choose = (who: Player, option: string, round = 1) =>
+    act(who, { kind: "game-choose", round, option });
   const games = (who: Player) =>
     gamesView(world.policy.games, world.state().games, world.body(who)!, (id) => id);
   const view = (who: Player) => games(who).playing[0]!;

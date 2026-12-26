@@ -16,6 +16,7 @@ import {
   perceivedWords,
   placeSpeedPercent,
   placeSpeedWords,
+  roundNewsOf,
   type StoredEvent,
   VISITOR_COMMONS,
   VISITOR_EXAMINED,
@@ -44,10 +45,14 @@ import {
   clashOf,
   decodeHoldingFact,
   fixedPoint,
+  gamePhase,
   type Holder,
   heldToHeat,
+  orderers,
   personaHolder,
   samePerson,
+  sealedFactOf,
+  toldText,
   visitorKey,
   type WorldBehaviorPolicy,
   type WorldState,
@@ -384,6 +389,11 @@ function describeSound(
 /** The categories of a perception of pieces held unseen: what anyone there perceives, or one alone. */
 const HOLDING = "holding";
 export const HOLDING_ALONE = "holding-alone";
+/** The category of a sealed round that waits for its reader, which is their turn. */
+export const ROUND_TURN = "turn";
+const ROUND = "round";
+/** What came of the reader's own orders. A guest reads its category without the mark: `round`. */
+export const ROUND_ALONE = "round-alone";
 
 /** The scene protocol's limit on a caption, in UTF-16 units. */
 const CAPTION_LIMIT = 4096;
@@ -409,7 +419,7 @@ function describeHolding(
   spaceId: SpaceId,
   policy: VisitorMap | undefined,
 ) {
-  if (assignedStartOf(payload)) return undefined;
+  if (assignedStartOf(payload) || sealedFactOf(payload)) return undefined;
   const fact = decodeHoldingFact(payload);
   const the = (piece: string) => `the ${holdingPiece(policy?.holdings, fact, piece).name}`;
   if (fact.action === "returned" || fact.action === "cleared") return undefined;
@@ -457,6 +467,58 @@ function describeHolding(
     text: `${who} ${did} ${to} ${own ? the(fact.piece) : "something hidden"}.`,
     people,
   } as const;
+}
+
+/**
+ * What an event tells this visitor of a sealed round of a game they play: that it waits for them, why
+ * it closed and what was chosen, or, to them alone, what came of their own orders.
+ */
+function describeRound(
+  event: { readonly type: string; readonly payload?: unknown },
+  games: VisitorMap["games"],
+  state: WorldState,
+  reader: Parameters<typeof samePerson>[0],
+): { readonly category: string; readonly text: string } | undefined {
+  if (event.type === VISITOR_HOLDING) {
+    const fact = sealedFactOf(event.payload);
+    return fact?.action === "round-told" && samePerson(fact.told, reader)
+      ? { category: ROUND_ALONE, text: toldText(fact.told) }
+      : undefined;
+  }
+  const fact = roundNewsOf(event.payload);
+  const open = fact && state.games?.open.find(({ gameId }) => gameId === fact.gameId);
+  const game = games?.find(({ id }) => id === open?.game);
+  if (!open || !game) return undefined;
+  const phase = gamePhase(game, open);
+  if (
+    phase?.rule !== "sealed" ||
+    !open.players.some((one) => one.status === "playing" && samePerson(one, reader))
+  )
+    return undefined;
+  if (fact.action === "game-closed") {
+    const { round, by, chosen } = fact;
+    const told = (chosen?.results ?? []).map(({ name, by: who, amount }) => {
+      const whose =
+        who && samePerson(who, reader) ? "you" : who && publicVisitor(who.personaId).name;
+      if (amount !== undefined) return `${whose} won with a bid of ${amount}`;
+      return whose ? `${name} went to ${whose}` : `${name} was chosen`;
+    });
+    const came = !chosen ? "" : told.length ? ` ${told.join("; ")}.` : " Nothing was chosen.";
+    const why = by === "time" ? "its time was up" : "everyone's orders were in";
+    return { category: ROUND, text: `Round ${round} of ${game.name} closed: ${why}.${came}` };
+  }
+  const { turn, news } = fact;
+  const given = open.turn?.seats.some((seat) => samePerson(seat, reader));
+  if (given || !orderers(game, open, phase).some((one) => samePerson(one, reader)))
+    return undefined;
+  const until = turn.deadline
+    ? ` It closes at ${new Date(Number(turn.deadline)).toISOString().slice(0, 16).replace("T", " ")} UTC.`
+    : "";
+  const says =
+    news === "opened"
+      ? `Round ${turn.round} of ${game.name} is open and waits for your orders.`
+      : `Round ${turn.round} of ${game.name} still waits for your orders.`;
+  return { category: ROUND_TURN, text: `${says}${until}` };
 }
 
 /** The perception policy an installed pack declares, if it does. */
@@ -1150,6 +1212,24 @@ export async function readScenePerceptions(
               }),
       });
       continue;
+    }
+    if (event.type === VISITOR_COMMONS || event.type === VISITOR_HOLDING) {
+      const round = describeRound(event, visitors?.games, at, identity);
+      if (round) {
+        await emit(event.partitionSequence, event, round.category, {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-round@1",
+          reasonCode: round.category === ROUND_ALONE ? "direct-target" : "space-contents",
+          modality: "sound",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: round.text,
+        });
+        continue;
+      }
     }
     if (event.type === VISITOR_COMMONS) {
       // An ending is told aloud where its game was played; its own players hear it like anyone there.

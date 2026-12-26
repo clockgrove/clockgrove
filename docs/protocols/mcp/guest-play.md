@@ -138,7 +138,8 @@ say with a [private piece](../../../packages/domain/docs/private-holdings.md#act
 
 `play_games` answers with the player's [games](../../../packages/domain/docs/games.md#reading-and-acting):
 players, score, tests, what ends them, and whose [turn](../../../packages/domain/docs/game-turns.md#playing)
-it is. Acts start, join and leave one, `game-pass` passes the player's turn, and `try` reports a
+it is. Acts start, join and leave one, `game-pass` passes the player's turn, `game-orders`, `game-choose` and
+`game-withdraw` serve a [sealed round](../../../packages/domain/docs/sealed-rounds.md), and `try` reports a
 [test of skill](../../../packages/domain/docs/game-tests.md) that the player's app ran.
 
 When a [game opens knowledge](../../../packages/domain/docs/games.md#knowledge-after-play), its players get

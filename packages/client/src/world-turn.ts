@@ -139,6 +139,13 @@ export function worldPerceptions(
         ...(frame.reasonCode === "direct-target" && { private: true as const }),
         text: frame.description,
       };
+    // A sealed round: that it opened, closed or is due, or what came of this visitor's own orders.
+    if (frame.resolverVersion === "visitor-round@1")
+      return {
+        category: "round",
+        ...(frame.reasonCode === "direct-target" && { private: true as const }),
+        text: frame.description,
+      };
     const said = frame.detailLevel === "full" ? frame.speech : undefined;
     if (said === undefined) return { category: frame.modality, text: frame.description };
     const { kind, text, speakerPersonaId: id } = said;

@@ -1,5 +1,6 @@
-import { gameActs } from "@clockgrove/domain";
+import { gameActs, MAX_ROUND_ORDERS } from "@clockgrove/domain";
 import type { GuestFamily } from "../family.js";
+import { text } from "../schema.js";
 
 declare module "../family.js" {
   interface GuestFamilies {
@@ -30,8 +31,24 @@ export const gamesGuestFamily: GuestFamily<"games"> = {
         // The tool's fields are texts: an act of another shape is sent by a client that knows it.
         gameActs.flatMap(({ kind, fields, schema }) => (schema ? [] : [[kind, { fields }]])),
       ),
+      "game-orders": { fields: ["gameId", "round", "orders"] },
+      "game-choose": { fields: ["gameId", "round", "option"] },
+      "game-withdraw": { fields: ["gameId", "round"] },
+    },
+    schemas: {
+      round: { type: "integer", minimum: 1 },
+      orders: {
+        type: "array",
+        maxItems: MAX_ROUND_ORDERS,
+        items: {
+          type: "object",
+          properties: { type: text, payload: { type: "object" } },
+          required: ["type", "payload"],
+          additionalProperties: false,
+        },
+      },
     },
     description:
-      "; or play a game (`shared_games` lists them): start one (`game`), invite someone here to it (`gameId`, `personaId`), choose a side for either with optional `sideId`, join one you were invited to, pass your turn, use a listed `startId` to choose a start when starting or joining, give it up, or agree to stop, which ends it once everyone playing has agreed",
+      '; or play a game (`shared_games` lists them): start one (`game`), invite someone here to it (`gameId`, `personaId`), choose a side for either with optional `sideId`, join one you were invited to, pass your turn, use a listed `startId` to choose a start when starting or joining, give it up, or agree to stop, which ends it once everyone playing has agreed. Where its `turn` is a sealed round, nobody else learns what you give until everyone\'s settles together: give or change your orders with `game-orders` (`round`, and `orders` in the order you want them done, each an act this round takes as `{type, payload}`, such as `{type: "visitor.move", payload: {exit}}`; an empty list says you are done), your vote, bid or pick with `game-choose` (`option`: its id, or your bid in digits), or take it back with `game-withdraw`',
   },
 };

@@ -32,7 +32,7 @@ import {
 import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
 import { now, nowDate, toPlatform } from "./clock.js";
 import { OBSERVE_GRANT } from "./inspector.js";
-import { readScenePerceptions } from "./scene-perceptions.js";
+import { ROUND_TURN, readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import { openNewsAddress, resealNewsAddress, sendNews } from "./visitor-news.js";
 import { listed } from "./visitor-webhooks.js";
@@ -518,10 +518,15 @@ async function newsSince(
       ...(artifacts && { artifacts }),
       guestEvidence: {
         joined() {},
-        perceived(frame, _sequence, source, _category, _subject, said) {
+        perceived(frame, _sequence, source, category, _subject, said) {
           const { eventId, recordedAt, attribution } = source;
           if (recordedAt === undefined || attribution === undefined) return;
           const happenedAt = new Date(recordedAt);
+          // A round is the world's to open, whoever's act or alarm it opened with.
+          if (category === ROUND_TURN) {
+            found.push({ eventId, kind: "turn", happenedAt });
+            return;
+          }
           const resident =
             said !== undefined ||
             residents.has(attribution.effectiveActorId) ||

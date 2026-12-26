@@ -191,7 +191,8 @@ declare module "../game-option.js" {
       readonly kind: "game-choose";
       readonly gameId: string;
       readonly round: number;
-      readonly choice: string;
+      /** The option's id, or a bid in digits. */
+      readonly option: string;
     };
     withdraw: {
       readonly kind: "game-withdraw";
@@ -349,12 +350,12 @@ export const option: GameOption = {
     },
     {
       kind: "game-choose",
-      fields: ["gameId", "round", "choice"],
+      fields: ["gameId", "round", "option"],
       schema: z.strictObject({
         kind: z.literal("game-choose"),
         gameId: id,
         round,
-        choice: z.string().min(1).max(MAX_ORDER_LENGTH),
+        option: z.string().min(1).max(MAX_ORDER_LENGTH),
       }),
       decide(game, open, member, action) {
         if (action.kind !== "game-choose") throw new TypeError("expected a choice");
@@ -363,7 +364,7 @@ export const option: GameOption = {
         const phase = game.turns?.phases.find(({ id }) => id === open.turn!.phase);
         const choose = phase?.rule === "sealed" ? phase.choose : undefined;
         if (!choose) return refusal("orders-invalid", "This round asks for orders, not a choice.");
-        const { choice } = action;
+        const { option: choice } = action;
         if (choose.by === "bid") {
           if (!wholeBid.test(choice) || Number(choice) > choose.most)
             return refusal("orders-invalid", `Bid a whole number from 0 to ${choose.most}.`);
