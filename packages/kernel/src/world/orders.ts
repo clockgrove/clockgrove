@@ -19,11 +19,11 @@ import {
   withContents,
   withinLife,
 } from "@clockgrove/domain";
-import {destinationHeld} from "../visitor/fastenings.js";
+import { destinationHeld } from "../visitor/fastenings.js";
 import { tiredDenial, workDone } from "../visitor/know-how.js";
 import { movable } from "./belief-acts.js";
 import { needRoom } from "./executing.js";
-import type { OrderFacts,WorldKernelInput } from "./input.js";
+import type { OrderFacts, WorldKernelInput } from "./input.js";
 import { keptFromErrand } from "./ownership.js";
 import { active, children } from "./things.js";
 
@@ -68,7 +68,7 @@ export function orderStep(
   policy: Pick<WorldBehaviorPolicy, "ownership">,
   /** Whom the command being run moves itself, who goes nowhere else meanwhile. */
   mover: string | undefined,
- passages?:WorldKernelInput["passages"],
+  passages?: WorldKernelInput["passages"],
 ): OrderEventData {
   const at = order.nextAt;
   const { orderId, carrierId } = order;
@@ -101,7 +101,7 @@ export function orderStep(
   const way = order.stage === "out" ? order.out : order.back;
   const stop = way[order.reached];
   if (stop !== undefined) {
-    if(destinationHeld(passages,state,room,stop.spaceId))return held("shut-in");
+    if (destinationHeld(passages, state, room, stop.spaceId)) return held("shut-in");
     const gone = orderMoved(state, order, stop);
     if (gone === undefined) return held("busy");
     const { moved } = gone;

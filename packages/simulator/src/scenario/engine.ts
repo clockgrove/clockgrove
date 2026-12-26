@@ -1433,7 +1433,10 @@ export function createPlanExecution(
         revision: state.revision,
         state,
       },
-      ...(ctx.visitorMap && (ctx.visitorMap.fastenings||state.fastenings?.braces.length) && {passages:ctx.visitorMap}),
+      ...(ctx.visitorMap &&
+        (ctx.visitorMap.fastenings || state.fastenings?.braces.length) && {
+          passages: ctx.visitorMap,
+        }),
       input: { kind: "command", command },
       simulationTime: state.simulationTime,
       attribution: by,

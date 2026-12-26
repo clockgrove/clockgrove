@@ -1,9 +1,8 @@
 // package-export: *
 
-import { passageHeld } from "./fastenings.js";
-
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
+import { passageHeld } from "./fastenings.js";
 import type { VisitorObserver, VisitorTransition } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { VisitorMap } from "./map.js";

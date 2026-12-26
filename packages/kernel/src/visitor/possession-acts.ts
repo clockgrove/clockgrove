@@ -191,8 +191,8 @@ function begin(
     }
     return;
   }
-  if(policy.fastenings && action.kind!=="crossSpace" && tiedAcross(action.objectId))
-    return refuse("fastened","That is fastened to something else.");
+  if (policy.fastenings && action.kind !== "crossSpace" && tiedAcross(action.objectId))
+    return refuse("fastened", "That is fastened to something else.");
   const theirs = consentDenial(policy, state, visitor, ...harmed());
   if (theirs) return refuse(theirs.code, theirs.reason);
   /** What the act takes or locks away, and whoever or whatever it goes to: not what is on them already. */
