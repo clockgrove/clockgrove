@@ -21,3 +21,21 @@ Causes carry `{eventId,category,text|speech}`. Skips unknown/unperceived ids.
 `shared_order {act,...,key?}`: [sending a character](../../../../packages/kernel/docs/orders.md).
 
 [word-budget]: # (60)
+
+## Several acts in one message
+
+Send `shared_sequence` with one guest token and up to eight acts. For “go north, then go up”:
+
+```json
+{"token":"…","acts":[{"tool":"shared_go","exit":"north","key":"walk-1"},{"tool":"shared_go","exit":"up","key":"walk-2"}]}
+```
+
+Use each listed tool's fields without its token. Give each act a distinct key and keep it on retry.
+For free-form acts, pass each one's exact words to `shared_attempt`.
+
+The world decides each act before the next. Read `results` in order. Each has its one-based
+`position`, `tool` and ordinary answer. A refusal or pending answer stops the sequence.
+Later positions have `outcome.status` of `skipped` and `outcome.stoppedAt` naming the stopping
+position. Report them too. Earlier acts stand. Resolve a pending answer before deciding how to continue.
+
+[word-budget]: # (120)

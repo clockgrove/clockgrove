@@ -29,6 +29,7 @@ import {
   KEY_REUSED,
   KEYED,
   key,
+  kind,
   list,
   message,
   object,
@@ -779,8 +780,33 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   const properties = { ...spec.properties, ...extra };
   const optional = [...(spec.optional ?? []), ...Object.keys(extra)];
   for (const type of commands) retryable.add(type);
+  async function invoke(context: GuestToolContext, given: Fields) {
+    const { key: chosen, ...rest } = given;
+    return keyed && typeof chosen === "string"
+      ? await context.shared.keyed(String(rest.token), chosen, request(name, rest), (claim) =>
+          run(
+            {
+              ...context.shared,
+              act: (token, kind, payload, ticket) =>
+                context.shared.act(token, kind, payload, ticket, claim),
+              perform: (token, scope, kind, payload, listener, ticket) =>
+                context.shared.perform(token, scope, kind, payload, listener, ticket, claim),
+            },
+            rest as Args,
+            context,
+          ),
+        )
+      : // A tool that is not `keyed` may take a `key` of its own.
+        await run(context.shared, given as Args, context);
+  }
+  const { token: _token, ...fields } = properties as Record<string, JsonSchemaType>;
   return defineGuestTool({
     names: [name],
+    ...(keyed &&
+      !opens &&
+      !spec.appOnly && {
+        step: { schema: object({ tool: kind(name), ...fields }, optional), run: invoke },
+      }),
     register: (context) =>
       context.server.registerTool(
         name,
@@ -803,38 +829,9 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
             // What the app presents decides no action, so a repeat may say it differently.
             const { presents, ...given } = args as Record<string, unknown>;
-            const { key: chosen, ...rest } = given;
-            const answered =
-              keyed && typeof chosen === "string"
-                ? await context.shared.keyed(
-                    String(rest.token),
-                    chosen,
-                    request(name, rest),
-                    (claim) =>
-                      run(
-                        {
-                          ...context.shared,
-                          act: (token, kind, payload, ticket) =>
-                            context.shared.act(token, kind, payload, ticket, claim),
-                          perform: (token, scope, kind, payload, listener, ticket) =>
-                            context.shared.perform(
-                              token,
-                              scope,
-                              kind,
-                              payload,
-                              listener,
-                              ticket,
-                              claim,
-                            ),
-                        },
-                        rest as Args,
-                        context,
-                      ),
-                  )
-                : // A tool that is not `keyed` may take a `key` of its own.
-                  await run(context.shared, given as Args, context);
+            const answered = await invoke(context, given);
             const { result, shown } = opens
-              ? await withOpened(context.shared, String(rest.token), answered, presents)
+              ? await withOpened(context.shared, String(given.token), answered, presents)
               : { result: answered, shown: undefined };
             return {
               content: [
