@@ -10,6 +10,36 @@ Manually dispatch **Guarded release** to [deploy the fixture world's pin](infras
 
 ## npm packages
 
+### Before changing make-a-world
+
+Run these checks by hand before merging a skill change that will trigger a release.
+Use a signed-in Claude Code with `claude plugin eval`, Node 24+, npm, Git LFS and
+Chromium. Agent runs consume Claude usage. The task needs no provider key or paid
+world services. Review the cases first because the task grants shell and file access.
+
+From the repository root, install the candidate so the skill has its tool paths.
+Give both arms the same generator and copy the unpackaged cases beside the skill.
+
+```sh
+work=$(mktemp -d)
+archive=$(node packages/create-clockgrove/release/pack.mjs "$work")
+npm install --prefix "$work" --offline --ignore-scripts --no-audit --no-fund "$archive"
+export PATH="$work/node_modules/.bin:$PATH"
+make-a-world-install --harness claude-code --directory "$work"
+plugin="$work/.clockgrove/make-a-world/plugin"
+cp -R packages/create-clockgrove/plugin/evals "$plugin/"
+cd "$work"
+claude plugin eval "$plugin" --no-publish --ablation none --tag loading
+claude plugin eval "$plugin" --no-publish --ablation with-without --tag task --allow-tools Bash Write Edit
+```
+
+Check both missed and unwanted loads. Compare task scores and replay results with
+and without the plugin. Skill use alone earns no task points. Inspect timeouts and
+tool denials before interpreting a low score. Keep reports local and remove the
+temporary directory after review. CI only checks case structure and packaging.
+
+[word-budget]: # (205)
+
 ### How a release happens
 
 Every `main` push automatically runs **Client release** (`.github/workflows/client-release.yml`)

@@ -1,0 +1,17 @@
+schema_version: "1.0"
+name: garden
+tags: [loading]
+runs: 1
+execution:
+  prompt: >-
+    I want to make a world. A rooftop garden where the tomatoes glow after dark would be fun. Can we start there?
+  max_turns: 3
+  timeout_seconds: 120
+  allowed_tools: [Skill]
+graders:
+  - name: make-a-world
+    type: tool_used
+    tool: Skill
+    input_match: make-a-world
+    arm: both
+    min: 1
