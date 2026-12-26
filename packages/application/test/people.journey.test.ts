@@ -4,7 +4,7 @@
 //   acts to a living world, give what the private game gave: two lift, carry and set down a chest as one
 //   act, and what is read or worked out is taught on by one act to visitors and characters; work tires a
 //   visitor until world time rests them; each act's journal replays to the same state; and residents
-//   perceive a lift once, by all who did it
+//   perceive a lift once, by all who did it. Pack rules govern bodies while players step out.
 import { decodeCanonicalNode, decodeOpaqueId } from "@clockgrove/contracts";
 import {
   createWorldState,
@@ -19,7 +19,9 @@ import {
   createWorldSchedules,
   emptyVisitorSenses,
   initializeNamedRandomStreams,
+  returnBody,
   serializeNamedRandomState,
+  stepOutBody,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -51,6 +53,7 @@ import {
   replayVisitorEvent,
   type TimelineClockPolicy,
   visitorsJudged,
+  visitorView,
   type WorldCommandAppend,
 } from "../src/index.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
@@ -241,7 +244,10 @@ async function living(
               visitorSenses: emptyVisitorSenses,
               visitorListeners: bodies,
               visitorRoles: Object.fromEntries(
-                led.map((body) => [visitorKey(body), roles[body.personaId] ?? []]),
+                [
+                  ...led,
+                  ...bodies.filter((body) => body.standing && "instruction" in body.standing),
+                ].map((body) => [visitorKey(body), roles[body.personaId] ?? []]),
               ),
               holdings: {
                 possessions: state.entities.flatMap(({ objectId, heldBy }) =>
@@ -297,6 +303,19 @@ async function living(
   }
   return {
     act,
+    state: () => state,
+    stepOut(leader?: Player) {
+      state = stepOutBody(
+        state,
+        this.body("bo")!,
+        decodeOpaqueId("departure", "EventId"),
+        policy,
+        leader && this.body(leader),
+      );
+    },
+    back() {
+      state = returnBody(state, this.body("bo")!);
+    },
     now: () => state.simulationTime,
     join: (who: Player) => act(who, "visitor.join", {}),
     /** The recorded input as it stands, sent by the player who made it. */
@@ -371,6 +390,44 @@ it("charges both bearers from when the other bearer is free", async () => {
     start: now,
     busy: [PLAYERS.bo, PLAYERS.ada].map((personaId) => ({ personaId, until })),
   });
+});
+
+it("keeps a body live, removes it from play or follows a named friend under the pack rule", async () => {
+  for (const mode of ["live", "out", "follow"]) {
+    const world = await living((policy) => ({ ...lifting(policy), steppedOutBody: mode }), CARRIED);
+    await world.join("ada");
+    await world.join("bo");
+    if (mode === "out") {
+      await world.play(LIFT_PLAYTEST.ask);
+      await world.play(LIFT_PLAYTEST.accept);
+      expect(world.lifts()).toMatchObject([{ up: true }]);
+    }
+    world.stepOut(mode === "follow" ? "ada" : undefined);
+    const bo = world.body("bo")!;
+    expect(bo.steppedOut?.mode).toBe(mode);
+    if (mode === "out") {
+      expect(world.lifts()).toBeUndefined();
+      expect(visitorView(world.state(), world.body("ada")!, []).beside).toEqual([]);
+      expect(
+        visitorView(world.state(), { ...bo, watchesFrom: world.body("ada")!.spaceId! }, []),
+      ).toMatchObject({
+        anchor: null,
+        beside: [],
+        possessions: [],
+        senses: { burning: [], discoveries: [], crossings: [] },
+      });
+      expect((await world.play(LIFT_PLAYTEST.ask)).refusal).toBeDefined();
+    }
+    await world.play(LIFT_PLAYTEST.north);
+    expect(world.body("ada")?.spaceId).toBe("beacon.gallery");
+    expect(world.body("bo")?.spaceId).toBe(
+      mode === "out" ? null : mode === "follow" ? "beacon.gallery" : "beacon.hall",
+    );
+    world.back();
+    expect(world.body("bo")?.steppedOut).toBeUndefined();
+    expect(world.body("bo")?.standing).toBeUndefined();
+    expect(world.body("bo")?.spaceId).toBe(mode === "follow" ? "beacon.gallery" : "beacon.hall");
+  }
 });
 
 it("plays the recorded lift on the living path: two carry a chest as one until either lets go", async () => {
