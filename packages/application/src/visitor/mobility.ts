@@ -10,6 +10,7 @@ import {
   bracesAfter,
   canBraceAt,
   createWorldState,
+  findEntity,
   goneTo,
   type Holder,
   type OwnershipPass,
@@ -29,6 +30,7 @@ import {
   neededUntilNow,
   type Possession,
   settleSupports,
+  spentDwells,
   VISITOR_BODY_KIND,
   type VisitorMap,
   type VisitorObserver,
@@ -41,7 +43,7 @@ import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
 import { holderFacts } from "./bodies.js";
-import { causedEvents } from "./causing.js";
+import { causedEvents, followed } from "./causing.js";
 import { applyDamage, type DamageNotice, damageNotices, recordedDamage } from "./damage.js";
 import { actsOfMove, perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_TRANSITION } from "./events.js";
@@ -335,6 +337,25 @@ export function settlingWhoLeft(act: VisitorAct, movement: Movement) {
   };
 }
 
+/**
+ * What an act that broke something in `next` records besides: the needs of whoever it uncovered, up
+ * to now by the cover they had, and the schedules without the dwells of what has gone.
+ */
+export function settlingGone(act: VisitorAct, next: WorldState) {
+  const { behavior, state } = act;
+  const uncovered = new Set(
+    state.entities.flatMap(({ locationId, objectId }) =>
+      locationId && !findEntity(next.entities, objectId)?.locationId ? [objectId] : [],
+    ),
+  );
+  const lifecycle = causedEvents(act, next, neededUntilNow(state, behavior.policy, uncovered));
+  const { schedules } = act.locked.document;
+  const spent = new Set(spentDwells(schedules, state, next).map(({ id }) => id));
+  if (!lifecycle.length && !spent.size) return { changed: next };
+  const remaining = schedules.filter(({ id }) => !spent.has(id));
+  return { changed: followed(next, lifecycle), lifecycle, remaining };
+}
+
 /** The world's refusal of a movement, with the evidence the journal keeps of it. */
 export function refusedMovement(
   movement: Extract<ReturnType<typeof movePossessions>, { ok: false }>,
@@ -366,8 +387,10 @@ export function moveThing(
     moved.notices?.some(
       ({ change }) => change.objectId === action.objectId && change.to === "fallen",
     );
+  const gone = moved.payload.damage && settlingGone(act, moved.next);
   const movement = {
     ...moved,
+    ...(gone && { next: gone.changed }),
     payload: {
       ...moved.payload,
       ...acts,
@@ -376,6 +399,7 @@ export function moveThing(
   };
   const append = act.append(VISITOR_TRANSITION, null, {
     movement,
+    ...(gone?.lifecycle && { lifecycle: gone.lifecycle, remaining: gone.remaining }),
     ...(moved.notices && { notices: moved.notices }),
     ...(fell && { receipt: { fallen: true } }),
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
@@ -415,11 +439,11 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
     };
   });
   if (moved.size) throw new PartitionStateIntegrityError("malformed-document");
-  const movedState = bracesAfter(state, { ...state, entities });
+  const simulationTime = BigInt(event.simulationTime) as WorldState["simulationTime"];
+  const movedState = bracesAfter(state, { ...state, entities, simulationTime });
   return createWorldState({
     ...(event.damage ? applyDamage(state, movedState, event.damage) : movedState),
     revision: state.revision + 1n,
-    simulationTime: BigInt(event.simulationTime) as WorldState["simulationTime"],
   });
 }
 /** The first fall carries the physical delta once, after the act which caused it. */

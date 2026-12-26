@@ -68,14 +68,22 @@ function spare(entity: WorldEntity): number {
  */
 export const MADE_AMOUNTS_MAX = 1024;
 
+/** How many made things the world holds, those outside the act's place too. */
+export const madeInWorld = (state: WorldState): number =>
+  state.entities.filter((entry) => entry.made).length + (executing.place?.elsewhere.made ?? 0);
+
+/** Whether an amount is cracked, or mended heavier: with whole ones it would be as new for nothing. */
+const flawed = ({ damage }: WorldEntity): boolean =>
+  damage !== undefined &&
+  !damage.piece &&
+  (damage.mass !== undefined || (damage.step ?? "whole") !== "whole");
+
 /**
  * Whether one thing more can be made where `entity` is, when the same act makes `more` besides.
  * Pending births keep their room, as `world.entity-limit@1` keeps it for the world's own commands.
  */
 function roomBeside(state: WorldState, entity: WorldEntity, more = 0): boolean {
-  const made =
-    state.entities.filter((entry) => entry.made).length + (executing.place?.elsewhere.made ?? 0);
-  if (made + more >= MADE_AMOUNTS_MAX) return false;
+  if (madeInWorld(state) + more >= MADE_AMOUNTS_MAX) return false;
   if (thingsInWorld(state) + gestatingCount(state) + more >= WORLD_MAX_THINGS) return false;
   const holder = state.entities.find((entry) => entry.objectId === entity.containment?.containerId);
   return (
@@ -150,9 +158,9 @@ export function joinAmounts(
     return refuse("payload.toObjectId", "Only an amount of the same kind can take it.");
   if (from.entity.needs !== undefined || children(state, fromObjectId).length > 0)
     return refuse("payload.fromObjectId", "That cannot be put in with others.");
-  if (from.entity.useCondition?.broken || from.entity.useCondition?.consumed)
+  if (from.entity.useCondition?.broken || from.entity.useCondition?.consumed || flawed(from.entity))
     return refuse("payload.fromObjectId", "It is not whole enough to go with the others.");
-  if (to.entity.useCondition?.broken || to.entity.useCondition?.consumed)
+  if (to.entity.useCondition?.broken || to.entity.useCondition?.consumed || flawed(to.entity))
     return refuse("payload.toObjectId", "What is there is not whole enough to add to.");
   if (to.entity.individual !== undefined)
     return refuse("payload.toObjectId", "One alone is not a group; join it to a group instead.");
@@ -322,10 +330,13 @@ export function passAmountPath<Field extends string>(
 ): Field | undefined {
   const find = (id: string | undefined) => state.entities.find((entry) => entry.objectId === id);
   const from = find(passed.from);
+  const to = find(passed.to);
   const kind = amountKind(policy, from?.resource?.kind);
   if (from !== undefined && kind !== undefined) {
     if (!kind.splits && passed.quantity !== from.resource!.quantity) return fields.quantity;
     if (passed.quantity > spare(from)) return fields.quantity;
+    if (to !== undefined && flawed(from)) return fields.from;
+    if (to !== undefined && flawed(to)) return fields.to;
   }
-  return find(passed.to)?.individual === undefined ? undefined : fields.to;
+  return to?.individual === undefined ? undefined : fields.to;
 }

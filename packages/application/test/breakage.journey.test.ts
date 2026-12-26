@@ -2,6 +2,7 @@
 // test-seconds: 3
 // test-claim: The private chair and gallery recordings play through live visitor commands.
 //   The journal reproduces every step, including the warning, falling supports and witnesses.
+import type { ObjectId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {
   buildingSource,
@@ -64,6 +65,33 @@ it("plays the chair witness inputs, then makes the pieces available to mend a de
       .refusal,
   ).toBeUndefined();
   expect(world.thing(board)?.heldBy).toMatchObject({ personaId: "visitor-person-1" });
+});
+
+it("uncovers whoever a broken shelter covered, dry until then, to choose again", async () => {
+  const world = await living(await chairSource({}));
+  await world.join("ada");
+  await world.play(["ada", chairInputs[0]]);
+  await world.act("ada", "visitor.use", { action: chairInputs[1] });
+  const objectId = "beacon.chair" as ObjectId;
+  const { pose } = world.thing(objectId)!;
+  world.set((state) => ({
+    ...state,
+    weather: { rainIntensity: 10_000 },
+    entities: state.entities.map((thing) =>
+      thing.objectId === objectId
+        ? { ...thing, shelter: { rainProtection: 10_000 } }
+        : thing.objectId === "beacon.master"
+          ? { ...thing, pose, locationId: objectId, needs: { ...thing.needs!, wetness: 0 } }
+          : thing,
+    ),
+  }));
+  world.later(60_000n);
+  const broke = await world.act("ada", "visitor.use", { action: chairInputs[1] });
+  expect(broke.refusal).toBeUndefined();
+  expect(broke.told.map(({ type }) => type)).toContain("needs.changed");
+  const master = world.thing("beacon.master")!;
+  expect([master.locationId, master.needs?.wetness]).toEqual([undefined, 0]);
+  expect(master.needs?.integratedAt).toBe(world.now());
 });
 
 it("plays the p3 recording through the warning and the gallery collapse", async () => {

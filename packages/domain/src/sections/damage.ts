@@ -1,6 +1,8 @@
 import { z } from "zod";
 import {
   materialQuantitySchema,
+  physicsSchema,
+  resourceKindSchema,
   spatialTransformSchema,
   spatialTransformWireSchema,
 } from "../components/catalog/index.js";
@@ -73,6 +75,27 @@ const damage = z
         heap: z.boolean(),
         size: z.enum(FACT_SIZES).optional(),
         secret: z.array(z.enum(["size", "mass", "material", "condition"])).readonly(),
+        /** The made thing it is part of, which all its pieces mended together are again. */
+        whole: z
+          .strictObject({
+            objectId: event,
+            archetypeId: event,
+            resource: z
+              .strictObject({
+                kind: resourceKindSchema,
+                quantity: materialQuantitySchema.refine((value) => value > 0),
+              })
+              .readonly(),
+            mass: materialQuantitySchema.refine((value) => value > 0),
+            partOf: event.optional(),
+            individual: z
+              .strictObject({ name: z.string().min(1) })
+              .readonly()
+              .optional(),
+            physics: physicsSchema.optional(),
+          })
+          .readonly()
+          .optional(),
       })
       .readonly()
       .optional(),

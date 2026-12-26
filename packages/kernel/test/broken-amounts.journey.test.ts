@@ -1,0 +1,305 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: What a visitor breaks leaves only pieces of its weight, one of a group at a time, and
+//   its stores. Mended together they are it again, a group weighs whole on what holds it, and
+//   whoever chose or sheltered in a broken thing chooses again.
+
+import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  type AmountsPolicy,
+  createWorldState,
+  findEntity,
+  tendedClaims,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
+import { expect, it } from "vitest";
+import { withAmounts } from "../src/visitor/amounts.js";
+import { type DamageAct, decideDamage, replayDamage } from "../src/visitor/damage.js";
+import { decideVisitorAmount } from "../src/visitor/families/amounts.js";
+import { thingMass } from "../src/visitor/loads.js";
+import type { InstalledMap, MobilityState } from "../src/visitor/possessions.js";
+import { food, needs, RAIN, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
+import { runChain } from "./environment.scenario.js";
+import { mover, spatialFixture } from "./spatial.scenario.js";
+
+const id = (value: string) => value as ObjectId;
+const personaId = "ann" as WorldPersonaId;
+const holder = { kind: "persona", personaId } as const;
+const hammer = id("hammer");
+const visitor = { personaId, spaceId: "zone" as SpaceId, roles: [], presentPersonas: [personaId] };
+const kind = (one: string, mass: number, material: string) => ({
+  kind: one,
+  one,
+  many: `${one}s`,
+  mass,
+  splits: true,
+  archetypeId: "fixture.object@1",
+  physics: { material, shape: "box" as const, breakable: true },
+});
+const amounts: AmountsPolicy = {
+  schemaVersion: 1,
+  kinds: [kind("cup", 500, "clay"), kind("stone", 1000, "granite"), kind("tray", 900, "oak")],
+  recipes: [
+    {
+      id: "tray",
+      name: "A tray",
+      uses: [{ kind: "cup", quantity: 1 }],
+      makes: { kind: "tray", quantity: 1 },
+    },
+  ],
+};
+const map: InstalledMap = {
+  entrySpaceId: "zone",
+  spaces: [{ id: "zone", name: "zone", description: "zone", exits: [] }],
+  spaceDefinitions: [{ id: "zone", version: 1, parent: null }],
+  entities: ["hammer", "chest", "jar", "post", "den", "bin", "chair"].map((each) => ({
+    id: each,
+    name: each,
+    description: each,
+  })),
+  carrying: true,
+  mobility: {
+    bindings: [
+      {
+        scopeType: "world",
+        scopeId: "world",
+        policyId: "carry",
+        policyVersion: "1",
+        rules: {
+          pickup: "allow",
+          drop: "allow",
+          moveWithinSpace: "allow",
+          placeInContainer: "allow",
+        },
+      },
+    ],
+    archetypes: [
+      { id: "fixture.object", mobility: "world" },
+      { id: "reference.bowl", mobility: "world", container: { open: true } },
+    ],
+    acceptsGifts: [],
+  },
+  facts: [{ subject: "visitor", fact: "mends", value: ["clay"] }],
+};
+const physics = (mass: number, material: string) =>
+  ({ mass, material, movable: true, breakable: true, shape: "box" }) as const;
+const loose = { kind: "object", capacity: 200 } as const;
+const thing = (key: string, mass: number, material: string, more: Partial<WorldEntity> = {}) =>
+  mover(key, [0n, 0n], { containment: loose, physics: physics(mass, material), ...more });
+const made = (key: string, of: string, quantity: number, more: Partial<WorldEntity> = {}) => {
+  const { mass, physics: substance } = amounts.kinds.find((each) => each.kind === of)!;
+  return thing(key, mass, substance!.material, {
+    resource: { kind: of, quantity },
+    made: true,
+    ...more,
+  });
+};
+
+async function yard(things: readonly WorldEntity[], more: Partial<WorldState> = {}) {
+  const { partition } = await spatialFixture([thing("hammer", 3000, "iron"), ...things]);
+  return playing({
+    state: createWorldState({ ...partition.state, ...more }),
+    possessions: [{ objectId: hammer, holder }],
+  });
+}
+function playing(start: MobilityState) {
+  let live = start;
+  let acts = 0;
+  const seen = () => withAmounts(map, amounts, live.state) as InstalledMap;
+  const act = (action: DamageAct) => {
+    acts += 1;
+    const result = decideDamage(seen(), live, visitor, action, `act-${acts}` as EventId);
+    if (!result.ok) throw new Error(result.reason);
+    const state = createWorldState(result.state);
+    // A move is journaled beside its damage; the damage alone replays a blow or a mend.
+    if ("toolId" in action)
+      expect(createWorldState(replayDamage(live.state, live.state, result.effects))).toEqual(state);
+    live = { state, possessions: result.possessions };
+    return result.changes;
+  };
+  return {
+    act,
+    hit: (key: string) => act({ kind: "hit", toolId: hammer, targetId: id(key) }),
+    mend: (key: string, materialId: string) =>
+      act({ kind: "mend", toolId: hammer, targetId: id(key), materialId: id(materialId) }),
+    hold(...keys: string[]) {
+      live = { ...live, possessions: [hammer, ...keys].map((k) => ({ objectId: id(k), holder })) };
+    },
+    make: () =>
+      decideVisitorAmount({ amounts } as never, seen(), live, visitor, {
+        kind: "amount-make",
+        recipeId: "tray",
+        times: 1,
+      }),
+    join: (key: string, withKey: string) =>
+      decideVisitorAmount({ amounts } as never, seen(), live, visitor, {
+        kind: "amount-join",
+        objectId: id(key),
+        withObjectId: id(withKey),
+      }),
+    names: () => (seen().heaps ?? []).map(({ name }) => name).sort(),
+    find: (key: string) => findEntity(live.state.entities, key),
+    state: () => live.state,
+    weight: (key: string) => thingMass(seen(), live.state, id(key)),
+  };
+}
+const sherds = ["cup.piece-1", "cup.piece-2", "cup.piece-3", "cup.heap"];
+const sum = (all: readonly number[]) => all.reduce((total, each) => total + each, 0);
+
+it("leaves no cup where a made cup broke", async () => {
+  const { find, hit, hold, make, names } = await yard([made("cup", "cup", 1)]);
+  hold("cup");
+  expect(make()).toMatchObject({ ok: true });
+  hold();
+  expect(hit("cup")[0]?.pieces).toEqual(sherds);
+  expect(find("cup")).toBeUndefined();
+  expect(sherds.map((key) => find(key)?.resource)).toEqual(sherds.map(() => undefined));
+  expect(names()).toEqual(["grit", "sherd", "sherd", "sherd"]);
+  hold(...sherds);
+  expect(make()).toMatchObject({ ok: false, reason: "A tray takes 1 more cups." });
+});
+
+it("mends the pieces of a cup into one cup of its weight", async () => {
+  const { find, hit, hold, join, mend, names, state, weight } = await yard(
+    [made("cup", "cup", 1), made("others", "cup", 2)],
+    {
+      claims: tendedClaims(
+        undefined,
+        { place: "thing", id: "cup", tendedBy: personaId, tendedAt: 0n, act: "claim" } as never,
+        { afterMs: 1000, warnMs: 100, standing: "stays" },
+      ),
+    },
+  );
+  expect(weight("cup")).toBe(500);
+  hit("cup");
+  expect(sherds.map(weight)).toEqual([150, 150, 150, 50]);
+  mend("cup.piece-2", "cup.piece-1");
+  mend("cup.piece-2", "cup.heap");
+  expect([weight("cup.piece-2"), find("cup.piece-2")?.resource]).toEqual([350, undefined]);
+  expect(mend("cup.piece-2", "cup.piece-3")).toMatchObject([{ how: "mend", made: "cup" }]);
+  expect(find("cup")).toMatchObject({ made: true, resource: { kind: "cup", quantity: 1 } });
+  expect([weight("cup"), names()]).toEqual([500, ["cup", "cups"]]);
+  expect(state().claims?.map((claim) => claim.id)).toEqual(["cup"]);
+  // It breaks and mends again as it did; a cup too heavy for one of its kind joins no others.
+  hit("cup");
+  expect(sum(sherds.map(weight))).toBe(500);
+  const { act, ...cracked } = await yard([made("cup", "cup", 1), made("others", "cup", 2)]);
+  act({ kind: "pickup", objectId: id("cup") });
+  expect(act({ kind: "drop", objectId: id("cup") })).toMatchObject([{ to: "cracked" }]);
+  expect(cracked.join("cup", "others")).toMatchObject({ ok: false });
+  expect(join("others", "others")).toMatchObject({ ok: false });
+  hold();
+});
+
+it("breaks one cup of ten at a blow and cracks one at a lighter one", async () => {
+  const { find, hit, names, state, weight } = await yard([made("cups", "cup", 10)]);
+  expect(weight("cups")).toBe(5000);
+  const [{ pieces } = {}] = hit("cups");
+  expect(find("cups")?.resource).toEqual({ kind: "cup", quantity: 9 });
+  expect([weight("cups"), pieces?.map(weight)]).toEqual([4500, [150, 150, 150, 50]]);
+  expect(names()).toEqual(["cups", "grit", "sherd", "sherd", "sherd"]);
+  expect(state().entities).toHaveLength(6);
+
+  // An oak tray only marks at an iron hammer's blow: that one lies apart from the rest.
+  const trays = await yard([made("trays", "tray", 3)]);
+  const [{ made: apart } = {}] = trays.hit("trays");
+  expect(trays.find("trays")).toMatchObject({ resource: { quantity: 2 } });
+  expect(trays.find("trays")?.damage).toBeUndefined();
+  expect(trays.find(apart!)).toMatchObject({
+    resource: { kind: "tray", quantity: 1 },
+    partOf: "trays",
+    damage: { step: "cracked" },
+  });
+  expect(trays.join(apart!, "trays")).toMatchObject({ ok: false });
+  // A fall meets all of them, and the pieces weigh what all of them did.
+  const dropped = await yard([
+    made("cups", "cup", 10, { damage: { cause: "before", step: "cracked" } }),
+  ]);
+  dropped.act({ kind: "pickup", objectId: id("cups") });
+  const [fell] = dropped.act({ kind: "drop", objectId: id("cups") });
+  expect(sum(fell!.pieces!.map(dropped.weight))).toBe(5000);
+});
+
+it("weighs a hundred stones the same in a group as apart", async () => {
+  const chest = thing("chest", 6000, "oak", { archetypeId: "reference.bowl@1" });
+  const inside = { containment: { ...loose, containerId: id("chest") } };
+  const strain = async (things: readonly WorldEntity[], last: string) => {
+    const world = await yard([chest, ...things]);
+    world.hold(last);
+    return world.act({ kind: "placeInContainer", objectId: id(last), containerId: id("chest") });
+  };
+  // Six kilos of oak bear sixty; a hundred of stone move them one step.
+  const apart = Array.from({ length: 99 }, (_, at) => made(`stone-${at}`, "stone", 1, inside));
+  const separate = await strain([...apart, made("last", "stone", 1)], "last");
+  expect(separate).toMatchObject([{ how: "load", from: "whole", to: "marked" }]);
+  expect(await strain([made("last", "stone", 100)], "last")).toEqual(separate);
+
+  const post = { id: id("post"), part: "post", restsOn: [], joinedTo: [], bears: 40_000 } as const;
+  const resting = (key: string) =>
+    ({ id: id(key), part: "panel", restsOn: [post.id], joinedTo: [], bears: 0 }) as const;
+  const settle = async (stones: readonly WorldEntity[]) => {
+    const parts = stones.map(({ objectId }) => resting(objectId));
+    const world = await yard([thing("post", 5000, "oak"), thing("chair", 5000, "oak"), ...stones], {
+      structure: [post, ...parts],
+    });
+    return world.hit("chair").filter((change) => change.objectId === "post");
+  };
+  const fallen = [{ how: "collapse", to: "fallen" }];
+  const fifty = Array.from({ length: 50 }, (_, at) => made(`stone-${at}`, "stone", 1));
+  expect((await settle(fifty)).slice(0, 1)).toMatchObject(fallen);
+  expect((await settle([made("stones", "stone", 50)])).slice(0, 1)).toMatchObject(fallen);
+  expect(await settle([made("stones", "stone", 40)])).toEqual([]);
+});
+
+it.each(["food", "water"])("keeps the food and water in a broken jar: %s", async (stored) => {
+  const { find, hit, state } = await yard([
+    thing("jar", 800, "clay", { resource: { kind: stored, quantity: 7 } }),
+  ]);
+  hit("jar");
+  expect(find("jar")).toBeUndefined();
+  expect(state().entities.flatMap(({ resource }) => resource ?? [])).toEqual([
+    { kind: stored, quantity: 7 },
+  ]);
+});
+
+it.each([
+  ["a shelter it walks to", "den", false, "den-2"],
+  // What the bin held lies among its pieces, nearer than the other.
+  ["food it walks to", "bin", false, "bin.piece-1"],
+  ["the shelter it is in", "den", true, "den-2"],
+] as const)("chooses again when %s breaks", async (_, target, inside, next) => {
+  const spare = target === "den" ? shelter("den-2", [3000, 0]) : food("bin-2", [3000, 0]);
+  const near = target === "den" ? shelter("den", [2000, 0]) : food("bin", [2000, 0]);
+  const base = await utilityWorld(
+    WITH({
+      ...(target === "den" ? RAIN : {}),
+      hunger: 0,
+      initial: [target === "den" ? needs(0, 9000, 0) : needs(9000, 0, 0)],
+      starts: [[inside ? 2000 : 0, 0]],
+      items: [near, spare],
+      located: [inside ? "den" : null],
+      utility: { ...WITH({}).utility, unitsPerSecond: 500n, perceptionRange: 9000n },
+    } as never),
+  );
+  const chosen = runChain(base, "choose", 1500n).world;
+  const actor = (state: WorldState) => findEntity(state.entities, "t-weather")!;
+  expect(actor(chosen.state).selectedAction?.targetObjectId).toBe(target);
+  expect(actor(chosen.state).locationId).toBe(inside ? "den" : undefined);
+  const { pose, spaceId } = actor(chosen.state);
+  const brittle = { containment: loose, physics: physics(400, "glass") };
+  const state = createWorldState({
+    ...chosen.state,
+    entities: [
+      ...chosen.state.entities.map((t) => (t.objectId === target ? { ...t, ...brittle } : t)),
+      { ...thing("hammer", 3000, "iron"), pose, spaceId, archetypeId: "reference.bowl@1" },
+    ],
+  });
+  const world = playing({ state, possessions: [{ objectId: hammer, holder }] });
+  expect(world.hit(target)).toMatchObject([{ objectId: target, to: "broken" }]);
+  expect(actor(world.state()).selectedAction).toBeUndefined();
+  expect(actor(world.state()).locationId).toBeUndefined();
+  const after = runChain({ ...chosen, state: world.state() }, "again", 3500n);
+  const again = after.events.find((event) => event.type === "routine.selected");
+  expect(again?.payload).toMatchObject({ action: { targetObjectId: next } });
+});

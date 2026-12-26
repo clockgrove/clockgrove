@@ -432,6 +432,13 @@ function changed(
   ]);
 }
 
+/** The damage each unit of a group shows: how often it was used as a tool stays the group's. */
+export function wornBy({ damage }: WorldEntity): WorldEntity["damage"] {
+  if (damage === undefined) return undefined;
+  const { uses: _, ...worn } = damage;
+  return worn;
+}
+
 /** A new amount where `beside` is, in the same container if it is in one. */
 function placed(
   entities: readonly WorldEntity[],
@@ -519,13 +526,17 @@ function changedThings(
       const partOf = from.partOf ?? from.objectId;
       const part = { ...payload, partOf, ...(physics && { physics }) };
       const { ownership } = from;
+      // Units of a cracked group are cracked wherever they go.
+      const damage = from.made ? wornBy(from) : undefined;
+      const kept = {
+        ...(ownership && { ownership }),
+        ...(damage && { damage }),
+      };
       const parted = placed(left, from, payload, part);
       return {
-        entities: ownership
-          ? withEntities(parted, [
-              [payload.objectId, { ...findEntity(parted, payload.objectId)!, ownership }],
-            ])
-          : parted,
+        entities: withEntities(parted, [
+          [payload.objectId, { ...findEntity(parted, payload.objectId)!, ...kept }],
+        ]),
         spent: [fromObjectId],
       };
     }

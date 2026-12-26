@@ -359,6 +359,10 @@ export async function living(
     body: (who: Player) => state.visitors?.find(({ personaId }) => personaId === PLAYERS[who]),
     thing: (id: string) => state.entities.find(({ objectId }) => objectId === id),
     lifts: () => state.lifts,
+    /** Puts something in the world that the pack does not. */
+    set(edit: (state: WorldState) => WorldState) {
+      state = createWorldState(edit(state));
+    },
     /** World time goes by, and nothing else. */
     later(ms: bigint) {
       state = createWorldState({ ...state, simulationTime: state.simulationTime + ms } as never);
