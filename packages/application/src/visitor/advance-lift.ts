@@ -94,14 +94,8 @@ export function advanceLift(
     lifecycle,
     after,
   );
-  if (result && !result.ok) return;
-  const changed = result?.state ?? after;
-  const append = act.append(VISITOR_TRANSITION, null, {
-    lifecycle,
-    ...(result && { notices: result.notices }),
-    changed,
-    remaining: locked.document.schedules,
-  });
+  if (!result.ok) return;
+  const append = act.append(VISITOR_TRANSITION, null, result.record);
   // The helper's reply is what bears their name, and what falls because the thing went up. The asker's
   // own act may hold more than the ask: its return to play, an offer it ends, or whoever goes after them.
   const replied = append.events.filter(
