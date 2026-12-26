@@ -49,6 +49,11 @@ and everyone's look shows `undo: { undoId, askedBy, needsYou }`. A yes covers th
 it was said: whoever acts after must say it again. No timer and no silence counts as a yes. The last
 yes takes the acts back. One no ends the question.
 
+In a [sealed round](../../packages/domain/docs/sealed-rounds.md) nobody learns who gave orders. So a player whose
+only act since is orders given or taken back must agree too, but neither `waiting` nor the fact's `players` names them,
+and `waiting` may be empty. Settling does everyone's orders: whoever had given some must agree before a settled round
+goes back. An undo moves no `deadline`, so a round or turn whose time has passed since ends at once.
+
 [word-budget]: # (87)
 
 ## Refusals
