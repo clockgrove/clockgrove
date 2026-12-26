@@ -85,7 +85,13 @@ it("raises a frame with four after a refused lift and an unsupported fall", asyn
   await raise();
   expect(world.thing(beam)?.damage?.fallen).toBeUndefined();
   expect((await enter()).code).toBe("fastened");
+  const go = (toSpaceId: string) =>
+    world.act("beacon.pilot", "character.go", { toSpaceId, reason: "Inspect the frame." });
+  expect((await go(build.site)).types).toContain("character.arrived");
+  expect((await go(build.interior)).code).toBe("precondition-failed");
   await place(board);
+  expect((await go(build.interior)).types).toContain("character.arrived");
+  expect(world.thing("beacon.pilot")?.spaceId).toBe(build.interior);
   expect(world.thing(board)?.damage?.fallen).toBeUndefined();
   expect((await enter()).refusal).toBeUndefined();
   expect(world.body("ada")?.spaceId).toBe("beacon.gallery");
