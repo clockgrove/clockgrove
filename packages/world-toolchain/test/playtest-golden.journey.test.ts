@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { engineFixture } from "../../simulator/test/engine-fixture.js";
+import { caveFixture } from "../../simulator/test/cave-fixture.js";
 import { sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { installRuntime } from "./installed-runtime.js";
 
@@ -18,9 +18,7 @@ it("saves a recorded cave win as a golden, replays it and names the step a broke
   const cwd = await mkdtemp(join(tmpdir(), "playtest-golden-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const options = await installRuntime(cwd);
-  const {
-    source: { manifest, resources },
-  } = await engineFixture();
+  const { manifest, resources } = await caveFixture();
   const writePack = async (pack: string) => {
     for (const [path, bytes] of Object.entries(resources)) {
       await mkdir(dirname(join(cwd, pack, "resources", path)), { recursive: true });
@@ -96,9 +94,6 @@ it("saves a recorded cave win as a golden, replays it and names the step a broke
   const policy = JSON.parse(new TextDecoder().decode(resources[path]));
   const hut = policy.spaces.find((space: { id: string }) => space.id === "cave.hut");
   hut.exits = hut.exits.filter((exit: { name: string }) => exit.name !== "mouth");
-  // A guard on a missing exit is invalid, so the hut's key guard goes with its exit.
-  const { cave } = policy.game;
-  cave.guards = cave.guards.filter((guard: { from: string }) => guard.from !== "cave.hut");
   resources[path] = new TextEncoder().encode(JSON.stringify(policy));
   manifest.policies.find((p: { path: string }) => p.path === path).sha256 = await sha256Hex(
     resources[path],

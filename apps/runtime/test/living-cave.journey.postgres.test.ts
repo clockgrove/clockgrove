@@ -7,6 +7,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {expect,it} from "vitest";
 import {createPrivateGameWorld} from "@clockgrove/simulator";
+import {engineFixture} from "../../../packages/simulator/test/engine-fixture.js";
 import {caveFixture} from "../../../packages/simulator/test/cave-fixture.js";
 import {writePack} from "../../../packages/simulator/test/fixtures/winnability.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
@@ -17,13 +18,7 @@ import {serving} from "./wickerfold-world.js";
 
 const records=join(import.meta.dirname,"../../../packages/world-toolchain/test/playtest-records/before");
 type Act={kind:"move",exit:string}|{kind:"pickup"|"deposit",objectId:string};
-function actionOf(action:Act){
- switch(action.kind){
- case "move":return {kind:"go",exit:action.exit};
- case "pickup":case "deposit":return {kind:"carry",act:action.kind==="pickup"?"pickup":"drop",thingId:action.objectId};
- default:throw new Error("Unexpected recorded action");
- }
-}
+const {livingAction:actionOf}: {livingAction:(action:Act)=>object}=await import(new URL("../../../packages/world-toolchain/src/golden.mjs",import.meta.url).href);
 it("wins every recorded cave journey and lets either player move time",async({onTestFinished})=>{
  const work=await mkdtemp(join(tmpdir(),"living-cave-"));
  onTestFinished(()=>rm(work,{recursive:true,force:true}));
@@ -32,6 +27,22 @@ it("wins every recorded cave journey and lets either player move time",async({on
  const published=await privateGameDefinition(await localWorldSource(pack));
  expect(()=>createPrivateGameWorld(published!.definition,{issue:()=>{throw new Error("unexpected issue");}})).toThrow("This pack plays only in a living world.");
  const worker=bundleLocalWorker(work);
+ await database.withDisposableDatabase(async(fixture:LocalDatabaseFixture)=>{
+ const previous=join(work,"previous");
+ await writePack(previous,(await engineFixture()).source);
+ await serving(fixture,worker,previous,join(work,"old-games"))("provision",async(_world,call)=>{
+ for(let i=0;i<3;i++){
+ const then=performance.now();
+ const {gameId,token}=(await call("start_game")).value;
+ const start=performance.now()-then;
+ await call("look",{gameId,token});
+ const next=performance.now();
+ const reply=await call("act",{gameId,token,action:{kind:"pickup",objectId:"cave.key"}});
+ console.info("Old start and pickup ms",start,performance.now()-next);
+ expect(reply.value.outcome).toBe("playing");
+ }
+ });
+ });
  await database.withDisposableDatabase(async(fixture:LocalDatabaseFixture)=>{
  const serve=serving(fixture,worker,pack,join(work,"games"));
  await serve("provision",async(_world,call)=>{
@@ -56,16 +67,16 @@ it("wins every recorded cave journey and lets either player move time",async({on
  const before=performance.now();
  const {token}=await play("play_start",undefined,calls[0].input);
  const start=performance.now()-before;
- expect((await play("play_look",token)).look.place.id).toBe("cave.hut");
+ expect((await play("play_look",token)).look).toMatchObject({place:{id:"cave.hut"},elements:[{id:"cave.lantern",heat:"burning"}]});
  const places=[];
  for(const {input} of calls.slice(2)){
  const then=performance.now();
  const answer=await act(token,actionOf(input.action));
  if(!places.length)console.info("Cave start and pickup ms",start,performance.now()-then);
- if(!places.length) console.info("OBS",JSON.stringify(answer.look).slice(0,1400));
- places.push(answer.look.place.id);
+ 
+ places.push([answer.look.place.id,answer.look.inventory]);
  }
- expect(places).toEqual(["cave.hut","cave.mouth","cave.mouth","cave.hut","cave.hut"]);
+ expect(places).toEqual([["cave.hut",["cave.key"]],["cave.mouth",["cave.key"]],["cave.mouth",["cave.key","cave.stone"]],["cave.hut",["cave.key","cave.stone"]],["cave.hut",["cave.key"]]]);
  expect((await play("play_games",token)).ended).toMatchObject([{ending:"home",says:"The stone sings in the hut.",players:[win]}]);
  }
  const ada=await play("play_start");
@@ -77,14 +88,17 @@ it("wins every recorded cave journey and lets either player move time",async({on
  const bo=await play("play_join",undefined,{invitation:ada.invitation});
  await go(bo.token,"mouth");
  await go(bo.token,"hut");
+ await act(bo.token,actionOf({kind:"pickup",objectId:"cave.key"}));
  const out=await play("play_leave",bo.token,{stepOut:true});
  expect(out.may.act.map((a:Act)=>a.kind)).not.toContain("go");
  const left=await go(ada.token,"mouth");
  expect(left.outcome.others).toEqual([{personaId:bo.personaId,steppedOut:"out"}]);
  await act(ada.token,actionOf({kind:"pickup",objectId:"cave.stone"}));
  const home=await go(ada.token,"hut");
- expect(home.look.elements).toContainEqual(expect.objectContaining({id:"cave.lantern",heat:"cold"}));
+ expect(home.look.elements).toContainEqual(expect.objectContaining({id:"cave.lantern",heat:"charred",ash:true}));
  const back=await act(bo.token,{kind:"say",text:"Back."});
+ expect(back.look.inventory).toEqual([]);
+ expect(back.look.things).toContainEqual(expect.objectContaining({id:"cave.key"}));
  expect(back.look.place.id).toBe("cave.hut");
  expect(back.outcome.clockChanges.length).toBeGreaterThan(0);
  await act(ada.token,actionOf({kind:"deposit",objectId:"cave.stone"}));
