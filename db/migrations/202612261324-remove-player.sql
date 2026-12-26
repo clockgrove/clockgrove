@@ -79,6 +79,7 @@ BEGIN
     WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.persona_id) = (t,w,tl,s,persona)
       AND clockgrove.membership_in_force(m) AND 'runtime:world-command' = ANY (m.grants)
       AND NOT ('actor' = ANY (m.roles)) AND m.principal_id NOT LIKE 'system:%'
+      AND NOT ('owner' = ANY (m.roles))
     HAVING count(*) = 1;
   IF player IS NULL OR player = caller THEN RETURN NULL; END IF;
   IF departing IS NULL THEN RETURN player; END IF;
