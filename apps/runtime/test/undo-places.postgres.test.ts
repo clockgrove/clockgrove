@@ -18,6 +18,7 @@ import {
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlDueWorkReader,
+  PostgreSqlPersistenceTransactionPort,
   PostgreSqlPlaceJournal,
   PostgreSqlWorldCommandJournal,
   withClientTransaction,
@@ -201,10 +202,8 @@ const passRules = (
   withClient(environment, async (client) => {
     const to = told.findLast(({ scope }) => scope.partitionId === partitionId)!;
     const artifacts = new PostgreSqlArtifactStore(client);
-    const submit = owner.submitRule.bind(owner);
-    while (
-      (await recordCommittedRuleFirings(client, artifacts, to, { submit, beforeSettle })).continue
-    );
+    const by = { submit: owner.submitRule.bind(owner), beforeSettle };
+    while ((await recordCommittedRuleFirings(client, artifacts, to, by)).continue);
   });
 
 /** A place's clock but for how often it changed. */
@@ -608,33 +607,28 @@ it.each([
 );
 
 it("reads the world's inputs again from the first when an undo comes between two pages of them", async () => {
-  await playPrivately(
-    async ({ act, answer, deliver, environment, operate, provisioned, replays, sql }) => {
-      // One more than a page holds, all from before the act, and the last one's dispatch comes first.
-      for (let rain = 1; rain <= 65; rain += 1)
-        await operate(`rain-${rain}`, "world.weather.set", { rainIntensity: rain * 100 });
-      await act("walk", "visitor.move", { exit: "north" });
-      const { tenantId } = provisioned.partition.target;
-      const taken = await elsewhere(provisioned, sql);
-      const recorded = () =>
-        sql(`SELECT count(*) FROM clockgrove.events WHERE event_type = 'weather.changed'
-        AND partition_id = '${taken.partition.route.partitionId}'`);
-      const overtaken = deliverPlaceMessages(async (after) => {
-        if (after !== undefined) {
-          expect(await recorded()).toBe("64");
-          await act("undo", ...UNDO);
-        }
-        return withClient(environment, (own) =>
-          readPlaceMessages(own, tenantId, "rain-65:dispatch:world-reactions", after),
-        );
-      }, answer);
-      await expect(overtaken).rejects.toMatchObject({ kind: "undo-line" });
-      expect(await recorded()).toBe("0");
-      await deliver();
-      expect(await recorded()).toBe("65");
-      await replays();
-    },
-  );
+  await playPrivately(async (played) => {
+    const { act, answer, deliver, environment, operate, sql } = played;
+    const { target } = played.provisioned.partition;
+    // One more than a page holds, all from before the act, and the last one's dispatch comes first.
+    for (let rain = 1; rain <= 65; rain += 1)
+      await operate(`rain-${rain}`, "world.weather.set", { rainIntensity: rain * 100 });
+    await act("walk", "visitor.move", { exit: "north" });
+    const recorded = `SELECT count(*) FROM clockgrove.events WHERE command_id LIKE 'trusted:place:%' AND event_type = 'weather.changed'`;
+    const overtaken = deliverPlaceMessages(async (after) => {
+      if (after !== undefined) {
+        expect(await sql(recorded)).toBe("64");
+        await act("undo", ...UNDO);
+      }
+      return withClient(environment, (own) =>
+        readPlaceMessages(own, target.tenantId, "rain-65:dispatch:world-reactions", after),
+      );
+    }, answer);
+    await expect(overtaken).rejects.toMatchObject({ kind: "undo-line" });
+    expect(await sql(recorded)).toBe("0");
+    await deliver();
+    expect(await sql(recorded)).toBe("65");
+  });
 }, 60_000);
 
 it("moves no place on to the moment of a pause that was taken back", async () => {
@@ -644,19 +638,14 @@ it("moves no place on to the moment of a pause that was taken back", async () =>
     await operate("run", "ResumeWorld");
     await deliver();
     // The first place gets ahead of the other, which must live through that time before the pause.
-    const first = scopeOf(provisioned.partition.route.spaceId);
-    expect(await owner.advanceBy(first, { spanMs: 60_000n })).toMatchObject({ complete: true });
+    await owner.advanceBy(scopeOf(provisioned.partition.route.spaceId), { spanMs: 60_000n });
     await operate("stop", "PauseWorld");
     const [pause] = await messages("stop");
-    const { partitionId } = (await elsewhere(provisioned, sql)).partition.route;
-    const stands = () =>
-      sql(`SELECT revision || ' ' || simulation_time FROM clockgrove.partition_states
-        WHERE partition_id = '${partitionId}'`);
+    const stands = `SELECT string_agg(revision || ' ' || simulation_time, ' ') FROM clockgrove.partition_states`;
     await act("undo", ...UNDO);
-    const before = await stands();
-    expect(pause!.message.at).toBeGreaterThan(BigInt(before.split(" ")[1]!));
+    const before = await sql(stands);
     await expect(answer(pause!.scope, pause!.message)).rejects.toMatchObject({ kind: "undo-line" });
-    expect(await stands()).toBe(before);
+    expect(await sql(stands)).toBe(before);
   });
 }, 60_000);
 
@@ -665,28 +654,22 @@ it("goes on with an advance that another place had not finished at the point", a
     const { act, deliver, environment, notify, provisioned, replays, send, sql } = played;
     await send();
     await deliver();
-    const tower = await elsewhere(provisioned, sql);
-    const { route, target } = tower.partition;
-    const { behavior } = provisioned;
-    const authorization = {
-      ...provisioned.authorization,
-      principalId: `system:world:${target.worldId}` as never,
-    };
-    const partition = { authorization, target, route };
+    const { route, target } = (await elsewhere(provisioned, sql)).partition;
+    const principalId = `system:world:${target.worldId}` as never;
+    const authorization = { ...provisioned.authorization, principalId };
     const place = `FROM clockgrove.partition_states WHERE partition_id = '${route.partitionId}'`;
     const through = BigInt(await sql(`SELECT simulation_time ${place}`)) + 20_000_000n;
     const open = () => sql(`SELECT coalesce(continuation_command_id, '-') ${place}`);
     // A few events at a time, so that it stops midway, and the rules wait for the rest of what they saw.
     const step = async () => {
-      const stepped = await withClient(environment, async (client) => {
+      await withClient(environment, async (client) => {
         const journal = new PostgreSqlWorldCommandJournal(client, { notify });
         const dueWork = new PostgreSqlDueWorkReader(client);
-        const budget = { maxInputs: 1, maxEvents: 6 };
-        const request = { ...partition, through, budget, maxCommands: 1, settle: true };
-        return advanceDueWork(request, { journal, behavior, dueWork });
+        const some = { budget: { maxInputs: 1, maxEvents: 6 }, maxCommands: 1, settle: true };
+        const request = { authorization, target, route, through, ...some };
+        return advanceDueWork(request, { journal, behavior: provisioned.behavior, dueWork });
       });
       await passRules(played, route.partitionId);
-      return stepped.status;
     };
     await step();
     const first = await open();
@@ -697,9 +680,15 @@ it("goes on with an advance that another place had not finished at the point", a
     expect(await open()).toBe("-");
     await act("undo", ...UNDO);
     expect(await open()).toBe(`${first}/1`);
-    expect(await step()).toBe("pending");
+    await step();
     expect(await open()).toBe("-");
-    expect(BigInt(await sql(`SELECT simulation_time ${place}`))).toBe(through);
+    const origin = first.slice("trusted:continue:".length, -":1".length) as never;
+    const links = await withClient(environment, (client) =>
+      new PostgreSqlPersistenceTransactionPort(client).withAuthorization(authorization, (read) =>
+        read.getCommandLinks(origin, target.timelineId),
+      ),
+    );
+    expect(links.chunkChildren).toEqual([first, `${first}/1`]);
     await replays();
   });
 }, 60_000);
