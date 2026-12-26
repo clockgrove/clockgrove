@@ -189,7 +189,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
             about: "Light the lamp",
             players: { min: players, max: players },
             start: { on: players === 2 ? "players" : "world" },
-            ...(players === 2 && { turns: "alternating" }),
+            ...(players === 2 && scenario !== "disconnected" && { turns: "alternating" }),
             endings: [
               ...(scenario === "process"
                 ? [
@@ -345,6 +345,12 @@ it("checks and replays the lighthouse through both engines, including losses, cu
   expect(check("--max-positions", "20")).toMatchObject({
     refusal: { code: "UNREACHABLE" },
     result: { complete: true, walkthrough: null, reached: [], unreachable: ["light"] },
+  });
+  // Four crossing histories per player. The same pair can have different busy players.
+  await pack(2, "disconnected");
+  expect(check("--max-positions", "16")).toMatchObject({
+    refusal: { code: "INCOMPLETE" },
+    result: { complete: false, positions: 16, stopped: "max-positions" },
   });
   await pack(1, "timed");
   expect(check("--max-positions", "20")).toMatchObject({
