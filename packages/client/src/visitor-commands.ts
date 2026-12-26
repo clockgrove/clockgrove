@@ -25,6 +25,7 @@ export interface VisitorReceipt {
   /** What a character asked to act answered; a no is a refusal with code `declined`. */
   readonly answer?: VisitorAnswer;
   /** What looking closely at a thing told. */
+  readonly fastening?:"fastened"|"open"|"held"|"forced";
   readonly examined?: VisitorExamined;
 }
 
@@ -169,6 +170,7 @@ export function decodeVisitorCommandResult(
       complete: value.complete,
       eventCount: nonNegativeInteger(value.eventCount, "eventCount"),
       stateHash: string(value.stateHash, "stateHash"),
+      ...((value.fastening==="fastened"||value.fastening==="open"||value.fastening==="held"||value.fastening==="forced")&&{fastening:value.fastening}),
       ...(value.answer !== undefined && { answer: decodeAnswer(value.answer) }),
       ...(value.examined !== undefined && { examined: decodeExamined(value.examined) }),
     };
@@ -213,6 +215,9 @@ export type AskedAction =
   | { kind: "use"; toolId: string; targetId: string; use: ObjectUse };
 
 export type VisitorAction =
+ | {kind:"fasten"|"unfasten";target:string}
+ | {kind:"force";target:string;toolId?:string}
+ | {kind:"brace";objectId:string;exit:string}
   | { kind: "join" }
   | { kind: "move"; exit: string }
   /** Looks closely at a thing, by the id or name a look gives it. */
@@ -251,6 +256,7 @@ export type VisitorAction =
 
 /** The acts that name the partition revision they were decided on. */
 const REVISED: ReadonlySet<VisitorAction["kind"]> = new Set([
+  "fasten","unfasten","force","brace",
   "move",
   "use",
   "mobility",

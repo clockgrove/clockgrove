@@ -67,6 +67,7 @@ export interface ControlRecord {
   readonly simulationTime?: SimTimeMs;
   /** What moved with the act, as its own event. */
   readonly movement?: Movement;
+ readonly sound?:import("../visitor/families/sounding.js").VisitorSound;
   /** What the visitor put down first, one event for each; `changed` holds the state it left. */
   readonly putDown?: PutDown;
   /** What came into or left someone's hands by the act, one event for each after its own. */
@@ -126,8 +127,7 @@ export function appendControl(
       payload,
     });
   putDown?.payloads.forEach(journalMobility);
-  if (payload !== null)
-    events.push({
+  const journalAct=(type:string,payload:object)=>events.push({
       ...envelope,
       schemaVersion: 2,
       eventId: nextEventId(),
@@ -136,7 +136,9 @@ export function appendControl(
       payloadHash: computePayloadHash(payload),
       payload,
     });
-  if (movement) journalMobility(movement.payload);
+  if(payload!==null) journalAct(type,payload);
+ if(record.sound)journalAct("visitor.sound",record.sound);
+ if (movement) journalMobility(movement.payload);
   hands?.payloads.forEach(journalMobility);
   const jointPersonas = new Set<string>();
   for (const event of lifecycle) {

@@ -1397,7 +1397,7 @@ export function createPlanExecution(
           );
     if (along === undefined) return { rooms: [] };
     return {
-      rooms: characterRooms(map, map.spaceDefinitions),
+      rooms: characterRooms(map, map.spaceDefinitions,state),
       ...(along.length > 0 && { along }),
     };
   }

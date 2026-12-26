@@ -1,3 +1,4 @@
+import {massSum} from "./fixtures/fastenings-playtest.js";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,
@@ -451,13 +452,11 @@ it("things set against a door hold together as their masses sum, not as each rou
   const facts = [fact("beacon.chair", "mass", 24_900), fact("beacon.hammer", "mass", 25_100)];
   const { ada, join } = await lighthouse([{ ...blueDoor, fastened: false }], facts);
   const bo = join();
-  done(bo, { kind: "move", exit: "north" });
-  done(ada, { kind: "pickup", objectId: chair });
-  done(ada, { kind: "pickup", objectId: hammer });
-  done(ada, { kind: "brace", objectId: chair, exit: "north" });
-  done(ada, { kind: "brace", objectId: hammer, exit: "north" });
-  // 50 kg on firm ground holds 40 kgf: an ordinary push of 40 does not exceed it.
-  expect(refusal(bo, { kind: "force", target: "south" })?.code).toBe("fastened");
+  for(const [who,action] of massSum){
+ // 50 kg on firm ground holds 40 kgf: an ordinary push of 40 does not exceed it.
+ if(action.kind==="force")expect(refusal({ada,bo}[who],action)?.code).toBe("fastened");
+ else done({ada,bo}[who],action);
+ }
 });
 
 it("a refusal hints only by the senses the body has, and never at a way too dark to find", async () => {

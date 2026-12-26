@@ -1,3 +1,4 @@
+import { passageHeld } from "../visitor/fastenings.js";
 import { decodeOpaqueId, type ObjectId, type SpatialFrameId } from "@clockgrove/contracts";
 import {
   borneBy,
@@ -51,9 +52,11 @@ export interface CharacterRoom {
  * rooms closed to everyone and the ways that take two (a leg up, someone to steady them).
  */
 export function characterRooms(
-  { spaces }: Pick<VisitorMap, "spaces">,
+  policy: Pick<VisitorMap, "spaces"|"fastenings">,
   installed: readonly { readonly id: string; readonly frame: { readonly frameId: string } }[],
+state?: WorldState,
 ): readonly CharacterRoom[] {
+const {spaces}=policy;
   const frames = new Map(installed.map(({ id, frame }) => [id, frame.frameId]));
   const open = spaces.filter(({ id, denyEntry }) => denyEntry === undefined && frames.has(id));
   const ids = new Set(open.map(({ id }) => id));
@@ -61,7 +64,7 @@ export function characterRooms(
     id,
     frameId: frames.get(id)!,
     exits: exits
-      .filter(({ to, way }) => ids.has(to) && !way?.high && !way?.steady)
+      .filter(({ to, way,name }) => (!state||!passageHeld(policy,state,id,name))&&ids.has(to) && !way?.high && !way?.steady)
       .map(({ to }) => to),
   }));
 }

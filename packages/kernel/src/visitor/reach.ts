@@ -1,3 +1,4 @@
+import { withFastenings } from "./fastenings.js";
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import { standingSoundActive } from "../standing-sounds.js";
@@ -102,6 +103,7 @@ function inView(
   rooms: ReadonlySet<string>,
   lookup?: HolderLookup,
 ) {
+  policy=withFastenings(policy,current.state);
   const holders = lookup ?? holdersOf(current.possessions);
   const view = new Map<string, InView>();
   const contents = new Map<ObjectId, WorldEntity[]>();

@@ -1,6 +1,7 @@
 // package-export: *
 
-import { type Fastening, returnExit, type PassageMap as Spaces } from "@clockgrove/domain";
+import type { VisitorMap } from "./map.js";
+import { type WorldState, type Fastening, returnExit, type PassageMap as Spaces } from "@clockgrove/domain";
 import type { CarryingFact } from "./loads.js";
 import type { MobilityState } from "./possessions.js";
 
@@ -406,4 +407,32 @@ export function forceFastening(
     ...(fastened && { fasteningId: hold.fastening!.id }),
     displaced: hold.far,
   } as const;
+}
+
+/** The map as this world's lids and ties leave it for sight, reach and handling. */
+export function withFastenings<Map extends VisitorMap>(policy:Map,state:WorldState):Map {
+ if(!policy.fastenings || !policy.mobility) return policy;
+ const lids=[],ties=[];
+ for(const item of policy.fastenings){
+ if(!("entityId" in item.on)) continue;
+ const objectId=item.on.entityId;
+ const open=fasteningCondition(state.fastenings??{},item)!=="fastened";
+ if(item.to===undefined) lids.push({objectId,open});
+ else if(!open) ties.push({objectId,to:item.to});
+ }
+ return {...policy,mobility:{...policy.mobility,lids,ties}};
+}
+
+export function livingDoor(policy:Pick<VisitorMap,"fastenings"|"spaces">,state:WorldState,spaceId:string,exit:string){
+ if(!policy.fastenings && !state.fastenings?.braces.length) return;
+ return doorHold(policy.fastenings??[],policy.spaces,{...state.fastenings,spaceId},exit);
+}
+export function passageHeld(policy:Pick<VisitorMap,"fastenings"|"spaces">,state:WorldState,spaceId:string,exit:string){
+ const hold=livingDoor(policy,state,spaceId,exit);
+ return hold!==undefined && holdsFast(hold);
+}
+export function describeHold(hold:FasteningHold|undefined,subject:string){
+ if(!hold) return "";
+ const words=hold.fastening && hold.condition ? " "+conditionWords(hold.fastening,hold.condition,subject,hold.fastening.to && "another thing"):"";
+ return words+(hold.own.length||hold.far.length?` Something braces ${subject}.`:"");
 }

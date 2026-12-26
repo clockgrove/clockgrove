@@ -115,7 +115,10 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           : action.kind === "give"
             ? action.recipient
             : actorHolding(payload);
-      return passingFacts(holderFacts(state, action.objectId, holder), payload);
+const next=passingFacts(holderFacts(state, action.objectId, holder), payload);
+ if(action.kind!=="drop"||!isRecord(payload)||typeof payload.bracedAt!=="string"||typeof payload.spaceId!=="string")return next;
+ const {latches={},braces=[]}=next.fastenings??{};
+ return {...next,fastenings:{latches,braces:[...braces,{objectId:action.objectId,spaceId:payload.spaceId,exit:payload.bracedAt}]}};
     },
   },
 };

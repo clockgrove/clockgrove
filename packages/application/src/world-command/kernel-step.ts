@@ -291,7 +291,7 @@ export function runKernel(
       ...(firing?.perceivedEventId && { byCharacter: true }),
       ...(asMember && { asMember: true }),
       ...(placementPolicy &&
-        firing?.spaces && { rooms: characterRooms(placementPolicy, firing.spaces) }),
+        firing?.spaces && { rooms: characterRooms(placementPolicy, firing.spaces,state) }),
       ...outOfReach(
         behavior.policy.utility?.wants,
         (id) =>

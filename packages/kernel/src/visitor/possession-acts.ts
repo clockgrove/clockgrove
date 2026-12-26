@@ -1,3 +1,4 @@
+import { withFastenings } from "./fastenings.js";
 import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   borneBy,
@@ -67,6 +68,7 @@ function begin(
   visitor: Visitor,
   action: MobilityAction,
 ) {
+  policy=withFastenings(policy,current.state);
   const { state, possessions } = current;
   const { spaceId, personaId, senses } = visitor;
   const shared = visitor.shared ?? sharedBy(state, doerOf(visitor));

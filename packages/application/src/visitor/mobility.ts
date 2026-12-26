@@ -83,6 +83,7 @@ export function publicVisitorInventory(
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
 export interface MobilityPayload extends RecordedActs {
+ readonly bracedAt?:string;
   readonly action: MobilityAction;
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
@@ -302,11 +303,11 @@ export function refusedMovement(
 }
 
 /** Moves one thing within the visitor's room and records it. */
-export function moveThing(act: VisitorAct, held: Held, action: LocalAction): WorldCommandAppend {
+export function moveThing(act: VisitorAct, held: Held, action: LocalAction,bracedAt?:string): WorldCommandAppend {
   const moved = movePossessions(act, held, action);
   if (!moved.ok) return refusedMovement(moved);
   const acts = actsOfMove({ ...act, after: moved.next }, held, action);
-  const movement = { ...moved, payload: { ...moved.payload, ...acts } };
+  const movement = { ...moved, payload: { ...moved.payload, ...acts,...(bracedAt!==undefined&&{bracedAt}) } };
   const append = act.append(VISITOR_TRANSITION, null, {
     movement,
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },

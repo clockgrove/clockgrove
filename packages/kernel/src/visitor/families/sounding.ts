@@ -79,8 +79,9 @@ export function heardVisitorSound(
     readonly map: Pick<VisitorMap, "spaces">;
     readonly perceivers: WorldPerceptionPolicy | undefined;
   },
+ carries:number=VISITOR_SOUNDS[kind].carries,
 ): HeardVisitorSound {
-  const reach = visitorSoundReach(map, state.commons, spaceId, VISITOR_SOUNDS[kind].carries);
+  const reach = visitorSoundReach(map, state.commons, spaceId, carries);
   if (!perceivers) {
     const witnesses = visitorWitnesses(state, spaceId).arrivals;
     const faint = [...reach.keys()]

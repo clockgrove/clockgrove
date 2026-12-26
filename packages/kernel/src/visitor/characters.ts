@@ -1,3 +1,4 @@
+import { passageHeld } from "./fastenings.js";
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   isCharacter,
@@ -223,7 +224,7 @@ export function goingAlong(
       return !wayDenial(policy, state, bearer, cargo, exit, { from, to }, () => false, [], all);
     });
   const exits = policy.spaces.find(({ id }) => id === from)?.exits ?? [];
-  if (!exits.some((exit) => exit.to === to && !exit.way?.high && !exit.way?.steady && takes(exit)))
+  if (!exits.some((exit) => exit.to === to && !passageHeld(policy,state,from,exit.name) && !exit.way?.high && !exit.way?.steady && takes(exit)))
     return undefined;
   return [...held, ...walkers.slice(1).flatMap(({ body, own }) => [body.objectId, ...own])];
 }

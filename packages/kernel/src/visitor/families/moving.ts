@@ -1,3 +1,4 @@
+import { passageHeld } from "../fastenings.js";
 import type { ObjectId } from "@clockgrove/contracts";
 import { goneTo, validateWorldState, type WorldEntity, withContents } from "@clockgrove/domain";
 import { climbDenial, heldByCharacter, onLead, personName, staysInRoom } from "../characters.js";
@@ -40,6 +41,7 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
   const exit = policy.spaces
     .find(({ id }) => id === spaceId)
     ?.exits.find(({ name }) => name === action.exit);
+  if(exit && passageHeld(policy,state,spaceId,exit.name)) return refuse("fastened","That way is held shut.");
   const led = onLead(state, spaceId, inventory);
   const self = visitor.asked && entities.get(visitor.personaId as string as ObjectId);
   const walkers = self ? [self, ...led] : led;
