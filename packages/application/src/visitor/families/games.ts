@@ -6,6 +6,7 @@ import {
   gameActs,
   gameFactOf,
   personOf,
+  visitorKey,
 } from "@clockgrove/domain";
 import {
   decideGame,
@@ -114,7 +115,13 @@ export const gamesFamily: VisitorFamily<"games"> = {
       playerOf(act),
       commons,
       act.accountEvidence?.head === act.locked.coveredHeadSequence
-        ? act.accountEvidence
+        ? {
+            ...act.accountEvidence,
+            // Whoever acts is back in play by it.
+            away: (act.locked.players ?? []).filter(
+              (one) => one.steppedOut && visitorKey(one) !== visitorKey(act),
+            ),
+          }
         : undefined,
     );
     return recordFact(

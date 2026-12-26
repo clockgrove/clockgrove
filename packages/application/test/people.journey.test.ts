@@ -108,6 +108,15 @@ const PERCEPTION = {
   },
 };
 
+/** A game's question, and the record and notebook an answer to it is held against. */
+const QUESTION = [{ ask: "Who came?", event: "joined", answer: "person" }] as const;
+const ACCOUNT = {
+  head: 0n,
+  claims: QUESTION,
+  learned: ["seen"],
+  record: [{ answer: "bo", causes: ["seen"] }],
+};
+
 /** The lighthouse as a living world, which `edit` changes; a player joins with their first act. */
 async function living(
   edit: (policy: Policy) => object,
@@ -223,6 +232,7 @@ async function living(
           spaceDefinitions: spaces,
           facts,
         },
+        accountEvidence: ACCOUNT,
         perception: { policyFor: async () => perception },
         behavior: {
           behaviorFor: async () => pack,
@@ -571,6 +581,28 @@ it("lets a pursuer go after others once another player takes whom it found out o
   const left = await world.act("ada", "visitor.stand", { stepOut: true, peer }, clock);
   expect(left.types).toEqual(["visitor.standing", "pursuit.lost", "pursuit.found"]);
   expect(world.trail()).toMatchObject({ personaId: PLAYERS.ada, status: "found" });
+});
+
+it("lets the players in play settle an account without one who stepped out", async () => {
+  const told = {
+    ...{ id: "told", name: "Told", how: "Give the account.", says: "The account holds." },
+    ...{ result: "win", when: { is: "account-held" } },
+  };
+  const about = { id: "visits", name: "Visits", about: "Tell what happened.", question: QUESTION };
+  const rules = { start: { on: "players" }, players: { min: 1, max: 2 }, endings: [told] };
+  const world = await living((policy) => ({ ...policy, games: [{ ...about, ...rules }] }));
+  const play = (who: Player, action: object) => world.act(who, "visitor.commons", { action });
+  for (const who of ["ada", "bo"] as const) await world.join(who);
+  await play("ada", { kind: "game-start", game: "visits" });
+  const { gameId } = world.state().games!.open[0]!;
+  await play("ada", { kind: "game-invite", gameId, personaId: PLAYERS.bo });
+  await play("bo", { kind: "game-join", gameId });
+  const answers = [{ answer: "bo", citation: "seen" }];
+  await play("ada", { kind: "game-account", gameId, answers });
+  expect(world.state().games!.open[0]).toMatchObject({ pending: { confirmations: [{}] } });
+  world.stepOut();
+  await play("ada", { kind: "game-account", gameId, answers });
+  expect(world.state().games).toMatchObject({ open: [], ended: [{ ending: "told" }] });
 });
 
 it("ends an offer once whoever would hand its goods over steps out of play", async () => {

@@ -44,6 +44,7 @@ const vote = (
   person: GamePerson,
   learned: string[],
   answers = ["one", "cup", "hall"],
+  away: GamePerson[] = [],
 ) => {
   const decision = decideGame(
     [game],
@@ -58,6 +59,7 @@ const vote = (
       head: 1n,
       claims: question,
       learned,
+      away,
       record: ["one", "cup", "hall"].map((answer) => ({ answer, causes: ["pickup", "seen"] })),
     },
   );
@@ -87,6 +89,12 @@ it("counts only the remaining players' confirmations and citations", () => {
       games = applyGameFact(games, { action: "game-give-up", gameId, ...player }, 0n);
     expect(games.open[0]?.accountHeld).toBe(witness === one);
   }
+});
+
+it("asks nobody who is out of play to agree", () => {
+  const games = start(one, two);
+  expect(vote(games, one, ["seen"]).held).toBeUndefined();
+  expect(vote(games, one, ["seen"], undefined, [two]).held).toBe(true);
 });
 
 it("names a person of the record whether or not they are still alive", () => {

@@ -40,6 +40,8 @@ export interface AccountEvidence {
     readonly answer: string | null;
     readonly causes: readonly string[];
   }[];
+  /** The players out of play now: the others agree without them, and without what they learned. */
+  readonly away?: readonly GamePerson[];
 }
 
 interface AccountProposal {
@@ -199,7 +201,10 @@ export const option: GameOption = {
             return recorded?.answer === answer && recorded.causes.includes(citation);
           });
         const required = matches ? [...new Set(answers.map((one) => one.citation))] : null;
-        const held = accountVerdict(open.players, votes, required);
+        const here = open.players.filter(
+          (one) => !evidence.away?.some((other) => samePerson(one, other)),
+        );
+        const held = accountVerdict(here, votes, required);
         return {
           ok: true,
           fact: {
