@@ -16,7 +16,7 @@ The act is a `visitor.commons` command: `{ kind: "undo" }`, `{ kind: "undo-agree
 The point is the moment before the caller's last act. Everything the world did since goes back with
 it: what others did, what characters learned and said, and the time that passed. What a guest
 says to a character is one act with the answer to those very words. Coming in and leaving are no acts to take back, but whoever came or left since the point must agree. Who came since then comes in again with the invitation. A hundred acts are
-kept to go back through (decision: twice the fifty a player is promised).
+kept to go back through (decision: twice the fifty a player is promised). Coming, leaving and a round's settling don't count among them.
 
 Undo is recorded as `visitor.commons` with the fact `undone` (`acts`, `players`, `kept`, `engine`), then
 `ClockPolicyChanged` with the reason `Undo`: a clock that runs goes on from the restored moment, and one that
@@ -51,8 +51,8 @@ yes takes the acts back. One no ends the question.
 
 In a [sealed round](../../packages/domain/docs/sealed-rounds.md) nobody learns who gave orders. So a player whose
 only act since is orders given or taken back must agree too, but neither `waiting` nor the fact's `players` names them,
-and `waiting` may be empty. Settling does everyone's orders: whoever had given some must agree before a settled round
-goes back. An undo moves no `deadline`, so a round or turn whose time has passed since ends at once.
+and either may be empty. When the act to take back is such orders itself, a look leaves out `askedBy`. Settling
+does everyone's orders: whoever had given some must agree before a settled round goes back. An undo moves no `deadline`, so a round or turn whose time has passed since ends at once.
 
 [word-budget]: # (87)
 

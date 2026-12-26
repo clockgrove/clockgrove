@@ -130,17 +130,28 @@ export async function mayUndo(
   return (rows[0] as { readonly may: boolean }).may;
 }
 
-/** The undo someone asks this world's players to agree to, if there is one, as the caller may see it. */
+/**
+ * The undo someone asks this world's players to agree to, if there is one, as the caller may see it:
+ * without who asks when the act was given in secret.
+ */
 export async function readAskedUndo(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: { readonly worldId: string; readonly timelineId: string },
 ): Promise<
-  { readonly undoId: string; readonly askedBy: string; readonly needsYou: boolean } | undefined
+  { readonly undoId: string; readonly askedBy?: string; readonly needsYou: boolean } | undefined
 > {
   const { rows } = await withClientTransaction(client, { authorization }, () =>
     client.query("SELECT * FROM clockgrove.asked_undo($1, $2)", [scope.worldId, scope.timelineId]),
   );
-  const row = rows[0] as { undo_id: string; asked_by: string; needs_you: boolean } | undefined;
-  return row && { undoId: row.undo_id, askedBy: row.asked_by, needsYou: row.needs_you };
+  const row = rows[0] as
+    | { undo_id: string; asked_by: string | null; needs_you: boolean }
+    | undefined;
+  return (
+    row && {
+      undoId: row.undo_id,
+      ...(row.asked_by !== null && { askedBy: row.asked_by }),
+      needsYou: row.needs_you,
+    }
+  );
 }
