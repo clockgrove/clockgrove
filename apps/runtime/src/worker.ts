@@ -167,6 +167,7 @@ import {
   guestTurnContext,
   moderationReason,
   residentAct,
+  sourcesSaid,
   spokenLines,
   UNHEARD_REASON,
 } from "./guest-talk.js";
@@ -1516,10 +1517,15 @@ export class RuntimeWorker {
         how,
         ...(parts && { parts }),
       }));
+      const given = sourcesSaid(lines, known);
       for (const [index, text] of lines.entries()) {
         // A retry whose words are heard later answers them under its own command.
         const suffix = said === undefined ? "plain" : `${ALOUD_LINE}${index}`;
-        const spoken = await line(suffix, VISITOR_ANSWER, { actorId, text });
+        const spoken = await line(suffix, VISITOR_ANSWER, {
+          actorId,
+          text,
+          ...(given[index]!.length > 0 && { sources: given[index] }),
+        });
         if (!(spoken instanceof Response)) continue;
         // With no line of the guest's own, this is the first word of a guest the world refuses.
         if (spoken.status >= 500 || said === undefined) return spoken;

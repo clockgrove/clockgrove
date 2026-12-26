@@ -4,6 +4,7 @@ import type {
   ObjectId,
   PrincipalId,
   SpaceId,
+  SpokenSource,
   WorldMembershipId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
@@ -34,6 +35,8 @@ export interface Speech {
   readonly recipientActorId?: ObjectId;
   /** The resident who says it, answering the visitor whose command this is. */
   readonly speakerActorId?: ObjectId;
+  /** How the resident said, in these words, that they know what they say. */
+  readonly sources?: readonly SpokenSource[];
 }
 
 export interface VisitorSpeech extends Speech {

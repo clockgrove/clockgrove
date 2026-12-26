@@ -9,7 +9,10 @@ import {
   decodeCreateConversationRequest,
   decodeTalkRequest,
   type ObjectId,
+  type ReplySource,
+  type SpokenSource,
   type TalkCommandOutcome,
+  withoutEnd,
 } from "@clockgrove/contracts";
 import {
   constructTrustedExecutionContext,
@@ -140,6 +143,37 @@ function claimsByLine(text: string, sentences: number, first: Cut["first"]): num
     heard += solid(line);
     return Math.max(0, ...said.map(({ end, claims }) => (end <= heard ? claims : 0)));
   });
+}
+
+const spaced = (text: string) => text.replace(/\s+/gu, " ").trim();
+
+/**
+ * For each of `lines`, the sources whose words it finishes saying. One the reply holds beside its words
+ * and did not say aloud, as an authored line's, is left out: whoever was near did not hear it.
+ */
+export function sourcesSaid(
+  lines: readonly string[],
+  sources: readonly Pick<ReplySource, "claim" | "words" | "how">[],
+): readonly (readonly SpokenSource[])[] {
+  const said = lines.map((): SpokenSource[] => []);
+  let text = "";
+  const ends = lines.map((line) => {
+    text = spaced(`${text} ${line}`);
+    return text.length;
+  });
+  let from = 0;
+  for (const { claim, words, how } of sources) {
+    // "How do you know?" is answered with the claim, a colon and its source.
+    const claimed = withoutEnd(spaced(claim), ".!?");
+    const start = text.indexOf(claimed, from);
+    if (start < 0) continue;
+    from = start + claimed.length;
+    const given = text.indexOf(spaced(words), from);
+    if (given < 0) continue;
+    const end = given + spaced(words).length;
+    said[ends.findIndex((at) => end <= at)]!.push({ claim, words, way: how.way });
+  }
+  return said;
 }
 
 /**

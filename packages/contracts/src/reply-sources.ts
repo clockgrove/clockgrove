@@ -143,6 +143,33 @@ export function decodeReplySources(value: unknown, path = "sources"): readonly R
   return freeze(sources);
 }
 
+/**
+ * A source as whoever was near heard it given: nothing in it was not said aloud, so it names no teller
+ * the words do not. It is journaled with the line it was said in.
+ */
+export interface SpokenSource {
+  /** What was said. */
+  readonly claim: string;
+  /** How the speaker said they knew: `Bettany Crake told me`. */
+  readonly words: string;
+  readonly way: HowKnown["way"];
+}
+
+/** Decodes the sources given aloud with a line: at least one, since a line that gave none has none. */
+export function decodeSpokenSources(value: unknown, path = "sources"): readonly SpokenSource[] {
+  const sources = array(value, path, (item, at): SpokenSource => {
+    const input = record(item, at);
+    exactKeys(input, ["claim", "words", "way"], [], at);
+    return freeze({
+      claim: string(input.claim, `${at}.claim`),
+      words: string(input.words, `${at}.words`),
+      way: literal(input.way, [...SENSED_WAYS, "told", "guessed"] as const, `${at}.way`),
+    });
+  });
+  if (sources.length === 0) throw new ContractDecodeError(path, "expected a source");
+  return freeze(sources);
+}
+
 const SENSED_WORDS: Readonly<Record<SensedWay, string>> = {
   saw: "I saw it",
   heard: "I heard it",
