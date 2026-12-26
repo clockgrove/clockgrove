@@ -60,6 +60,7 @@ import {
   isBuiltInKind,
   isWorldDecisionEvent,
   livingPhysics,
+  type TradeMoves,
   validateWorldPromise,
   visibleStructuralRelationships,
   WORLD_FEED_EVENT_TYPES,
@@ -532,6 +533,19 @@ export function feedSentence(
           Kind === undefined
           ? undefined
           : `${Kind} moved from ${named("fromObjectId")} to ${named("toObjectId")}.`;
+      case "trade.settled": {
+        const moves = field("moves") as TradeMoves | undefined;
+        const poured = (moves?.changes ?? []).flatMap(({ type, payload: moved }) =>
+          type === "resource.transferred" && isBuiltInKind(moved.kind)
+            ? [
+                `${moved.kind} moved from ${nameOf(moved.fromObjectId)} to ${nameOf(moved.toObjectId)}`,
+              ]
+            : [],
+        );
+        return poured.length === 0
+          ? "Things changed hands."
+          : `${poured.join(" and ")}.`.replace(/^./u, (first) => first.toUpperCase());
+      }
       case "resource.boundary-exchanged":
         return who === undefined ||
           named("actorId") === undefined ||
@@ -628,21 +642,23 @@ export function concernedObjectId(event: StoredEvent): ObjectId | null {
       ? undefined
       : event.type.startsWith("surface.") && "actorId" in payload
         ? payload.actorId
-        : event.type === "lifecycle.born" && "childId" in payload
-          ? payload.childId
-          : event.type === "object.created" &&
-              "object" in payload &&
-              typeof payload.object === "object" &&
-              payload.object !== null &&
-              "objectId" in payload.object
-            ? payload.object.objectId
-            : "objectId" in payload
-              ? payload.objectId
-              : "toObjectId" in payload
-                ? payload.toObjectId
-                : "portalId" in payload
-                  ? payload.portalId
-                  : undefined;
+        : event.type === "trade.settled" && "actorId" in payload
+          ? payload.actorId
+          : event.type === "lifecycle.born" && "childId" in payload
+            ? payload.childId
+            : event.type === "object.created" &&
+                "object" in payload &&
+                typeof payload.object === "object" &&
+                payload.object !== null &&
+                "objectId" in payload.object
+              ? payload.object.objectId
+              : "objectId" in payload
+                ? payload.objectId
+                : "toObjectId" in payload
+                  ? payload.toObjectId
+                  : "portalId" in payload
+                    ? payload.portalId
+                    : undefined;
   return typeof id === "string" ? decodeOpaqueId(id, "ObjectId") : null;
 }
 

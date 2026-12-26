@@ -40,7 +40,8 @@ the build refuses an opening that ends with something spanning two. A place's ow
 
 A character leaves by `character.go` into a room of another place, or an operator sends a thing with
 `place.depart` (`objectId`, `toSpaceId`, `reason`; grant `runtime:world-move-object`). What it carries
-and whoever it leads go too, each still as warm, wet or tired as it was, its lid open or shut as it stood. First its walk and talks end,
+and whoever it leads go too, each still as warm, wet or tired as it was, its lid open or shut as it stood, and what it has heard
+that ended or closed one of its [stances](../../packages/kernel/docs/stances.md). A [search](../../packages/kernel/docs/pursuit.md) ends where it leaves. First its walk and talks end,
 it lets go of what it lifts with others, and its needs, water and growth are settled.
 
 | Event | Recorded by | Cause | Then |
@@ -56,7 +57,7 @@ receipt and records nothing. No owner holds a lock, a connection or its lane whi
 A place refuses with `place.no-room`, `place.already-here`, `place.things-full`, `place.actors-full`
 or the check an arrival fails. A departure is refused with `place.held-by-…` while the place's own business names
 who would leave: a plot, claim, trade, promise, order, process, encounter, portal, surface, relationship,
-fastened tie, built structure or something several people hold up. No order sends anyone to another place.
+fastened tie, built structure or something several people hold up. No order or search sends anyone to another place.
 A player does not cross yet, nor does what a player has handed over: a way out into another place is refused with
 `other-place`. Players enter by the place that holds the entry space.
 

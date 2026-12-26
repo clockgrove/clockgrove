@@ -162,7 +162,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
       notices: damageNotices(map, act.state, next, result.changes, act.senses),
       settlement: { ...settling(act), action: { kind: "use", after: next } },
     });
-    return act.perceiveEvents(next, append);
+    return act.perceiveEvents(append);
   },
   replay: {
     [VISITOR_USE](state, payload) {

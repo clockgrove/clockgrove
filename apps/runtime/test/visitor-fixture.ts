@@ -4,7 +4,11 @@ import {
   type WorldCommandPorts,
 } from "@clockgrove/application";
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
-import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import {
+  type PostgreSqlClient,
+  PostgreSqlDispatchStore,
+  PostgreSqlWorldCommandJournal,
+} from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import {
   decodeResource,
@@ -19,6 +23,7 @@ import {
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations } from "../../../scripts/database/lib.mjs";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import {
   advanceCommand,
   commandRequest,
@@ -28,6 +33,26 @@ import {
   truthOf,
   withClient,
 } from "./world-fixture.js";
+
+/** How the consumer settles each reaction the world has sent, in the order they were sent. */
+export async function settledReactions(
+  sql: ReturnType<typeof truthOf>,
+  client: PostgreSqlClient,
+): Promise<readonly string[]> {
+  const envelopes = JSON.parse(
+    await sql(`SELECT json_agg(json_build_object('schemaVersion',2,'messageId',d.dispatch_id,'channel',d.channel,
+ 'tenantId',d.tenant_id,'worldId',d.world_id,'timelineId',d.timeline_id,'sourceEventId',d.event_id,
+ 'correlationId',e.correlation_id,'payload',d.payload) ORDER BY e.partition_sequence)
+ FROM clockgrove.event_dispatches d JOIN clockgrove.events e USING (tenant_id,event_id)`),
+  );
+  const store = new PostgreSqlDispatchStore(client);
+  const settled: string[] = [];
+  for (const envelope of envelopes)
+    settled.push(
+      `${envelope.messageId.split(":")[0]} ${await store.consumeWorldReaction(envelope, async () => {})}`,
+    );
+  return settled;
+}
 
 type VisitorVariant =
   | "standing"
@@ -45,6 +70,7 @@ type VisitorVariant =
   | "planted"
   | "falling-light"
   | "two-players"
+  | "clash"
   | "amounts"
   | "places"
   | "bearing";
@@ -67,6 +93,7 @@ export async function comeInAmounts(
   { manifest, resources }: FixtureSource,
   stacks: Readonly<Record<string, readonly [kind: string, quantity: number]>>,
   recipes?: readonly object[],
+  clashes?: readonly object[],
 ) {
   const edit = async (list: "archetypes" | "policies", path: string, change: object) => {
     const bytes = encodeResource({
@@ -98,7 +125,12 @@ export async function comeInAmounts(
     policy: {
       ...policy,
       trading: { schemaVersion: 1 },
-      amounts: { schemaVersion: 1, kinds, ...(recipes && { recipes }) },
+      amounts: {
+        schemaVersion: 1,
+        kinds,
+        ...(clashes && { clashes }),
+        ...(recipes && { recipes }),
+      },
     },
   });
 }
@@ -148,6 +180,55 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
           ],
         },
       ],
+    });
+    source.resources[path] = bytes;
+    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+      await sha256Hex(bytes);
+  } else if (variant === "clash") {
+    const left = {
+      objectId: "beacon.axe-01",
+      ground: 3,
+      cover: 1,
+      tiredness: 2,
+      supplies: 4,
+      orders: "hold",
+    };
+    const right = {
+      objectId: "beacon.hammer",
+      ground: 0,
+      cover: 0,
+      tiredness: 1,
+      supplies: 2,
+      orders: "charge",
+    };
+    const pair = { spaceId: "beacon.hall", left, right };
+    await comeInAmounts(
+      source,
+      { "axe-01": ["guard", 20], hammer: ["rider", 14], chair: ["guest", 4] },
+      undefined,
+      [
+        { ...pair, id: "crossing", chance: "even" },
+        { ...pair, id: "plain" },
+        { ...pair, id: "protected", right: { ...right, objectId: "beacon.chair" } },
+      ],
+    );
+    source.manifest.expectedSeedProjectionHash =
+      "82fc026a0d5688e404ef3a370e3b92ff1960a01ed08a62d0f72f1d2e9b56075f";
+    source.manifest.randomStreams.push({
+      ...source.manifest.randomStreams[0],
+      name: "clash",
+      state: [-1, 5, -6, 7],
+      draws: 0,
+    });
+    const path = "policies/visitors.json";
+    const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+    const bytes = encodeResource({
+      ...visitors,
+      entities: visitors.entities.map((item) =>
+        [left.objectId, right.objectId].includes(item.id)
+          ? { ...item, targetUses: ["strike"], visitorUses: ["strike"] }
+          : item,
+      ),
     });
     source.resources[path] = bytes;
     source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
@@ -396,6 +477,8 @@ export async function visitorFixture(
   fixture: DatabaseFixture,
   variant?: VisitorVariant,
   referee?: WorldCommandPorts["referee"],
+  /** Whether residents perceive what visitors do, by the perception policy of the installed pack. */
+  perceives = false,
 ) {
   await applyMigrations(fixture.tools, fixture.environment);
   const source = await visitorSource(variant);
@@ -508,6 +591,12 @@ export async function visitorFixture(
             },
           }),
           ...(referee && { referee }),
+          ...(perceives && {
+            perception: new PostgreSqlCommandOwner(client).behaviorPorts(
+              provisioned.authorization,
+              { ...target, spaceId: route.spaceId },
+            ).perception,
+          }),
           visitors,
         },
       ),

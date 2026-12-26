@@ -12,6 +12,7 @@ import {
   decodeCanonicalNode,
   decodePartitionState,
   decodeWorldContinuation,
+  encodeCanonicalNode,
   executeWorldCommand,
   LivePartition,
   type LockedPartitionState,
@@ -19,7 +20,7 @@ import {
   type WorldCommandAppend,
   type WorldCommandStep,
   WorldTimeWorkPendingError,
-  withoutActBelief,
+  withoutBeliefs,
 } from "../src/index.js";
 import { plainValue } from "../src/partition-state.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
@@ -223,7 +224,7 @@ it("keeps replay vitals out of command receipts and shared summary sources", asy
   await run();
   const { events, needs } = await run(12000n);
   const event = events.find((e) => e.eventId === needs!.illness)!;
-  const shown = withoutActBelief(event);
+  const shown = withoutBeliefs(event);
   expect(JSON.stringify(shown.payload)).not.toContain("playerVitals");
   const source = withoutPlayerVitals(event.payload as Record<string, unknown>);
   expect(shown.payload).toEqual(source);
@@ -234,4 +235,19 @@ it("keeps replay vitals out of command receipts and shared summary sources", asy
   ) as Record<string, unknown>;
   expect(playerVitals).toMatchObject([{ illness: event.eventId }]);
   expect(decodeCanonicalNode(source.kernelEvent as never)).toEqual(physical);
+});
+
+it("keeps what a character has heard on its stances out of receipts of its crossing", () => {
+  const stances = {
+    ended: [{ actorId: "keeper", subjectId: "gate", claimId: "shut" }],
+    closed: [],
+  };
+  const crossing = (cargo: object) => {
+    const kernelEvent = encodeCanonicalNode({ type: "place.departed", payload: { cargo } });
+    const payload = { kernelEvent };
+    return { type: "place.departed", payload, payloadHash: computePayloadHash(payload) };
+  };
+  const plain = crossing({ entities: [] });
+  expect(withoutBeliefs(crossing({ entities: [], stances }))).toEqual(plain);
+  expect(withoutBeliefs(plain)).toBe(plain);
 });

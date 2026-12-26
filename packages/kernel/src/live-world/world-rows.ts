@@ -834,12 +834,16 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "plot.seeds-gathered",
   "trade.offered",
   "trade.settled",
+  "trade.lapsed",
   "trade.declined",
   "trade.withdrawn",
   "process.command-attempted",
   "confrontation.started",
   "confrontation.opened",
   "confrontation.resolved",
+  "pursuit.found",
+  "pursuit.lost",
+  "pursuit.tracked",
   "order.given",
   "order.moved",
   "order.told",
@@ -965,6 +969,23 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
     crosses ? payload.portalId : undefined,
     isRecord(action) ? action.targetObjectId : undefined,
   ]);
+  // What a settlement moves by hand it names itself; everything else of an offer is in the header.
+  if (event.type === "trade.settled" && event.payload.moves !== undefined) {
+    const { changes, hands } = event.payload.moves;
+    return {
+      things: ids([
+        ...hands.map(({ objectId }) => objectId),
+        ...changes.flatMap(({ payload: moved }) =>
+          "fromObjectId" in moved
+            ? [moved.fromObjectId, "toObjectId" in moved && moved.toObjectId]
+            : [],
+        ),
+      ]),
+      // A visitor stops wearing what they hand over.
+      personas: ids([payload.offererPersonaId]),
+      referenced,
+    };
+  }
   // Whoever carries an order goes with all they hold too; a thing they put down is inside them.
   if (event.type.startsWith("order."))
     return {
@@ -1511,7 +1532,19 @@ export class LiveWorld implements LiveRows<WorldState> {
       if (elements?.fire)
         for (const { id } of elements.fuels) if (elements.things[id]?.heat === "burning") want(id);
     }
+    const pursued = new Set<string>();
     if (seeds.timed === true) {
+      for (const trail of (header.state as Partial<WorldState>).pursuits ?? []) {
+        if (trail.nextAt === null) continue;
+        want(trail.objectId);
+        pursued.add(trail.personaId);
+        for (const body of this.visitors.using(trail.personaId))
+          if (body.coverId) want(body.coverId);
+      }
+      if (pursued.size) {
+        for (const { objectId } of this.visitors.held()) want(objectId);
+        for (const id of this.visitors.burning()) want(id);
+      }
       for (const fuel of elements?.fuels ?? []) want(fuel.id, !!elements?.waters);
       // A lamp can reveal floodwater even when no actor is due to decide there.
       if (elements?.waters || elements?.water.length)
@@ -1556,7 +1589,7 @@ export class LiveWorld implements LiveRows<WorldState> {
         for (const key of this.#indexes.keys("dead", "dead"))
           rows.set(key, transaction.read(collection.table, key));
       else if (collection.of === "persona")
-        for (const persona of seeds.personas ?? [])
+        for (const persona of [...(seeds.personas ?? []), ...pursued])
           for (const key of this.#indexes.keys("persona", persona))
             rows.set(key, transaction.read(collection.table, key));
       else

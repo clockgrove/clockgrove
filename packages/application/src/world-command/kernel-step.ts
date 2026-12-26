@@ -177,6 +177,7 @@ export function runKernel(
   visit?: Visit,
   placementPolicy?: InstalledVisitorPolicy["policy"],
   pick?: UtilityPick,
+  searchMap?: NonNullable<WorldKernelInput["search"]>["map"],
   /** What a place of many needs of the others: their rooms, or the event of one it answers. */
   places?: {
     readonly spaces: InstalledVisitorPolicy["spaceDefinitions"] | undefined;
@@ -344,6 +345,7 @@ export function runKernel(
           passages: placementPolicy,
         }),
       ...orderFacts(state, locked, placementPolicy),
+      ...(searchMap && { search: { map: searchMap, perception: perception?.policy } }),
     }) as unknown as WorldKernelInput;
   // On a live world, `state` names its version and holds only its own fields until read whole.
   let state = world?.current ?? locked.document.state;

@@ -239,3 +239,39 @@ export function visitorAnswers(
     }));
   });
 }
+
+/** The first occurrence in play and its event causes. Only an earlier event can be a cause.
+ * Decision: stop at 32 links so one answer cannot walk an entire world's history. */
+export function accountRecord(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  type: string,
+  kind: string | null,
+  through: bigint,
+) {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { values } = await authorizeReader(client, authorization, scope);
+    const { rows } = await client.query(
+      `WITH RECURSIVE root AS (
+       SELECT event_id, causation_id, partition_sequence, payload, payload_hash, attribution->>'personaId' AS persona
+       ${lineage} AND $8::text IS NOT NULL AND $9::text IS NOT NULL
+       AND event_type=$10 AND ($11::text IS NULL OR payload->>'kind'=$11)
+       AND partition_sequence <= $12
+       ORDER BY partition_sequence LIMIT 1
+     ), chain AS (
+       SELECT event_id, causation_id, partition_sequence, 0 AS depth FROM root
+       UNION ALL
+       SELECT prior.*, chain.depth + 1 FROM chain CROSS JOIN LATERAL (
+         SELECT event_id, causation_id, partition_sequence ${lineage}
+           AND event_id=chain.causation_id AND partition_sequence<chain.partition_sequence
+       ) prior WHERE chain.depth < 32
+     )
+     SELECT payload, payload_hash AS hash, persona, ARRAY(SELECT event_id FROM chain) AS causes FROM root`,
+      [...values, type, kind, through.toString()],
+    );
+    return rows[0] as
+      | { payload: Record<string, unknown>; hash: string; persona: string | null; causes: string[] }
+      | undefined;
+  });
+}

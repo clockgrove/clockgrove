@@ -134,7 +134,10 @@ export function consentDenial(
   return undefined;
 }
 
-/** Whether `from` may not trade the thing away to `to`: it is a third's, who has not said they may. */
+/**
+ * Whether `from` may not trade the thing away to `to`: it is a third's, who has not said they may, or
+ * a side's, whose members use its things and cannot pass on its title.
+ */
 export function keptFromTrade(
   policy: Pick<VisitorMap, "consent" | "ownership" | "gameActor"> | undefined,
   state: WorldState,
@@ -143,6 +146,8 @@ export function keptFromTrade(
   to: Holder,
 ): boolean {
   if (policy?.consent === undefined) return false;
+  const owner = ownerOf(state, policy.ownership, id)?.owner;
+  if (owner?.kind === "side") return !owns(state, policy.ownership, owner, to);
   const theirs = withheldFrom(state, policy.ownership, id, from, policy.gameActor);
   return theirs !== undefined && !owns(state, policy.ownership, theirs.owner, to);
 }

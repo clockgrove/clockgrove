@@ -1,6 +1,7 @@
 import { ContractDecodeError } from "@clockgrove/contracts";
 import { SPATIAL_MAX_TIME } from "@clockgrove/domain";
 import { encodeCanonicalNode } from "./canonical-node.js";
+import { cutWait, decodeReports, type PlayReport } from "./play-report.js";
 import { decodeSharedTime, type SharedTime } from "./shared-time.js";
 import { decodeSkip, type SkipChoice } from "./skip.js";
 import type { GenesisClockPolicy } from "./world-birth.js";
@@ -29,6 +30,7 @@ export interface TimelineClockPolicy {
    * `simulationAnchor` is the time their last act took the world to. Absent, time runs on its own.
    */
   readonly time?: "play";
+  readonly reports?: readonly PlayReport[];
   readonly skip?: readonly SkipChoice[];
   readonly shared?: SharedTime;
   /** The wait that took the world there, until the player's next act that takes time. */
@@ -327,11 +329,13 @@ export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
     "wait",
     "shared",
     "skip",
+    "reports",
   ];
   if (
     Object.keys(value).some((key) => !fields.includes(key)) ||
     ("time" in value && value.time !== "play") ||
     ("wait" in value && !("time" in value)) ||
+    ("reports" in value && !("time" in value)) ||
     ("skip" in value && !("time" in value)) ||
     ("shared" in value && "wait" in value) ||
     !("version" in value) ||
@@ -383,6 +387,7 @@ export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
         }
       : {}),
     ...("time" in value ? { time: "play" as const } : {}),
+    ...("reports" in value ? { reports: decodeReports(value.reports) } : {}),
     ...("skip" in value ? { skip: decodeSkip(value.skip, value.simulationAnchor) } : {}),
     ...("shared" in value
       ? {
@@ -493,7 +498,14 @@ export function clockChange(
 /** The clock a fork starts with: nobody plays in one, so where time moves with play it is paused. */
 export function forkedClockPolicy(policy: TimelineClockPolicy): TimelineClockPolicy {
   if (policy.time === undefined) return policy;
-  const { time: _time, wait: _wait, shared: _shared, skip: _skip, ...own } = policy;
+  const {
+    time: _time,
+    wait: _wait,
+    shared: _shared,
+    skip: _skip,
+    reports: _reports,
+    ...own
+  } = policy;
   return { ...own, running: false };
 }
 
@@ -504,7 +516,7 @@ export function rousedClockPolicy(
   roused: NonNullable<ClockWait["roused"]>,
 ): TimelineClockPolicy {
   return {
-    ...policy,
+    ...cutWait(policy, policy.simulationAnchor - roused.at),
     version: policy.version + 1n,
     simulationAnchor: roused.at,
     wait: { ...wait, roused },

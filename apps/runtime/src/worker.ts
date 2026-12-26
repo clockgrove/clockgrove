@@ -58,7 +58,7 @@ import {
   type WorldCommandResult,
   WorldContinuationPendingError,
   WRITING_LENGTH,
-  withoutActBelief,
+  withoutBeliefs,
   withoutGames,
 } from "@clockgrove/application";
 import {
@@ -1483,7 +1483,8 @@ export class RuntimeWorker {
           ...body,
         });
       if (said !== undefined) {
-        const heard = (said.events[0]?.payload as { witnesses?: unknown } | undefined)?.witnesses;
+        const spoken = ownEvent(said.events);
+        const heard = (spoken?.payload as { witnesses?: unknown } | undefined)?.witnesses;
         if (!Array.isArray(heard) || !heard.includes(actorId))
           return answered({ reply: null, reason: "They did not hear you." });
       }
@@ -1553,7 +1554,7 @@ export class RuntimeWorker {
         ...(parts && { parts }),
       }));
       const given = sourcesSaid(lines, known);
-      const asked = said?.events[0];
+      const asked = said && ownEvent(said.events);
       const answersFor = given.flatMap((all) =>
         all.flatMap((one) => (one.before ? one.claim : [])),
       );
@@ -1578,7 +1579,7 @@ export class RuntimeWorker {
           ...(journaled.length > 0 && { sources: journaled }),
         });
         if (!(spoken instanceof Response)) {
-          spokenIn.push(spoken.events[0]?.eventId);
+          spokenIn.push(ownEvent(spoken.events)?.eventId);
           continue;
         }
         // With no line of the guest's own, this is the first word of a guest the world refuses.
@@ -2088,12 +2089,19 @@ interface BuiltVisitorCommand {
   readonly writing?: HeldWords | undefined;
 }
 
-/** What visitors hear, sense and hold unseen: no answer to a command carries it. */
+/** What visitors hear, sense and hold unseen, and who goes after them: no answer to a command carries it. */
 const HIDDEN_EVENTS: ReadonlySet<string> = new Set([
   VISITOR_HEARING,
   VISITOR_HOLDING,
   VISITOR_SENSE,
+  "pursuit.found",
+  "pursuit.lost",
+  "pursuit.tracked",
 ]);
+
+/** The event of the act itself, after the marker of a player who came back into play with it. */
+const ownEvent = <Event extends { readonly type: string }>(events: readonly Event[]) =>
+  events.find(({ type }) => type !== "visitor.standing");
 
 /** A world command's committed or rejected receipt, new or (`replayed`) stored. */
 function worldResult(
@@ -2108,7 +2116,7 @@ function worldResult(
     ...result,
     events: withoutGames(result.events, visitor?.type)
       .filter(({ type }) => !HIDDEN_EVENTS.has(type))
-      .map(withoutActBelief),
+      .map(withoutBeliefs),
   };
   const receipt = visitor ? visitorReceipt(visible, visitor) : visible;
   return jsonResponse(encodeCanonicalNode(receipt), worldResultStatus(result));
@@ -2123,6 +2131,13 @@ function withoutLead<Transition extends { readonly condition?: UseCondition }>({
   const { lead: _lead, ...seen } = condition;
   return { ...transition, ...(Object.keys(seen).length > 0 && { condition: seen }) };
 }
+
+/** The numbers left out between an act's events would say how many private ones stand there. */
+const withoutPlace = ({
+  streamSequence: _stream,
+  partitionSequence: _partition,
+  ...event
+}: WorldCommandResult["events"][number]) => event;
 
 function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["command"]) {
   if (result.value.status === "denied")
@@ -2208,7 +2223,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
   });
   if (result.value.status === "committed" && result.value.refereeTargetId) {
     const { refereeTargetId: _target, ...value } = result.value;
-    return { ...result, value, events };
+    return { ...result, value, events: events.map(withoutPlace) };
   }
-  return { ...result, events };
+  return { ...result, events: events.map(withoutPlace) };
 }

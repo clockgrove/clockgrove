@@ -5,11 +5,13 @@
 // family reads another,
 // and the long files the families came from, with the code that builds a look, hold none of their
 // rules.
+
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { parseSource } from "./boundary-run.mjs";
 import { familyList } from "./source-lists.mjs";
 
 const kernel = "packages/kernel/src";
@@ -275,8 +277,7 @@ function once(key, file, text, read) {
   if (!last) kept.set(`${key} ${file}`, { text, value });
   return value;
 }
-const parse = (file, text) =>
-  once("ast", file, text, () => ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true));
+const parse = (file, text) => once("ast", file, text, () => parseSource(file, text));
 function walk(node, visit) {
   visit(node);
   ts.forEachChild(node, (child) => walk(child, visit));
@@ -840,10 +841,14 @@ export async function checkVisitorFamilies(root) {
       files.set(file, await readFile(absolute, "utf8"));
     }
   files.set(owner, await readFile(path.join(root, owner), "utf8"));
-  const problems = visitorFamilyProblems(files);
-  assert.deepEqual(problems, [], problems.join("\n"));
-  assertFixturesAreRejected(files);
-  assertSharedPlayFixturesAreRejected(files);
+  try {
+    const problems = visitorFamilyProblems(files);
+    assert.deepEqual(problems, [], problems.join("\n"));
+    assertFixturesAreRejected(files);
+    assertSharedPlayFixturesAreRejected(files);
+  } finally {
+    kept.clear();
+  }
   const counts = places.map(
     ({ root: place }) =>
       `${[...files.keys()].filter((file) => file.startsWith(`${place}/families/`)).length} in ${place}`,

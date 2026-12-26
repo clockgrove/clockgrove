@@ -92,6 +92,12 @@ export function goneTogether(
       const bodies = new Set<string>([objectId, ...along]);
       for (const entity of cargo.entities)
         if (bodies.has(entity.objectId) && isCharacter(entity)) walkers.add(entity.objectId);
+    } else if (event.type === "trade.settled") {
+      // What changed hands was judged as it was settled.
+      const { changes = [], hands = [] } = event.payload.moves ?? {};
+      for (const { objectId } of hands) gone.add(objectId);
+      for (const { payload } of changes)
+        if ("fromObjectId" in payload) gone.add(payload.fromObjectId);
     } else if (event.type === "lift.carried") {
       // Whether the thing, its bearers and what they hold may go was judged of each of them.
       for (const id of withContents(before().entities, carriedAlong(event.payload))) {
@@ -234,7 +240,14 @@ function exceedsCeiling(
 
 /** Whether a character's act reads the bodies, hands and rooms of people, as a visitor's does. */
 export const actsAmongPeople = (type: string) =>
-  ["character.go", "character.teach", "character.lift", "character.let-go"].includes(type);
+  [
+    "character.go",
+    "character.teach",
+    "character.lift",
+    "character.let-go",
+    // What it takes by hand it must be able to carry, and may be handed.
+    "trade.accept",
+  ].includes(type);
 
 type Acting = Pick<JournalExecuteRequest["command"], "type" | "payload">;
 

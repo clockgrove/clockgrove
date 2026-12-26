@@ -101,7 +101,8 @@ owner; one who cannot, learns nothing. A taking the owner allowed is seen as one
 An open [game](game-sides.md) gives a side title to its declared things and
 people before individual records or pack belongings apply. Its members use them through
 their personas under the same consent rules. For the acting visitor, both principal and
-membership must match the player using that persona. A member cannot give away the side's title.
+membership must match the player using that persona. A member cannot give away the side's title,
+and trades its things only with others of the side.
 Members may build from held places. Individual claims are barred. The title lasts through a vacancy unless the side dissolves. When it ends,
 ordinary ownership applies again. Personal owners can still tend claims with `keep` and
 `own-keep`. Broken pieces retain ordinary ownership and trace side title to the original holding.

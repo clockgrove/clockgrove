@@ -174,7 +174,6 @@ const ACTS: readonly Act[] = [
   hand("placeInContainer", { containerId: "bag" }, true),
   hand("removeFromContainer", { containerId: "bag" }),
   ["use", "visitor.use", { toolId: "bag", targetId: "ball", use: "strike" }],
-  plot("plot-claim"),
   plot("plot-claim", {}, B),
   plot("plot-allow", { personaId: B, uses: ["water"] }),
   plot("plot-water", { quantity: 4 }),
@@ -201,7 +200,7 @@ const ACTS: readonly Act[] = [
   offer(1),
   plot("plot-release"),
 ];
-/** What Corwin has offered ada since before she came. */
+/** What Corwin has offered ada, who holds a bed since before she came. */
 const GROWERS = {
   tradeId: "a-growers-offer",
   actorId: "wick.corwin",
@@ -209,6 +208,7 @@ const GROWERS = {
   receiveObjectId: "wick.basket-corwin",
   toPersonaId: A,
   want: { objectId: "wick.basket-green-1", kind: "food", quantity: 1 },
+  deadline: born.simulationTime + 86_400_000n,
 };
 
 /** One act stepped as the owner's journal steps it, on the partition kept `live` or decoded. */
@@ -300,10 +300,13 @@ const difference = (after: Steps, before: Steps) =>
   Object.entries(after).map(([key, count]) => [key, count - before[key as keyof Steps]]);
 
 it("steps each visitor's act alike in a village of 128 things and of 12,800", async () => {
+  const beds = born.plots!.map((entry) =>
+    entry.plotId === "wick.plot-green-1" ? { ...entry, holderPersonaId: A } : entry,
+  );
   const counted: unknown[] = [];
   for (const size of [128, 12_800]) {
     let document: LivePartition["document"] = {
-      state: village(size, undefined, { trades: [GROWERS] }),
+      state: village(size, undefined, { trades: [GROWERS], plots: beds }),
       schedules: seeded.value.bundle.schedules as typeof base.schedules,
       randomState: serializeNamedRandomState(base.randomState),
     };

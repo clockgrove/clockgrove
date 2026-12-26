@@ -4,11 +4,13 @@
 // (packages/domain/docs/sections.md). The compiler refuses a file whose section lacks a field, an
 // event or a reducer it adds. This holds the layout: each file exports what is listed by its name,
 // and the shared files the features came from name no feature's field or event.
+
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { parseSource } from "./boundary-run.mjs";
 
 const world = "packages/domain/src/world.ts";
 const policy = "packages/world-pack-sdk/src/visitor-policy.ts";
@@ -124,12 +126,7 @@ const property = (object, key) => object?.properties.find((item) => nameOf(item)
 /** Every departure from the layout in `files`, a map of repository path to text. */
 export function featureModuleProblems(files) {
   const problems = [];
-  const asts = new Map(
-    [...files].map(([file, text]) => [
-      file,
-      ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true),
-    ]),
-  );
+  const asts = new Map([...files].map(([file, text]) => [file, parseSource(file, text)]));
   const sectionEvents = new Set();
   const thingFields = new Set();
   for (const { directory, registry, suffix, shared, interfaces } of places) {

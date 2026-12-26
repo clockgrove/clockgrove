@@ -2450,6 +2450,7 @@ export interface RuntimeEnvironment {
           | "lookAround"
           | "withdrawGoneMedia"
           | "answerPlace"
+          | "answerByStance"
           | "takeChoices"
           | "takeOver"
           | "present"

@@ -1,5 +1,6 @@
 import {
   ABANDONED,
+  type AccountEvidence,
   AGREED,
   applyGameFact,
   entityIsActive,
@@ -114,6 +115,8 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
     return thing !== undefined && entityIsActive(thing) ? thing : undefined;
   };
   switch (condition.is) {
+    case "account-held":
+      return game.accountHeld === true;
     case "thing-in":
       return present(condition.thing)?.spaceId === condition.space;
     case "thing-inside":
@@ -207,6 +210,7 @@ export function decideGame(
     readonly visitors: GameWorld["visitors"];
   },
   action: GameAction,
+  evidence?: AccountEvidence,
 ): Refusal | { readonly ok: true; readonly fact: GameFact } {
   const { roles, visitors } = who;
   const person = personOf(who);
@@ -263,7 +267,7 @@ export function decideGame(
   const kind = action.kind;
   if (isOptionAction(action)) {
     return (
-      gameActs.find((act) => act.kind === kind)?.decide(game, open, member, action) ??
+      gameActs.find((act) => act.kind === kind)?.decide(game, open, member, action, evidence) ??
       no("not-allowed", "You may not play this game.")
     );
   }
@@ -637,6 +641,10 @@ export function gamesView(
           }),
           // No game has turns yet.
           turn: null,
+          ...(game.question && {
+            question: game.question.map(({ ask, answer }) => ({ ask, answer })),
+            ...(open.accountHeld !== undefined && { accountHeld: open.accountHeld }),
+          }),
           ...(game.tests && { tests: game.tests }),
           ...(game.score && {
             score: {

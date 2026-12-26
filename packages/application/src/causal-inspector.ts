@@ -14,7 +14,7 @@ import {
   type InspectorEvidenceClass,
 } from "@clockgrove/contracts";
 import { canonicalBytes, canonicalSerialize, sha256Hex } from "@clockgrove/kernel";
-import { draftsWithoutActBeliefs, namesActBelief, withoutActBelief } from "./belief-privacy.js";
+import { draftsWithoutActBeliefs, namesActBelief, withoutBeliefs } from "./belief-privacy.js";
 
 import {
   type CanonicalNode,
@@ -381,7 +381,7 @@ export async function inspectCommand(
   // The stored result embeds a second copy of every committed event. Speech and found media reach
   // others only through the perception feed's room, darkness and modality checks, and the belief
   // behind an act only through its actor's private cognition.
-  const shown = events.map((event) => withoutActBelief(visitorReceipt(event)));
+  const shown = events.map((event) => withoutBeliefs(visitorReceipt(event)));
   const withheld = shown.some((event, index) => event !== events[index]) || namesActBelief(result);
   const traces = scene ? retainedTraces(commandId, receipt.result) : undefined;
   return {

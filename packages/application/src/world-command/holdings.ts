@@ -27,7 +27,8 @@ export function dealHands(
   const { held, facts } = settleHoldings(
     declared,
     before.held,
-    { visitors: visitors.all().filter(isPlaced), games },
+    // A player who only stepped out of play keeps their hand; else a step out would trade it in.
+    { visitors: visitors.all().filter((body) => isPlaced(body) || body.steppedOut), games },
     (stream, pieces) => {
       const shuffled = shuffleNamedRandomStream(
         restoreNamedRandomState(randomState),

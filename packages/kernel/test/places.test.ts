@@ -2,15 +2,17 @@
 // test-seconds: 0.5
 // test-claim: A character that goes into a room of another place ends its walk and its talk, takes
 //   what it holds, as wet and tired as they were, and is nowhere until that place records it; a room
-//   no way leads to refuses it, and so does a lift several people hold up. Moving water starts in the
-//   place of its room
+//   no way leads to refuses it, and so does a lift several people hold up. What it heard on its
+//   stances goes with it, and its search ends; a search takes no way through another place. Moving
+//   water starts in the place of its room
 
-import type { EventId, ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
+import type { EventId, ObjectId, SimTimeMs, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   characterHolder,
   createWorldState,
   openExchanges,
   type PlaceDeparture,
+  type Pursuit,
   splitIntoPlaces,
   type WaterBody,
   type WorldState,
@@ -18,6 +20,8 @@ import {
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { executeWorldKernel, type WorldKernelInput } from "../src/index.js";
+import type { WorldContext } from "../src/world/input.js";
+import { searchMove } from "../src/world/pursuit.js";
 import {
   GROUND,
   movementInput,
@@ -33,6 +37,24 @@ const holds = (capacity: number, containerId?: string) =>
   ({ containment: { kind: "object", capacity, ...(containerId && { containerId }) } }) as object;
 const YARD = "yard-ground" as typeof GROUND;
 const yard = { spaceId: "yard" as SpaceId, frameId: YARD, placeId: "outside" };
+
+const heardTrue = (actorId: string) => ({ actorId, subjectId: "gate", claimId: "gate-shut" });
+const heardFalse = (actorId: string) => ({
+  ...heardTrue(actorId),
+  id: "heard:gate",
+  people: [{ principalId: "p-player", personaId: "player" }],
+  games: [],
+});
+const trail = (objectId: ObjectId, spaceId: string, now: bigint): Pursuit => ({
+  objectId,
+  cause: "seen",
+  visitorKey: "player",
+  personaId: "player" as WorldPersonaId,
+  spaceId: spaceId as SpaceId,
+  sense: "sight",
+  nextAt: (now + 3000n) as SimTimeMs,
+  status: "searching",
+});
 
 it("sends a character that walks on into another place out of this one", async () => {
   const base = await spatialFixture([
@@ -95,6 +117,8 @@ it("sends a character that walks on into another place out of this one", async (
     elements: soaked("lamp"),
     place: { placeId: "inside", first: true },
     exchanges: [{ actorId: GOER, personaId: "player", until: 60_000n as SimTimeMs }],
+    stances: { ended: [heardTrue(GOER), heardTrue("stayer")], closed: [heardFalse(GOER)] },
+    pursuits: [trail(GOER, "zone", base.partition.state.simulationTime)],
   });
   const walking = done(
     step(
@@ -128,11 +152,13 @@ it("sends a character that walks on into another place out of this one", async (
   expect(left.state.entities.map(({ objectId }) => objectId)).toEqual(["beam", "stayer"]);
   expect(openExchanges(left.state)).toEqual([]);
   expect(left.state.elements).toMatchObject({ fuels: [], things: {} });
+  expect(left.state.stances).toEqual({ ended: [heardTrue("stayer")], closed: [] });
+  expect(left.state.pursuits).toEqual([]);
 
   // The other place, which has a room of its own there, records them with what they hold.
   const departure = left.events.at(-1)!.payload as unknown as PlaceDeparture;
   const departureEventId = "left" as EventId;
-  const { exchanges: _, ...empty } = here;
+  const { exchanges: _, stances: _stances, pursuits: _pursuits, ...empty } = here;
   const there = createWorldState({
     ...empty,
     place: { placeId: "outside" },
@@ -155,6 +181,7 @@ it("sends a character that walks on into another place out of this one", async (
     ["lamp", "yard", undefined],
   ]);
   expect(came.state.elements).toEqual(soaked("lamp"));
+  expect(came.state.stances).toEqual({ ended: [heardTrue(GOER)], closed: [heardFalse(GOER)] });
   const later = (came.state.simulationTime - here.simulationTime) as bigint;
   expect(came.state.entities[0]!.tiredUntil).toBe(tiredUntil + later);
   // Told a second time, this place finds them already here and turns nobody away twice.
@@ -206,6 +233,57 @@ it("sends a character that walks on into another place out of this one", async (
     ok: false,
     error: { path: "payload.objectId" },
   });
+});
+
+it("looks for someone only by the ways of its own place", async () => {
+  const base = await spatialFixture([mover(GOER, [0n, 0n], talker)]);
+  const { state } = base.partition;
+  const [ground] = state.spatialFrames;
+  const own = ["lane", "gate", "den"];
+  const inPlace = createWorldState({
+    ...state,
+    place: { placeId: "inside", first: true },
+    spatialFrames: [
+      ...state.spatialFrames,
+      ...own.map((frameId) => ({ ...ground!, frameId: frameId as typeof GROUND })),
+    ],
+  });
+  const room = (id: string, ...exits: string[]) => ({
+    id,
+    name: id,
+    description: id,
+    exits: exits.map((to) => ({ name: to, to })),
+  });
+  // By the yard, which is another place, the den is nearer than by the lane and the gate.
+  const spaces = [
+    room("zone", "yard", "lane"),
+    room("yard", "den"),
+    room("lane", "gate"),
+    room("gate", "den"),
+    room("den"),
+  ];
+  const map = {
+    entrySpaceId: "zone",
+    spaces,
+    entities: [{ id: GOER, name: "goer", description: "goer", pursuitMs: 3000 }],
+    spaceDefinitions: spaces.map(({ id }) => ({
+      id,
+      version: 1,
+      parent: null,
+      frame: { frameId: id === "zone" ? GROUND : id === "yard" ? YARD : id },
+    })),
+  };
+  const input = { ...base, search: { map } } as unknown as WorldKernelInput;
+  if (input.input.kind !== "command") throw new Error("command fixture required");
+  const context = { input, command: input.input.command } as unknown as WorldContext;
+  const went = searchMove(
+    context,
+    inPlace,
+    base.schedules,
+    trail(GOER, "den", state.simulationTime),
+    undefined,
+  );
+  expect(went?.at(-1)).toMatchObject({ type: "character.arrived", payload: { spaceId: "lane" } });
 });
 
 it("starts each body of moving water in the place of its room", async () => {

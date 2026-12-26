@@ -42,7 +42,7 @@ import {
   observeDeed,
   perceivedOfDeed,
 } from "./deeds.js";
-import { formDeedEpisode, formEpisode } from "./episodes.js";
+import { formClashEpisode, formDeedEpisode, formEpisode } from "./episodes.js";
 
 /** The pack policy resource that declares a world's cognitive actors and their perception policy. */
 // package-export
@@ -379,6 +379,8 @@ export interface UseSource {
   readonly commandId: string;
   readonly targetId: string;
   readonly spaceId: string;
+  /** A recorded clash is memorable by either sense. */
+  readonly clash?: boolean;
   /** Defaults to "visitor.use". */
   readonly type?: "visitor.use" | "visitor.media" | "visitor.mobility" | "visitor.commons";
   /** Defaults to "sound". */
@@ -517,6 +519,31 @@ export function perceiveWorldEvent(
       policy,
     );
   }
+  if (lapsed?.type === "trade.lapsed") {
+    // Nothing is seen of it: each resident who was party to the offer is told, wherever they are.
+    const { from, to } = lapsed.payload;
+    const told = [from, to].flatMap((one) => {
+      const body =
+        one.kind === "character" &&
+        state.entities.find((entity) => entity.objectId === one.objectId && entityIsActive(entity));
+      if (!body) return [];
+      const observer = {
+        observerId: body.objectId,
+        modality: "sound",
+        reasonCode: "direct-target",
+      } as const;
+      const { type } = lapsed;
+      const { eventId, commandId } = source;
+      const { spaceId } = body;
+      const at = { type, eventId, commandId, spaceId, observers: [observer] };
+      return [{ id: body.objectId, ...perceiveRecordedSpeech(state, at, policy) }];
+    });
+    told.sort((left, right) => compareText(left.id, right.id));
+    return {
+      perceptions: told.flatMap(({ perceptions: heard }) => heard),
+      episodes: told.flatMap(({ episodes }) => episodes),
+    };
+  }
   const input = perceptionInputOf(state, source, policy);
   const bearers = "kernelEvent" in source ? bearersOf(source.kernelEvent) : undefined;
   const [first] = done;
@@ -606,7 +633,10 @@ export function perceiveWorldEvent(
         ) ?? []
       );
     });
-    const episode = formEpisode(draft) ?? (deeds.length > 0 ? formDeedEpisode(draft) : undefined);
+    const episode =
+      "clash" in source && source.clash
+        ? formClashEpisode(draft)
+        : (formEpisode(draft) ?? (deeds.length > 0 ? formDeedEpisode(draft) : undefined));
     if (episode !== undefined)
       formed.push({
         commandId: source.commandId,

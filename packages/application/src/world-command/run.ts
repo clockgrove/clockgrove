@@ -8,6 +8,7 @@ import {
   holdingsRead,
   learningOn,
   perceptionIdOf,
+  pursuersOf,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
 import { isTrustedId } from "../authority-decision.js";
@@ -42,7 +43,7 @@ import { refusedAfterTheEnd, withGames } from "./games.js";
 import { withHoldings } from "./holdings.js";
 import { runKernel, WORLD_INPUT_ELSEWHERE } from "./kernel-step.js";
 import type { PlaceMessage } from "./place-message.js";
-import { appendControl, headOf } from "./record.js";
+import { appendControl, headOf, worldReactionDispatches } from "./record.js";
 import { withStanding } from "./standing.js";
 import type {
   LearnedReadFailure,
@@ -55,7 +56,7 @@ import type {
   WorldCommandResult,
   WorldCommandValue,
 } from "./types.js";
-import { withdrawGone } from "./visit.js";
+import { visitorAnswer, withdrawGone } from "./visit.js";
 
 type InstalledPolicy = NonNullable<WorldCommandPorts["visitors"]>["policy"] | undefined;
 
@@ -102,8 +103,6 @@ export async function runWorldCommand(
   const leaves =
     behavior?.policy?.places !== undefined &&
     (command.type === "character.go" || command.type === "place.depart");
-  const spaces = goes || leaves ? await ports.behavior.spacesFor?.() : undefined;
-  const facts = goes ? await ports.behavior.visitorFactsFor?.() : undefined;
   const worldScope = {
     tenantId: command.target.tenantId,
     worldId: command.target.worldId,
@@ -116,6 +115,16 @@ export async function runWorldCommand(
       ? await ports.behavior.visitorPolicyFor?.()
       : undefined);
   const placementPolicy = visit === undefined && behavior !== undefined ? installed : undefined;
+  const pursuers = installed && pursuersOf(installed).length > 0;
+  const hunts = placementPolicy && pursuers;
+  const spaces =
+    goes || hunts || leaves
+      ? (ports.visitors?.spaceDefinitions ?? (await ports.behavior.spacesFor?.()))
+      : undefined;
+  const facts =
+    goes || hunts
+      ? (ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
+      : undefined;
   const games =
     visit || behavior || installed?.games?.length || installed?.holdings?.length
       ? installed
@@ -126,8 +135,8 @@ export async function runWorldCommand(
     behavior === undefined && installed === undefined && asked === undefined
       ? ports.behavior.visitorPolicyFor
       : undefined;
-  const perceives =
-    behavior === undefined ? games : visit === undefined || seen || games?.games?.length;
+  // Any act may set off another player's standing one, which residents may perceive.
+  const perceives = behavior !== undefined || games !== undefined;
   const perception = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
   const mayStop = gamesMayStop(games?.games) && (await ports.mayStop?.()) === true;
   const beliefs =
@@ -306,7 +315,7 @@ export async function runWorldCommand(
             ? {}
             : foldLearned(learning.actorIds, locked.learned, beliefs);
         const over = refusedAfterTheEnd(journalRequest, locked);
-        if (over) return over;
+        if (over) return visit ? visitorAnswer(journalRequest, locked, over) : over;
         const visitors =
           ports.visitors ?? (installed && { policy: installed, contentHash: behavior.contentHash });
         const equipped =
@@ -319,7 +328,7 @@ export async function runWorldCommand(
           kernel,
           locked,
           request.runAt,
-          visit === undefined || seen ? perceived : undefined,
+          visit === undefined || seen || pursuers ? perceived : undefined,
           folded.cognition,
           request.ruleFiringId && {
             id: request.ruleFiringId,
@@ -336,6 +345,7 @@ export async function runWorldCommand(
             ? {
                 admitted: visit,
                 installed: equipped,
+                ...(ports.accountEvidence && { accountEvidence: ports.accountEvidence }),
                 referee: ports.referee,
                 ...(request.visitorSpaceId && { from: request.visitorSpaceId }),
                 ...(request.visitorInvited && { invited: request.visitorInvited }),
@@ -343,11 +353,21 @@ export async function runWorldCommand(
             : undefined,
           placementPolicy,
           pickFor(locked),
+          hunts && spaces
+            ? { ...placementPolicy!, spaceDefinitions: spaces, ...(facts && { facts }) }
+            : undefined,
           { spaces: leaves ? spaces : undefined, message: placeMessage },
         );
-        const append = settled(
-          equipped ? withStanding(journalRequest, locked, step, behavior, equipped, began) : step,
+        const result = settled(
+          equipped
+            ? withStanding(journalRequest, locked, step, behavior, equipped, began, perceived)
+            : step,
         );
+        // What followed in the world and its games is in the same public count.
+        const counted = result.dispatches?.length
+          ? { ...result, dispatches: worldReactionDispatches(journalRequest, result.events) }
+          : result;
+        const append = visit ? visitorAnswer(journalRequest, locked, counted) : counted;
         if (request.previewStep && append.continuation) {
           return {
             outcome: "rejected",

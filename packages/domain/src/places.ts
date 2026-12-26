@@ -17,6 +17,7 @@ import { orderThings, underWay } from "./orders.js";
 import { openLifts } from "./people.js";
 import { goneTo, withContents } from "./relocation.js";
 import type { SemanticPose } from "./spatial.js";
+import type { StancesState } from "./stances.js";
 import type { SurfaceCarried } from "./surface.js";
 import type { WellbeingEntry } from "./wellbeing/wellbeing.js";
 import type {
@@ -264,7 +265,8 @@ export function splitIntoPlaces(
     state.orders ||
     state.visitors ||
     state.privateHoldings ||
-    state.fastenings
+    state.fastenings ||
+    state.pursuits
   )
     fail("state", "a world is divided before anyone has played in it");
 
@@ -281,7 +283,7 @@ export function splitIntoPlaces(
     const byThing = ({ objectId }: { readonly objectId: string }) => thing(objectId);
     const entries = state.lifecycle && here(state.lifecycle.entries, byThing);
     const lineage = state.lifecycle?.lineage;
-    const { ecology, elements, surfaces, wellbeing } = state;
+    const { ecology, elements, stances, surfaces, wellbeing } = state;
     const inSpace = (id: string) => placeOf.get(`space:${id}`);
     const own: WorldState = {
       ...state,
@@ -312,6 +314,9 @@ export function splitIntoPlaces(
       ...held("structure", ({ id }: { id: string }) => thing(id)),
       ...held("assetBindings", ({ subjectId }: { subjectId: string }) => thing(subjectId)),
       ...(wellbeing && { wellbeing: { ...wellbeing, entries: here(wellbeing.entries, byThing) } }),
+      ...(stances && {
+        stances: stancesWhere(stances, (actorId) => (thing(actorId) ?? 0) === index),
+      }),
       ...(surfaces && {
         surfaces: {
           zones: here(surfaces.zones, ({ zoneId }) => zones.get(zoneId)),
@@ -368,6 +373,15 @@ const byId = (left: { readonly objectId: string }, right: { readonly objectId: s
 const byFuel = (left: { readonly id: string }, right: { readonly id: string }): number =>
   compare(left.id, right.id);
 
+/** What ended or closed the stances of the characters `whose` picks. */
+const stancesWhere = (
+  { ended, closed }: StancesState,
+  whose: (actorId: string) => boolean,
+): StancesState => ({
+  ended: ended.filter(({ actorId }) => whose(actorId)),
+  closed: closed.filter(({ actorId }) => whose(actorId)),
+});
+
 /** Things on the way, with every record of theirs that their place kept, as they left it. */
 export interface PlaceCargo {
   readonly entities: readonly WorldEntity[];
@@ -382,6 +396,8 @@ export interface PlaceCargo {
   readonly assetBindings?: readonly AuthoredAssetBinding[];
   /** How the lids and ties on them stand, by fastening, where an act has changed one. */
   readonly latches?: Latches;
+  /** What they have heard that ended a stance of theirs or closed a subject. */
+  readonly stances?: StancesState;
   /** When each living actor was next to decide. */
   readonly decisions?: readonly { readonly objectId: ObjectId; readonly dueAt: SimTimeMs }[];
 }
@@ -487,7 +503,7 @@ export function heldInPlace(
     : undefined;
 }
 
-/** `moving` with every record of theirs, resting: no walk, shelter or choice goes with them. */
+/** `moving` with every record of theirs, resting: no walk, shelter, choice or search goes with them. */
 export function cargoOf(
   state: WorldState,
   moving: ReadonlySet<string>,
@@ -515,6 +531,7 @@ export function cargoOf(
   const latches = Object.entries(state.fastenings?.latches ?? {}).filter(([id]) =>
     fastenings.includes(id),
   );
+  const stances = state.stances && stancesWhere(state.stances, (actorId) => moving.has(actorId));
   return {
     entities: [...moving].sort(compare).map((id) => {
       const entity = findEntity(state.entities, id);
@@ -525,6 +542,7 @@ export function cargoOf(
       Object.entries(records).filter(([, items]) => items.length > 0),
     ) as Partial<PlaceCargo>),
     ...(latches.length > 0 && { latches: Object.fromEntries(latches) }),
+    ...(stances && (stances.ended.length > 0 || stances.closed.length > 0) && { stances }),
   };
 }
 
@@ -685,6 +703,12 @@ function withCargo(
         latches: { ...state.fastenings?.latches, ...cargo.latches },
       },
     }),
+    ...(cargo.stances && {
+      stances: {
+        ended: [...(state.stances?.ended ?? []), ...cargo.stances.ended],
+        closed: [...(state.stances?.closed ?? []), ...cargo.stances.closed],
+      },
+    }),
   };
 }
 
@@ -745,6 +769,10 @@ function withoutCargo(state: WorldState, cargo: PlaceCargo): WorldState {
           ),
         },
       }),
+    ...(cargo.stances &&
+      state.stances && { stances: stancesWhere(state.stances, (actorId) => !gone.has(actorId)) }),
+    // Whoever it was looking for is in this place, so the trail ends here.
+    ...(state.pursuits && { pursuits: stay(state.pursuits) }),
   };
   for (const { objectId } of cargo.entities) next = withoutExchangesOf(next, objectId);
   return next;
