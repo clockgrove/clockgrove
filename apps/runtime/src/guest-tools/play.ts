@@ -76,7 +76,12 @@ async function tell(
       ? []
       : await openActs(shared, token, scope, world, fresh ? seen : undefined);
     const { actions: _actions, ...look } = seen ?? {};
-    return { ...told, ...(seen && { look }), time: world.time, may: { act, undo: world.undo } };
+    return {
+      ...told,
+      ...(seen && { look }),
+      time: world.time,
+      may: { act, undo: world.undo === true },
+    };
   } catch (error) {
     // Any failure at all: an act already done must never read as a call that failed.
     return { unobserved: shared.refusalOf(error) ?? UNOBSERVED, ...told };
