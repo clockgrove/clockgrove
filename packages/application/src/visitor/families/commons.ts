@@ -114,16 +114,12 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     const rules = policy.commons;
     if (!rules) return [];
     const roles = act.request.authorityDecision.inputs.roles.map(String);
+    const actor = { personaId, roles, spaceId, ...(state.games && { games: state.games }) };
     const open = (
       action: CommonsAction & Readonly<Record<string, string>>,
       says: string,
     ): VisitorOffer[] =>
-      decideCommons(
-        policy,
-        state.commons,
-        { personaId, roles, spaceId, ...(state.games && { games: state.games }) },
-        action,
-      ).ok
+      decideCommons(policy, state.commons, actor, action).ok
         ? [offer(action, says, VISITOR_COMMONS, { action })]
         : [];
     const setting = (settingId: string, optionId: string) => {
@@ -139,12 +135,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
       what: string,
       ways: VisitorOffer["asks"] = {},
     ) =>
-      decideCommons(
-        policy,
-        state.commons,
-        { personaId, roles, spaceId, ...(state.games && { games: state.games }) },
-        action,
-      ).ok
+      decideCommons(policy, state.commons, actor, action).ok
         ? [
             offer(
               told,
@@ -198,12 +189,12 @@ export const commonsFamily: VisitorFamily<"commons"> = {
         ...open({ kind: "access", spaceId: id, entry: "open" }, `open ${name} to everyone`),
         // Those already invited may be nowhere this look names, so ending them all names nobody.
         ...(admitted(id).length &&
-        decideCommons(
-          policy,
-          state.commons,
-          { personaId, roles, spaceId, ...(state.games && { games: state.games }) },
-          { kind: "access", spaceId: id, entry: "invited", admit: [] },
-        ).ok
+        decideCommons(policy, state.commons, actor, {
+          kind: "access",
+          spaceId: id,
+          entry: "invited",
+          admit: [],
+        }).ok
           ? [
               {
                 ...offer(

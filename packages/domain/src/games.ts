@@ -376,10 +376,13 @@ const playingSides = sides.extend({
     .strictObject({ personaId: id, effect: z.enum(["remaining", "invite", "hold", "dissolve"]) })
     .optional(),
 });
+type SeatAssignment = { readonly sideId?: string | undefined };
 function validSeats(game: {
-  sides?: readonly PlayingSide[] | undefined;
-  players: readonly GameSeat[];
-  invited?: readonly GameSeat[];
+  sides?:
+    | readonly Pick<z.infer<typeof playingSides>, "id" | "capacity" | "departure">[]
+    | undefined;
+  players: readonly SeatAssignment[];
+  invited?: readonly SeatAssignment[];
 }) {
   const { sides, players, invited = [] } = game;
   const seats = [...players, ...invited];
