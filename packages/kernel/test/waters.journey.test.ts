@@ -21,15 +21,22 @@ it("opens the mill sluice and crosses three marks", async () => {
     actors: [
       ["board", null],
       ["sack", null],
+      ["miller", null],
     ],
     phases: [["day", 0, "bright"]],
-    segments: [[24000, 0, "mild"]],
+    segments: [
+      [4000, 0, "mild"],
+      [20000, 10000, "mild"],
+    ],
   });
   const policy = base.template.pack.pack.policy;
-  const entities = base.state.entities.map(({ needs: _, ...e }) => ({
-    ...e,
-    containment: { kind: "object" as const, capacity: 2 },
-  }));
+  const miller = base.state.entities.find((e) => e.objectId === "miller")!;
+  const entities = base.state.entities
+    .filter((e) => e !== miller)
+    .map(({ needs: _, ...e }) => ({
+      ...e,
+      containment: { kind: "object" as const, capacity: 2 },
+    }));
   const board = decodeOpaqueId("board", "ObjectId");
   const spaceId = decodeOpaqueId("zone", "SpaceId");
   const personaId = decodeOpaqueId("friend", "WorldPersonaId");
@@ -64,7 +71,7 @@ it("opens the mill sluice and crosses three marks", async () => {
         },
       ],
       acceptsGifts: [],
-      archetypes: [{ id: entities[0]!.archetypeId, mobility: "world" }],
+      archetypes: [{ id: "reference.weather", mobility: "world" }],
     },
   } as const;
   const gauge = {
@@ -102,7 +109,7 @@ it("opens the mill sluice and crosses three marks", async () => {
       { ...gauge, spaceId: "ditch", driver: "rain", level: 1 },
     ],
   )!;
-  const dry = createWorldState({ ...base.state, entities, elements });
+  const dry = createWorldState({ ...base.state, entities: [...entities, miller], elements });
   const open = decideFastening(map, { state: dry, possessions: [] }, visitor, {
     kind: "unfasten",
     target: "up",
@@ -128,6 +135,21 @@ it("opens the mill sluice and crosses three marks", async () => {
   expect([first, second, third].map((w) => height(w.state))).toEqual([1, 2, 3]);
   expect(held(second.state)).toEqual([false, false]);
   expect(held(third.state)).toEqual([true, true]);
+  const shut = decideFastening(map, { state: third.state, possessions: [] }, visitor, {
+    kind: "fasten",
+    target: "up",
+  });
+  if (!shut.ok || !shut.change) throw new Error("sluice did not close");
+  const drained = runChain(
+    { ...third, state: afterFastening(third.state, shut.change) },
+    "shut",
+    4000n,
+  ).world;
+  expect(drained.state.elements?.waters?.map((b) => b.level)).toEqual([2, 2, 0, 1]);
+  const safe = runChain({ ...start, state: dry }, "closed", 3000n).world;
+  const body = (s: WorldState) => s.entities.find((e) => e.objectId === "miller");
+  expect(body(third.state)).toEqual(body(safe.state));
+  expect(body(third.state)?.needs).toBeDefined();
   expect(third.state.elements?.things.sack?.wetness).toBe("soaked");
   expect(third.state.elements).toEqual(full.world.state.elements);
   expect(full.events.reduce(reduceWorldEvent, start.state)).toEqual(full.world.state);
