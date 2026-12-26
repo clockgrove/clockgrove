@@ -28,20 +28,23 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
     // After games and know-how have both been read.
     order: 166,
     check({ path, policy }) {
+      if (!policy.games?.some(({ starts }) => starts)) return;
+      const closed = new Set(
+        policy.spaces.filter((room) => room.denyEntry !== undefined).map((room) => room.id),
+      );
       const known = new Set(policy.knowHow?.map(({ id }) => id));
-      policy.games?.forEach(({ starts }, i) => {
+      policy.games.forEach(({ starts }, i) => {
         if (!starts) return;
         const check = (rows: typeof starts.initial, field: string) => {
-          rows.forEach(({ knowHow }, j) =>
+          rows.forEach(({ place, knowHow }, j) => {
+            const at = `${path}.games[${i}].starts.${field}[${j}]`;
+            if (place !== undefined && closed.has(place))
+              fail("INVALID_POLICY", `${at}.place`, "expected an open visitor space");
             knowHow?.forEach((id, k) => {
               if (!known.has(id))
-                fail(
-                  "INVALID_POLICY",
-                  `${path}.games[${i}].starts.${field}[${j}].knowHow[${k}]`,
-                  "expected declared know-how",
-                );
-            }),
-          );
+                fail("INVALID_POLICY", `${at}.knowHow[${k}]`, "expected declared know-how");
+            });
+          });
         };
         check(starts.initial, "initial");
         if ("reserved" in starts.late) check(starts.late.reserved, "late.reserved");

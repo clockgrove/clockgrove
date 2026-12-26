@@ -763,6 +763,7 @@ it("declares player starts by choice, join order or a declared world stream", as
   const read = (change: object) =>
     parseVisitorPolicy({
       ...policy,
+      spaces: [hall, { ...hall, id: "closed", denyEntry: "Locked." }],
       entities: ["purse", "rope"].map((id) => ({ id, name: id, description: id })),
       knowHow: [{ id: "knot", name: "tie a knot", opens: [{ use: "open", targetId: "rope" }] }],
       games: [{ ...game, starts: { ...starts, ...change } }],
@@ -775,6 +776,8 @@ it("declares player starts by choice, join order or a declared world stream", as
   for (const [change, path] of [
     [{ allocation: { by: "order", stream: "weather" } }, "allocation.stream"],
     [{ initial: [first] }, "initial"],
+    [{ late: { reserved: [{ id: "three", place: "closed" }] } }, "late.reserved[0].place"],
+    [{ late: { reserved: [{ id: "three" }, { id: "four" }] } }, "late.reserved"],
     [{ initial: [first, { id: "two", held: ["purse"] }] }, "initial[1].held[0]"],
     [{ initial: [first, { id: "two", place: "outside" }] }, "initial[1].place"],
     [

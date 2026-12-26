@@ -1,5 +1,7 @@
 # Player starts
 
+The pack SDK validates this declaration. Applying starts during play is a separate step.
+
 A visitor policy can declare `starts` on a game in `games` with `start.on` set to `players`.
 Here two players begin play and a third can join later.
 
@@ -28,7 +30,7 @@ manifest random stream for a draw without replacement. Supply between `players.m
 `players.max` initial starts. Once the minimum is reached, only reserved starts apply,
 in order, up to the remaining seats. To bar late entry use `"late": {"refuse":"The boat has left."}`.
 
-Only `id` is required. Name a visitor space, visitor entities and policy know-how ids.
+Only `id` is required. Name an open visitor space, visitor entities and policy know-how ids.
 An amount names a whole stock and its expected positive count. Allocate each thing once
 across all games and keep `atOnce` at one for physical allocations. Beliefs are private
 statements. A private holding has a distinct piece id, a name and an optional description.
