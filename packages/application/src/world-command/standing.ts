@@ -91,6 +91,7 @@ export function withStanding(
   began: bigint,
   /** What the world declares of perception: a response is perceived as the act by hand is. */
   perception: ActPerception | undefined,
+  wallTime?: () => bigint,
 ): WorldCommandAppend {
   if (!step.after || !step.state || !locked.visitorRoles) return step;
   const active = locked.document.state.visitors?.filter(
@@ -249,7 +250,12 @@ export function withStanding(
         return here ? [{ ...v, spaceId: here }] : [];
       });
       const result = runVisit(
-        { admitted: { family, decide }, installed, referee: undefined },
+        {
+          admitted: { family, decide },
+          installed,
+          ...(wallTime && { wallTime }),
+          referee: undefined,
+        },
         acting,
         {
           ...locked,

@@ -52,6 +52,7 @@ export interface WorldOwnerRoute {
 
 /** What alarm planning and an advance read before any lock: the clock row and next deadline. */
 export interface ClockOwnerState extends WorldOwnerRoute {
+  readonly gameDeadline?: bigint | null;
   readonly authorization: RuntimeAuthorizationContext;
   readonly policy: TimelineClockPolicy;
   readonly previewStopped?: true;
@@ -153,6 +154,11 @@ export class PostgreSqlWorldOwnerReader {
         `SELECT head.partition_id, head.space_id, stream.stream_id,
                 head.routing_epoch::text AS routing_epoch,
                 state.simulation_time::text AS simulation_time,
+                CASE WHEN timeline.kind <> 'branch' THEN (
+                  SELECT min((deadline #>> '{}')::bigint)::text FROM jsonb_path_query(state.document,
+                    'strict $[1][*] ? (@[0] == "header")[1][1][*] ? (@[0] == "state")[1][1][*] ? (@[0] == "games")[1][1][*] ? (@[0] == "open")[1][1][*][1][*] ? (@[0] == "turn")[1][1][*] ? (@[0] == "deadline")[1][1]'
+                  ) deadlines(deadline)
+                ) END AS game_deadline,
                 state.revision::text AS revision,
                 greatest(state.clock_admitted_horizon, state.simulation_time)::text AS horizon,
                 state.clock_owner_generation::text AS generation,
@@ -202,6 +208,7 @@ export class PostgreSqlWorldOwnerReader {
       const nextDueAt = row.next_due_at;
       return {
         ...routeOf(row),
+        gameDeadline: typeof row.game_deadline === "string" ? BigInt(row.game_deadline) : null,
         authorization,
         ...(typeof row.unsettled_rule_head === "string"
           ? { unsettledRuleHead: BigInt(row.unsettled_rule_head) }
