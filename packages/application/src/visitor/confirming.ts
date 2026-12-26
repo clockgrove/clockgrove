@@ -44,16 +44,16 @@ export function confirming(
       }),
     );
   function ask(reason: string): WorldCommandAppend {
-      return {
-        outcome: "rejected",
-        visitorDenial: "policy-denied",
-        events: [],
-        projectionDelta: null,
-        stableResult: {
-          status: "refused",
-          refusal: { code: "confirmation-required", path: "payload", reason, actHash: actHash() },
-        },
-      };
+    return {
+      outcome: "rejected",
+      visitorDenial: "policy-denied",
+      events: [],
+      projectionDelta: null,
+      stableResult: {
+        status: "refused",
+        refusal: { code: "confirmation-required", path: "payload", reason, actHash: actHash() },
+      },
+    };
   }
   return {
     ask,

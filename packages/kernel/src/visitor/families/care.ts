@@ -25,46 +25,55 @@ export type BodyAction =
 export function localPlayer(state: WorldState, actor: VisitorIdentity, personaId: string) {
   const visitors = visitorsOf(state);
   const here = visitors.body(actor)?.spaceId;
-  const matches = here && visitors.standing(here).filter(b => b.personaId === personaId);
+  const matches = here && visitors.standing(here).filter((b) => b.personaId === personaId);
   return matches?.length === 1 ? matches[0] : undefined;
 }
 
 export function decideBodyAction(
   state: WorldState,
-  policy: Pick<VisitorMap, "playerNeeds" | "steppedOutBody"> & {readonly game?: { readonly harm?: true }},
+  policy: Pick<VisitorMap, "playerNeeds" | "steppedOutBody"> & {
+    readonly game?: { readonly harm?: true };
+  },
   actor: VisitorIdentity,
   action: BodyAction,
   cause: EventId,
   warning?: string,
 ) {
   const body = visitorsOf(state).body(actor);
-  const denied = {ok:false, code:"unreachable"} as const;
+  const denied = { ok: false, code: "unreachable" } as const;
   if (!policy.playerNeeds || !body?.needs || body.needs.diedBy) return denied;
   if (action.kind === "return")
-    return body.steppedOut ? {ok:true, state:returnBody(state, actor)} as const : denied;
+    return body.steppedOut ? ({ ok: true, state: returnBody(state, actor) } as const) : denied;
   if (!body.spaceId || body.steppedOut) return denied;
   switch (action.kind) {
     case "wear":
     case "remove":
-      return dressPlayer(state,policy,actor,action.objectId,action.kind === "wear");
+      return dressPlayer(state, policy, actor, action.objectId, action.kind === "wear");
     case "step-out":
     case "follow": {
-      const leader = action.kind === "follow" ? localPlayer(state,actor,action.personaId) : undefined;
-      if (action.kind === "follow" && (policy.steppedOutBody !== "follow" || !leader || leader === body || leader.needs?.diedBy)) return denied;
-      return {ok:true, state:stepOutBody(state,actor,cause,policy,leader)} as const;
+      const leader =
+        action.kind === "follow" ? localPlayer(state, actor, action.personaId) : undefined;
+      if (
+        action.kind === "follow" &&
+        (policy.steppedOutBody !== "follow" || !leader || leader === body || leader.needs?.diedBy)
+      )
+        return denied;
+      return { ok: true, state: stepOutBody(state, actor, cause, policy, leader) } as const;
     }
     case "condition":
     case "observe":
-      return {ok:true,state} as const;
+      return { ok: true, state } as const;
     case "treat": {
-      const target = localPlayer(state,actor,action.personaId);
-      return target ? applyPlayerCare(state,policy,actor,target,action.kind,cause) : denied;
+      const target = localPlayer(state, actor, action.personaId);
+      return target ? applyPlayerCare(state, policy, actor, target, action.kind, cause) : denied;
     }
     case "injure":
     case "lasting":
     case "fatal":
-      return applyPlayerCare(state,policy,actor,actor,action.kind,cause,{
-        player:actor,agreed:action.agree,...(warning && {warning}),
+      return applyPlayerCare(state, policy, actor, actor, action.kind, cause, {
+        player: actor,
+        agreed: action.agree,
+        ...(warning && { warning }),
       });
   }
 }
