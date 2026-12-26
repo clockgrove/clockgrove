@@ -295,6 +295,8 @@ describe("journal-backed native timeline clock", () => {
         expect(resumedPending.running).toBe(true);
         expect(resumedPending.version).toBe(6n);
         expect(resumedPending.simulationAnchor).toBe(pausedPending.simulationAnchor);
+        // Drain only admitted work. A running alarm can also process time earned since resume.
+        await configureAutonomousOwner(owner, resumedPending.wallAnchor, 4, false);
         for (let chunk = 0; chunk < 32 && (await inspect()).continuation !== undefined; chunk++) {
           expect((await owner.request("/advance-clock", scope, "")).status).toBe(200);
         }
