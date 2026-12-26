@@ -282,8 +282,13 @@ export function withStanding(
       caller.personaId !== personaId
     )
       for (const event of result.events) privateResponses.push(event.eventId);
+    // Whoever goes after the player does so for the response, not for the instruction.
     for (const event of result.events)
-      events.push({ ...event, causationId: decodeOpaqueId(cause, "CausationId") });
+      events.push(
+        event.type.startsWith("pursuit.")
+          ? event
+          : { ...event, causationId: decodeOpaqueId(cause, "CausationId") },
+      );
   }
   if (step.continuation)
     return {

@@ -44,7 +44,6 @@ export function recordTold(
   if (result && !result.ok) return refused(result);
   const changed = result?.state ?? after;
   return act.perceiveEvents(
-    changed,
     act.append(VISITOR_TRANSITION, null, {
       lifecycle,
       ...(result && { notices: result.notices }),

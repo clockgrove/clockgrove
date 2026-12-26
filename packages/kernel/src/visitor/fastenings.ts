@@ -5,6 +5,7 @@ import {
   returnExit,
   type PassageMap as Spaces,
   type WorldState,
+  withContents,
 } from "@clockgrove/domain";
 import type { CarryingFact } from "./loads.js";
 import type { VisitorMap } from "./map.js";
@@ -427,6 +428,15 @@ export function withFastenings<Map extends VisitorMap>(policy: Map, state: World
     else if (!open) ties.push({ objectId, to: item.to });
   }
   return { ...policy, mobility: { ...policy.mobility, lids, ties } };
+}
+
+/** Whether a fastened tie joins the thing, or what it holds, to something that would stay behind. */
+export function tiedToAnother(policy: VisitorMap, state: WorldState, id: string): boolean {
+  if (!policy.fastenings) return false;
+  const along: ReadonlySet<string> = withContents(state.entities, [id]);
+  return (withFastenings(policy, state).mobility?.ties ?? []).some(
+    ({ objectId, to }) => along.has(objectId) !== along.has(to),
+  );
 }
 
 export function livingDoor(

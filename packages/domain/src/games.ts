@@ -458,8 +458,10 @@ export function applyGameFact(
     });
 
   const leave = () => {
+    const players = open.players.filter((one) => one !== playing);
+    const left: Partial<OpenGame> = {};
+    for (const option of gameOptions) Object.assign(left, option.leaving?.(open, playing, players));
     if (open.sides) {
-      const players = open.players.filter((one) => one !== playing);
       // Removing a seat shifts the turn cursor. Before the first seat, restart at zero.
       const { lastPlayer, ...withoutTurn } = open;
       const previous =
@@ -474,6 +476,7 @@ export function applyGameFact(
       const sides = open.sides.map((one) => (one === side ? { ...side, departure } : one));
       return changed(
         {
+          ...left,
           players,
           ...(previous !== undefined && previous >= 0 && { lastPlayer: previous }),
           sides,
@@ -486,9 +489,13 @@ export function applyGameFact(
       );
     }
     // Nothing is given up before play begins: whoever leaves makes room, unless nobody else is left.
-    if (open.since === undefined && open.players.length > 1)
-      return changed({ players: open.players.filter((one) => one !== playing) });
-    return became({ status: "gave-up", agrees: false });
+    if (open.since === undefined && open.players.length > 1) return changed({ ...left, players });
+    return changed({
+      ...left,
+      players: open.players.map((one) =>
+        one === playing ? { ...playing, status: "gave-up", agrees: false } : one,
+      ),
+    });
   };
   switch (fact.action) {
     case "game-invite":

@@ -1,3 +1,4 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   type StandingInstruction,
   standingAct,
@@ -9,17 +10,21 @@ import {
   peopleToLift,
   recordStanding,
   resolveVisitorTarget,
+  returnBody,
+  stepOutBody,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../../journal-verification.js";
 import { refused } from "../act.js";
 import { visitorOf } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import { installedMap } from "../mobility.js";
-import { holdsOnly, joined } from "../reading.js";
+import { holdsOnly, isRecord, joined } from "../reading.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    standing: { readonly instruction: StandingInstruction };
+    standing:
+      | { readonly instruction: StandingInstruction }
+      | { departure: true; peer?: string; follow?: string };
   }
 }
 
@@ -28,12 +33,59 @@ export const standingFamily: VisitorFamily<"standing"> = {
   commands: ["visitor.stand"],
   events: ["visitor.standing"],
   decode({ payload }) {
+    const { stepOut, peer, follow } = payload;
+    if (
+      stepOut === true &&
+      Object.keys(payload).every((k) =>
+        ["schemaVersion", "stepOut", "peer", "follow"].includes(k),
+      ) &&
+      (peer === undefined || typeof peer === "string") &&
+      (follow === undefined || typeof follow === "string")
+    )
+      return joined({
+        departure: true,
+        ...(peer !== undefined && { peer }),
+        ...(follow !== undefined && { follow }),
+      });
     if (!holdsOnly(payload, "instruction")) return undefined;
     const parsed = standingInstruction.safeParse(payload.instruction);
     return parsed.success ? joined({ instruction: parsed.data }) : undefined;
   },
   offers: () => [],
-  run(act, { instruction }) {
+  run(act, decision) {
+    if ("departure" in decision) {
+      const { players, clockPolicy } = act.locked;
+      if (clockPolicy?.time !== "play" || !players)
+        return refused({
+          code: "policy-denied",
+          reason: "Step out in a world where play moves time.",
+        });
+      const { peer, follow } = decision;
+      const targets = players.filter((p) =>
+        peer === undefined
+          ? visitorKey(p) === visitorKey(act)
+          : p.personaId === peer && visitorKey(p) !== visitorKey(act),
+      );
+      const target = targets[0];
+      if (targets.length !== 1 || !target || target.steppedOut)
+        return refused({ code: "policy-denied", reason: "Name one player still in play." });
+      const leaders = players.filter(
+        (p) => p.personaId === follow && p.spaceId === target.spaceId && p !== target,
+      );
+      const mode = act.policy.steppedOutBody ?? "live";
+      const leader = mode === "follow" && leaders.length === 1 ? leaders[0] : undefined;
+      return act.append(
+        "visitor.standing",
+        {
+          departure: followBinding(target),
+          mode: mode === "follow" && !leader ? "live" : mode,
+          ...(leader && { leader: followBinding(leader) }),
+        },
+        // Whoever goes out of play puts down all they hold, and what they offered of it ends.
+        mode === "out" ? { changed: act.state } : {},
+      );
+    }
+    const { instruction } = decision;
     let leader: string | undefined;
     if (instruction.kind === "follow" || instruction.kind === "lift") {
       const here = act.locked.visitorListeners?.filter(
@@ -68,6 +120,32 @@ export const standingFamily: VisitorFamily<"standing"> = {
   },
   facts: {
     "visitor.standing": (state, event) => {
+      const { payload } = event;
+      if (isRecord(payload) && payload.returned === true)
+        return returnBody(state, visitorOf(event.attribution));
+      if (isRecord(payload) && typeof payload.departure === "string") {
+        const { departure, mode, leader } = payload;
+        const target = state.visitors?.find((p) => followBinding(p) === departure);
+        const bound =
+          leader === undefined
+            ? undefined
+            : state.visitors?.find((p) => followBinding(p) === leader);
+        if (
+          !target ||
+          (mode !== "live" && mode !== "out" && mode !== "follow") ||
+          (mode === "follow" && !bound)
+        )
+          return undefined;
+        const by = visitorOf(event.attribution);
+        return stepOutBody(
+          state,
+          target,
+          decodeOpaqueId(event.eventId, "EventId"),
+          { steppedOutBody: mode },
+          bound,
+          visitorKey(target) === visitorKey(by) ? undefined : by.personaId,
+        );
+      }
       return recordStanding(state, visitorOf(event.attribution), standingAct.parse(event.payload));
     },
   },

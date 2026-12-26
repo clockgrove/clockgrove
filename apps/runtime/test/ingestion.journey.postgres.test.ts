@@ -727,6 +727,11 @@ it("refuses actual audio over ten minutes and malformed audio before storing or 
   expect(
     await post(audioBody(Buffer.concat([fixture("memo.ogg"), fixture("too-long.ogg")]), "chained")),
   ).toEqual({ status: 415, body: { error: "unsupported_media_type" } });
+  const twice = Buffer.concat([fixture("memo.ogg"), fixture("short.ogg")]);
+  expect(await post(audioBody(twice, "chained-short"))).toEqual({
+    status: 415,
+    body: { error: "unsupported_media_type" },
+  });
   // A transport can consume the entire upload while the container parser still reports an open stream.
   const metadata = await parseBuffer(fixture("short.ogg"), "audio/ogg", { duration: true });
   expect(() =>

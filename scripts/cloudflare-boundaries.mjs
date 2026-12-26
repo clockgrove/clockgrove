@@ -1,6 +1,6 @@
 import path from "node:path";
-
 import ts from "typescript";
+import { parseSource } from "./boundary-run.mjs";
 
 const adapterModules = new Set([
   "apps/runtime/src/cloudflare-entry.ts",
@@ -16,7 +16,7 @@ const providerModules = /^(?:cloudflare:|@cloudflare\/|workerd(?:\/|$))/u;
 export function assertCloudflareBoundary(source, location) {
   const normalized = location.split(path.sep).join("/");
   if (adapterModules.has(normalized)) return;
-  const file = ts.createSourceFile(location, source, ts.ScriptTarget.Latest, true);
+  const file = parseSource(location, source);
   for (const reference of [...file.typeReferenceDirectives, ...file.referencedFiles]) {
     if (
       providerModules.test(reference.fileName) ||

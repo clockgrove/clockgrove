@@ -2,7 +2,7 @@ import { ContractDecodeError } from "@clockgrove/contracts";
 import {
   audibleStandingSounds,
   burningSpaces,
-  type decideVisitorSense,
+  type decideLivingSense,
   witnessedSpeech,
 } from "@clockgrove/kernel";
 import { settling } from "../act.js";
@@ -13,7 +13,7 @@ import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 import { perceivedSpeech } from "../speaking.js";
 
-type SenseAction = Parameters<typeof decideVisitorSense>[3];
+type SenseAction = Parameters<typeof decideLivingSense>[3];
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -27,7 +27,7 @@ function decodeSense(value: unknown): SenseAction {
     const length = Object.keys(value).length;
     if ((kind === "listen" || kind === "touch") && length === 1) return { kind };
     if (
-      (kind === "light" || kind === "extinguish") &&
+      (kind === "light" || kind === "extinguish" || kind === "hide") &&
       length === 2 &&
       "target" in value &&
       typeof value.target === "string"
@@ -54,6 +54,12 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
     offer({ kind: "touch" }, "feel around here for something hidden", VISITOR_SENSE, {
       action: { kind: "touch" },
     }),
+    ...things
+      .filter(({ item, loose, held, entity }) => item.cover && loose && !held && !entity.heldBy)
+      .map(({ id, name, item }) => {
+        const action = { kind: "hide", target: id };
+        return offer(action, `hide ${item.cover} ${name}`, VISITOR_SENSE, { action });
+      }),
     ...things
       .filter(({ item }) => item.light)
       .map(({ id, name, objectId }) => {

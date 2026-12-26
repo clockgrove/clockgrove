@@ -570,6 +570,22 @@ export function resourceSenses(
   };
 }
 
+/**
+ * Whether the policy keeps `modality` from an actor whatever its range: occluded, attending
+ * elsewhere, or without full access.
+ */
+export function keptFromSense(value: unknown, actorId: string, modality: "sight" | "smell") {
+  let policy: PolicyInput;
+  try {
+    policy = parsePolicy(value);
+  } catch (error) {
+    if (isRefusalSignal(error)) return true;
+    throw error;
+  }
+  const key = `${actorId}\u0000${modality}`;
+  return policy.access.has(actorId) || policy.occluded.has(key) || policy.inattentive.has(key);
+}
+
 const compareText = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 

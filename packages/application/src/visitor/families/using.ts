@@ -79,9 +79,7 @@ function recordUse(
     notices: result.notices,
     ...(facts.lost && { receipt: { lost: facts.lost } }),
   });
-  return result.notices.length
-    ? act.perceiveEvents(next, append)
-    : perceivingUse(act, append, next);
+  return result.notices.length ? act.perceiveEvents(append) : perceivingUse(act, append, next);
 }
 
 /** Warned of first, whether named or found in a player's own words: nothing brings the file back. */

@@ -8,6 +8,7 @@ import {
   MAX_GAMES,
   type ReadingGame,
   readGameStart,
+  worldEventDeclaration,
 } from "@clockgrove/domain";
 import { fail } from "./errors.js";
 import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
@@ -104,6 +105,7 @@ export function parseGames(
           .flatMap(({ pieces }) => pieces.map((piece) => piece.id)),
       ),
     eventRefersToThings,
+    eventNames: (type, role) => !!worldEventDeclaration(type)?.[role],
     endingOptions: gameOptions.flatMap((option) => (option.ending ? [option.ending] : [])),
   };
   const readers = gameOptions.flatMap((option) => (option.reader ? [option.reader(policy)] : []));

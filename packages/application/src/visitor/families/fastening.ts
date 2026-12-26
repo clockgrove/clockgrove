@@ -194,7 +194,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
         },
       }),
     });
-    return act.perceiveEvents(next, append);
+    return act.perceiveEvents(append);
   },
   replay: { [VISITOR_FASTENING]: replay },
   receipt: fasteningReceipt,
