@@ -205,7 +205,7 @@ export async function runWorldCommand(
     return pick;
   };
   let decided: unknown;
-  let told: HoldingsRead | undefined;
+  let told: Readonly<{ holdings: HoldingsRead; sequence: bigint }> | undefined;
   const execute = () =>
     ports.journal.executeWorldCommand(
       journalRequest,
@@ -254,7 +254,10 @@ export async function runWorldCommand(
         if (readsHoldings) {
           // A read is on record and moves nothing: no game or hand is settled by it. What it tells
           // is for this answer alone, and is never stored.
-          told = holdingsRead(games?.holdings, headOf(locked).privateHoldings);
+          told = {
+            holdings: holdingsRead(games?.holdings, headOf(locked).privateHoldings),
+            sequence: locked.coveredHeadSequence + 1n,
+          };
           const { after: _after, ...read } = appendControl(
             journalRequest,
             locked,
@@ -364,10 +367,16 @@ export async function runWorldCommand(
   if (decided !== undefined && result.outcome !== "rejected")
     await pick?.recorded?.(decodeUtilityDecisions(decided));
   const value = restoreWorldCommandValue(result.value);
+  // Hands are told only with the record of their own reading: this act may have been stepped and
+  // then answered by the receipt of an earlier read under its ID.
+  const recorded = told !== undefined && result.events[0]?.partitionSequence === told.sequence;
   return {
     commandId: command.commandId,
     outcome: result.outcome === "rejected" ? "rejected" : "committed",
-    value: told && value.status === "committed" ? { ...value, holdings: told } : value,
+    value:
+      told && recorded && value.status === "committed"
+        ? { ...value, holdings: told.holdings }
+        : value,
     events: result.events,
   };
 }

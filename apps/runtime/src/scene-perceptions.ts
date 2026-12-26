@@ -364,6 +364,20 @@ function describeSound(
 const HOLDING = "holding";
 export const HOLDING_ALONE = "holding-alone";
 
+/** The scene protocol's limit on a caption, in UTF-16 units. */
+const CAPTION_LIMIT = 4096;
+
+/** What a holder is told of a deal: each piece by name, or as many as a caption has room for. */
+function dealtCaption(names: readonly string[]): string {
+  for (let named = names.length; ; named--) {
+    const rest = names.length - named;
+    const listed = [...names.slice(0, named), ...(rest > 0 ? [`${rest} more`] : [])];
+    const all = [listed.slice(0, -1).join(", "), listed.at(-1)].filter(Boolean).join(" and ");
+    const text = `You are dealt ${all}.`;
+    if (text.length <= CAPTION_LIMIT || named === 0) return text;
+  }
+}
+
 /**
  * What one visitor at `spaceId` may know of a private `visitor.holding` event: a piece by its name only
  * where it was dealt, shown or passed to them, or played. `undefined` where it is none of theirs.
@@ -380,9 +394,8 @@ function describeHolding(
   const own = samePerson(fact.by, reader);
   if (fact.action === "dealt") {
     const pieces = fact.pieces.map(the);
-    const all = [pieces.slice(0, -1).join(", "), pieces.at(-1)].filter(Boolean).join(" and ");
     return own && pieces.length
-      ? ({ own: false, alone: true, modality: "sight", text: `You are dealt ${all}.` } as const)
+      ? ({ own: false, alone: true, modality: "sight", text: dealtCaption(pieces) } as const)
       : undefined;
   }
   if (fact.spaceId !== spaceId) return undefined;
@@ -868,8 +881,8 @@ export async function readScenePerceptions(
     if (sequence <= previous) continue;
     if (request.after === undefined && hearings.length > SCENE_FEED_WINDOW) break;
     const why = ` Why? ${change.act} (${change.cause}).`;
-    const suffix = why.length < 4096 ? why : ` Why? ${change.act}.`;
-    const available = 4096 - suffix.length;
+    const suffix = why.length < CAPTION_LIMIT ? why : ` Why? ${change.act}.`;
+    const available = CAPTION_LIMIT - suffix.length;
     const text =
       change.text.length <= available
         ? change.text
@@ -1428,7 +1441,7 @@ export async function readScenePerceptions(
     if (added.length) {
       // The caption gives way to the words said and to what came of the event.
       const suffix = ` ${added.join(" ")}`;
-      const available = 4096 - suffix.length;
+      const available = CAPTION_LIMIT - suffix.length;
       if (description.length > available)
         description = `${description
           .slice(0, available - 1)

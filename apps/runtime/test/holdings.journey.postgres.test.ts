@@ -3,7 +3,7 @@
 // test-claim: In a town, a recorded holdings playtest passes with its own inputs; a hand and a role are
 //  dealt to their holder alone, marked private in their answers and found in no other guest's, no
 //  model prompt, no gazette and no public row; and the owner reads every hand on record, afresh each
-//  time, and nothing once they may not.
+//  time, and nothing once they may not. The longest deal is told within a scene caption.
 // test-reason: Only the served world shows every place a hidden piece could leak to.
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -41,6 +41,18 @@ const HOLDINGS = [
     outside: "nothing",
     game: "moot",
   },
+  // The largest deal a pack may declare, longer by name than a scene caption.
+  {
+    id: "names",
+    stream: "weather",
+    pieces: Array.from({ length: 64 }, (_, at) => ({
+      id: `name-${at}`,
+      name: `Name ${at} `.padEnd(64, "x"),
+    })),
+    deal: 64,
+    outside: "nothing",
+    game: "solo",
+  },
 ];
 const GAMES = [
   {
@@ -63,6 +75,23 @@ const GAMES = [
             { is: "not", of: { is: "player-holds-piece", piece: "planted" } },
           ],
         },
+        ...ended,
+      },
+    ],
+  },
+  {
+    id: "solo",
+    name: "Solo",
+    about: "A long list.",
+    players: { min: 1, max: 1 },
+    start: { on: "players" },
+    endings: [
+      {
+        id: "late",
+        name: "Late",
+        how: "A thousand hours pass.",
+        says: "It is late.",
+        when: { is: "elapsed", ms: 1000 * HOUR },
         ...ended,
       },
     ],
@@ -286,6 +315,19 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       expect(prompts.length).toBeGreaterThanOrEqual(3);
       expect(found(prompts)).toEqual([]);
 
+      // A deal too long to tell in one scene caption names what fits, and says how many more there are.
+      expect(await act(cal, { kind: "game-start", game: "solo" })).toMatchObject(done);
+      await ask(cal, "shared_wait");
+      // Whichever answer came first told it.
+      const caption = (answers.get(cal.token) as { items?: Item[] }[])
+        .flatMap(({ items }) => items ?? [])
+        .findLast(({ text }) => text?.startsWith("You are dealt"))?.text;
+      expect(caption).toMatch(/^You are dealt the Name \d+ x+, .+x and \d more\.$/u);
+      expect(caption!.length).toBeLessThanOrEqual(4096);
+      expect(caption!.match(/the Name/gu)!.length + Number(/(\d+) more/u.exec(caption!)![1])).toBe(
+        64,
+      );
+
       // The owner's own command reads every hand and pile, and the journal says that they did.
       const issuedAt = new Date().toISOString();
       const command = async (
@@ -346,10 +388,20 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       const gift = { kind: "pass", pieceId: given!.id, personId: cal.personaId };
       expect(await act(bo, gift)).toMatchObject(done);
       const again = () => command(world.owner.credential, "ReadHoldings", read.commandId);
+      // Each reading is on record by itself, with the revision it read, which the answer gives.
+      const readings = [decodeCanonicalNode(JSON.parse(read.text)) as any];
       const calHolds = async () => {
         const { status, text } = await again();
         expect(status).toBe(200);
-        const { value } = decodeCanonicalNode(JSON.parse(text)) as any;
+        const answer = decodeCanonicalNode(JSON.parse(text)) as any;
+        const { value } = answer;
+        expect(answer.commandId).toBe(read.commandId);
+        expect(value.revision).toBe(
+          await sql(`SELECT revision FROM clockgrove.partition_states
+            WHERE timeline_id='${scope.timelineId}' AND space_id='${scope.spaceId}'`),
+        );
+        expect(BigInt(value.revision)).toBeGreaterThan(BigInt(readings[0].value.revision));
+        readings.push(answer);
         const { hands } = value.holdings.find((deck: any) => deck.holding === "hand");
         return hands
           .find((hand: any) => hand.personaId === cal.personaId)
@@ -366,6 +418,12 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
         `privacy_ceiling='{"version":1,"allowedCategories":["public_scene"]}'`,
         "roles=array_replace(roles,'owner','member')",
       ];
+      // The earlier answer is not even looked up for them: here it is one that cannot be read.
+      const receipt = `UPDATE clockgrove.command_receipts AS receipt SET result=`;
+      const unguarded = "SET session_replication_role=replica;";
+      await sql(`CREATE TABLE public.kept_receipt AS SELECT command_id, result
+        FROM clockgrove.command_receipts WHERE command_id='${read.commandId}';
+        ${unguarded} ${receipt}'0' WHERE command_id='${read.commandId}'`);
       for (const loss of lost) {
         await sql(`UPDATE clockgrove.world_memberships SET ${loss} WHERE ${member}`);
         const [repeated, fresh] = [
@@ -380,10 +438,16 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
           WHERE (member.tenant_id,member.world_id,member.timeline_id,member.space_id,member.principal_id)
             =(kept.tenant_id,kept.world_id,kept.timeline_id,kept.space_id,kept.principal_id)`);
       }
+      await sql(`${unguarded} ${receipt}kept.result FROM public.kept_receipt AS kept
+        WHERE receipt.command_id=kept.command_id`);
       expect(await calHolds()).toContain(given!.id);
       expect(
-        await sql("SELECT count(*) FROM clockgrove.events WHERE event_type='HoldingsRead'"),
-      ).toBe("1");
+        await sql(`SELECT string_agg(event_id || ' ' || principal_id, ',' ORDER BY partition_sequence)
+          FROM clockgrove.events WHERE event_type='HoldingsRead'`),
+      ).toBe(
+        readings.map(({ events }) => `${events[0].eventId} ${world.owner.principalId}`).join(","),
+      );
+      expect(new Set(readings.map(({ events }) => events[0].eventId)).size).toBe(3);
       // An inspector is shown that it was read, never what it said.
       const chain = await post(
         "/v1/runtime/causal-chain",

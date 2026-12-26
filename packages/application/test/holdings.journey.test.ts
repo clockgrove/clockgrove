@@ -152,11 +152,17 @@ function world(isLive: boolean, time?: "play") {
         else if (state) live = new LivePartition(decodePartitionState(state));
         if (state) expect(encodePartitionState(live.document).stateHash).toBe(state.stateHash);
         clockPolicy = append.clockPolicy ?? clockPolicy;
-        return { value: append.stableResult, events: [], projectionDelta: null };
+        // As a stored outcome does, an earlier read's receipt has that read's own event.
+        const events = append.events.map((event, at) => ({
+          ...event,
+          partitionSequence: BigInt(at + (earlier ? 0 : 1)),
+        }));
+        return { value: append.stableResult, events, projectionDelta: null };
       },
     },
   } as never;
   const request = fixtureRequest(scope, "act", []);
+  let earlier = false;
   let acts = 0;
   let replayed: WorldState = start;
   const act = async (who: Person, type: string, payload: object = {}) => {
@@ -199,6 +205,10 @@ function world(isLive: boolean, time?: "play") {
   return {
     act,
     answered: () => answer.value,
+    /** Whether the journal answers with an earlier act's receipt after stepping this one. */
+    answersEarlier: (does: boolean) => {
+      earlier = does;
+    },
     commons: async (who: Person, action: object) => {
       const { stableResult, events } = await act(who, "visitor.commons", { action });
       const { status, refusal } = stableResult as { status: string; refusal?: { code: string } };
@@ -223,7 +233,7 @@ const moved = (events: WorldCommandAppend["events"]) =>
   });
 
 it.each([true, false])("deals, returns and puts away what is held unseen (live %s)", async (on) => {
-  const { act, answered, commons, head, of, drawn } = world(on);
+  const { act, answered, answersEarlier, commons, head, of, drawn } = world(on);
   // The shuffle is the named stream's own next draws, and leaves the stream where it stopped.
   const ids = hand.pieces.map(({ id }) => id);
   // A read before anything is dealt deals nothing.
@@ -305,6 +315,13 @@ it.each([true, false])("deals, returns and puts away what is held unseen (live %
       },
     ],
   });
+
+  // Hands just read are never told with the record of an earlier read.
+  answersEarlier(true);
+  await act(ada, "ReadHoldings");
+  expect(answered()).toMatchObject({ status: "committed" });
+  expect(answered()).not.toHaveProperty("holdings");
+  answersEarlier(false);
 
   // Whoever leaves puts theirs under the pile; when nobody is left there is no deck.
   expect(moved((await act(bo, "visitor.leave")).events)).toEqual(["returned hand bo"]);

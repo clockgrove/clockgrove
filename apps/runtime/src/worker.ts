@@ -1062,15 +1062,10 @@ export class RuntimeWorker {
       const privateRetry =
         prepared.stored !== undefined &&
         (visitorMovedTime || privateVisitorReceipt(prepared.stored));
-      // An owner's read is asked afresh each time: who may not ask it now is refused, and told
-      // nothing of a read before it.
+      // An owner's read is asked afresh each time, and `prepare` looks up no answer to it: who may not
+      // ask it now is refused, and told nothing of a read before it.
       const readsHoldings = input.command.type === READ_HOLDINGS;
-      if (
-        prepared.stored !== undefined &&
-        !privateRetry &&
-        !readsHoldings &&
-        options.authorizeFirst !== true
-      )
+      if (prepared.stored !== undefined && !privateRetry && options.authorizeFirst !== true)
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
       if (!prepared.ready && !readsHoldings) return refusal(note, "world_not_ready", 409);
       let context: TrustedContext;
@@ -1153,7 +1148,7 @@ export class RuntimeWorker {
         if (refused !== undefined) return refused;
       }
       if (decoded.refused !== undefined) return refusal(note, decoded.refused, 409);
-      if (prepared.stored !== undefined && !readsHoldings) {
+      if (prepared.stored !== undefined) {
         authorizeVisitorReceipt(prepared.stored, context);
         // The world may still be living through the time the act took: its owner answers once it has.
         const stored = visitorMovedTime ? await bindings.submit(input, context) : prepared.stored;

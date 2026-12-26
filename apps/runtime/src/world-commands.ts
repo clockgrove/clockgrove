@@ -104,7 +104,6 @@ import {
   commonsVisitorMap,
   emptyVisitorSenses,
   executeWorldKernel,
-  holdingsRead,
   indexVisitorMap,
   isCharacterCommand,
   lookAsVisitor,
@@ -1149,7 +1148,8 @@ export class PostgreSqlCommandOwner {
   /**
    * What an act from outside asks before it is authorized (issue 2051), in one round trip: whether
    * the caller is a tenant member and its stamp, the act's stored answer, or whether the world is
-   * ready, its mode and whether its place is known.
+   * ready, its mode and whether its place is known. An owner's read of the hands is not asked for a
+   * stored answer: who may read them is decided before one is looked up (issue 2184).
    */
   async prepare(
     input: WorldCommandInput,
@@ -1163,8 +1163,9 @@ export class PostgreSqlCommandOwner {
       principalId,
       correlationId: context.correlationId,
       ...(externalIdentityId === undefined ? {} : { externalIdentityId }),
-      commandId,
-      commandBytes: worldCommandBytes(input, principalId),
+      ...(input.command.type === READ_HOLDINGS
+        ? {}
+        : { commandId, commandBytes: worldCommandBytes(input, principalId) }),
       ...screeningQuestion(screening),
     });
     if (!asked.tenantMember) return { tenantMember: false, ready: false };
@@ -2133,25 +2134,34 @@ export class PostgreSqlCommandOwner {
       },
       { capturedWeather: input.capturedWeather === true },
     );
-    return input.command.type === READ_HOLDINGS
-      ? this.withHoldingsRead(result, authorization, input.scope)
-      : result;
-  }
-  /**
-   * An owner's read with the hands it tells of, which its receipt leaves out: one asked again is
-   * answered by that receipt, so the hands are read as they are now.
-   */
-  private async withHoldingsRead(
-    result: WorldCommandResult,
-    authorization: RuntimeAuthorizationContext,
-    scope: RuntimeScope,
-  ): Promise<WorldCommandResult> {
-    const { value } = result;
-    if (value.status !== "committed" || value.holdings !== undefined) return result;
-    const { document } = await this.reader.hydrate(authorization, scope);
-    const { visitorPolicy } = await this.readInstalled(authorization, scope);
-    const holdings = holdingsRead(visitorPolicy?.holdings, document.state.privateHoldings);
-    return { ...result, value: { ...value, holdings } };
+    if (
+      input.command.type !== READ_HOLDINGS ||
+      result.value.status !== "committed" ||
+      result.value.holdings !== undefined
+    )
+      return result;
+    // An earlier read has this ID. The hands are read again as they are now, and that reading is on
+    // record too, under an ID of its own; the answer is to the command that was sent.
+    const again = {
+      ...input,
+      command: {
+        ...input.command,
+        commandId: decodeOpaqueId(crypto.randomUUID(), "CommandId"),
+        expected: {},
+      },
+    };
+    const reread = await this.submitAt(
+      again,
+      context,
+      trustedWallTime,
+      ownerGeneration,
+      run,
+      kernel,
+      previewPrefix,
+      previewRoots,
+      place,
+    );
+    return { ...reread, commandId: input.command.commandId };
   }
   /**
    * Before a client command: run the overdue due work (due at or before earned time) as the alarm
