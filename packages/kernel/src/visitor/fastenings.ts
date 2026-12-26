@@ -444,6 +444,22 @@ export function passageHeld(
   spaceId: string,
   exit: string,
 ) {
+  const waters = state.elements?.waters;
+  if (waters) {
+    const to = policy.spaces.find((s) => s.id === spaceId)?.exits.find((e) => e.name === exit)?.to;
+    const back = returnExit(policy.spaces, spaceId, exit);
+    if (
+      waters.some((body) =>
+        body.closes?.some(
+          (c) =>
+            body.level > c.above &&
+            ((body.spaceId === spaceId && c.exit === exit) ||
+              (body.spaceId === to && c.exit === back)),
+        ),
+      )
+    )
+      return true;
+  }
   const hold = livingDoor(policy, state, spaceId, exit);
   return hold !== undefined && holdsFast(hold);
 }

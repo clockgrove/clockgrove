@@ -9,6 +9,7 @@ import {
   FACT_POURABLES,
   FACT_WETNESS,
   type WorldElements,
+  withWaterBodies,
 } from "../elements.js";
 import { declare } from "../events/declaration.js";
 import type { WorldSection } from "../section.js";
@@ -20,7 +21,10 @@ declare module "../section.js" {
       state: "elements";
       events: {
         readonly type: "elements.changed";
-        readonly payload: Elements & { readonly changes: readonly ElementChange[] };
+        readonly payload: Elements & {
+          readonly levels?: readonly number[];
+          readonly changes: readonly ElementChange[];
+        };
       };
     };
   }
@@ -34,6 +38,34 @@ declare module "../world.js" {
 const id = z.string().min(1);
 const amount = z.int().positive();
 const schema = z.strictObject({
+  ties: z.array(z.strictObject({ id, objectId: id, to: id, fastened: z.boolean() })).optional(),
+  masses: z.array(z.tuple([id, z.int().nonnegative()])).optional(),
+  waters: z
+    .array(
+      z
+        .strictObject({
+          spaceId: id,
+          levels: z.array(id).min(2),
+          level: z.int().nonnegative(),
+          deepAt: amount,
+          every: amount,
+          phase: z.int().nonnegative(),
+          driver: z.union([
+            z.enum(["rise", "fall", "rain"]),
+            z.strictObject({ fasteningId: id, fastened: z.boolean() }),
+          ]),
+          closes: z.array(z.strictObject({ exit: id, above: z.int().nonnegative() })).optional(),
+        })
+        .refine(
+          (b) =>
+            b.level < b.levels.length &&
+            b.deepAt < b.levels.length &&
+            b.phase < b.every &&
+            b.closes?.every((c) => c.above < b.levels.length - 1) !== false,
+        ),
+    )
+    .min(1)
+    .optional(),
   integratedAt: z.bigint().nonnegative(),
   intervalMs: z.bigint().positive(),
   fire: z.boolean(),
@@ -67,10 +99,22 @@ const schema = z.strictObject({
 function validate(value: WorldElements) {
   if (
     !schema.safeParse(value).success ||
-    (!value.fuels.length &&
+    (!value.waters &&
+      !value.fuels.length &&
       !value.water.some(([, depth]) => depth === "deep" || depth === "shallow"))
   )
     throw new DomainValidationError("state.elements", "invalid material state");
+  if (value.waters) {
+    const expected = withWaterBodies(value, value.waters).water;
+    if (
+      new Set(value.waters.map((b) => b.spaceId)).size !== value.waters.length ||
+      expected.length !== value.water.length ||
+      expected.some(
+        ([space, depth], i) => value.water[i]?.[0] !== space || value.water[i]?.[1] !== depth,
+      )
+    )
+      throw new DomainValidationError("state.elements.waters", "inconsistent water");
+  }
   const seen = new Set<string>();
   for (const fuel of value.fuels) {
     const thing = value.things[fuel.id];
@@ -106,6 +150,7 @@ export const elementsSection: WorldSection<"elements"> = {
           input,
           ["integratedAt", "intervalMs", "fire", "covered", "water", "fuels", "things", "spilled"],
           path,
+          ["waters", "masses", "ties"],
         );
         return {
           ...record,
@@ -120,10 +165,32 @@ export const elementsSection: WorldSection<"elements"> = {
     const before = state.elements;
     if (!before || event.simulationTime !== before.integratedAt + before.intervalMs)
       throw new DomainValidationError("event.simulationTime", "expected a new exposure");
-    const { things, spilled } = event.payload;
+    const { things, spilled, levels } = event.payload;
+    if (
+      (levels !== undefined && !Array.isArray(levels)) ||
+      levels?.length !== before.waters?.length
+    )
+      throw new DomainValidationError("event.levels", "expected one reading per water body");
+    const next = { ...before, things, spilled, integratedAt: event.simulationTime };
     return {
       ...advanced,
-      elements: { ...before, things, spilled, integratedAt: event.simulationTime },
+      elements: before.waters
+        ? withWaterBodies(
+            next,
+            before.waters.map((body, i) => {
+              const phase = (body.phase + 1) % body.every;
+              const level = levels![i]!;
+              if (
+                !Number.isSafeInteger(level) ||
+                level < 0 ||
+                level >= body.levels.length ||
+                Math.abs(level - body.level) > (phase === 0 ? 1 : 0)
+              )
+                throw new DomainValidationError("event.levels", "invalid water step");
+              return { ...body, phase, level };
+            }),
+          )
+        : next,
     };
   },
 };
