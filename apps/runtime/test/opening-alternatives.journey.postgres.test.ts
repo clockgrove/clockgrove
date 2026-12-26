@@ -41,7 +41,7 @@ it("compares arrivals only for players after the reveal", async ({ onTestFinishe
     id: "seed",
     name: "Seed",
     about: "Find its origin.",
-    players: { min: 2, max: 2 },
+    players: { min: 1, max: 2 },
     start: { on: "players" },
     endings: [
       {
@@ -86,10 +86,10 @@ it("compares arrivals only for players after the reveal", async ({ onTestFinishe
     return { result, content, value: JSON.parse(content[0]!.text) };
   };
 
-  const joinGame = async () => (await call("shared_join", {})).value;
-  const a = await joinGame(),
-    b = await joinGame(),
-    c = await joinGame();
+  const a = (await call("start_world", {})).value;
+  const c = (await call("enter_world", { invitation: a.invitation })).value;
+  await call("shared_join", { token: a.token });
+  await call("shared_join", { token: c.token });
   const play = async (name: string, args: Record<string, unknown>) =>
     (await call(name, args)).value;
   const gameId = "game-1";
@@ -98,8 +98,6 @@ it("compares arrivals only for players after the reveal", async ({ onTestFinishe
     expect(result.outcome.status).toBe("committed");
   };
   await act(a.token, "game-start", { game: "seed" });
-  await act(a.token, "game-invite", { gameId, personaId: b.personaId });
-  await act(b.token, "game-join", { gameId });
 
   const read = (token: string) => call("shared_games", { token });
   expect(JSON.stringify(await read(a.token))).not.toContain("hall.quiet");

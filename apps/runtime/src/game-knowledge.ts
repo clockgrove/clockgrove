@@ -14,7 +14,7 @@ import {
   decodeOpaqueId,
   decodePerceptionRecorded,
 } from "@clockgrove/contracts";
-import { reduceWorldEvent, type WorldEvent, type WorldState } from "@clockgrove/domain";
+import { reduceWorldEvent, type WorldState } from "@clockgrove/domain";
 import { type gamesView, perceptionPolicyOf } from "@clockgrove/kernel";
 import {
   type PostgreSqlClient,

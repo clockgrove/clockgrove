@@ -8,7 +8,9 @@ import { join } from "node:path";
 import { canonicalBytes } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
+import { checkSeedGenesis, checkValidateAndBuild } from "../conformance/checks.js";
 import { checkExternalPack } from "../conformance/external.js";
+import { loadPack } from "../conformance/pack-source.js";
 import { packBuild, REPO_ROOT, temporaryDirectory } from "./helpers.js";
 
 it("reruns one omitted strike and an unchanged alternative", async () => {
@@ -48,7 +50,8 @@ it("reruns one omitted strike and an unchanged alternative", async () => {
       expect(hash).toBe(
         createHash("sha256").update(canonicalBytes({ run, resume, cognitiveEvents })).digest("hex"),
       );
-    await checkExternalPack(pack);
+    const loaded = await loadPack(pack);
+    await checkSeedGenesis(loaded, await checkValidateAndBuild(loaded));
     quiet.firstDifference.simulationTime = 5001n;
     await writeFile(path, canonicalBytes(decoded.value));
     await expect(checkExternalPack(pack)).rejects.toThrow("opening-run.json");
