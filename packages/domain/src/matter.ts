@@ -47,7 +47,7 @@ export interface StructurePart {
   readonly id: string;
   readonly part: PartKind;
   /** Loose until fitted at the site. All parts for an interior must stand to enter. */
-  readonly build?: { readonly site: string; readonly interior: string };
+  readonly build?: { readonly site: string; readonly interior: string } | undefined;
   /** The parts that carry its weight; none, it stands on the ground. */
   readonly restsOn: readonly string[];
   /** The parts it hangs from when nothing it rests on still stands. */

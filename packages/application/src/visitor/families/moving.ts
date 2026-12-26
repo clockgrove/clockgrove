@@ -115,6 +115,8 @@ export const movingFamily: VisitorFamily<"moving"> = {
   ],
   reads({ type, payload }, { policy, anchor, personaId, world }) {
     if (type !== VISITOR_MOVE || anchor === undefined) return {};
+    // A planned interior can depend on parts in rooms outside the crossing.
+    if (world.structure?.some((part) => part.build)) return;
     // The rooms visitors build have exits too.
     const { spaces } = commonsVisitorMap(
       policy,

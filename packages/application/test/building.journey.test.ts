@@ -72,4 +72,12 @@ it("raises a frame with four after a refused lift and an unsupported fall", asyn
   expect(world.thing(board)?.damage?.fallen).toBeUndefined();
   expect((await enter()).refusal).toBeUndefined();
   expect(world.body("ada")?.spaceId).toBe("beacon.gallery");
+  const removed = await world.act("bo", "visitor.mobility", {
+    action: { kind: "pickup", objectId: post },
+  });
+  expect(removed.refusal).toBeUndefined();
+  for (const id of [beam, board])
+    expect(world.thing(id)?.damage?.fallen).toBe(removed.events[0]!.eventId);
+  expect((await world.act("ada", "visitor.move", { exit: "south" })).refusal).toBeUndefined();
+  expect((await enter()).code).toBe("fastened");
 });
