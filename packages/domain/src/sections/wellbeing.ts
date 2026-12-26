@@ -2,15 +2,8 @@ import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
 import { decimal, fail, integer, list, object, version } from "../decode.js";
 import { declare } from "../events/declaration.js";
-import { LIFECYCLE_MAX_ENTRIES } from "../lifecycle/lifecycle.js";
 import type { SectionReducer, WorldSection } from "../section.js";
-import {
-  byObjectId,
-  listPart,
-  requireBasisPoints,
-  requireWellbeingEntry,
-  validateOwnedPart,
-} from "../state-checks.js";
+import { livesPart, requireBasisPoints, requireWellbeingEntry } from "../state-checks.js";
 import {
   validateWellbeingPolicy,
   validateWellbeingState,
@@ -128,8 +121,7 @@ export const wellbeingSection: WorldSection<"wellbeing"> = {
   state: {
     wellbeing: {
       order: 160,
-      check: (state) => validateOwnedPart(state.wellbeing, validateWellbeingState),
-      change: listPart("wellbeing", validateWellbeingState, byObjectId, LIFECYCLE_MAX_ENTRIES),
+      ...livesPart("wellbeing", validateWellbeingState),
       decode: wellbeingState,
     },
   },

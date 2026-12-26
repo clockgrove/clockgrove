@@ -79,6 +79,29 @@ export async function ensureWorldGraph(
 }
 
 /**
+ * Whether anything of a world has ever had this name, in whichever of its places. The graph names
+ * everything made and is written with the event that made it, so the name is held until the caller's
+ * transaction ends: of two places that make the same thing at once, the second sees the first's.
+ */
+export async function worldNameTaken(
+  client: PostgreSqlClient,
+  scope: WorldGraphScope,
+  name: string,
+): Promise<boolean> {
+  const { tenantId, worldId, timelineId } = scope;
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1969))", [
+    JSON.stringify([tenantId, worldId, timelineId, name]),
+  ]);
+  await ensureWorldGraph(client, scope);
+  const found = await client.query(
+    `SELECT 1 FROM clockgrove.graph_nodes
+      WHERE (tenant_id, world_id, timeline_id, node_id) = ($1, $2, $3, $4)`,
+    [tenantId, worldId, timelineId, name],
+  );
+  return found.rows.length > 0;
+}
+
+/**
  * Runs a read of the world graph. When it finds nothing (`missing`), perhaps because nobody has asked
  * for this world's graph yet, makes sure of the birth graph and reads once more: another reader may
  * have written it since the first look. A read that finds its node pays nothing.

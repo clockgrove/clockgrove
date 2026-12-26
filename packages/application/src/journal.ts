@@ -86,6 +86,8 @@ export interface JournalExecuteRequest<
   readonly writing?: HeldWords;
   /** As `WorldCommandRequest.byActor`. */
   readonly byActor?: true;
+  /** As `WorldCommandRequest.authorizedSpaceId`. */
+  readonly authorizedSpaceId?: SpaceId;
 }
 
 /** Words kept apart from the journal, and the id a command and its event carry in their place. */

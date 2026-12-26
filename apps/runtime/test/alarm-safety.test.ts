@@ -17,6 +17,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { type DurableObjectState, SpaceDO } from "../src/cloudflare-adapters.js";
 import type { RuntimeEnvironment } from "../src/cloudflare-entry.js";
 import { runtimeRouteName, stableRuntimeRouteName } from "../src/routing.js";
+import { RuntimeRouteKeyMismatchError } from "../src/types.js";
 import {
   type PostgreSqlCommandOwner,
   WorldCatchingUpError,
@@ -222,6 +223,16 @@ it("limits each activation to four attempts and admits horizon once under its ca
     ["clock-alarm-at", { at: 12345, label: "planned" }],
   ]);
 });
+it("takes another place's message only for the place it owns", async () => {
+  const { owner } = await alarmFixture();
+  const elsewhere = { ...scope, spaceId: decodeOpaqueId("elsewhere", "SpaceId") };
+  const message = { eventId: "event-1", toPlaceId: "elsewhere", kind: "weather" };
+  await expect(owner.answerPlace(elsewhere, message as never)).rejects.toThrow(
+    RuntimeRouteKeyMismatchError,
+  );
+  expect(clock.claim).not.toHaveBeenCalled();
+});
+
 it("starts no next attempt at the 250 ms activation cutoff", async () => {
   const { owner } = await alarmFixture();
   vi.spyOn(performance, "now").mockReturnValueOnce(0).mockReturnValue(250);

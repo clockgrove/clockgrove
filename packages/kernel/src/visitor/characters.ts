@@ -191,7 +191,8 @@ function mayTake(
 /**
  * Who and what goes along when a character's own rule sends it to `to`: what it holds, and whoever
  * it leads with what they hold. Undefined when one of them stays in the room or cannot take any way
- * there, or something with them may not leave, as when a visitor leads or asks them.
+ * there, or something with them may not leave, as when a visitor leads or asks them. An operator who
+ * sends them to another place (`sent`) needs no way that leads there.
  */
 // package-export
 export function goingAlong(
@@ -199,6 +200,7 @@ export function goingAlong(
   { state, possessions }: MobilityState,
   character: WorldEntity,
   to: SpaceId,
+  sent = false,
 ): readonly ObjectId[] | undefined {
   const from = character.spaceId;
   const held = heldByCharacter(possessions, character.objectId);
@@ -225,6 +227,7 @@ export function goingAlong(
     });
   const exits = policy.spaces.find(({ id }) => id === from)?.exits ?? [];
   if (
+    !sent &&
     !exits.some(
       (exit) =>
         exit.to === to &&

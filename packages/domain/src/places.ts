@@ -258,6 +258,8 @@ export function splitIntoPlaces(
   for (const { frameId, parentFrameId } of state.spatialFrames)
     if (parentFrameId !== undefined && frame(frameId) !== frame(parentFrameId))
       fail(`state.spatialFrames[${frameId}].parentFrameId`, "spans two places");
+  for (const { id, objectId, to, fastened } of state.elements?.ties ?? [])
+    if (fastened) placeNamedBy(`state.elements.ties[${id}]`, [objectId, to]);
   if (
     state.commons ||
     state.games ||
@@ -285,6 +287,8 @@ export function splitIntoPlaces(
     const lineage = state.lifecycle?.lineage;
     const { ecology, elements, stances, surfaces, wellbeing } = state;
     const inSpace = (id: string) => placeOf.get(`space:${id}`);
+    const { waters: bodies, ...material } = elements ?? {};
+    const waters = here(bodies ?? [], ({ spaceId }) => inSpace(spaceId));
     const own: WorldState = {
       ...state,
       place: Object.freeze({
@@ -325,16 +329,21 @@ export function splitIntoPlaces(
       }),
       ...(elements && {
         elements: {
-          ...elements,
+          ...(material as WorldElements),
+          ...(waters.length > 0 && { waters }),
+          // Kept where no water moves too: what goes on from there to a flooded place may float.
+          ...(elements.masses && {
+            masses: here(elements.masses, ([id]) => thing(id)).sort(byMass),
+          }),
+          ...(elements.ties && {
+            ties: here(elements.ties, ({ objectId }) => thing(objectId)).sort(byFuel),
+          }),
           fuels: here(elements.fuels, ({ id }) => thing(id)).sort(byFuel),
           things: Object.fromEntries(
             here(Object.entries(elements.things), ([id]) => thing(id)),
           ) as WorldElements["things"],
           covered: here(elements.covered, inSpace),
           water: here(elements.water, ([id]) => inSpace(id)),
-          ...(elements.waters && {
-            waters: here(elements.waters, ({ spaceId }) => inSpace(spaceId)),
-          }),
           spilled: here(elements.spilled, ({ spaceId }) => inSpace(spaceId)),
         },
       }),
@@ -359,10 +368,6 @@ export function splitIntoPlaces(
     };
     for (const key of ["spatialRegions", "anchorGraphs", "lifts", "structure"] as const)
       if (own[key]?.length === 0) delete (own as Partial<Record<typeof key, unknown>>)[key];
-    if (own.elements?.waters?.length === 0) {
-      const { waters: _none, ...rest } = own.elements;
-      Object.assign(own, { elements: rest });
-    }
     return { declaration, state: own };
   });
 }
@@ -381,6 +386,9 @@ const stancesWhere = (
   ended: ended.filter(({ actorId }) => whose(actorId)),
   closed: closed.filter(({ actorId }) => whose(actorId)),
 });
+type Mass = NonNullable<WorldElements["masses"]>[number];
+
+const byMass = ([left]: Mass, [right]: Mass): number => compare(left, right);
 
 /** Things on the way, with every record of theirs that their place kept, as they left it. */
 export interface PlaceCargo {
@@ -393,6 +401,9 @@ export interface PlaceCargo {
   readonly carried?: readonly SurfaceCarried[];
   /** What the pack says of what they are made of, and how wet, hot or full each is. */
   readonly elements?: readonly PlaceCargoElement[];
+  /** What they weigh and what is tied to them, in a world whose water moves. */
+  readonly masses?: NonNullable<WorldElements["masses"]>;
+  readonly ties?: NonNullable<WorldElements["ties"]>;
   readonly assetBindings?: readonly AuthoredAssetBinding[];
   /** How the lids and ties on them stand, by fastening, where an act has changed one. */
   readonly latches?: Latches;
@@ -525,6 +536,8 @@ export function cargoOf(
       elements?.fuels
         .filter(({ id }) => moving.has(id))
         .map((fuel) => ({ fuel, state: elements.things[fuel.id]! })) ?? [],
+    masses: elements?.masses?.filter(([id]) => moving.has(id)) ?? [],
+    ties: theirs(elements?.ties),
     assetBindings: assetBindings?.filter(({ subjectId }) => moving.has(subjectId)) ?? [],
     decisions: theirs(decisions),
   };
@@ -626,6 +639,8 @@ function withCargo(
   kept(cargo.waterHolders, ecology?.waterHolders);
   kept(cargo.carried, surfaces);
   kept(cargo.elements, elements);
+  kept(cargo.masses, elements?.masses);
+  kept(cargo.ties, elements?.ties);
   const nextEcology: EcologyState | undefined = ecology && {
     ...ecology,
     perishables: joined(ecology.perishables, cargo.perishables, byId, `${at}.perishables`),
@@ -645,18 +660,24 @@ function withCargo(
     ),
     ...(nextEcology && { ecology: nextEcology }),
     ...(elements &&
-      cargo.elements && {
+      (cargo.elements ?? cargo.masses ?? cargo.ties) && {
         elements: {
           ...elements,
+          ...(elements.masses && {
+            masses: joined(elements.masses, cargo.masses, byMass, `${at}.masses`),
+          }),
+          ...(elements.ties && { ties: joined(elements.ties, cargo.ties, byFuel, `${at}.ties`) }),
           fuels: joined(
             elements.fuels,
-            cargo.elements.map(({ fuel }) => fuel),
+            cargo.elements?.map(({ fuel }) => fuel),
             byFuel,
             `${at}.elements`,
           ),
           things: {
             ...elements.things,
-            ...Object.fromEntries(cargo.elements.map(({ fuel, state: one }) => [fuel.id, one])),
+            ...Object.fromEntries(
+              (cargo.elements ?? []).map(({ fuel, state: one }) => [fuel.id, one]),
+            ),
           },
         },
       }),
@@ -743,15 +764,18 @@ function withoutCargo(state: WorldState, cargo: PlaceCargo): WorldState {
         ...(ecology.waterHolders && { waterHolders: stay(ecology.waterHolders) }),
       },
     }),
-    ...(elements?.fuels.some(({ id }) => gone.has(id)) && {
-      elements: {
-        ...elements,
-        fuels: elements.fuels.filter(({ id }) => !gone.has(id)),
-        things: Object.fromEntries(
-          Object.entries(elements.things).filter(([id]) => !gone.has(id)),
-        ) as WorldElements["things"],
-      },
-    }),
+    ...((cargo.elements ?? cargo.masses ?? cargo.ties) &&
+      elements && {
+        elements: {
+          ...elements,
+          ...(elements.masses && { masses: elements.masses.filter(([id]) => !gone.has(id)) }),
+          ...(elements.ties && { ties: stay(elements.ties) }),
+          fuels: elements.fuels.filter(({ id }) => !gone.has(id)),
+          things: Object.fromEntries(
+            Object.entries(elements.things).filter(([id]) => !gone.has(id)),
+          ) as WorldElements["things"],
+        },
+      }),
     ...(wellbeing && { wellbeing: { ...wellbeing, entries: stay(wellbeing.entries) } }),
     ...(lifecycle && { lifecycle: { ...lifecycle, entries: stay(lifecycle.entries) } }),
     ...(surfaces && { surfaces: { ...surfaces, carried: stay(surfaces.carried) } }),

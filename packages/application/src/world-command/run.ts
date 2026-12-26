@@ -35,6 +35,7 @@ import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import { actsAmongPeople } from "./changes.js";
 import {
   GamesUnreadError,
+  PlaceMessageRefusedError,
   TrustedCommandIdRefusedError,
   UtilityPrepared,
   WorldBehaviorMismatchError,
@@ -176,6 +177,7 @@ export async function runWorldCommand(
     projectionDelta: null,
     ...(request.writing && { writing: request.writing }),
     ...(request.byActor && { byActor: true }),
+    ...(request.authorizedSpaceId && { authorizedSpaceId: request.authorizedSpaceId }),
   };
   const fields = command.payload;
   const recipientId = command.attribution.effectiveActorId;
@@ -243,8 +245,12 @@ export async function runWorldCommand(
         if (unread && locked.declaresGames !== false && !locked.physicalBranch)
           throw new GamesUnreadError();
         const began = headOf(locked).simulationTime;
-        const settled = (step: WorldCommandAppend) =>
-          withHoldings(
+        const settled = (step: WorldCommandAppend) => {
+          if (placeMessage && step.outcome === "rejected")
+            throw new PlaceMessageRefusedError(
+              `${placeMessage.kind}: ${JSON.stringify(step.stableResult)}`,
+            );
+          return withHoldings(
             journalRequest,
             locked,
             withGames(
@@ -259,6 +265,7 @@ export async function runWorldCommand(
             ),
             games,
           );
+        };
         const anchor = locked.visitorAnchor;
         if (visit) {
           if (anchor === undefined || !ports.visitors)

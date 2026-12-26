@@ -2753,6 +2753,7 @@ export class SpaceDO extends OwnerAdapter {
   }
   /** Records what another place's event means for this one, admitted to the lane as a command is. */
   async answerPlace(scope: RuntimeScope, message: PlaceMessage) {
+    await this.assertAlarmRoute(scope);
     const commandId = placeMessageCommandId(message);
     return this.admit({ kind: "command", scope, commandId }, scope, async () => {
       const generation = await this.claimAlarmGeneration(scope);

@@ -21,13 +21,20 @@ export type AnswerPlace = (
 ) => Promise<Pick<WorldCommandResult, "outcome">>;
 
 /** What the command behind a dispatch recorded for other places, each with the place it is for. */
+export interface PlaceMessages {
+  readonly messages: readonly { readonly scope: RuntimeScope; readonly message: PlaceMessage }[];
+  /** Where the next read goes on, when there are more. */
+  readonly after?: bigint;
+}
+
 export async function readPlaceMessages(
   client: PostgreSqlClient,
   tenantId: TenantId,
   dispatchId: string,
-): Promise<readonly { readonly scope: RuntimeScope; readonly message: PlaceMessage }[]> {
-  const read = await readPlaceEvents(client, tenantId, dispatchId);
-  if (read === undefined) return [];
+  after?: bigint,
+): Promise<PlaceMessages> {
+  const read = await readPlaceEvents(client, tenantId, dispatchId, after);
+  if (read === undefined) return { messages: [] };
   const { authorization, scope, events } = read;
   const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
     authorization,
@@ -39,17 +46,20 @@ export async function readPlaceMessages(
     decodeResource,
   );
   const { worldId, timelineId } = scope;
-  return events.flatMap(({ event, departed }) =>
-    placeMessages(policy?.places ?? [], event, departed).map((message) => ({
-      scope: {
-        tenantId,
-        worldId,
-        timelineId,
-        spaceId: decodeOpaqueId(message.toSpaceId, "SpaceId"),
-      },
-      message,
-    })),
-  );
+  return {
+    messages: events.flatMap(({ event, departed }) =>
+      placeMessages(policy?.places ?? [], event, departed).map((message) => ({
+        scope: {
+          tenantId,
+          worldId,
+          timelineId,
+          spaceId: decodeOpaqueId(message.toSpaceId, "SpaceId"),
+        },
+        message,
+      })),
+    ),
+    ...(read.after !== undefined && { after: read.after }),
+  };
 }
 
 /**
@@ -58,8 +68,16 @@ export async function readPlaceMessages(
  * delivered again; what was taken already answers from its receipt.
  */
 export async function deliverPlaceMessages(
-  messages: Awaited<ReturnType<typeof readPlaceMessages>>,
+  read: (after?: bigint) => Promise<PlaceMessages>,
   answer: AnswerPlace,
 ): Promise<void> {
-  for (const { scope, message } of messages) await answer(scope, message);
+  let page: PlaceMessages | undefined;
+  do {
+    page = await read(page?.after);
+    for (const { scope, message } of page.messages) {
+      const { outcome } = await answer(scope, message);
+      if (outcome === "rejected")
+        throw new Error(`a place did not take message ${message.eventId}`);
+    }
+  } while (page.after !== undefined);
 }

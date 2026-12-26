@@ -16,10 +16,11 @@ import { canonicalBytes, sha256Hex, type WorldVersion } from "@clockgrove/kernel
 
 import { decodeCanonicalNode } from "./canonical-node.js";
 import { WORLD_GENESIS_CREATED } from "./event-registry.js";
-import type { JournalRangeReader } from "./journal-reader.js";
+import type { JournalRangeReader, StoredEvent } from "./journal-reader.js";
 import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import { type DecodeResource, reconstructBirthState } from "./world-birth.js";
+import { answersAnotherPlace, PLACE_MESSAGE_EVENTS } from "./world-command/place-message.js";
 import type { WorldProvisioningStore } from "./world-provisioning-ports.js";
 
 // The world graph's projection (issue 543, `docs/protocols/world-graph.md`): public world events,
@@ -431,10 +432,10 @@ export interface WorldGraphRebuildResult {
 
 /**
  * Rebuilds a world's graph from its journal: the birth placement at its `WorldGenesisCreated` event
- * first, then every partition's public kernel events in sequence order, partitions in ID order, a page
- * at a time, through the same projection and store as the command path. Each page is written before
- * the next is read, so the returned `cursor` is a checkpoint: a run given it resumes after the last
- * page written, and `maxPages` bounds one run. Rows already there are kept and an edge already there
+ * first, then every partition's public kernel events, each partition's in sequence order and an answer to
+ * another place after what it answers, so whoever crossed is where they came to last. They are written
+ * a page at a time, through the same projection and store as the command path. The returned `cursor` is
+ * a checkpoint: a run given it resumes after the last page written, and `maxPages` bounds one run. Rows already there are kept and an edge already there
  * still closes the subject's earlier open edge, so a rerun adds nothing and a rebuild over rows the
  * command path wrote first (a world older than the graph) ends with the rows a rebuild into empty
  * tables writes. `authorization` is the world's system principal, with a ceiling covering every class
@@ -494,50 +495,99 @@ export async function rebuildWorldGraph(
     events += 1;
     break;
   }
-  const page = async (partitionId: PartitionId, from: bigint, to: bigint) => {
-    const read = await ports.events.readPartition(partitionScope(partitionId), { from, to });
-    const projected: WorldGraphEvent[] = [];
-    for (const event of read) {
-      if (event.privacyClass !== "public_scene") continue;
-      const kernel = (event.payload as { kernelEvent?: unknown } | null)?.kernelEvent;
-      if (event.type === WORLD_GENESIS_CREATED || kernel === undefined) continue;
-      const decoded = plainValue(decodeCanonicalNode(kernel as never)) as Rec;
-      projected.push({
-        eventId: event.eventId,
-        type: event.type,
-        simulationTime: BigInt(event.simulationTime),
-        payload: decoded.payload,
-      });
-    }
-    return { length: BigInt(read.length), projected };
-  };
-  // A resumed run reads, without writing, the events before its checkpoint for the entities they
-  // created, which later events read.
-  for (const partition of partitions)
-    for (let from = 1n; from < next(partition.partitionId); from += REBUILD_PAGE) {
+  const records = partitions.map(({ partitionId }) => ({
+    partitionId,
+    /** The first sequence this run writes: a resumed one reads those before for their entities. */
+    written: next(partitionId),
+    page: [] as readonly StoredEvent[],
+    at: 0,
+    from: 1n,
+    ended: false,
+  }));
+  type PlaceRecord = (typeof records)[number];
+  const head = async (record: PlaceRecord): Promise<StoredEvent | undefined> => {
+    if (record.at === record.page.length && !record.ended) {
+      const { from } = record;
       const to = from + REBUILD_PAGE - 1n;
-      const last = next(partition.partitionId) - 1n;
-      projectWorldEvents(
-        (await page(partition.partitionId, from, to < last ? to : last)).projected,
-        entities,
-      );
+      record.page = await ports.events.readPartition(partitionScope(record.partitionId), {
+        from,
+        to,
+      });
+      record.at = 0;
+      record.from = from + BigInt(record.page.length);
+      record.ended = record.page.length < Number(REBUILD_PAGE);
     }
-  for (const partition of partitions) {
-    for (;;) {
-      if (pages <= 0) return { events, changed, cursor, done: false };
-      const from = next(partition.partitionId);
-      const read = await page(partition.partitionId, from, from + REBUILD_PAGE - 1n);
-      events += read.projected.length;
-      const batch = projectWorldEvents(read.projected, entities);
-      if (!isEmptyGraphBatch(batch)) changed += await ports.store.project(graphScope, batch);
-      // A partition already read to its head costs no page.
-      if (read.length > 0n) pages -= 1;
-      if (read.length < REBUILD_PAGE) {
-        cursor[partition.partitionId] = (from + read.length).toString();
-        break;
-      }
-      cursor[partition.partitionId] = (from + REBUILD_PAGE).toString();
+    return record.page[record.at];
+  };
+  // What another place may answer, once it is read: an answer waits for it, as `readingOrder` does.
+  const heard = new Set<string>();
+  const waits = ({ commandId, causationId }: StoredEvent) =>
+    records.length > 1 &&
+    causationId !== undefined &&
+    answersAnotherPlace(commandId) &&
+    !heard.has(causationId);
+  let batch: WorldGraphEvent[] = [];
+  let taken = 0;
+  const write = async () => {
+    events += batch.length;
+    const projected = projectWorldEvents(batch, entities);
+    if (!isEmptyGraphBatch(projected)) changed += await ports.store.project(graphScope, projected);
+    for (const { partitionId, page, at, from, written } of records) {
+      const reached = page[at]?.partitionSequence ?? from;
+      if (reached > written) cursor[partitionId] = reached.toString();
     }
+    batch = [];
+    taken = 0;
+    pages -= 1;
+  };
+  for (;;) {
+    let first: { readonly record: PlaceRecord; readonly event: StoredEvent } | undefined;
+    let blocked: typeof first;
+    for (const record of records) {
+      const event = record.page[record.at] ?? (await head(record));
+      if (event === undefined) continue;
+      if (waits(event)) blocked ??= { record, event };
+      else if (first === undefined || event.simulationTime < first.event.simulationTime)
+        first = { record, event };
+    }
+    // A cause hidden from this reader is not waited for.
+    const chosen = first ?? blocked;
+    if (chosen === undefined) break;
+    const { record, event } = chosen;
+    const writes = event.partitionSequence >= record.written;
+    if (writes && pages <= 0) return { events, changed, cursor, done: false };
+    record.at += 1;
+    if (
+      records.length > 1 &&
+      (answersAnotherPlace(event.commandId) ||
+        (PLACE_MESSAGE_EVENTS as readonly string[]).includes(event.type))
+    )
+      heard.add(event.eventId);
+    const projected = graphEvent(event);
+    if (!writes) {
+      if (projected) projectWorldEvents([projected], entities);
+      continue;
+    }
+    if (projected) batch.push(projected);
+    taken += 1;
+    if (taken === Number(REBUILD_PAGE)) await write();
   }
+  if (taken > 0) await write();
+  for (const { partitionId, from } of records) cursor[partitionId] ??= from.toString();
   return { events, changed, cursor, done: true };
+}
+
+/** A public kernel event as the projection reads it. */
+function graphEvent(event: StoredEvent): WorldGraphEvent | undefined {
+  if (event.privacyClass !== "public_scene" || event.type === WORLD_GENESIS_CREATED)
+    return undefined;
+  const kernel = (event.payload as { kernelEvent?: unknown } | null)?.kernelEvent;
+  if (kernel === undefined) return undefined;
+  const decoded = plainValue(decodeCanonicalNode(kernel as never)) as Rec;
+  return {
+    eventId: event.eventId,
+    type: event.type,
+    simulationTime: BigInt(event.simulationTime),
+    payload: decoded.payload,
+  };
 }

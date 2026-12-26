@@ -21,9 +21,12 @@ export class WorldTimeWorkPendingError extends Error {
   }
 }
 
-/** A traveller another place turned away could not be put back; the message is delivered again. */
-export class PlaceReturnRefusedError extends Error {
-  override readonly name = "PlaceReturnRefusedError";
+/**
+ * A place could not record what another's message means for it. Nothing is written, not even a receipt,
+ * so the message is delivered again and nobody on the way is lost.
+ */
+export class PlaceMessageRefusedError extends Error {
+  override readonly name = "PlaceMessageRefusedError";
 }
 
 /**

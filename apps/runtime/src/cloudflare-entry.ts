@@ -31,9 +31,11 @@ import {
   maintainPartitionSnapshot,
   NO_METRICS,
   NO_PRIVACY_CEILING,
+  ownerSpaceOf,
   PreviewCredentialDenied,
   type ProvisionWorldRequest,
   parseSafetyRules,
+  placesPolicyOf,
   type RuntimeLogger,
   releaseRuntimeLogger,
   remoteMcpUrl,
@@ -64,6 +66,7 @@ import {
   type QueueEnvelope,
   type RunInspectRequest,
   type RunWalk,
+  type SpaceId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { isBuiltInKind } from "@clockgrove/domain";
@@ -1855,6 +1858,53 @@ export function withIngestionPorts<T>(
   );
 }
 
+/** The rooms whose place another names, by tenant, world and room. A world's places never change. */
+const homes = new Map<string, Promise<SpaceId>>();
+/** Decision: about 1 MB of names; past that an isolate asks again. */
+const HOMES_KEPT = 4_096;
+
+/**
+ * A request with the room that names its place's owner: the first of the place its own room is in, as
+ * the installed pack says. A world of one place, and a place's first room, keep the room they name.
+ */
+async function atHome(
+  env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
+  scope: RuntimeScope,
+  context: TrustedContext,
+): Promise<{ readonly scope: RuntimeScope; readonly context: TrustedContext }> {
+  const connection = env.HYPERDRIVE?.connectionString;
+  if (!connection || scope.timelineId.startsWith("branch:")) return { scope, context };
+  const key = JSON.stringify([scope.tenantId, scope.worldId, scope.spaceId]);
+  let home = homes.get(key);
+  if (home === undefined) {
+    if (homes.size >= HOMES_KEPT) homes.clear();
+    home = withHyperdrivePostgreSqlClient(connection, async (client) => {
+      const { resources } = await new PostgreSqlWorldOwnerReader(client).installedResources(
+        worldAuthorization(context),
+        scope,
+        "policies",
+      );
+      const policy = placesPolicyOf(
+        resources.map(({ content, path }) => ({ bytes: content, path })),
+        decodeResource,
+      );
+      return decodeOpaqueId(ownerSpaceOf(policy, scope.spaceId), "SpaceId");
+    });
+    homes.set(key, home);
+    home.catch(() => {
+      homes.delete(key);
+    });
+  }
+  const spaceId = await home.catch((error: unknown) => {
+    // A world nobody provisioned has no places; its owner says so.
+    if (error instanceof JournalRouteNotFoundError) return scope.spaceId;
+    throw error;
+  });
+  return spaceId === scope.spaceId
+    ? { scope, context }
+    : { scope: { ...scope, spaceId }, context: { ...context, spaceId } };
+}
+
 /**
  * Hands a world command to the owner of the place it names, whose name is worked out from that place
  * alone: no object for the whole world is asked. Only a branch's space may have to be made first.
@@ -1893,12 +1943,19 @@ export async function submitOwnedWorldCommand(
     );
     scope = { ...scope, spaceId };
   }
-  const route = await runtimeRouteName("space", scope);
+  const room = scope.spaceId;
+  const home = placed ? { scope, context } : await atHome(env, scope, context);
+  const route = await runtimeRouteName("space", home.scope);
   return unwrapWorldCommandRpc(
     await callWorldOwner(() =>
       ownerObject(env, env.SPACE_DO, route).submitWorldCommand(
-        { ...input, scope, ...(byActor && { byActor: true as const }) },
-        context,
+        {
+          ...input,
+          scope: home.scope,
+          ...(home.scope.spaceId !== room && { room }),
+          ...(byActor && { byActor: true as const }),
+        },
+        home.context,
         currentTrace()?.traceId,
         currentTrace()?.spanId,
       ),
@@ -4096,8 +4153,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
    * Before a visitor's read: a private world that may have rested lives through that time first. With
    * its owner out of reach (`ownerAway`) a world is read as it stands, unless a private one has work due.
    */
-  const livedThrough = async (scope: RuntimeScope, context: TrustedContext, ownerAway = false) => {
-    if (scope.timelineId.startsWith("branch:")) return;
+  const livedThrough = async (asked: RuntimeScope, caller: TrustedContext, ownerAway = false) => {
+    if (asked.timelineId.startsWith("branch:")) return;
+    const { scope, context } = await atHome(env, asked, caller);
     if (!ownerAway)
       try {
         const route = await runtimeRouteName("space", scope);
@@ -4557,7 +4615,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           operator((owner) => owner.deny(input, principalId, denial, correlationId)),
       },
       worldCommands: {
-        look: async (scope, context) => {
+        look: async (asked, caller) => {
+          const { scope, context } = await atHome(env, asked, caller);
           if (!scope.timelineId.startsWith("branch:"))
             try {
               const { look, rested } = await lookFromOwner(env, scope, context);
@@ -5665,16 +5724,16 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
     worldReactions: new TypedQueueConsumer("world-reactions", {
       async handle(message) {
         // What the batch means for the world's other places is recorded there before it is consumed.
-        const crossing = await withHyperdrivePostgreSqlClient(
-          env.HYPERDRIVE?.connectionString ?? "",
-          (client) =>
+        const read = (after?: bigint) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readPlaceMessages(
               client,
               decodeOpaqueId(message.tenantId, "TenantId"),
               message.messageId,
+              after,
             ),
-        );
-        await deliverPlaceMessages(crossing, async (scope, message) => {
+          );
+        await deliverPlaceMessages(read, async (scope, message) => {
           const owner = ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
           if (owner.answerPlace === undefined) throw new Error("place owner unavailable");
           return owner.answerPlace(scope, message);

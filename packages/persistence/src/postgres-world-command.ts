@@ -50,6 +50,7 @@ import {
   LivePartition,
   MEDIA_WITHDRAWAL,
   NO_METRICS,
+  namedByCommand,
   PartitionStateIntegrityError,
   RefereePrepared,
   readsPossessions,
@@ -100,7 +101,7 @@ import {
   visitorRoles,
   withVisitorEvidence,
 } from "./postgres-visitors.js";
-import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
+import { worldNameTaken, writeWorldGraphInTransaction } from "./postgres-world-graph.js";
 
 /** Every fault point of a world command: the SQL stages, plus the gap after the kernel call. */
 export type WorldCommandFailureStage = JournalFailureStage | "after-kernel";
@@ -682,6 +683,14 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               >;
             }
           }
+          const named = locked.document.state.place && namedByCommand(request.command);
+          const nameTaken =
+            named !== undefined &&
+            (await worldNameTaken(
+              this.client,
+              { ...key, worldId: request.command.target.worldId },
+              named.id,
+            ));
           const passes = passesOrder(nextStepAt(locked.document.state.orders), request.command);
           const standing =
             locked.document.state.visitors?.filter(
@@ -784,6 +793,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   ? { livePromotionAuthorized: true as const, branchPriorRule }
                   : {}),
                 policyProposalAuthorized,
+                ...(nameTaken ? { nameTaken } : {}),
                 clockPolicy,
                 ...(witnessedLead ? { witnessedLead } : {}),
                 ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
