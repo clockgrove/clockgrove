@@ -1,6 +1,9 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  type AssignedStart,
   applyGameFact,
+  DomainValidationError,
+  findEntity,
   type GameFact,
   gameActFields,
   gameActs,
@@ -9,9 +12,15 @@ import {
   samePerson,
 } from "@clockgrove/domain";
 import {
+  availableStarts,
   decideGame,
   type GameAction,
+  gameChoices,
   perceiveVisitorSpeech,
+  placePlayer,
+  restoreNamedRandomState,
+  serializeNamedRandomState,
+  shuffleNamedRandomStream,
   visitorsOf,
   witnessedSpeech,
 } from "@clockgrove/kernel";
@@ -19,6 +28,7 @@ import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { frameOf } from "../mobility.js";
 import { offer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
@@ -59,16 +69,17 @@ export const gamesFamily: VisitorFamily<"games"> = {
   events: [VISITOR_COMMONS],
   decode({ payload }) {
     if (!holdsOnly(payload, "action")) return undefined;
+    const side = isRecord(payload.action) && "sideId" in payload.action ? ["sideId"] : [];
+    const start = isRecord(payload.action) && "startId" in payload.action ? ["startId"] : [];
     const kind = isRecord(payload.action) ? payload.action.kind : undefined;
     const schema = gameActs.find((act) => act.kind === kind)?.schema;
     const commons = decodeAction<GameAction>(
-      isRecord(payload.action) && "sideId" in payload.action
-        ? {
-            ...GAME_ACTION_FIELDS,
-            "game-start": ["game", "sideId"],
-            "game-invite": ["gameId", "personaId", "sideId"],
-          }
-        : GAME_ACTION_FIELDS,
+      {
+        ...GAME_ACTION_FIELDS,
+        "game-start": ["game", ...side, ...start],
+        "game-invite": ["gameId", "personaId", ...side],
+        "game-join": ["gameId", ...start],
+      },
       payload.action,
       (_field, value) => schema !== undefined || typeof value === "string",
     );
@@ -81,12 +92,27 @@ export const gamesFamily: VisitorFamily<"games"> = {
       decideGame(declared, state.games, player, action).ok
         ? [offer({ ...action }, says, VISITOR_COMMONS, { action })]
         : [];
+    const enter = (
+      action: Extract<GameAction, { kind: "game-start" | "game-join" }>,
+      says: string,
+      ids?: readonly string[],
+    ) =>
+      ids
+        ? ids.flatMap((startId) => open({ ...action, startId }, `${says} as ${startId}`))
+        : open(action, says);
     return [
-      ...declared.flatMap(({ id, name }) =>
-        open({ kind: "game-start", game: id }, `start a game of ${name}`),
+      ...declared.flatMap((game) =>
+        enter(
+          { kind: "game-start", game: game.id },
+          `start a game of ${game.name}`,
+          gameChoices(game).startIds,
+        ),
       ),
-      ...(state.games?.open ?? []).flatMap(({ gameId, game, players }) => {
-        const name = declared.find(({ id }) => id === game)?.name ?? game;
+      ...(state.games?.open ?? []).flatMap((current) => {
+        const { gameId, game, players } = current;
+        const declaration = declared.find(({ id }) => id === game);
+        if (!declaration) return [];
+        const name = declaration.name;
         // Two games of one name are told apart by who else is in them.
         const others = people.filter(({ id }) => id !== personaId);
         const known = others.flatMap((person) =>
@@ -94,7 +120,11 @@ export const gamesFamily: VisitorFamily<"games"> = {
         );
         const told = known.length ? `${name} with ${known.join(" and ")}` : name;
         return [
-          ...open({ kind: "game-join", gameId }, `join the game of ${told}`),
+          ...enter(
+            { kind: "game-join", gameId },
+            `join the game of ${told}`,
+            gameChoices(declaration, current).startIds,
+          ),
           ...open({ kind: "game-give-up", gameId }, `give up the game of ${told}`),
           ...open({ kind: "game-agree", gameId }, `agree to stop the game of ${told}`),
           ...others.flatMap((person) =>
@@ -107,7 +137,14 @@ export const gamesFamily: VisitorFamily<"games"> = {
       }),
     ];
   },
-  reads: () => ({}),
+  reads({ payload }, { policy }) {
+    // Admission may relocate a player's inventory and whole stocks from other rooms.
+    const kind = isRecord(payload.action) && payload.action.kind;
+    return (kind === "game-start" || kind === "game-join") &&
+      policy.games?.some((game) => game.starts)
+      ? undefined
+      : {};
+  },
   run(act, { commons }) {
     const { policy, state } = act;
     // A scoped place may omit co-players, and the active roster excludes the dead.
@@ -136,25 +173,74 @@ export const gamesFamily: VisitorFamily<"games"> = {
           }
         : undefined,
     );
+    if (!decision.ok) return recordFact(act, decision);
+    const { fact } = decision;
+    const games = applyGameFact(state.games, fact, state.simulationTime);
+    const accepted = { ...decision, state: { ...state, games } };
+    if (commons.kind !== "game-start" && commons.kind !== "game-join")
+      return recordFact(act, accepted);
+    const current = state.games?.open.find((one) => one.gameId === fact.gameId);
+    const game = policy.games?.find(
+      (one) => one.id === (commons.kind === "game-start" ? commons.game : current?.game),
+    );
+    if (!game?.starts) return recordFact(act, accepted);
+    const { allocation } = game.starts;
+    const pool = availableStarts(game, current);
+    const shuffled =
+      allocation.by === "seeded" && current?.since === undefined
+        ? shuffleNamedRandomStream(
+            restoreNamedRandomState(act.locked.document.randomState),
+            allocation.stream,
+            pool,
+          )
+        : undefined;
+    const start =
+      commons.startId === undefined
+        ? (shuffled?.order ?? pool)[0]!
+        : pool.find((one) => one.id === commons.startId)!;
+    const holding: AssignedStart = {
+      action: "assigned-start",
+      gameId: fact.gameId,
+      by: personOf(act),
+      start,
+    };
+    const placement = {
+      spaceId: start.place ?? act.spaceId,
+      items: [...(start.held ?? []), ...(start.amounts ?? []).map((stock) => stock.thing)],
+      frameId: frameOf(act.installed, (start.place ?? act.spaceId) as SpaceId),
+    };
+    const available =
+      start.amounts?.every(
+        ({ thing, quantity }) => findEntity(state.entities, thing)?.resource?.quantity === quantity,
+      ) ?? true;
+    const physical = placement.items.length > 0 || placement.spaceId !== act.spaceId;
+    const next = physical ? placePlayer(accepted.state, holding.by, placement) : accepted.state;
+    if (!available || !next)
+      return recordFact(act, {
+        ok: false,
+        code: "start-unavailable",
+        reason: "The things or place for this start are unavailable.",
+      });
     return recordFact(
       act,
-      decision.ok
-        ? {
-            ...decision,
-            state: {
-              ...state,
-              games: applyGameFact(state.games, decision.fact, state.simulationTime),
-            },
-          }
-        : decision,
+      { ...accepted, state: next, fact: physical ? { ...fact, placement } : fact },
+      {
+        holding,
+        ...(shuffled && { randomState: serializeNamedRandomState(shuffled.randomState) }),
+      },
     );
   },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
-      replayFact(state, payload, gameFactOf, (at, fact) => ({
-        ...at,
-        games: applyGameFact(at.games, fact, at.simulationTime),
-      })),
+      replayFact(state, payload, gameFactOf, (at, fact) => {
+        const next = { ...at, games: applyGameFact(at.games, fact, at.simulationTime) };
+        if ((fact.action !== "game-start" && fact.action !== "game-join") || !fact.placement)
+          return next;
+        const by = fact.action === "game-start" ? fact.players[0] : fact;
+        const placed = by && placePlayer(next, by, fact.placement);
+        if (!placed) throw new DomainValidationError("placement", "invalid player placement");
+        return placed;
+      }),
   },
   /** An ending is perceived as words said aloud where it happened are; nothing else of a game is. */
   recover(event) {

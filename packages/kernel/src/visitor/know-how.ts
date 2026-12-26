@@ -6,15 +6,36 @@ import {
   type PersonEventData,
   personIn,
   sameHolder,
+  samePerson,
   standsIn,
   type WorldState,
 } from "@clockgrove/domain";
+import { ownStart } from "./game-starts.js";
 import type { VisitorMap } from "./map.js";
 
 /** What people here can know and how work tires them ([people](../../../domain/docs/people.md)). */
-type PeopleMap = Pick<VisitorMap, "knowHow" | "tiredness">;
+type PeopleMap = Pick<VisitorMap, "knowHow" | "tiredness" | "gameActor">;
 
-type People = Pick<WorldState, "entities" | "visitors">;
+type People = Pick<WorldState, "entities" | "visitors" | "games">;
+
+// Lessons belong to the persona. A game's secrets belong to one authenticated player.
+function knowledge({ gameActor }: PeopleMap, state: People, person: Holder) {
+  const known = personIn(state, person)?.knowHow ?? [];
+  if (
+    !gameActor ||
+    person.kind !== "persona" ||
+    gameActor.personaId !== person.personaId ||
+    !state.games
+  )
+    return known;
+  return known.concat(
+    state.games.open.flatMap((game) =>
+      game.players.some((p) => p.status === "playing" && samePerson(p, gameActor))
+        ? (ownStart(game, gameActor)?.knowHow ?? [])
+        : [],
+    ),
+  );
+}
 
 const refuse = <Code extends string>(code: Code, reason: string) =>
   ({ ok: false, code, reason }) as const;
@@ -24,7 +45,7 @@ const nameOf = ({ knowHow }: PeopleMap, id: string) =>
 
 /** What someone knows, by name, in the pack's order. */
 export function knownTo(policy: PeopleMap, state: People, person: Holder) {
-  const known = personIn(state, person)?.knowHow ?? [];
+  const known = knowledge(policy, state, person);
   return (policy.knowHow ?? []).flatMap(({ id, name }) =>
     known.includes(id) ? [{ id, name }] : [],
   );
@@ -38,7 +59,7 @@ export function knowHowDenial(
   use: string,
   targetId: string,
 ) {
-  const known = personIn(state, person)?.knowHow ?? [];
+  const known = knowledge(policy, state, person);
   // It takes every kind that opens it.
   const lacking = (policy.knowHow ?? []).find(
     ({ id, opens }) =>
@@ -57,7 +78,7 @@ export function workedOut(
   use: string,
   targetId: string,
 ): readonly Learned[] {
-  const known = personIn(state, person)?.knowHow ?? [];
+  const known = knowledge(policy, state, person);
   return (policy.knowHow ?? [])
     .filter(
       ({ id, workedOutBy }) =>
@@ -88,7 +109,10 @@ export function decideTeaching(
   if (from === undefined || to === undefined || !standsIn(state, learner, spaceId))
     return refuse("not-present", `${who} is not here.`);
   if (sameHolder(teacher, learner)) return refuse("same-person", "Choose someone else to teach.");
-  if (!policy.knowHow?.some(({ id }) => id === knowHow) || !from.knowHow?.includes(knowHow))
+  if (
+    !policy.knowHow?.some(({ id }) => id === knowHow) ||
+    !knowledge(policy, state, teacher).includes(knowHow)
+  )
     return refuse("not-known", "You do not know how to do that.");
   if (to.knowHow?.includes(knowHow)) return refuse("already-known", "They already know that.");
   const event: Learned = {
@@ -107,7 +131,7 @@ export function decideReading(
 ) {
   const kinds = (policy.knowHow ?? []).filter(({ readIn }) => readIn?.includes(objectId));
   if (kinds.length === 0) return refuse("nothing-to-learn", "There is nothing to learn from that.");
-  const known = personIn(state, person)?.knowHow ?? [];
+  const known = knowledge(policy, state, person);
   const learned = kinds.filter(({ id }) => !known.includes(id));
   if (learned.length === 0) return refuse("already-known", "You already know what it says.");
   return {
