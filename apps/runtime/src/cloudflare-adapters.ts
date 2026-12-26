@@ -1880,8 +1880,14 @@ export class SpaceDO extends OwnerAdapter {
       }
   }
   private restCheckAt = 0;
-  /** Whether this private world may have rested since its time was last lived through; a town's never has. */
-  private mayHaveRested = true;
+  // A returning read can beat the alarm that notices a rest. Only living through the gap
+  // renews this deadline. Merely attending can defer the alarm's rest check without catching up.
+  private readWithoutCatchUpUntil = 0;
+
+  private get mayHaveRested(): boolean {
+    return clockNow() >= this.readWithoutCatchUpUntil;
+  }
+
   /**
    * Whether this alarm may be the last until someone comes: nobody is in this private world. Its
    * time still runs, so whoever comes finds it as if every alarm had fired. A town never rests.
@@ -1890,7 +1896,7 @@ export class SpaceDO extends OwnerAdapter {
     if (clockNow() < this.restCheckAt) return false;
     const unattended = await owner.unattended(scope);
     if (unattended === true) {
-      this.mayHaveRested = true;
+      this.readWithoutCatchUpUntil = 0;
       return true;
     }
     this.restCheckAt = unattended === null ? Number.POSITIVE_INFINITY : clockNow() + REST_CHECK_MS;
@@ -1909,7 +1915,8 @@ export class SpaceDO extends OwnerAdapter {
     // A world still living through the time a player's act took is read once it has.
     if (this.played !== undefined) return true;
     if (!this.mayHaveRested) return false;
-    if ((await owner.unattended(scope)) === null) this.mayHaveRested = false;
+    if ((await owner.unattended(scope)) === null)
+      this.readWithoutCatchUpUntil = Number.POSITIVE_INFINITY;
     return this.mayHaveRested;
   }
 
@@ -1933,7 +1940,8 @@ export class SpaceDO extends OwnerAdapter {
         }
         await this.admit(requestEntry("resume", scope, context), scope, async () => {
           const generation = await this.claimAlarmGeneration(scope);
-          this.restCheckAt = clockNow() + REST_CHECK_MS;
+          const checkAt = clockNow() + REST_CHECK_MS;
+          this.restCheckAt = checkAt;
           await this.retainAlarm(scope, generation);
           const plan = await this.withOwner(async (owner) => {
             const found = await owner.clockAlarmPlan(scope, this.now(), generation);
@@ -1941,7 +1949,7 @@ export class SpaceDO extends OwnerAdapter {
             await owner.catchUpToEarned(scope, this.now(), generation);
             return owner.clockAlarmPlan(scope, this.now(), generation);
           }, true);
-          this.mayHaveRested = false;
+          this.readWithoutCatchUpUntil = checkAt;
           // A restart lost what an act left to live through, or only the rules of its last deadline,
           // which no plan shows; the record still says how far both go.
           if (plan.played) return this.livePlayed(scope);
@@ -2977,7 +2985,7 @@ export class SpaceDO extends OwnerAdapter {
       living
         .catch((error: unknown) => {
           // The next read lives through what is left (`liveThrough`), if no alarm has by then.
-          this.mayHaveRested = true;
+          this.readWithoutCatchUpUntil = 0;
           this.playedKnown = false;
           // The place has a new owner, whose alarm lives through the rest.
           if (error instanceof OwnerMovedError) return;
