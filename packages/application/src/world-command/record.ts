@@ -67,7 +67,13 @@ export interface ControlRecord {
   readonly simulationTime?: SimTimeMs;
   /** What moved with the act, as its own event. */
   readonly movement?: Movement;
-  readonly sound?: import("@clockgrove/kernel").HeardVisitorSound & {kind:"noise";spaceId:SpaceId;carries:number;lengthMs:number};
+  readonly sound?: import("@clockgrove/kernel").HeardVisitorSound & {
+    kind: "noise";
+    forcing: true;
+    spaceId: SpaceId;
+    carries: number;
+    lengthMs: number;
+  };
   /** What the visitor put down first, one event for each; `changed` holds the state it left. */
   readonly putDown?: PutDown;
   /** What came into or left someone's hands by the act, one event for each after its own. */

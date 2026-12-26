@@ -118,4 +118,3 @@ export function heardVisitorSound(
       .map(({ observerId }) => ({ actorId: observerId, spaceId: rooms.get(observerId)! })),
   };
 }
-

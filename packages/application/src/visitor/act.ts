@@ -72,7 +72,11 @@ export interface VisitorAct {
  * them. The command is refused, and the visitor's authority decision stays an `allow`.
  */
 const ANSWERS: ReadonlySet<string> = new Set([
-  "fastened","not-fastened","fastening-unchanged","broken","apart",
+  "fastened",
+  "not-fastened",
+  "fastening-unchanged",
+  "broken",
+  "apart",
   "declined",
   "will-not-climb",
   "not-led",

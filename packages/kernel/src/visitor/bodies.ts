@@ -237,7 +237,7 @@ export function recordHolder(
   holder: Holder | null,
 ): WorldState {
   const facts = state.fastenings;
-  if (holder && facts?.braces.some((b) => b.objectId === objectId))
+  if (facts?.braces.some((b) => b.objectId === objectId))
     state = {
       ...state,
       fastenings: { ...facts, braces: facts.braces.filter((b) => b.objectId !== objectId) },

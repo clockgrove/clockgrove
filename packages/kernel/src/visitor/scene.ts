@@ -1,4 +1,3 @@
-import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
 // package-export: *
 
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
@@ -6,6 +5,7 @@ import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import type { LiveWorld } from "../live-world/world-rows.js";
 import { describeAmount } from "./amounts.js";
 import { describeUseCondition } from "./effects.js";
+import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
 import type { VisitorObserver } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { Description, VisitorMap } from "./map.js";

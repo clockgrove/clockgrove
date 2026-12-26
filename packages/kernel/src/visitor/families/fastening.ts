@@ -85,7 +85,9 @@ export function decideFastening(
   const id = found?.objectId;
   const hold =
     door ??
-    (id !== undefined && thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id));
+    (id === undefined
+      ? undefined
+      : thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id));
   if (!hold) return no("not-fastened", "Nothing holds that shut.");
   if (action.kind === "force") {
     if (!holdsFast(hold)) return no("not-fastened", "Nothing holds that shut.");
@@ -98,6 +100,7 @@ export function decideFastening(
     }
     const denied = consentDenial(policy, state, visitor, [
       ...(id ? [id] : []),
+      ...hold.own.map((b) => b.objectId),
       ...hold.far.map((b) => b.objectId),
     ]);
     if (denied) return denied;
@@ -110,7 +113,7 @@ export function decideFastening(
       : {};
     return { ok: true, change, outcome: result.ok ? "forced" : "held" } as const;
   }
-  const local = visitorInView(policy, current, visitor, spaceId);
+  const local = hold.fastening?.to ? visitorInView(policy, current, visitor, spaceId) : undefined;
   const result = changeFastening(hold, action.kind, {
     carries,
     liesHere(key) {

@@ -1,3 +1,4 @@
+import type { SpaceId } from "@clockgrove/contracts";
 import { createWorldState, personaHolder, type WorldState } from "@clockgrove/domain";
 import {
   afterFastening,
@@ -10,6 +11,7 @@ import {
   thingFasteningHold,
   VISITOR_SOUNDS,
   visitorDark,
+  visitorSoundReach,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
@@ -17,10 +19,10 @@ import { heldBy, refused, settling } from "../act.js";
 import type { VisitorFamily } from "../family.js";
 import { moveThing } from "../mobility.js";
 import { offer, type VisitorOffer } from "../offers.js";
-import { holdsOnly, joined } from "../reading.js";
+import { holdsOnly, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
-const event = "visitor.fastening";
+export const VISITOR_FASTENING = "visitor.fastening";
 declare module "../family.js" {
   interface VisitorFamilies {
     fastening: { fastening: FasteningAct };
@@ -48,7 +50,7 @@ function replay(state: WorldState, payload: unknown) {
 export const fasteningFamily: VisitorFamily<"fastening"> = {
   id: "fastening",
   commands: ["visitor.fasten", "visitor.unfasten", "visitor.force", "visitor.brace"],
-  events: [event],
+  events: [VISITOR_FASTENING],
   perceived: true,
   decode({ type, payload }) {
     const { target, objectId, exit, toolId } = payload;
@@ -69,6 +71,16 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     )
       return joined({ fastening: { kind, target } });
     return;
+  },
+  reads({ type, payload }, { anchor, policy, world }) {
+    const spaces =
+      anchor && type === "visitor.force"
+        ? ([...visitorSoundReach(policy, world.commons, anchor, FORCING_RANGE).keys()] as SpaceId[])
+        : [];
+    // A far brace can belong to someone in a room outside sound range on a one-way map.
+    const named = new Set(textsIn(payload));
+    for (const brace of world.fastenings?.braces ?? []) named.add(brace.objectId);
+    return { named, spaces };
   },
   offers({ policy, spaceId, state, things, exits }) {
     const offers: VisitorOffer[] = [];
@@ -139,13 +151,14 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       simulationTime: state.simulationTime.toString(),
     };
     const next = replay(state, payload);
-    const append = acting.append(event, payload, {
+    const append = acting.append(VISITOR_FASTENING, payload, {
       changed: next,
       settlement: { ...settling(act), action: { kind: "use", after: next } },
       receipt: { fastening: payload.outcome },
       ...(force && {
         sound: {
           kind: "noise" as const,
+          forcing: true,
           spaceId,
           carries: FORCING_RANGE,
           lengthMs: VISITOR_SOUNDS.noise.lengthMs,
@@ -166,9 +179,12 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     });
     return act.perceiveEvents(next, append);
   },
-  replay: { [event]: replay },
-  receipt(record) {
-    const payload = { outcome: (record.payload as Recorded).outcome };
-    return { ...record, payload, payloadHash: computePayloadHash(payload) };
-  },
+  replay: { [VISITOR_FASTENING]: replay },
+  receipt: fasteningReceipt,
 };
+
+/** Neither the lock id nor the objects behind a door belong in the public answer. */
+export function fasteningReceipt(record: import("../../journal-reader.js").StoredEvent) {
+  const payload = { outcome: (record.payload as Recorded).outcome };
+  return { ...record, payload, payloadHash: computePayloadHash(payload) };
+}

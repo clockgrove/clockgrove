@@ -2,6 +2,7 @@
 // test-seconds: 35
 // test-claim: Two players meet the same fastening, hear both pushes and spend their time in living worlds.
 // test-reason: The same pack and inputs cross the running town and an invited world's command and journal boundaries.
+import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {
   decodeVisitorCommandResult,
@@ -31,7 +32,7 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
             : item,
       ),
       fastenings: [
-        {id:"catch",kind:"latch",on:{entityId:"beacon.hammer"},withstands:10},
+        { id: "catch", kind: "latch", on: { entityId: "beacon.hammer" }, withstands: 10 },
         {
           id: "beacon.blue-door",
           kind: "lock",
@@ -58,7 +59,18 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
       const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
       const { body, commandId } = visitorRequest(scope as never, await context.json(), action);
       const response = await post("/v1/runtime/commands", body, token);
-      return decodeVisitorCommandResult(await response.json(), commandId);
+      const result = await response.json();
+      const decoded = decodeVisitorCommandResult(result, commandId);
+      if (action.kind === "force" && decoded.status === "committed")
+        expect(decodeCanonicalNode(result)).toMatchObject({
+          events: expect.arrayContaining([
+            expect.objectContaining({
+              type: "visitor.fastening",
+              payload: { outcome: decoded.fastening },
+            }),
+          ]),
+        });
+      return decoded;
     };
   };
   const play = async (first: { token: string }, second: { token: string }, timed = false) => {
@@ -72,7 +84,7 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
         ),
       );
     const push = async (action: VisitorAction, outcome: string) => {
-      const before = await time();
+      const before = timed ? await time() : 0;
       expect(await bo(action)).toMatchObject({ status: "committed", fastening: outcome });
       if (timed) expect((await time()) - before).toBe(60000);
     };
@@ -83,6 +95,15 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
           await { ada, bo }[who](action.kind === "pickup" ? { kind: "mobility", action } : action),
         ).toMatchObject({ status: "committed" });
     }
+    if (!timed) {
+      const { items } = (await call("shared_wait", { token: first.token })).value;
+      expect(items).toContainEqual(
+        expect.objectContaining({
+          category: "sound",
+          text: "You hear someone forcing something, by the way “north”.",
+        }),
+      );
+    }
     expect(await bo({ kind: "move", exit: "south" })).toMatchObject({
       status: "refused",
       refusal: { code: "fastened" },
@@ -92,7 +113,8 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
       characterId: "beacon.master",
       action: { kind: "go", exit: "north" },
     } as const;
-    expect(await ada(ask)).toMatchObject({ status: "refused" });
+    if (!timed)
+      expect(await ada(ask)).toMatchObject({ status: "refused", refusal: { code: "fastened" } });
     expect(
       await ada({ kind: "mobility", action: { kind: "pickup", objectId: "beacon.hammer" } }),
     ).toMatchObject({ status: "committed" });
@@ -104,15 +126,27 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
     expect(await ada({ kind: "unfasten", target: "north" })).toMatchObject({ fastening: "open" });
     await push({ kind: "force", target: "south" }, "forced");
     expect(await bo({ kind: "move", exit: "south" })).toMatchObject({ status: "committed" });
-    expect(await ada(ask)).toMatchObject({ status: "committed" });
+    if (!timed)
+      expect(await ada(ask)).toMatchObject({ status: "committed", answer: { outcome: "done" } });
     expect(await ada({ kind: "fasten", target: "north" })).toMatchObject({ fastening: "fastened" });
     expect(
       await bo({ kind: "mobility", action: { kind: "pickup", objectId: "beacon.axe-01" } }),
     ).toMatchObject({ status: "committed" });
     await push({ kind: "force", target: "north", toolId: "beacon.axe-01" }, "forced");
-    expect(await ada({kind:"commons",action:{kind:"own-claim",objectId:"beacon.hammer"}} as never)).toMatchObject({status:"committed"});
-    expect(await ada({kind:"mobility",action:{kind:"drop",objectId:"beacon.hammer"}})).toMatchObject({status:"committed"});
-    expect(await bo({kind:"force",target:"beacon.hammer"})).toMatchObject({status:"refused",refusal:{code:"not-yours"}});
+    if (timed) return;
+    expect(
+      await ada({
+        kind: "commons",
+        action: { kind: "own-claim", objectId: "beacon.hammer" },
+      } as never),
+    ).toMatchObject({ status: "committed" });
+    expect(
+      await ada({ kind: "mobility", action: { kind: "drop", objectId: "beacon.hammer" } }),
+    ).toMatchObject({ status: "committed" });
+    expect(await bo({ kind: "force", target: "beacon.hammer" })).toMatchObject({
+      status: "refused",
+      refusal: { code: "not-yours" },
+    });
   };
   await play((await call("shared_join")).value, (await call("shared_join")).value);
   const { events, replays } = journalOf(running);
