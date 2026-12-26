@@ -276,7 +276,7 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
         ? keepExchanges(act, at.characterId)
         : undefined;
     const append = act.append(VISITOR_SOUND, recorded, kept);
-    if (kept) return act.perceiveEvents(kept.changed, append);
+    if (kept) return act.perceiveEvents(append);
     return withPerceptions(act, append, state, (perceivers, options) =>
       perceiveVisitorSpeech(
         state,

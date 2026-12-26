@@ -91,7 +91,7 @@ export function advanceLift(
       : event,
   );
   const answered = append.stableResult as { readonly eventCount: number };
-  return act.perceiveEvents(changed, {
+  return act.perceiveEvents({
     ...append,
     events,
     stableResult: { ...answered, eventCount: answered.eventCount - reply.length },

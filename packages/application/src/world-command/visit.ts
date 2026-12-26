@@ -15,7 +15,6 @@ import {
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
-import { followed } from "../visitor/causing.js";
 import { withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
@@ -156,8 +155,23 @@ export function runVisit(
   const carried = admitted.carried;
   const { inputs } = request.authorityDecision;
   const { commandId } = request.command;
-  /** The state the act left once an offer it undid had ended: both are told of that. */
-  let ended: WorldState | undefined;
+  /** Whether the act undid an offer, which ends with it: both are told of that. */
+  let ended = false;
+  // Who goes after the visitor, and an offer that ends, are of the act too: the state its events left
+  // is the one it appended, not the one its family made.
+  const perceived = (append: WorldCommandAppend): WorldCommandAppend =>
+    perception === undefined || append.state === undefined
+      ? append
+      : {
+          ...append,
+          perceptions: commandPerceptions(
+            perception,
+            state,
+            append.state,
+            append.events,
+            commandId,
+          ),
+        };
   const actAt = (spaceId: SpaceId): VisitorAct => {
     const actor = {
       principalId: standing?.visitor.principalId ?? request.authorization.principalId,
@@ -207,20 +221,14 @@ export function runVisit(
             ...record,
             following(after) {
               const lapses = lostOffers({ commandId, attribution, behavior }, state, after);
-              if (lapses.length > 0) ended = followed(after, lapses);
+              ended ||= lapses.length > 0;
               return lapses;
             },
             ...(returning && { returning: true }),
           },
           standing?.offset,
         ),
-      perceiveEvents: (after, append) =>
-        perception === undefined
-          ? append
-          : {
-              ...append,
-              perceptions: commandPerceptions(perception, state, after, append.events, commandId),
-            },
+      perceiveEvents: perceived,
     };
   };
   const act = actAt(decided.spaceId);
@@ -229,10 +237,7 @@ export function runVisit(
     : act;
   const run = () => {
     const append = family.run(sent, decided);
-    if (ended === undefined || perception === undefined || append.outcome !== "committed")
-      return append;
-    const perceptions = commandPerceptions(perception, state, ended, append.events, commandId);
-    return { ...append, perceptions };
+    return ended && append.outcome === "committed" ? perceived(append) : append;
   };
   // A response happens during the triggering step, without advancing the clock again.
   if (standing) return run();
@@ -306,7 +311,7 @@ function carriedBy(
         {
           ...at,
           perception: undefined,
-          perceiveEvents: (_after, append) => append,
+          perceiveEvents: (append) => append,
           append(type, payload, record = {}) {
             judged = { type, payload, record };
             const { settlement } = record;

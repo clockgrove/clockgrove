@@ -42,7 +42,7 @@ export function recordFact(
     },
     { ...record, changed: next },
   );
-  return perceive ? act.perceiveEvents(next, append) : append;
+  return perceive ? act.perceiveEvents(append) : append;
 }
 
 /**

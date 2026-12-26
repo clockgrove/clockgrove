@@ -67,7 +67,7 @@ export interface VisitorAct {
     run(): WorldCommandAppend;
   };
   /** What residents perceived of world events the act caused, such as a death. */
-  perceiveEvents(after: WorldState, append: WorldCommandAppend): WorldCommandAppend;
+  perceiveEvents(append: WorldCommandAppend): WorldCommandAppend;
 }
 
 /**

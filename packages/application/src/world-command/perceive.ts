@@ -3,6 +3,7 @@ import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import { type BeliefPolicy, cognitionTime, type RelationshipPolicy } from "@clockgrove/kernel";
 import { decodeCanonicalNode } from "../canonical-node.js";
 import type { JournalEventDraft } from "../journal.js";
+import type { EncodedPartitionState } from "../partition-state.js";
 import { familiesRecording } from "../visitor/registered.js";
 import {
   perceivePage,
@@ -45,7 +46,7 @@ export function commandPerceptions(
     readonly relationships?: RelationshipPolicy;
   },
   before: WorldState,
-  after: WorldState,
+  after: Pick<EncodedPartitionState, "revision" | "simulationTime">,
   events: readonly JournalEventDraft[],
   commandId: CommandId,
 ): WorldCommandPerceptions {

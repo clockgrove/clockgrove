@@ -29,7 +29,6 @@ export function recordTold(
   const lifecycle = causedEvents(act, act.state, events);
   const changed = followed(act.state, lifecycle);
   return act.perceiveEvents(
-    changed,
     act.append(VISITOR_TRANSITION, null, {
       lifecycle,
       changed,

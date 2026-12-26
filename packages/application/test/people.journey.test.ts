@@ -391,6 +391,15 @@ const lifting = (policy: Policy) => ({
   ),
 });
 
+/** The same, where the master goes after whoever they notice. */
+const pursued = (policy: Policy) => {
+  const lifts = lifting(policy);
+  const entities = lifts.entities.map((entity) =>
+    entity.id === "beacon.master" ? { ...entity, pursuitMs: 3000 } : entity,
+  );
+  return { ...lifts, entities };
+};
+
 it("charges both bearers from when the other bearer is free", async () => {
   const world = await living(lifting, CARRIED);
   for (const who of ["ada", "bo"] as const) await world.join(who);
@@ -477,12 +486,7 @@ it("keeps a body live, removes it from play or follows a named friend under the 
 });
 
 it("tells a helper's reply from what else the asker's own act holds", async () => {
-  const pilot = (entity: Policy["entities"][number]) =>
-    entity.id === "beacon.master" ? { ...entity, pursuitMs: 3000 } : entity;
-  const world = await living((policy) => {
-    const lifts = lifting(policy);
-    return { ...lifts, entities: lifts.entities.map(pilot) };
-  }, CARRIED);
+  const world = await living(pursued, CARRIED);
   await world.join("ada");
   await world.join("bo");
   const instruction = { kind: "lift", personaId: PLAYERS.bo, objectId: "beacon.chest" };
@@ -504,6 +508,8 @@ it("tells a helper's reply from what else the asker's own act holds", async () =
     ["visitor.standing", ada, cause],
   ]);
   expect(stableResult).toMatchObject({ eventCount: 2 });
+  // Whoever goes after them, too, saw the chest go up.
+  expect(asked.perceived).toEqual([["beacon.master", "lift.raised", [bo, ada]]]);
   expect(privateResponses).toEqual([2, 3, 5].map((index) => events[index]!.eventId));
 });
 
