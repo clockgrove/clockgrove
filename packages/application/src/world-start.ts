@@ -1,5 +1,5 @@
 import type { ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
-import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { canonicalBytes, DWELL_SCHEDULE_KIND, sha256Hex } from "@clockgrove/kernel";
 
 import {
   type CanonicalNode,
@@ -76,7 +76,10 @@ function mintedIds(genesis: GenesisBirth, arrival: GenesisBirth): string[] {
     genesis.genesisCommandId,
     ...genesis.seedCommands.map(({ commandId }) => commandId),
     ...events.map(({ eventId }) => eventId),
-    ...schedules.flatMap(({ id, supersedes }) => (supersedes ? [id, supersedes] : [id])),
+    // Dwell IDs are stable object-region keys, even across private births.
+    ...schedules
+      .filter(({ kind }) => kind !== DWELL_SCHEDULE_KIND)
+      .flatMap(({ id, supersedes }) => (supersedes ? [id, supersedes] : [id])),
   ]);
   for (const id of ids)
     if (id.match(MINTED)?.[0] !== id) throw new TypeError(`${id} is not an ID a genesis mints`);

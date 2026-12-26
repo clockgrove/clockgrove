@@ -7,9 +7,9 @@ import { cp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   decodeCanonicalNode,
-  preparePackBirth,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
+  preparePackBirth,
   provisionWorld,
   replayBirth,
   replayPartition,
@@ -162,8 +162,11 @@ it("keeps the cat's pending dwell keyed by object and region at arrival", async 
       dwell: { durationMs: { $bigint: "60000" } },
     });
     await writeFile(path, JSON.stringify(square));
-    manifest.spaces[0].sha256 = createHash("sha256").update(await readFile(path)).digest("hex");
-    manifest.expectedSeedProjectionHash = "9b9b7a10f1f1f7e59697eca4865e084813e4e1aa394112fd4341cff6164c6039";
+    manifest.spaces[0].sha256 = createHash("sha256")
+      .update(await readFile(path))
+      .digest("hex");
+    manifest.expectedSeedProjectionHash =
+      "9b9b7a10f1f1f7e59697eca4865e084813e4e1aa394112fd4341cff6164c6039";
     await writeFile(join(pack, "manifest.json"), JSON.stringify(manifest));
     const built = await packBuild(pack, join(pack, "artifact.json"));
     expect(built.run.exitCode, JSON.stringify(built.envelope)).toBe(0);
