@@ -230,7 +230,12 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
     });
   } else if (turn.moved) {
     const surface = turn.fromDark ? undefined : floor;
-    const key = surface === undefined ? "footsteps" : `footsteps.${surface}`;
+    const key =
+      turn.dark || turn.fromDark
+        ? "footsteps.dark"
+        : surface === undefined
+          ? "footsteps"
+          : `footsteps.${surface}`;
     wants.push({
       key,
       kind: "sound-effect",

@@ -2,6 +2,7 @@
 // test-seconds: 10
 // test-claim: The listener's hearing and successful acts reach the mixed clip, including a
 //  dark move, a named direction and an extra delivery only where a standing sound stops.
+import { mixScene } from "@clockgrove/assetgrove-make";
 import { decodePrivateGameAnswer } from "@clockgrove/client";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
@@ -81,11 +82,26 @@ it("mixes at the distance of the listener's own hearing", async () => {
   expect(far.heard).toEqual([
     { sound: "A low hum", text: "A low hum from the north.", exit: "mouth", distanceM: 3 },
   ]);
+  const gains: number[] = [];
   for (const turn of [far, near, here]) {
     const { body } = await post("/ambience", { answer: turn });
-    expect(body.audio).toBeTruthy();
+    // Measure the gain needed to bring each encoded clip back to one reference level.
+    const measured = await mixScene(
+      {
+        parts: [{ id: "clip", file: "clip", start: 0, role: "bed", name: "clip" }],
+        formats: ["wav"],
+      },
+      new Map([["clip", Buffer.from(body.audio, "base64")]]),
+      {
+        sampleRate: 24000,
+        loudness: { target: -40, tolerance: 1, truePeakCeiling: -1, encoderHeadroom: 1 },
+      },
+    );
+    gains.push(measured.provenance.gainDb);
     expect(JSON.stringify(body.transcript)).not.toContain("private-source");
   }
+  expect(gains[0]!).toBeGreaterThan(gains[1]!);
+  expect(gains[1]!).toBeGreaterThan(gains[2]!);
   expect(mixes.map(({ parts }) => parts[0]?.distanceM ?? 1)).toEqual([3, 2, 1]);
 });
 
@@ -167,7 +183,7 @@ it("hears dark moves across both boundaries and between unnamed rooms", async ()
     steps.push(mix?.parts.filter((p) => p.role === "effect").length ?? 0);
     if (now.light === "dark" || before.light === "dark") {
       if (now.performed?.kind === "move")
-        expect(mix!.files).toContain(sha(readySet().get("footsteps")!.bytes));
+        expect(mix!.files).toContain(sha(readySet().get("footsteps.dark")!.bytes));
       if (now.light === "dark")
         expect(JSON.stringify(body.transcript ?? [])).not.toMatch(/mouth|seep|wood|wind/);
     }
