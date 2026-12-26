@@ -171,7 +171,10 @@ export const movingFamily: VisitorFamily<"moving"> = {
     return act.append(
       VISITOR_TRANSITION,
       transition &&
-        witnessedVisit(movement?.laden && moved ? { ...moved, laden: true } : transition, state),
+        {
+        ...witnessedVisit(movement?.laden && moved ? { ...moved, laden: true } : transition, state),
+        ...(transition.kind === "joined" && act.policy.playerNeeds && {playerNeeds:true}),
+      },
       {
         ...settled,
         ...(moved &&

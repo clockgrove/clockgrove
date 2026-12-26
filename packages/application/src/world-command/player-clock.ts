@@ -1,0 +1,23 @@
+import { type CommandId, decodeOpaqueId } from "@clockgrove/contracts";
+import { elapsedVitals, reduceWorldEvent, type WorldBehaviorPolicy, type WorldState } from "@clockgrove/domain";
+import { settlePlayerNeeds, type WorldSemanticEvent } from "@clockgrove/kernel";
+
+/** A command can cross weather and fire changes. Settle each interval under the
+ * preceding conditions and keep its result on the event that ended it. */
+export function settlePlayerClock(
+  before: WorldState,
+  batch: readonly WorldSemanticEvent[],
+  policy: WorldBehaviorPolicy,
+  commandId: CommandId,
+) {
+  if (!before.visitors?.some(body => body.spaceId && body.needs && !body.needs.diedBy)) return;
+  let state = before;
+  const events = batch.map((event,index) => {
+    const previous = state;
+    state = reduceWorldEvent(previous,event);
+    if (state.simulationTime === previous.simulationTime) return event;
+    state = settlePlayerNeeds(previous,state,policy,decodeOpaqueId(`${commandId}:event:${index}`,"EventId"));
+    return {...event,playerVitals:elapsedVitals(state.visitors!)};
+  });
+  return {state, events};
+}

@@ -1300,6 +1300,7 @@ export class LiveWorld implements LiveRows<WorldState> {
    * only its changed rows. Any other, or one the place cannot take, runs on the whole state.
    */
   replay(event: WorldEvent): RowAccessReport {
+    if (event.playerVitals) return this.adopt(reduceWorldEvent(this.state,event));
     if (event.type === "time.advanced")
       return this.#onHeader((state) => advanceWorldClock(state, event));
     if (!REPLAYED_ON_A_PLACE.has(event.type))

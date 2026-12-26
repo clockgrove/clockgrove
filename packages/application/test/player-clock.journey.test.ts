@@ -1,0 +1,72 @@
+// test-tier: 0
+// test-seconds: 3
+// test-claim: Installed visitor needs follow elapsed world events and survive live and cold replay.
+
+import {serializeNamedRandomState} from "@clockgrove/kernel";
+import { expect, it } from "vitest";
+import { COMFORT_SPEC, wellbeingWorld } from "../../kernel/test/wellbeing.scenario.js";
+import { executeWorldCommand, LivePartition, replayPartition, type WorldCommandAppend, type WorldCommandStep } from "../src/index.js";
+import {FIXTURE_SCOPE, fixtureRequest} from "./journal-request-fixture.js";
+
+const {template,state,schedules} = await wellbeingWorld({
+  ...COMFORT_SPEC,hunger:0,wellbeing:{...COMFORT_SPEC.wellbeing,urgentThirst:5},
+});
+const behavior = template.pack.pack;
+const scope = {...FIXTURE_SCOPE,tenantId:state.tenantId,worldId:state.worldId,timelineId:state.timelineId,partitionId:state.partitionId,spaceId:"zone"};
+
+function world(enabled:boolean, hot:boolean){
+ const policy = {entrySpaceId:"zone",spaces:[{id:"zone",name:"Room",description:"Room",exits:[]}],entities:[],...(enabled && {playerNeeds:{}})};
+ const live = new LivePartition({state,schedules,randomState:serializeNamedRandomState(template.randomState)});
+ let document = live.document;
+ const journal:unknown[]=[];
+ const head = () => BigInt(journal.length);
+ async function run(targetTime?:bigint){
+ const joining = targetTime === undefined;
+ const type = joining ? "visitor.join":"world.advance";
+ const request = fixtureRequest(scope,"body-"+journal.length,[]);
+ const person = {callerKind:"person",authentication:{method:"issuer-token"}};
+ const who = {principalId:scope.principalId,personaId:"player",worldMembershipId:"member"};
+ const attribution = {...request.command.attribution,...(joining && {...who,effectiveActorId:who.personaId})};
+ const revision = document.state.revision;
+ let append!:WorldCommandAppend;
+ await executeWorldCommand({
+ ...request,
+ ...(joining && {authorization:{...request.authorization,...person},
+ authorityDecision:{...request.authorityDecision,inputs:{...request.authorityDecision.inputs,...person,...who,grants:["runtime:world-command"]}}}),
+ command:{...request.command,schemaVersion:1,type,expected:{partitionRevision:revision},attribution,
+ payload:{schemaVersion:1,...(!joining && {targetTime,maxInputs:1000,maxEvents:1000})}},
+ } as never,{
+ behavior:{behaviorFor:async()=>behavior,visitorPolicyFor:async()=>policy},
+ ...(joining && {visitors:{policy,contentHash:behavior.contentHash}}),
+ journal:{executeWorldCommand:async(_:unknown,step:WorldCommandStep)=>{
+ append=step({document,...(hot && {live}),revision,schedules:[],coveredHeadSequence:head(),packContentHash:behavior.contentHash,holdings:{possessions:[],presentPersonas:[]},visitorAnchor:null} as never);
+ return {value:append.stableResult,events:[],projectionDelta:null};
+ }},
+ } as never);
+ expect(append.stableResult).toMatchObject({status:"committed"});
+ if(hot)live.settle(true);
+ document = hot ? live.document : append.after!;
+ for(const event of append.events)journal.push({...structuredClone(event),partitionSequence:head()+1n});
+ const replay = await replayPartition(scope as never,{state,coveredPartitionSequence:0n},head(),{events:{readPartition:async()=>journal}} as never);
+ expect(replay.state).toEqual(document.state);
+ return {needs:document.state.visitors![0]!.needs,events:append.events};
+ }
+ return run;
+}
+
+it("settles resident boundaries and records the event causing illness", async()=>{
+ for(const hot of [true,false]){
+ const run = world(true,hot);
+ expect((await run()).needs).toMatchObject({hunger:0,health:10000,integratedAt:0n});
+ expect((await run(1333n)).needs).toMatchObject({hunger:6,hungerRemainder:665n,thirst:6,thirstRemainder:665n,health:9500,healthRemainder:500n});
+ const {needs,events}=await run(12000n);
+ expect(needs).toMatchObject({integratedAt:12000n,wetness:6000,health:0});
+ expect(events.map(e=>e.eventId)).toContain(needs!.illness);
+ }
+});
+
+it("leaves an undeclared body free of needs",async()=>{
+ const run=world(false,true);
+ expect((await run()).needs).toBeUndefined();
+ expect((await run(1333n)).needs).toBeUndefined();
+});

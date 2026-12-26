@@ -1,3 +1,4 @@
+import { settlePlayerClock } from "./player-clock.js";
 import {
   type CommandEnvelope,
   type CommandId,
@@ -312,8 +313,11 @@ export function runKernel(
     }) as unknown as WorldKernelInput;
   // On a live world, `state` names its version and holds only its own fields until read whole.
   let state = world?.current ?? locked.document.state;
+  const playerClock = !!(visit?.installed.policy ?? placementPolicy)?.playerNeeds;
   let moved = false;
   if (open === undefined && runAt !== undefined && runAt > state.simulationTime) {
+    // A header-only jump would lose exposure before the act and give replay no cause.
+    if (playerClock) throw new WorldTimeWorkPendingError(runAt);
     // A pure lazy advance probes the span: with only `time.advanced` in it, no boundary lies there
     // and the command's own events carry canonical time to `runAt`.
     const probe = run(
@@ -540,8 +544,13 @@ export function runKernel(
     };
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
-  const events = result.events.map((event, index) =>
-    draftOf(request, attribution, event, index, result.events, firing),
+  const elapsed = playerClock && result.events.at(-1)?.simulationTime !== basis.current().simulationTime
+    ? settlePlayerClock(basis.state(),result.events,behavior.policy,command.commandId)
+    : undefined;
+  if(elapsed && world) world.adopt(elapsed.state);
+  const recorded = elapsed?.events ?? result.events;
+  const events = recorded.map((event, index) =>
+    draftOf(request, attribution, event, index, recorded, firing),
   );
   const dispatches = worldReactionDispatches(request, events);
   const prefixes = previewPrefix as readonly {
@@ -613,7 +622,7 @@ export function runKernel(
   const commit = live?.encode(beside, unmoved);
   const stepped = commit
     ? undefined
-    : { ...beside, state: unmoved ? locked.document.state : result.state };
+    : { ...beside, state: unmoved ? locked.document.state : elapsed?.state ?? result.state };
   const next = commit?.state ?? encodePartitionState(stepped!);
   if (!result.complete && result.continuation === undefined) {
     throw new TypeError("an incomplete kernel result omitted its continuation");
