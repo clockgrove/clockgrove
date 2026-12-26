@@ -75,6 +75,7 @@ import {
   resolveAnchoredPerception,
   resolveAudience,
   resolveVisitorSoundAudience,
+  roomAcoustics,
   sensesOf,
   sha256Hex,
   usesVisitorSenses,
@@ -247,15 +248,7 @@ function senseSubject(
     policy.policy,
     {
       anchor,
-      ...(policy.soundExits === undefined
-        ? {}
-        : {
-            soundNeighbors: new Set(
-              Object.hasOwn(policy.soundExits, target.spaceId)
-                ? policy.soundExits[target.spaceId]
-                : [],
-            ),
-          }),
+      ...roomAcoustics(policy, target.spaceId, state),
     },
   );
 }
@@ -348,7 +341,7 @@ function describeSound(
   const { spaceId } = anchor;
   if (sound.spaceId !== spaceId) {
     if (!visitors) return undefined;
-    const reach = visitorSoundReach(visitors, state.commons, sound.spaceId, sound.carries);
+    const reach = visitorSoundReach(visitors, state.commons, sound.spaceId, sound.carries, state);
     if (!reach.has(spaceId)) return undefined;
     // Heard by the rules the residents' own hearing was settled by, from the room it was made in.
     const { observerId } = anchor;
@@ -360,7 +353,7 @@ function describeSound(
       }).some((item) => item.observerId === observerId)
     )
       return undefined;
-    const way = visitorSoundComesBy(visitors, state.commons, spaceId, sound.spaceId);
+    const way = visitorSoundComesBy(visitors, state.commons, spaceId, sound.spaceId, state);
     return {
       far: true,
       text: `You hear someone ${doing}${way === undefined ? " somewhere near" : `, by the way “${way}”`}.`,

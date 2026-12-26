@@ -487,13 +487,18 @@ export interface WorldVersion {
   readonly item: (table: string, key: string) => unknown;
 }
 
-/** The thing a version holds under an id. */
-export type ThingLookup = (objectId: string) => WorldState["entities"][number] | undefined;
+/** A thing by id, with the same version's passage placements when reading a world. */
+export type ThingLookup = Pick<WorldState, "fastenings"> &
+  ((objectId: string) => WorldState["entities"][number] | undefined);
 
-export const thingsOf =
-  (version: Pick<WorldVersion, "item">): ThingLookup =>
-  (objectId) =>
-    version.item("thing", objectId) as ReturnType<ThingLookup>;
+export function thingsOf(
+  version: Pick<WorldVersion, "item"> & Partial<Pick<WorldVersion, "current">>,
+): ThingLookup {
+  const lookup = (objectId: string) => version.item("thing", objectId) as ReturnType<ThingLookup>;
+  // Fastenings live in the header. Reading them needs no entity scan or state assembly.
+  const fastenings = version.current?.().fastenings;
+  return fastenings ? Object.assign(lookup, { fastenings }) : lookup;
+}
 
 /** The items of one collection in a state, by key. Walks the collection. */
 function itemsIn(state: WorldState, table: string): ReadonlyMap<string, unknown> {

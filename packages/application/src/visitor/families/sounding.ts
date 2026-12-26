@@ -235,7 +235,8 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
   reads({ payload }, { policy, anchor, world }) {
     const { kind, at } = payload.action as Sound;
     const reach =
-      anchor && visitorSoundReach(policy, world.commons, anchor, VISITOR_SOUNDS[kind].carries);
+      anchor &&
+      visitorSoundReach(policy, world.commons, anchor, VISITOR_SOUNDS[kind].carries, world);
     return {
       named: textsIn(payload),
       spaces: [...(reach || []).keys()] as SpaceId[],

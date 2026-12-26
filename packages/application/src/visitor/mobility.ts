@@ -93,6 +93,7 @@ export interface MobilityPayload extends RecordedActs {
   readonly prior?: readonly unknown[];
   readonly damage?: readonly unknown[];
   readonly bracedAt?: string;
+  readonly support?: { readonly spanMm: number; readonly bears: number };
   /** Automatic releases (such as leaving the world) do not install loose stock. */
   readonly fitPart?: true;
   readonly action: MobilityAction;
@@ -353,6 +354,7 @@ export function moveThing(
   held: Held,
   action: LocalAction,
   bracedAt?: string,
+  support?: MobilityPayload["support"],
 ): WorldCommandAppend {
   const moved = movePossessions(act, held, action);
   if (!moved.ok) return refusedMovement(moved);
@@ -376,7 +378,7 @@ export function moveThing(
     payload: {
       ...moved.payload,
       ...acts,
-      ...(braced && { bracedAt }),
+      ...(braced && { bracedAt, ...(support && { support }) }),
     },
   };
   const append = act.append(VISITOR_TRANSITION, null, {
