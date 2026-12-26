@@ -27,6 +27,7 @@ import {
   executeEcologyControl,
   executeMediaWithdrawal,
   executeRuleCommand,
+  executeStanceAnswer,
   executeWorldCommand,
   type InstalledVisitorPolicy,
   installedWorldBehaviorPack,
@@ -60,6 +61,7 @@ import {
   restoreWorldCommandValue,
   runtimeLogRecord,
   SET_PLACE_SPEED,
+  type StanceAsked,
   VISITOR_ANSWER,
   VISITOR_REFEREE,
   VISITOR_WRITE,
@@ -109,6 +111,7 @@ import {
   indexVisitorMap,
   isCharacterCommand,
   lookAsVisitor,
+  STANCE_ANSWER,
   sensesOf,
   sha256Hex,
   usesVisitorSenses,
@@ -308,7 +311,7 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     throw new ContractDecodeError("command.type", "reserved for a resident's own answer");
   if (isAuthoringCommandType(command.type))
     throw new ContractDecodeError("command.type", "reserved for branch changeset applications");
-  if (isCharacterCommand(command.type))
+  if (isCharacterCommand(command.type) || command.type === STANCE_ANSWER)
     throw new ContractDecodeError("command.type", "reserved for characters' own rules");
   if (command.type === SET_PLACE_SPEED)
     throw new ContractDecodeError("command.type", "reserved for the place's owner");
@@ -2718,6 +2721,40 @@ export class PostgreSqlCommandOwner {
           this.metrics,
         ),
         ...this.behaviorPorts(authorization, scope),
+      },
+    );
+  }
+
+  /**
+   * What a character answers on the subjects its pack has a stance for (issue 1988), as `submitRule`
+   * runs a firing's command: under the system principal, fenced by the generation.
+   */
+  async submitStanceAnswer(scope: RuntimeScope, asked: StanceAsked, ownerGeneration?: bigint) {
+    const owner = await this.reader.clockOwner(scope, ownerGeneration);
+    if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+    const { authorization } = owner;
+    const ports = this.behaviorPorts(authorization, scope);
+    return executeStanceAnswer(
+      {
+        authorization,
+        target: scope,
+        route: { partitionId: owner.partitionId, spaceId: scope.spaceId, streamId: owner.streamId },
+      },
+      asked,
+      // Whose world may stop with its game is one its players are in together.
+      await ports.mayStop(),
+      {
+        journal: new PostgreSqlWorldCommandJournal(
+          this.client,
+          this.notifier,
+          {},
+          undefined,
+          { routingEpoch: owner.routingEpoch, authorityEpoch: owner.routingEpoch },
+          undefined,
+          ownerGeneration,
+          this.metrics,
+        ),
+        ...ports,
       },
     );
   }
