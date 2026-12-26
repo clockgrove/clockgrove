@@ -15,15 +15,15 @@ The act is a `visitor.commons` command: `{ kind: "undo" }`, `{ kind: "undo-agree
 
 The point is the moment before the caller's last act. Everything the world did since goes back with
 it: what others did, what characters learned and said, and the time that passed. What a guest
-says to a character is one act with its answer. Coming in and leaving are no acts to take back, but whoever came or left since the point must agree. A hundred acts are
+says to a character is one act with its answer. Coming in and leaving are no acts to take back, but whoever came or left since the point must agree. Who came since then comes in again with the invitation. A hundred acts are
 kept to go back through (decision: twice the fifty a player is promised).
 
-Undo is recorded as `visitor.commons` with the fact `undone` (`acts`, `players`, `kept`), then
+Undo is recorded as `visitor.commons` with the fact `undone` (`acts`, `players`, `kept`, `engine`), then
 `ClockPolicyChanged` with the reason `Undo`: a clock that runs goes on from the restored moment, and one that
 [moves with play](time-with-play.md) waits there. An undo takes no time,
 and whoever was still busy with an act it took back is free again. What they had
 [waiting](runtime-world-commands.md#a-players-time-in-a-running-town) behind it is never done: a look's `acts` lists
-it as refused, `taken-back`. A player who died may take back what killed them. A place that had to slow down stays slow. The
+it as refused, `taken-back`. What they had sent before the act still waits. A player who died may take back what killed them. A place that had to slow down stays slow. The
 revision and the journal's sequence only grow, so a cursor, a cache or a connected scene that asks for
 what is newer stays right. A scene resumed across an undo gets a snapshot.
 
@@ -33,8 +33,10 @@ what is newer stays right. A scene resumed across an undo gets a snapshot.
 
 A [game's](../../packages/domain/docs/games.md) points marked `"undo": "kept"` stay with the player
 who had them, such as hints counted against them. They are carried in the `undone` fact, so replay
-gives them again, and the answer names them in `undone.kept` and its text. The engine keeps what was
-spent on models and sent outside the world.
+gives them again, and the answer names them in `undone.kept` and its text. Points had in a game that
+goes back with its start are given when the player starts that game again. The engine keeps what was
+spent on models and done outside the world since the point: the fact counts it in
+`engine: { modelCalls, sent }`, and the player is told.
 
 [word-budget]: # (58)
 
@@ -63,7 +65,7 @@ yes takes the acts back. One no ends the question.
 ## Reading what was taken back
 
 `clockgrove.events` is the journal in play; the table under it, `clockgrove.journal_events`, is the
-whole record. An act, a replay and a feed read the first. [Why](living-yard-observation.md) and the
+whole record. An act, a replay, a [bundle](../runbooks/journal-replay.md#replay-bundle) and a feed read the first. [Why](living-yard-observation.md) and the
 owner's journal page read the second, and mark what was taken back `takenBack: true`.
 `clockgrove.taken_back` holds the stretches; undos in a row share one, so reads stay as quick.
 
@@ -80,7 +82,8 @@ on it. All are in `db/schema/30_undo.sql` or beside the table.
 
 **Goes back.** Each write to one of these keeps what the row held (`undo_images`), for a world that has
 an undo line. An undo puts the first image after the point back. Rows a taken-back act had added to a
-record move whole to `taken_back_rows`.
+record move whole to `taken_back_rows`, which no role reads directly; deleting media erases what
+derives from it there too, and nothing else.
 
 - State, visitors and the clock: `partition_states`, `partition_state_rows`, `partition_cognition`.
   Visitors, their standing instructions, what they hold, private pieces and the decks they came from, offers and
@@ -120,15 +123,16 @@ said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fiber
 **Stays: done outside the world.** Model calls and their cost: `model_calls`, `feature_model_calls`,
 `model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
 `usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
-`pilot_world_budgets`. Messages and effects sent: `member_news_signals`, `member_news_places` and `member_news_addresses` ([news](world-news.md) a player was told still counts), `deliveries`, `delivery_consent`,
+`pilot_world_budgets`. [News](world-news.md) a player was told still counts, and what no one has been told of yet loses the
+taken-back events: `member_news_signals`, `member_news_places`, `member_news_addresses`. Effects sent: `deliveries`, `delivery_consent`,
 `delivery_sink_receipts`, `model_delivery_heads`, `effect_intents`, `effect_attempts`, `effect_approvals`,
 `effect_resolutions`, `mcp_installations`, `mcp_bindings`, `mcp_read_admissions`,
 `mcp_read_retry_refusals`, `mcp_read_switches`, `mcp_read_turn_budgets`. Files and documents brought in:
 `media_desk_items`, `media_desk_consents`, `media_desk_tickets`, `media_desk_gone`, `media_deletions`,
 `media_forgettings`, `media_forgotten_runs`, `artifact_references`, `artifact_data_keys`,
 `artifact_tombstones`, `ingestion_requests`, `ingestion_events`, `ingestion_chunks`,
-`ingestion_deletions`, `embedding_routes`, `embedding_sweeps`. Deleting media ends undo to before the
-deletion, so nothing erased comes back.
+`ingestion_deletions`, `embedding_routes`, `embedding_sweeps`. Asking to delete media ends undo to before
+that moment, so nothing erased comes back.
 
 What a player wrote for later worlds at a [game's ending](../../packages/domain/docs/game-carryover.md):
 `game_writings`. It left this world when it was written, worlds born since hold their own copies, and its

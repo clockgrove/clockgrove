@@ -6,13 +6,29 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import {
+  exportReplayBundle,
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
+  rebuildWorldGraph,
+  verifyReplayBundle,
+} from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  PostgreSqlJournalRangeSource,
+  PostgreSqlObjectHistoryReader,
+  PostgreSqlSnapshotStore,
+  PostgreSqlWorldGraphStore,
+  PostgreSqlWorldProvisioningStore,
+} from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
-import { packWith, undoing } from "./private-world-undo-fixture.js";
+import { type Mine, packWith, undoing } from "./private-world-undo-fixture.js";
 import { serving } from "./wickerfold-world.js";
-import { truthOf } from "./world-fixture.js";
+import { truthOf, withClient } from "./world-fixture.js";
 
 database.needsOwnDatabaseServer("it preloads pg_stat_statements to count what a look reads");
 
@@ -54,6 +70,73 @@ async function town(directory: string) {
     visitors: (policy) => {
       policy.games = [HUNT];
     },
+  });
+}
+
+/** The readers that go through a place's record page by page, in a world with much of it taken back. */
+async function readers(fixture: LocalDatabaseFixture, at: Mine["scope"]) {
+  const sql = truthOf(fixture);
+  const [partitionId = "", head = ""] = (
+    await sql(`SELECT partition_id || ' ' || head_sequence FROM clockgrove.partition_states
+      JOIN clockgrove.timeline_partitions USING (tenant_id, timeline_id, partition_id)
+      WHERE timeline_id = '${at.timelineId}'`)
+  ).split(" ");
+  const scope = {
+    tenantId: decodeOpaqueId(at.tenantId, "TenantId"),
+    worldId: decodeOpaqueId(at.worldId, "WorldId"),
+    timelineId: decodeOpaqueId(at.timelineId, "TimelineId"),
+    partitionId: decodeOpaqueId(partitionId, "PartitionId"),
+  };
+  const authorization = {
+    tenantId: scope.tenantId,
+    principalId: decodeOpaqueId(`system:world:${at.worldId}`, "PrincipalId"),
+    privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+  };
+  await withClient(fixture.environment, async (client) => {
+    const events = new PostgreSqlJournalRangeSource(client, authorization);
+    const birth = new PostgreSqlWorldProvisioningStore(client);
+    // A bundle leaves out what was taken back, says where, and replays to the same state.
+    const { bytes, manifest } = await exportReplayBundle(authorization, scope, {
+      snapshots: new PostgreSqlSnapshotStore(client),
+      events,
+      birth,
+    });
+    expect(manifest.sections.eventCount).toBeLessThan(Number(head));
+    expect(await verifyReplayBundle(bytes, { decodeResource })).toMatchObject({
+      finalStateHash: manifest.expected.finalStateHash,
+      coveredPartitionSequence: BigInt(head),
+    });
+    // The graph is built to the head, past every stretch.
+    const built = await rebuildWorldGraph(
+      authorization,
+      { ...scope, partitions: [{ partitionId: scope.partitionId }] },
+      {
+        events: new JournalRangeReader(events, JOURNAL_EVENT_REGISTRY),
+        birth,
+        decodeResource,
+        store: new PostgreSqlWorldGraphStore(client),
+      },
+    );
+    expect(built.cursor).toEqual({ [partitionId]: `${BigInt(head) + 1n}` });
+    // A preview reads what it has from this world as this world marks it.
+    const branch = { ...scope, timelineId: decodeOpaqueId("branch:later", "TimelineId") };
+    const history = new PostgreSqlObjectHistoryReader(client, {
+      partitionId: scope.partitionId,
+      parentTimelineId: scope.timelineId,
+      coveredPartitionSequence: BigInt(head),
+    });
+    const { events: page, takenBack } = await history.read(
+      authorization,
+      branch,
+      BigInt(head) + 1n,
+    );
+    expect(takenBack.size).toBeGreaterThan(0);
+    expect(page.filter((event) => !takenBack.has(event)).map(({ type }) => type)).toEqual(
+      expect.arrayContaining(["ClockPolicyChanged", "visitor.commons"]),
+    );
+    expect(await history.readRange(authorization, branch, 1n, BigInt(head))).toHaveLength(
+      manifest.sections.eventCount,
+    );
   });
 }
 
@@ -99,6 +182,22 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
         await go(mine, "tea house");
         expect(await score()).toBe(3);
         expect(await undo(mine)).toMatchObject({ text: "Taken back.", undone: { kept: [] } });
+        // So is what was kept of a game that goes back whole: they have it in the next one they start.
+        expect(await undo(mine)).toMatchObject({
+          text: "Taken back. Kept all the same: asked at the tea house: 1 on Finds and hints.",
+        });
+        expect((await call("shared_games", { token: mine.token })).value.playing).toEqual([]);
+        await act(mine, "game-start", { game: "hunt" });
+        expect(await score()).toBe(1);
+        // Ids that look like the parts of one Talk make two moves no single act.
+        const talk = `guest-talk:${"a".repeat(64)}`;
+        for (const [part, exit] of [
+          ["said", "yard"],
+          ["answer-0", "square"],
+        ] as const)
+          await command(mine.scope, mine, "visitor.move", { exit }, "committed", `${talk}:${part}`);
+        expect(await undo(mine)).toMatchObject({ placeId: "tallowmere.yard", undone: { acts: 1 } });
+        expect(await undo(mine)).toMatchObject({ placeId: "tallowmere.square" });
 
         const [statements, rows, blocks] = await work();
         for (let n = 0; n < 50; n += 1)
@@ -110,8 +209,9 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
         // A tenth more: the pages of the record itself, which only grows.
         expect(after[2]).toBeLessThan(blocks * 1.1);
         expect((await look(mine)).place.id).toBe("tallowmere.square");
-        // One stretch for each of the first two undos, and one for the fifty in a row.
+        // One stretch for the undos back to the first game, one for the two moves, and one for the fifty.
         expect(await sql("SELECT count(*) FROM clockgrove.taken_back")).toBe("3");
+        await readers(fixture, mine.scope);
         expect(await score()).toBe(1);
 
         // Where anyone may come in, an act is taken back while time stands still, and not once it runs.
@@ -175,6 +275,15 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
           await told(tenant, principal, worldId, revoked),
         ]).toEqual(["f", "f", "f", "f", "f"]);
         await tryUndo(invited);
+        // What they had sent before the act that is taken back still waits.
+        const patient = await start();
+        await go(patient, "yard");
+        const sent = await go(patient, "square");
+        const waits = [{ id: sent.id, status: "waiting" }];
+        expect(await say(patient, "On my way.")).toMatchObject({ status: "committed" });
+        expect((await look(patient)).acts).toMatchObject(waits);
+        expect(await undo(patient)).toMatchObject({ undone: { acts: 1 } });
+        expect((await look(patient)).acts).toMatchObject(waits);
         // What waits behind an act taken back is never done, and the player is free at once.
         await say(invited, "I will be in the yard.");
         const busy = await go(invited, "yard");

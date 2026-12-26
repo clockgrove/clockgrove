@@ -561,21 +561,22 @@ BEGIN
   DELETE FROM clockgrove.media_writings AS mark WHERE mark.tenant_id = t AND mark.world_id = w AND mark.object_id = gone;
   INSERT INTO clockgrove.media_forgettings (tenant_id, world_id, object_id) VALUES (t, w, gone) ON CONFLICT DO NOTHING;
   fresh := FOUND;
-  -- Its events, then what cites them, however far: a perception, its episode, a belief drawn from it.
+  -- Its events, then what cites them, however far: a perception, its episode, a belief drawn from it. Those
+  -- that an undo took back (30_undo.sql) were recalled all the same.
   WITH RECURSIVE cited(event_id) AS (
     SELECT e.event_id FROM clockgrove.journal_events AS e
      WHERE e.tenant_id = t AND e.world_id = w AND e.event_type LIKE 'visitor.%'
        AND clockgrove.event_names_thing(e.payload, gone)
-    UNION SELECT own.event_id FROM clockgrove.cognitive_events AS own
+    UNION SELECT own.event_id FROM clockgrove.cognitive_record AS own
      WHERE own.tenant_id = t AND own.world_id = w
        AND (own.payload -> 'participants' ? gone OR own.payload #>> '{perceived,targetId}' = gone)
-    UNION SELECT own.event_id FROM cited JOIN clockgrove.cognitive_events AS own
+    UNION SELECT own.event_id FROM cited JOIN clockgrove.cognitive_record AS own
       ON own.tenant_id = t AND own.world_id = w
      AND (own.payload ->> 'sourceEventId' = cited.event_id
        OR own.payload #> '{provenance,sources}' @> jsonb_build_array(jsonb_build_object('id', cited.event_id)))
   ) SELECT coalesce(array_agg(cited.event_id), '{}') INTO about FROM cited;
   SELECT coalesce(array_agg(coalesce(own.payload ->> 'beliefId', own.payload ->> 'episodeId')), '{}') INTO recalled
-    FROM clockgrove.cognitive_events AS own
+    FROM clockgrove.cognitive_record AS own
    WHERE own.tenant_id = t AND own.world_id = w AND own.event_type IN ('EpisodeRecorded', 'BeliefRevised')
      AND own.event_id = ANY (about);
   -- Search rows are a projection of the journal: without these it is what a rebuild now writes, and

@@ -9,8 +9,8 @@ import {
 import type { ArtifactScope } from "./artifacts.js";
 import { CanonicalNodeError, decodeCanonicalNode } from "./canonical-node.js";
 import { JOURNAL_EVENT_REGISTRY } from "./event-registry.js";
-import type { JournalRangeSource, SequenceRange } from "./journal-reader.js";
-import { JournalRangeReader } from "./journal-reader.js";
+import type { JournalRangeSource, SequenceRange, TakenBackStretch } from "./journal-reader.js";
+import { JournalRangeReader, nextInPlay } from "./journal-reader.js";
 import { replayBirth, replayPartition, replayReached } from "./partition-replay.js";
 import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
@@ -26,9 +26,10 @@ const BUNDLE_KIND = "clockgrove.replay-bundle";
 const EXPORT_PAGE = 2_000n;
 
 export interface ReplayBundleSections {
-  /** Lowercase hex SHA-256 of the canonical bytes of the birth section and of the events section. */
+  /** Lowercase hex SHA-256 of the canonical bytes of each section. */
   readonly birth: string;
   readonly events: string;
+  readonly takenBack: string;
   readonly eventCount: number;
 }
 
@@ -58,8 +59,10 @@ export interface ReplayBundleBirth {
 export interface ReplayBundle {
   readonly manifest: ReplayBundleManifest;
   readonly birth: ReplayBundleBirth;
-  /** The partition's stored event bytes, sequence 1 through the head, as UTF-8 text. */
+  /** The partition's stored event bytes in play, sequence 1 through the head, as UTF-8 text. */
   readonly events: readonly string[];
+  /** The stretches below the head that an undo took back, lowest first: their events are not here. */
+  readonly takenBack: readonly TakenBackStretch[];
 }
 
 export interface ReplayBundleExportPorts {
@@ -98,13 +101,15 @@ export class ReplayBundleIncompatibleError extends Error {
   }
 }
 
-export function replayBundleSections(
-  birth: ReplayBundleBirth,
-  events: readonly string[],
-): ReplayBundleSections {
+export function replayBundleSections({
+  birth,
+  events,
+  takenBack,
+}: Omit<ReplayBundle, "manifest">): ReplayBundleSections {
   return {
     birth: sha256Hex(canonicalBytes(birth)),
     events: sha256Hex(canonicalBytes(events)),
+    takenBack: sha256Hex(canonicalBytes(takenBack)),
     eventCount: events.length,
   };
 }
@@ -136,11 +141,17 @@ export async function exportReplayBundle(
   });
   const text = new TextDecoder("utf-8", { fatal: true });
   const events: string[] = [];
+  let takenBack: readonly TakenBackStretch[] = [];
   for (let from = 1n; from <= head; from += EXPORT_PAGE) {
     const to = from + EXPORT_PAGE - 1n < head ? from + EXPORT_PAGE - 1n : head;
     const rows = await ports.events.readPartitionRows(scope, { from, to });
     for (const bytes of rows.eventBytes) events.push(text.decode(bytes));
+    takenBack = rows.takenBack ?? [];
+    // What this export holds of the journal would be of two lines.
+    if (nextInPlay(head, takenBack) !== head)
+      throw new RangeError("an undo took the partition back while it was exported");
   }
+  takenBack = takenBack.filter(({ through }) => through < head);
   const included = privacyClasses(events);
   if (included.some((privacyClass) => privacyClass !== "public_scene"))
     throw new RangeError("replay bundle v1 exports public_scene events only");
@@ -157,9 +168,9 @@ export async function exportReplayBundle(
     compatibility: snapshotCompatibility(committed.packContentHash),
     privacy: { included, omitted: [] },
     expected: { finalStateHash: committed.stored.stateHash },
-    sections: replayBundleSections(birth, events),
+    sections: replayBundleSections({ birth, events, takenBack }),
   };
-  const bytes = encodeReplayBundle({ manifest, birth, events });
+  const bytes = encodeReplayBundle({ manifest, birth, events, takenBack });
   return { bytes, bundleId: replayBundleId(manifest), manifest };
 }
 
@@ -192,6 +203,7 @@ const SHAPE = [
   ["kind", "string"],
   ["version", "number"],
   ["events", "array"],
+  ["takenBack", "array"],
   ["birth.birth", "record"],
   ["birth.seedResources", "array"],
   ["manifest.scope", "record"],
@@ -202,6 +214,7 @@ const SHAPE = [
   ["manifest.expected.finalStateHash", "string"],
   ["manifest.sections.birth", "string"],
   ["manifest.sections.events", "string"],
+  ["manifest.sections.takenBack", "string"],
   ["manifest.sections.eventCount", "number"],
 ] as const;
 
@@ -242,7 +255,11 @@ export function decodeReplayBundle(bytes: Uint8Array): ReplayBundle {
     !SHAPE.every(([path, type]) => typeOf(at(value, path)) === type) ||
     at(value, "kind") !== BUNDLE_KIND ||
     at(value, "version") !== REPLAY_BUNDLE_VERSION ||
-    !(at(value, "events") as unknown[]).every((event) => typeof event === "string")
+    !(at(value, "events") as unknown[]).every((event) => typeof event === "string") ||
+    !(at(value, "takenBack") as unknown[]).every(
+      (stretch) =>
+        typeOf(at(stretch, "after")) === "bigint" && typeOf(at(stretch, "through")) === "bigint",
+    )
   ) {
     throw new ReplayBundleIntegrityError("malformed");
   }
@@ -268,8 +285,9 @@ export async function verifyReplayBundle(
   bytes: Uint8Array,
   options: { readonly decodeResource: DecodeResource },
 ): Promise<ReplayBundleVerification> {
-  const { manifest, birth, events } = decodeReplayBundle(bytes);
-  const sections = replayBundleSections(birth, events);
+  const bundle = decodeReplayBundle(bytes);
+  const { manifest, birth, events, takenBack } = bundle;
+  const sections = replayBundleSections(bundle);
   if (canonicalSerialize(sections) !== canonicalSerialize(manifest.sections))
     throw new ReplayBundleIntegrityError("section-hash");
   const current = snapshotCompatibility(manifest.compatibility.packContentHash);
@@ -285,11 +303,19 @@ export async function verifyReplayBundle(
     throw new ReplayBundleIntegrityError("privacy");
   const head = manifest.head.partitionSequence;
   const encoder = new TextEncoder();
+  /** How many events in play stand before a sequence. */
+  const placeOf = (sequence: bigint) =>
+    Number(
+      takenBack.reduce((place, { after, through }) => {
+        const end = through < sequence ? through : sequence - 1n;
+        return end > after ? place - (end - after) : place;
+      }, sequence - 1n),
+    );
   const rows = async (_scope: unknown, range: SequenceRange) => {
     const to = range.to === undefined || range.to > head ? head : range.to;
     const from = range.from ?? 1n;
-    const slice = from > to ? [] : events.slice(Number(from - 1n), Number(to));
-    return { head, eventBytes: slice.map((event) => encoder.encode(event)) };
+    const slice = from > to ? [] : events.slice(placeOf(from), placeOf(to + 1n));
+    return { head, eventBytes: slice.map((event) => encoder.encode(event)), takenBack };
   };
   const ports = {
     events: new JournalRangeReader(

@@ -7,7 +7,6 @@ import {
   JournalRouteNotFoundError,
   loadPartitionSnapshot,
   NO_PRIVACY_CEILING,
-  nextInPlay,
   type ProjectionReplayPorts,
   ReplayIntegrityError,
   type ReplayStart,
@@ -30,7 +29,6 @@ import {
   PostgreSqlObjectHistoryReader,
   PostgreSqlRuntimeStateReader,
   PostgreSqlSnapshotStore,
-  readTakenBack,
   withdrawnThings,
 } from "@clockgrove/persistence";
 import { replayHistory } from "./history-replay.js";
@@ -205,7 +203,6 @@ export class PostgreSqlJournalInspector {
           ? head + 1n
           : input.beforeSequence;
       const window = await history.read(authorization, partition, before);
-      const takenBack = await readTakenBack(this.client, authorization, partition);
       const replay =
         input.replayTo === undefined
           ? undefined
@@ -238,9 +235,7 @@ export class PostgreSqlJournalInspector {
           causalRootActionId: event.attribution.causalRootActionId,
           ruleFiringId: event.ruleFiringId ?? null,
           decisionTraceId: event.decisionTraceId ?? null,
-          ...(nextInPlay(event.partitionSequence, takenBack) !== event.partitionSequence && {
-            takenBack: true as const,
-          }),
+          ...(window.takenBack.has(event) && { takenBack: true as const }),
         })),
         beforeSequence: window.beforeSequence?.toString() ?? null,
         ...(replay === undefined ? {} : { replay }),

@@ -32,7 +32,7 @@ GRANT SELECT, INSERT, DELETE ON clockgrove.media_desk_items TO clockgrove_runtim
 CREATE FUNCTION clockgrove.brought_media_words(t text, w text, tl text, played_event text) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT clockgrove.played_media_words(t, w, played.event_id)
-    FROM clockgrove.journal_events AS played
+    FROM clockgrove.events AS played
     LEFT JOIN LATERAL clockgrove.public_graph_fork_cut(t, w, tl) AS cut ON cut.partition_id = played.partition_id
    WHERE (played.tenant_id, played.world_id, played.timeline_id, played.event_id) = (t, w, tl, played_event)
      AND played.event_type = 'visitor.media' AND played.privacy_class = 'public_scene'
@@ -45,7 +45,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
           CROSS JOIN LATERAL (
             SELECT visit.partition_sequence,
                    CASE WHEN visit.payload ->> 'kind' = 'left' THEN NULL ELSE visit.payload ->> 'spaceId' END AS room
-              FROM clockgrove.journal_events AS visit
+              FROM clockgrove.events AS visit
              WHERE (visit.tenant_id, visit.world_id, visit.partition_id, visit.space_id, visit.principal_id)
                  = (t, w, played.partition_id, played.space_id, m.principal_id)
                AND visit.attribution ->> 'worldMembershipId' = m.membership_id
@@ -65,7 +65,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
            FROM stood
           CROSS JOIN LATERAL (
             SELECT lift.partition_sequence, carried.room
-              FROM clockgrove.journal_events AS lift
+              FROM clockgrove.events AS lift
              CROSS JOIN LATERAL (
                SELECT max(field #>> '{1,1}') FILTER (WHERE field ->> 0 = 'fromSpaceId') AS origin,
                       max(field #>> '{1,1}') FILTER (WHERE field ->> 0 = 'spaceId') AS room

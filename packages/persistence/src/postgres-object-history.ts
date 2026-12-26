@@ -4,6 +4,7 @@ import {
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   JournalReadIntegrityError,
+  nextInPlay,
   type PartitionScope,
   type RuntimeAuthorizationContext,
   type StoredEvent,
@@ -117,7 +118,8 @@ export class PostgreSqlObjectHistoryReader {
         from: segment.from,
         to: segment.to,
       });
-      if (this.cut && BigInt(rows.length) !== segment.to - segment.from + 1n)
+      // The reader has shown that nothing in play is missing below the head, which must reach the end.
+      if (this.cut && (await reader.partitionHead(segment.scope)) < segment.to)
         throw new JournalReadIntegrityError("sequence-gap", "fork history ends before its cut");
       events.push(...rows);
     }
@@ -156,13 +158,19 @@ export class PostgreSqlObjectHistoryReader {
     authorization: RuntimeAuthorizationContext,
     scope: PartitionScope,
     beforeSequence: bigint,
-  ): Promise<{ events: readonly StoredEvent[]; beforeSequence: bigint | null }> {
+  ): Promise<{
+    events: readonly StoredEvent[];
+    /** The events an undo took back, on the timeline that each was read from. */
+    takenBack: ReadonlySet<StoredEvent>;
+    beforeSequence: bigint | null;
+  }> {
     // Implementation work bound, not a lifetime retention policy: continue through older windows.
     const windowSize = 100n;
     const to = beforeSequence - 1n;
-    if (to < 1n) return { events: [], beforeSequence: null };
+    if (to < 1n) return { events: [], takenBack: new Set(), beforeSequence: null };
     const from = to >= windowSize ? to - windowSize + 1n : 1n;
     const events: StoredEvent[] = [];
+    const takenBack = new Set<StoredEvent>();
     for (const segment of historySegments(authorization, scope, from, to, this.cut)) {
       const rows = await new PostgreSqlJournalRangeSource(
         this.client,
@@ -175,10 +183,13 @@ export class PostgreSqlObjectHistoryReader {
         if (sequence <= previous || sequence > segment.to)
           throw new TypeError("history source returned an invalid sequence");
         previous = sequence;
-        events.push(...(await this.verify(segment.scope, bytes, sequence)));
+        const read = await this.verify(segment.scope, bytes, sequence);
+        events.push(...read);
+        if (nextInPlay(sequence, rows.outOfPlay) !== sequence)
+          for (const event of read) takenBack.add(event);
       }
     }
-    return { events: events.reverse(), beforeSequence: from > 1n ? from : null };
+    return { events: events.reverse(), takenBack, beforeSequence: from > 1n ? from : null };
   }
 
   /**

@@ -5,6 +5,7 @@ import {
   type TimelineClockPolicy,
   type undoActionOf,
 } from "@clockgrove/application";
+import type { EngineKept } from "@clockgrove/domain";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 interface Answer {
@@ -15,6 +16,7 @@ interface Answer {
   readonly acts?: number;
   readonly players?: readonly string[];
   readonly facts?: readonly unknown[];
+  readonly engine?: EngineKept;
   readonly wallTime?: string;
 }
 
@@ -33,15 +35,15 @@ export async function takeBack(
     clockRunsOnItsOwn(before.clock),
   ]);
   const { answer } = rows[0] as { readonly answer: Answer };
-  const { refused, waiting, undoId, aggregate, acts, players, facts, wallTime } = answer;
+  const { refused, waiting, undoId, aggregate, acts, players, facts, engine, wallTime } = answer;
   if (refused !== undefined)
     return {
       takenBack: { refused, ...(waiting && { waiting }), ...(undoId !== undefined && { undoId }) },
     };
-  if (acts === undefined || !players || !facts || wallTime === undefined || !aggregate)
+  if (acts === undefined || !players || !facts || !engine || wallTime === undefined || !aggregate)
     throw new TypeError("PostgreSQL returned a malformed undo");
   return {
-    takenBack: { ...before, wallTime: BigInt(wallTime), acts, players, facts },
+    takenBack: { ...before, wallTime: BigInt(wallTime), acts, players, facts, engine },
     aggregate,
   };
 }

@@ -24,98 +24,96 @@ export class PostgreSqlJournalRangeSource implements JournalRangeSource {
     private readonly extent: "in-play" | "whole" = "in-play",
   ) {}
 
-  readStreamRows(scope: StreamScope, range: SequenceRange): Promise<JournalRangeRows> {
+  readStreamRows(scope: StreamScope, range: SequenceRange): Promise<ReadRows> {
     return this.read(
-      `SELECT current_sequence::text AS head FROM clockgrove.streams
+      `SELECT current_sequence::text FROM clockgrove.streams
         WHERE tenant_id = $1 AND timeline_id = $2 AND stream_id = $3`,
-      "stream_sequence",
+      // A stream's own sequences of the same stretches.
+      `SELECT min(event.stream_sequence) - 1 AS after_sequence, max(event.stream_sequence) AS through_sequence
+         FROM clockgrove.taken_back AS gone
+         JOIN clockgrove.journal_events AS event USING (tenant_id, timeline_id, partition_id)
+        WHERE gone.tenant_id = $1 AND gone.timeline_id = $2 AND event.stream_id = $3
+          AND event.partition_sequence > gone.after_sequence
+          AND event.partition_sequence <= gone.through_sequence
+        GROUP BY gone.partition_id, gone.through_sequence`,
+      "stream",
       [scope.tenantId, scope.timelineId, scope.streamId],
-      "stream_id",
       range,
     );
   }
 
-  readPartitionRows(scope: PartitionScope, range: SequenceRange): Promise<JournalRangeRows> {
+  readPartitionRows(scope: PartitionScope, range: SequenceRange): Promise<ReadRows> {
     return this.read(
-      `SELECT head_sequence::text AS head FROM clockgrove.timeline_partitions
+      `SELECT head_sequence::text FROM clockgrove.timeline_partitions
         WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
-      "partition_sequence",
+      `SELECT after_sequence, through_sequence FROM clockgrove.taken_back
+        WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
+      "partition",
       [scope.tenantId, scope.timelineId, scope.partitionId],
-      "partition_id",
       range,
     );
   }
 
+  /** One statement, so that the head, the stretches and the events are of the same moment. */
   private async read(
     headSql: string,
-    sequenceColumn: "stream_sequence" | "partition_sequence",
+    stretchesSql: string,
+    column: "stream" | "partition",
     scope: readonly [string, string, string],
-    scopeColumn: "stream_id" | "partition_id",
     range: SequenceRange,
-  ): Promise<JournalRangeRows> {
-    const [head, rows, gone] = await withClientTransaction(
+  ): Promise<ReadRows> {
+    const { rows } = await withClientTransaction(
       this.client,
       { authorization: this.authorization },
-      async () => [
-        await this.client.query(headSql, scope),
-        await this.client.query(
-          `SELECT event_bytes FROM clockgrove.${this.extent === "whole" ? "journal_events" : "events"}
-            WHERE tenant_id = $1 AND timeline_id = $2 AND ${scopeColumn} = $3
-              AND ${sequenceColumn} >= $4::bigint
-              AND ($5::bigint IS NULL OR ${sequenceColumn} <= $5::bigint)
-            ORDER BY ${sequenceColumn}`,
+      () =>
+        this.client.query(
+          `SELECT 0::bigint AS place, (${headSql}) AS head, ${stretchesJson(stretchesSql)} AS gone, NULL::bytea AS event_bytes
+           UNION ALL
+           SELECT ${column}_sequence, NULL, NULL, event_bytes
+             FROM clockgrove.${this.extent === "whole" ? "journal_events" : "events"}
+            WHERE tenant_id = $1 AND timeline_id = $2 AND ${column}_id = $3
+              AND ${column}_sequence >= $4::bigint
+              AND ($5::bigint IS NULL OR ${column}_sequence <= $5::bigint)
+            ORDER BY place`,
           [...scope, String(range.from ?? 1n), range.to === undefined ? null : String(range.to)],
         ),
-        scopeColumn === "partition_id"
-          ? await this.client.query(TAKEN_BACK_SQL, scope)
-          : // A stream's own sequences of the same stretches.
-            await this.client.query(
-              `SELECT (min(event.stream_sequence) - 1)::text AS after, max(event.stream_sequence)::text AS through
-                 FROM clockgrove.taken_back AS gone
-                 JOIN clockgrove.journal_events AS event USING (tenant_id, timeline_id, partition_id)
-                WHERE gone.tenant_id = $1 AND gone.timeline_id = $2 AND event.stream_id = $3
-                  AND event.partition_sequence > gone.after_sequence
-                  AND event.partition_sequence <= gone.through_sequence
-                GROUP BY gone.partition_id, gone.through_sequence ORDER BY min(event.stream_sequence)`,
-              scope,
-            ),
-      ],
     );
+    const [first, ...events] = rows as { readonly head: unknown; readonly gone: unknown }[];
+    const stretches = decodeStretches(first?.gone);
     return {
-      head: decodeHead(head.rows[0]),
-      eventBytes: rows.rows.map(decodeEventBytes),
-      takenBack: this.extent === "whole" ? [] : gone.rows.map(decodeStretch),
+      head: decodeHead(first),
+      eventBytes: events.map(decodeEventBytes),
+      ...(this.extent === "whole" ? { outOfPlay: stretches } : { takenBack: stretches }),
     };
   }
 }
 
-/** The stretches of a partition that are out of play, lowest first. */
-export async function readTakenBack(
-  client: PostgreSqlClient,
-  authorization: RuntimeAuthorizationContext,
-  scope: PartitionScope,
-): Promise<readonly TakenBackStretch[]> {
-  const { rows } = await withClientTransaction(client, { authorization }, () =>
-    client.query(TAKEN_BACK_SQL, [scope.tenantId, scope.timelineId, scope.partitionId]),
+/** With the whole record, the stretches of it that are out of play: their events are in the rows. */
+interface ReadRows extends JournalRangeRows {
+  readonly outOfPlay?: readonly TakenBackStretch[];
+}
+
+/** An expression for the stretches a query finds, lowest first, as `decodeStretches` reads them. */
+const stretchesJson = (sql: string) =>
+  `(SELECT coalesce(json_agg(json_build_object('after', after_sequence::text, 'through', through_sequence::text)
+      ORDER BY through_sequence), '[]') FROM (${sql}) AS stretch)`;
+
+/** The stretches of partition `$3` of timeline `$2` that are out of play, for a statement's own snapshot. */
+export const PARTITION_STRETCHES = stretchesJson(`SELECT after_sequence, through_sequence
+  FROM clockgrove.taken_back WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`);
+
+export function decodeStretches(value: unknown): readonly TakenBackStretch[] {
+  if (!Array.isArray(value)) throw new TypeError("PostgreSQL returned malformed stretches");
+  return (value as { readonly after: string; readonly through: string }[]).map(
+    ({ after, through }) => ({ after: BigInt(after), through: BigInt(through) }),
   );
-  return rows.map(decodeStretch);
 }
 
-/** The stretches of partition `$3` that are out of play, lowest first. */
-export const TAKEN_BACK_SQL = `SELECT after_sequence::text AS after, through_sequence::text AS through
-  FROM clockgrove.taken_back WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
- ORDER BY through_sequence`;
-
-export function decodeStretch(row: unknown): TakenBackStretch {
-  const { after, through } = row as { readonly after: string; readonly through: string };
-  return { after: BigInt(after), through: BigInt(through) };
-}
-
-function decodeHead(row: unknown): bigint {
-  if (row === undefined) return 0n;
-  if (typeof row !== "object" || row === null || !("head" in row) || typeof row.head !== "string") {
+/** The head; `NULL` for a stream or partition with nothing in it yet. */
+function decodeHead(row: { readonly head: unknown } | undefined): bigint {
+  if (row?.head === null) return 0n;
+  if (typeof row?.head !== "string")
     throw new TypeError("PostgreSQL returned a malformed journal head");
-  }
   return BigInt(row.head);
 }
 

@@ -34,6 +34,7 @@ const MINTED =
 
 const LIE = "I came on it like that.";
 const DONE = "We are done with that.";
+const NO = "Bettany Crake will not do that when asked.";
 /** Bettany lies about the bed, and is done with whoever tells her lie back to her. */
 const STANCES = {
   schemaVersion: 1,
@@ -297,13 +298,30 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
           code: "undo-declined",
         });
         expect((await look(friend)).undo).toBeUndefined();
-        const again = await undo(ours);
-        expect(again).toMatchObject({ code: "agreement-needed" });
-        expect(await act(friend, "undo-agree", { undoId: again.undoId })).toMatchObject({
+        const asks = await undo(ours);
+        expect(asks).toMatchObject({ code: "agreement-needed" });
+        expect(await act(friend, "undo-agree", { undoId: asks.undoId })).toMatchObject({
           status: "committed",
           undone: { acts: 3, players: [ours.personaId, friend.personaId].sort() },
         });
         expect((await look(ours)).undo).toBeUndefined();
+
+        // One who came in after the act agrees to a world that has not seen them yet, and comes in again.
+        await say(ours, "Who is there?");
+        const late = (await call("enter_world", { invitation: ours.invitation })).value;
+        const { undoId: last, waiting } = await undo(ours);
+        expect(waiting).toEqual([late.personaId]);
+        expect(await act(late, "undo-agree", { undoId: last })).toMatchObject({
+          status: "committed",
+          undone: { acts: 1, players: [ours.personaId] },
+        });
+        expect(await say(late, "Still here?")).toMatchObject({ code: "not-joined" });
+        const again = await call("enter_world", {
+          invitation: ours.invitation,
+          token: late.token,
+        });
+        expect(again.value.personaId).toBe(late.personaId);
+        expect(await say(again.value, "It is me again.")).toMatchObject({ status: "committed" });
       };
       /** Each kind of thing an act leaves in the world: all there, and then none of it. */
       const everyKind = async () => {
@@ -320,7 +338,8 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         const state = () =>
           sql(`SELECT document::text || clockgrove.read_partition_rows(tenant_id, timeline_id, partition_id)::text
             FROM clockgrove.partition_states WHERE timeline_id = '${scope.timelineId}'`);
-        const { entries } = (await call("shared_notebook", { token })).value;
+        const notebook = async () => (await call("shared_notebook", { token })).value.entries;
+        const entries = await notebook();
         const { id: gameId } = (await call("shared_games", { token })).value.playing[0];
         const { pieces } = (await look(busy)).holding;
         const [before, was] = [await world(), await state()];
@@ -350,6 +369,17 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
           "confirmation-required",
         );
         await command(scope, busy, "visitor.commons", { ...clash, confirmCommandId });
+        // Her no is an act that changed nothing: only its receipt has it, and the notebook reads it there.
+        const no = (
+          await call("shared_ask", {
+            token,
+            characterId: "wick.bettany",
+            act: "take",
+            thingId: "wick.whistle",
+          })
+        ).value.outcome;
+        expect(no).toMatchObject({ status: "refused", code: "declined", reason: NO });
+        expect((await notebook()).at(-1)).toMatchObject({ kind: "told", said: NO });
         const now = await state();
         for (const left of ["visitor-offer-", "instruction", "bed-found", "searching"])
           expect([left, was.includes(left), now.includes(left)]).toEqual([left, false, true]);
@@ -360,6 +390,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         expect(after.filter((row) => !before.includes(row))).toEqual([]);
         expect(before.filter((row) => !after.includes(row))).toEqual([]);
         expect((await look(busy)).holding.pieces).toEqual(pieces);
+        expect(await notebook()).toEqual(entries);
         // She has not been told, and is not done with them: a closed conversation leaves its thread free.
         expect(await talk("What of the bed?")).toBe(LIE);
       };
@@ -521,7 +552,19 @@ it("lets no answer still coming into the world gone back to", async ({ onTestFin
           WHERE timeline_id = '${mine.scope.timelineId}') AS all_of_it WHERE held ~ 'the late one'`;
         expect(await sql(known)).toBe("0");
         // The late answer was no act: the next undo takes back this last Talk.
-        expect(await undo(mine)).toMatchObject({ status: "committed", undone: { acts: 1 } });
+        // What her answer cost stays spent, is recorded, and is told.
+        const back = await undo(mine);
+        expect(back).toMatchObject({ status: "committed", undone: { acts: 1 } });
+        const [cost, ...more] = back.undone.kept;
+        expect(more).toEqual([]);
+        const calls = Number(/^what (\d+) model calls? cost$/u.exec(cost)?.[1]);
+        expect(calls).toBeGreaterThan(0);
+        expect(back.text).toBe(`Taken back. Kept all the same: ${cost}.`);
+        expect(
+          await sql(`SELECT payload #> '{fact,engine}' FROM clockgrove.events
+            WHERE timeline_id = '${mine.scope.timelineId}' AND payload #>> '{fact,action}' = 'undone'
+            ORDER BY partition_sequence DESC LIMIT 1`),
+        ).toBe(`{"sent": 0, "modelCalls": ${calls}}`);
         expect(await inPlay()).not.toContain("How are the plots?");
         expect(await inPlay()).toContain("Good morning, all.");
       }

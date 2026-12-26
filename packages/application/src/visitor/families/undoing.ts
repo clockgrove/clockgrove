@@ -2,7 +2,6 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   applyKeptPoints,
   createWorldState,
-  type KeptPoints,
   keptThroughUndo,
   type UndoneFact,
   undoneFactOf,
@@ -56,13 +55,15 @@ export function undoActionOf(type: string, payload: unknown): UndoAction | undef
   );
 }
 
-/** What was kept, in words for the player. */
-const told = (act: VisitorAct, kept: readonly KeptPoints[]) =>
-  kept.map(({ gameId, points, worth }) => {
-    const game = act.state.games?.open.find((one) => one.gameId === gameId)?.game;
+/** What was kept, in words for the player: the pack's points, then what the engine spent and sent. */
+const told = (act: VisitorAct, { kept, engine: { modelCalls, sent } }: UndoneFact) => [
+  ...kept.map(({ game, points, worth }) => {
     const name = act.policy.games?.find(({ id }) => id === game)?.score?.name ?? "score";
     return `${points}: ${worth} on ${name}`;
-  });
+  }),
+  ...(modelCalls > 0 ? [`what ${modelCalls} model call${modelCalls === 1 ? "" : "s"} cost`] : []),
+  ...(sent > 0 ? [`${sent} thing${sent === 1 ? "" : "s"} already done outside the world`] : []),
+];
 
 export const undoingFamily: VisitorFamily<"undoing"> = {
   id: "undoing",
@@ -93,7 +94,8 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
       };
     }
     const kept = keptThroughUndo(act.policy.games, state.games, back.facts);
-    const fact: UndoneFact = { action: "undone", acts: back.acts, players: back.players, kept };
+    const { acts, players, engine } = back;
+    const fact: UndoneFact = { action: "undone", acts, players, kept, engine };
     const next = createWorldState({
       ...applyKeptPoints(state, kept),
       revision: back.revision + 1n,
@@ -114,7 +116,7 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
       {
         changed: next,
         clockPolicy,
-        receipt: { undone: { acts: back.acts, players: back.players, kept: told(act, kept) } },
+        receipt: { undone: { acts, players, kept: told(act, fact) } },
       },
     );
     // Time goes on from the moment the world went back to.
