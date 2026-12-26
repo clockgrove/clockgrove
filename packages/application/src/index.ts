@@ -106,6 +106,7 @@ export { visitorActsDone } from "./visitor/deeds.js";
 export * from "./visitor/events.js";
 export { commonsReceipt } from "./visitor/facts.js";
 export * from "./visitor/families.list.js";
+export * from "./visitor/media-search.js";
 export {
   publicVisitorInventory,
   type VisitorHoldings,
