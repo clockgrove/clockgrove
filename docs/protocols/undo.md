@@ -114,8 +114,8 @@ within the stretch they were set aside in.
 
 **Follows by being derived or cut.** `snapshots` and `snapshot_cognition` that hold taken-back events are
 deleted, `retrieval_cache` is emptied, the thread in `channel_bindings` of a closed conversation is
-freed for the next one, and an `event_dispatches` row still waiting is settled. So are the `waiting_acts`
-sent since the point, whoever sent them.
+freed for the next one, the old one getting a new name, and an `event_dispatches` row still waiting is
+settled. So are the `waiting_acts` sent since the point, whoever sent them.
 A photo or recording whose arrival was taken back leaves the search index at the next check (`media_search_items`).
 `timeline_partitions` and `streams` hold the head, which only grows; `member_feed_cursors` is a place in
 it. A place's memory of its state is dropped when the line moves on.

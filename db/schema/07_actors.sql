@@ -1309,11 +1309,11 @@ CREATE INDEX run_steps_command ON clockgrove.run_steps USING btree (tenant_id, c
 
 CREATE INDEX run_steps_output_message ON clockgrove.run_steps USING btree (tenant_id, session_id, output_message_id) WHERE (output_message_id IS NOT NULL);
 
-CREATE TRIGGER actor_activation_policies_no_delete BEFORE DELETE OR TRUNCATE ON clockgrove.actor_activation_policies FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER actor_activation_policies_no_delete BEFORE DELETE OR TRUNCATE ON clockgrove.actor_activation_policies FOR EACH STATEMENT WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER actor_activations_bound BEFORE INSERT ON clockgrove.actor_activations FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_actor_activation();
 
-CREATE TRIGGER actor_activations_no_delete BEFORE DELETE OR TRUNCATE ON clockgrove.actor_activations FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER actor_activations_no_delete BEFORE DELETE OR TRUNCATE ON clockgrove.actor_activations FOR EACH STATEMENT WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER actor_activations_session BEFORE UPDATE ON clockgrove.actor_activations FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_activation_session();
 

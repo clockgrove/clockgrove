@@ -108,7 +108,7 @@ import {
   type TalkRunStart,
 } from "./postgres-runs.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
-import { talkTakenBack } from "./postgres-undo.js";
+import { conversationTakenBack, holdConversationInPlay, talkTakenBack } from "./postgres-undo.js";
 import { worldOfferOf } from "./postgres-usage-admission.js";
 import { worldMode, worldModeRefusesActions } from "./postgres-world-modes.js";
 
@@ -613,12 +613,6 @@ export class PostgreSqlConversationStore implements ConversationStore {
     sessionId: string,
     archived: boolean,
   ): Promise<ConversationSession> {
-    // What was said in one that an undo closed is out of play: opened again, it would be heard again.
-    if (
-      !archived &&
-      (await this.transaction(participant, () => this.takenBack({ scope, sessionId })))
-    )
-      throw new ConversationRefusedError("conversation_not_active");
     return this.update(
       participant,
       scope,
@@ -626,6 +620,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
       "state = $5",
       archived ? "archived" : "active",
       "AND state IN ('active', 'archived')",
+      // What was said in one that an undo closed is out of play: opened again, it would be heard again.
+      archived ? undefined : () => holdConversationInPlay(this.client, { ...scope, sessionId }),
     );
   }
 
@@ -2265,20 +2261,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const row = found.rows[0] as Row | undefined;
     if (row === undefined || row.state === "deleted")
       throw new ConversationRefusedError("conversation_not_found");
-    if (row.state === "locked" || row.living !== true || (await this.takenBack(fiber)))
+    if (
+      row.state === "locked" ||
+      row.living !== true ||
+      (await conversationTakenBack(this.client, { ...fiber.scope, sessionId: fiber.sessionId }))
+    )
       throw new ConversationRefusedError("conversation_not_active");
-  }
-
-  /** Whether an undo closed this conversation, archived by its participant before or not. */
-  private async takenBack(at: {
-    readonly scope: BrowserScope;
-    readonly sessionId: string;
-  }): Promise<boolean> {
-    const { rows } = await this.client.query(
-      "SELECT clockgrove.conversation_taken_back($1, $2, $3) AS gone",
-      [at.scope.tenantId, at.scope.timelineId, at.sessionId],
-    );
-    return (rows[0] as { readonly gone: boolean }).gone;
   }
 
   /** The fiber's current row, locked for this transaction. */
@@ -3367,8 +3355,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
     assignment: string,
     value: string,
     condition = "",
+    first?: () => Promise<void>,
   ): Promise<ConversationSession> {
     const row = await this.transaction(participant, async () => {
+      await first?.();
       const updated = await this.client.query(
         `UPDATE clockgrove.conversation_sessions
             SET ${assignment}, updated_at = statement_timestamp()

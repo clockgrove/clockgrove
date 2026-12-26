@@ -1,4 +1,5 @@
 import {
+  ConversationRefusedError,
   clockRunsOnItsOwn,
   type RuntimeAuthorizationContext,
   type TakenBack,
@@ -59,6 +60,38 @@ export async function talkTakenBack(
     part,
   ]);
   return (rows[0] as { readonly gone: boolean }).gone;
+}
+
+/** A conversation, by the timeline it is on. */
+interface ConversationKey {
+  readonly tenantId: string;
+  readonly timelineId: string;
+  readonly sessionId: string;
+}
+
+/** Whether an undo closed this conversation of the caller's, archived by its participant before or not. */
+export async function conversationTakenBack(
+  client: PostgreSqlClient,
+  { tenantId, timelineId, sessionId }: ConversationKey,
+): Promise<boolean> {
+  const { rows } = await client.query(
+    "SELECT clockgrove.conversation_taken_back($1, $2, $3) AS gone",
+    [tenantId, timelineId, sessionId],
+  );
+  return (rows[0] as { readonly gone: boolean }).gone;
+}
+
+/**
+ * Refuses what a conversation that an undo closed still asks for, and holds off any undo until the caller's
+ * transaction ends. Ask in the transaction that writes, before it locks a row: an undo takes this lock first.
+ */
+export async function holdConversationInPlay(
+  client: PostgreSqlClient,
+  key: ConversationKey,
+): Promise<void> {
+  await client.query("SELECT clockgrove.hold_line($1, $2)", [key.tenantId, key.timelineId]);
+  if (await conversationTakenBack(client, key))
+    throw new ConversationRefusedError("conversation_not_active");
 }
 
 /**

@@ -895,14 +895,15 @@ BEGIN
      AND NOT EXISTS (SELECT FROM unnest(firsts) AS u WHERE u.store = 'conversation_sessions' AND u.row_key ->> 'session_id' = s.session_id));
 
   -- A conversation it reaches into is over; its words stay where they are, marked by their entry here.
-  -- Its thread goes by the session's own name from now on, so that the next Talk there opens another.
+  -- Its thread goes by a new name from now on, so that the next Talk there opens another. A caller may have given
+  -- any name to a thread, a session's id too, so this one is made here.
   -- One its player had archived already is marked too, when words in it are taken back or still being answered.
   WITH ended AS (UPDATE clockgrove.conversation_sessions s SET state = 'archived', updated_at = statement_timestamp()
       FROM unnest(firsts) AS f WHERE f.store = 'conversation_sessions' AND (s.tenant_id, s.session_id) = (t, f.row_key ->> 'session_id')
        AND (s.state = 'active' OR s.state = 'archived' AND (s.session_id = ANY (answering)
          OR s.message_count > coalesce((f.was ->> 'message_count')::bigint, 0)))
       RETURNING s.session_id, coalesce((f.was ->> 'message_count')::bigint, 0) AS said),
-    freed AS (UPDATE clockgrove.channel_bindings b SET thread_id = b.session_id FROM ended e WHERE (b.tenant_id, b.session_id) = (t, e.session_id))
+    freed AS (UPDATE clockgrove.channel_bindings b SET thread_id = 'taken-back:' || gen_random_uuid() FROM ended e WHERE (b.tenant_id, b.session_id) = (t, e.session_id))
   INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line)
     SELECT t, line.world_id, tl, 'conversation_sessions', jsonb_build_object('session_id', e.session_id, 'after_message', e.said), line.line FROM ended e;
 
@@ -1033,11 +1034,12 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.talk_taken_back(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.talk_taken_back(text,text) TO clockgrove_runtime;
 
--- Whether an undo ended this conversation: it is not opened again, and no turn there does anything more.
+-- Whether an undo ended this conversation: it is not opened again, and no turn there does anything more. Only its
+-- participants are told, so to anyone else it is like one that never was.
 CREATE FUNCTION clockgrove.conversation_taken_back(t text, tl text, s text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
-  SELECT clockgrove.has_runtime_context(t) AND EXISTS (SELECT FROM clockgrove.taken_back_rows gone
-    WHERE (gone.tenant_id, gone.timeline_id, gone.store) = (t, tl, 'conversation_sessions') AND gone.held ->> 'session_id' = s)
+  SELECT clockgrove.runtime_can_access(t, 'conversation') AND clockgrove.runtime_conversation_participant(t, s)
+    AND EXISTS (SELECT FROM clockgrove.taken_back_rows gone WHERE (gone.tenant_id, gone.timeline_id, gone.store) = (t, tl, 'conversation_sessions') AND gone.held ->> 'session_id' = s)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.conversation_taken_back(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.conversation_taken_back(text,text,text) TO clockgrove_runtime;

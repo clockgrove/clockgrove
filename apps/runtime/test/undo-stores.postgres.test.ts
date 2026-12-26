@@ -6,12 +6,18 @@
 //  a post of it was delivered, registered address or none. A preview starts from the rules in play, and a prompt read before
 //  an undo is read again. A turn is part of the words it answers only as the record shows. An undo runs nothing of its
 //  caller's as the schema's owner, drops what anyone sent after the act, and counts what went outside the world since.
-//  A turn it takes back does nothing more in a conversation its player had archived, which is not opened again.
+//  A turn it takes back does nothing more in a conversation its player had archived, which is not opened again, also when both
+//  are asked for at once, and which nobody else learns of. Its thread is freed whatever other threads are called.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { ConversationParticipant } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
-import { type PostgreSqlArtifactStore, PostgreSqlConversationStore } from "@clockgrove/persistence";
+import {
+  PostgreSqlActivations,
+  type PostgreSqlArtifactStore,
+  type PostgreSqlClient,
+  PostgreSqlConversationStore,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
@@ -49,7 +55,7 @@ it("names what an undo does with every store of a world", async () => {
     expect(
       await names(`SELECT coalesce(string_agg(tgrelid::regclass || '.' || tgname, ' '), 'none') AS name FROM pg_trigger
         WHERE tgrelid IN (SELECT ('clockgrove.' || store)::regclass FROM clockgrove.undo_stores())
-          AND NOT tgisinternal AND tgtype & 32 = 0 AND pg_get_triggerdef(oid) NOT LIKE '%NOT clockgrove.taking_back()%'`),
+          AND NOT tgisinternal AND tgtype & 28 <> 0 AND pg_get_triggerdef(oid) NOT LIKE '%NOT clockgrove.taking_back()%'`),
     ).toEqual(["none"]);
 
     await database.applySqlFile(fixture.tools, fixture.environment, "tests/database/seed.sql");
@@ -296,6 +302,11 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
     await waiting("before", "principal-a2");
     const thing = "clockgrove.partition_state_rows WHERE timeline_id = 'timeline-a'";
     const was = await sql(`SELECT value FROM ${thing}`);
+    const plan = (actor: string, ...ids: string[]) =>
+      sql(`INSERT INTO clockgrove.actor_activation_policies (tenant_id, world_id, timeline_id, space_id, actor_id, principal_id, configurations)
+        VALUES (${at}, 'space-a', '${actor}', 'principal-a',
+          '${JSON.stringify(ids.map((id) => ({ id, kind: "scheduled_intention", origin: "actor" })))}')`);
+    await plan("keeper", "kept", "cancelled");
     // An act before it: a turn still being answered, in a conversation archived meanwhile. So is one with no turn.
     await sql(`INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
         SELECT 'tenant-a', s, 'principal-a', 'persona-a' FROM unnest(ARRAY['shelved', 'quiet']) AS s;
@@ -357,11 +368,12 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
     expect(anew).not.toBe(`rule-firing:${"b".repeat(64)}`);
     expect(firings).toEqual([early, command(early), "rejected", anew, command(anew)]);
 
-    // What the late turn would do of a guide, asked as someone else, so that only an undo's answer differs.
+    // What the late turn would do of a guide it never proposed to share.
     const share = async () =>
       JSON.parse(
         (
-          await sql(`SET app.tenant_id = 'tenant-a'; SET app.principal_id = 'system:world:world-a';
+          await sql(`SET app.tenant_id = 'tenant-a'; SET app.principal_id = 'principal-a';
+          SET app.privacy_ceiling = '{"version": 1, "allowedCategories": ["conversation"]}';
           SELECT clockgrove.execute_field_guide_operation(${at}, 'space-a', 'keeper', 'shelved', 'late',
             '{"capability": "guide.read"}', '', '', '{}', '')`)
         )
@@ -369,28 +381,80 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
           .at(-1) ?? "",
       ).refused;
     // That undo went back to after the turn began, and left it be.
-    expect(await share()).toBe("not_granted");
-    await sql(`SET ROLE clockgrove_runtime; SET app.tenant_id = 'tenant-a'; SET app.principal_id = 'principal-a';
-      SET app.journal_command = '${JSON.stringify(opened)}'; SELECT clockgrove.take_back('{"kind": "undo"}', false)`);
-    expect(await share()).toBe("conversation_not_active");
+    expect(await share()).toBe("proposal_mismatch");
     const participant: ConversationParticipant = {
       tenantId: decodeOpaqueId("tenant-a", "TenantId"),
       principalId: decodeOpaqueId("principal-a", "PrincipalId"),
       personaId: decodeOpaqueId("persona-a", "WorldPersonaId"),
       privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["conversation"] }),
     };
-    const [tenantId, worldId, timelineId, spaceId] = [
-      "tenant-a",
-      "world-a",
-      "timeline-a",
-      "space-a",
-    ];
-    const scope = decodeBrowserScope({ tenantId, worldId, timelineId, spaceId });
+    const scope = decodeBrowserScope({
+      ...{ tenantId: "tenant-a", worldId: "world-a" },
+      ...{ timelineId: "timeline-a", spaceId: "space-a" },
+    });
+    // Its thread has a name, and the other's is called by its id. Another character first plans something since.
+    await sql(`INSERT INTO clockgrove.channel_bindings (tenant_id, world_id, timeline_id, principal_id, session_id, channel, thread_id)
+      VALUES (${at}, 'principal-a', 'shelved', 'default', 'named'), (${at}, 'principal-a', 'quiet', 'default', 'shelved')`);
+    await plan("baker", "since");
+    const undo = () =>
+      sql(`SET ROLE clockgrove_runtime; SET app.tenant_id = 'tenant-a'; SET app.principal_id = 'principal-a';
+        SET app.journal_command = '${JSON.stringify(opened)}'; SELECT clockgrove.take_back('{"kind": "undo"}', false)`);
     await withClient(fixture.environment, async (client) => {
-      const store = new PostgreSqlConversationStore(client, {} as PostgreSqlArtifactStore);
-      const open = (id: string) => store.archive(participant, scope, id, false);
-      await expect(open("shelved")).rejects.toMatchObject({ code: "conversation_not_active" });
-      expect(await open("quiet")).toMatchObject({ state: "active" });
+      const reopen = (id: string, who = participant, through: PostgreSqlClient = client) =>
+        new PostgreSqlConversationStore(through, {} as PostgreSqlArtifactStore).archive(
+          who,
+          scope,
+          id,
+          false,
+        );
+      // The undo comes as soon as the reopening lets it: with the whole of it done, never between its check and its write.
+      let undone: Promise<string> | undefined;
+      await reopen("shelved", participant, {
+        query: async (text, values) => {
+          const result = await client.query(text, values);
+          if (text === "COMMIT") await (undone ??= undo());
+          return result;
+        },
+      });
+      expect(JSON.parse((await undone)?.split("\n").at(-1) ?? "")).toMatchObject({ acts: 1 });
+      expect(
+        await sql(`SELECT string_agg(session_id || ' ' || state || ' ' || (thread_id IN ('named', 'shelved')), ', ' ORDER BY session_id)
+          FROM clockgrove.conversation_sessions JOIN clockgrove.channel_bindings USING (tenant_id, session_id)
+          WHERE session_id IN ('shelved', 'quiet')`),
+      ).toBe("quiet archived true, shelved archived false");
+      expect(await share()).toBe("conversation_not_active");
+      await expect(reopen("shelved")).rejects.toMatchObject({ code: "conversation_not_active" });
+      // Who was not in it, or may not read conversations, hears what they would of one that never was.
+      const other = {
+        ...participant,
+        principalId: decodeOpaqueId("principal-a2", "PrincipalId"),
+      };
+      const privacyCeiling = decodePrivacyCeiling({
+        version: 1,
+        allowedCategories: ["public_scene"],
+      });
+      for (const who of [other, { ...participant, privacyCeiling }])
+        for (const id of ["shelved", "never"])
+          await expect(reopen(id, who)).rejects.toMatchObject({ code: "conversation_not_found" });
+      expect(await reopen("quiet")).toMatchObject({ state: "active" });
+      // Past every check before it, a late turn still cancels nothing, and one that is in play does.
+      const cancel = (id: string, session: string) =>
+        new PostgreSqlActivations(client).actorRemove(
+          { scope, participant, actorId: "keeper" } as Parameters<
+            PostgreSqlActivations["actorRemove"]
+          >[0],
+          id,
+          "scheduled_intention",
+          session,
+        );
+      await expect(cancel("kept", "shelved")).rejects.toMatchObject({
+        code: "conversation_not_active",
+      });
+      expect(await cancel("cancelled", "quiet")).toBe("removed");
+      expect(
+        await sql(`SELECT string_agg(actor_id || ' ' || jsonb_path_query_array(configurations, '$.id'), ', ')
+          FROM clockgrove.actor_activation_policies WHERE timeline_id = 'timeline-a'`),
+      ).toBe('keeper ["kept"]');
     });
   });
 }, 60_000);
