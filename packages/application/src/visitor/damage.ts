@@ -6,6 +6,7 @@ import {
   type DamageLight,
   replayDamage,
   type VisitorMap,
+  type VisitorSenses,
   visitorDark,
 } from "@clockgrove/kernel";
 
@@ -33,6 +34,7 @@ export function damageNotices(
   before: WorldState,
   after: WorldState,
   changes: readonly DamageChange[],
+  senses: VisitorSenses,
 ): DamageNotice[] {
   return changes.flatMap((change) => {
     if (change.to !== "fallen" && change.to !== "broken") return [];
@@ -54,8 +56,8 @@ export function damageNotices(
           ...(containment && { containment }),
         }),
         origin,
-        originLit: !visitorDark(map, origin, before),
-        lit: !visitorDark(map, change.spaceId, after),
+        originLit: !visitorDark(map, origin, before, senses),
+        lit: !visitorDark(map, change.spaceId, after, senses),
       },
     ];
   });

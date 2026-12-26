@@ -205,7 +205,7 @@ it.each(["lift", "standing lift", "ask", "strike"])(
   },
 );
 
-it("keeps a brace over a distant support until the support is removed", async () => {
+async function atGalleryDoor() {
   const objectId = "beacon.hammer";
   const world = await living(
     await chairSource({
@@ -220,18 +220,43 @@ it("keeps a brace over a distant support until the support is removed", async ()
   await world.join("bo");
   await world.play(["ada", chairInputs[0]]);
   await world.act("ada", "visitor.move", { exit: "north" });
-  const brace = await world.act("ada", "visitor.brace", { objectId, exit: "south" });
+  const brace = () => world.act("ada", "visitor.brace", { objectId, exit: "south" });
+  const lift = () =>
+    world.act("bo", "visitor.mobility", {
+      action: { kind: "pickup", objectId: "beacon.chair" },
+    });
+  return { world, objectId, brace, lift };
+}
+
+it("keeps a brace over a distant support until the support is removed", async () => {
+  const { world, objectId, brace: set, lift } = await atGalleryDoor();
+  const brace = await set();
   expect(brace.refusal).toBeUndefined();
   expect(world.thing(objectId)?.spaceId).toBe("beacon.gallery");
   expect(world.state().fastenings?.braces).toEqual([
     { objectId, spaceId: "beacon.gallery", exit: "south" },
   ]);
-  const lifted = await world.act("bo", "visitor.mobility", {
-    action: { kind: "pickup", objectId: "beacon.chair" },
-  });
+  const lifted = await lift();
   expect(lifted.refusal).toBeUndefined();
   expect(world.thing(objectId)?.spaceId).toBe("beacon.hall");
   expect(world.state().fastenings?.braces).toEqual([]);
+});
+
+it("leaves both ways open when the hammer falls during bracing", async () => {
+  const { world, objectId, brace, lift } = await atGalleryDoor();
+  expect((await lift()).refusal).toBeUndefined();
+  const result = await brace();
+  expect(result.refusal).toBeUndefined();
+  expect(result.events[0]!.payload).not.toHaveProperty("bracedAt");
+  expect(result.events[1]!.payload).toMatchObject({
+    notice: { change: { objectId, to: "fallen", cause: result.events[0]!.eventId } },
+  });
+  expect(result).toMatchObject({ fallen: true });
+  expect(result).not.toHaveProperty("fastening");
+  expect(world.thing(objectId)?.spaceId).toBe("beacon.hall");
+  expect(world.state().fastenings?.braces ?? []).toEqual([]);
+  expect((await world.act("ada", "visitor.move", { exit: "south" })).refusal).toBeUndefined();
+  expect((await world.act("bo", "visitor.move", { exit: "north" })).refusal).toBeUndefined();
 });
 
 it("refuses to spend a nailed chair on a repair", async () => {

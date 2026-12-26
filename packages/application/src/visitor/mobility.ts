@@ -8,6 +8,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   bracesAfter,
+  canBraceAt,
   createWorldState,
   goneTo,
   type Holder,
@@ -39,6 +40,7 @@ import {
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
+import { holderFacts } from "./bodies.js";
 import { causedEvents } from "./causing.js";
 import { applyDamage, type DamageNotice, damageNotices, recordedDamage } from "./damage.js";
 import { actsOfMove, perceivingActs, type RecordedActs } from "./deeds.js";
@@ -188,7 +190,7 @@ export function movePossessions(
   if (settled && !settled.ok) return { ...settled, evidence };
   const effects = settled?.effects;
   const next = createWorldState({ ...(settled ?? result).state, revision: state.revision + 1n });
-  const notices = effects ? damageNotices(policy, state, next, effects.changes) : [];
+  const notices = effects ? damageNotices(policy, state, next, effects.changes, senses) : [];
   const broken =
     resolved.kind === "drop" &&
     notices.find(({ change }) => change.objectId === resolved.objectId && change.to === "broken");
@@ -350,17 +352,32 @@ export function moveThing(
   const moved = movePossessions(act, held, action);
   if (!moved.ok) return refusedMovement(moved);
   const acts = actsOfMove({ ...act, after: moved.next }, held, action);
+  // Holder facts are applied from the journal after movement. Check the released thing.
+  const braced =
+    bracedAt !== undefined &&
+    !moved.payload.prior &&
+    canBraceAt(
+      holderFacts(moved.next, action.objectId, null),
+      action.objectId,
+      moved.payload.spaceId,
+    );
+  const fell =
+    bracedAt !== undefined &&
+    moved.notices?.some(
+      ({ change }) => change.objectId === action.objectId && change.to === "fallen",
+    );
   const movement = {
     ...moved,
     payload: {
       ...moved.payload,
       ...acts,
-      ...(bracedAt !== undefined && !moved.payload.prior && { bracedAt }),
+      ...(braced && { bracedAt }),
     },
   };
   const append = act.append(VISITOR_TRANSITION, null, {
     movement,
     ...(moved.notices && { notices: moved.notices }),
+    ...(fell && { receipt: { fallen: true } }),
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
   });
   return moved.notices?.length
@@ -428,7 +445,7 @@ export function afterSupportChange(
   );
   if (!result.ok) return result;
   if (!result.changes.length) return unchanged;
-  const notices = damageNotices(map, act.state, result.state, result.changes);
+  const notices = damageNotices(map, act.state, result.state, result.changes, act.senses);
   notices[0] = { ...notices[0]!, cascade: recordedDamage(result.effects) };
   return { ok: true, state: result.state, notices } as const;
 }

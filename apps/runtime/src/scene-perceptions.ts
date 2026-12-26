@@ -1440,13 +1440,15 @@ export async function readScenePerceptions(
       const sides =
         notice && prior
           ? [
-              { state: prior, room: notice.origin, lit: notice.originLit },
-              ...(notice.change.to === "fallen" && notice.origin !== actedAt
+              ...(notice.change.to !== "fallen" || notice.origin !== actedAt
+                ? [{ state: prior, room: notice.origin, lit: notice.originLit }]
+                : []),
+              ...(notice.change.to === "fallen"
                 ? [{ state: at, room: actedAt, lit: notice.lit }]
                 : []),
             ]
           : [{ state: at, room: actedAt, lit: false }];
-      const sight = notice && !dark && (await sees());
+      const sight = notice && (await sees());
       const candidates = sides.flatMap(({ state, room, lit }) =>
         (["sight", "sound"] as const).flatMap((modality) => {
           if (modality === "sight" && !(sight && lit)) return [];
@@ -1455,7 +1457,8 @@ export async function readScenePerceptions(
             { eventId, commandId, targetId, spaceId: room, modality },
             policy,
             anchor,
-            visitor,
+            // Anonymous damage sight uses the recorded light, not the room after the fall.
+            modality === "sight" ? undefined : visitor,
           );
           return result ? [result] : [];
         }),

@@ -159,7 +159,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
     };
     const append = worked(act, person).append(VISITOR_USE, payload, {
       changed: next,
-      notices: damageNotices(map, act.state, next, result.changes),
+      notices: damageNotices(map, act.state, next, result.changes, act.senses),
       settlement: { ...settling(act), action: { kind: "use", after: next } },
     });
     return act.perceiveEvents(next, append);
