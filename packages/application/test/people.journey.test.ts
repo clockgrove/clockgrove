@@ -451,6 +451,37 @@ it("keeps a body live, removes it from play or follows a named friend under the 
   }
 });
 
+it("keeps following after a rousing event while stepped out", async () => {
+  const world = await living((policy) => ({
+    ...lifting(policy),
+    steppedOutBody: "follow",
+    rousing: [{ event: "lift.asked", text: "Someone needs help." }],
+  }), CARRIED);
+  await world.join("ada");
+  await world.join("bo");
+  world.stepOut("ada");
+  expect((await world.play(LIFT_PLAYTEST.ask)).types).toEqual(["lift.asked"]);
+  await world.play(LIFT_PLAYTEST.north);
+  expect(world.body("bo")?.spaceId).toBe("beacon.gallery");
+});
+
+it("steps out live when no leader is named or the leader has left the room", async () => {
+  const world = await living((policy) => ({ ...lifting(policy), steppedOutBody: "follow" }), CARRIED);
+  await world.join("bo");
+  world.stepOut();
+  expect(world.body("bo")?.steppedOut).toEqual({ mode: "live", cause: "departure" });
+  world.back();
+  await world.join("ada");
+  await world.play(LIFT_PLAYTEST.north);
+  expect(world.body("ada")?.spaceId).toBe("beacon.gallery");
+  world.stepOut("ada");
+  expect(world.body("bo")?.steppedOut).toEqual({ mode: "live", cause: "departure" });
+  expect(world.body("bo")?.standing).toBeUndefined();
+  world.back();
+  expect(world.body("bo")?.steppedOut).toBeUndefined();
+  expect(world.body("bo")?.spaceId).toBe("beacon.hall");
+});
+
 it("plays the recorded lift on the living path: two carry a chest as one until either lets go", async () => {
   const play = LIFT_PLAYTEST;
   const world = await living(lifting, CARRIED);
