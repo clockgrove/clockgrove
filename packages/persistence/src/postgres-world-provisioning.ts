@@ -132,6 +132,7 @@ function sectionName(value: string): BirthSectionName {
     value === "boundaryExchanges" ||
     value === "surfaces" ||
     value === "structuralRelationships" ||
+    value === "structure" ||
     value === "plots" ||
     value === "claims" ||
     value === "trades"

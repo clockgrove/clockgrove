@@ -1,5 +1,6 @@
 import {
   AuthorizationRefusedError,
+  beforeDamage,
   broughtNeedsLight,
   type CanonicalNode,
   CLOCK_POLICY_CHANGED,
@@ -39,6 +40,7 @@ import type {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   characterHolder,
+  clashOf,
   decodeHoldingFact,
   fixedPoint,
   type Holder,
@@ -115,6 +117,7 @@ import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "
 import { type ReplayBudget, sceneHistory } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
+import { describeTradeLapse, tradeSideWords } from "./scene-trades.js";
 import { behaviorPolicyOf } from "./visitors.js";
 import {
   assertWorldCommandContext,
@@ -1123,7 +1126,11 @@ export async function readScenePerceptions(
         dark: !!dark,
       }).get(observerId);
       if (!impression) continue;
-      const { modality, detailLevel, reasonCode, cues } = impression;
+      const { modality, detailLevel, reasonCode, cues, waterLevels } = impression;
+      const words = [
+        ...cues.map((cue) => elementDescriptions[cue]),
+        ...waterLevels.map((reading) => reading.description),
+      ].join(" ");
       await emit(event.partitionSequence, event, modality, {
         protocolVersion: 1,
         type: "perception",
@@ -1134,9 +1141,12 @@ export async function readScenePerceptions(
         resolverVersion: RESOLVER_VERSION,
         reasonCode,
         detailLevel,
+        ...(waterLevels.length && { waterLevels }),
         description:
           detailLevel === "full"
-            ? cues.map((cue) => elementDescriptions[cue]).join(" ")
+            ? words.length <= 4096
+              ? words
+              : "The water is at level " + waterLevels[0]!.level + "."
             : describePerception(visitors, {
                 type: event.type,
                 modality,
@@ -1149,19 +1159,32 @@ export async function readScenePerceptions(
     if (event.type === VISITOR_COMMONS) {
       // An ending is told aloud where its game was played; its own players hear it like anyone there.
       const ending = gameEndingOf(event.payload);
-      if (!ending?.spaces.includes(spaceId)) continue;
-      if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sound")) continue;
-      await emit(event.partitionSequence, event, "game", {
+      const clash = clashOf(event.payload);
+      const description =
+        clash?.spaceId === spaceId
+          ? clash.says
+          : ending?.spaces.includes(spaceId)
+            ? ending.says
+            : undefined;
+      if (!description) continue;
+      // A clash can also be seen where the sound does not reach.
+      const heard = !policy || perceivesVisitor(at, policy, anchor, event.eventId, "sound");
+      if (
+        !heard &&
+        (!clash || dark || !perceivesVisitor(at, policy, anchor, event.eventId, "sight"))
+      )
+        continue;
+      await emit(event.partitionSequence, event, clash ? "clash" : "game", {
         protocolVersion: 1,
         type: "perception",
         cursor: position(event.partitionSequence),
-        resolverVersion: "visitor-game@1",
+        resolverVersion: clash ? "visitor-clash@1" : "visitor-game@1",
         reasonCode: "space-contents",
-        modality: "sound",
+        modality: heard ? "sound" : "sight",
         simulationTime: event.simulationTime,
         spaceId,
         detailLevel: "full",
-        description: ending.says,
+        description,
       });
       continue;
     }
@@ -1509,6 +1532,31 @@ export async function readScenePerceptions(
       );
       continue;
     }
+    if (kernelEvent?.type === "trade.lapsed") {
+      const map = visitors ?? visitor?.policy;
+      const behavior = behaviorPolicyOf(resources.map(({ value }) => value));
+      const description = describeTradeLapse(kernelEvent.payload, personaId, (side) =>
+        tradeSideWords(side, behavior, (id) => {
+          const item = map?.entities.find((one) => one.id === id);
+          const shown = item && visitorItem(map!, visitor, item, true);
+          return shown && ("article" in shown ? `${shown.article} ${shown.name}` : shown.name);
+        }),
+      );
+      if (description === undefined) continue;
+      await emit(event.partitionSequence, event, "trade", {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "trade-lapse@1",
+        reasonCode: "direct-target",
+        modality: "social",
+        simulationTime: event.simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description,
+      });
+      continue;
+    }
     if (kernelEvent?.type === "claim.lapsed") {
       // Seen by whoever is there: at the plot or thing, or in the room itself, as a visitor would be.
       const { payload } = kernelEvent;
@@ -1561,13 +1609,35 @@ export async function readScenePerceptions(
       if (!act || own) continue;
       const { eventId, commandId, partitionSequence } = event;
       const { targetId, spaceId: actedAt } = act;
-      const heard = resolveAnchoredPerception(
-        at,
-        { eventId, commandId, targetId, spaceId: actedAt },
-        policy,
-        anchor,
-        visitor,
+      const { notice } = act;
+      const prior = notice && beforeDamage(at, notice);
+      const sides =
+        notice && prior
+          ? [
+              ...(notice.change.to !== "fallen" || notice.origin !== actedAt
+                ? [{ state: prior, room: notice.origin, lit: notice.originLit }]
+                : []),
+              ...(notice.change.to === "fallen"
+                ? [{ state: at, room: actedAt, lit: notice.lit }]
+                : []),
+            ]
+          : [{ state: at, room: actedAt, lit: false }];
+      const sight = notice && (await sees());
+      const candidates = sides.flatMap(({ state, room, lit }) =>
+        (["sight", "sound"] as const).flatMap((modality) => {
+          if (modality === "sight" && !(sight && lit)) return [];
+          const result = resolveAnchoredPerception(
+            state,
+            { eventId, commandId, targetId, spaceId: room, modality },
+            policy,
+            anchor,
+            // Anonymous damage sight uses the recorded light, not the room after the fall.
+            modality === "sight" ? undefined : visitor,
+          );
+          return result ? [result] : [];
+        }),
       );
+      const heard = candidates.find((item) => item.detailLevel === "full") ?? candidates[0];
       const reasonCode = CANDIDATE_SOURCES.find((code) => code === heard?.reasonCode);
       if (!heard || !reasonCode) continue;
       const { modality, detailLevel, simulationTime, resolverVersion } = heard;
@@ -1583,9 +1653,13 @@ export async function readScenePerceptions(
         reasonCode,
         detailLevel,
         description:
-          detailLevel === "full"
-            ? captions.sound
-            : describePerception(visitors, { ...heard, type: event.type }),
+          modality === "sight" && notice
+            ? notice.change.to === "fallen"
+              ? "Something falls."
+              : "Something breaks."
+            : detailLevel === "full"
+              ? captions.sound
+              : describePerception(visitors, { ...heard, type: event.type }),
       });
       continue;
     }

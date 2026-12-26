@@ -15,7 +15,13 @@ export function plain(code: unknown, reason: unknown) {
 /** What a committed command says of its act; one whose `status` is refused is the whole answer. */
 export function committedOutcome(value: Fields, events: readonly Fields[]): Fields {
   const said: Fields = Object.assign(
-    {},
+    {
+      ...(value.others !== undefined && {
+        others: value.others,
+        clockChanges: value.clockChanges,
+      }),
+      ...(value.steppedOutBy !== undefined && { steppedOutBy: value.steppedOutBy }),
+    },
     ...guestFamilies.map((family) => family.answered?.({ value, events, plain })),
   );
   return said.status === "refused"

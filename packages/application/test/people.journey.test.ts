@@ -5,342 +5,23 @@
 //   act, and what is read or worked out is taught on by one act to visitors and characters; work tires a
 //   visitor until world time rests them; each act's journal replays to the same state; and residents
 //   perceive a lift once, by all who did it. Pack rules govern bodies while players step out.
-import { decodeCanonicalNode, decodeOpaqueId } from "@clockgrove/contracts";
-import {
-  createWorldState,
-  type OwnershipPolicy,
-  reduceWorldEvent,
-  visitorKey,
-  type WorldEvent,
-  type WorldState,
-} from "@clockgrove/domain";
-import {
-  createDeterministicIdSource,
-  createWorldSchedules,
-  decideVisitorAction,
-  emptyVisitorSenses,
-  initializeNamedRandomStreams,
-  returnBody,
-  serializeNamedRandomState,
-  stepOutBody,
-  visitorsOf,
-} from "@clockgrove/kernel";
+
+import { decideVisitorAction } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
-import {
-  behaviorPackOf,
-  createSimulatorPackPorts,
-  type GameAction,
-  seedGenesis,
-} from "../../simulator/src/index.js";
-import { sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import {
   KNOW_HOW_PLAYTEST,
   LIFT_PLAYTEST,
 } from "../../simulator/test/fixtures/people-playtests.js";
 import { swingTest } from "../../simulator/test/fixtures/skill-test.js";
-import { lighthouseSource } from "../../simulator/test/fixtures/winnability.js";
+import { createTimelineClockPolicy, visitorView } from "../src/index.js";
 import {
-  buildWorldPack,
-  decodeResource,
-  parseVisitorPolicy,
-  validateWorldPack,
-} from "../../world-pack-sdk/src/index.js";
-import {
-  changesWorld,
-  createTimelineClockPolicy,
-  decodeStoredPartitionDocument,
-  executeWorldCommand,
-  LivePartition,
-  replayVisitorEvent,
-  type TimelineClockPolicy,
-  visitorsJudged,
-  visitorView,
-  type WorldCommandAppend,
-} from "../src/index.js";
-import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
-
-type Policy = ReturnType<typeof parseVisitorPolicy>;
-const PLAYERS = {
-  ada: "visitor-person-1",
-  ana: "visitor-person-1",
-  bo: "visitor-person-2",
-  cal: "visitor-person-3",
-} as const;
-type Player = keyof typeof PLAYERS;
-
-/** What each act of the private game is, sent to a living world. */
-function sent(action: GameAction): readonly [type: string, payload: object] {
-  switch (action.kind) {
-    case "move":
-      return ["visitor.move", { exit: action.exit }];
-    case "pickup":
-      return ["visitor.mobility", { action }];
-    case "use": {
-      const { kind: _use, ...use } = action;
-      return ["visitor.use", use];
-    }
-    // Learning from a character is asking it to teach: one act of teaching, by whoever knows.
-    case "learn": {
-      const taught = { kind: "teach", knowHow: action.knowHow };
-      return ["visitor.ask", { characterId: action.from, action: taught }];
-    }
-    default:
-      return ["visitor.commons", { action }];
-  }
-}
-
-const PERCEPTION = {
-  policyVersion: "people-1",
-  actors: ["beacon.lamp", "beacon.master", "beacon.pilot"],
-  modality: "sight",
-  modalities: {},
-  policy: {
-    version: 3,
-    modalities: [
-      { modality: "sight", range: 20_000 },
-      { modality: "sound", range: 20_000 },
-    ],
-    viewers: [],
-    subscribers: [],
-    attention: [],
-    occlusions: [],
-    access: [],
-  },
-};
-
-/** The lighthouse as a living world, which `edit` changes; a player joins with their first act. */
-async function living(
-  edit: (policy: Policy) => object,
-  facts: object[] = [],
-  /** The roles of memberships that have any, by persona. */
-  roles: Readonly<Record<string, readonly string[]>> = {},
-  perception: object = PERCEPTION,
-  /** Whose things are, by the pack's word. */
-  ownership?: OwnershipPolicy,
-) {
-  const ports = { sha256: sha256Hex };
-  const packPorts = createSimulatorPackPorts(ports);
-  const source = await lighthouseSource(edit);
-  const built = await buildWorldPack(source, packPorts);
-  if (!built.ok) throw new Error(JSON.stringify(built.error));
-  const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
-  if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
-  const validated = await validateWorldPack(source, packPorts);
-  if (!validated.ok) throw new Error(JSON.stringify(validated.error));
-  const { spaces } = validated.value;
-  const declared = behaviorPackOf(validated.value, seeded.value.bundle.artifact)!;
-  const pack = { ...declared, policy: { ...declared.policy, ...(ownership && { ownership }) } };
-  const path = "policies/visitors.json";
-  const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
-  const random = initializeNamedRandomStreams({ version: 1, seed: "hall" }, []);
-  // What a character was born knowing is stored apart, so it is no part of what an act leaves.
-  const { scriptedCognition: _private, ...born } = seeded.value.bundle.state;
-  let state: WorldState = born;
-  let acts = 0;
-
-  async function act(
-    who: Player | "beacon.pilot",
-    type: string,
-    payload: object,
-    clockPolicy?: TimelineClockPolicy,
-  ) {
-    const byCharacter = who === "beacon.pilot";
-    const persona = byCharacter ? "nobody" : PLAYERS[who];
-    const identity = {
-      principalId: `${persona}-player`,
-      worldMembershipId: `${persona}-member`,
-      personaId: persona,
-    };
-    acts += 1;
-    const request = fixtureRequest(
-      {
-        ...FIXTURE_SCOPE,
-        tenantId: state.tenantId,
-        worldId: state.worldId,
-        timelineId: state.timelineId,
-        partitionId: state.partitionId,
-        spaceId: "beacon.hall",
-        principalId: identity.principalId,
-      },
-      `act-${acts}`,
-      [],
-    );
-    const caller = { callerKind: "person", authentication: { method: "issuer-token" } };
-    let append!: WorldCommandAppend;
-    const document = {
-      state,
-      randomState: serializeNamedRandomState(random),
-      schedules: createWorldSchedules(
-        state,
-        pack,
-        createDeterministicIdSource({
-          commandId: decodeOpaqueId("seed", "CommandId"),
-          eventIndex: 0,
-          randomStream: "world",
-        }),
-      ),
-    };
-    await executeWorldCommand(
-      {
-        ...request,
-        authorization: { ...request.authorization, ...caller },
-        authorityDecision: {
-          ...request.authorityDecision,
-          inputs: {
-            ...request.authorityDecision.inputs,
-            ...caller,
-            ...identity,
-            grants: ["runtime:world-command"],
-          },
-        },
-        command: {
-          ...request.command,
-          schemaVersion: 1,
-          type,
-          expected: { partitionRevision: state.revision },
-          attribution: {
-            ...request.command.attribution,
-            ...(byCharacter
-              ? { effectiveActorId: who }
-              : { ...identity, effectiveActorId: persona }),
-          },
-          payload: { schemaVersion: 1, ...payload },
-        },
-        ...(byCharacter && { ruleFiringId: "firing", perceivedEventId: "seen" }),
-      } as never,
-      {
-        visitors: {
-          policy,
-          contentHash: pack.contentHash,
-          spaceDefinitions: spaces,
-          facts,
-        },
-        perception: { policyFor: async () => perception },
-        behavior: {
-          behaviorFor: async () => pack,
-          spacesFor: async () => spaces,
-          visitorFactsFor: async () => facts,
-          visitorPolicyFor: async () => policy,
-        },
-        journal: {
-          async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
-            const bodies = (state.visitors ?? []).filter(({ spaceId }) => spaceId !== null);
-            // As in the journal, standing responses need the complete state after the triggering act.
-            const standing = bodies.filter(
-              (body) => body.standing && "instruction" in body.standing,
-            );
-            const live = new LivePartition(document as never);
-            const anchor = bodies.find(({ personaId }) => personaId === persona)?.spaceId ?? null;
-            const command = {
-              type,
-              payload,
-              attribution: byCharacter ? { effectiveActorId: who } : identity,
-            } as never;
-            const led = visitorsJudged(command, state.lifts, visitorsOf(state));
-            append = step({
-              clockPolicy,
-              document,
-              ...(standing.length ? {} : { live }),
-              schedules: document.schedules,
-              coveredHeadSequence: 0n,
-              revision: state.revision,
-              packContentHash: pack.contentHash,
-              visitorAnchor: anchor,
-              visitorSenses: emptyVisitorSenses,
-              visitorListeners: bodies,
-              visitorRoles: Object.fromEntries(
-                [...led, ...standing].map((body) => [
-                  visitorKey(body),
-                  roles[body.personaId] ?? [],
-                ]),
-              ),
-              holdings: {
-                possessions: state.entities.flatMap(({ objectId, heldBy }) =>
-                  heldBy ? [{ objectId, holder: heldBy }] : [],
-                ),
-                presentPersonas: bodies.flatMap(({ personaId, spaceId }) =>
-                  spaceId === anchor && personaId !== persona ? [personaId] : [],
-                ),
-              },
-            } as never);
-            expect(live.steps()?.materialized ?? 0).toBe(0);
-            return { value: append.stableResult, events: [], projectionDelta: null };
-          },
-        },
-      } as never,
-    );
-    // The journal alone gives the state the act left.
-    const told: WorldEvent[] = [];
-    const replayed = append.events.reduce((at, event) => {
-      if (changesWorld(event.type)) return replayVisitorEvent(at, event);
-      const { kernelEvent } = (event.payload ?? {}) as { kernelEvent?: never };
-      if (!kernelEvent) return at;
-      told.push(decodeCanonicalNode(kernelEvent) as WorldEvent);
-      return reduceWorldEvent(at, told.at(-1)!);
-    }, state);
-    if (append.state) {
-      state = decodeStoredPartitionDocument(append.state).state;
-      expect(replayed).toEqual(state);
-    }
-    const result = append.stableResult as { refusal?: { code: string; reason: string } };
-    return {
-      ...result,
-      clock: append.clockPolicy,
-      code: result.refusal?.code,
-      told,
-      types: append.events.map((event) => event.type),
-      /** The world's revision each of them says the act it is about left. */
-      atRevisions: (append.perceptions?.perceptions ?? []).map(
-        ({ draft }) => (draft.payload as { sourceRevision: number }).sourceRevision,
-      ),
-      revision: Number(state.revision),
-      /** What residents perceived of it: who, which event, and who they saw do it. */
-      perceived: (append.perceptions?.perceptions ?? []).flatMap(({ draft }) => {
-        const { sourceEventType, perceived } = draft.payload as {
-          sourceEventType: string;
-          perceived?: { actorIds?: readonly string[] };
-        };
-        return draft.type === "PerceptionRecorded"
-          ? [[draft.actorId, sourceEventType, perceived?.actorIds]]
-          : [];
-      }),
-    };
-  }
-  return {
-    act,
-    policy,
-    state: () => state,
-    openGame(game: NonNullable<WorldState["games"]>["open"][number]) {
-      state = {
-        ...state,
-        games: { started: [{ game: game.game, count: 1 }], open: [game], ended: [], tables: [] },
-      };
-    },
-    stepOut(leader?: Player) {
-      state = stepOutBody(
-        state,
-        this.body("bo")!,
-        decodeOpaqueId("departure", "EventId"),
-        policy,
-        leader && this.body(leader),
-      );
-    },
-    back() {
-      state = returnBody(state, this.body("bo")!);
-    },
-    now: () => state.simulationTime,
-    join: (who: Player) => act(who, "visitor.join", {}),
-    /** The recorded input as it stands, sent by the player who made it. */
-    play: ([who, action]: readonly [Player, GameAction]) => act(who, ...sent(action)),
-    body: (who: Player) => state.visitors?.find(({ personaId }) => personaId === PLAYERS[who]),
-    thing: (id: string) => state.entities.find(({ objectId }) => objectId === id),
-    lifts: () => state.lifts,
-    /** World time goes by, and nothing else. */
-    later(ms: bigint) {
-      state = createWorldState({ ...state, simulationTime: state.simulationTime + ms } as never);
-    },
-  };
-}
+  living,
+  PERCEPTION,
+  PLAYERS,
+  type Player,
+  type Policy,
+  QUESTION,
+} from "./living-lighthouse.js";
 
 const CARRIED = [
   ["beacon.chest", "mass", 20_000],
@@ -372,6 +53,29 @@ const lifting = (policy: Policy) => ({
   ),
 });
 
+/** The clock of a world whose time moves with play, at `now`. */
+const playClock = (now: bigint, epoch = now) =>
+  createTimelineClockPolicy(
+    {
+      epoch: epoch as never,
+      wallEpoch: "1970-01-01T00:00:00.000Z",
+      simulationMillisecondsPerWallMillisecond: 1,
+      decisionIntervalMs: 100n,
+      time: "play",
+    },
+    now as never,
+    0n,
+  );
+
+/** The same, where the master goes after whoever they notice. */
+const pursued = (policy: Policy) => {
+  const lifts = lifting(policy);
+  const entities = lifts.entities.map((entity) =>
+    entity.id === "beacon.master" ? { ...entity, pursuitMs: 3000 } : entity,
+  );
+  return { ...lifts, entities };
+};
+
 it("charges both bearers from when the other bearer is free", async () => {
   const world = await living(lifting, CARRIED);
   for (const who of ["ada", "bo"] as const) await world.join(who);
@@ -380,19 +84,12 @@ it("charges both bearers from when the other bearer is free", async () => {
   const start = world.now();
   world.later(60000n);
   const now = world.now();
-  const genesis = {
-    epoch: start,
-    wallEpoch: "1970-01-01T00:00:00.000Z",
-    simulationMillisecondsPerWallMillisecond: 1,
-    decisionIntervalMs: 100n,
-    time: "play" as const,
-  };
   const { clock } = await world.act(
     "ada",
     "visitor.move",
     { exit: "north" },
     {
-      ...createTimelineClockPolicy(genesis, now, 0n),
+      ...playClock(now, start),
       shared: { start, busy: [{ personaId: PLAYERS.bo, until: now }] },
     },
   );
@@ -455,6 +152,126 @@ it("keeps a body live, removes it from play or follows a named friend under the 
       expect(world.thing("beacon.hammer")?.heldBy).toBeUndefined();
     }
   }
+});
+
+it("tells a helper's reply from what else the asker's own act holds", async () => {
+  const world = await living(pursued, CARRIED);
+  await world.join("ada");
+  await world.join("bo");
+  const instruction = { kind: "lift", personaId: PLAYERS.bo, objectId: "beacon.chest" };
+  const agreed = await world.act("ada", "visitor.stand", { instruction });
+  world.stepOut();
+  world.forget();
+  const asked = await world.act("bo", "visitor.commons", {
+    action: { kind: "lift", objectId: "beacon.chest", personId: PLAYERS.ada },
+  });
+  const { events, stableResult, privateResponses } = asked.append;
+  const [act, cause] = [events[1]!.eventId, agreed.append.events[0]!.eventId];
+  const { ada, bo } = PLAYERS;
+  expect(events.map((e) => [e.type, e.attribution.personaId, e.causationId])).toEqual([
+    ["visitor.standing", bo, undefined],
+    ["lift.asked", bo, undefined],
+    ["lift.answered", ada, cause],
+    ["lift.raised", ada, cause],
+    ["pursuit.found", bo, act],
+    ["visitor.standing", ada, cause],
+  ]);
+  expect(stableResult).toMatchObject({ eventCount: 2 });
+  // Whoever goes after them, too, saw the chest go up.
+  expect(asked.perceived).toEqual([["beacon.master", "lift.raised", [bo, ada]]]);
+  expect(privateResponses).toEqual([2, 3, 5].map((index) => events[index]!.eventId));
+});
+
+it("judges a follower's step by who may notice it, and by the step itself", async () => {
+  const follow = async (perception: object) => {
+    const world = await living(pursued, CARRIED, {}, perception);
+    for (const who of ["bo", "ada"] as const) {
+      await world.join(who);
+      await world.act(who, "visitor.move", { exit: "north" });
+    }
+    const instruction = { kind: "follow", personaId: PLAYERS.ada };
+    const { append } = await world.act("bo", "visitor.stand", { instruction });
+    const { events } = (await world.act("ada", "visitor.move", { exit: "south" })).append;
+    const cause: string = append.events[0]!.eventId;
+    return events.map((e) => [e.type, e.causationId === cause ? "told to" : e.causationId]);
+  };
+  const steps = [
+    ["VisitorTransition", undefined],
+    ["VisitorTransition", "told to"],
+  ];
+  expect(await follow({ ...PERCEPTION, actors: [] })).toEqual(steps);
+  expect(await follow(PERCEPTION)).toEqual([...steps, ["pursuit.found", "act-6:event:1"]]);
+});
+
+it("numbers a timed act's events alike whether or not anyone goes after its player", async () => {
+  const ids = async (edit: (policy: Policy) => object) => {
+    const world = await living(edit, CARRIED);
+    await world.join("bo");
+    const { append } = await world.act(
+      "bo",
+      "visitor.move",
+      { exit: "north" },
+      playClock(world.now()),
+    );
+    const hunted = append.events.filter(({ type }) => type.startsWith("pursuit."));
+    const rest = append.events.filter((event) => !hunted.includes(event));
+    return { hunted: hunted.length, ids: rest.map(({ eventId }) => eventId) };
+  };
+  const { ids: alone } = await ids(lifting);
+  expect(await ids(pursued)).toEqual({ hunted: 1, ids: alone });
+});
+
+it("lets a pursuer go after others once another player takes whom it found out of play", async () => {
+  const edit = (policy: Policy) => ({ ...pursued(policy), steppedOutBody: "out" });
+  const world = await living(edit, CARRIED);
+  await world.join("bo");
+  await world.join("ada");
+  expect(world.trail()).toMatchObject({ personaId: PLAYERS.bo, status: "found" });
+  const { bo: peer } = PLAYERS;
+  const clock = playClock(world.now());
+  const left = await world.act("ada", "visitor.stand", { stepOut: true, peer }, clock);
+  expect(left.types).toEqual(["visitor.standing", "pursuit.lost", "pursuit.found"]);
+  expect(world.trail()).toMatchObject({ personaId: PLAYERS.ada, status: "found" });
+});
+
+it("lets the players in play settle an account without one who stepped out", async () => {
+  const told = {
+    ...{ id: "told", name: "Told", how: "Give the account.", says: "The account holds." },
+    ...{ result: "win", when: { is: "account-held" } },
+  };
+  const about = { id: "visits", name: "Visits", about: "Tell what happened.", question: QUESTION };
+  const rules = { start: { on: "players" }, players: { min: 1, max: 2 }, endings: [told] };
+  const world = await living((policy) => ({ ...policy, games: [{ ...about, ...rules }] }));
+  const play = (who: Player, action: object) => world.act(who, "visitor.commons", { action });
+  for (const who of ["ada", "bo"] as const) await world.join(who);
+  await play("ada", { kind: "game-start", game: "visits" });
+  const { gameId } = world.state().games!.open[0]!;
+  await play("ada", { kind: "game-invite", gameId, personaId: PLAYERS.bo });
+  await play("bo", { kind: "game-join", gameId });
+  const answers = [{ answer: "bo", citation: "seen" }];
+  await play("ada", { kind: "game-account", gameId, answers });
+  expect(world.state().games!.open[0]).toMatchObject({ pending: { confirmations: [{}] } });
+  world.stepOut();
+  await play("ada", { kind: "game-account", gameId, answers });
+  expect(world.state().games).toMatchObject({ open: [], ended: [{ ending: "told" }] });
+});
+
+it("ends an offer once whoever would hand its goods over steps out of play", async () => {
+  const edit = (policy: Policy) => ({ ...policy, steppedOutBody: "out" });
+  const world = await living(edit, CARRIED, {}, PERCEPTION, undefined, true);
+  await world.join("ada");
+  await world.join("bo");
+  const pickup = (who: Player, objectId: string) =>
+    world.act(who, "visitor.mobility", { action: { kind: "pickup", objectId } });
+  await pickup("bo", "beacon.hammer");
+  world.offer({
+    ...{ tradeId: "swap", personaId: PLAYERS.ada, toPersonaId: PLAYERS.bo },
+    ...{ give: { objectId: "beacon.hammer" }, want: { objectId: "beacon.hammer" } },
+  });
+  const left = await world.act("bo", "visitor.stand", { stepOut: true }, playClock(world.now()));
+  expect(left.types).toContain("trade.lapsed");
+  expect(world.state().trades).toEqual([]);
+  expect(world.body("bo")?.spaceId).toBeNull();
 });
 
 it("keeps following after a rousing event while stepped out", async () => {

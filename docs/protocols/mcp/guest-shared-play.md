@@ -33,6 +33,21 @@ per-subject request budget, 1,024 guests/world (`world-full`).
 
 [word-budget]: # (38)
 
+## Stepping out while play moves time
+
+Use `shared_leave` with `stepOut: true` to step out. Apps send `visitor.stand` with
+`stepOut: true`. Optional `peer` names another player by persona id. Optional `follow`
+names a leader in their room. The pack chooses the body rule. Stepping out keeps
+the player's place and skip vote. Their next committed act returns them and tells
+them `steppedOutBy` when a peer declared the absence.
+
+Act outcomes include `others` (persona ids with optional `steppedOut` mode)
+and `clockChanges` (intervening milliseconds as decimal `elapsedMs` grouped by
+`act`, including `wait`). Joining returns these directly. Only the player's own
+committed act consumes the summary.
+
+[word-budget]: # (103)
+
 ## Pages
 
 - [Acting](guest-shared-play/acting.md)

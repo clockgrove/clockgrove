@@ -17,11 +17,10 @@ export function withoutPlayerVitals(payload: Readonly<Record<string, unknown>>) 
 }
 
 /**
- * A committed event as command and inspection surfaces carry it: an act on a belief, or the choice
- * of one, does not say which belief led to it. The journal keeps the event whole; the belief is read
- * under `private_cognition` (`/v1/runtime/decision-cognition`).
+ * An act on a belief, or the choice of one, does not say which belief led to it. The journal keeps
+ * the event whole; the belief is read under `private_cognition` (`/v1/runtime/decision-cognition`).
  */
-export function withoutActBelief<
+function withoutActBelief<
   E extends { readonly type: string; readonly payload: unknown; readonly payloadHash: string },
 >(event: E): E {
   if (event.payload === null || typeof event.payload !== "object") return event;
@@ -35,6 +34,25 @@ export function withoutActBelief<
     payload = { ...payload, kernelEvent: encodeCanonicalNode(redacted(decodeCanonicalNode(node))) };
   }
   if (payload === event.payload) return event;
+  return { ...event, payload, payloadHash: computePayloadHash(payload) };
+}
+
+/**
+ * A committed event as command and inspection surfaces carry it. A character's answer by its stances
+ * says there only who answered: what it believes, and whether it kept something, dodged or lied, stay
+ * in the journal ([stances](../../kernel/docs/stances.md)).
+ */
+export function withoutBeliefs<E extends Parameters<typeof withoutActBelief>[0]>(event: E): E {
+  if (event.type !== "social.answered") return withoutActBelief(event);
+  const recorded = event.payload as { readonly kernelEvent: CanonicalNode };
+  const answered = decodeCanonicalNode(recorded.kernelEvent) as {
+    readonly payload: { readonly actorId: string };
+  };
+  const kernelEvent = encodeCanonicalNode({
+    ...answered,
+    payload: { actorId: answered.payload.actorId },
+  });
+  const payload = { ...recorded, kernelEvent };
   return { ...event, payload, payloadHash: computePayloadHash(payload) };
 }
 

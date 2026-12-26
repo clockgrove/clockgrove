@@ -101,6 +101,8 @@ it("answers an act that waits at once, and does it once at its turn", async ({
       });
       // Letting the bed go takes no time.
       expect(third).toMatchObject({ act: "plot-fill", ahead: 2, startsAt: second.startsAt });
+      const lost = await plot(call, "plot-water", { quantity: 1 });
+      expect(lost).toMatchObject({ status: "waiting", ahead: 3 });
       // The same command again is the same act, in the same place.
       expect(await send(world, body)).toMatchObject({ commandId, ahead: 0 });
       const said = (await call("shared_say", { token, text: "Lovely day." })).value;
@@ -121,21 +123,28 @@ it("answers an act that waits at once, and does it once at its turn", async ({
         text: "Good morning.",
       });
       expect(await send(world, spoken.body)).toMatchObject({ status: "committed" });
+      // Another place takes an id that waits here: its receipt never says what came of the act.
+      await sql(`SET session_replication_role = replica; INSERT INTO clockgrove.command_receipts
+        SELECT (jsonb_populate_record(receipt, jsonb_build_object(
+                 'command_id', '${lost.id}', 'routed_space_id', 'wick.elsewhere'))).*
+          FROM clockgrove.command_receipts AS receipt WHERE command_id = '${spoken.commandId}'`);
       const { type, payload } = command as Record<string, unknown>;
       expect(await reused(spoken.body, { type, payload })).toEqual([409, "command_id_reused"]);
-      expect(said.look.acts).toMatchObject([
+      const { acts: listed } = (await call("shared_wait", { token })).value.look;
+      expect(listed).toMatchObject([
         { id: commandId, act: "plot-water", status: "waiting", startsAt: claimed.nextFreeAt },
         { id: second.id, act: "plot-release", status: "waiting", startsAt: second.startsAt },
         { id: third.id, act: "plot-fill", status: "waiting", startsAt: third.startsAt },
+        { id: lost.id, act: "plot-water", status: "waiting" },
       ]);
       const back = (await call("shared_join", { token })).value;
       expect(back).toMatchObject({
         token,
-        outcome: { status: "waiting", act: "join", doing, ahead: 3 },
+        outcome: { status: "waiting", act: "join", doing, ahead: 4 },
       });
       expect(back.outcome.text).toMatch(/still busy .*plot claim/u);
       expect(await done()).toBe("plot-claim");
-      return { body, commandId, third, scope };
+      return { body, commandId, third, lost, scope };
     });
 
     // The place is moved while they wait, so the epochs they were sent under are stale.
@@ -155,7 +164,7 @@ it("answers an act that waits at once, and does it once at its turn", async ({
       expect((await acts())[1].status).toBe("waiting");
       await pass(TURN);
       await expect
-        .poll(async () => (await acts())[3].status, { timeout: 30_000 })
+        .poll(async () => (await acts())[4].status, { timeout: 30_000 })
         .not.toBe("waiting");
       const turnedOut = await acts();
       expect(turnedOut).toEqual([
@@ -169,6 +178,11 @@ it("answers an act that waits at once, and does it once at its turn", async ({
           code: expect.any(String),
           reason: expect.stringMatching(/\w/u),
         },
+        expect.objectContaining({
+          id: asked.lost.id,
+          status: "refused",
+          code: "world_command_failed",
+        }),
         expect.objectContaining({ act: "join", status: "committed" }),
       ]);
       // A client of the world's own API reads the same.

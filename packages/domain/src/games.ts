@@ -443,8 +443,10 @@ export function applyGameFact(
     });
 
   const leave = () => {
+    const players = open.players.filter((one) => one !== playing);
+    const left: Partial<OpenGame> = {};
+    for (const option of gameOptions) Object.assign(left, option.leaving?.(open, playing, players));
     if (open.sides) {
-      const players = open.players.filter((one) => one !== playing);
       const remaining = players.some((one) => one.sideId === playing.sideId);
       const side = open.sides.find((one) => one.id === playing.sideId);
       if (!side) return refuse("sideId", "no such side");
@@ -452,6 +454,7 @@ export function applyGameFact(
       const departure = { personaId: playing.personaId, effect };
       const sides = open.sides.map((one) => (one === side ? { ...side, departure } : one));
       return changed({
+        ...left,
         players,
         sides,
         invited:
@@ -461,9 +464,13 @@ export function applyGameFact(
       });
     }
     // Nothing is given up before play begins: whoever leaves makes room, unless nobody else is left.
-    if (open.since === undefined && open.players.length > 1)
-      return changed({ players: open.players.filter((one) => one !== playing) });
-    return became({ status: "gave-up", agrees: false });
+    if (open.since === undefined && open.players.length > 1) return changed({ ...left, players });
+    return changed({
+      ...left,
+      players: open.players.map((one) =>
+        one === playing ? { ...playing, status: "gave-up", agrees: false } : one,
+      ),
+    });
   };
   switch (fact.action) {
     case "game-invite":

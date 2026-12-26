@@ -178,6 +178,8 @@ export async function readWaitedActs(
            FROM clockgrove.waiting_acts AS waited
            LEFT JOIN clockgrove.command_receipts AS receipt
              ON receipt.tenant_id = waited.tenant_id AND receipt.command_id = waited.command_id
+            -- Another place's receipt under this id is another command's.
+            AND receipt.routed_space_id = waited.space_id
             AND receipt.status IN ('committed', 'rejected')
           WHERE waited.tenant_id = $1 AND waited.world_id = $2 AND waited.timeline_id = $3
             AND waited.persona_id = $4) AS known

@@ -1,4 +1,4 @@
-import type { AudienceInclusionReason, ElementCue } from "@clockgrove/contracts";
+import type { AudienceInclusionReason, ElementCue, WaterReading } from "@clockgrove/contracts";
 import type { ElementChange, WorldState } from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import { exposed } from "../visitor/light.js";
@@ -14,6 +14,7 @@ interface Impression {
   readonly detailLevel: DetailLevel;
   readonly reasonCode: AudienceInclusionReason;
   readonly cues: ElementCue[];
+  readonly waterLevels: WaterReading[];
 }
 
 interface Listener {
@@ -53,6 +54,7 @@ export function elementImpressions(
     detailLevel: DetailLevel,
     modality: Sense,
     cues: readonly ElementCue[],
+    reading?: WaterReading,
   ) {
     const previous = result.get(observerId);
     if (!previous || (previous.detailLevel === "reduced" && detailLevel === "full")) {
@@ -61,22 +63,26 @@ export function elementImpressions(
         reasonCode,
         detailLevel,
         modality,
+        waterLevels: detailLevel === "full" && reading ? [reading] : [],
         cues: detailLevel === "full" ? [...cues] : [],
       });
     } else if (detailLevel === "full") {
+      // Sight and sound for one source share a reading.
+      if (reading && previous.waterLevels.at(-1) !== reading) previous.waterLevels.push(reading);
       for (const cue of cues) if (!previous.cues.includes(cue)) previous.cues.push(cue);
     }
   }
   // Packs without a resolver use the same one open way as the turn game's fire cues.
   const rooms = !policy && listener?.map ? openRooms(listener.map) : undefined;
   const lit = new Set<string>();
-  if (!listener && policy?.darkRooms && elements.water.length)
+  if (!listener && policy?.darkRooms && (elements.water.length || elements.waters?.length))
     for (const entity of state.entities)
       if (entity.burning && exposed(entity)) lit.add(entity.spaceId);
   function sense(
     spaceId: string,
     subject: string | undefined,
     signals: typeof fire | typeof water,
+    reading?: WaterReading,
   ) {
     if (signals === fire) lit.add(spaceId);
     const dark =
@@ -85,7 +91,9 @@ export function elementImpressions(
       !policy.darkRooms[spaceId]!.some((id) => lit.has(id));
     const exits = policy?.soundExits;
     const soundNeighbors = new Set(exits && Object.hasOwn(exits, spaceId) ? exits[spaceId] : []);
-    for (const [modality, ...cues] of signals) {
+    for (const [modality, cue] of signals) {
+      if (reading?.level === 0 && modality === "sound") continue;
+      const cues = reading?.level === 0 ? [] : [cue];
       if (!listener && signals === water && modality === "sight" && dark) continue;
       if (listener) {
         const remote = listener.spaceId !== spaceId;
@@ -112,6 +120,7 @@ export function elementImpressions(
             "full",
             modality,
             cues,
+            remote ? undefined : reading,
           );
           continue;
         }
@@ -135,6 +144,7 @@ export function elementImpressions(
             reason.detailLevel,
             modality,
             cues,
+            reading,
           );
       }
     }
@@ -156,7 +166,13 @@ export function elementImpressions(
       )
         sense(entity.spaceId, entity.objectId, fire);
     }
+  const moving = new Set<string>();
+  for (const { spaceId, level, levels } of elements.waters ?? []) {
+    moving.add(spaceId);
+    sense(spaceId, undefined, water, { level, description: levels[level]! });
+  }
   for (const [spaceId, depth] of elements.water)
-    if (depth === "deep" || depth === "shallow") sense(spaceId, undefined, water);
+    if (!moving.has(spaceId) && (depth === "deep" || depth === "shallow"))
+      sense(spaceId, undefined, water);
   return result;
 }

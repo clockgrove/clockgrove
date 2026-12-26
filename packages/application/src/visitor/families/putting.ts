@@ -74,7 +74,11 @@ export const puttingFamily: VisitorFamily<"putting"> = {
         : [],
     );
   },
-  reads: ({ payload }) => ({ named: textsIn(payload) }),
+
+  // A lost support can affect another room.
+  reads({ payload }, { world }) {
+    return world.structure ? undefined : { named: textsIn(payload) };
+  },
   run(act, { action }) {
     const held = heldBy(act);
     if (!held.ok) return held.refusal;

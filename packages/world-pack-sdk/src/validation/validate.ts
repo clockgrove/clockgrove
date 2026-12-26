@@ -28,6 +28,7 @@ import {
   STRUCTURAL_RELATIONSHIPS_TYPE,
   type StructuralRelationshipCatalog,
   SUCCESSOR_POLICY_TYPE,
+  stancesDisagreement,
   type TraitDefinition,
   type WorldBehaviorPolicy,
   withResourcePerception,
@@ -1168,6 +1169,18 @@ export async function validateWorldPackSource(
         if (ports.eventCatalog?.includes(event) === false)
           fail("INVALID_POLICY", `${policy.loc}.rousing[${i}].event`, "no such world event");
       });
+      visitor.games?.forEach(({ starts }, i) => {
+        const allocation = starts?.allocation;
+        if (
+          allocation?.by === "seeded" &&
+          !randomStreams.some(({ name }) => name === allocation.stream)
+        )
+          fail(
+            "INVALID_POLICY",
+            `${policy.loc}.games[${i}].starts.allocation.stream`,
+            "start stream is not declared in manifest.randomStreams",
+          );
+      });
       const holdings = visitor.game?.holdings;
       if (holdings && !randomStreams.some((stream) => stream.name === holdings.stream))
         fail(
@@ -1273,6 +1286,16 @@ export async function validateWorldPackSource(
         policy.loc,
         archetypes.map(({ entry }) => `${entry.id}@${entry.version}`),
       );
+      for (const fight of behavior.amounts?.clashes ?? []) {
+        if (
+          !actorIds.has(fight.left.objectId) ||
+          !actorIds.has(fight.right.objectId) ||
+          !spaces.some(({ entry }) => entry.id === fight.spaceId)
+        )
+          fail("INVALID_POLICY", policy.loc, "unknown clash group or ground");
+        if (fight.chance && !randomStreams.some(({ name }) => name === "clash"))
+          fail("INVALID_POLICY", policy.loc, "declare the clash random stream for even odds");
+      }
       const repertoire = behavior.utility?.repertoire;
       if (repertoire !== undefined) {
         for (const field of ["choiceStream", "timingStream"] as const) {
@@ -1290,6 +1313,15 @@ export async function validateWorldPackSource(
       });
       if (unknown !== undefined)
         fail("INVALID_POLICY", `${policy.loc}#policy.ownership.${unknown}`, "unknown reference");
+      const absent = stancesDisagreement(behavior.stances, {
+        character: (id) => actorIds.has(id),
+        thing: (id) =>
+          actorIds.has(id) ||
+          spaces.some(({ entry }) => entry.id === id) ||
+          behavior.plots?.entries.some((plot) => plot.id === id) === true,
+      });
+      if (absent !== undefined)
+        fail("INVALID_POLICY", `${policy.loc}#policy.stances.${absent}`, "unknown reference");
       behaviors.push(behavior);
       return;
     }

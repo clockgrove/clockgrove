@@ -128,7 +128,9 @@ function world(isLive: boolean, time?: "play") {
   );
   let append!: WorldCommandAppend;
   let answer!: Awaited<ReturnType<typeof executeWorldCommand>>;
-  const policy = { spaces: [{ id: spaceId, exits: [] }], entities: [], games, holdings };
+  const steppedOutBody = "out";
+  const rooms = { spaces: [{ id: spaceId, exits: [] }], entities: [] };
+  const policy = { ...rooms, games, holdings, steppedOutBody };
   const ports = {
     behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => policy },
     visitors: { contentHash: behavior.contentHash, spaceDefinitions: [], policy },
@@ -144,6 +146,7 @@ function world(isLive: boolean, time?: "play") {
           packContentHash: behavior.contentHash,
           visitorAnchor: spaceId,
           visitorListeners: (document.state.visitors ?? []).filter((one) => one.spaceId),
+          ...(time && { players: document.state.visitors }),
           holdings: { possessions: [] },
           clockPolicy,
         } as never);
@@ -336,6 +339,16 @@ it.each([true, false])("deals, returns and puts away what is held unseen (live %
   await act(ada, "visitor.leave");
   expect(moved((await act(cal, "visitor.leave")).events)).toEqual(["cleared hand"]);
   expect(head()).not.toHaveProperty("privateHoldings");
+});
+
+it("keeps a hand for its player while they are out of play", async () => {
+  const { act, head, of } = world(true, "play");
+  await act(ada, "visitor.stand", { stepOut: true });
+  const held = of(ada);
+  expect(held).toHaveLength(1);
+  expect(moved((await act(cal, "visitor.leave")).events)).toEqual(["returned hand cal"]);
+  expect(head().visitors!.find(({ personaId }) => personaId === "ada")!.spaceId).toBeNull();
+  expect(of(ada)).toEqual(held);
 });
 
 it.each([

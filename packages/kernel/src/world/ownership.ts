@@ -2,15 +2,19 @@ import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type ContainmentPayload,
   type Holder,
+  handedOver,
   hasCharacter,
   isCharacter,
   isVisitorTradeOffer,
   MAX_ALLOWED,
+  offererStore,
   ownerOf,
   owns,
   passedAlong,
   sameOwner,
   type ThingOwner,
+  type TradeSide,
+  tradeParties,
   type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldState,
@@ -144,6 +148,8 @@ interface Harm {
   readonly id: string;
   readonly who: Holder | null;
   readonly into?: unknown;
+  /** Whom a trade hands it to. */
+  readonly to?: Holder;
 }
 
 /**
@@ -151,18 +157,23 @@ interface Harm {
  * plot's, which plots have rules of their own for.
  */
 function tradeHarms(
-  { trades = [] }: WorldState,
-  { tradeId, actorId, receiveObjectId }: ContainmentPayload<"trade.accept">,
+  state: WorldState,
+  { tradeId, receiveObjectId }: ContainmentPayload<"trade.accept">,
 ): readonly Harm[] {
-  const open = trades.find((entry) => entry.tradeId === tradeId);
+  const open = state.trades?.find((entry) => entry.tradeId === tradeId);
   if (open === undefined) return [];
-  const path = "payload.tradeId";
-  const { give, want, receiveObjectId: into } = open;
+  const { from, to } = tradeParties(open);
+  const harms = (side: TradeSide, who: Holder, receiver: Holder, into: string | undefined) =>
+    handedOver(state, side, into).map((id) => ({
+      path: "payload.tradeId",
+      id,
+      who,
+      into,
+      to: receiver,
+    }));
   return [
-    ...(isVisitorTradeOffer(open)
-      ? []
-      : [{ path, id: give.objectId, who: theCharacter(open.actorId), into: receiveObjectId }]),
-    { path, id: want.objectId, who: theCharacter(actorId), into },
+    ...(isVisitorTradeOffer(open) ? [] : harms(open.give, from, to, receiveObjectId)),
+    ...harms(open.want, to, from, offererStore(open)),
   ];
 }
 
@@ -216,9 +227,10 @@ function harmPath(
 ): string | undefined {
   const harms = HARMS[type] !== undefined || type === "trade.accept";
   if (!harms || !sharedWorld(state)) return undefined;
-  return harmsOf(state, type, payload, actorOf(state, sender)).find(({ id, who, into }) => {
+  return harmsOf(state, type, payload, actorOf(state, sender)).find(({ id, who, into, to }) => {
     const theirs = withheldFrom(state, policy.ownership, id, who, sender.attribution);
-    return theirs !== undefined && !goesBack(state, policy, theirs, into);
+    if (theirs === undefined || goesBack(state, policy, theirs, into)) return false;
+    return !(to && theirs.owner && owns(state, policy.ownership, theirs.owner, to));
   })?.path;
 }
 

@@ -15,12 +15,17 @@ import {
 
 export interface VisitorReceipt {
   readonly status: "committed";
+  /** Absent while the other players have yet to agree. */
+  readonly accountHeld?: boolean;
   readonly commandId: CommandId;
   readonly visitorSpaceId: SpaceId;
   readonly revision: string;
   readonly simulationTime: string;
   readonly nextFreeAt?: string;
   readonly complete: boolean;
+  readonly others?: readonly { personaId: string; steppedOut?: "live" | "follow" | "out" }[];
+  readonly clockChanges?: readonly { act: string; elapsedMs: string }[];
+  readonly steppedOutBy?: string;
   readonly waitingFor?: readonly string[];
   readonly allowSkip?: boolean;
   readonly waited?: Readonly<{
@@ -31,8 +36,10 @@ export interface VisitorReceipt {
   readonly stateHash: string;
   /** What a character asked to act answered; a no is a refusal with code `declined`. */
   readonly answer?: VisitorAnswer;
-  /** What looking closely at a thing told. */
+  /** The thing fell as the visitor tried to brace the passage. */
+  readonly fallen?: true;
   readonly fastening?: "fastened" | "open" | "held" | "forced";
+  /** What looking closely at a thing told. */
   readonly examined?: VisitorExamined;
 }
 
@@ -106,12 +113,14 @@ export interface VisitorWaiting {
 export type VisitorCommandResult =
   | VisitorReceipt
   | VisitorWaiting
-  | Readonly<{
-      status: "refused";
-      refusal: VisitorRefusal;
-      /** Present when the text was held for personal details: its tickets for the resend. */
-      personalDetails?: PersonalDetailsChallenge;
-    }>
+  | Readonly<
+      VisitorPlayReport & {
+        status: "refused";
+        refusal: VisitorRefusal;
+        /** Present when the text was held for personal details: its tickets for the resend. */
+        personalDetails?: PersonalDetailsChallenge;
+      }
+    >
   | Readonly<{ status: "failed"; refused: string }>;
 
 function decimal(value: unknown, path: string): string {
@@ -205,6 +214,31 @@ function decodeWaiting(commandId: CommandId, value: Record<string, unknown>): Vi
   };
 }
 
+type VisitorPlayReport = Pick<VisitorReceipt, "others" | "clockChanges">;
+
+function playReport(value: Readonly<Record<string, unknown>>): VisitorPlayReport {
+  return {
+    ...(value.others !== undefined && {
+      others: array(value.others, "others", (item) => {
+        const other = record(item, "other");
+        const personaId = decodeOpaqueId(other.personaId, "WorldPersonaId");
+        const mode = other.steppedOut;
+        if (mode === undefined) return { personaId };
+        if (mode !== "live" && mode !== "out" && mode !== "follow")
+          throw new ContractDecodeError("steppedOut", "unknown body mode");
+        return { personaId, steppedOut: mode } as const;
+      }),
+      clockChanges: array(value.clockChanges, "clockChanges", (item) => {
+        const change = record(item, "change");
+        return {
+          act: string(change.act, "act"),
+          elapsedMs: decimal(change.elapsedMs, "elapsedMs"),
+        };
+      }),
+    }),
+  };
+}
+
 /** What a committed act told its visitor, which a look's `acts` tell again of one that waited. */
 export type VisitorOutcome = Pick<
   VisitorReceipt,
@@ -214,7 +248,11 @@ export type VisitorOutcome = Pick<
   | "waitingFor"
   | "allowSkip"
   | "waited"
+  | "others"
+  | "clockChanges"
+  | "steppedOutBy"
   | "answer"
+  | "fallen"
   | "fastening"
   | "examined"
 >;
@@ -236,6 +274,11 @@ export function decodeOutcome(input: unknown): VisitorOutcome {
       ),
     }),
     ...(value.waited !== undefined && { waited: decodeWaited(value.waited) }),
+    ...playReport(value),
+    ...(value.steppedOutBy !== undefined && {
+      steppedOutBy: decodeOpaqueId(value.steppedOutBy, "WorldPersonaId"),
+    }),
+    ...(value.fallen === true && { fallen: true }),
     ...((value.fastening === "fastened" ||
       value.fastening === "open" ||
       value.fastening === "held" ||
@@ -262,8 +305,15 @@ export function decodeVisitorCommandResult(
     (httpStatus === undefined || httpStatus === 200) &&
     typeof value.complete === "boolean"
   ) {
+    // The act of whoever comes back into play follows the record of their return.
+    const act = Array.isArray(result.events)
+      ? result.events.find(({ type }) => type === "visitor.commons")
+      : undefined;
+    const fact = act?.payload?.fact;
     return {
       status: "committed",
+      ...(fact?.action === "game-account" &&
+        typeof fact.held === "boolean" && { accountHeld: fact.held }),
       commandId,
       revision: decimal(value.revision, "revision"),
       complete: value.complete,
@@ -280,7 +330,11 @@ export function decodeVisitorCommandResult(
     return decodeWaiting(commandId, value);
   if (result.outcome === "rejected") {
     if (value.status === "refused" && (httpStatus === undefined || httpStatus === 409))
-      return { status: "refused", refusal: decodeVisitorRefusal(value.refusal) };
+      return {
+        status: "refused",
+        refusal: decodeVisitorRefusal(value.refusal),
+        ...playReport(value),
+      };
     if (value.status === "denied" && (httpStatus === undefined || httpStatus === 403))
       return {
         status: "refused",
@@ -318,9 +372,18 @@ export type AskedAction =
   | { kind: "use"; toolId: string; targetId: string; use: ObjectUse };
 
 export type VisitorAction =
+  | {
+      kind: "commons";
+      action: {
+        kind: "game-account";
+        gameId: string;
+        answers: readonly { answer: string; citation: string }[];
+      };
+    }
   | { kind: "fasten" | "unfasten"; target: string }
   | { kind: "force"; target: string; toolId?: string }
   | { kind: "brace"; objectId: string; exit: string }
+  | { kind: "stand"; stepOut: true; peer?: string; follow?: string }
   | { kind: "join"; allowSkip?: boolean }
   | { kind: "wait"; allowSkip: boolean }
   | { kind: "wait"; minutes?: number; until?: string }
@@ -361,6 +424,7 @@ export type VisitorAction =
 
 /** The acts that name the partition revision they were decided on. */
 const REVISED: ReadonlySet<VisitorAction["kind"]> = new Set([
+  "commons",
   "fasten",
   "unfasten",
   "force",

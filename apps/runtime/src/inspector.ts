@@ -59,7 +59,7 @@ import {
   narrowTrustedExecutionContext,
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
-import { isBuiltInKind, type WorldEvent } from "@clockgrove/domain";
+import { isBuiltInKind, type TradeMoves, type WorldEvent } from "@clockgrove/domain";
 import {
   type InspectorAccess,
   type OwnerPlacementRow,
@@ -807,19 +807,28 @@ function publicResourceCauses(view: CausalCommandView): readonly PublicResourceC
       kernel.payload === null
     )
       return [];
-    return [{ event, kernel, payload: kernel.payload as Record<string, unknown> }];
+    const payload = kernel.payload as Record<string, unknown>;
+    if (event.type !== "trade.settled") return [{ type: event.type, event, kernel, payload }];
+    // A settled trade holds each transfer it made.
+    const { changes = [] } = (payload.moves ?? {}) as Partial<TradeMoves>;
+    return changes.map(({ type, payload: moved }) => ({
+      type,
+      event,
+      kernel,
+      payload: moved as Record<string, unknown>,
+    }));
   });
-  return events.flatMap(({ event, kernel, payload }, index): PublicResourceCause[] => {
+  return events.flatMap(({ type, event, kernel, payload }, index): PublicResourceCause[] => {
     let cause: PublicResourceCause["cause"];
     let kind: PublicResourceCause["kind"];
     let quantity: unknown;
     let objectId: unknown;
-    if (event.type === "resource.weather-integrated") {
+    if (type === "resource.weather-integrated") {
       cause = "rain";
       kind = "water";
       quantity = payload.collected;
       objectId = payload.objectId;
-    } else if (event.type === "growth.stage-changed") {
+    } else if (type === "growth.stage-changed") {
       cause = "growth";
       kind = "food";
       quantity =
@@ -827,12 +836,12 @@ function publicResourceCauses(view: CausalCommandView): readonly PublicResourceC
           ? payload.yield.quantity
           : 0;
       objectId = payload.objectId;
-    } else if (event.type === "resource.transferred") {
+    } else if (type === "resource.transferred") {
       cause = "transfer";
       kind = payload.kind as PublicResourceCause["kind"];
       quantity = payload.quantity;
       objectId = payload.toObjectId;
-    } else if (event.type === "resource.boundary-exchanged") {
+    } else if (type === "resource.boundary-exchanged") {
       cause = "boundary-exchange";
       kind = payload.kind as PublicResourceCause["kind"];
       quantity = payload.quantity;
@@ -844,12 +853,9 @@ function publicResourceCauses(view: CausalCommandView): readonly PublicResourceC
         (payload.direction !== "import" && payload.direction !== "export")
       )
         throw new InspectionIntegrityError(view.receipt.commandId, "events");
-    } else if (
-      event.type === "resource.purchase-granted" ||
-      event.type === "resource.purchase-refunded"
-    ) {
+    } else if (type === "resource.purchase-granted" || type === "resource.purchase-refunded") {
       // An outside purchase or its refund; the purchase id and the player stay off the public Why.
-      cause = event.type === "resource.purchase-granted" ? "purchase" : "refund";
+      cause = type === "resource.purchase-granted" ? "purchase" : "refund";
       kind = payload.kind as PublicResourceCause["kind"];
       quantity = payload.quantity;
       objectId = payload.objectId;
@@ -955,7 +961,12 @@ export async function publicRecordedWhy(
 ): Promise<Extract<RecordedWhy, { privacyClass: "public_scene" }>> {
   const traces = recordedWhyTraces(input.commandId, view.decisionTraces);
   const useEvent = view.events.find(
-    (event) => event.type === "visitor.use" && event.privacyClass === "public_scene",
+    (event) =>
+      event.type === "visitor.use" &&
+      event.privacyClass === "public_scene" &&
+      "use" in (event.payload as object) &&
+      !("notice" in (event.payload as object)) &&
+      !("damage" in (event.payload as object)),
   );
   const payload = useEvent?.payload as Record<string, unknown> | undefined;
   const visitorUse =

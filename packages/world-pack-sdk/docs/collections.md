@@ -172,13 +172,14 @@ Exposed as `ValidatedWorldPack.behaviorPolicy` (`null` when absent). Bigints use
 | `ecology` (plants and yield, water holders) | [ecology](../../domain/docs/ecology.md), [weather water holders](../../domain/docs/ecology.md#weather-water-holders) |
 | `resourceAccess` | [sharing and competition](../../kernel/docs/utility-decisions.md#sharing-and-competition-at-a-holder) |
 | `processes` | [declared processes](#declared-world-processes) |
+| `stances` | [how a character treats each subject](../../kernel/docs/stances.md) |
 | `boundaryExchanges` | [boundary exchanges](#boundary-exchange-authoring) |
 | `wellbeing`, `utility`, `lifecycle` | [wellbeing](../../domain/docs/wellbeing.md), [utility](../../domain/docs/utility.md), [lifecycle](../../domain/docs/lifecycle.md) |
 | `surfaces` | [surface authoring](#surface-authoring) |
 
 Genesis requires food holders for yielding plants.
 
-[word-budget]: # (116)
+[word-budget]: # (126)
 
 ### Declared world processes
 

@@ -11,12 +11,7 @@ import {
   type WorldId,
 } from "@clockgrove/contracts";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
-import {
-  allowDecision,
-  callerDecisionInputs,
-  isTrustedId,
-  TRUSTED_ID_PREFIX,
-} from "./authority-decision.js";
+import { isTrustedId, TRUSTED_ID_PREFIX } from "./authority-decision.js";
 import { changesetCommandId } from "./branch-changesets.js";
 import { decodeReadHoldings, READ_HOLDINGS } from "./holdings-read.js";
 import { JournalRevisionConflictError } from "./journal.js";
@@ -30,7 +25,12 @@ import {
   WorldRousedEarlierError,
 } from "./world-command/errors.js";
 import { runWorldCommand } from "./world-command/run.js";
-import { type RuleFiringCommand, ruleCommandId } from "./world-command/trusted.js";
+import {
+  type RuleFiringCommand,
+  ruleCommandId,
+  trustedRequest,
+  type WorldPartitionRequest,
+} from "./world-command/trusted.js";
 import {
   DUE_WORK_ADVANCE_BUDGET,
   type PreviewRunFence,
@@ -38,7 +38,6 @@ import {
   type WorldCommandPorts,
   type WorldCommandRequest,
   type WorldCommandResult,
-  type WorldRoute,
 } from "./world-command/types.js";
 import { continuationCommandId, type WorldContinuationRecord } from "./world-continuation.js";
 
@@ -59,10 +58,12 @@ export { type HeldChoice, LateChoices } from "./world-command/late-choices.js";
 export { namesNothing, VisitorBusyError, visitorActKind } from "./world-command/play-time.js";
 export { eventSubject } from "./world-command/record.js";
 export { restoreWorldCommandValue } from "./world-command/run.js";
+export { executeStanceAnswer } from "./world-command/stance-answer.js";
 export {
   type PerceivedCause,
   type RuleFiringCommand,
   ruleCommandId,
+  type WorldPartitionRequest,
 } from "./world-command/trusted.js";
 export {
   DUE_WORK_ADVANCE_BUDGET,
@@ -267,12 +268,6 @@ export interface DueWorkPorts extends WorldCommandPorts {
   readonly metrics?: RuntimeMetrics;
 }
 
-export interface WorldPartitionRequest {
-  readonly authorization: RuntimeAuthorizationContext;
-  readonly target: Readonly<{ tenantId: TenantId; worldId: WorldId; timelineId: TimelineId }>;
-  readonly route: WorldRoute;
-}
-
 export interface AdvanceDueWorkRequest extends WorldPartitionRequest {
   /** Advance through this simulation time: every schedule due at or before it runs. */
   readonly through: bigint;
@@ -291,33 +286,6 @@ export interface AdvanceDueWorkResult {
    */
   readonly status: "idle" | "advanced" | "pending" | "refused";
   readonly commands: readonly WorldCommandResult[];
-}
-
-function trustedRequest(
-  request: WorldPartitionRequest,
-  command: CommandEnvelope<string, unknown>,
-): WorldCommandRequest {
-  const { authorization, route } = request;
-  return {
-    authorization,
-    command,
-    commandBytes: canonicalBytes(command),
-    route,
-    authorityDecision: allowDecision({
-      tenantId: command.target.tenantId,
-      worldId: command.target.worldId,
-      timelineId: command.target.timelineId,
-      commandId: command.commandId,
-      attribution: command.attribution,
-      inputs: {
-        principalId: authorization.principalId,
-        roles: [],
-        grants: [],
-        privacyCeiling: authorization.privacyCeiling,
-        ...callerDecisionInputs(authorization),
-      },
-    }),
-  };
 }
 
 /**

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AccountEvidence } from "./game-options/account.js";
 import type { GameEnding } from "./game-options/lifecycle.js";
 import type {
   GameDeclaration,
@@ -105,6 +106,8 @@ export interface GameReader {
   /** The private pieces dealt to the players of a game, by the game's id. */
   readonly pieces: (game: string) => ReadonlySet<string>;
   readonly eventRefersToThings: (type: string) => boolean;
+  /** Whether an event of the type names whoever or whatever had the role in it. */
+  readonly eventNames: (type: string, role: "actor" | "target") => boolean;
 }
 // package-export
 export interface GameInput extends GameReader {
@@ -124,11 +127,15 @@ export type GameOptionAction = GameOptionActs[keyof GameOptionActs];
 export interface OptionDecision {
   kind: GameOptionAction["kind"];
   fields: readonly string[];
+  /** What the act must be, where its fields are more than texts. */
+  schema?: z.ZodType;
   decide(
     game: GameDeclaration,
     open: OpenGame,
     member: GamePlayer,
     action: GameOptionAction,
+    /** What the command owner read of the record for the act, never the client's word. */
+    evidence?: AccountEvidence,
   ): { ok: false; code: string; reason: string } | { ok: true; fact: GameFact };
 }
 
@@ -167,6 +174,8 @@ export interface GameOption {
   open?: Readonly<Record<string, z.ZodType>>;
   seat?: Readonly<Record<string, z.ZodType>>;
   player?: Readonly<Record<string, z.ZodType>>;
+  /** What else changes in the open game when a player leaves it to the `remaining` ones. */
+  leaving?(open: OpenGame, who: GamePerson, remaining: readonly GamePlayer[]): Partial<OpenGame>;
   join?(seat: GameSeat, time: bigint): Partial<GamePlayer>;
   facts?: readonly OptionFact[];
   acts?: readonly OptionDecision[];

@@ -691,7 +691,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             request,
             caller,
             visitorPolicy,
-            passes || standing.length > 0,
+            passes || standing.length > 0 || (caller !== undefined && clockPolicy.time === "play"),
           );
           const holds = readsPossessions(request.command) || learning?.possessions || passes;
           let visiting: Partial<LockedPartitionState> = {};
@@ -725,7 +725,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           let warningActHash: string | undefined;
           const fields = request.command.payload;
           if (
-            (request.command.type === "visitor.use" ||
+            (request.command.type === "visitor.commons" ||
+              request.command.type === "visitor.use" ||
               request.command.type === "visitor.tear" ||
               request.command.type === "visitor.try" ||
               request.command.type === "visitor.referee") &&
