@@ -53,6 +53,7 @@ import {
   MEDIUM_KINDS,
   OPEN_WITHIN_S,
   readMediaSettings,
+  renderTurn,
   sendFields,
   worldDigest,
 } from "./media-desk.js";
@@ -108,7 +109,6 @@ import {
   type TrustedIssuerSetting,
   TrustedIssuers,
 } from "./trusted-issuers.js";
-import { renderTurn } from "./turn-media.js";
 import type { RuntimeScope } from "./types.js";
 
 const rules = new Map(

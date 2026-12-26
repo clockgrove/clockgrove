@@ -46,14 +46,8 @@ function status({ outcome }: GameAnswer, { finished }: GameStanding) {
 /** The key an action ID is kept under: each visitor's action IDs are their own. */
 const actionKey = (viewer: string, actionId: string) => JSON.stringify([viewer, actionId]);
 
-/** One player’s switches for this game. App capabilities belong to the request. */
-export interface TurnPreferences {
-  pictures: boolean;
-  sound: boolean;
-}
-
+/** What one visitor of a game keeps for themselves: their refusals and assists switch. */
 interface VisitorState {
-  turnMedia?: TurnPreferences;
   assists: boolean;
   refusal: NonNullable<GameAnswer["refusal"]> | null;
   refusals: NonNullable<GameAnswer["refusal"]>[];
@@ -550,6 +544,15 @@ export function openGameStore(db: GameSql, now: () => number) {
   );
   // A world's values hold bigints, which only the canonical node's JSON keeps.
   const rowText = (value: unknown) => JSON.stringify(encodeCanonicalNode(value));
+  // MCP presentation belongs to a membership. Keep it separate from the
+  // simulator's rows so a preference never rewrites or replays the journal.
+  const turnMedia = "mcp.turn-media";
+  const preference = first(`
+    SELECT r.value FROM games g
+    JOIN game_members m ON m.game_id = g.id AND m.viewer = ?
+    LEFT JOIN game_rows r ON r.game_id = g.id AND r.collection = ? AND r.row_key = m.viewer
+    WHERE g.id = ? AND g.expires_at > ?
+  `);
   function putRows(id: string, rows: GameRows) {
     for (const [table, key, value] of rows.all()) putRow(id, table, key, rowText(value));
   }
@@ -868,19 +871,24 @@ export function openGameStore(db: GameSql, now: () => number) {
     },
     /** The member's view of the saved record, read as `peek` reads its journal. */
     peekRecord,
-    turnPreferences(id: string, viewer: string, changes?: Partial<TurnPreferences>) {
+    turnPreferences(id: string, viewer: string, changes?: { pictures?: boolean; sound?: boolean }) {
       const read = (time: number) => {
-        const prior = peekGame(id, viewer, time)?.state;
-        if (typeof prior !== "string") return;
-        const state: StoredState = JSON.parse(prior);
-        const visitor = state.visitors[viewer] ?? freshVisitor();
-        const saved = visitor.turnMedia ?? { pictures: false, sound: false };
-        if (!changes) return saved;
-        // Keep the compact journal untouched, including other visitors' private choices.
-        const turnMedia = { ...saved, ...changes };
-        state.visitors[viewer] = { ...visitor, turnMedia };
-        db.query("UPDATE games SET state = ? WHERE id = ?", JSON.stringify(state), id);
-        return turnMedia;
+        const row = preference(viewer, turnMedia, id, time);
+        if (!row) return;
+        const both = row.value === rowText("both");
+        const pictures = changes?.pictures ?? (both || row.value === rowText("pictures"));
+        const sound = changes?.sound ?? (both || row.value === rowText("sound"));
+        if (changes) {
+          if (!pictures && !sound) dropRow(id, turnMedia, viewer);
+          else
+            putRow(
+              id,
+              turnMedia,
+              viewer,
+              rowText(pictures ? (sound ? "both" : "pictures") : "sound"),
+            );
+        }
+        return { pictures, sound };
       };
       return changes ? access(read) : read(now());
     },
@@ -899,7 +907,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     /**
      * Runs one request of `owner`, a member of game `id` (or the world owner's inspection when
      * `inspector`, which sees the starter's view and writes nothing). `run` gets the caller's own
-     * view; its `next` saves the shared journal and only the caller's own refusals and preferences.
+     * view; its `next` saves the shared journal and only the caller's own refusals and assists.
      */
     play(
       id: string,
@@ -940,12 +948,7 @@ export function openGameStore(db: GameSql, now: () => number) {
           const refusal = next.assists === undefined ? (answer.refusal ?? null) : state.refusal;
           const refusals =
             next.assists === undefined && refusal ? [...state.refusals, refusal] : state.refusals;
-          const visitor = {
-            refusal,
-            refusals,
-            assists,
-            ...(state.turnMedia && { turnMedia: state.turnMedia }),
-          };
+          const visitor = { refusal, refusals, assists };
           if (!save(id, prior, player.status, owner, answer, standing, journal, rows, visitor))
             return Response.json(
               { error: "game-changed" },
@@ -1200,6 +1203,7 @@ export function openGameStore(db: GameSql, now: () => number) {
           )
             throw new Error("Game changed inside its transaction");
           forgetMember(id, departed);
+          dropRow(id, turnMedia, departed);
           forgetNews(id, departed);
           forgetSignals(id, departed);
         }
