@@ -144,3 +144,16 @@ it.each(["everyone", "present"])("earns one interval waiting for %s", async (wai
   expect(last.clock?.simulationAnchor).toBe(world.now() + 100n);
   expect(view().turn).toMatchObject({ done: false, remainingMs: 100 });
 });
+
+it("keeps a departed visitor's seat without waiting for them in a present-only round", async () => {
+  const { world, clock, view } = await table(
+    [{ ...round, advance: true, waitFor: "present" }],
+    false,
+    true,
+  );
+  expect((await world.act("bo", "visitor.leave", {}, clock)).code).toBeUndefined();
+  expect(view().players[1]?.status).toBe("playing");
+  const closed = await world.act("ada", "visitor.commons", pass, clock);
+  expect(closed.clock?.simulationAnchor).toBe(world.now() + 100n);
+  expect(view().turn).toMatchObject({ done: false, remainingMs: 100 });
+});
