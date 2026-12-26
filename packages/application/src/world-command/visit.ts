@@ -5,7 +5,7 @@ import type {
   WorldBehaviorPack,
   WorldState,
 } from "@clockgrove/domain";
-import type {PlaceSeeds, VisitorSenses} from "@clockgrove/kernel";
+import type { PlaceSeeds, VisitorSenses } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { withdrawal } from "../visitor/families.list.js";
@@ -21,16 +21,17 @@ import { visitorFamilies } from "../visitor/registered.js";
 import { settleVisitorSenses } from "../visitor/senses.js";
 import type { AdmittedVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
+import { checks } from "./checks.list.js";
 import { WorldContinuationPendingError } from "./errors.js";
 import { commandPerceptions } from "./perceive.js";
 import { takingTime } from "./play-time.js";
+import { policies } from "./policies.list.js";
+import { reads as visitReads } from "./reads.list.js";
 import { appendControl, controlEventId } from "./record.js";
 import type { LockedPartitionState, WorldCommandAppend, WorldCommandPorts } from "./types.js";
-import type {VisitSeeds} from "./visit-rule.js";
-import { checks } from "./checks.list.js";
-import { reads as visitReads } from "./reads.list.js";
-import { policies } from "./policies.list.js";
-export {perceptionNames} from "./reads/perception.js";
+import type { VisitSeeds } from "./visit-rule.js";
+
+export { perceptionNames } from "./reads/perception.js";
 
 /** A visitor's admitted act, as the kernel step is handed it. */
 export interface Visit {
@@ -74,7 +75,7 @@ export function visitorPlace(
   const reads = family.reads?.({ type, payload: payload as VisitorPayload }, input);
   if (reads === undefined) return undefined;
   const named = new Set<string>(reads.named);
-  const context = {...input, locked, perceiver, stops: reads.stops === true};
+  const context = { ...input, locked, perceiver, stops: reads.stops === true };
   const place: VisitSeeds = {
     spaces: [...(reads.spaces ?? [])],
     things: [...(reads.things ?? [])],
@@ -84,8 +85,8 @@ export function visitorPlace(
     receivers: new Set(named),
   };
   for (const read of visitReads) read(context, place);
-  const {receivers: _, referenced, ...seeds} = place;
-  return {...seeds, named: [...named], referenced: [...referenced]};
+  const { receivers: _, referenced, ...seeds } = place;
+  return { ...seeds, named: [...named], referenced: [...referenced] };
 }
 
 /** Judges an admitted act on the locked state: its family records it, or it is refused. */
@@ -102,12 +103,12 @@ export function runVisit(
   shared: boolean,
   standing?: { visitor: VisitorIdentity; offset: number; roles: readonly string[] },
 ): WorldCommandAppend {
-  const {admitted, installed, referee} = visit;
+  const { admitted, installed, referee } = visit;
   const { family } = admitted;
-  const input = {visit,request,locked,state};
+  const input = { visit, request, locked, state };
   for (const check of checks) {
     const denial = check(input);
-    if (denial) return {...refused(denial),visitorDenial:"policy-denied"};
+    if (denial) return { ...refused(denial), visitorDenial: "policy-denied" };
   }
   const anchor = locked.visitorAnchor ?? null;
   const decided = admitted.decide(anchor, { state, senses });
@@ -116,9 +117,9 @@ export function runVisit(
   const { inputs } = request.authorityDecision;
   const { commandId } = request.command;
   const actAt = (spaceId: SpaceId): VisitorAct => {
-    const context = {behavior:behavior.policy,state,senses,spaceId,shared};
+    const context = { behavior: behavior.policy, state, senses, spaceId, shared };
     let policy = installed.policy;
-    for (const apply of policies) policy = apply(policy,context);
+    for (const apply of policies) policy = apply(policy, context);
     return {
       request,
       locked,

@@ -20,11 +20,14 @@ export type VisitCheck = (input: {
 }) => { readonly code: string; readonly reason: string } | undefined;
 
 /** Extend a scoped family read. Receivers include the holders whose possessions it needs. */
-export type VisitRead = (input: VisitorPlace & {
-  readonly locked: LockedPartitionState;
-  readonly perceiver: WorldPerceptionPolicy | undefined;
-  readonly stops: boolean;
-}, place: VisitSeeds) => void;
+export type VisitRead = (
+  input: VisitorPlace & {
+    readonly locked: LockedPartitionState;
+    readonly perceiver: WorldPerceptionPolicy | undefined;
+    readonly stops: boolean;
+  },
+  place: VisitSeeds,
+) => void;
 
 /** Working sets for one scoped act. */
 export interface VisitSeeds {
@@ -38,10 +41,13 @@ export interface VisitSeeds {
 }
 
 /** Transform the preceding policy for the space where the act was decided. */
-export type VisitPolicy = (policy: VisitorMap, input: {
-  readonly behavior: WorldBehaviorPolicy;
-  readonly state: WorldState;
-  readonly senses: VisitorSenses;
-  readonly spaceId: SpaceId;
-  readonly shared: boolean;
-}) => VisitorMap;
+export type VisitPolicy = (
+  policy: VisitorMap,
+  input: {
+    readonly behavior: WorldBehaviorPolicy;
+    readonly state: WorldState;
+    readonly senses: VisitorSenses;
+    readonly spaceId: SpaceId;
+    readonly shared: boolean;
+  },
+) => VisitorMap;

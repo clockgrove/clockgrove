@@ -78,19 +78,28 @@ export const may${Name} = (times: number) => times < MOST_${id.toUpperCase()};
 `,
   );
   const rules = "packages/application/src/world-command";
-  write(`${rules}/checks/${id}.ts`, `import type { VisitCheck } from "../visit-rule.js";
+  write(
+    `${rules}/checks/${id}.ts`,
+    `import type { VisitCheck } from "../visit-rule.js";
 const check: VisitCheck = ({locked}) => locked.visitorAnchor === "${id}"
   ? {code: "closed", reason: "${id}"} : undefined;
 export default check;
-`);
-  write(`${rules}/reads/${id}.ts`, `import type { VisitRead } from "../visit-rule.js";
+`,
+  );
+  write(
+    `${rules}/reads/${id}.ts`,
+    `import type { VisitRead } from "../visit-rule.js";
 const read: VisitRead = (_, place) => { place.named.add("${id}"); };
 export default read;
-`);
-  write(`${rules}/policies/${id}.ts`, `import type { VisitPolicy } from "../visit-rule.js";
+`,
+  );
+  write(
+    `${rules}/policies/${id}.ts`,
+    `import type { VisitPolicy } from "../visit-rule.js";
 const apply: VisitPolicy = policy => ({...policy, entrySpaceId: policy.entrySpaceId + "/${id}"});
 export default apply;
-`);
+`,
+  );
   const declared = (kind, member) =>
     `declare module "../family.js" {\n  interface ${kind} {\n    ${id}: ${member};\n  }\n}\n`;
   const families = {
@@ -254,13 +263,22 @@ it("merges two features built side by side, whichever is first", { timeout: 120_
   ]);
   expect(JSON.parse(stdout)).toEqual({
     refusals: [
-      {code: "closed", path:"payload", reason:"humming"},
-      {code: "closed", path:"payload", reason:"hushing"},
-      {code: "entry", path:"payload", reason:"hall/humming/hushing"},
-      {code: "scene-changed", path:"payload", reason:"You have moved on since you said that. Say it again if you still mean it."},
-      {code: "scene-changed", path:"payload", reason:"Who is invited there has changed since you said that. Say it again if you still mean it."},
+      { code: "closed", path: "payload", reason: "humming" },
+      { code: "closed", path: "payload", reason: "hushing" },
+      { code: "entry", path: "payload", reason: "hall/humming/hushing" },
+      {
+        code: "scene-changed",
+        path: "payload",
+        reason: "You have moved on since you said that. Say it again if you still mean it.",
+      },
+      {
+        code: "scene-changed",
+        path: "payload",
+        reason:
+          "Who is invited there has changed since you said that. Say it again if you still mean it.",
+      },
     ],
-    named: ["humming","hushing"],
+    named: ["humming", "hushing"],
     types: ["visitor.hum", "visitor.hush", "visitor.hummed", "visitor.hushed"],
     exports: [true, false],
     kernel: ["hummingFamily", "hushingFamily"],
@@ -269,12 +287,14 @@ it("merges two features built side by side, whichever is first", { timeout: 120_
   });
 
   const file = "packages/application/src/world-command/policies/humming.ts";
-  const original = readFileSync(path.join(clone,file),"utf8");
+  const original = readFileSync(path.join(clone, file), "utf8");
   write(file, "// visit-after: hushing\n" + original);
   const reversed = await run("--input-type=module", "-e", probe);
   expect(JSON.parse(reversed.stdout).refusals[2].reason).toBe("hall/hushing/humming");
   write(file, "// visit-after: hushing\n// visit-before: hushing\n" + original);
   await expect(run("scripts/source-lists.mjs")).rejects.toThrow("policies: cyclic visit rules");
   write(file, "// visit-before: absent\n" + original);
-  await expect(run("scripts/source-lists.mjs")).rejects.toThrow("policies/humming: invalid dependency");
+  await expect(run("scripts/source-lists.mjs")).rejects.toThrow(
+    "policies/humming: invalid dependency",
+  );
 });

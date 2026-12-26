@@ -88,15 +88,19 @@ const VISITS = "packages/application/src/world-command";
 /** A rule's filename names it within its kind. Take the alphabetically first ready rule. */
 function visitList(root, kind, type) {
   const directory = path.join(root, VISITS, kind);
-  const names = modules(directory).sort(byText).map((file) => {
-    if (!/^[a-z][a-z0-9-]*\.ts$/u.test(file)) throw new Error(`${kind}: invalid rule file ${file}`);
-    return file.slice(0, -3);
-  });
+  const names = modules(directory)
+    .sort(byText)
+    .map((file) => {
+      if (!/^[a-z][a-z0-9-]*\.ts$/u.test(file))
+        throw new Error(`${kind}: invalid rule file ${file}`);
+      return file.slice(0, -3);
+    });
   const needs = new Map(names.map((name) => [name, new Set()]));
   for (const name of names) {
     const text = readFileSync(path.join(directory, `${name}.ts`), "utf8");
     for (const [line] of text.matchAll(/^ *\/\/ *visit-.*$/gmu)) {
-      const [, order, peer] = /^\/\/ visit-(before|after): ([a-z][a-z0-9-]*)$/u.exec(line.trim()) ?? [];
+      const [, order, peer] =
+        /^\/\/ visit-(before|after): ([a-z][a-z0-9-]*)$/u.exec(line.trim()) ?? [];
       if (!peer || !needs.has(peer)) throw new Error(`${kind}/${name}: invalid dependency ${line}`);
       if (order === "before") needs.get(peer).add(name);
       else needs.get(name).add(peer);
@@ -111,10 +115,12 @@ function visitList(root, kind, type) {
     for (const peers of needs.values()) peers.delete(ready);
   }
   const local = (name) => `rule_${name.replaceAll("-", "_")}`;
-  return HEADER +
+  return (
+    HEADER +
     `import type { ${type} } from "./visit-rule.js";\n` +
     ordered.map((name) => `import ${local(name)} from "./${kind}/${name}.js";\n`).join("") +
-    `export const ${kind}: readonly ${type}[] = [${ordered.map(local).join(", ")}];\n`;
+    `export const ${kind}: readonly ${type}[] = [${ordered.map(local).join(", ")}];\n`
+  );
 }
 
 /** Every list of the checkout at `root`, by its path: of a copy without the apps, the packages' lists. */
