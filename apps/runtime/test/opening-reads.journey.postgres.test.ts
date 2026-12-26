@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { cp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { decodeRecordedWhy, type OpeningCause } from "@clockgrove/contracts";
+import { decodeCanonicalNode, decodeRecordedWhy, type OpeningCause } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {
   packBuild,
@@ -59,7 +59,17 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
     memories = untrusted
       .filter((r: { key?: string }) => r.key)
       .map((r: { text: string }) => r.text);
-    return { reply: [{ text: "Good day." }], command: null };
+    const source = untrusted.find(
+      (r: { key?: string; text: string }) => r.key && r.text.includes("resource.consumed"),
+    )?.key;
+    return {
+      reply: [
+        source
+          ? { text: "I consumed something from the weights.", source }
+          : { text: "I do not know." },
+      ],
+      command: null,
+    };
   }, onTestFinished);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(
@@ -94,6 +104,13 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
         post("/v1/runtime/why", { version: 1, ...scope, ...entry }, credential);
       const source = { eventId: drink.eventId };
       const birth = { commandId: genesis.commandId };
+      const chain = await post(
+        "/v1/runtime/causal-chain",
+        { schemaVersion: 1, ...scope, ...source },
+        owner,
+      );
+      expect(chain.status).toBe(200);
+      expect(decodeCanonicalNode(await chain.json())).toMatchObject({ opening: page.opening });
       for (const entry of [source, birth]) {
         const response = await why(owner, entry);
         expect(response.status).toBe(200);
@@ -115,10 +132,15 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
       const talk = await call("shared_talk", {
         token,
         personId: "mirror-room.witness",
-        text: "Did you drink water?",
+        text: "What did you consume from the weights in the chamber?",
       });
       expect(talk.error, JSON.stringify(talk.value?.error)).toBe(false);
-      expect(memories).toContainEqual(expect.stringMatching(/water/u));
+      expect(model.turns).toBeGreaterThan(0);
+      expect(memories).toContainEqual(
+        expect.stringMatching(/episode resource\.consumed .*mirror-room.weights/u),
+      );
+      expect(talk.value.outcome.reply.text).toContain("I consumed something from the weights.");
+      expect(JSON.stringify(talk.value)).not.toContain("opening:");
     });
   });
 });
