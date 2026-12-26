@@ -284,9 +284,7 @@ export function accountVerdict(
     .filter((player) => player.status === "playing")
     .map((player) => confirmations.find((one) => samePerson(one, player)));
   if (!active.length || active.some((one) => !one)) return undefined;
-  return (
-    required !== null && required.every((id) => active.some((one) => one?.learned.includes(id)))
-  );
+  return required?.every((id) => active.some((one) => one?.learned.includes(id))) ?? false;
 }
 
 export interface OpenGame {

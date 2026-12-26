@@ -56,7 +56,7 @@ export async function readAccountEvidence(
   const ids = answers.map((one) => one.citation);
   const positions = policy?.notebook
     ? await eventPlaces(client, authorization, place, ids, 0n)
-    : [];
+    : new Map<string, bigint>();
   const learned = new Set<string>();
   for (const [id, sequence] of positions) {
     if (learned.has(id) || sequence > head) continue;

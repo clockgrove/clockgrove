@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 20
 // test-claim: A unanimous account needs the players' own evidence and only a supported account wins.
 // test-reason: Requires real guest identities, the notebook replay, command receipts and journal in a served world.
 import { decodeCanonicalNode } from "@clockgrove/contracts";
