@@ -30,13 +30,23 @@ export interface StanceAnswerPayload extends StancesHeard {
 function validatePayload(payload: unknown): void {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
   const fields = payload as Record<string, unknown>;
-  const keys = ["schemaVersion", "speaker", "subjects", "claims", "together", "silent"];
+  const keys = [
+    "schemaVersion",
+    "speaker",
+    "subjects",
+    "claims",
+    "hearingModel",
+    "together",
+    "silent",
+  ];
   if (Object.keys(fields).some((key) => !keys.includes(key))) invalid("payload");
   if (fields.schemaVersion !== 1) invalid("payload.schemaVersion");
   for (const key of ["together", "silent"])
     if (typeof fields[key] !== "boolean") invalid(`payload.${key}`);
   const named = (value: unknown): value is string =>
     typeof value === "string" && value.length > 0 && value.length <= 512 && value.trim() === value;
+  if (fields.hearingModel !== undefined && !named(fields.hearingModel))
+    invalid("payload.hearingModel");
   const { speaker } = fields;
   if (
     typeof speaker !== "object" ||
@@ -82,7 +92,8 @@ function companyOf(
 function runAnswer(context: WorldContext) {
   const { state, input, command } = context;
   const actor = actingCharacter(state, input.attribution.effectiveActorId);
-  const { speaker, subjects, claims, together, silent } = context.payload as StanceAnswerPayload;
+  const { speaker, subjects, claims, hearingModel, together, silent } =
+    context.payload as StanceAnswerPayload;
   const policy = input.pack.pack.policy.stances;
   const answered =
     policy &&
@@ -99,7 +110,12 @@ function runAnswer(context: WorldContext) {
     throw new RefusalSignal(refusal("precondition-failed", "payload.subjects"));
   physicalEmitter(context)({
     type: "social.answered",
-    payload: { actorId: actor.objectId, speaker, ...answered },
+    payload: {
+      actorId: actor.objectId,
+      speaker,
+      hearing: hearingModel ? { source: "model", model: hearingModel } : { source: "wording" },
+      ...answered,
+    },
   });
   return immediateCommandResult(context);
 }
