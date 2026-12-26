@@ -7,7 +7,13 @@ import {
   string,
 } from "@clockgrove/contracts/client";
 import { choice, type Decode, type Fields, fieldsAt, list, yes } from "./decode.js";
-import { decodeHeardSound, decodePrivateGamePerson } from "./private-games.js";
+import {
+  decodeHeardSound,
+  decodeMixDistance,
+  decodePerformed,
+  decodePrivateGamePerson,
+} from "./private-games.js";
+import type { VisitorAction, VisitorCommandResult } from "./visitor-commands.js";
 
 const fields = fieldsAt("worldTurn");
 const soundChange = choice("sound-stopped", "sound-returned");
@@ -58,7 +64,7 @@ const look = lenient(
     soundChanges: list(
       lenient(
         { kind: soundChange, text: string, cause: string, act: string, eventId: string },
-        { sound: string, exit: string },
+        { sound: string, exit: string, distanceM: decodeMixDistance },
       ),
     ),
   },
@@ -138,6 +144,8 @@ function tells(
 /** One turn in the shared space: the look after it, and what the visitor was told and perceived. */
 export interface WorldTurn {
   readonly look: WorldLook;
+  /** Pair the visitor's own command with its result for optional act sounds. */
+  readonly command?: { readonly action: VisitorAction; readonly result: VisitorCommandResult };
   /** Why the world refused the visitor's command, or what a ruling on it said. */
   readonly told?: string;
   /** What the visitor perceived since the turn before, oldest first. */
@@ -145,23 +153,29 @@ export interface WorldTurn {
 }
 
 /** What the media desk is sent of a shared world turn, and nothing more of it. */
-export const decodeWorldTurnRecord = fields({
-  place: fields({ id: string, name: string, description: string }),
-  things: list(fields({ id: string, name: string })),
-  /** The handles of what the visitor carries, one for each thing. */
-  carried: list(string),
-  heard: list(decodeHeardSound),
-  /** The turn's own words in order, each with who said it or the sound change it tells. */
-  lines: list(
-    fields(
-      { text: string },
-      {
-        speaker: fields({ name: string, kind: choice("visitor", "inhabitant") }),
-        change: fields({ kind: soundChange }, { sound: string, exit: string }),
-      },
+export const decodeWorldTurnRecord = fields(
+  {
+    place: fields({ id: string, name: string, description: string }),
+    things: list(fields({ id: string, name: string })),
+    /** The handles of what the visitor carries, one for each thing. */
+    carried: list(string),
+    heard: list(decodeHeardSound),
+    /** The turn's own words in order, each with who said it or the sound change it tells. */
+    lines: list(
+      fields(
+        { text: string },
+        {
+          speaker: fields({ name: string, kind: choice("visitor", "inhabitant") }),
+          change: fields(
+            { kind: soundChange },
+            { sound: string, exit: string, distanceM: decodeMixDistance },
+          ),
+        },
+      ),
     ),
-  ),
-});
+  },
+  { performed: decodePerformed },
+);
 export type WorldTurnRecord = ReturnType<typeof decodeWorldTurnRecord>;
 
 /**
@@ -170,13 +184,13 @@ export type WorldTurnRecord = ReturnType<typeof decodeWorldTurnRecord>;
  * tells of none by itself.
  */
 export function worldTurnRecord(
-  { look, told, perceived = [] }: WorldTurn,
+  { look, told, command, perceived = [] }: WorldTurn,
   before?: WorldTurn,
 ): WorldTurnRecord {
   type Line = WorldTurnRecord["lines"][number];
   const heard = look.soundChanges ?? [];
   const changes = new Map(
-    heard.map(({ eventId, kind, text, sound, exit }): [string, Line] => [
+    heard.map(({ eventId, kind, text, sound, exit, distanceM }): [string, Line] => [
       eventId,
       {
         text,
@@ -184,6 +198,7 @@ export function worldTurnRecord(
           kind,
           ...(sound === undefined ? {} : { sound }),
           ...(exit === undefined ? {} : { exit }),
+          ...(distanceM === undefined ? {} : { distanceM }),
         },
       },
     ]),
@@ -213,7 +228,18 @@ export function worldTurnRecord(
   if (before !== undefined)
     for (const [eventId, line] of changes)
       if (!earlier.has(eventId) && !cited.has(eventId)) lines.push(line);
+  const action =
+    command?.result.status === "committed" && command.result.visitorSpaceId === look.spaceId
+      ? command.action
+      : undefined;
+  const performed =
+    action?.kind === "move"
+      ? { kind: action.kind, target: action.exit }
+      : action?.kind === "mobility" && action.action.kind === "pickup"
+        ? { kind: action.action.kind, target: action.action.objectId }
+        : undefined;
   return {
+    ...(performed && { performed }),
     place: { id: look.spaceId, name: look.name, description: look.description },
     things: look.entities.map(({ id, name }) => ({ id, name })),
     carried: look.inventory ?? [],

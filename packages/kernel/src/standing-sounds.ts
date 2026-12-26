@@ -87,6 +87,7 @@ export interface HeardSound {
   readonly sound: string;
   /** Exactly what `audibleStandingSounds` gives for it. */
   readonly text: string;
+  readonly distanceM?: number;
   /** The first exit on the shortest open route towards a source in another room. */
   readonly exit?: string;
 }
@@ -101,13 +102,9 @@ export function heardStandingSounds(
   const rooms = openRooms(policy);
   return policy.standingSounds.flatMap((sound) => {
     const origin = source(sound, state);
-    if (
-      !origin ||
-      silent(policy, sound, origin, burning) ||
-      !routes(rooms, origin, sound.radius).has(spaceId)
-    )
-      return [];
-    return [heardAs(rooms, sound, origin, spaceId)];
+    if (!origin || silent(policy, sound, origin, burning)) return [];
+    const route = routes(rooms, origin, sound.radius).get(spaceId);
+    return route ? [heardAs(rooms, sound, origin, spaceId, route.ways)] : [];
   });
 }
 
@@ -121,13 +118,21 @@ export function audibleStandingSounds(
 }
 
 // The description followed by the phrase for the first exit toward a distant source.
-function heardAs(rooms: Rooms, sound: StandingSound, origin: string, spaceId: string): HeardSound {
+function heardAs(
+  rooms: Rooms,
+  sound: StandingSound,
+  origin: string,
+  spaceId: string,
+  ways: number,
+): HeardSound {
+  // The listener's route back can be shorter, longer or missing. Only hearing sets distance.
+  const mix = ways === 0 ? {} : { distanceM: 1 + ways };
   const exit =
     origin === spaceId ? undefined : routes(rooms, spaceId, rooms.size).get(origin)?.exit;
-  if (!exit) return { sound: sound.description, text: sound.description };
+  if (!exit) return { ...mix, sound: sound.description, text: sound.description };
   const from =
     sound.fromByExit && Object.hasOwn(sound.fromByExit, exit) ? ` ${sound.fromByExit[exit]}` : "";
-  return { sound: sound.description, text: `${sound.description}${from}`, exit };
+  return { ...mix, sound: sound.description, text: `${sound.description}${from}`, exit };
 }
 
 /**
@@ -144,8 +149,8 @@ export function standingSoundHeard(
   const origin = sound && source(sound, state);
   if (!sound || !origin) return undefined;
   const rooms = openRooms(policy);
-  if (!routes(rooms, origin, sound.radius).has(spaceId)) return undefined;
-  return heardAs(rooms, sound, origin, spaceId);
+  const route = routes(rooms, origin, sound.radius).get(spaceId);
+  return route && heardAs(rooms, sound, origin, spaceId, route.ways);
 }
 
 /** Compare the whole act so moving a flame between two silencing rooms makes no false return. */
