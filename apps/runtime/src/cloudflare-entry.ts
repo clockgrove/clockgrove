@@ -126,6 +126,7 @@ import {
   previewMaterialTarget,
   type R2BucketLike,
   type R2ObjectEraser,
+  residentLinesBefore,
   type SelfCapabilityResult,
   sessionSelfResults,
   settlePreviewRun,
@@ -4663,6 +4664,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         plainLine: (scope, context, actorId) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readPlainLine(client, worldAuthorization(context), scope, actorId),
+          ),
+        saidBefore: (context, said, actorId) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            residentLinesBefore(client, worldAuthorization(context), said, actorId),
           ),
         authoredSensitiveValues: (scope, context) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>

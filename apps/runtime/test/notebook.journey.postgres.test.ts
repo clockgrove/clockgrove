@@ -3,7 +3,8 @@
 // test-claim: A player's notebook keeps what they perceived and what they were told, each told thing with
 //  its teller and the source the teller gave, a friend's by that friend; it reads as data and in words, by
 //  person, place or thing, through the guest tool and the SDK; it has nothing said before they came, while
-//  they were gone or in another's ear, and names no whisperer a character kept back; it reads the same
+//  they were gone or in another's ear, and names no whisperer a character kept back,
+//  nor what a source is for to one who did not hear that said; it reads the same
 //  after a restart, and what is out of play is not in it.
 // test-reason: It needs a served world with characters who answer from memory, two players, a restart of
 //  the world on its database and that database's own row rules; no lower tier has them together.
@@ -25,6 +26,8 @@ import { guestScope, poster, visitor } from "./guest-shared-world.js";
 import { growersModel, serving, wickerfold } from "./wickerfold-world.js";
 
 const NEWS = "The well has run sweet since the thaw.";
+const BABBLE = "Speak in tongues.";
+const LONG = "Tell me all of the well.";
 const WELL = "Good day! What do you know of the well?";
 
 /** Wickerfold, where players also have a notebook. */
@@ -50,14 +53,22 @@ it("keeps what a player perceived and was told, and by whom", {
   const directory = await mkdtemp(path.join(tmpdir(), "notebook-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const model = await growersModel(
-    (_asked, prompt) => {
+    (asked, prompt) => {
+      if (asked.includes(BABBLE)) return { reply: [{ text: "la ".repeat(300) }], command: null };
       const [, { content }] = JSON.parse(prompt) as [unknown, { content: { text: string }[] }];
       const { untrusted } = JSON.parse(content[0]!.text.split("\n", 1)[0]!) as {
         untrusted: { key?: string; text: string }[];
       };
       const source = untrusted.find(({ key, text }) => key && text.includes(NEWS))?.key;
+      // Of a long reply the news is said in one line and its source in the next.
+      const day = {
+        text: asked.includes(LONG) ? `${"Good day to you. ".repeat(14)}So.` : "Good day.",
+      };
       return {
-        reply: [{ text: "Good day." }, ...(source ? [{ text: NEWS, source }] : [])],
+        reply: [
+          ...Array(asked.includes(LONG) ? 2 : 1).fill(day),
+          ...(source ? [{ text: NEWS, source }] : []),
+        ],
         command: null,
       };
     },
@@ -209,6 +220,29 @@ it("keeps what a player perceived and was told, and by whom", {
         new AbortController().signal,
       );
       expect(page).toEqual({ version: 1, ...larder });
+
+      // A source is in the last line that says some of it, and the journal keeps which said the rest.
+      await act("shared_talk", { token, personId: corwin.id, text: LONG });
+      const [greeting, source] = (await read({ about: corwin.id })).entries.slice(-2);
+      expect([greeting.sources, source.sources]).toEqual([undefined, fromCorwin.sources]);
+      expect(
+        await sql(`SELECT payload#>>'{sources,0,saidIn}' FROM clockgrove.events
+          WHERE event_id='${source.eventId}'`),
+      ).toBe(JSON.stringify([greeting.eventId]));
+
+      // Her model's words are no answer, so she says her author's line, and how she knows it only when asked.
+      const ask = async (text: string) =>
+        (await call("shared_talk", { token: token, personId: bettany.id, text })).value.outcome
+          .reply.text;
+      const line = await ask(BABBLE);
+      // One who came between the two never heard what she is the source of.
+      const late = (await join()).token;
+      const words = "I've always known it";
+      expect(await ask("How do you know?")).toBe(`${words}.`);
+      const latest = async (by?: string) => (await read({ about: bettany.id }, by)).entries.at(-1);
+      const answer = told({ ...bettany, kind: "inhabitant" }, `${words}.`);
+      expect(await latest(late)).toEqual(answer);
+      expect(await latest()).toEqual({ ...answer, sources: [{ claim: line, words, way: "told" }] });
       return { token, page: await read(), first: before };
     });
 

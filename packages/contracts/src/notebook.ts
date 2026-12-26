@@ -1,4 +1,4 @@
-import { decodeSpokenSources, type SpokenSource } from "./reply-sources.js";
+import { decodeSpokenSource, type SpokenSource } from "./reply-sources.js";
 import {
   array,
   ContractDecodeError,
@@ -35,7 +35,7 @@ export interface NotebookSource extends SpokenSource {
 }
 
 interface Noted {
-  /** The recorded event it came from. */
+  /** The recorded event it came from, or the command of an act a character answered with a no. */
   readonly eventId: string;
   /** The world's own time, in milliseconds. */
   readonly at: string;
@@ -64,6 +64,8 @@ export interface NotebookPage {
   readonly entries: readonly NotebookEntry[];
   /** There may be entries before these: ask again with it as `before`. */
   readonly earlier?: string;
+  /** Part of the record this page covers could not be replayed now, so entries may be missing from it. */
+  readonly partial?: true;
 }
 
 function subject(value: unknown, path: string): NotebookSubject {
@@ -90,9 +92,8 @@ function sources(value: unknown, path: string): readonly NotebookSource[] {
   return freeze(
     array(value, path, (item, at) => {
       const { from, ...spoken } = record(item, at);
-      const [source] = decodeSpokenSources([spoken], at);
       return freeze({
-        ...source!,
+        ...decodeSpokenSource(spoken, at),
         ...(from !== undefined && { from: subject(from, `${at}.from`) }),
       });
     }),
@@ -133,12 +134,15 @@ function entry(value: unknown, path: string): NotebookEntry {
 /** Decodes `POST /v1/runtime/visitors/notebook`. */
 export function decodeNotebookPage(value: unknown, path = "notebook"): NotebookPage {
   const input = record(value, path);
-  exactKeys(input, ["version", "entries"], ["earlier"], path);
+  exactKeys(input, ["version", "entries"], ["earlier", "partial"], path);
   literalVersion(input.version, 1, `${path}.version`);
   const earlier = optional(input, "earlier", string, path);
+  if (input.partial !== undefined && input.partial !== true)
+    throw new ContractDecodeError(`${path}.partial`, "expected true");
   return freeze({
     version: 1,
     entries: freeze(array(input.entries, `${path}.entries`, entry)),
     ...(earlier !== undefined && { earlier }),
+    ...(input.partial === true && { partial: true }),
   });
 }

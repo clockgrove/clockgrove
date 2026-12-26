@@ -165,6 +165,7 @@ import {
   guestTalkId,
   guestThread,
   guestTurnContext,
+  linesClaiming,
   moderationReason,
   residentAct,
   sourcesSaid,
@@ -413,6 +414,12 @@ export interface RuntimeOwnerBindings extends RouteBindings {
     ): Promise<ReadonlySet<string>>;
     /** The line a resident's author wrote for when it has no other answer. */
     plainLine?(scope: RuntimeScope, context: TrustedContext, actorId: string): Promise<string>;
+    /** What a resident last said to the caller aloud before the caller's own line `said`, newest first. */
+    saidBefore?(
+      context: TrustedContext,
+      said: WorldCommandResult["events"][number],
+      actorId: string,
+    ): Promise<readonly { readonly eventId: string; readonly text: string }[]>;
     /** Prepares a command the server builds, in one connection (`PostgreSqlCommandOwner`). */
     prepareBuilt?(
       scope: RuntimeScope,
@@ -1518,15 +1525,31 @@ export class RuntimeWorker {
         ...(parts && { parts }),
       }));
       const given = sourcesSaid(lines, known);
+      const asked = said?.events[0];
+      const before =
+        asked && given.flat().some((source) => source.before)
+          ? ((await this.bindings.worldCommands?.saidBefore?.(context, asked, actorId)) ?? [])
+          : [];
+      const spokenIn: (string | undefined)[] = [];
       for (const [index, text] of lines.entries()) {
         // A retry whose words are heard later answers them under its own command.
         const suffix = said === undefined ? "plain" : `${ALOUD_LINE}${index}`;
+        // A source is journaled with every other line it was said in, or, if one can't be named, not.
+        const journaled = given[index]!.flatMap(({ lines: others, before: earlier, ...source }) => {
+          const claimed = earlier ? linesClaiming(source.claim, before) : [];
+          const saidIn = [...(claimed ?? []), ...others.map((at) => spokenIn[at])];
+          if (!claimed || saidIn.includes(undefined)) return [];
+          return [{ ...source, ...(saidIn.length > 0 && { saidIn }) }];
+        });
         const spoken = await line(suffix, VISITOR_ANSWER, {
           actorId,
           text,
-          ...(given[index]!.length > 0 && { sources: given[index] }),
+          ...(journaled.length > 0 && { sources: journaled }),
         });
-        if (!(spoken instanceof Response)) continue;
+        if (!(spoken instanceof Response)) {
+          spokenIn.push(spoken.events[0]?.eventId);
+          continue;
+        }
         // With no line of the guest's own, this is the first word of a guest the world refuses.
         if (spoken.status >= 500 || said === undefined) return spoken;
         // The resident left or died while it was answering.

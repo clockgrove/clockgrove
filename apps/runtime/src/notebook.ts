@@ -11,6 +11,7 @@ import {
 } from "@clockgrove/application";
 import {
   FLASHBACK_BOUNDS,
+  type JournaledSource,
   NO_SCENE_INTEREST,
   type NotebookEntry,
   type NotebookPage,
@@ -18,10 +19,9 @@ import {
   type NotebookSubject,
   type NotebookTeller,
   type SceneSpaceDescription,
-  type SpokenSource,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { isCharacter } from "@clockgrove/domain";
+import { type Holder, isCharacter } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
   sensesOf,
@@ -32,6 +32,7 @@ import {
   withAmounts,
 } from "@clockgrove/kernel";
 import {
+  eventPlaces,
   type HydratedWorldOwner,
   type OwnAnswer,
   type PostgreSqlClient,
@@ -39,17 +40,25 @@ import {
   visitorAnswers,
   visitorBrought,
   visitorSince,
+  visitorVisits,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
+import type { ReplayBudget } from "./scene-perception-history.js";
 import { quotation, readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import { behaviorPolicyOf, visitorPolicyOf } from "./visitors.js";
 import { publicVisitor, worldAuthorization } from "./world-commands.js";
 
-/** Events one step of a page replays: as many as any catch-up may. */
+/** Events one step of a page covers: as many as any catch-up may replay. */
 const WINDOW = BigInt(FLASHBACK_BOUNDS.catchUpEvents);
 /** Decision: a page goes back over this many windows for a first entry before it asks to be asked again. */
 const WINDOWS = 5;
+/**
+ * Decision: the events one page may replay, those before each step's own included: what all its steps take
+ * with a snapshot as near as any catch-up expects one. A page that has replayed that many ends early, and a
+ * step whose nearest start is further back than all of it is read without what only a replay shows.
+ */
+const REPLAYED = BigInt(2 * WINDOWS * FLASHBACK_BOUNDS.catchUpEvents);
 /** Decision: as many entries as a page may hold, so a storyteller can read one whole. */
 const ENTRIES = 100;
 
@@ -63,6 +72,19 @@ export interface NotebookQuery {
 interface Written {
   readonly sequence: bigint;
   readonly entry: NotebookEntry;
+  /** The sources given in it, before it is known whether the player heard all of each. */
+  readonly given?: readonly JournaledSource[];
+}
+
+/** What one stretch of the record showed the player. */
+interface Shown {
+  readonly written: readonly Written[];
+  /** The events of the characters' lines they heard. */
+  readonly heard: ReadonlySet<string>;
+  /** What the places they came into, or stood in where it was not dark, were called then. */
+  readonly rooms: ReadonlyMap<string, string>;
+  /** Only a replay shows most of it, and there was none. */
+  readonly gap: boolean;
 }
 
 /** What a place is called to a player who can't see it. */
@@ -83,8 +105,9 @@ function names(text: string, name: string): boolean {
 /** People, places and things by the ids and names this player's own senses show them by. */
 class Known {
   readonly #items = new Map<string, NotebookSubject>();
-  /** What a place was called when they came into it, which in the dark is not its name. */
+  /** The places they have seen, by what each was called then: in the dark none has its name. */
   readonly #seen = new Map<string, string>();
+  readonly #nameOf: (id: string) => { readonly name: string; readonly dark?: boolean } | undefined;
   readonly place: (id: string) => NotebookSubject | undefined;
 
   constructor(
@@ -105,7 +128,7 @@ class Known {
         const kind = people.has(item.id) ? "person" : "thing";
         if (shown) this.#items.set(shown.id, { kind, id: shown.id, name: shown.name });
       }
-    this.place = (id) => {
+    this.#nameOf = (id) => {
       if (!policy.spaces.some((one) => one.id === id)) return undefined;
       const { spaces } = commonsVisitorMap(
         policy,
@@ -114,14 +137,28 @@ class Known {
         state.simulationTime,
         id as Parameters<typeof commonsVisitorMap>[4],
       );
-      const space = spaces.find((one) => one.id === id);
+      return spaces.find((one) => one.id === id);
+    };
+    this.place = (id) => {
+      const space = this.#nameOf(id);
       const name = this.#seen.get(id) ?? (space?.dark ? DARK : space?.name);
       return name === undefined ? undefined : { kind: "place", id, name };
     };
   }
 
-  cameInto({ spaceId, name }: SceneSpaceDescription): void {
-    if (name !== DARK || !this.#seen.has(spaceId)) this.#seen.set(spaceId, name);
+  /** Begins another stretch of the record, where what they see later is not yet seen. */
+  begin(): void {
+    this.#seen.clear();
+  }
+
+  cameInto({ spaceId, name }: Pick<SceneSpaceDescription, "spaceId" | "name">): void {
+    if (name !== DARK) this.#seen.set(spaceId, name);
+  }
+
+  stoodIn(id: string): NotebookSubject | undefined {
+    const name = this.#seen.has(id) ? undefined : this.#nameOf(id)?.name;
+    if (name !== undefined) this.#seen.set(id, name);
+    return this.place(id);
   }
 
   /** What the player was shown as `name`, which stays a thing when their senses no longer reach it. */
@@ -144,8 +181,13 @@ class Known {
     return { kind: "person", id, name };
   }
 
+  /** Whoever took part in something: another player, or a character by the name their senses show. */
+  person(one: Holder): NotebookSubject | undefined {
+    return one.kind === "persona" ? this.player(one.personaId) : this.item(one.objectId);
+  }
+
   /** Whoever a source's own words name as having told it. */
-  source({ way, ...source }: SpokenSource): NotebookSource {
+  source({ way, saidIn: _saidIn, ...source }: JournaledSource): NotebookSource {
     const from =
       way === "told"
         ? [...this.#items.values()].find(
@@ -160,8 +202,12 @@ class Known {
   }
 
   /** Whether an entry is about what the player asked for by id or name, or its words name it. */
-  concerns(asked: string): (entry: NotebookEntry) => boolean {
-    const known = this.item(asked) ?? this.place(asked);
+  concerns(
+    asked: string,
+    /** What an entry calls it, when one is about it. */
+    seen: NotebookSubject | undefined,
+  ): (entry: NotebookEntry) => boolean {
+    const known = seen ?? this.item(asked) ?? this.place(asked);
     const name = known?.name ?? asked;
     const same = (one: NotebookSubject) =>
       one.id === asked || (!known && one.name.toLowerCase() === asked.toLowerCase());
@@ -180,7 +226,11 @@ const teller = ({ id, name }: NotebookTeller): NotebookSubject => ({ kind: "pers
 /** What a visitor's own act told them: only what its answer already said to them. */
 function answered(known: Known, { eventId, simulationTime, value, ruling }: OwnAnswer) {
   const { answer, examined, found, learned, sounds, visitorSpaceId } = value as {
-    readonly answer?: { readonly characterId?: string; readonly reason?: string };
+    readonly answer?: {
+      readonly characterId?: string;
+      readonly outcome?: string;
+      readonly reason?: string;
+    };
     readonly examined?: {
       readonly targetId: string;
       readonly name: string;
@@ -216,7 +266,8 @@ function answered(known: Known, { eventId, simulationTime, value, ruling }: OwnA
   // What a character taught is told by the lesson itself.
   if (learned?.length && !answer)
     entries.push(perceived(`You learn ${learned.map((id) => known.knowHow(id)).join(", ")}.`));
-  if (answer?.reason) {
+  // Word of an order is told by its own event, which also names who brought it.
+  if (answer?.reason && answer.outcome !== "heard") {
     const by = known.teller(answer.characterId);
     const { reason } = answer;
     entries.push(
@@ -270,11 +321,15 @@ export async function readNotebook(
     stored,
     { principalId, worldMembershipId, personaId },
   );
-  const concerns = about === undefined ? () => true : known.concerns(about);
 
-  /** Every entry of the events after `after`, through `through`; undefined past what can be replayed. */
-  const read = async (after: bigint, through: bigint): Promise<Written[] | undefined> => {
+  /**
+   * What the events after `after`, through `through`, showed the player, by a replay of no more than
+   * `replay` has left.
+   */
+  const show = async (after: bigint, through: bigint, replay: ReplayBudget): Promise<Shown> => {
     const written: Written[] = [];
+    const heard = new Set<string>();
+    const rooms = new Map<string, string>();
     const { frames } = await readScenePerceptions(
       client,
       reader,
@@ -293,17 +348,23 @@ export async function readNotebook(
         ...(artifacts && { artifacts }),
         notebook: {
           through,
-          arrived(event: StoredEvent, room) {
+          replay,
+          stoodIn(id) {
+            const { name } = known.stoodIn(id) ?? {};
+            if (name !== undefined) rooms.set(id, name);
+          },
+          arrived(event: StoredEvent, room, sees) {
             known.cameInto(room);
             const { name, description, entities, spaceId } = room;
-            const seen = entities.map((one) => one.name).join(", ");
+            if (name !== DARK) rooms.set(spaceId, name);
+            const here = entities.map((one) => one.name).join(", ");
             written.push({
               sequence: event.partitionSequence,
               entry: {
                 kind: "perceived",
                 eventId: event.eventId,
                 at: event.simulationTime.toString(),
-                text: `You come into ${name}. ${description}${seen && ` You see: ${seen}.`}`,
+                text: `You come into ${name}. ${description}${here && ` ${sees ? "You see" : "Here with you"}: ${here}.`}`,
                 about: subjects(known.place(spaceId), ...entities.map((one) => known.shown(one))),
               },
             });
@@ -311,14 +372,14 @@ export async function readNotebook(
         },
         guestEvidence: {
           joined() {},
-          perceived(frame, sequence, source, _category, subject, resident) {
+          perceived(frame, sequence, source, _category, subject, resident, people = []) {
             const full = frame.detailLevel === "full" ? frame : undefined;
             const noted = {
               eventId: source.eventId,
               at: frame.simulationTime.toString(),
             };
-            const push = (entry: NotebookEntry) => written.push({ sequence, entry });
             const here = known.place(frame.spaceId);
+            const others = people.map((one) => known.person(one));
             const spoken = full?.speech;
             const by: NotebookTeller | undefined = resident
               ? { id: resident.id, name: resident.name, kind: "inhabitant" }
@@ -330,60 +391,144 @@ export async function readNotebook(
             if (by) {
               const said = resident?.text ?? spoken?.text;
               const whispered = spoken?.kind === "whisper";
-              const sources = resident?.sources?.map((one) => known.source(one));
-              return void push({
-                kind: "told",
-                ...noted,
-                by,
-                text:
-                  said === undefined
-                    ? frame.description
-                    : `Told by ${by.name}${whispered ? " in a whisper" : ""}: ${quotation(said)}`,
-                ...(said !== undefined && { said }),
-                ...(sources && { sources }),
-                about: subjects(teller(by), ...(sources ?? []).map(({ from }) => from), here),
-                ...(whispered && { private: true }),
+              if (resident) heard.add(source.eventId);
+              return void written.push({
+                sequence,
+                entry: {
+                  kind: "told",
+                  ...noted,
+                  by,
+                  text:
+                    said === undefined
+                      ? frame.description
+                      : `Told by ${by.name}${whispered ? " in a whisper" : ""}: ${quotation(said)}`,
+                  ...(said !== undefined && { said }),
+                  about: subjects(teller(by), ...others, here),
+                  ...(whispered && { private: true }),
+                },
+                ...(resident?.sources && { given: resident.sources }),
               });
             }
             const doer = spoken?.speakerPersonaId ?? subject?.personId;
-            push({
-              kind: "perceived",
-              ...noted,
-              text: spoken
-                ? `${known.player(spoken.speakerPersonaId).name} gestures: ${spoken.text}`
-                : frame.description,
-              about: subjects(
-                doer === undefined ? undefined : known.player(doer),
-                known.item(full?.actorId),
-                known.item(full?.targetId),
-                here,
-              ),
+            written.push({
+              sequence,
+              entry: {
+                kind: "perceived",
+                ...noted,
+                text: spoken
+                  ? `${known.player(spoken.speakerPersonaId).name} gestures: ${spoken.text}`
+                  : frame.description,
+                about: subjects(
+                  doer === undefined ? undefined : known.player(doer),
+                  ...others,
+                  known.item(full?.actorId),
+                  known.item(full?.targetId),
+                  here,
+                ),
+              },
             });
           },
         },
       },
     );
-    if (frames.some(({ type }) => type === "perception_gap")) return undefined;
-    for (const answer of await visitorAnswers(client, caller, place, after, through))
-      for (const entry of answered(known, answer))
-        written.push({ sequence: answer.sequence, entry });
-    return written
-      .filter(({ entry }) => concerns(entry))
-      .sort((a, b) => (a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0));
+    return { written, heard, rooms, gap: frames.some(({ type }) => type === "perception_gap") };
   };
 
   const start = since - 1n;
+  /** What an earlier stretch showed them, looked up once a page; nothing once `glances` is spent. */
+  const glances: ReplayBudget = { left: REPLAYED };
+  const glanced = new Map<string, Promise<Shown>>();
+  const glance = (from: bigint, through = from) => {
+    const key = `${from}-${through}`;
+    const found = glanced.get(key) ?? show(from - 1n, through, glances);
+    glanced.set(key, found);
+    return found;
+  };
+
+  /** The sources of what was heard here whose every line they heard, here or before `after`. */
+  const wholeSources = async ({ written, heard }: Shown, after: bigint) => {
+    const elsewhere = written
+      .flatMap(({ given = [] }) => given.flatMap(({ saidIn = [] }) => saidIn))
+      .filter((id) => !heard.has(id));
+    const all = new Set(heard);
+    if (elsewhere.length > 0)
+      for (const [id, sequence] of await eventPlaces(client, caller, place, elsewhere, start))
+        if (sequence <= after && (await glance(sequence)).heard.has(id)) all.add(id);
+    return written.map((one): Written => {
+      const { sequence, entry, given } = one;
+      const whole = given?.filter(({ saidIn = [] }) => saidIn.every((id) => all.has(id)));
+      if (entry.kind !== "told" || !whole?.length) return { sequence, entry };
+      const sources = whole.map((source) => known.source(source));
+      const [by, ...rest] = entry.about;
+      const from = sources.map((source) => source.from);
+      return { sequence, entry: { ...entry, sources, about: subjects(by, ...from, ...rest) } };
+    });
+  };
+
+  /** The entries with a place they stood in, in the dark, by the name they saw it by before `after`. */
+  const placesSeen = async (written: readonly Written[], after: bigint) => {
+    const dark = (one: NotebookSubject) => one.kind === "place" && one.name === DARK;
+    const names = new Map<string, string>();
+    for (const id of new Set(
+      written.flatMap(({ entry }) => entry.about.filter(dark).map((one) => one.id)),
+    ))
+      for (const { from, through } of await visitorVisits(
+        client,
+        caller,
+        place,
+        id,
+        start,
+        after,
+      )) {
+        // Mostly they saw it on coming in; otherwise it may have been lit while they stood there.
+        const name =
+          (await glance(from)).rooms.get(id) ?? (await glance(from, through)).rooms.get(id);
+        if (name === undefined) continue;
+        names.set(id, name);
+        break;
+      }
+    if (names.size === 0) return written;
+    const seen = (one: NotebookSubject) =>
+      dark(one) ? { ...one, name: names.get(one.id) ?? one.name } : one;
+    return written.map(
+      (one): Written => ({ ...one, entry: { ...one.entry, about: one.entry.about.map(seen) } }),
+    );
+  };
+
+  /** Every entry of the events after `after`, through `through`, the oldest first. */
+  const read = async (after: bigint, through: bigint, replay: ReplayBudget) => {
+    known.begin();
+    const shown = await show(after, through, replay);
+    const own = await visitorAnswers(client, caller, place, after, through, after === start);
+    const answers = own.flatMap((answer) =>
+      answered(known, answer).map((entry): Written => ({ sequence: answer.sequence, entry })),
+    );
+    const heard = await wholeSources(shown, after);
+    const written = await placesSeen([...heard, ...answers], after);
+    const seen = written.flatMap(({ entry }) => entry.about).find(({ id }) => id === about);
+    const concerns = about === undefined ? () => true : known.concerns(about, seen);
+    return {
+      gap: shown.gap,
+      written: written
+        .filter(({ entry }) => concerns(entry))
+        .sort((a, b) => (a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0)),
+    };
+  };
+
+  const replay: ReplayBudget = { left: REPLAYED };
   let through = before !== undefined && before <= head ? before - 1n : head;
-  let written: Written[] = [];
-  for (let window = 0; window < WINDOWS && through > start && !written.length; window++) {
+  let written: readonly Written[] = [];
+  let partial = false;
+  for (let window = 0; window < WINDOWS && through >= start && !written.length; window++) {
     const after = through - start > WINDOW ? through - WINDOW : start;
-    const found = await read(after, through);
-    if (!found) {
-      through = start;
-      break;
-    }
-    written = found;
+    const whole = replay.left === REPLAYED;
+    const found = await read(after, through, replay);
+    // What the steps before left is too little for this one: the next page begins with it.
+    if (found.gap && !whole) break;
+    partial ||= found.gap;
+    written = found.written;
     through = after;
+    if (after === start) break;
   }
   // One event's entries stay together, on the earlier page when they don't all fit on this one.
   const cut = written.at(-ENTRIES - 1)?.sequence;
@@ -395,5 +540,6 @@ export async function readNotebook(
     version: 1,
     entries: written.map(({ entry }) => entry),
     ...(through > start && { earlier: (through + 1n).toString() }),
+    ...(partial && { partial: true }),
   };
 }

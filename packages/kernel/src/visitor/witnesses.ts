@@ -1,10 +1,10 @@
 // package-export: *
 
 import type {
+  JournaledSource,
   ObjectId,
   PrincipalId,
   SpaceId,
-  SpokenSource,
   WorldMembershipId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
@@ -36,7 +36,7 @@ export interface Speech {
   /** The resident who says it, answering the visitor whose command this is. */
   readonly speakerActorId?: ObjectId;
   /** How the resident said, in these words, that they know what they say. */
-  readonly sources?: readonly SpokenSource[];
+  readonly sources?: readonly JournaledSource[];
 }
 
 export interface VisitorSpeech extends Speech {

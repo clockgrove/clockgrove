@@ -123,4 +123,4 @@ row. It is erased with the run's other artifacts, the verdicts among them, when 
 behind a source it repeated, is forgotten or its media deleted. A replay or retry returns the same words and sources, and calls no model.
 
 A reply [said aloud](guest-talk.md) also puts in its journaled line each claim it said, with the words of its
-source and its `way`, all of which were heard. It leaves out the `tellerId`.
+source and its `way`, all of which were heard. It leaves out the `tellerId`. `saidIn` names the earlier lines that said some of it, by event id.

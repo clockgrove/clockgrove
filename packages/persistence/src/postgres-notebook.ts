@@ -1,4 +1,4 @@
-import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import type { RuntimeAuthorizationContext, StoredEvent } from "@clockgrove/application";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { authorizeReader, lineage, withVisitorEvidence } from "./postgres-visitors.js";
 
@@ -6,7 +6,9 @@ type VisitorScope = Parameters<typeof authorizeReader>[2];
 
 /** What the answer to one of a visitor's own acts told them, and where the act stands in the journal. */
 export interface OwnAnswer {
+  /** The act's first event or, when a character's no left none, its command. */
   readonly eventId: string;
+  /** Where the act stands: a declined one, at the last event before it. */
   readonly sequence: bigint;
   readonly simulationTime: bigint;
   /** The answer as its receipt keeps it. */
@@ -15,14 +17,17 @@ export interface OwnAnswer {
   readonly ruling: string | null;
 }
 
-/** The first event that gave the caller a place in this partition; undefined when they never had one. */
+/**
+ * The first event the caller's notebook may cite: the one that gave them a place in this partition or,
+ * in a preview they were in when it forked, its first own. Undefined when they never had a place.
+ */
 export function visitorSince(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
 ): Promise<bigint | undefined> {
   return withClientTransaction(client, { authorization }, async () => {
-    const { values } = await authorizeReader(client, authorization, scope);
+    const { values, cut } = await authorizeReader(client, authorization, scope);
     const { rows } = await client.query(
       `SELECT min(partition_sequence)::text AS sequence ${lineage} AND event_type='VisitorTransition'
          AND principal_id=clockgrove.runtime_principal_id()
@@ -30,13 +35,115 @@ export function visitorSince(
       values,
     );
     const { sequence } = rows[0] as { sequence: string | null };
-    return sequence === null ? undefined : BigInt(sequence);
+    if (sequence === null) return undefined;
+    const [since, own] = [BigInt(sequence), cut ? BigInt(cut.sequence) + 1n : 0n];
+    return since > own ? since : own;
+  });
+}
+
+/** Decision: as many visits to one place as are looked back at for what the caller saw of it. */
+const VISITS = 3;
+
+/**
+ * The caller's last visits to `spaceId` that began after `after` and no later than `through`, newest
+ * first: from the event that brought them in, through the one before their next move or `through`.
+ */
+export function visitorVisits(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  spaceId: string,
+  after: bigint,
+  through: bigint,
+): Promise<readonly { readonly from: bigint; readonly through: bigint }[]> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { values } = await authorizeReader(client, authorization, scope);
+    const { rows } = await client.query(
+      `SELECT sequence::text AS "from", coalesce(next - 1, $12::bigint)::text AS through
+         FROM (SELECT partition_sequence AS sequence, payload,
+                      lead(partition_sequence) OVER (ORDER BY partition_sequence) AS next
+                 ${lineage} AND event_type='VisitorTransition'
+                 AND principal_id=clockgrove.runtime_principal_id()
+                 AND attribution->>'worldMembershipId'=$8 AND attribution->>'personaId'=$9
+                 AND partition_sequence>$11::bigint AND partition_sequence<=$12::bigint) visits
+        WHERE payload->>'spaceId'=$10 AND payload->>'kind'<>'left'
+        ORDER BY sequence DESC LIMIT ${VISITS}`,
+      [...values, spaceId, after.toString(), through.toString()],
+    );
+    return (rows as { from: string; through: string }[]).map((visit) => ({
+      from: BigInt(visit.from),
+      through: BigInt(visit.through),
+    }));
+  });
+}
+
+/** Where the events `eventIds` stand, of those in play after `after`. */
+export function eventPlaces(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  eventIds: readonly string[],
+  after: bigint,
+): Promise<ReadonlyMap<string, bigint>> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { values } = await authorizeReader(client, authorization, scope);
+    const { rows } = await client.query(
+      `SELECT event_id AS id, partition_sequence::text AS sequence ${lineage}
+         AND $8::text IS NOT NULL AND $9::text IS NOT NULL
+         AND event_id=ANY($10::text[]) AND partition_sequence>$11`,
+      [...values, eventIds, after.toString()],
+    );
+    return new Map(
+      (rows as { id: string; sequence: string }[]).map(({ id, sequence }) => [
+        id,
+        BigInt(sequence),
+      ]),
+    );
+  });
+}
+
+/** Decision: a character answers for one of its last few replies, each of at most four lines. */
+const LINES = 16;
+/** Decision: as far back as they are looked for, a flashback's own `catchUpEvents`. */
+const LINES_WITHIN = 4_000n;
+
+/** What `actorId` said aloud answering the caller, before the caller's own line `said`, newest first. */
+export function residentLinesBefore(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  said: Pick<
+    StoredEvent,
+    "tenantId" | "worldId" | "timelineId" | "partitionId" | "partitionSequence"
+  >,
+  actorId: string,
+): Promise<readonly { readonly eventId: string; readonly text: string }[]> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const before = BigInt(said.partitionSequence);
+    const { rows } = await client.query(
+      `SELECT event_id AS "eventId", payload->>'text' AS text FROM clockgrove.events
+        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
+          AND event_type='VisitorSpeech' AND principal_id=clockgrove.runtime_principal_id()
+          AND payload->>'speakerActorId'=$5 AND partition_sequence<$6 AND partition_sequence>=$7
+        ORDER BY partition_sequence DESC LIMIT ${LINES}`,
+      [
+        said.tenantId,
+        said.worldId,
+        said.timelineId,
+        said.partitionId,
+        actorId,
+        before.toString(),
+        (before - LINES_WITHIN).toString(),
+      ],
+    );
+    return rows as { eventId: string; text: string }[];
   });
 }
 
 /**
  * What the caller's own acts told them, for acts whose first event is after `after` and no later than
- * `through`. It starts from the journal's events, so an act that is out of play tells nothing.
+ * `through`. It starts from the journal's events, so an act that is out of play tells nothing. An act a
+ * character declined has no event: it stands at the last one before it, and is in play while that is.
+ * With `first`, `after` is where the caller's notebook starts, and one declined there is told too.
  */
 export function visitorAnswers(
   client: PostgreSqlClient,
@@ -44,6 +151,7 @@ export function visitorAnswers(
   scope: VisitorScope,
   after: bigint,
   through: bigint,
+  first: boolean,
 ): Promise<readonly OwnAnswer[]> {
   return withClientTransaction(client, { authorization }, async () => {
     const { values } = await authorizeReader(client, authorization, scope);
@@ -72,8 +180,29 @@ export function visitorAnswers(
         [...values, after.toString(), through.toString()],
       ),
     );
+    const declined = await withVisitorEvidence(client, authorization, () =>
+      client.query(
+        `SELECT r.command_id AS "eventId", told->>'after' AS sequence,
+                told->>'simulationTime' AS "simulationTime", NULL AS ruling,
+                jsonb_build_object('visitorSpaceId', told->'spaceId',
+                  'answer', told - ARRAY['spaceId','after','simulationTime']) AS value
+           FROM clockgrove.command_receipts r
+           CROSS JOIN LATERAL (SELECT r.result#>'{projectionDelta,answered}' AS told) answered
+          WHERE r.tenant_id=$1 AND r.status='rejected' AND r.result->'projectionDelta' ? 'answered'
+            AND r.target_address->>'worldId'=$2 AND r.target_address->>'timelineId'=$3
+            AND r.routed_space_id=$5
+            AND r.attribution->>'principalId'=clockgrove.runtime_principal_id()
+            AND r.attribution->>'worldMembershipId'=$8 AND r.attribution->>'personaId'=$9
+            AND (told->>'after')::bigint>=$10 AND ($12 OR (told->>'after')::bigint>$10)
+            AND (told->>'after')::bigint<=$11
+            AND EXISTS (SELECT 1 ${lineage} AND partition_sequence=(told->>'after')::bigint)
+          ORDER BY (told->>'after')::bigint, r.committed_at, r.command_id`,
+        [...values, after.toString(), through.toString(), first],
+      ),
+    );
     return (
-      rows as (Omit<OwnAnswer, "sequence" | "simulationTime"> & Record<string, string>)[]
+      [...rows, ...declined.rows] as (Omit<OwnAnswer, "sequence" | "simulationTime"> &
+        Record<string, string>)[]
     ).map(({ eventId, sequence, simulationTime, value, ruling }) => ({
       eventId,
       sequence: BigInt(sequence!),

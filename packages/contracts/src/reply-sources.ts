@@ -143,10 +143,7 @@ export function decodeReplySources(value: unknown, path = "sources"): readonly R
   return freeze(sources);
 }
 
-/**
- * A source as whoever was near heard it given: nothing in it was not said aloud, so it names no teller
- * the words do not. It is journaled with the line it was said in.
- */
+/** A source as it was given aloud: it names no teller the speaker's words do not. */
 export interface SpokenSource {
   /** What was said. */
   readonly claim: string;
@@ -155,16 +152,34 @@ export interface SpokenSource {
   readonly way: HowKnown["way"];
 }
 
-/** Decodes the sources given aloud with a line: at least one, since a line that gave none has none. */
-export function decodeSpokenSources(value: unknown, path = "sources"): readonly SpokenSource[] {
-  const sources = array(value, path, (item, at): SpokenSource => {
-    const input = record(item, at);
-    exactKeys(input, ["claim", "words", "way"], [], at);
-    return freeze({
-      claim: string(input.claim, `${at}.claim`),
-      words: string(input.words, `${at}.words`),
-      way: literal(input.way, [...SENSED_WAYS, "told", "guessed"] as const, `${at}.way`),
-    });
+/** A source as it is journaled with the line that finishes saying it. */
+export interface JournaledSource extends SpokenSource {
+  /** The events of the earlier lines that said the rest of it: only who heard those too heard it whole. */
+  readonly saidIn?: readonly string[];
+}
+
+export function decodeSpokenSource(value: unknown, path = "source"): SpokenSource {
+  const input = record(value, path);
+  exactKeys(input, ["claim", "words", "way"], [], path);
+  return freeze({
+    claim: string(input.claim, `${path}.claim`),
+    words: string(input.words, `${path}.words`),
+    way: literal(input.way, [...SENSED_WAYS, "told", "guessed"] as const, `${path}.way`),
+  });
+}
+
+/** Decodes the sources journaled with a line: at least one, since a line that gave none has none. */
+export function decodeJournaledSources(
+  value: unknown,
+  path = "sources",
+): readonly JournaledSource[] {
+  const sources = array(value, path, (item, at): JournaledSource => {
+    const { saidIn, ...spoken } = record(item, at);
+    const source = decodeSpokenSource(spoken, at);
+    if (saidIn === undefined) return source;
+    const lines = array(saidIn, `${at}.saidIn`, string);
+    if (lines.length === 0) throw new ContractDecodeError(`${at}.saidIn`, "expected a line");
+    return freeze({ ...source, saidIn: freeze(lines) });
   });
   if (sources.length === 0) throw new ContractDecodeError(path, "expected a source");
   return freeze(sources);

@@ -1,7 +1,7 @@
 import {
   ContractDecodeError,
+  decodeJournaledSources,
   decodeOpaqueId,
-  decodeSpokenSources,
   type ObjectId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
@@ -96,7 +96,7 @@ export function decodeVisitorSpeech(event: unknown): VisitorSpeech {
       spaceId,
       witnesses,
       speakerActorId: decodeOpaqueId(payload.speakerActorId, "ObjectId"),
-      ...(sourced && { sources: decodeSpokenSources(payload.sources) }),
+      ...(sourced && { sources: decodeJournaledSources(payload.sources) }),
     };
   const unheard = "recipientUnheard" in payload;
   if (
@@ -166,7 +166,9 @@ export const speechFamily: VisitorFamily<"speech"> = {
       text,
       ...(whispers ? speechRecipient(payload.recipient) : {}),
       ...(answers && { speakerActorId: decodeOpaqueId(payload.actorId, "ObjectId") }),
-      ...(sourced && { sources: decodeSpokenSources(payload.sources, "command.payload.sources") }),
+      ...(sourced && {
+        sources: decodeJournaledSources(payload.sources, "command.payload.sources"),
+      }),
     };
     return joined({
       speech,

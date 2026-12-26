@@ -2,7 +2,7 @@
 // test-seconds: 25
 // test-claim: A player's notebook has what their own acts told them in and out of the dark: what they heard
 //  by listening, found by touch and brought about, and a sound that stopped; it calls a dark place only
-//  Darkness and has nothing said in a room they had left.
+//  Darkness and has nothing said in a room they had left; a body that only hears is not told what a place looks like.
 // test-reason: What an act told its player is in its receipt and in private evidence, which only a served
 //  world on its own database writes and lets the player's own reads reach.
 import { expect, it } from "vitest";
@@ -24,7 +24,12 @@ it("keeps what a player finds, hears and brings about, and nothing from another 
     stopped: "The scratching stops.",
     returned: "The scratching begins again.",
   };
-  const { call } = await (await guestWorlds(onTestFinished))("notebook", true, undefined, {
+  const world = await guestWorlds(onTestFinished);
+  const unsighted = world("hearing", true, undefined, {
+    policy: { notebook: true },
+    facts: [{ subject: "visitor", fact: "senses", value: ["hearing"] }],
+  });
+  const { call } = await world("notebook", true, undefined, {
     policy: ({ spaces, entities }) => ({
       notebook: true,
       spaces: spaces.map((room) => (room.id === "beacon.hall" ? { ...room, dark: true } : room)),
@@ -61,4 +66,12 @@ it("keeps what a player finds, hears and brings about, and nothing from another 
     "The tool left a mark on the target.",
     "You come into Chart gallery. A brass rail holds old charts flat against the sea breeze. You see: Pilot.",
   ]);
+
+  // A body that only hears is told of a place as its look tells it, by what stands there.
+  const hears = await unsighted;
+  const { token: listener } = (await hears.call("shared_join")).value;
+  const [came] = (await hears.call("shared_notebook", { token: listener })).value.entries;
+  expect(came.text).toMatch(
+    /^You come into Lighthouse hall\. You cannot see\. Here with you: Keeper,/u,
+  );
 });
