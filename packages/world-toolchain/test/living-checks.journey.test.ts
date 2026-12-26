@@ -58,8 +58,8 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     const source = await buildVisitorWorldSource(pursuit);
     if (pursuit) {
       source.manifest.facts = [
-        { subject: "beacon.axe-01", fact: "heat", status: "confirmed", value: "burning" },
-        { subject: "beacon.axe-01", fact: "material", status: "confirmed", value: "linen" },
+        { subject: "beacon.hammer", fact: "heat", status: "confirmed", value: "burning" },
+        { subject: "beacon.hammer", fact: "material", status: "confirmed", value: "linen" },
       ];
       source.manifest.elementClasses = [{ material: "linen", status: "confirmed", class: "cloth" }];
       if (scenario === "withheld") {
@@ -180,7 +180,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
           archetypes: policy.mobility!.archetypes.map((a) => ({
             ...a,
             mobility:
-              (pursuit && a.id === "beacon.axe-01-kind") || ((retrieval || scenario === "missing") && a.id === "beacon.hammer-kind")
+              (pursuit && a.id === "beacon.hammer-kind") || ((retrieval || scenario === "missing") && a.id === "beacon.hammer-kind")
                 ? "world"
                 : "anchored",
           })),
@@ -409,9 +409,10 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     status: "ok",
     result: { ending: "light", elapsedMs: "2468" },
   });
-  const light = [{ player: 1, kind: "pickup", objectId: "beacon.axe-01" }];
+  const light = [{ player: 1, kind: "pickup", objectId: "beacon.hammer" }];
   await pack(1, "visible");
-  expect(replay(light)).toMatchObject({status:"ok", result:{ending:"light"}});
+  const visible = replay(light);
+  expect(visible, JSON.stringify(visible)).toMatchObject({status:"ok", result:{ending:"light"}});
   await pack(1, "withheld");
   expect(replay(light)).toMatchObject({refusal:{code:"NOT_WON"}});
   await pack(1, "rules");

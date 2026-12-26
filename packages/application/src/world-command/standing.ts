@@ -1,6 +1,9 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   borneBy,
+  type GamePerson,
+  personOf,
+  takesGameTurn,
   type PersonEventData,
   personaHolder,
   type VisitorBody,
@@ -81,6 +84,8 @@ function crossingsOf(
   });
 }
 
+export type StandingAppend = WorldCommandAppend & { readonly responseTurns?: readonly GamePerson[] };
+
 /** Only events of the triggering act are inputs. Responses cannot start a chain of followers. */
 export function withStanding(
   request: JournalExecuteRequest,
@@ -91,7 +96,7 @@ export function withStanding(
   began: bigint,
   /** What the world declares of perception: a response is perceived as the act by hand is. */
   perception: ActPerception | undefined,
-): WorldCommandAppend {
+): StandingAppend {
   if (!step.after || !step.state || !locked.visitorRoles) return step;
   const active = locked.document.state.visitors?.filter(
     (body) => body.standing && "instruction" in body.standing,
@@ -105,6 +110,7 @@ export function withStanding(
   const { rousing } = installed.policy;
   const firstMark = rousing?.length ? firstRousing(rousing, step.events.map(semantic)) : undefined;
   const crossings = crossingsOf(step.events, locked.document.state.visitors ?? []);
+  const responseTurns: GamePerson[] = [];
   const responses: WorldCommandAppend[] = [];
   const previous = locked.continuation?.record.standing;
   const from = previous?.from ?? began;
@@ -267,6 +273,7 @@ export function withStanding(
         { visitor: body, offset: events.length, roles },
       );
       if (result.outcome === "rejected") return end("You cannot do that now.");
+      if (result.outcome === "committed" && takesGameTurn(type)) responseTurns.push(personOf(body));
       return result;
     };
     const result = act();
@@ -309,6 +316,7 @@ export function withStanding(
     state,
     events,
     privateResponses,
+    responseTurns,
     // A command has one dispatch, whichever of its acts the world reacts to, and it counts them all.
     ...([step, ...responses].some((act) => act.dispatches?.length) && {
       dispatches: worldReactionDispatches(request, events),

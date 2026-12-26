@@ -50,6 +50,7 @@ import type { WorldCommandPerceptions } from "../world-perception.js";
 import { GameTableForgottenError } from "./errors.js";
 import { dealHands } from "./holdings.js";
 import { followingEvent, headOf, worldReactionDispatches } from "./record.js";
+import type { StandingAppend } from "./standing.js";
 import type { Dealt, LockedPartitionState, WorldCommandAppend } from "./types.js";
 
 /** What a visitor may still do in a world whose game stopped it: come, go, and take out their media. */
@@ -188,7 +189,7 @@ function startsOf(
 export function withGames(
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
-  append: WorldCommandAppend,
+  append: StandingAppend,
   policy: Pick<VisitorMap, "games" | "holdings"> | undefined,
   mayStop: boolean,
   perception: WorldCommandPerceptions | undefined,
@@ -196,7 +197,7 @@ export function withGames(
   wallTime?: () => bigint,
 ): WorldCommandAppend {
   // A claim made of the act is handed over for its games alone.
-  const { tried, ...act } = append;
+  const { tried, responseTurns = [], ...act } = append;
   const { after } = act;
   const { events, state, rowChanges } = act;
   if (
@@ -238,6 +239,8 @@ export function withGames(
   const found = live ? live.head : after!.state;
   let dealt: Dealt | undefined;
   const { principalId, worldMembershipId, personaId } = request.command.attribution;
+  const actor = principalId && worldMembershipId && personaId
+    ? personOf({ principalId, worldMembershipId, personaId }) : undefined;
   const settled = settleGames(
     policy.games,
     found.games,
@@ -266,12 +269,8 @@ export function withGames(
     },
     {
       from,
-      ...(principalId &&
-        worldMembershipId &&
-        personaId && {
-          actor: personOf({ principalId, worldMembershipId, personaId }),
-        }),
-      takesTurn: takesGameTurn(request.command.type),
+      ...(actor && { actor }),
+      turnActors: actor && takesGameTurn(request.command.type) ? [actor, ...responseTurns] : responseTurns,
       ...(arrived !== undefined && {
         arrived: {
           person: arrived,
