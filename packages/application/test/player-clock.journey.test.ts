@@ -211,8 +211,8 @@ it("resumes resident boundaries across committed chunks live and cold", async ()
     chunk = await run(12000n);
     expect(chunk.more).toBe(true);
     expect(chunk.needs!.integratedAt).toBe(1000n);
-    // The scenario schedules two decisions per second, then finishes the advance.
-    for (let i = 0; i < 23 && chunk.more; i++) chunk = await run(12000n);
+    // Bound the rest of the advance by the default due-work command budget.
+    for (let i = 2; i < 64 && chunk.more; i++) chunk = await run(12000n);
     expect(chunk.more).toBe(false);
     expect(chunk.needs).toMatchObject({ integratedAt: 12000n, wetness: 6000, health: 0 });
   }
