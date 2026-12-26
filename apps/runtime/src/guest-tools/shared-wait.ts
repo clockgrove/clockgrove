@@ -11,7 +11,7 @@ defineSharedTool({
     const outcome = { status: "waited" };
     if (placeId === undefined) return observed(token!, scope, outcome);
     const look = await lookAt(token!, scope, placeId);
-    return { outcome, look, ...(await perceptions(token!, scope)) };
+    return { outcome, look, ...(await perceptions(token!, scope, look)) };
   },
   optional: ["placeId"],
 });

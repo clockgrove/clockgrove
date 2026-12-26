@@ -20,6 +20,7 @@ import type { Maker, Mixer, MixPart } from "../src/ports.js";
 import { createRadio } from "../src/radio/play.js";
 import { readSet, readySet, soundSource } from "../src/radio/set.js";
 import { createDeskServer } from "../src/server.js";
+import { createTicketBook } from "../src/tickets.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
 const ink = fileURLToPath(new URL("fixtures/pictures/ink/picture", import.meta.url));
@@ -87,6 +88,8 @@ export async function radioDesk(
     set?: string;
     kept?: string;
     radio?: unknown;
+    providerReady?: Promise<void>;
+    worldKey?: Parameters<typeof createTicketBook>[0]["worldKey"];
     liveKey?: string;
     speechMicrousd?: number;
   } = {},
@@ -95,6 +98,7 @@ export async function radioDesk(
   // The recogniser is never given the script: the line being checked is known here alone.
   const checking = new AsyncLocalStorage<string>();
   const recorded = async (call: PreparedCall) => {
+    await options.providerReady;
     calls.push(call);
     if (call.kind === "transcribe") {
       const line = checking.getStore() as string;
@@ -122,7 +126,14 @@ export async function radioDesk(
     sweepEveryMs: 0,
     ...(options.budget === undefined ? {} : { budgetMicrousd: options.budget }),
   });
-  const desk = await createDesk(set.deps);
+  const desk = await createDesk(
+    options.worldKey
+      ? {
+          ...set.deps,
+          tickets: createTicketBook({ worldKey: options.worldKey, deskKey: set.deskKey }),
+        }
+      : set.deps,
+  );
   const kept = options.kept ?? (await mkdtemp(join(tmpdir(), "radio-kept-")));
   const store = await openBlobStore(`file://${kept}`);
   const real = assetgroveMixer();
