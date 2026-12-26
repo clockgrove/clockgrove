@@ -1223,6 +1223,7 @@ export class LiveWorld implements LiveRows<WorldState> {
     using: (personaId) => this.#indexes.keys("persona", personaId).sort().map(this.#body),
     standing: (spaceId) => this.#indexes.keys("room", spaceId).sort().map(this.#body),
     all: () => this.#indexes.keys("visitor", "visitor").sort().map(this.#body),
+    instructed: () => this.#indexes.has("instructed", "active"),
     shared: () => this.#indexes.values("player") > 1,
     held: () => this.#possessions(this.#indexes.keys("held", "held")),
     heldBy: (holders) =>

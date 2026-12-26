@@ -66,13 +66,13 @@ defineSharedTool({
   optional: ["token", "entry", "time", "key"],
 });
 
-defineSharedTool({
+defineSharedTool<{ token?: string; invitation?: string; worldId?: string; allowSkip?: boolean }>({
   name: "enter_world",
   commands: ["visitor.join"],
   description:
-    "Enter a world someone started, by the invitation they gave you, or by its worldId when anyone may enter or you are in it already. An invitation to play joins you, as shared_join does; one to watch lets you look and wait there, and do nothing else. Returns world, as (`play` or `watch`), and a token that plays or watches there with every shared_* tool. Pass your token, if you have one, to stay the same visitor.",
-  properties: { token: text, invitation: text, worldId: text },
-  run: async (shared, { token: resume, invitation, worldId }) => {
+    "Enter a world someone started, by the invitation they gave you, or by its worldId when anyone may enter or you are in it already. An invitation to play joins you, as shared_join does; one to watch lets you look and wait there, and do nothing else. Returns world, as (`play` or `watch`), and a token that plays or watches there with every shared_* tool. Pass your token, if you have one, to stay the same visitor. Ask the player before passing allowSkip. If time moves with play, may the others skip ahead without you? Omission gives no new permission.",
+  properties: { token: text, invitation: text, worldId: text, allowSkip: { type: "boolean" } },
+  run: async (shared, { token: resume, invitation, worldId, allowSkip }) => {
     const { token, town } = await townGuest(shared, resume);
     return carrying(token, async () => {
       const entered = await shared.required("runtime", "/v1/runtime/private-worlds/enter", token, {
@@ -83,13 +83,25 @@ defineSharedTool({
       });
       const bound = await inWorld(shared, token, entered);
       const { world, as, entry } = entered;
-      if (as === "play") return { world, as, entry, ...(await join(shared, bound)) };
+      if (as === "play")
+        return {
+          world,
+          as,
+          entry,
+          ...(entered.skipQuestion && allowSkip === undefined
+            ? {
+                skipQuestion:
+                  "If time moves with play, may the others skip ahead without you? Use shared_sleep with allowSkip to answer.",
+              }
+            : {}),
+          ...(await join(shared, bound, allowSkip)),
+        };
       const scope = await shared.authorizedScope(bound);
       const look = await shared.lookAt(bound, scope);
       return { world, as, entry, token: bound, look, ...(await shared.perceptions(bound, scope)) };
     });
   },
-  optional: ["token", "invitation", "worldId"],
+  optional: ["token", "invitation", "worldId", "allowSkip"],
 });
 
 defineSharedTool({
