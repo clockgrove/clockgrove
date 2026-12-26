@@ -42,11 +42,18 @@ import {
   VISITOR_REPLY,
   VISITOR_WITHDRAW,
   VISITOR_WRITE,
+  visitorsJudged,
+  WorldRousedEarlierError,
   WorldTimeWorkPendingError,
 } from "@clockgrove/application";
 import type { CommandId, EventEnvelope } from "@clockgrove/contracts";
-import { leastDue, processDeadline } from "./place-deadline.js";
-import { captureRowsJson, chainCaptures, forgetCapture } from "./postgres-capture-chain.js";
+import { leastDue, nextStepAt, passesOrder, processDeadline } from "./place-deadline.js";
+import {
+  type CaptureMemory,
+  captureRowsJson,
+  chainCaptures,
+  forgetCapture,
+} from "./postgres-capture-chain.js";
 import { mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
 import {
@@ -350,6 +357,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   readonly #open: PlaceConnection;
   /** The one client this journal was given, if it was given one rather than a way to connect. */
   readonly #client: PostgreSqlClient | undefined;
+  /** The last capture this place's batches committed, which their next is written against. */
+  readonly #captures: CaptureMemory = new Map();
   #memory: PlaceMemory | undefined;
   /** The memory each glance was taken of: a write that fails throws that memory away. */
   readonly #glanced = new WeakMap<PlaceGlance, PlaceMemory>();
@@ -463,6 +472,12 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             this.#lone(client, act).recordUtilityAnswer(request, answer),
           ),
         ),
+      recordedUtilityDecisions: (request, commandId) =>
+        this.#serialized(() =>
+          this.#connect(act, (client) =>
+            this.#lone(client, act).recordedUtilityDecisions(request, commandId),
+          ),
+        ),
       recordRefereeAnswer: (request, answer) =>
         this.#serialized(() =>
           this.#connect(act, (client) =>
@@ -556,7 +571,6 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     // A withdrawal is rare and reads what no act before it left in memory, which is read afresh after.
     // So are writing on a thing and answering one.
     if (READ_AFRESH.has(request.command.type)) return alone();
-    const asked = PlaceVisitors.asked(request, caller, visitorPolicy);
     // An exact retry is the same bytes from the same visitor: another's answer is not theirs.
     const { principalId, worldMembershipId, personaId } = request.command.attribution;
     const commandHex = hex(request.commandBytes);
@@ -615,6 +629,14 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       )
         return alone();
       if (memory.embeddedCognition) return alone();
+      // Recheck the memberships of standing visitors under the command lock.
+      if (memory.live.visitors.instructed?.()) return alone();
+      // Whether everyone in a lift may raise the thing, or go where one leads, reads their roles,
+      // which no place keeps in memory: they are read, and their memberships locked, with the lone act.
+      if (visitorsJudged(request.command, memory.live.head.lifts, memory.live.visitors).length > 0)
+        return alone();
+      const passes = passesOrder(nextStepAt(memory.live.head.orders), request.command);
+      const asked = PlaceVisitors.asked(request, caller, visitorPolicy, passes);
       const learners = learning === undefined ? [] : dueLearners(memory.locked, learning.actorIds);
       const unread = learners.filter((actorId) => !memory.learned.has(actorId));
       if (evidence === undefined || unread.length > 0 || !memory.visitors.holds(asked)) {
@@ -645,7 +667,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         append = step({
           ...locked,
           ...visiting?.locked,
-          ...(readsPossessions(request.command) || learning?.possessions
+          ...(readsPossessions(request.command) || learning?.possessions || passes
             ? { holdings: { possessions: memory.visitors.possessions, presentPersonas: [] } }
             : {}),
           ...(evidence.bringing === undefined ? {} : { bringing: evidence.bringing }),
@@ -667,8 +689,13 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         memory.live.settle(false);
         // Work the owner must step first is no answer: the owner steps it on this memory, and the act
         // on top of it. If any of it is out of date, their write fails and both are stepped again.
+        // Nor is a step that meets what ends a player's wait: the owner steps to that moment instead.
         // Nor is a control asking for the world's games: its caller steps it again with them.
-        if (error instanceof WorldTimeWorkPendingError || error instanceof GamesUnreadError)
+        if (
+          error instanceof WorldTimeWorkPendingError ||
+          error instanceof WorldRousedEarlierError ||
+          error instanceof GamesUnreadError
+        )
           throw error;
         // Memory may be ahead of the committed place or behind it, so nothing thrown while stepping
         // on it is an answer: the act runs alone, after the writes before it, on committed rows, and
@@ -848,6 +875,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         this.#lone(client, this.options).recordUtilityAnswer(request, answer),
       ),
     );
+  }
+
+  /** Reads what a command recorded, after every act before this is written. */
+  recordedUtilityDecisions(request: JournalExecuteRequest, commandId: string): Promise<unknown> {
+    return this.forAct(this.options).recordedUtilityDecisions!(request, commandId);
   }
 
   /** Records a referee answer as today's journal does, alone, after every act before it is written. */
@@ -1333,7 +1365,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   /** Nothing of a batch committed: throw the memory away, and with it every act stepped on it. */
   #failed(error: unknown, first: JournalExecuteRequest, acts: readonly QueuedAct[]): void {
     // The capture its rows were written against may be what this database does not hold.
-    if (this.#memory) forgetCapture(this.#memory.scope);
+    if (this.#memory) forgetCapture(this.#memory.scope, this.#captures);
     this.forget();
     if ((error as { code?: unknown } | null)?.code === UNDEFINED_FUNCTION) this.#unbatched = true;
     if ((error as { code?: unknown } | null)?.code === "CG040") this.staleBatches += 1;
@@ -1378,7 +1410,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       // long for one statement sends its parts first, in the one transaction.
       // Counted on the act that leads it: every act's entry settles only after its answer.
       const { meter } = live[0]!.act;
-      const [acts, writes, captures, committed] = encodeBatch(memory.scope, live);
+      const [acts, writes, captures, committed] = encodeBatch(memory.scope, live, this.#captures);
       const { rows } = await connect((client) =>
         statementInParts(
           meter?.(client) ?? client,
@@ -1649,6 +1681,7 @@ function learnedFence(acts: readonly QueuedAct[]) {
 function encodeBatch(
   place: PlaceScope,
   batch: readonly QueuedAct[],
+  own: CaptureMemory,
 ): readonly [acts: string, writes: string, captures: string, committed: () => void] {
   const checked = new Set<string>();
   const callers = new Map<string, number>();
@@ -1731,7 +1764,7 @@ function encodeBatch(
       });
     }
   }
-  const chain = chainCaptures(place, captures);
+  const chain = chainCaptures(place, captures, own);
   const state = last?.state;
   const written = [...schedules.values()];
   const addressed = (kept: (row: RowWrite) => unknown) =>

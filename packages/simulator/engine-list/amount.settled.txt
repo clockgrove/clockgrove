@@ -1,0 +1,2 @@
+event amount.settled 1
+reducer amount.settled 1

@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { Anchor, AnchorGraph } from "./anchors.js";
 import { expectedCrossings, type MovementRecord, movementLegs } from "./movement.js";
 import type { portalSides } from "./portal.js";

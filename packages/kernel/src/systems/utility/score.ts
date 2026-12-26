@@ -27,6 +27,7 @@ import {
 import { resourceSenses } from "../../perception/resolver.js";
 import { drawNamedRandomStream } from "../../random.js";
 import { planMovement } from "../../spatial/movement.js";
+import { harmsAnother, withheldFromCharacter } from "../../world/ownership.js";
 import { beliefActCandidates } from "./belief-acts.js";
 import { utilityPolicyVersion } from "./registry.js";
 import { type WorkOption, workOptions, workRest } from "./work.js";
@@ -591,6 +592,12 @@ export function scoreUtility(
       (features.personalityAversion ?? 0n) -
       (travelMs * BigInt(utility.travelWeight) * 10000n) / interval;
     if (!sameFrame) excluded = "outside-current-space-or-frame";
+    // It leaves another's food and water alone; whoever owns a roof may still stand under it.
+    else if (
+      kind !== "seek-shelter" &&
+      withheldFromCharacter(state, policy, target.objectId, actor.objectId)
+    )
+      excluded = "anothers";
     else if (!perceived && effective.length === 0) excluded = "not-perceived";
     else if (judgement === "disbelieved") excluded = "believed-unavailable";
     else if (
@@ -629,6 +636,7 @@ export function scoreUtility(
     base,
     sameFrame: (place) => sameFrameAs(place, actor, position),
     perceived: perceivedTarget,
+    anothers: (thingId) => harmsAnother(state, policy, thingId, actor.objectId),
     travelTo: (place) => {
       if (sameCoordinates(position, place.pose.coordinates)) return 0n;
       const plan = movementPlan(place);

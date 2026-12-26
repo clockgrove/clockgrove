@@ -1,0 +1,34 @@
+import { personaHolder } from "@clockgrove/domain";
+import { knownTo, tirednessOf } from "@clockgrove/kernel";
+import type { LookFamily } from "../family.js";
+
+declare module "../family.js" {
+  interface LookFamilies {
+    knowing: true;
+  }
+  interface LookFields {
+    /** In a world with know-how: what the visitor knows how to do, by the id teaching it names. */
+    readonly knowHow: readonly { readonly id: string; readonly name: string }[];
+    /** In a world where work tires: how tired the visitor is; at `limit` they can do no more. */
+    readonly tiredness: { readonly level: number; readonly limit: number };
+  }
+}
+
+export const knowingLookFamily: LookFamily<"knowing"> = {
+  id: "knowing",
+  looks: [
+    {
+      order: 72,
+      show({ state, visitor: { personaId }, sight: { policy } }) {
+        const self = personaHolder(personaId);
+        const { knowHow, tiredness } = policy;
+        return {
+          ...(knowHow && { knowHow: knownTo(policy, state, self) }),
+          ...(tiredness && {
+            tiredness: { level: tirednessOf(policy, state, self), limit: tiredness.limit },
+          }),
+        };
+      },
+    },
+  ],
+};

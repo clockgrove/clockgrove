@@ -6,12 +6,15 @@ import type {
   TimelineClockPolicy,
 } from "@clockgrove/application";
 import {
+  CLOCK_POLICY_CHANGED,
+  decodeTimelineClockPolicy,
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   type VisitorLooker,
   visitorView,
 } from "@clockgrove/application";
 import {
+  decodeCanonicalNode,
   decodeOpaqueId,
   type PartitionId,
   type SpaceId,
@@ -214,6 +217,37 @@ export class PostgreSqlWorldOwnerReader {
     });
   }
 
+  /**
+   * The clock a player's wait left once it had ended: the last of its own change and the next one,
+   * which is still the wait's when something roused them. `undefined` for a command that is no wait.
+   */
+  async waitedClock(
+    authorization: RuntimeAuthorizationContext,
+    { tenantId, worldId, timelineId }: RuntimeAuthorizationScope,
+    commandId: string,
+  ): Promise<TimelineClockPolicy | undefined> {
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        `SELECT change.payload -> 'clockPolicy' AS clock
+           FROM clockgrove.events AS asked
+           JOIN LATERAL (
+             SELECT event.payload, event.partition_sequence FROM clockgrove.events AS event
+              WHERE event.tenant_id = asked.tenant_id AND event.timeline_id = asked.timeline_id
+                AND event.partition_id = asked.partition_id AND event.event_type = asked.event_type
+                AND event.partition_sequence >= asked.partition_sequence
+              ORDER BY event.partition_sequence LIMIT 2
+           ) AS change ON true
+          WHERE asked.tenant_id = $1 AND asked.world_id = $2 AND asked.timeline_id = $3
+            AND asked.command_id = $4 AND asked.event_type = $5
+          ORDER BY change.partition_sequence DESC`,
+        [tenantId, worldId, timelineId, commandId, CLOCK_POLICY_CHANGED],
+      ),
+    );
+    return rows
+      .map((row) => decodeTimelineClockPolicy(decodeCanonicalNode(record(row, "clock").clock)))
+      .find(({ wait }) => wait?.commandId === commandId);
+  }
+
   /** The space's placement under `authorization`, without its state document or schedule queue. */
   async route(
     authorization: RuntimeAuthorizationContext,
@@ -382,6 +416,50 @@ export class PostgreSqlWorldOwnerReader {
     return withdrawnThings(this.client, authorization, scope);
   }
 
+  /**
+   * What the journal tells of when the space's time reached `time`: each change of its clock, oldest
+   * first, from the last one written by `since`, and when the first event at or after `time` was
+   * written, if one was.
+   */
+  async clockHistory(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+    partitionId: PartitionId,
+    time: bigint,
+    since: Date,
+  ): Promise<{
+    readonly changes: readonly { readonly policy: TimelineClockPolicy; readonly writtenAt: Date }[];
+    readonly eventAt: Date | undefined;
+  }> {
+    const at = [scope.tenantId, scope.timelineId, partitionId];
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const changes = await this.client.query(
+        `SELECT payload -> 'clockPolicy' AS policy, recorded_at FROM clockgrove.events
+          WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3 AND event_type = 'ClockPolicyChanged'
+            AND partition_sequence >= coalesce((SELECT max(partition_sequence) FROM clockgrove.events
+              WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
+                AND event_type = 'ClockPolicyChanged' AND recorded_at <= $4), 0)
+          ORDER BY partition_sequence`,
+        [...at, since],
+      );
+      const events = await this.client.query(
+        `SELECT recorded_at FROM clockgrove.events
+          WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3 AND simulation_time >= $4
+            AND privacy_class = 'public_scene'
+          ORDER BY simulation_time, partition_sequence LIMIT 1`,
+        [...at, time.toString()],
+      );
+      const [first] = events.rows as { recorded_at: string }[];
+      return {
+        changes: (changes.rows as { policy: unknown; recorded_at: string }[]).map((row) => ({
+          policy: decodeTimelineClockPolicy(decodeCanonicalNode(row.policy)),
+          writtenAt: new Date(row.recorded_at),
+        })),
+        eventAt: first && new Date(first.recorded_at),
+      };
+    });
+  }
+
   async hydrate(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
@@ -467,7 +545,8 @@ export class PostgreSqlWorldOwnerReader {
     );
     const metadata = await withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
-        `SELECT asset_manifest_hash,migration_set_hash,authoring_declarations FROM clockgrove_birth.pack_artifacts
+        `SELECT asset_manifest_hash,migration_set_hash,
+                authoring_declarations - 'openingRun' AS authoring_declarations FROM clockgrove_birth.pack_artifacts
          WHERE tenant_id=$1 AND pack_id=$2 AND pack_version=$3 AND content_hash=$4`,
         [scope.tenantId, installed.packId, installed.packVersion, installed.contentHash],
       );

@@ -6,6 +6,8 @@ fallback. The gateway reserves budget and checks breakers before sending a promp
 structured output. It returns every provider failure as an outcome and never throws one, so a model
 outage degrades cognition while the world keeps running.
 
+[word-budget]: # (70)
+
 ## Usage
 
 Import from `@clockgrove/model-gateway` (entry `src/index.ts`).
@@ -20,6 +22,8 @@ Import from `@clockgrove/model-gateway` (entry `src/index.ts`).
   provider SDKs.
 - `ScriptedModelProvider` is the deterministic provider for tests, CI and evals.
 
+[word-budget]: # (97)
+
 ## Tests
 
 - `pnpm test` runs the offline suites. They need no key and no network; a local HTTP server stands in
@@ -28,8 +32,10 @@ Import from `@clockgrove/model-gateway` (entry `src/index.ts`).
   through a production alias and prints its accounting record. It needs `VERCEL_AI_GATEWAY_API_KEY` or
   `ANTHROPIC_API_KEY` and skips without one. CI never sets `CLOCKGROVE_MODEL_LIVE`.
 
+[word-budget]: # (57)
+
 ## Subsystem contracts
 
 Each subsystem's contract is a file in [docs](docs/), named by subject.
 
-[word-budget]: # (238)
+[word-budget]: # (14)

@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { SimTimeMs } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
@@ -31,9 +33,9 @@ export interface ClaimTerm {
   readonly warnMs: number;
   readonly standing: ClaimStanding;
 }
-/** One claim under a lapse rule. `id` is a plot id or a commons space id. */
+/** One claim under a lapse rule. `id` is a plot id, a commons space id or the id of a thing. */
 export interface WorldClaim {
-  readonly place: "plot" | "space";
+  readonly place: "plot" | "space" | "thing";
   readonly id: string;
   readonly tendedAt: SimTimeMs;
   /** The persona or actor whose act last tended it, and that act; `claim` when none has since. */
@@ -124,6 +126,19 @@ export function tendedClaims(
   );
 }
 
+/** `claims` with that on a thing held, on the same clock, on the part `partId` divided from it too. */
+export function dividedClaims(
+  claims: readonly WorldClaim[] | undefined,
+  id: string,
+  partId: string,
+): readonly WorldClaim[] {
+  const whole = claims?.find((claim) => claim.place === "thing" && claim.id === id);
+  if (whole === undefined) return claims ?? [];
+  return [...endedClaims(claims, "thing", partId), { ...whole, id: partId }].sort((left, right) =>
+    order(left) < order(right) ? -1 : 1,
+  );
+}
+
 /** `state` with these claims; the section is absent when no claim is under a lapse rule. */
 export function withClaims<S extends { readonly claims?: readonly WorldClaim[] }>(
   state: S,
@@ -145,7 +160,7 @@ const stateSchema = z
   .array(
     z
       .strictObject({
-        place: z.enum(["plot", "space"]),
+        place: z.enum(["plot", "space", "thing"]),
         id: name,
         tendedAt: time,
         tendedBy: name,
@@ -190,5 +205,6 @@ export type ClaimLapsedPayload = Readonly<
         lost?: Readonly<{ quantity: number }>;
       }
     | { place: "space"; spaceId: string }
+    | { place: "thing"; objectId: string }
   )
 >;

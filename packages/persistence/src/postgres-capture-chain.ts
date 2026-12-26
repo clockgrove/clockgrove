@@ -51,23 +51,28 @@ export interface CaptureRow {
   readonly priorHash?: string;
 }
 
+/** The last committed capture of each place, by `placeOf`. */
+export type CaptureMemory = Map<string, LastCapture>;
+
 /**
- * By place. A row is written against one only where the database holds it with this hash and these
+ * This process's. A row is written against one only where the database holds it with this hash and these
  * links: another database may hold the same capture further along a chain.
  */
-const remembered = new Map<string, LastCapture>();
+const remembered: CaptureMemory = new Map();
 
 const placeOf = ({ tenantId, timelineId, partitionId }: PartitionCognitionKey): string =>
   JSON.stringify([tenantId, timelineId, partitionId]);
 
-/** Forgets the place's last capture: the next is written whole. */
-export function forgetCapture(key: PartitionCognitionKey): void {
+/** Forgets the place's last capture, and its writer's `own`: the next is written whole. */
+export function forgetCapture(key: PartitionCognitionKey, own?: CaptureMemory): void {
+  own?.delete(placeOf(key));
   remembered.delete(placeOf(key));
 }
 
 /**
  * The rows of `commands`' captures, in order, each written against the one before it and the first
  * against the last one committed here. `committed` is for once they are: the next follow on from them.
+ * A writer that keeps its `own` memory follows that first: what another wrote may be in another database.
  */
 export function chainCaptures(
   key: PartitionCognitionKey,
@@ -75,10 +80,11 @@ export function chainCaptures(
     readonly commandId: string;
     readonly captures: readonly EncodedUtilityInput[];
   }>,
+  own?: CaptureMemory,
 ): { readonly rows: readonly CaptureRow[]; readonly committed: () => void } {
   const place = placeOf(key);
   const rows: CaptureRow[] = [];
-  let last = remembered.get(place);
+  let last = own?.get(place) ?? remembered.get(place);
   let node: CanonicalNode | undefined;
   for (const { commandId, captures } of commands)
     for (const [draftIndex, { document, hash }] of captures.entries()) {
@@ -110,11 +116,14 @@ export function chainCaptures(
     rows,
     committed: () => {
       if (last === undefined || node === undefined) return;
-      remembered.delete(place);
-      remembered.set(place, { ...last, text: JSON.stringify(node) });
-      for (const oldest of remembered.keys()) {
-        if (remembered.size <= REMEMBERED_PLACES) break;
-        remembered.delete(oldest);
+      const latest = { ...last, text: JSON.stringify(node) };
+      for (const memory of own ? [own, remembered] : [remembered]) {
+        memory.delete(place);
+        memory.set(place, latest);
+        for (const oldest of memory.keys()) {
+          if (memory.size <= REMEMBERED_PLACES) break;
+          memory.delete(oldest);
+        }
       }
     },
   };

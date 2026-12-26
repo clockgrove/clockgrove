@@ -153,6 +153,7 @@
         "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
         "$TURBO_ROOT$/docs/runbooks/runtime.md",
         "$TURBO_ROOT$/docs/protocols/shadow-calibration-data.json",
+        "$TURBO_ROOT$/docs/protocols/mcp/guest-shared-play/commons.md",
         "$TURBO_ROOT$/infra/**",
         "$TURBO_ROOT$/templates/**",
         "!$TURBO_ROOT$/templates/**/node_modules/**",
@@ -169,6 +170,7 @@
         "$TURBO_ROOT$/examples/**",
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/docs/protocols/mcp/guest-shared-play/commons.md",
         "$TURBO_ROOT$/infra/**",
         "$TURBO_ROOT$/worlds/**",
         "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
@@ -346,6 +348,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/.claude/**",
+        "$TURBO_ROOT$/.pnpmfile.mjs",
         "$TURBO_ROOT$/.gitattributes",
         "$TURBO_ROOT$/.github/workflows/deploy.yml",
         "$TURBO_ROOT$/.github/workflows/pendulum.yml",
@@ -376,6 +379,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/.claude/**",
+        "$TURBO_ROOT$/.pnpmfile.mjs",
         "$TURBO_ROOT$/.gitattributes",
         "$TURBO_ROOT$/.github/workflows/deploy.yml",
         "$TURBO_ROOT$/.github/workflows/pendulum.yml",
@@ -422,6 +426,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/.claude/**",
+        "$TURBO_ROOT$/.pnpmfile.mjs",
         "$TURBO_ROOT$/.gitattributes",
         "$TURBO_ROOT$/.github/workflows/deploy.yml",
         "$TURBO_ROOT$/.github/workflows/pendulum.yml",
@@ -452,6 +457,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/.claude/**",
+        "$TURBO_ROOT$/.pnpmfile.mjs",
         "$TURBO_ROOT$/.gitattributes",
         "$TURBO_ROOT$/.github/workflows/deploy.yml",
         "$TURBO_ROOT$/.github/workflows/pendulum.yml",

@@ -5,7 +5,8 @@ tell them when something happens there while they are away. It holds in any worl
 [private one](private-worlds.md), and is off until they turn it on. The fields and their limits are
 those of a [private game](private-games/news.md).
 
-Code: `apps/runtime/src/world-news.ts`, `world-news-kinds.ts`, `db/schema/29_member_news.sql`.
+Code: `apps/runtime/src/world-news.ts`, `world-news-kinds.ts`, `visitor-news.ts`, `news-signals.ts`,
+`db/schema/29_member_news.sql`, `30_news_signals.sql`.
 
 ## Setting it
 
@@ -15,20 +16,23 @@ Code: `apps/runtime/src/world-news.ts`, `world-news-kinds.ts`, `db/schema/29_mem
   `scope` has `version: 1`. Without `change` it only reads. A change that cannot be made answers 400
   `news-refused` with its `reason`.
 
-Both answer the caller's own agreement, `used` and `offered`.
+Both answer the caller's own agreement, `used` and `offered`: each kind with its `description` and
+`staleAfterHours`.
 
 ## What a world offers
 
 A world offers a kind only where its rules let that happen while the player is away:
 
-| Kind | Tells of | Offered where |
-| --- | --- | --- |
-| `turn` | It is your turn. | A game waits for whose go it is. |
-| `skip` | The others wait for your word to skip ahead. | Time skips on every player's word. |
-| `friend` | Someone you share the world with did something. | Its pack admits more than one player, and it was not started for one person. |
-| `claim` | A place you claimed is about to lapse. | Its pack says when an untended [claim](../../packages/domain/docs/claims.md) lapses. |
+| Kind | Tells of | Offered where | Stale after |
+| --- | --- | --- | --- |
+| `turn` | It is your turn. | A game waits for whose go it is. | 72 h |
+| `skip` | The others wait for your word to skip ahead. | Time skips on every player's word. | 24 h |
+| `friend` | Someone you share the world with did something. | Its pack admits more than one player, and it was not started for one person. | 24 h |
+| `resident` | Someone who lives there said or did something where you are. | Its pack's perception policy names actors. | 24 h |
+| `claim` | A place you claimed is about to lapse. | Its pack says when an untended [claim](../../packages/domain/docs/claims.md) lapses. | 24 h |
 
-Turns and skips are not in the shared runtime yet, so no world offers those two today. Each rule, when it lands, sets its field in `worldNewsRules`.
+Turns and skips are not in the shared runtime yet, so no world offers those two today. Each rule, when it
+lands, sets its field in `worldNewsRules` and adds where `news-signals.ts` reads its news.
 
 ## Where it is kept
 
@@ -39,7 +43,49 @@ keeps the agreement too.
 
 ## Deciding a signal
 
-`signalWorldNews` decides whether a member may be told of one event. The engine's
-[delivery policy](channels.md#governed-outbound-delivery) (`evaluateDeliveryPolicy`) decides, with the
-agreement as its consent. A signal in quiet hours is `delayed`; ask again with the same event id to
-settle it. Nothing sends signals yet.
+`signalWorldNews` decides whether a member may be told of one event. News that is stale is dropped.
+Otherwise the engine's [delivery policy](channels.md#governed-outbound-delivery)
+(`evaluateDeliveryPolicy`) decides, with the agreement as its consent. A signal in quiet hours is
+`delayed`; ask again with the same event id to settle it.
+
+## Telling a storyteller that has gone
+
+A storyteller that will not stay connected subscribes once to the MCP event `visitor.news` on `/mcp`
+(`events/subscribe`, webhook only), with a guest's `{token}` or, signed in, the world's scope. Its
+address must be HTTPS on an origin the world's operator listed in `CLIENT_ORIGINS`, and must answer the
+MCP SDK's check. A member may have eight. A registration needs no renewal: it lasts until
+`events/unsubscribe`, a 410 from the address, or the end of the membership of that place or the world.
+Subscribing again at the same address replaces it, and an answer to an earlier post then changes nothing.
+
+The address is sealed under the versioned `ARTIFACT_KEYRING`, without which nobody can register. The cron
+seals 100 a run again under a new current key ([rotation](../runbooks/database.md#artifact-key-rotation)),
+so registrations outlast a key change. An old key can go once `SELECT count(*) FROM
+clockgrove.member_news_addresses WHERE sealed LIKE '<old>.%'` returns 0.
+
+The five-minute cron then looks, for each registered member who agreed and did nothing for ten minutes,
+at what they themselves would perceive since they last read or were looked at. Each place a storyteller
+registered in is looked at on its own. A claim's warning is no event: it is news from when their own
+account first warns of it, worked out from every speed the clock ran at since and then kept, once for
+each time the claim comes due. News there since their last act makes one signal for all their
+addresses in it:
+
+- It is a Standard Webhooks post, signed with the secret the storyteller chose. Its `data` is
+  `{handle}`, the subscription's id, and its `eventId` means nothing elsewhere. It names no world, kind
+  or time of the news.
+- Later news joins a signal that waits for quiet hours to end. The latest of each kind is kept, so one
+  they still agree to goes when they drop another.
+- Once told of a kind, they hear no more of it until they act or the news they were told of is stale. What
+  comes meanwhile waits, and goes then if it is still fresh. A claim tended or lapsed holds back no other:
+  the next to come due makes a signal of its own.
+- Turning news off, or ending the last registration in a place, lets go of a signal that waits, which
+  then uses up nothing.
+- A refused signal is forgotten after 72 hours, when any news is stale.
+- The agreement, and any claim it tells of, is read again before each post: a claim tended or lapsed
+  since is dropped. A failed post is tried after 5 minutes, then twice as
+  long each time, until the news is stale. The same signal keeps its `eventId`.
+
+A repeated or lost signal does no harm: the storyteller reads the member's account as it always does
+(`shared_wait` or [Visitor Events](mcp/visitor-events.md)), from its own position.
+
+`turn`, `resident` and `claim` can come with time alone. While someone with an address agreed to one of
+them and has signals left, a private world [does not rest](private-worlds.md#its-clock).

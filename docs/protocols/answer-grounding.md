@@ -3,6 +3,9 @@
 `AnswerGrounding` and `decodeAnswerGrounding` provide the shared grounding contract for
 `cognitive`, `interpreted`, `canonical`, `inspectable` and `reactive` answers. Conversation messages carry it as `grounding` metadata on every cognitive and interpreted Talk reply. Participant messages and canonical operator explanations carry no transcript grounding.
 
+A cognitive or interpreted reply also carries `sources` when it says anything about the world: see
+[how a speaker knows](#how-a-speaker-knows).
+
 The envelope requires `mode`, a decimal `groundedRevision`, `citations`, `uncertainty`
 (`none`, `uncertain`, `unknown` or `withheld`), and `sessionScope` (the browser `scope` and a
 `sessionId`, null outside a conversation). Citations identify a `journal_event` by `eventId`
@@ -24,10 +27,10 @@ step replaces it with the exact scene revision supplied to that step, even if th
 before the reply commits. This is not the session message count. Session scope records the
 session's opening space, independently of the reader's current space.
 
-Talk currently emits no structured citations: admitted documents, memories and tool text do not
-establish a `journal_event` or `state_fact` citation. Empty citations and `unknown` (scripted or
+Talk emits no `citations`: admitted documents, memories and tool text do not
+establish a `journal_event` or `state_fact` citation. How the speaker knows what it says is in `sources`. Empty citations and `unknown` (scripted or
 unavailable-model replies), `uncertain` (model replies), or `withheld` (disclosure withholds evidence)
-make that limitation explicit. Interpreted envelopes never expose private cognition. Grounding
+make that limitation explicit. Interpreted envelopes never cite private cognition; their `sources` tell only how the speaker knows what it said. Grounding
 changes neither context admission nor reader ceilings and grants no evidence access.
 
 Entity inspection carries required grounding on `EntitySelection`. Its inspectable or reactive
@@ -40,3 +43,81 @@ without a retained projection reports revision zero and unknown uncertainty.
 Canonical Talk returns the typed `canonical_talk_use_why` refusal before writing any message or
 turn. Canonical explanations are produced only by Why with its canonical envelope; Talk never
 invokes Why or returns an operator-attributed message.
+
+## How a speaker knows
+
+`sources` holds one entry for each thing a reply says about the world. It is absent when the reply
+says nothing of the world.
+
+| Member | Meaning |
+| --- | --- |
+| `claim` | What is said, as the reply says it |
+| `words` | The source in the speaker's words, as the reply says it: `Bettany Crake told me` |
+| `how` | The source as data, below |
+| `parts` | The parts of a deed known another way: `{part,how}`, `part` one of `who`, `what`, `whose`, `where` or `sound` |
+| `record` | What holds the source: `{kind,id,revision}`, `kind` one of `belief`, `episode`, `scene`, `source`, `tool` or `script` |
+
+`how` is one of:
+
+| `way` | Meaning |
+| --- | --- |
+| `saw`, `heard`, `touched`, `smelled` | The speaker perceived it by that sense |
+| `told` | `tellerId` told it |
+| `guessed` | It guessed it from each of `from`: `{text,how?}` |
+
+`unknownWho` is true when the speaker doesn't know who was behind it: "I heard it and did not see who
+it was".
+
+The source is read from the speaker's own records (`packages/contracts/src/how-known.ts`):
+
+- An episode gives the sense of its perception. Words said to the speaker, or that it caught from a
+  visitor, are told by whoever said them. Words said to another character are only heard.
+- A belief about a [deed](../../packages/kernel/docs/deeds.md) gives the source it holds. Marks are a guess.
+- A [guess](../../packages/kernel/docs/guesses.md) names each belief it came from, at the revision it
+  came from, and how the speaker knows that. A ground its disclosure policy withholds is left out.
+- Any other belief gives the episode of its newest evidence. A revision that consolidation or upkeep
+  made is no evidence, because a model may have decided it.
+- What the speaker perceives during the turn is seen, at the revision the reply is grounded on. A tool
+  result or an ingested source is told, by that tool or source.
+- A line its pack's author wrote is sent as written and always has a source, its own `script`, told by
+  `pack-author`. In words: "I've always known it."
+- A memory whose records don't say how it is known has no source, and isn't said.
+
+A model never says how the speaker knows. It answers with an ordered list of sentences, each with its text
+and the key of the record it rests on, or no key when it says nothing of the world
+(`apps/runtime/src/reply-claims.ts`):
+
+1. A sentence whose key names no record the speaker was given is dropped.
+2. One judge call reads the sentences left, with the text of each cited record. It goes through the world's
+   model gateway, with a deadline, a cost ceiling and a place in the world's
+   [usage](usage.md). Sentences and records are passed as data. It gives each sentence a verdict:
+
+   | Verdict | Meaning | Sent |
+   | --- | --- | --- |
+   | `supported` | Its record says this, in any words | Yes, as phrased, then the source in words |
+   | `unsupported` | Its record doesn't say this, or gives another person, thing, place or deed | No |
+   | `no_claim` | It says nothing of the world | Yes |
+   | `unsourced` | It says something of the world and names no record | No |
+
+   The space's budgets and admission hook are asked for it apart, while the reply's own call is held.
+
+3. With nothing left, the reply is `I don't know.`
+4. With no judge, or one that fails, is refused or is late, nothing the model phrased is sent. The
+   reply is what the cited records say in their own words, as with models off, or `I don't know.`
+
+The verdicts are kept once with the turn, as a `private_cognition` artifact.
+
+"How do you know?" and its usual wordings are answered from the `sources` of the last reply in the
+session that had any, with no model call, whether models are on or off. That answer keeps the claims it
+explains, so asking again explains them again.
+
+A guest's talk is aloud, and only so much of a reply is said. The reply is cut after the last sentence that
+fits whole, never by looking for words, and only the sentences said are kept, with their sources. The turn
+keeps their number, `spoken_sentences`: 0 when its command was refused, as nothing of it was then heard. It
+also keeps, for each line, how many claims are said in full by its end (`spoken_claims`). A claim was heard
+once the lines journaled so far reach its end, so one whose line an interruption left unsaid isn't explained.
+An ordinary question gives the model those sources too, unless the speaker's `retrievalScopes` leave out `session`.
+
+`sources` quotes the reply, so it is a `conversation` artifact beside the reply's own and is never in a
+row. It is erased with the run's other artifacts, the verdicts among them, when a memory the reply used, or one
+behind a source it repeated, is forgotten or its media deleted. A replay or retry returns the same words and sources, and calls no model.

@@ -1,6 +1,9 @@
 import { configDefaults, defineConfig } from "vitest/config";
+import { writeSourceLists } from "./scripts/source-lists.mjs";
 import { outsideTier } from "./scripts/test-tiers.mjs";
 import { testTimingPlugins } from "./scripts/test-timings-config.mjs";
+
+writeSourceLists();
 
 // `pnpm test:replay` runs tests/replay from the root without --config, so this file is its config;
 // without it the run would keep Vitest's 5 s default timeout.

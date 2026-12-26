@@ -9,7 +9,7 @@ import {
   thingName,
   VISITOR_BODY_KIND,
 } from "../loads.js";
-import type { PossessionAct } from "../possession-acts.js";
+import { type PossessionAct, sharedBy } from "../possession-acts.js";
 import type { MobilityAction } from "../possessions.js";
 
 function pickUp(act: PossessionAct, action: { readonly objectId: ObjectId }) {
@@ -68,7 +68,7 @@ function give(act: PossessionAct, action: MobilityAction & { readonly kind: "giv
         state,
         freeHands(bodyOf(policy, kind), action.recipientSteadying),
         [...theirs, object.objectId],
-        action.recipientShared,
+        action.recipientShared ?? sharedBy(state, recipient),
       ).band === "too-much"
     )
       return refuse(
@@ -110,5 +110,6 @@ declare module "../family.js" {
 
 export const carryingFamily: VisitorFamily<"carrying"> = {
   id: "carrying",
+  lengths: { pickup: 10_000, drop: 10_000, give: 10_000 },
   possessions: { pickup: pickUp, drop, give },
 };

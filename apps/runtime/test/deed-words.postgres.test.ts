@@ -55,6 +55,11 @@ const cases: [DeedKind, BelievedDeed, string][] = [
     } as never,
     "ada took jar of keeper in hall toward hall told by smith; who: told by smith, confidence 9500; what: told by smith, confidence 9500; where: told by cook, confidence 9000; sound: heard, confidence 8000",
   ],
+  [
+    "took",
+    { ...seen, thingId: "jar", ownerId: "keeper", allowed: true, doer },
+    "ada took jar of keeper with leave seen",
+  ],
   ["shoved", seen, "someone shoved someone seen"],
   ["gave", { ...seen, thingId: "jar", ownerId: "keeper", doer }, "ada gave jar to keeper seen"],
   ["returned", { ...seen, ownerId: "keeper" }, "someone returned something to keeper seen"],

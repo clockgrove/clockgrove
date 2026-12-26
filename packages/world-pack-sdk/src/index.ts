@@ -8,6 +8,8 @@ export type {
 } from "./capabilities.js";
 export { checkCapabilityCommand } from "./capabilities.js";
 export { type CommonsPolicy, parseCommonsPolicy } from "./commons-policy.js";
+export { ASKED_ACTS, type VisitorManner } from "./declarations/manner.js";
+export { WITHHELD_WORDS } from "./declarations/media.js";
 export type {
   EcologyEnvelopeBounds,
   EcologyEnvelopeEvaluation,
@@ -111,6 +113,7 @@ export type {
   CapabilityDefinition,
   CapabilityKind,
   ClockPolicy,
+  ClockTime,
   CrisisReferralPolicy,
   CueBinding,
   DefinitionRef,
@@ -166,13 +169,10 @@ export { describePerception, type PerceptionDescriptionInput } from "./perceptio
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
 export {
-  ASKED_ACTS,
   type NameReading,
   parseVisitorPolicy,
   VISITOR_POLICY_TYPE,
-  type VisitorManner,
   type VisitorPolicy,
-  WITHHELD_WORDS,
 } from "./visitor-policy.js";
 export {
   GENERATOR_ATTEMPT_LIMIT,

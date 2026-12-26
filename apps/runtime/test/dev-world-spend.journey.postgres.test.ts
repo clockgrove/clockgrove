@@ -70,7 +70,7 @@ it("charges known usage and unknown cost to one cent, then continues play withou
     const known = requests.length < 3;
     const parts = [
       { type: "text-start", id: "t" },
-      { type: "text-delta", id: "t", delta: '{"reply":"Hello.","command":null}' },
+      { type: "text-delta", id: "t", delta: '{"reply":[{"text":"Hello."}],"command":null}' },
       { type: "text-end", id: "t" },
       {
         type: "finish",
@@ -144,13 +144,15 @@ it("charges known usage and unknown cost to one cent, then continues play withou
     for (const [turn, spentMicrousd] of [2500, 5000, 10000, 10000].entries()) {
       const receipt = await post("talk", { sessionId, messageId: `spend-${turn}`, text: "Hello" });
       expect(receipt).toMatchObject({ type: "private_caretaker_talk" });
-      if (turn < 2) expect(receipt).toMatchObject({ reply: { text: "Hello." } });
+      // The judge of each reply would reserve more than the cap, so it is refused with no request
+      // and what the model phrased is not sent.
+      if (turn < 3) expect(receipt).toMatchObject({ reply: { text: "I don't know." } });
       expect(JSON.stringify(receipt)).not.toContain(key);
       expect(await (await fetch(spend, { headers })).json()).toEqual({
         capMicrousd: 10_000,
         spentMicrousd,
-        refusedCalls: turn === 3 ? 1 : 0,
-        code: turn < 2 ? null : "spend-cap-reached",
+        refusedCalls: turn + 1,
+        code: "spend-cap-reached",
       });
     }
     expect(requests).toEqual([true, true, true]);

@@ -90,9 +90,11 @@ export function appendControl(
   type: string,
   payload: object | null,
   record: ControlRecord = {},
+  offset = 0,
 ): WorldCommandAppend {
   const { clockPolicy, visitorSpaceId, movement, putDown, hands, settlement, changed, remaining } =
     record;
+  const { skip: _private, shared: _busy, ...visibleClock } = clockPolicy ?? {};
   const { simulationTime = headOf(locked).simulationTime, lifecycle = [] } = record;
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
@@ -111,7 +113,7 @@ export function appendControl(
   };
   const events: JournalEventDraft[] = [];
   const nextEventId = () =>
-    decodeOpaqueId(`${request.command.commandId}:event:${events.length}`, "EventId");
+    decodeOpaqueId(`${request.command.commandId}:event:${offset + events.length}`, "EventId");
   const journalMobility = (payload: Movement["payload"]) =>
     events.push({
       ...envelope,
@@ -138,12 +140,22 @@ export function appendControl(
     });
   if (movement) journalMobility(movement.payload);
   hands?.payloads.forEach(journalMobility);
-  for (const event of lifecycle)
-    events.push(draftOf(request, event.attribution, event, events.length, lifecycle));
+  const jointPersonas = new Set<string>();
+  for (const event of lifecycle) {
+    events.push(draftOf(request, event.attribution, event, offset + events.length, lifecycle));
+    if (
+      event.type === "lift.raised" ||
+      event.type === "lift.carried" ||
+      event.type === "lift.set-down"
+    )
+      for (const bearer of event.payload.bearers)
+        if (bearer.kind === "persona") jointPersonas.add(bearer.personaId);
+  }
   // The public receipt must not reveal how many other visitors heard the act.
   const eventCount = events.length;
   const dispatches = lifecycle.length ? worldReactionDispatches(request, events) : undefined;
-  const sensory = settlement && settleVisitorSenses({ ...settlement, firstEventIndex: eventCount });
+  const sensory =
+    settlement && settleVisitorSenses({ ...settlement, firstEventIndex: offset + eventCount });
   if (sensory) {
     if (!sensory.ok) return refused(sensory);
     for (const draft of sensory.events) events.push({ ...envelope, ...draft });
@@ -175,6 +187,7 @@ export function appendControl(
   const state = live?.state ?? encodePartitionState(after!);
   return {
     outcome: "committed",
+    ...(jointPersonas.size && { jointPersonas: [...jointPersonas] }),
     events,
     ...(clockPolicy === undefined ? {} : { clockPolicy }),
     state,
@@ -207,7 +220,7 @@ export function appendControl(
       ...record.receipt,
       ...(movement ? { inventory: movement.inventory } : {}),
       stateHash: state.stateHash,
-      ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(clockPolicy) }),
+      ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(visibleClock) }),
     },
     ...(mobility && { mobility }),
     projectionDelta:
@@ -322,6 +335,10 @@ export function draftOf(
     event.type === "social.promise-expired"
   ) {
     causationId = decodeOpaqueId(`${event.payload.promiseId}:event:0`, "CausationId");
+  } else if (event.type.startsWith("order.") && event.type !== "order.given") {
+    // Each step of an order follows from its giving, whoever's command the world took it in.
+    const { orderId } = event.payload as { readonly orderId: string };
+    causationId = decodeOpaqueId(`${orderId}:event:0`, "CausationId");
   } else if (event.type === "social.lead-followed" || event.type === "social.refused") {
     causationId = decodeOpaqueId(`${event.payload.invitationId}:event:0`, "CausationId");
   } else if (

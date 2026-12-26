@@ -1,0 +1,2 @@
+event social.refused 1
+reducer social.refused 1

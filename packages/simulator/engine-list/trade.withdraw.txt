@@ -1,0 +1,1 @@
+command trade.withdraw 1

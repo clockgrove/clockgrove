@@ -3,6 +3,8 @@ import {
   type ClaimLapsedPayload,
   type ClaimStanding,
   commonsStanding,
+  ownerId,
+  ownerOf,
   plotHolder,
   spaceOccupied,
   type WorldBehaviorPolicy,
@@ -66,6 +68,11 @@ export function claimLapse(
     const holder = plotHolder(policy, state, id);
     const holders = holder === undefined ? [] : Object.values(holder);
     return { place, holders, ...cause, ...plotEnd(state, policy, id, standing) };
+  }
+  if (place === "thing") {
+    const { owner } = ownerOf(state, policy.ownership, id) ?? {};
+    const holders = owner ? [ownerId(owner)] : [];
+    return { place, objectId: id, holders, ...cause, standing: "stays" };
   }
   const holders = state.commons?.owners.find((entry) => entry.spaceId === id)?.personaIds ?? [];
   const ends =

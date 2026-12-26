@@ -1,8 +1,12 @@
 <img src="https://raw.githubusercontent.com/clockgrove/clockgrove/main/assets/brand/clockgrove/web/icon-192.png" width="80" height="80" alt="Clockgrove">
 
+[word-budget]: # (5)
+
 # @clockgrove/client
 
 Connect apps and games to a running Clockgrove world.
+
+[word-budget]: # (11)
 
 ## Quick start
 
@@ -50,6 +54,8 @@ input.once("line", async line => {
 Look for `ready`, a revision and an entity count. Press Ctrl-C to stop.
 Keep the ready line private. In a deployed app, supply a fresh player token on each connection.
 
+[word-budget]: # (161)
+
 ## Test a client in any language
 
 Run all scenarios or select by name with `--only`:
@@ -64,6 +70,8 @@ Use NDJSON (one JSON object per line) for stdin actions and stdout events.
 End each action with `{"type":"done"}` after settling or `{"type":"error","message":"…"}` on failure.
 Log to stderr. Exit when stdin closes.
 
+[word-budget]: # (72)
+
 ## Golden protocol examples
 
 The engine's own tested [scene protocol](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/scene-protocol.md) examples, for testing your decoder at your pinned version:
@@ -73,16 +81,22 @@ The engine's own tested [scene protocol](https://github.com/clockgrove/clockgrov
 
 Read them from `node_modules` or through `import.meta.resolve`.
 
+[word-budget]: # (38)
+
 ## What's in the box
 
 - Scene snapshots, patches and automatic reconnection.
 - HTTP commands, conversations, private games and owner APIs.
 - Dependency-free ES modules with TypeScript declarations and protocol decoders.
 
+[word-budget]: # (31)
+
 ## Requirements
 
 The SDK requires Node.js 24 or newer when running on Node. Browser apps need WebSocket and fetch.
 No Git, Git LFS or Chromium installation is required for the SDK.
+
+[word-budget]: # (31)
 
 ## Stability
 
@@ -92,4 +106,4 @@ Before 1.0, APIs can change between minor releases.
 [clockgrove](https://www.npmjs.com/package/clockgrove) ·
 [create-clockgrove](https://www.npmjs.com/package/create-clockgrove)
 
-[word-budget]: # (370)
+[word-budget]: # (21)

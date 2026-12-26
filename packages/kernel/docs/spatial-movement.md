@@ -20,6 +20,8 @@ Three commands at version 1, owner `clockgrove.movement`, `expectedRevision: req
   wear and tracked matter it applies, see [surfaces](surfaces.md#wear-by-movement)) and `notices`
   (surface signals the mover perceives, see [surfaces](surfaces.md#notices)).
 
+[word-budget]: # (215)
+
 ## Regions and routing
 
 - Regions are circles, axis-aligned rectangles, simple counter-clockwise polygons and 3D boxes,
@@ -48,6 +50,8 @@ Three commands at version 1, owner `clockgrove.movement`, `expectedRevision: req
 - Domain reducers validate against every region. A throwing index is `handler-failed`; an index
   that misses a crossing is `reducer-failed`.
 
+[word-budget]: # (300)
+
 ## Spatial index
 
 `SpatialIndexPort` has three operations, each taking the index epoch first:
@@ -71,6 +75,8 @@ Three commands at version 1, owner `clockgrove.movement`, `expectedRevision: req
   warm at 2 objects or 4 mutations.
 - Cell references and summaries never enter canonical state, events, commands or ids.
 
+[word-budget]: # (196)
+
 ## Refusals
 
 | Code | Path | Check |
@@ -91,6 +97,8 @@ the validator's canonical path, or `input`.
 The `spatial` section of the [evidence reports](evidence.md#evidence-report-files) runs every
 command and query once per index (`loose-quadtree` and the test-owned `linear-test`) and requires
 equal outcomes.
+
+[word-budget]: # (189)
 
 ## Portals (graph 3)
 
@@ -157,6 +165,8 @@ Invariants: `portal.event-authority.<command>@1` (`@3` for `portal.use`) at `eve
 active movement must still cross a non-open portal (`state.entities[i].movement.portalSteps[j]`),
 such as retiring the portal mid-route. A portal may close behind a mover that has crossed it.
 
+[word-budget]: # (571)
+
 ## Remain-in-region schedules
 
 A region that declares `dwell: {durationMs}` (see the
@@ -187,6 +197,8 @@ Otherwise it only cancels the item. `world.advance` drains to the earliest dwell
 continues. A movement or portal command fires dwells inside its own event stream, so no command
 leaves a dwell due in the past. The reducer re-checks the rule on replay. The queue check accepts
 these items beside one `world.decision` per living actor.
+
+[word-budget]: # (222)
 
 ## World time a move passes
 
@@ -278,6 +290,8 @@ and payload), except `resource.consumed`. `movement.scope@5` refuses:
 See `worlds/fixture/reference/scenarios/` for `boundary-walk`, `walk-crossings`,
 `walk-out-of-den`, `fence-gap-portal` and `street-dwell`.
 
+[word-budget]: # (811)
+
 ### Settled objects
 
 Only `object.move_within_space` moves physical objects. Supply `runtime:world-move-object`,
@@ -296,6 +310,8 @@ Unsupported features include portal triggers, cross-partition or cross-space mov
 index persistence and cross-frame region transforms. Each partition has one authority.
 `partitionId` scopes only.
 
+[word-budget]: # (129)
+
 ## Visitor anchors
 
 Each persona and timeline has one visitor space ID. Supply validated pack policy, scope the
@@ -310,4 +326,4 @@ latest anchor. Visits create no physical object, movement or schedule.
   duplicate joins and mismatched origins. Use recorded destinations despite route changes.
   No catch-up is required.
 
-[word-budget]: # (2800)
+[word-budget]: # (167)

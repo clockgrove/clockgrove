@@ -1,0 +1,2 @@
+event plot.claimed 1
+reducer plot.claimed 1

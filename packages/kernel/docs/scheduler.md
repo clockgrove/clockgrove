@@ -5,6 +5,8 @@
 error}`, never throws, and never mutates its input. Every refusal is a frozen `{code, path,
 check?}`.
 
+[word-budget]: # (40)
+
 ## Request and result
 
 Records have exactly these keys; missing or extra keys are refused.
@@ -32,6 +34,8 @@ Records have exactly these keys; missing or extra keys are refused.
 
 The result also echoes `engineVersion` and is deep-frozen.
 
+[word-budget]: # (189)
+
 ## Ordering, budget and cursor
 
 - Due items (`dueAt <= target`) run in canonical `(dueAt, priority, tieBreakKey)` order, whatever
@@ -46,6 +50,8 @@ The result also echoes `engineVersion` and is deep-frozen.
 - Chained bounded calls produce exactly the output of one unbounded call.
 - A cursor that disagrees with the request's start, target or queue digest is refused.
 
+[word-budget]: # (125)
+
 ## Item classes
 
 | Class | Behaviour |
@@ -58,6 +64,8 @@ The result also echoes `engineVersion` and is deep-frozen.
 An item named by another item's `supersedes` is dropped without dispatch, as `upsertSchedule`
 drops it. A consumed item leaves the queue through its `cancel` mutation, so it never dispatches
 twice.
+
+[word-budget]: # (100)
 
 ## Continuous systems
 
@@ -72,6 +80,8 @@ A system is `{kind, version, integrate(state, from, to), nextThreshold(state, at
 
 Kernel systems: [environment](environment.md), [resources and growth](ecology.md),
 [needs, comfort and health](wellbeing.md) and [lifecycle](lifecycle.md).
+
+[word-budget]: # (78)
 
 ## Dispatch
 
@@ -88,6 +98,8 @@ The queue helpers in `src/scheduler.ts` are `createScheduleQueue`, `upsertSchedu
 `cancelSchedule` and `drainSchedulesThrough`. Durable schedules, the timeline [clock](../../../docs/world-and-play.md#time) policy, alarms
 and the catch-up Workflow live in the runtime (see the
 [runtime runbook](../../../docs/runbooks/runtime.md)).
+
+[word-budget]: # (106)
 
 ## Refusals
 
@@ -117,4 +129,4 @@ The `scheduler` section of the [evidence reports](evidence.md#evidence-report-fi
 differential pairs (continuous steps vs aggregate, sleep/reactivation, pause/resume, superseded vs
 replacement, retried call, bounded vs unbounded) and seeded sequences from stream `scheduler`.
 
-[word-budget]: # (930)
+[word-budget]: # (292)

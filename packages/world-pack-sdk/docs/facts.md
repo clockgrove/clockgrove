@@ -6,6 +6,7 @@ Things, [bodies](../../../docs/world-and-play.md#player) and places carry plain 
 | --- | --- | --- |
 | Thing: a visitor-policy `entities[].id` | `mass` | positive integer grams |
 | | `size` | `palm`, `hand`, `armful`, `two-person`, `fixed` |
+| | `people` | integer 1 to 16: how many people it takes to [lift](../../domain/docs/people.md#lifts) |
 | | `material`, `condition`, `heldBy`, `restsOn` | a phrase |
 | | `bears` | positive integer grams a container holds |
 | | `moves` | `carried`, `rolled` (pushed on wheels, like a cart) |

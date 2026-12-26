@@ -44,6 +44,9 @@ export class ConcurrentClientTransactionError extends Error {
   }
 }
 
+/** The most steps of one order a command's links read: every room both ways and its holds, twice over. */
+const ORDER_STEPS_READ = 512;
+
 const inFlight = new WeakSet<PostgreSqlClient>();
 
 interface CommandGroup {
@@ -315,6 +318,16 @@ class PostgreSqlAuthorizedTransaction implements AuthorizedPersistenceTransactio
        SELECT command_id FROM chunk ORDER BY n`,
       [tenantId, continuationIdPrefix(commandId)],
     );
+    // Every step of an order cites its giving, whoever's command committed it. The last ones are read,
+    // which say where it stopped.
+    const steps = await this.client.query(
+      `SELECT event_id, partition_id, partition_sequence::text AS sequence, payload
+         FROM clockgrove.events
+        WHERE tenant_id = $1 AND causation_id = $2 AND timeline_id = $3
+          AND event_type LIKE 'order.%' AND privacy_class = 'public_scene'
+        ORDER BY partition_sequence DESC LIMIT ${ORDER_STEPS_READ}`,
+      [tenantId, `${commandId}:event:0`, timelineId],
+    );
     return {
       ...(typeof routedSpace === "string"
         ? { routedSpaceId: decodeOpaqueId(routedSpace, "SpaceId") }
@@ -335,6 +348,15 @@ class PostgreSqlAuthorizedTransaction implements AuthorizedPersistenceTransactio
       chunkChildren: chunks.rows.map((row) =>
         decodeOpaqueId(columns(row, "chunk").command_id, "CommandId"),
       ),
+      orderSteps: [...steps.rows].reverse().map((value) => {
+        const row = columns(value, "order step");
+        return {
+          eventId: decodeOpaqueId(row.event_id, "EventId"),
+          partitionId: decodeOpaqueId(row.partition_id, "PartitionId"),
+          partitionSequence: BigInt(String(row.sequence)),
+          payload: row.payload,
+        };
+      }),
     };
   }
 

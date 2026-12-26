@@ -16,6 +16,8 @@ import type { ProvisioningRefusal } from "./world-provisioning-errors.js";
 
 /** Asset, cue and component declarations retained from the validated pack. */
 export interface PackAuthoringDeclarations {
+  /** Private canonical UTF-8 from the checked pack. Never part of the authoring catalog. */
+  readonly openingRun?: string;
   readonly assets: readonly { readonly id: string }[];
   readonly cueBindings?: readonly {
     readonly cue: SceneCueKind;

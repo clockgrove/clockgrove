@@ -17,6 +17,8 @@
 | `decisionPoints` (optional) | [Decision points](#decision-points) |
 | `work` (optional) | [Work](work.md) |
 
+[word-budget]: # (112)
+
 ## Scripted cognition
 
 `WorldState.scriptedCognition` is optional and requires the utility policy. It is `{schemaVersion:
@@ -37,6 +39,8 @@ is not an object id, equals the entry's `actorId`, or sits on a `memory` entry.
 entries [count](../../../docs/world-and-play.md#time) only when `effectiveAt <= decisionTime` and `effectiveAt <= death.diedAt`
 for a dead attributing actor. Without lifecycle nobody dies.
 
+[word-budget]: # (169)
+
 ## Actions and events
 
 `RoutineAction.kind` is `stay`, `seek-food` (optional target), `seek-shelter` or `seek-water`
@@ -48,6 +52,8 @@ for a dead attributing actor. Without lifecycle nobody dies.
 `routine.selected`: version 2, emitted only for material decisions.
 `reduceWorldEvent` admits only `worldEventVersion(type)`; `replayWorldEvents` reduces journaled
 events without version conversion.
+
+[word-budget]: # (71)
 
 ## Ambiguity declaration
 
@@ -72,6 +78,8 @@ at most one per kind, sorted by kind. `AMBIGUITY_DECLARATION_VERSION` is 2, the 
 The kernel reports these as `invalid-input` under `pack.pack.`. `decodeWorldScenario` reads
 `maxMarginBp` as a number. The kernel owns the planning request
 ([utility decisions](../../kernel/docs/utility-decisions.md)).
+
+[word-budget]: # (202)
 
 ## Decision points
 
@@ -100,6 +108,8 @@ both scope and trigger can select among distinct eligible action keys. The [kern
 applies the answer or fixed choice. The application owns model admission and the
 [shadow runner](../../../docs/protocols/decision-shadow.md).
 
+[word-budget]: # (295)
+
 ## Routine repertoire
 
 `UtilityPolicy.repertoire` optionally declares:
@@ -122,4 +132,4 @@ maxParentDistance, refugeObjectId, rainIntensityAtLeast}`. Stages are nonempty, 
 lifecycle stage names. Distance is a nonnegative fixed-point bigint; refuge an ObjectId;
 rain threshold integer basis points 1..10000. The decoder reads distance as a decimal string.
 
-[word-budget]: # (1001)
+[word-budget]: # (152)

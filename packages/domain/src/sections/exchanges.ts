@@ -1,0 +1,70 @@
+import {
+  type CharacterEventData,
+  type Exchange,
+  reduceCharacterEvent,
+  validateExchanges,
+} from "../characters.js";
+import { declare } from "../events/declaration.js";
+import type { SectionReducer, WorldSection } from "../section.js";
+import { listPart, validateOwnedPart } from "../state-checks.js";
+
+declare module "../section.js" {
+  interface WorldSections {
+    exchanges: {
+      state: "exchanges";
+      events: CharacterEventData;
+    };
+  }
+}
+declare module "../world.js" {
+  interface WorldState {
+    /** Characters and players talking with each other; absent while nobody is. */
+    readonly exchanges?: readonly Exchange[];
+  }
+}
+
+const exchangeChange = listPart(
+  "exchanges",
+  // When one ends, none of those left has changed.
+  (changed) => {
+    if (Array.isArray(changed) ? changed.length > 0 : changed !== undefined)
+      validateExchanges(changed);
+  },
+  ({ actorId, personaId }: Exchange) => `${actorId}\u0000${personaId}`,
+  Number.POSITIVE_INFINITY,
+);
+
+const reduce: SectionReducer<"exchanges"> = (state, event, advanced) => {
+  switch (event.type) {
+    case "character.turned":
+    case "character.called":
+    case "character.left":
+    case "character.arrived":
+    case "exchange.opened":
+    case "exchange.ended": {
+      const { exchanges: _exchanges, ...rest } = advanced;
+      return { ...rest, ...reduceCharacterEvent(state, event) };
+    }
+  }
+};
+
+export const exchangesSection: WorldSection<"exchanges"> = {
+  id: "exchanges",
+  state: {
+    exchanges: {
+      order: 20,
+      ends: true,
+      check: (state) => validateOwnedPart(state.exchanges, validateExchanges),
+      change: exchangeChange,
+    },
+  },
+  events: {
+    "character.turned": declare(1, ["payload", "objectId"], ["payload", "towardId"], null),
+    "character.called": declare(1, ["payload", "objectId"], null, null),
+    "character.left": declare(1, ["payload", "objectId"], null, null),
+    "character.arrived": { ...declare(1, ["payload", "objectId"], null, null), feed: "movement" },
+    "exchange.opened": declare(1, ["payload", "actorId"], null, null),
+    "exchange.ended": declare(1, ["payload", "actorId"], null, null),
+  },
+  reduce,
+};

@@ -9,6 +9,7 @@
       "vitest.config.ts",
       "biome.jsonc",
       "dependency-cruiser.config.mjs",
+      ".pnpmfile.mjs",
       "packages/**/*.{ts,tsx,mjs,json}",
       "apps/**/*.{ts,tsx,mjs,json}",
       "templates/**/*.{ts,tsx,mjs,json}",
@@ -23,6 +24,10 @@
       "!apps/*/test/goldens",
       "!packages/*/test/event-fixtures",
       "!packages/contracts/src/scene-wire.generated.ts",
+      "!packages/domain/src/sections.generated.ts",
+      "!packages/kernel/src/visitor/declarations.generated.ts",
+      "!packages/world-pack-sdk/src/declarations.generated.ts",
+      "!**/*.list.ts",
       "!scripts/ci/qualify-wave1-packets.json"
     ]
   },

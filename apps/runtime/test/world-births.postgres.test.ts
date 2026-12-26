@@ -6,6 +6,7 @@ import {
   reconstructBirthState,
   reconstructSeedProjectionHash,
 } from "@clockgrove/application";
+import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { canonicalSerialize } from "@clockgrove/kernel";
 import {
   type PostgreSqlClient,
@@ -132,6 +133,19 @@ it("reads back the birth today's path stores, in its order, with the pack's own 
     expect(reconstructSeedProjectionHash(birth, seedResources, decodeResource)).toBe(
       birth.seedProjectionHash,
     );
+  }
+});
+
+it("reads back the clock a starter chose, before anything has moved it", async () => {
+  const world = await testWorld("wickerfold");
+  for (const time of ["play", "own"] as const) {
+    const birth = await withClient(fixture.environment, async (client) => {
+      const born = await start(client, packBirth(world), `clock-${time}`, "person-4", false, time);
+      const { authorization, partition } = await partitionOf(fixture, world, born);
+      const store = new PostgreSqlWorldProvisioningStore(client);
+      return (await store.readBirth({ authorization, ...partition.target })).birth;
+    });
+    expect(decodeCanonicalNode(birth.clockPolicy)).toMatchObject({ time });
   }
 });
 

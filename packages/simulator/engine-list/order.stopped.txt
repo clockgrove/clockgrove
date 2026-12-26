@@ -1,0 +1,2 @@
+event order.stopped 1
+reducer order.stopped 1

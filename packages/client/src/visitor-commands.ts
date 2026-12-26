@@ -20,6 +20,12 @@ export interface VisitorReceipt {
   readonly revision: string;
   readonly simulationTime: string;
   readonly complete: boolean;
+  readonly waitingFor?: readonly string[];
+  readonly allowSkip?: boolean;
+  readonly waited?: Readonly<{
+    simulationTime: string;
+    roused?: Readonly<{ eventId: string; text: string }>;
+  }>;
   readonly eventCount: number;
   readonly stateHash: string;
   /** What a character asked to act answered; a no is a refusal with code `declined`. */
@@ -42,13 +48,22 @@ export interface VisitorExamined {
   }[];
 }
 
-export interface VisitorAnswer {
-  readonly characterId: string;
-  readonly outcome: "done" | "later";
-  /** Why later, in the world's words, and the simulation time it will be. */
-  readonly reason?: string;
-  readonly at?: string;
-}
+export type VisitorAnswer =
+  | {
+      readonly characterId: string;
+      readonly outcome: "done" | "later";
+      /** Why later, in the world's words, and the simulation time it will be. */
+      readonly reason?: string;
+      readonly at?: string;
+    }
+  /** About an order: it was `sent`, its carrier `answered` or is `kept`, or its word was `heard`. */
+  | {
+      readonly characterId?: string;
+      readonly outcome: (typeof ORDER_ANSWERS)[number];
+      readonly reason: string;
+    };
+
+const ORDER_ANSWERS = ["sent", "answered", "kept", "heard"] as const;
 
 export interface VisitorRefusal {
   readonly code: string;
@@ -85,8 +100,31 @@ function decimal(value: unknown, path: string): string {
   return text;
 }
 
+function decodeWaited(value: unknown): NonNullable<VisitorReceipt["waited"]> {
+  const waited = record(value, "waited");
+  const simulationTime = decimal(waited.simulationTime, "waited.simulationTime");
+  if (waited.roused === undefined) return { simulationTime };
+  const roused = record(waited.roused, "waited.roused");
+  return {
+    simulationTime,
+    roused: {
+      eventId: decodeOpaqueId(roused.eventId, "EventId"),
+      text: string(roused.text, "waited.roused.text"),
+    },
+  };
+}
+
 function decodeAnswer(value: unknown): VisitorAnswer {
   const answer = record(value, "answer");
+  const ordered = ORDER_ANSWERS.find((outcome) => outcome === answer.outcome);
+  if (ordered !== undefined)
+    return {
+      ...(answer.characterId !== undefined && {
+        characterId: string(answer.characterId, "answer.characterId"),
+      }),
+      outcome: ordered,
+      reason: string(answer.reason, "answer.reason"),
+    };
   const characterId = string(answer.characterId, "answer.characterId");
   if (answer.outcome === "done") return { characterId, outcome: "done" };
   if (answer.outcome !== "later")
@@ -142,8 +180,17 @@ export function decodeVisitorCommandResult(
     (httpStatus === undefined || httpStatus === 200) &&
     typeof value.complete === "boolean"
   ) {
+    if (value.allowSkip !== undefined && typeof value.allowSkip !== "boolean")
+      throw new ContractDecodeError("allowSkip", "expected a boolean");
     return {
       status: "committed",
+      ...(value.allowSkip !== undefined && { allowSkip: value.allowSkip }),
+      ...(value.waitingFor !== undefined && {
+        waitingFor: array(value.waitingFor, "waitingFor", (id) =>
+          decodeOpaqueId(id, "WorldPersonaId"),
+        ),
+      }),
+      ...(value.waited !== undefined && { waited: decodeWaited(value.waited) }),
       commandId,
       visitorSpaceId: decodeOpaqueId(value.visitorSpaceId, "SpaceId"),
       revision: decimal(value.revision, "revision"),
@@ -195,7 +242,9 @@ export type AskedAction =
   | { kind: "use"; toolId: string; targetId: string; use: ObjectUse };
 
 export type VisitorAction =
-  | { kind: "join" }
+  | { kind: "join"; allowSkip?: boolean }
+  | { kind: "wait"; allowSkip: boolean }
+  | { kind: "wait"; minutes?: number; until?: string }
   | { kind: "move"; exit: string }
   /** Looks closely at a thing, by the id or name a look gives it. */
   | { kind: "examine"; target: string }

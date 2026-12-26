@@ -53,6 +53,7 @@
         "shared_carry",
         "shared_use",
         "shared_ask",
+        "shared_order",
         "shared_attempt",
         "shared_emote",
         "shared_bring",
@@ -65,11 +66,13 @@
         "shared_whisper",
         "shared_talk",
         "shared_wait",
+        "shared_sleep",
         "shared_retry",
         "shared_open",
         "shared_commons",
         "shared_plot",
         "shared_games",
+        "shared_try",
         "shared_media",
         "shared_media_send",
         "shared_media_bring",
@@ -79,7 +82,8 @@
         "start_world",
         "enter_world",
         "invite_to_world",
-        "shared_leave"
+        "shared_leave",
+        "shared_sequence"
       ],
       "resultType": "complete",
       "ttlMs": 0,
@@ -345,6 +349,38 @@
             ],
             "additionalProperties": false
           }
+        },
+        {
+          "name": "visitor.news",
+          "description": "There is news this visitor agreed to be told of (POST /v1/runtime/visitors/news, or a guest's `news` tool). It says nothing else: read their account from where you left off. handle is the subscription's id. Subscribe once at an https address on an origin this world's operator listed: it lasts as long as their game, with nothing to renew.",
+          "delivery": [
+            "webhook"
+          ],
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "token"
+            ],
+            "additionalProperties": false
+          },
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "handle": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "handle"
+            ],
+            "additionalProperties": false
+          }
         }
       ],
       "resultType": "complete",
@@ -400,6 +436,7 @@
         "shared_carry",
         "shared_use",
         "shared_ask",
+        "shared_order",
         "shared_attempt",
         "shared_emote",
         "shared_bring",
@@ -412,11 +449,13 @@
         "shared_whisper",
         "shared_talk",
         "shared_wait",
+        "shared_sleep",
         "shared_retry",
         "shared_open",
         "shared_commons",
         "shared_plot",
         "shared_games",
+        "shared_try",
         "shared_media",
         "shared_media_send",
         "shared_media_bring",
@@ -426,7 +465,8 @@
         "start_world",
         "enter_world",
         "invite_to_world",
-        "shared_leave"
+        "shared_leave",
+        "shared_sequence"
       ]
     }
   }

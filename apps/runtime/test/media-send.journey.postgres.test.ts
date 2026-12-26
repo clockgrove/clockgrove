@@ -25,7 +25,7 @@ const LIMIT = 25 * 1024 * 1024;
 const base64 = (bytes: string | Uint8Array) => Buffer.from(bytes).toString("base64");
 /**
  * `head`, then `size` characters, and no end: whoever answers it didn't wait for the whole. Each use
- * stops just past where the world must, or writing to a connection it closed would hide its answer.
+ * stops just past where the world must, so a world that reads on never answers.
  */
 const unfinished = (size: number, head = "") => {
   let left = size;
@@ -210,25 +210,14 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       // Over the limit: said by its length, it goes nowhere; streamed, the rest is never read.
       const { tenantId, worldId, timelineId, spaceId } = live.scope as Record<string, string>;
       const fields = { version: "1", tenantId, worldId, timelineId, spaceId, kind: "photo" };
-      /** A guest's own request, begun and then left as it is. */
-      const begin = (header: string, value: string, answered: (status?: number) => void) => {
-        const headers = { authorization: `Bearer ${token}`, [header]: value };
-        const asked = new URLSearchParams(fields as Record<string, string>);
-        const url = `${live.origin}/v1/runtime/media/send?${asked}`;
-        const sending = httpRequest(url, { method: "POST", headers }, (response) =>
-          answered(response.statusCode),
-        );
-        sending.on("error", () => {});
-        sending.write(PHOTO);
-        return sending;
-      };
-      const declared = await new Promise((resolve) => {
-        const sending = begin("content-length", String(LIMIT + 1), (status) => {
-          resolve(status);
-          sending.destroy();
-        });
-      });
-      expect([declared, desk.intakes.length]).toEqual([413, 1]);
+      const sendUrl = `${live.origin}/v1/runtime/media/send?${new URLSearchParams(fields as Record<string, string>)}`;
+      const authorization = `Bearer ${token}`;
+      const declared = await exchange(sendUrl, {
+        headers: { authorization, "content-length": String(LIMIT + 1) },
+        body: unfinished(0),
+        duplex: "half",
+      } as RequestInit);
+      expect([declared.status, desk.intakes.length]).toEqual([413, 1]);
       const tooLarge = {
         error: "media_too_large",
         reason: "This file is too large to send, so nothing was kept.",
@@ -247,7 +236,13 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       // Cut off halfway, the file never looks whole to the desk.
       const before = desk.intakes.length;
       const refusals: unknown[] = [];
-      const half = begin("transfer-encoding", "chunked", (status) => refusals.push(status));
+      const half = httpRequest(
+        sendUrl,
+        { method: "POST", headers: { authorization, "transfer-encoding": "chunked" } },
+        (response) => refusals.push(response.statusCode),
+      );
+      half.on("error", () => {});
+      half.write(PHOTO);
       half.write(large);
       await vi.waitFor(() => expect(desk.intakes.length).toBe(before + 1), 10_000);
       expect(refusals).toEqual([]);

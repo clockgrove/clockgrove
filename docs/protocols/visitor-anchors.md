@@ -366,6 +366,9 @@ under `clockgrove-visitor-use-salience@1`.
 `expected.partitionRevision` too. What the character does is recorded as the act itself, with
 `asked` naming it; public responses omit `asked` and `deed`.
 
+`visitor.order`, `visitor.question`, `visitor.detain` and `visitor.hear` send a character elsewhere with
+an [order](../../packages/kernel/docs/orders.md), and deal with whoever carries it.
+
 An entity's optional `useCondition` records its strongest mark (1 light, 2 moderate,
 3 deep) and any `opened`, `broken` or `consumed` flags set to true. It survives
 retyping independently of authored physics. Opening and consuming record outcomes
@@ -540,6 +543,8 @@ sound's internal ID, room and identities. The application journey in
 The `visitor.sense` command takes `{ schemaVersion: 1, action }`. The action is
 `{ kind: "listen" }`, `{ kind: "touch" }`, `{ kind: "light", target }` or
 `{ kind: "extinguish", target }`, where `target` is a public name or handle.
+Listening and touching also record a `VisitorSpeech` of kind `emote` in the engine's
+own words, so whoever is there sees the visitor do it. It never says what they found.
 The optional `found` list pairs each new handle with its name. Optional
 `soundChanges` lists only changes heard by the acting visitor.
 

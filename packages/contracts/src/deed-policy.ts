@@ -1,7 +1,6 @@
 import { RELATIONSHIP_TYPES, type RelationshipType } from "./cognitive-events.js";
 import { DEED_KINDS, type DeedKind } from "./deeds.js";
 import {
-  array,
   ContractDecodeError,
   exactKeys,
   freeze,
@@ -11,10 +10,9 @@ import {
   nonNegativeInteger,
   optional,
   record,
-  string,
 } from "./validation.js";
 
-/** The pack resource type that says whose things are whose and what deeds do to regard. */
+/** The pack resource type that says what deeds do to regard. */
 export const DEED_POLICY_TYPE = "clockgrove.deed-policy";
 
 /** What believing one deed of a person surely does to regard for them, in signed basis points. */
@@ -38,8 +36,6 @@ export interface DeedResponses {
 
 /** A decoded `clockgrove.deed-policy` (`packages/kernel/docs/deeds.md`). */
 export interface DeedPolicy {
-  /** Whose each thing is, by the thing's ID. */
-  readonly owners: Readonly<Record<string, string>>;
   /** How sure a deed's witness is of it, by how it was perceived. */
   readonly confidence: Readonly<{ seen: number; heard: number }>;
   readonly regard: Readonly<Record<DeedKind, DeedRegard>>;
@@ -53,7 +49,6 @@ const KINDNESS = { ...NONE, trust: 2500, fear: -2500, fadesOverMs: WEEK_MS };
 
 /** The engine's policy for a pack without one. `packages/kernel/docs/deeds.md` sources each number. */
 export const DEFAULT_DEED_POLICY: DeedPolicy = freeze({
-  owners: freeze({}),
   confidence: freeze({ seen: 9000, heard: 9000 }),
   regard: freeze({
     took: freeze(PROPERTY),
@@ -92,25 +87,9 @@ function decodeRegard(value: unknown, path: string): DeedRegard {
  */
 export function decodeDeedPolicy(value: unknown, path = "policy"): DeedPolicy {
   const input = record(value, path);
-  exactKeys(
-    input,
-    ["type", "schemaVersion"],
-    ["belongings", "confidence", "regard", "responses"],
-    path,
-  );
+  exactKeys(input, ["type", "schemaVersion"], ["confidence", "regard", "responses"], path);
   literal(input.type, [DEED_POLICY_TYPE], `${path}.type`);
   literalVersion(input.schemaVersion, 1, `${path}.schemaVersion`);
-  const owners = new Map<string, string>();
-  for (const [index, item] of (
-    optional(input, "belongings", (list, at) => array(list, at, record), path) ?? []
-  ).entries()) {
-    const at = `${path}.belongings[${index}]`;
-    exactKeys(item, ["objectId", "ownerId"], [], at);
-    const objectId = string(item.objectId, `${at}.objectId`);
-    if (owners.has(objectId))
-      throw new ContractDecodeError(`${at}.objectId`, "expected each thing once");
-    owners.set(objectId, string(item.ownerId, `${at}.ownerId`));
-  }
   const confidence = optional(
     input,
     "confidence",
@@ -152,7 +131,6 @@ export function decodeDeedPolicy(value: unknown, path = "policy"): DeedPolicy {
     path,
   );
   return freeze({
-    owners: freeze(Object.fromEntries(owners)),
     confidence: confidence ?? DEFAULT_DEED_POLICY.confidence,
     regard: regard ?? DEFAULT_DEED_POLICY.regard,
     responses: responses ?? DEFAULT_DEED_POLICY.responses,

@@ -2,6 +2,7 @@ import { decodeCanonicalNode } from "@clockgrove/application";
 import type { PrincipalId } from "@clockgrove/contracts";
 import { PERSONAL_DETAILS_HEADER } from "./personal-details.js";
 import { SENSITIVE_TEXT_CODE, SENSITIVE_TEXT_STATUS } from "./sensitive-text.js";
+import type { NewsCall } from "./visitor-news.js";
 import type { VisitorLeaseOwner } from "./visitor-webhooks.js";
 import { decodeWorldCommandInput } from "./world-commands.js";
 import {
@@ -15,6 +16,8 @@ export interface WorldMcpApplication extends WorldMcpReadApplication {
   readonly visitorLeaseOwner?: (id: string) => VisitorLeaseOwner;
   readonly retainWebhookLease?: (work: Promise<unknown>) => void;
   readonly games?: WorldMcpReadApplication;
+  /** Seals the address a visitor's storyteller registers for news; absent, none can. */
+  readonly newsKeys?: NewsCall["keys"];
   /** Bound by the endpoint to this request's verified credential client, never MCP client metadata. */
   submitCommand?(request: Request): Promise<Response>;
 }

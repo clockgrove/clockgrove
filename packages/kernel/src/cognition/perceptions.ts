@@ -12,6 +12,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   entityIsActive,
+  type OwnershipPolicy,
   replayWorldEvents,
   sameCoordinates,
   shelterMatches,
@@ -41,6 +42,7 @@ import {
 import { formDeedEpisode, formEpisode } from "./episodes.js";
 
 /** The pack policy resource that declares a world's cognitive actors and their perception policy. */
+// package-export
 export const PERCEPTION_POLICY_TYPE = "clockgrove.perception-policy";
 
 const PERCEIVABLE: ReadonlySet<string> = new Set(PERCEIVABLE_EVENT_TYPES);
@@ -70,6 +72,7 @@ function outermost(entities: WorldState["entities"], id: string): string {
 }
 
 /** A world's installed perception declaration. */
+// package-export
 export interface WorldPerceptionPolicy {
   /** `<resource id>@<version>` of the installed policy resource. */
   readonly policyVersion: string;
@@ -81,14 +84,17 @@ export interface WorldPerceptionPolicy {
   readonly modalities: Readonly<Record<string, string>>;
   /** The kernel audience resolver's policy (version 3). */
   readonly policy: Readonly<Record<string, unknown>>;
-  /** Whose things are whose and what deeds weigh; absent, `DEFAULT_DEED_POLICY`. */
+  /** What deeds weigh; absent, `DEFAULT_DEED_POLICY`. */
   readonly deeds?: DeedPolicy;
+  /** Whose things are whose, as the pack's behavior policy says. */
+  readonly ownership?: OwnershipPolicy;
 }
 
 /**
  * The perception declaration among a world's installed policies, or undefined when it has none. The
  * world-pack SDK validated it at install; a malformed one here throws rather than perceives.
  */
+// package-export
 export function perceptionPolicyOf(
   installed: readonly { readonly id: string; readonly version: number; readonly value: unknown }[],
 ): WorldPerceptionPolicy | undefined {
@@ -137,8 +143,13 @@ export function perceptionPolicyOf(
   const open = visitors?.spaces.filter((space) => space.denyEntry === undefined) ?? [];
   const accessible = new Set(open.map((space) => space.id));
   const deeds = installedDeedPolicy(installed);
+  const behavior = installed.find(
+    ({ value }) =>
+      (value as { type?: unknown } | null)?.type === "clockgrove.world-behavior-policy",
+  )?.value as { readonly policy: { readonly ownership?: OwnershipPolicy } } | undefined;
   return {
     ...(deeds === undefined ? {} : { deeds }),
+    ...(behavior?.policy.ownership && { ownership: behavior.policy.ownership }),
     ...(visitors === undefined
       ? {}
       : {
@@ -168,6 +179,7 @@ export function roomAcoustics(policy: WorldPerceptionPolicy, spaceId: string) {
 }
 
 /** One committed kernel event, under its journal event ID and the command that wrote it. */
+// package-export
 export interface PerceptionSourceEvent {
   readonly eventId: string;
   readonly commandId: string;
@@ -178,6 +190,7 @@ export interface PerceptionSourceEvent {
  * A cognitive draft the perception pass records, a perception or the episode it formed, and the
  * command that wrote the perceived event.
  */
+// package-export
 export interface RecordedPerception {
   readonly commandId: string;
   readonly draft: CognitiveEventDraft;
@@ -189,6 +202,7 @@ export interface RecordedPerception {
  * gets one perception, followed by the episode it forms when it is salient (`formEpisode`). Pure; a
  * refused or unaddressable event yields none.
  */
+// package-export
 export function worldPerceptions(
   stateBefore: WorldState,
   events: readonly PerceptionSourceEvent[],
@@ -198,6 +212,7 @@ export function worldPerceptions(
 }
 
 /** `worldPerceptions` and the state after the last event. */
+// package-export
 export function foldWorldPerceptions(
   stateBefore: WorldState,
   events: readonly PerceptionSourceEvent[],
@@ -210,7 +225,7 @@ export function foldWorldPerceptions(
   for (const source of events) {
     const done = agreed.has(source.eventId)
       ? []
-      : deedsOfEvent(state, source.kernelEvent, policy.deeds ?? DEFAULT_DEED_POLICY);
+      : deedsOfEvent(state, source.kernelEvent, policy.ownership);
     const before = state;
     state = replayWorldEvents(state, [source.kernelEvent]);
     const perceived = perceiveWorldEvent(state, source, policy, declared, done, before);
@@ -232,6 +247,7 @@ export function foldWorldPerceptions(
  * `recipientId` for confrontations and demonstrations and apply the observer's privacy
  * ceiling before exposing participants or content.
  */
+// package-export
 export function worldPerceptionInput(
   state: WorldState,
   source: PerceptionSourceEvent,
@@ -239,6 +255,7 @@ export function worldPerceptionInput(
 ) {
   const event = source.kernelEvent;
   if (!PERCEIVABLE.has(event.type)) return {};
+  if (event.type === "order.tried" && event.payload.fetched === undefined) return {};
   const entities = state.entities;
   const role = (name: "actor" | "target"): string | null => {
     const id =
@@ -267,10 +284,10 @@ export function worldPerceptionInput(
   if (spaceId === null || (actorId === null && targetId === null)) return result;
   const payload = event.payload as { readonly regionId?: unknown };
   const regionIds = typeof payload.regionId === "string" ? [payload.regionId] : [];
-  // A call is heard, whatever sense the world's other events reach by, unless the policy says.
+  // Words are heard, whatever sense the world's other events reach by, unless the policy says.
   const modality =
     policy.modalities[event.type] ??
-    (event.type === "character.called" ? "sound" : policy.modality);
+    (event.type === "character.called" || event.type === "order.told" ? "sound" : policy.modality);
   const recipientId =
     event.type === "confrontation.resolved"
       ? event.payload.residentId
@@ -356,6 +373,20 @@ export interface PerceivedEpisode extends RecordedPerception {
   readonly deeds?: readonly ObservedDeed[];
 }
 
+/** Everyone who lifts, carries or sets a thing down together, each as an observer knows them. */
+function bearersOf(event: WorldEvent): readonly string[] | undefined {
+  switch (event.type) {
+    case "lift.raised":
+    case "lift.carried":
+    case "lift.set-down":
+      return event.payload.bearers.map((one) =>
+        one.kind === "persona" ? one.personaId : one.objectId,
+      );
+    default:
+      return undefined;
+  }
+}
+
 /** What the resolver is asked of `source`: a kernel event, or a visitor's recorded act. */
 export function perceptionInputOf(
   state: WorldState,
@@ -400,6 +431,35 @@ export function perceiveWorldEvent(
   const perceptions: RecordedPerception[] = [];
   const formed: PerceivedEpisode[] = [];
   const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
+  if (lapsed?.type === "lift.carried" && before !== undefined) {
+    // What several carry out is seen from the room it leaves too, as the same act: where all stood
+    // before it, at the revision it produced.
+    const sides = [state, { ...before, revision: state.revision }].map((at) =>
+      perceiveWorldEvent(at, source, policy, declared),
+    );
+    // Whoever could tell it from both rooms knows it as the one they told it better from.
+    const fuller = new Map<string, (typeof sides)[number]>();
+    const clarity = (side: (typeof sides)[number] | undefined, observerId: string) =>
+      ["none", "reduced", "full"].indexOf(
+        side?.perceptions
+          .filter(({ draft }) => draft.actorId === observerId)
+          .map(({ draft }) => decodePerceptionRecorded(draft.payload).detailLevel)[0] ?? "",
+      );
+    for (const side of sides)
+      for (const { draft } of side.perceptions)
+        if (clarity(side, draft.actorId) > clarity(fuller.get(draft.actorId), draft.actorId))
+          fuller.set(draft.actorId, side);
+    const kept = <Record extends RecordedPerception>(
+      of: (side: (typeof sides)[number]) => readonly Record[],
+    ) =>
+      sides
+        .flatMap((side) => of(side).filter(({ draft }) => fuller.get(draft.actorId) === side))
+        .sort((a, b) => compareText(a.draft.actorId, b.draft.actorId));
+    return {
+      perceptions: kept(({ perceptions }) => perceptions),
+      episodes: kept(({ episodes }) => episodes),
+    };
+  }
   if (lapsed?.type === "claim.lapsed" && lapsed.payload.place === "space") {
     // A lapsed room is no object: whoever is in it with full sight of its origin perceives it.
     const { spaceId } = lapsed.payload;
@@ -423,6 +483,7 @@ export function perceiveWorldEvent(
     );
   }
   const input = perceptionInputOf(state, source, policy);
+  const bearers = "kernelEvent" in source ? bearersOf(source.kernelEvent) : undefined;
   const [first] = done;
   const { shelterVisit } = input;
   const result = {
@@ -462,7 +523,12 @@ export function perceiveWorldEvent(
     policy.knownSounds[observerId]!.includes(sounded);
   for (const reason of reasons) {
     const sense = reason.heardIn === undefined ? modality : "sound";
-    const whole = { spaceId, regionIds, ...partiesKnownTo(state, event, reason.observerId) };
+    const whole = {
+      spaceId,
+      regionIds,
+      ...partiesKnownTo(state, event, reason.observerId),
+      ...(bearers && { actorIds: bearers }),
+    };
     const draft = perceptionDraft({
       source: {
         eventId: source.eventId,
@@ -517,6 +583,7 @@ export function perceiveWorldEvent(
 }
 
 /** One observer of a visitor's words or sound, with how it took them in and why it was there. */
+// package-export
 export interface SpeechObserver {
   readonly observerId: string;
   readonly modality: "sound" | "sight";
@@ -525,6 +592,7 @@ export interface SpeechObserver {
   readonly faintlyIn?: string;
 }
 
+// package-export
 export interface SpeechSource {
   /** Defaults to the visitor's speech event; a sound and a game's ending have their own. */
   readonly type?: string;
@@ -627,11 +695,13 @@ function compareText(left: string, right: string): number {
 }
 
 /** Deterministic key of the actor-private perception of one journal event. */
+// package-export
 export function perceptionIdOf(sourceEventId: string, observerId: string): string {
   return `perception:${sha256Hex(canonicalBytes([sourceEventId, observerId]))}`;
 }
 
 /** Numeric cognition fields stop at the safe integer boundary. Draft envelopes retain exact time. */
+// package-export
 export function cognitionTime(time: bigint): number {
   return time > Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : Number(time);
 }
@@ -651,6 +721,7 @@ function perceptionDraft(input: {
     readonly spaceId: string;
     readonly regionIds: readonly string[];
     readonly actorId: string | null;
+    readonly actorIds?: readonly string[];
     readonly targetId: string | null;
     readonly recognizedId?: string;
   };
@@ -668,6 +739,9 @@ function perceptionDraft(input: {
           regionIds: perceived.regionIds,
           ...(reason.detailLevel === "full" && perceived.actorId !== null
             ? { actorId: perceived.actorId }
+            : {}),
+          ...(reason.detailLevel === "full" && perceived.actorIds !== undefined
+            ? { actorIds: perceived.actorIds }
             : {}),
           ...(reason.detailLevel === "full" && perceived.targetId !== null
             ? { targetId: perceived.targetId }
@@ -712,6 +786,7 @@ function perceptionDraft(input: {
  * episodes and beliefs. Place relationship revisions last, ordered by event ID, because their
  * positions relative to other events depend on whether the fold runs by command or replay page.
  */
+// package-export
 export function cognitionHash(
   events: readonly {
     readonly eventId: string;

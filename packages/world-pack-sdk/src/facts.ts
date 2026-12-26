@@ -1,3 +1,13 @@
+import {
+  FACT_HEATS,
+  FACT_POURABLES,
+  FACT_SIZES,
+  FACT_WETNESS,
+  MATERIAL_KINDS,
+} from "@clockgrove/domain";
+
+export { FACT_SIZES, MATERIAL_KINDS, type MaterialKind, materialKind } from "@clockgrove/domain";
+
 import { fail } from "./errors.js";
 import { array, compareText, exact, isRecord, text } from "./validation/shape.js";
 
@@ -13,8 +23,18 @@ export const THING_FACTS = [
 ] as const;
 export const BODY_FACTS = ["hands", "reach", "strength", "senses", "height", "mends"] as const;
 export const PLACE_FACTS = ["light", "weather", "ground", "grip", "passages", "footing"] as const;
-/** What a thing starts as and holds; the author declares these, a build never proposes them. */
-export const THING_STATE_FACTS = ["wetness", "heat", "holds", "amount", "capacity"] as const;
+/**
+ * What a thing starts as and holds, and how many `people` it takes to lift; the author declares these,
+ * a build never proposes them.
+ */
+export const THING_STATE_FACTS = [
+  "wetness",
+  "heat",
+  "holds",
+  "amount",
+  "capacity",
+  "people",
+] as const;
 /**
  * What a thing does when it is used on a character: the kind of food it is, how much hunger it takes
  * away, and whether it serves as a lead or a bandage. Declared by the author, never proposed.
@@ -41,15 +61,12 @@ export type PlainFactName =
   | (typeof BODY_READING_FACTS)[number]
   | (typeof PLACE_FACTS)[number]
   | (typeof PLACE_STATE_FACTS)[number];
-export const FACT_SIZES = ["palm", "hand", "armful", "two-person", "fixed"] as const;
 export const FACT_REACHES = ["short", "ordinary", "long"] as const;
 export const FACT_STRENGTHS = ["weak", "ordinary", "strong"] as const;
 export const FACT_HEIGHTS = ["short", "ordinary", "tall"] as const;
 export const FACT_SENSES = ["sight", "touch", "smell", "hearing"] as const;
 export const FACT_LIGHTS = ["dark", "dim", "bright"] as const;
-export const FACT_WETNESS = ["dry", "damp", "soaked"] as const;
-export const FACT_HEATS = ["frozen", "cold", "warm", "hot", "burning", "charred"] as const;
-export const FACT_POURABLES = ["water", "oil", "grain"] as const;
+export { FACT_HEATS, FACT_POURABLES, FACT_WETNESS };
 export const FACT_SKIES = ["covered", "clear", "sun", "rain"] as const;
 export const FACT_WATERS = ["none", "shallow", "deep"] as const;
 /** How well the ground holds a thing set on it against a push. */
@@ -62,39 +79,6 @@ export const FACT_SERVICES = ["lead", "bandage"] as const;
 /** Whether a body comes on a lead. */
 export const FACT_LED = ["comes", "balks"] as const;
 export const FACT_STATUSES = ["proposed", "confirmed", "sealed"] as const;
-/** Kinds of material, softest first; `mends` lists the kinds a body knows how to mend. */
-export const MATERIAL_KINDS = [
-  "loose",
-  "cloth",
-  "wood",
-  "bone",
-  "clay",
-  "glass",
-  "stone",
-  "metal",
-] as const;
-export type MaterialKind = (typeof MATERIAL_KINDS)[number] | "other";
-
-const MATERIAL_WORDS: Readonly<Record<(typeof MATERIAL_KINDS)[number], readonly string[]>> = {
-  loose: ["sand", "grain", "flour", "soil", "earth", "dust", "salt", "gravel", "meal", "powder"],
-  cloth: ["cloth", "linen", "wool", "cotton", "silk", "leather", "rope", "hemp", "canvas", "paper"],
-  wood: ["wood", "oak", "pine", "elm", "beech", "birch", "timber", "plank", "wicker", "willow"],
-  bone: ["bone", "horn", "antler", "ivory", "shell"],
-  clay: ["clay", "pottery", "ceramic", "earthenware", "porcelain", "terracotta", "stoneware"],
-  glass: ["glass", "crystal"],
-  stone: ["stone", "rock", "granite", "marble", "slate", "flint", "brick"],
-  metal: ["metal", "iron", "steel", "bronze", "copper", "brass", "tin", "lead", "silver", "gold"],
-};
-
-/** The hardest kind a `material` phrase names by its words, or `other` when it names none. */
-export function materialKind(material: string): MaterialKind {
-  const words = material.toLowerCase().split(/[^a-z]+/u);
-  for (let index = MATERIAL_KINDS.length - 1; index >= 0; index -= 1) {
-    const kind = MATERIAL_KINDS[index]!;
-    if (MATERIAL_WORDS[kind].some((word) => words.includes(word))) return kind;
-  }
-  return "other";
-}
 export type PlainFactValue = number | string | readonly string[];
 
 export interface PlainFactRecord {
@@ -166,6 +150,10 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return has(FACT_SIZES, value) ? value : undefined;
     case "hands":
       return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 16
+        ? value
+        : undefined;
+    case "people":
+      return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 16
         ? value
         : undefined;
     case "reach":

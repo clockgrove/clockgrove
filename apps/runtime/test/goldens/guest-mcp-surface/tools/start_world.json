@@ -1,6 +1,6 @@
 {
   "name": "start_world",
-  "description": "Start a world of your own from this world's pack and join it. It is the same kind of world, with its own people and its own story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, you alone. Returns world, the invitation to pass on (unless `one`), and what shared_join returns; its token plays in the new world with every shared_* tool. Pass a new key of your choosing, and that same key again only when unsure the first call went through: it answers with the same world and a new invitation in place of the last.",
+  "description": "Start a world of your own from this world's pack and join it. It is the same kind of world, with its own people and its own story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, you alone. time, where the world leaves it to you, says how its time runs: `own` (the default), by itself, or `play`, only as you act, waiting for you between. Returns world, the invitation to pass on (unless `one`), and what shared_join returns; its token plays in the new world with every shared_* tool. Pass a new key of your choosing, and that same key again only when unsure the first call went through: it answers with the same world and a new invitation in place of the last.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -14,6 +14,13 @@
           "anyone",
           "invited",
           "one"
+        ]
+      },
+      "time": {
+        "type": "string",
+        "enum": [
+          "own",
+          "play"
         ]
       },
       "key": {

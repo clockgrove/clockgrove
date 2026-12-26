@@ -38,11 +38,20 @@ const ALSO: {
   ],
   "confrontation.resolved": ["playerId", "playerTo"],
   "object.created": ["object.containment.containerId"],
+  "ownership.passed": ["from.objectId", "owner.objectId"],
+  "ownership.allowed": ["owner.objectId", "to.objectId"],
   "containment.transferred": ["fromContainerId"],
   "belief.acted": ["objectId"],
   "amount.divided": ["objectId"],
   "amount.joined": ["fromObjectId"],
   "amount.made": ["used.objectId"],
+  "lift.asked": ["by.personaId", "person.objectId", "person.personaId"],
+  "lift.answered": ["person.personaId"],
+  "lift.raised": ["bearers.objectId", "bearers.personaId"],
+  "lift.carried": ["bearers.objectId", "bearers.personaId", "along"],
+  "lift.set-down": ["bearers.objectId", "bearers.personaId"],
+  "person.learned": ["person.personaId", "by.objectId", "by.teacher.objectId"],
+  "person.worked": ["person.personaId"],
   "lifecycle.conceived": ["coParentId"],
   "lifecycle.gestation-milestone": ["childId"],
   "lifecycle.born": ["coParentId"],
@@ -76,9 +85,13 @@ const VISITOR: Readonly<Record<string, readonly string[]>> = {
     "action.containerId",
     "action.recipient.objectId",
     "asked",
+    "passes.objectId",
   ],
   "visitor.commons": [
+    "passes.objectId",
     "fact.objectId",
+    "fact.to.objectId",
+    "fact.owner.objectId",
     "fact.plantId",
     "fact.fromObjectId",
     "fact.toObjectId",
@@ -115,12 +128,14 @@ const isDeedId = (type: string, field: string, payload: unknown): boolean =>
   type === "social.told" && field === "subjectId" && at(payload, ["deed"]).length > 0;
 
 /** Whether an event of this journaled type can refer to a thing. */
+// package-export
 export const eventRefersToThings = (type: string): boolean => fieldsOf(type).length > 0;
 
 /**
  * Whether the event's own payload (a world event's decoded) refers to `thing`: in the fields that do so
  * for its type, never in its words or in what wraps the payload, whose ids a caller may have chosen.
  */
+// package-export
 export const eventRefersTo = (type: string, payload: unknown, thing: string): boolean =>
   fieldsOf(type).some(
     (field) => !isDeedId(type, field, payload) && at(payload, field.split(".")).includes(thing),

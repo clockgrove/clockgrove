@@ -67,6 +67,7 @@ import {
   isReferenceShowcase,
   localWorldBirth,
   localWorldSource,
+  packInput,
   standalone,
 } from "./world-pack.js";
 
@@ -117,10 +118,15 @@ export interface LocalWorldOptions {
   readonly workerScript?: string | Promise<string>;
   /** In-process fixture for sequential guest traffic in a paused local world. */
   readonly onGuestFixture?: (fixture: {
+    environment: LocalDatabaseFixture["environment"];
     runtime: HyperdrivePostgreSqlClient;
     management: PostgreSqlManagementReaders;
     world: PostgreSqlWorldAuthorizationReader;
+    /** The run's `ARTIFACT_KEYRING`. */
+    keyring: string;
   }) => void;
+  /** Test journeys: answers every request the world's Worker makes to the internet. */
+  readonly outbound?: (request: Request) => Promise<Response>;
   /** Test journeys may reuse clean, reset PostgreSQL sessions on this world’s fixture bridge. */
   readonly reuseSessions?: boolean;
   /** The pack directory. */
@@ -436,7 +442,7 @@ export async function runLocalWorld(
       )
         continue;
       const validated = await validateWorldPack(
-        source,
+        packInput(source),
         createSimulatorPackPorts({
           sha256: async (bytes) => sha256Hex(bytes),
         }),
@@ -662,6 +668,11 @@ export async function runLocalWorld(
           );
           // Miniflare resolves port zero only after startup. Never trust the request Host as our origin.
           let origin: string;
+          const keyring = JSON.stringify({
+            version: 1,
+            current: "local-kek-1",
+            keys: { "local-kek-1": randomBytes(32).toString("base64url") },
+          });
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
               name: "clockgrove-world",
@@ -675,6 +686,7 @@ export async function runLocalWorld(
               compatibilityFlags: COMPATIBILITY_FLAGS,
               resourcePersistencePath: path.join(owner, "storage"),
               cf: false,
+              ...(options.outbound && { outboundService: options.outbound }),
               ...(options.onRuntimeLog === undefined
                 ? {}
                 : {
@@ -825,11 +837,7 @@ export async function runLocalWorld(
                 MCP_CREDENTIAL_KEY: randomBytes(32).toString("base64url"),
                 RUNTIME_SIGNING_SECRET: randomBytes(32).toString("hex"),
                 USAGE_WEBHOOK_SECRET: randomBytes(32).toString("hex"),
-                ARTIFACT_KEYRING: JSON.stringify({
-                  version: 1,
-                  current: "local-kek-1",
-                  keys: { "local-kek-1": randomBytes(32).toString("base64url") },
-                }),
+                ARTIFACT_KEYRING: keyring,
                 PROVIDER_ENVIRONMENT: "local",
                 DURABLE_OBJECT_LOCATION_HINT: "wnam",
                 WORLD_REACTIONS_QUEUE_NAME: REACTIONS_QUEUE,
@@ -847,9 +855,11 @@ export async function runLocalWorld(
                 return client;
               };
               options.onGuestFixture({
+                environment: fixture.environment,
                 runtime: open(adminConnection(fixture.environment)),
                 management: new PostgreSqlManagementReaders(open(managementUrl)),
                 world: new PostgreSqlWorldAuthorizationReader(open(worldUrl)),
+                keyring,
               });
             }
             origin = new URL((await runtime.ready) as URL).origin;
@@ -923,7 +933,8 @@ export async function runLocalWorld(
                   }),
               mcp: mcpFixtureEndpoints(),
             });
-            // A running local world looks once a minute, as its private games do.
+            // A running local world looks once a minute, as its private games do: for its media desk, and
+            // for news to signal to a client it lists.
             let syncing = Promise.resolve();
             const catchUp = setInterval(() => {
               syncing = syncing
@@ -932,7 +943,7 @@ export async function runLocalWorld(
                 })
                 .catch(() => undefined);
             }, 60_000);
-            if (!options.mediaDesk) clearInterval(catchUp);
+            if (!options.mediaDesk && !options.clientOrigins?.length) clearInterval(catchUp);
             let bound: NodeJS.Timeout | undefined;
             await Promise.race([
               stop,

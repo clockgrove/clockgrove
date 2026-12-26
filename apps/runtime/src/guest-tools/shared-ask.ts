@@ -6,19 +6,20 @@ defineSharedTool({
   name: "shared_ask",
   commands: ["visitor.ask"],
   keyed: true,
-  description: `Ask a character here to do something: go through \`exit\`, take or drop \`thingId\`, give it to \`toId\` (your own personaId for yourself), or use \`thingId\` on \`targetId\`. They decide by their own rules: outcome.answer says done or later, and a refused outcome is their no, with its reason.${after}`,
+  description: `Ask a character here to do something: go through \`exit\`, take or drop \`thingId\`, give it to \`toId\` (your own personaId for yourself), use \`thingId\` on \`targetId\`, or teach you \`knowHow\`. They decide by their own rules: outcome.answer says done or later, and a refused outcome is their no, with its reason.${after}`,
   properties: {
     token: text,
     characterId: text,
-    act: kind("go", "take", "drop", "give", "use"),
+    act: kind("go", "take", "drop", "give", "use", "teach"),
     exit: text,
     thingId: text,
     toId: text,
     targetId: text,
     use: kind("strike", "pry", "open", "consume"),
+    knowHow: text,
   },
-  optional: ["exit", "thingId", "toId", "targetId", "use"],
-  async run(shared, { token, characterId, act, exit, thingId, toId, targetId, use }) {
+  optional: ["exit", "thingId", "toId", "targetId", "use", "knowHow"],
+  async run(shared, { token, characterId, act, exit, thingId, toId, targetId, use, knowHow }) {
     const scope = await shared.scopeOf(token!);
     const action = {
       kind: act,
@@ -29,6 +30,7 @@ defineSharedTool({
       }),
       ...(targetId !== undefined && { targetId }),
       ...(use !== undefined && { use }),
+      ...(knowHow !== undefined && { knowHow }),
     };
     return shared.perform(token!, scope, "ask", { characterId, action });
   },

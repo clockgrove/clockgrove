@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import { amountKind, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import type { VisitorMap } from "./map.js";
@@ -39,7 +41,7 @@ export interface CarriedThing {
   readonly mass: number;
   readonly size?: string;
   readonly rolled: boolean;
-  /** Borne with another person: this body takes half its mass and half its grip. */
+  /** Borne with others: this body takes its share of the mass and the grip (`peopleToLift`). */
   readonly shared?: true;
 }
 
@@ -197,6 +199,12 @@ export function thingMass(policy: CarryingMap, state: WorldState, id: string) {
   );
 }
 
+/** How many people it takes to lift a thing together: its `people` fact, and two without one. */
+export function peopleToLift(policy: CarryingMap, id: string): number {
+  const people = visitorFact(policy, id, "people");
+  return typeof people === "number" ? people : 2;
+}
+
 /**
  * What a thing weighs in the hand now, with its units and contents. Undefined when the pack gives
  * no mass for it, or keeps it secret; what a secret thing inside weighs is left out unsaid.
@@ -212,8 +220,8 @@ export function feltMass(policy: CarryingMap, state: WorldState, id: string): nu
 
 /**
  * The load of a body holding `held` (inventory roots) in this state. A thing in `shared` is borne
- * with another person ([together](../../docs/together.md)): it counts here even when another holds
- * it, at half its mass and half its grip, rounded up.
+ * with others ([together](../../docs/together.md)): it counts here even when another holds it, at one
+ * body's share of its mass and its grip, rounded up.
  */
 export function carriedLoad(
   policy: CarryingMap,
@@ -225,14 +233,15 @@ export function carriedLoad(
   const ids = [...held, ...shared.filter((id) => !held.includes(id))];
   const things = ids.map((objectId) => {
     const size = sizeOf(policy, objectId);
-    const half = shared.includes(objectId);
+    const people = shared.includes(objectId) ? peopleToLift(policy, objectId) : 1;
+    const isShared = shared.includes(objectId);
     const whole = thingMass(policy, state, objectId);
     return {
       objectId,
-      mass: half ? Math.ceil(whole / 2) : whole,
+      mass: Math.ceil(whole / people),
       ...(size !== undefined && { size }),
       rolled: visitorFact(policy, objectId, "moves") === "rolled",
-      ...(half && { shared: true as const }),
+      ...(isShared && { shared: true as const }),
     };
   });
   let felt = 0;
@@ -240,7 +249,7 @@ export function carriedLoad(
   for (const thing of things) {
     felt += thing.rolled ? Math.ceil(thing.mass / 4) : thing.mass;
     const grip = thing.rolled ? ROLLED_UNITS : (SIZE_UNITS[thing.size ?? ""] ?? DEFAULT_UNITS);
-    units += thing.shared ? Math.ceil(grip / 2) : grip;
+    units += thing.shared ? Math.ceil(grip / peopleToLift(policy, thing.objectId)) : grip;
   }
   const [easy, heavy] = STRENGTH_GRAMS[body.strength];
   const band: LoadBand =

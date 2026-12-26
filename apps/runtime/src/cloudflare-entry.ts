@@ -246,6 +246,7 @@ import { featureAccounting, shadowAccountingConnection } from "./model-accountin
 import { worldModelGateway } from "./model-gateway-choice.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import { moderationShadowPolicy } from "./moderation-shadow.js";
+import { sweepNewsSignals } from "./news-signals.js";
 import {
   embeddingSentence,
   PostgreSqlAwaySummaryReader,
@@ -376,6 +377,7 @@ import { admitSpaceSpend } from "./usage-admission.js";
 import { sweepUsageWebhooks } from "./usage-webhooks.js";
 import { PostgreSqlClientViewInspector } from "./view-trace.js";
 import type { refereeModel } from "./visitor-referee.js";
+import { clientSender } from "./visitor-webhooks.js";
 import { allowedMediaOf, bringingOf, guestMediaOf, visitorPolicyOf } from "./visitors.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
 import type { WorkflowShellInput } from "./workflows.js";
@@ -394,7 +396,7 @@ import {
 } from "./world-commands.js";
 import { handleWorldMcpEndpoint, isWorldMcpRoute } from "./world-mcp-endpoint.js";
 import { worldMcpEvents } from "./world-mcp-events.js";
-import { answerStatelessMcp, worldWebhookSender } from "./world-mcp-server.js";
+import { answerStatelessMcp, boundedWorldMcpBody, worldWebhookSender } from "./world-mcp-server.js";
 import { webhookCredential, webhookCredentials } from "./world-mcp-subscriptions.js";
 import { worldNews } from "./world-news.js";
 
@@ -1261,6 +1263,20 @@ function composeCanonicalState(
 
 const keyrings = new Map<string, Promise<WebCryptoKeyring>>();
 
+/** The keyring of `ARTIFACT_KEYRING`, read once per isolate and secret value. */
+function keyringOf(secret: string): Promise<WebCryptoKeyring> {
+  let keyring = keyrings.get(secret);
+  if (keyring === undefined) {
+    keyring = WebCryptoKeyring.fromJson(secret);
+    keyrings.set(secret, keyring);
+  }
+  return keyring;
+}
+
+/** What seals the addresses storytellers register for news; without a keyring none can. */
+export const newsKeys = ({ ARTIFACT_KEYRING }: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING">) =>
+  ARTIFACT_KEYRING === undefined ? undefined : () => keyringOf(ARTIFACT_KEYRING);
+
 /** The same encrypted private store used by conversations and deterministic policy evidence. */
 export async function composePrivateArtifactStore(
   env: Pick<RuntimeEnvironment, "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS">,
@@ -1268,14 +1284,9 @@ export async function composePrivateArtifactStore(
 ): Promise<PostgreSqlArtifactStore> {
   const secret = env.ARTIFACT_KEYRING;
   if (secret === undefined) throw new Error("private artifact keyring unavailable");
-  let keyring = keyrings.get(secret);
-  if (keyring === undefined) {
-    keyring = WebCryptoKeyring.fromJson(secret);
-    keyrings.set(secret, keyring);
-  }
   const bucket = env.ARTIFACTS_BUCKET;
   return new PostgreSqlArtifactStore(client, {
-    keyring: await keyring,
+    keyring: await keyringOf(secret),
     metrics: analyticsEngineMetrics(env.METRICS),
     ...(bucket === undefined ? {} : { bucket: workersR2Bucket(bucket) }),
   });
@@ -1391,13 +1402,16 @@ export async function perceiveScene(
       const { scene, stored, authorization } = await new PostgreSqlLivingSceneReader(
         reader,
       ).observeCanonical(scope, context);
-      // Only a world with plots or with amounts of its own pays for this read: the actor is told of
-      // the plots it tends, and of amounts in their units.
+      // Only a world with plots, with amounts of its own or with things that are someone's pays for
+      // this read: the actor is told of the plots it tends, of amounts in their units, and of whose
+      // things are, which the pack may say where another could harm them.
       const policy =
         focus?.actorId !== undefined &&
         (stored.document.state.plots !== undefined ||
+          visitorsOf(stored.document.state).shared() ||
           stored.document.state.entities.some(
-            ({ resource }) => resource !== undefined && !isBuiltInKind(resource.kind),
+            ({ resource, ownership }) =>
+              ownership !== undefined || (resource !== undefined && !isBuiltInKind(resource.kind)),
           ))
           ? await scenePolicy(reader, authorization, scope)
           : undefined;
@@ -1939,6 +1953,27 @@ export async function deliverUsageWebhooks(env: RuntimeEnvironment) {
   );
 }
 
+/** Tells storytellers registered for players who are away that there is news, as a scheduled recovery. */
+export async function signalNews(env: RuntimeEnvironment) {
+  const keys = newsKeys(env);
+  const origins = clientOrigins(env.CLIENT_ORIGINS);
+  // With no address an operator listed there is nobody to tell.
+  if (!env.HYPERDRIVE?.connectionString || !keys || origins.size === 0) return undefined;
+  const { world, codeVersion } = composeRuntime(env).authentication;
+  const keyring = await keys();
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, (client) =>
+    sweepNewsSignals(client, {
+      reader: composeWorldOwnerReader(env, client),
+      artifacts: composeArtifactStore(env, client),
+      world,
+      codeVersion,
+      keys: keyring,
+      clientOrigins: origins,
+      sender: clientSender({ clientOrigins: origins, readBody: boundedWorldMcpBody }),
+    }),
+  );
+}
+
 /**
  * The moderation retention sweep (issue 270): shreds due case evidence and retires ended
  * principals' records on the database clock, at most 100 of each a run; the next run takes the rest.
@@ -2114,12 +2149,7 @@ function artifactSession(
   return async <T>(
     operation: (client: PostgreSqlClient, artifacts: PostgreSqlArtifactStore) => Promise<T>,
   ): Promise<T> => {
-    let keyring = keyrings.get(secret);
-    if (keyring === undefined) {
-      keyring = WebCryptoKeyring.fromJson(secret);
-      keyrings.set(secret, keyring);
-    }
-    const loaded = await keyring;
+    const loaded = await keyringOf(secret);
     return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) => {
       const bucket = env.ARTIFACTS_BUCKET;
       const options = {
@@ -2410,6 +2440,7 @@ export interface RuntimeEnvironment {
           | "mayRest"
           | "lookAround"
           | "withdrawGoneMedia"
+          | "takeChoices"
           | "takeOver"
           | "present"
         >
@@ -4080,6 +4111,11 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       worldNews: worldNews(
         (operation) => withHyperdrivePostgreSqlClient(connection, operation),
         installedPolicies,
+        {
+          keys: newsKeys(env),
+          clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
+          arrive: privateWorlds.arrive,
+        },
       ),
       connectionTickets: { secret: env.RUNTIME_SIGNING_SECRET ?? "" },
       personalDetails: sharedPersonalDetailsPort(env),
@@ -4670,6 +4706,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           }),
         visitorLeaseOwner: (id) => durableObject(env, env.WORLD_DO, `visitor-webhook:${id}`),
         retainWebhookLease: waitUntil,
+        newsKeys: newsKeys(env),
         fetch: (input: Request) => worker.fetch(input),
         ...(dependencies.worldMcpOwner && { owner: dependencies.worldMcpOwner }),
         ...(dependencies.worldMcpGames && { games: dependencies.worldMcpGames }),
@@ -4771,6 +4808,7 @@ export default {
             // shared call is charged to the guest's own MCP budgets too.
             runtime: (inner) => runtimeFetch(inner, env),
             retrySecret: env.RUNTIME_SIGNING_SECRET,
+            newsKeys: newsKeys(env),
             charge: guestMcpCharge(env),
             gazette: guestGazette(env),
             citations: guestCitations(env),
@@ -4894,6 +4932,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     deletedMedia,
     expiredWorlds,
     mediaDesk,
+    newsSignals,
   ] = await Promise.allSettled([
     processWorldReactionDispatches(env),
     reconcileOpenWorldProvisioning(env),
@@ -4906,6 +4945,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     sweepDeletedMedia(env),
     expireKeptWorlds(env),
     syncMediaDesk(env),
+    signalNews(env),
   ]);
   if (reactions.status === "rejected") throw reactions.reason;
   if (provisioning.status === "rejected") throw provisioning.reason;
@@ -4918,6 +4958,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
   if (deletedMedia.status === "rejected") throw deletedMedia.reason;
   if (expiredWorlds.status === "rejected") throw expiredWorlds.reason;
   if (mediaDesk.status === "rejected") throw mediaDesk.reason;
+  if (newsSignals.status === "rejected") throw newsSignals.reason;
   return {
     reactions: reactions.value,
     provisioning: provisioning.value,
@@ -4930,6 +4971,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     deletedMedia: deletedMedia.value,
     expiredWorlds: expiredWorlds.value,
     mediaDesk: mediaDesk.value,
+    newsSignals: newsSignals.value,
   };
 }
 

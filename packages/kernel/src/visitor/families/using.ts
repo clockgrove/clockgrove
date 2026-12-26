@@ -2,6 +2,7 @@ import type { EventId } from "@clockgrove/contracts";
 import { mediaInHand } from "../brought-held.js";
 import { replayVisitorUse, visitorUseDenial, visitorUseLimit } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
+import { consentDenial } from "../owning.js";
 
 export function decideVisitorUse(...args: Parameters<typeof visitorUseLimit>) {
   const [policy, current, visitor] = args;
@@ -27,6 +28,8 @@ export function tearThing(eventId: EventId, ...place: Parameters<typeof mediaInH
   if (!held.ok) return held;
   const { objectId: targetId, mediaId } = held;
   const [policy, { state }, visitor] = place;
+  const theirs = consentDenial(policy, state, visitor, [targetId]);
+  if (theirs) return theirs;
   const { useCondition, spaceId } = state.entities.find(({ objectId }) => objectId === targetId)!;
   const transition = {
     targetId,
@@ -51,4 +54,7 @@ declare module "../family.js" {
   }
 }
 
-export const usingFamily: VisitorFamily<"using"> = { id: "using" };
+export const usingFamily: VisitorFamily<"using"> = {
+  id: "using",
+  lengths: { tear: 10_000, use: 60_000 },
+};

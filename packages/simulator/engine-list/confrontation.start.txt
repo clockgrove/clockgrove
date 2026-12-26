@@ -1,0 +1,1 @@
+command confrontation.start 1

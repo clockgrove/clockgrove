@@ -5,6 +5,8 @@ leaves unremembered, such as witnessing a death. Code: `MODEL_SALIENCE_POLICY`, 
 `formEpisode(perception, scored)` in `packages/kernel/src/cognition/episodes.ts`;
 `packages/application/src/salience-scoring.ts`; `apps/runtime/src/salience-scoring.ts`.
 
+[word-budget]: # (27)
+
 ## Candidates
 
 A perception is scored when its detail is not `none`, it is not testimony (`social.told`,
@@ -14,6 +16,8 @@ episode at commit with no call, under `clockgrove-testimony-salience@1` scoring 
 scores it lower.
 
 The model never rescores episodes the table forms at commit.
+
+[word-budget]: # (69)
 
 ## The call
 
@@ -30,6 +34,8 @@ Calls follow belief-check accounting (`salience-scoring`). For each scored candi
 episode, a durable private cognition artifact records the perception, request IDs and outcome,
 including `over-budget` with detail `calls` when the call limit prevents a request.
 
+[word-budget]: # (147)
+
 ## The episode
 
 A confident answer scoring at least 4 forms a `direct` episode under `clockgrove-salience-model@1`
@@ -43,4 +49,4 @@ The validator accepts the recorded score instead of recomputing it when the cite
 takes the actor's recorded scores and positions (`recordedSalienceScores`) and re-forms those
 episodes with no model call, each where it was stored (`placeScoredEpisodes`).
 
-[word-budget]: # (400)
+[word-budget]: # (157)
