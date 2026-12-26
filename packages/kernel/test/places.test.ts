@@ -171,8 +171,12 @@ it("sends a character that walks on into another place out of this one", async (
   expect(left.state.pursuits).toEqual([]);
 
   // The other place, which has a room of its own there, records them with what they hold.
-  const departure = left.events.at(-1)!.payload as unknown as PlaceDeparture;
   const departureEventId = "left" as EventId;
+  const arrive = (state: WorldState, { events }: typeof left) => {
+    const departure = events.at(-1)!.payload as unknown as PlaceDeparture;
+    const crossing = { departureEventId, departedAt: here.simulationTime, departure };
+    return done(step(state, "place.arrive", { departureEventId }, { crossing }));
+  };
   const { exchanges: _, stances: _stances, pursuits: _pursuits, ...empty } = here;
   const there = createWorldState({
     ...empty,
@@ -183,8 +187,7 @@ it("sends a character that walks on into another place out of this one", async (
     entities: [],
     elements: soaked(),
   });
-  const crossing = { departureEventId, departedAt: here.simulationTime, departure };
-  const came = done(step(there, "place.arrive", { departureEventId }, { crossing }));
+  const came = arrive(there, left);
   expect(
     came.state.entities.map(({ objectId, spaceId, movement }) => [
       objectId,
@@ -200,7 +203,7 @@ it("sends a character that walks on into another place out of this one", async (
   const later = (came.state.simulationTime - here.simulationTime) as bigint;
   expect(came.state.entities[0]!.tiredUntil).toBe(tiredUntil + later);
   // Told a second time, this place finds them already here and turns nobody away twice.
-  const again = done(step(came.state, "place.arrive", { departureEventId }, { crossing }));
+  const again = arrive(came.state, left);
   expect(again.events).toMatchObject([
     { type: "place.refused", payload: { check: "place.already-here" } },
   ]);
@@ -216,15 +219,7 @@ it("sends a character that walks on into another place out of this one", async (
   const beam = { objectId: "beam", toSpaceId: "yard", reason: "To the yard." };
   const sent = done(step(latched, "place.depart", beam, passages({ ...lid, fastened: true })));
   expect(sent.state.fastenings).toEqual({ latches: { hatch: "broken" }, braces: [] });
-  const cargo = sent.events.at(-1)!.payload as unknown as PlaceDeparture;
-  const carried = done(
-    step(
-      there,
-      "place.arrive",
-      { departureEventId },
-      { crossing: { ...crossing, departure: cargo } },
-    ),
-  );
+  const carried = arrive(there, sent);
   expect(carried.state.fastenings).toEqual({ latches: { "beam-lid": "open" }, braces: [] });
   const tie = { ...lid, id: "rope", kind: "chain", to: "stayer" };
   expect(step(latched, "place.depart", beam, passages({ ...tie, fastened: true }))).toMatchObject({
@@ -253,19 +248,7 @@ it("sends a character that walks on into another place out of this one", async (
   const beamTie = { ...tie, id: "beam-tie", fastened: true };
   const gone = done(step(afloat, "place.depart", beam, passages(beamTie)));
   expect(gone.state.elements).toEqual(wet([], flooded));
-  const landed = done(
-    step(
-      createWorldState({ ...there, elements: wet([], {}) }),
-      "place.arrive",
-      { departureEventId },
-      {
-        crossing: {
-          ...crossing,
-          departure: gone.events.at(-1)!.payload as unknown as PlaceDeparture,
-        },
-      },
-    ),
-  );
+  const landed = arrive(createWorldState({ ...there, elements: wet([], {}) }), gone);
   expect(landed.state.elements).toEqual(wet(["beam"], {}));
   expect(landed.state.fastenings).toEqual(loose);
   expect(

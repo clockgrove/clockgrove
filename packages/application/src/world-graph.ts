@@ -439,7 +439,9 @@ export interface WorldGraphRebuildResult {
  * first, then every partition's public kernel events, each partition's in sequence order and an answer to
  * another place after what it answers, so whoever crossed is where they came to last. They are written
  * a page at a time, through the same projection and store as the command path. The returned `cursor` is
- * a checkpoint: a run given it resumes after the last page written, and `maxPages` bounds one run. Rows already there are kept and an edge already there
+ * a checkpoint: a run given it resumes after the last event written. `maxPages` bounds the pages one run
+ * reads past its checkpoint, whether or not an undo emptied them; a world of many places reads as
+ * many as it has places with more, if that is above `maxPages`. Rows already there are kept and an edge already there
  * still closes the subject's earlier open edge, so a rerun adds nothing and a rebuild over rows the
  * command path wrote first (a world older than the graph) ends with the rows a rebuild into empty
  * tables writes. `authorization` is the world's system principal, with a ceiling covering every class
@@ -506,15 +508,27 @@ export async function rebuildWorldGraph(
     page: [] as readonly StoredEvent[],
     at: 0,
     from: 1n,
-    /** Its head, once asked for: this run reads no further. */
-    last: undefined as bigint | undefined,
+    /** Its head as the run starts, which this run reads no further than. */
+    last: 0n,
   }));
+  for (const record of records)
+    record.last = await ports.events.partitionHead(partitionScope(record.partitionId));
   type PlaceRecord = (typeof records)[number];
-  const head = async (record: PlaceRecord): Promise<StoredEvent | undefined> => {
-    record.last ??= await ports.events.partitionHead(partitionScope(record.partitionId));
-    // It moves by position: a page may be short, or empty, where an undo took events back.
-    while (record.at === record.page.length && record.from <= record.last) {
-      const { from, last } = record;
+  // The order is known only once every place's next event is, so there is a page for each with more to
+  // write. Whichever needs a second page has been through its first, so a run always moves on.
+  if (pages > 0)
+    pages = Math.max(pages, records.filter(({ written, last }) => written <= last).length);
+  const unread = ({ at, page, from, last }: PlaceRecord) => at === page.length && from <= last;
+  /** Reads on to the record's next event, by position: an undo may have left a page short, or empty. */
+  const fill = async (record: PlaceRecord): Promise<void> => {
+    while (unread(record)) {
+      const { from, written } = record;
+      // What was written before is read again by pages of its own, which `maxPages` does not count.
+      const last = from < written && written <= record.last ? written - 1n : record.last;
+      if (from >= written) {
+        if (pages <= 0) return;
+        pages -= 1;
+      }
       const to = from + REBUILD_PAGE - 1n < last ? from + REBUILD_PAGE - 1n : last;
       record.page = await ports.events.readPartition(partitionScope(record.partitionId), {
         from,
@@ -523,7 +537,6 @@ export async function rebuildWorldGraph(
       record.at = 0;
       record.from = to + 1n;
     }
-    return record.page[record.at];
   };
   // What another place may answer, once it is read: an answer waits for it, as `readingOrder` does.
   const heard = new Set<string>();
@@ -533,7 +546,6 @@ export async function rebuildWorldGraph(
     answersAnotherPlace(commandId) &&
     !heard.has(causationId);
   let batch: WorldGraphEvent[] = [];
-  let taken = 0;
   const write = async () => {
     events += batch.length;
     const projected = projectWorldEvents(batch, entities);
@@ -543,14 +555,15 @@ export async function rebuildWorldGraph(
       if (reached > written) cursor[partitionId] = reached.toString();
     }
     batch = [];
-    taken = 0;
-    pages -= 1;
   };
   for (;;) {
     let first: { readonly record: PlaceRecord; readonly event: StoredEvent } | undefined;
     let blocked: typeof first;
+    for (const record of records) if (unread(record)) await fill(record);
+    // The run has read its pages, and the next event may be in one it has not.
+    if (records.some(unread)) break;
     for (const record of records) {
-      const event = record.page[record.at] ?? (await head(record));
+      const event = record.page[record.at];
       if (event === undefined) continue;
       if (waits(event)) blocked ??= { record, event };
       else if (first === undefined || event.simulationTime < first.event.simulationTime)
@@ -561,7 +574,6 @@ export async function rebuildWorldGraph(
     if (chosen === undefined) break;
     const { record, event } = chosen;
     const writes = event.partitionSequence >= record.written;
-    if (writes && pages <= 0) return { events, changed, cursor, done: false };
     record.at += 1;
     if (
       records.length > 1 &&
@@ -575,10 +587,10 @@ export async function rebuildWorldGraph(
       continue;
     }
     if (projected) batch.push(projected);
-    taken += 1;
-    if (taken === Number(REBUILD_PAGE)) await write();
+    if (batch.length === Number(REBUILD_PAGE)) await write();
   }
-  if (taken > 0) await write();
+  await write();
+  if (records.some(unread)) return { events, changed, cursor, done: false };
   for (const { partitionId, from } of records) cursor[partitionId] ??= from.toString();
   return { events, changed, cursor, done: true };
 }

@@ -364,12 +364,18 @@ it("refuses to take an act back in a private world of two places, changing nothi
     await submit("hello", { text: "Hello." }, null, undefined, "visitor.say");
     const kept = `SELECT json_agg(s), (SELECT json_agg(p) FROM clockgrove.undo_points p) FROM clockgrove.partition_states s`;
     const before = await sql(kept);
-    const got = await submit("u", { action: { kind: "undo" } }, null, undefined, "visitor.commons");
-    const may = await withClient(fixture.environment, (client) =>
-      withClientTransaction(client, { authorization }, () => mayUndo(client, target, {} as never)),
+    const [got, may] = await withClient(fixture.environment, (client) =>
+      withClientTransaction(client, { authorization }, async () => {
+        // Another place is in the middle of a write: the refusal does not wait for it.
+        await client.query(`SELECT pg_advisory_xact_lock_shared(hashtextextended(
+          'undo/${target.tenantId}/${target.timelineId}', 2172))`);
+        const undo = { action: { kind: "undo" } };
+        const { value } = await submit("u", undo, null, undefined, "visitor.commons");
+        return [value, await mayUndo(client, target, {} as never)];
+      }),
     );
     const refusal = { code: "many-places" };
-    expect([got.value, may, await sql(kept)]).toMatchObject([{ refusal }, false, before]);
+    expect([got, may, await sql(kept)]).toMatchObject([{ refusal }, false, before]);
   });
 }, 60_000);
 

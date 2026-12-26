@@ -847,10 +847,14 @@ BEGIN
   IF t IS NULL OR who IS NULL OR opened ->> 'tenantId' IS DISTINCT FROM t THEN
     RAISE EXCEPTION 'no journal command is open for this request' USING ERRCODE = '22023';
   END IF;
+  -- Refused before the lock below, which waits for every place that is writing: no place waits for another.
+  IF clockgrove.undo_is_divided(t, tl) THEN
+    RETURN jsonb_build_object('refused', CASE WHEN EXISTS (SELECT FROM clockgrove.undo_lines l
+      WHERE (l.tenant_id, l.timeline_id) = (t, tl)) THEN 'many-places' ELSE 'not-private' END);
+  END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('undo/' || t || '/' || tl, 2172));
   SELECT * INTO line FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (t, tl);
   IF NOT FOUND THEN RETURN '{"refused": "not-private"}'; END IF;
-  IF clockgrove.undo_is_divided(t, tl) THEN RETURN '{"refused": "many-places"}'; END IF;
   IF p_running AND clockgrove.undo_is_everyones(t, tl) THEN RETURN '{"refused": "world-goes-on"}'; END IF;
   SELECT * INTO asked FROM clockgrove.undo_requests r WHERE (r.tenant_id, r.timeline_id) = (t, tl);
   SELECT max(p.point_id) INTO latest FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl);

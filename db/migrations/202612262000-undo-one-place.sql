@@ -16,9 +16,13 @@ BEGIN
        $b$     AND NOT clockgrove.undo_is_divided(clockgrove.runtime_tenant_id(), tl)
      AND NOT (running AND clockgrove.undo_is_everyones(clockgrove.runtime_tenant_id(), tl))$b$),
       ('clockgrove.take_back(jsonb,boolean)'::regprocedure,
-       $a$  IF NOT FOUND THEN RETURN '{"refused": "not-private"}'; END IF;$a$,
-       $b$  IF NOT FOUND THEN RETURN '{"refused": "not-private"}'; END IF;
-  IF clockgrove.undo_is_divided(t, tl) THEN RETURN '{"refused": "many-places"}'; END IF;$b$)) AS edit(made, was, becomes) LOOP
+       $a$  PERFORM pg_advisory_xact_lock(hashtextextended('undo/' || t || '/' || tl, 2172));$a$,
+       $b$  -- Refused before the lock below, which waits for every place that is writing: no place waits for another.
+  IF clockgrove.undo_is_divided(t, tl) THEN
+    RETURN jsonb_build_object('refused', CASE WHEN EXISTS (SELECT FROM clockgrove.undo_lines l
+      WHERE (l.tenant_id, l.timeline_id) = (t, tl)) THEN 'many-places' ELSE 'not-private' END);
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('undo/' || t || '/' || tl, 2172));$b$)) AS edit(made, was, becomes) LOOP
     body := pg_get_functiondef(one.made);
     IF length(body) - length(replace(body, one.was, '')) <> length(one.was) THEN
       RAISE EXCEPTION '% has no one place for the check', one.made;

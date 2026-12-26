@@ -85,9 +85,12 @@ Only the world's system principal, `system:world:<world>`, writes graph rows, th
   transaction; [kept worlds](kept-worlds.md), when first asked. Projecting nothing runs no extra
   statement; otherwise three, more over 1 MiB.
 - **The rebuild** (`rebuildWorldGraph`), as the same principal. It projects birth placement, then
-  reads every partition's events through `JournalRangeReader` in pages of 2,000, partitions in ID
-  order, writing each page before reading the next. It returns a `cursor` (each partition's next
-  sequence) to resume from; `maxPages` bounds one run. A resumed run reads earlier events without
+  reads every partition's events through `JournalRangeReader` in pages of 2,000 positions, each
+  partition in sequence order and an answer to another [place](places.md) after what it answers. It
+  returns a `cursor` (each partition's next sequence) to resume from. `maxPages` bounds the pages one
+  run reads past its cursor, counting a page that an undo left short or empty. A world of many
+  places reads as many pages as it has places with more, if that is above `maxPages`, because the
+  order needs the next event of each. A resumed run reads earlier events without
   writing, for the entities they created. No runtime code, job or schedule calls it: a caller
   needing a rebuild wires its own.
 
