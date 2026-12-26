@@ -78,7 +78,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
             ),
           ),
         ];
-      return loose && movable.has(entity.archetypeId.split("@")[0]!)
+      return loose && (entity.damage?.piece || movable.has(entity.archetypeId.split("@")[0]!))
         ? [carry("pickup", "pick up")]
         : [];
     });

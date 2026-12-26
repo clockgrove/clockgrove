@@ -40,10 +40,10 @@ export const damageFamily: VisitorFamily<"damage"> = {
   perceived: true,
   decode({ payload }) {
     const { confirmCommandId: _, ...rest } = payload;
-    if (!holdsOnly(rest, "damage")) return;
+    if (!holdsOnly(rest, "action")) return;
     const damage = decodeAction<Strike>(
       { hit: ["toolId", "targetId"], mend: ["toolId", "targetId", "materialId"] },
-      rest.damage,
+      rest.action,
       (_, value) => !!decodeOpaqueId(value, "ObjectId"),
     );
     return damage && joined({ damage, ...confirmationOf(payload) });
@@ -55,6 +55,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
         entity.physics ||
         (visitorFact(map, objectId, "mass") && visitorFact(map, objectId, "material")),
     );
+    const materials = solid.map(({id,name})=>({value:id,says:name,tells:`using ${name}`,gives:{materialId:id}}));
     return solid
       .filter((t) => t.held)
       .flatMap((tool) =>
@@ -63,23 +64,17 @@ export const damageFamily: VisitorFamily<"damage"> = {
           const ids = { toolId: tool.id, targetId: target.id };
           const hit = { kind: "hit", ...ids };
           const offers = [
-            offer(hit, `hit ${target.name} with ${tool.name}`, VISITOR_USE, { damage: hit }),
+            offer(hit, `hit ${target.name} with ${tool.name}`, VISITOR_USE, { action: hit }),
           ];
           if (
             ["marked", "cracked"].includes(String(visitorFact(map, target.objectId, "condition")))
           )
-            for (const material of solid) {
-              if (material === target || material === tool) continue;
-              const mend = { kind: "mend", ...ids, materialId: material.id };
-              offers.push(
-                offer(
-                  mend,
-                  `mend ${target.name} with ${tool.name} and ${material.name}`,
-                  VISITOR_USE,
-                  { damage: mend },
-                ),
-              );
-            }
+          {
+            const mend={kind:"mend",...ids};
+            offers.push(offer(mend,`mend ${target.name} with ${tool.name}`,VISITOR_USE,{action:mend},{
+              materialId:{kind:"one",says:"what to mend it with",needed:true,of:materials}
+            }));
+          }
           return offers;
         }),
       );

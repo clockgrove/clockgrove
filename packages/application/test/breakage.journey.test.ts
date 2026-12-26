@@ -22,11 +22,11 @@ it("plays the chair witness inputs, then makes the pieces available to mend a de
     const result =
       action.kind === "pickup"
         ? await world.play(["ada", action])
-        : await world.act("ada", "visitor.use", { damage: action });
+        : await world.act("ada", "visitor.use", { action });
     expect(result.refusal).toBeUndefined();
   }
   expect(world.thing("beacon.chair")?.damage?.step).toBe("cracked");
-  const broke = await world.act("ada", "visitor.use", { damage: chairInputs[1] });
+  const broke = await world.act("ada", "visitor.use", { action: chairInputs[1] });
   expect(broke.refusal).toBeUndefined();
   expect(world.thing("beacon.chair")).toBeUndefined();
   expect(world.thing("beacon.chair.piece-1")?.physics?.mass).toBe(2400);
@@ -37,9 +37,12 @@ it("plays the chair witness inputs, then makes the pieces available to mend a de
     targetId: "beacon.desk",
     materialId: "beacon.chair.piece-1",
   };
-  expect((await world.act("ada", "visitor.use", { damage: mend })).refusal).toBeUndefined();
+  expect((await world.act("ada", "visitor.use", { action: mend })).refusal).toBeUndefined();
   expect(world.thing(mend.targetId)?.damage).toMatchObject({ mended: true, mass: 32400 });
   expect(world.thing(mend.materialId)).toBeUndefined();
+  const board = "beacon.chair.piece-2";
+  expect((await world.act("ada","visitor.mobility",{action:{kind:"pickup",objectId:board}})).refusal).toBeUndefined();
+  expect(world.thing(board)?.heldBy).toMatchObject({personaId:"visitor-person-1"});
 });
 
 it("plays the p3 recording through the warning and the gallery collapse", async () => {
@@ -49,12 +52,12 @@ it("plays the p3 recording through the warning and the gallery collapse", async 
   await world.join("bo");
   const [pickup, first, second, third] = collapseInputs;
   expect((await world.play(["ana", pickup])).refusal).toBeUndefined();
-  expect((await world.act("ana", "visitor.use", { damage: first })).refusal).toBeUndefined();
-  const warning = await world.act("ana", "visitor.use", { damage: second });
+  expect((await world.act("ana", "visitor.use", { action: first })).refusal).toBeUndefined();
+  const warning = await world.act("ana", "visitor.use", { action: second });
   expect(warning.code).toBe("confirmation-required");
   expect(world.thing("beacon.p3")?.damage?.step).toBe("cracked");
   const fell = await world.act("ana", "visitor.use", {
-    damage: third,
+    action: third,
     confirmCommandId: warning.commandId,
   });
   expect(fell.refusal).toBeUndefined();

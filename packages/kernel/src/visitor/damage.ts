@@ -140,6 +140,24 @@ export function decideDamage(
   visitor: Visitor,
   act: DamageAct,
   cause: EventId,
+){
+  return settleDamage(policy,current,visitor,act,cause);
+}
+
+/** Preserve mobility evidence even when damage to a different thing refuses the move. */
+export function moveWithDamage(policy:InstalledMap,current:MobilityState,visitor:Visitor,act:MobilityAction,cause:EventId){
+ const movement=decideVisitorMobility(policy,current,visitor,act);
+ const damage=movement.ok && act.kind!=="crossSpace" && act.kind!=="give"
+   ? settleDamage(policy,current,visitor,act,cause,movement) : undefined;
+ return {movement,damage};
+}
+
+function settleDamage(
+  policy: InstalledMap,
+  current: MobilityState,
+  visitor: Visitor,
+  act: DamageAct,
+  cause: EventId,
   movement?: Extract<ReturnType<typeof decideVisitorMobility>, { ok: true }>,
 ) {
   let { state, possessions } = current;

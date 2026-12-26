@@ -19,7 +19,7 @@ import {
 import {
   bodyOf,
   carriedLoad,
-  decideDamage,
+  moveWithDamage,
   decideVisitorMobility,
   hidesVisitorItems,
   type MobilityAction,
@@ -161,13 +161,9 @@ export function movePossessions(
     presentPersonas: holdings.presentPersonas,
   };
   const current = { state, possessions: holdings.possessions };
-  const result = decideVisitorMobility(policy, current, visitor, resolved);
+  const {movement:result,damage:settled}=moveWithDamage(policy,current,visitor,resolved,eventId);
   const evidence = { kind: resolved.kind, objectIds: result.objectIds, versions: result.versions };
   if (!result.ok) return { ...result, evidence };
-  const settled =
-    resolved.kind === "crossSpace" || resolved.kind === "give"
-      ? undefined
-      : decideDamage(policy, current, visitor, resolved, eventId, result);
   if (settled && !settled.ok) return { ...settled, evidence };
   const effects = settled?.effects;
   const next = createWorldState({ ...(settled ?? result).state, revision: state.revision + 1n });

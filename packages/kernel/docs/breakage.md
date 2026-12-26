@@ -31,7 +31,7 @@ before and after the event. Check both rooms. Keep each witness’s clearest sig
 
 ## Living commands
 
-Send `visitor.use` with `damage` set to a hit or mend, naming `toolId`, `targetId` and, for
+Send `visitor.use` with `action` set to a hit or mend, naming `toolId`, `targetId` and, for
 mending, `materialId`. A visible collapse can require confirmation of the same command. The
 initiating use or mobility event carries the physical changes. Each break and fall also gets
 its own observation event with the originating cause and light in both rooms. Replay applies

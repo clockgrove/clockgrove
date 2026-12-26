@@ -142,7 +142,7 @@ export function appendControl(
     });
   if (movement) journalMobility(movement.payload);
   for (const notice of record.notices ?? []) {
-    const payload = { notice };
+    const payload = { notice,targetId:notice.change.objectId,spaceId:notice.change.spaceId,use:notice.change.how };
     events.push({
       ...envelope,
       schemaVersion: 2,
