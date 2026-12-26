@@ -39,7 +39,7 @@ import {
 import { refusedAfterTheEnd, withGames } from "./games.js";
 import { withHoldings } from "./holdings.js";
 import { runKernel } from "./kernel-step.js";
-import { appendControl, headOf } from "./record.js";
+import { appendControl, headOf, worldReactionDispatches } from "./record.js";
 import { withStanding } from "./standing.js";
 import type {
   LearnedReadFailure,
@@ -348,7 +348,11 @@ export async function runWorldCommand(
         const result = settled(
           equipped ? withStanding(journalRequest, locked, step, behavior, equipped, began) : step,
         );
-        const append = visit ? visitorAnswer(journalRequest, locked, result) : result;
+        // What followed in the world and its games is in the same public count.
+        const counted = result.dispatches?.length
+          ? { ...result, dispatches: worldReactionDispatches(journalRequest, result.events) }
+          : result;
+        const append = visit ? visitorAnswer(journalRequest, locked, counted) : counted;
         if (request.previewStep && append.continuation) {
           return {
             outcome: "rejected",

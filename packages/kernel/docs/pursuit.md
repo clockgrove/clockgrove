@@ -25,7 +25,9 @@ A character uses the senses of its body. It can see a burning light in the visit
 hands, even through cover, in the room and where the room's `lights` reaches. Otherwise
 it can see an exposed visitor in the same lit room. It can follow an audible
 `visitor.sound` or hear speech and a laden arrival. It can smell something marked
-`smell` in the visitor's hands in its own room. The first applicable cue wins.
+`smell` in the visitor's hands in its own room. The first applicable cue wins. A
+character whose sight, hearing or smell the perception policy occludes, turns elsewhere
+or gives no full access finds no cue by it.
 
 ## The search
 
@@ -38,7 +40,7 @@ after each stride. Contact in the room ends the search. Losing contact starts an
 from that room. A blocked route or a search of the remembered room without a cue ends
 the trail. There is no idle polling.
 
-The private events `pursuit.tracked`, `pursuit.found` and `pursuit.lost` carry the reason
-and link to the originating act. The visitor identity ties a trail to one body.
+The events `pursuit.tracked`, `pursuit.found` and `pursuit.lost` carry the reason
+and link to the originating act. No answer to a command tells of them. The visitor identity ties a trail to one body.
 Hearing a distant sound gives no new identity to a perception rule. Replay applies the
 journaled observations and crossings without consulting a model or the pack.

@@ -74,11 +74,16 @@ export const standingFamily: VisitorFamily<"standing"> = {
       );
       const mode = act.policy.steppedOutBody ?? "live";
       const leader = mode === "follow" && leaders.length === 1 ? leaders[0] : undefined;
-      return act.append("visitor.standing", {
-        departure: followBinding(target),
-        mode: mode === "follow" && !leader ? "live" : mode,
-        ...(leader && { leader: followBinding(leader) }),
-      });
+      return act.append(
+        "visitor.standing",
+        {
+          departure: followBinding(target),
+          mode: mode === "follow" && !leader ? "live" : mode,
+          ...(leader && { leader: followBinding(leader) }),
+        },
+        // Whoever goes out of play puts down all they hold, and what they offered of it ends.
+        mode === "out" ? { changed: act.state } : {},
+      );
     }
     const { instruction } = decision;
     let leader: string | undefined;

@@ -299,7 +299,17 @@ export function applyTradeMoves(state: WorldState, moves: TradeMoves): WorldStat
       ],
     ]);
   }, passed.entities);
-  return { ...passed, entities };
+  // Whoever hands a garment over no longer wears it.
+  const handed = new Set<string>(moves.hands.map(({ objectId }) => objectId));
+  const visitors = passed.visitors?.map((body) =>
+    body.needs?.worn.some((id) => handed.has(id))
+      ? {
+          ...body,
+          needs: { ...body.needs, worn: body.needs.worn.filter((id) => !handed.has(id)) },
+        }
+      : body,
+  );
+  return { ...passed, entities, ...(visitors && { visitors }) };
 }
 /** A visitor's decided trade action ([trades](../docs/trades.md#visitor-offers)); no fact names an actor's command. */
 export type VisitorTradeFact =

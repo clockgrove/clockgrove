@@ -6,6 +6,7 @@
 
 import type { ObjectId, SimTimeMs, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  applyGameFact,
   createWorldState,
   decodeWorldScenario,
   endPlotClaim,
@@ -253,21 +254,43 @@ it("ends an offer when its day is up or its goods are gone, and both residents a
   ]);
 });
 
+it("leaves nobody wearing what they handed over", async () => {
+  const room = await roomOf(ADA, BEN);
+  const none = { hunger: 0, thirst: 0, wetness: 0, health: 10_000 };
+  const rest = { hungerRemainder: 0n, thirstRemainder: 0n, wetnessRemainder: 0n };
+  const needs = { ...none, ...rest, healthRemainder: 0n, integratedAt: room.state.simulationTime };
+  const ada = {
+    ...{ principalId: "ada", worldMembershipId: "ada-member", personaId: "ada" },
+    ...{ spaceId: body.spaceId, placedBy: "joined", turn: 1, discoveries: [], crossings: [] },
+    needs: { ...needs, worn: ["drum"] },
+  };
+  const dressed = { ...room, state: having(room.state, [], { visitors: [ada] }) };
+  const made = offered(dressed, ADA, BEN, DRUM, HAT) as { state: WorldState };
+  const { tradeId } = made.state.trades![0]!;
+  const settled = act(dressed, made.state, BEN, { kind: "trade-accept", tradeId });
+  expect(settled.state!.visitors![0]!.needs!.worn).toEqual([]);
+});
+
+/** The one room, where anything may be carried and given. */
+const CARRYING = {
+  ...{ spaces: [], entities: [] },
+  spaceDefinitions: [{ id: body.spaceId, frame: body.pose, boundary: { portals: [] } }],
+  mobility: {
+    acceptsGifts: [],
+    archetypes: [{ id: body.archetypeId.split("@")[0]!, mobility: "world" }],
+    bindings: [
+      {
+        ...{ policyId: "carry", policyVersion: "1", scopeId: "here", scopeType: "world" },
+        rules: { drop: "allow", give: "allow", moveWithinSpace: "allow", pickup: "allow" },
+      },
+    ],
+  },
+};
+
 it("keeps a thing tied to another out of a trade until it is untied", async () => {
   const room = await roomOf(ADA, BEN);
   const map = {
-    ...{ spaces: [], entities: [] },
-    spaceDefinitions: [{ id: body.spaceId, frame: body.pose, boundary: { portals: [] } }],
-    mobility: {
-      acceptsGifts: [],
-      archetypes: [{ id: body.archetypeId.split("@")[0]!, mobility: "world" }],
-      bindings: [
-        {
-          ...{ policyId: "carry", policyVersion: "1", scopeId: "here", scopeType: "world" },
-          rules: { drop: "allow", give: "allow", moveWithinSpace: "allow", pickup: "allow" },
-        },
-      ],
-    },
+    ...CARRYING,
     fastenings: [
       { id: "cord", kind: "chain", on: { entityId: "drum" }, to: "logs", fastened: true },
     ],
@@ -359,6 +382,36 @@ it("passes all that is in a bag that is handed over, and nothing of a third's", 
   expect(settle(ADA)).toEqual({ refused: "ownership.consent@1" });
   // It may go back to the one whose it is.
   expect(settle(PEER).events).toEqual(["trade.settled"]);
+});
+
+it("trades a side's things only within the side, whose title no member can pass", async () => {
+  const room = await roomOf(ADA, BEN);
+  const seat = (personaId: string, sideId: string) => ({
+    ...{ principalId: personaId, worldMembershipId: `${personaId}-member`, personaId, sideId },
+  });
+  const side = (id: string, things: string[]) => ({
+    ...{ id, name: id, capacity: 2, holds: { things }, onAbandon: { kind: "hold" as const } },
+  });
+  const map = { ...CARRYING, consent: true } as never;
+  const offer = (benOn: string) => {
+    const games = applyGameFact(
+      undefined,
+      {
+        ...{ action: "game-start", gameId: "g", game: "game", begins: true },
+        sides: [side("a", ["drum"]), side("b", [])],
+        players: [seat("ada", "a"), seat("ben", benOn)],
+      } as never,
+      room.state.simulationTime,
+    );
+    return decideVisitorTrade(
+      policy,
+      createWorldState({ ...room.state, games }),
+      { personaId: "ada", spaceId: body.spaceId, policy: map },
+      { kind: "trade-offer", to: "ben", give: "drum", want: "hat" },
+    );
+  };
+  expect(offer("b")).toMatchObject({ ok: false, code: "not-yours" });
+  expect(offer("a")).toMatchObject({ ok: true });
 });
 
 it("settles food for water between two residents' stores as one event", async () => {

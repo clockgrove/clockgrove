@@ -4,11 +4,10 @@ import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   type AccountEvidence,
   accountAction,
-  isCharacter,
   samePerson,
   worldEventRole,
 } from "@clockgrove/domain";
-import type { WorldSemanticEvent } from "@clockgrove/kernel";
+import { namedForAccount, type WorldSemanticEvent } from "@clockgrove/kernel";
 import {
   accountRecord,
   eventPlaces,
@@ -80,8 +79,7 @@ export async function readAccountEvidence(
       if (role) {
         const fact = decodeCanonicalNode(root.payload.kernelEvent) as WorldSemanticEvent;
         const id = fact.type === event ? worldEventRole(fact, role) : null;
-        const entity = state.entities.find((one) => one.objectId === id);
-        if (entity && isCharacter(entity) === (answer === "person")) value = id;
+        value = namedForAccount(state.entities, id, answer);
       } else if (answer === "person") value = root.persona;
       else if (answer === "place" && typeof root.payload.spaceId === "string")
         value = root.payload.spaceId;

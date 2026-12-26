@@ -1482,9 +1482,7 @@ export class RuntimeWorker {
           ...body,
         });
       if (said !== undefined) {
-        const spoken = said.events.find(
-          ({ type }) => type === (sound ? VISITOR_SOUND : VISITOR_SPEECH),
-        );
+        const spoken = ownEvent(said.events);
         const heard = (spoken?.payload as { witnesses?: unknown } | undefined)?.witnesses;
         if (!Array.isArray(heard) || !heard.includes(actorId))
           return answered({ reply: null, reason: "They did not hear you." });
@@ -1555,7 +1553,7 @@ export class RuntimeWorker {
         ...(parts && { parts }),
       }));
       const given = sourcesSaid(lines, known);
-      const asked = said?.events[0];
+      const asked = said && ownEvent(said.events);
       const answersFor = given.flatMap((all) =>
         all.flatMap((one) => (one.before ? one.claim : [])),
       );
@@ -1580,7 +1578,7 @@ export class RuntimeWorker {
           ...(journaled.length > 0 && { sources: journaled }),
         });
         if (!(spoken instanceof Response)) {
-          spokenIn.push(spoken.events[0]?.eventId);
+          spokenIn.push(ownEvent(spoken.events)?.eventId);
           continue;
         }
         // With no line of the guest's own, this is the first word of a guest the world refuses.
@@ -2090,12 +2088,19 @@ interface BuiltVisitorCommand {
   readonly writing?: HeldWords | undefined;
 }
 
-/** What visitors hear, sense and hold unseen: no answer to a command carries it. */
+/** What visitors hear, sense and hold unseen, and who goes after them: no answer to a command carries it. */
 const HIDDEN_EVENTS: ReadonlySet<string> = new Set([
   VISITOR_HEARING,
   VISITOR_HOLDING,
   VISITOR_SENSE,
+  "pursuit.found",
+  "pursuit.lost",
+  "pursuit.tracked",
 ]);
+
+/** The event of the act itself, after the marker of a player who came back into play with it. */
+const ownEvent = <Event extends { readonly type: string }>(events: readonly Event[]) =>
+  events.find(({ type }) => type !== "visitor.standing");
 
 /** A world command's committed or rejected receipt, new or (`replayed`) stored. */
 function worldResult(

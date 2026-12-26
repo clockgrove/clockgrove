@@ -706,7 +706,6 @@ export const gamesFamily: VisitorFamily<"games"> = {
     "game-invite": 0,
     "game-join": 0,
     "game-give-up": 0,
-    "game-account": 0,
     "game-agree": 0,
   },
 };

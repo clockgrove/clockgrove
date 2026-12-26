@@ -1,6 +1,5 @@
 // game-order: before lifecycle
 import { z } from "zod";
-import { worldEventDeclaration } from "../events/world-events.js";
 import {
   distinct,
   type GameOption,
@@ -111,7 +110,7 @@ const no = (code: string, reason: string) => ({ ok: false, code, reason }) as co
 export const option: GameOption = {
   keys: ["question"],
   reader:
-    ({ each, record, told, text, oneOf, fail }) =>
+    ({ each, record, told, text, oneOf, fail, eventNames }) =>
     ({ raw, at }) => {
       if (raw.question === undefined) return {};
       const question = each(
@@ -132,7 +131,7 @@ export const option: GameOption = {
             return { ask, event, answer };
           }
           const role = oneOf(claim.role, `${path}.role`, ["actor", "target"]);
-          if (answer === "place" || !worldEventDeclaration(event)?.[role])
+          if (answer === "place" || !eventNames(event, role))
             fail(CODE, path, "expected a person or thing in a declared world event role");
           return { ask, event, answer, role };
         },
@@ -166,7 +165,9 @@ export const option: GameOption = {
       kind: "game-account",
       fields: ["gameId", "answers"],
       schema: accountAction,
-      decide(game, open, member, { kind, gameId, answers }, evidence) {
+      decide(game, open, member, action, evidence) {
+        if (action.kind !== "game-account") throw new Error("expected a game account");
+        const { kind, gameId, answers } = action;
         if (!game.question || open.since === undefined || open.accountHeld)
           return no("no-question", "There is no open question here.");
         if (!evidence || JSON.stringify(game.question) !== JSON.stringify(evidence.claims))

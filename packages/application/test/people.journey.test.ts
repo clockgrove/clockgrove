@@ -117,6 +117,7 @@ async function living(
   perception: object = PERCEPTION,
   /** Whose things are, by the pack's word. */
   ownership?: OwnershipPolicy,
+  trading = false,
 ) {
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
@@ -129,13 +130,20 @@ async function living(
   if (!validated.ok) throw new Error(JSON.stringify(validated.error));
   const { spaces } = validated.value;
   const declared = behaviorPackOf(validated.value, seeded.value.bundle.artifact)!;
-  const pack = { ...declared, policy: { ...declared.policy, ...(ownership && { ownership }) } };
+  const pack = {
+    ...declared,
+    policy: {
+      ...declared.policy,
+      ...(ownership && { ownership }),
+      ...(trading && { trading: { schemaVersion: 1 as const } }),
+    },
+  };
   const path = "policies/visitors.json";
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
   const random = initializeNamedRandomStreams({ version: 1, seed: "hall" }, []);
   // What a character was born knowing is stored apart, so it is no part of what an act leaves.
   const { scriptedCognition: _private, ...born } = seeded.value.bundle.state;
-  let state: WorldState = born;
+  let state: WorldState = { ...born, ...(trading && { trades: [] }) };
   let acts = 0;
 
   async function act(
@@ -248,6 +256,7 @@ async function living(
               visitorAnchor: anchor,
               visitorSenses: emptyVisitorSenses,
               visitorListeners: bodies,
+              players: state.visitors ?? [],
               visitorRoles: Object.fromEntries(
                 [...led, ...standing].map((body) => [
                   visitorKey(body),
@@ -315,6 +324,10 @@ async function living(
         ...state,
         games: { started: [{ game: game.game, count: 1 }], open: [game], ended: [], tables: [] },
       };
+    },
+    offer(offer: object) {
+      const trades = [{ ...offer, deadline: state.simulationTime + 1_000_000n }];
+      state = createWorldState({ ...state, trades } as never);
     },
     stepOut(leader?: Player) {
       state = stepOutBody(
@@ -455,6 +468,37 @@ it("keeps a body live, removes it from play or follows a named friend under the 
       expect(world.thing("beacon.hammer")?.heldBy).toBeUndefined();
     }
   }
+});
+
+it("ends an offer once whoever would hand its goods over steps out of play", async () => {
+  const edit = (policy: Policy) => ({ ...policy, steppedOutBody: "out" });
+  const world = await living(edit, CARRIED, {}, PERCEPTION, undefined, true);
+  await world.join("ada");
+  await world.join("bo");
+  const pickup = (who: Player, objectId: string) =>
+    world.act(who, "visitor.mobility", { action: { kind: "pickup", objectId } });
+  await pickup("bo", "beacon.hammer");
+  world.offer({
+    ...{ tradeId: "swap", personaId: PLAYERS.ada, toPersonaId: PLAYERS.bo },
+    ...{ give: { objectId: "beacon.hammer" }, want: { objectId: "beacon.hammer" } },
+  });
+  const now = world.now();
+  const genesis = {
+    epoch: now,
+    wallEpoch: "1970-01-01T00:00:00.000Z",
+    simulationMillisecondsPerWallMillisecond: 1,
+    decisionIntervalMs: 100n,
+    time: "play" as const,
+  };
+  const left = await world.act(
+    "bo",
+    "visitor.stand",
+    { stepOut: true },
+    createTimelineClockPolicy(genesis, now, 0n),
+  );
+  expect(left.types).toContain("trade.lapsed");
+  expect(world.state().trades).toEqual([]);
+  expect(world.body("bo")?.spaceId).toBeNull();
 });
 
 it("keeps following after a rousing event while stepped out", async () => {

@@ -106,6 +106,8 @@ export interface GameReader {
   /** The private pieces dealt to the players of a game, by the game's id. */
   readonly pieces: (game: string) => ReadonlySet<string>;
   readonly eventRefersToThings: (type: string) => boolean;
+  /** Whether an event of the type names whoever or whatever had the role in it. */
+  readonly eventNames: (type: string, role: "actor" | "target") => boolean;
 }
 // package-export
 export interface GameInput extends GameReader {

@@ -1,6 +1,7 @@
 // test-tier: 0
 // test-seconds: 1
-// test-claim: Even the right guess fails with an empty notebook. Leaving takes one's evidence away.
+// test-claim: Even the right guess fails with an empty notebook. Leaving takes one's evidence away. The dead
+//   are people still.
 import {
   applyGameFact,
   type GameDeclaration,
@@ -8,7 +9,7 @@ import {
   type GamesState,
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
-import { decideGame } from "../src/index.js";
+import { decideGame, namedForAccount } from "../src/index.js";
 
 const question = [
   { ask: "Who?", event: "pickup", answer: "person" },
@@ -85,5 +86,14 @@ it("counts only the remaining players' confirmations and citations", () => {
     for (const player of [two, visitor("three")])
       games = applyGameFact(games, { action: "game-give-up", gameId, ...player }, 0n);
     expect(games.open[0]?.accountHeld).toBe(witness === one);
+  }
+});
+
+it("names a person of the record whether or not they are still alive", () => {
+  const someone = (status: string) =>
+    [{ objectId: "miller", conversationMode: "cognitive", lifecycle: { status } }] as never;
+  for (const status of ["alive", "dead"]) {
+    expect(namedForAccount(someone(status), "miller", "person")).toBe("miller");
+    expect(namedForAccount(someone(status), "miller", "thing")).toBeNull();
   }
 });

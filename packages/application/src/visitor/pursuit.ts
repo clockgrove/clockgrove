@@ -1,4 +1,3 @@
-import type { SpaceId } from "@clockgrove/contracts";
 import { type VisitorIdentity, visitorKey, type WorldState } from "@clockgrove/domain";
 import { pursuersOf, pursuitSignals } from "@clockgrove/kernel";
 import type { JournalEventDraft } from "../journal.js";
@@ -28,7 +27,6 @@ export function pursuitEvents(
   hunt: PursuitAct,
   next: WorldState,
   events: readonly JournalEventDraft[],
-  visitorSpaceId: SpaceId | undefined,
 ) {
   const { actor, policy, perception } = hunt;
   const key = visitorKey(actor);
@@ -65,7 +63,7 @@ export function pursuitEvents(
       {
         visitorKey: key,
         personaId: actor.personaId,
-        spaceId: visitorSpaceId,
+        spaceId: body?.spaceId ?? undefined,
         coverId: body?.coverId,
         heard,
         cause: source.eventId,

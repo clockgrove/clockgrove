@@ -8,6 +8,7 @@ import {
   createDeterministicIdSource,
   createWorldSchedules,
   initializeNamedRandomStreams,
+  pursuitSignals,
   sensesOf,
   serializeNamedRandomState,
   visitorsOf,
@@ -346,4 +347,83 @@ it("takes a new bearing on a call, keeping the pending stride", async () => {
   expect(play.trail).toMatchObject({ spaceId: "road", nextAt: 4500n });
   await play.advance(4500n);
   expect(play.trail).toMatchObject({ spaceId: "road", status: "found" });
+});
+
+it("shows a carried light to whoever the perception policy lets see, lamp or element fire", () => {
+  const nearby = opening("road");
+  const lit = (burning: boolean, more: object = {}) =>
+    createWorldState({
+      ...nearby,
+      ...more,
+      entities: nearby.entities.map((t) =>
+        t.objectId === "lamp"
+          ? {
+              ...t,
+              ...(burning && { burning: true }),
+              heldBy: { kind: "persona", personaId: "ada" as WorldPersonaId },
+            }
+          : t,
+      ),
+    } as never);
+  const sees = (state: ReturnType<typeof lit>, denied: object = {}) => {
+    const kept = { viewers: [], subscribers: [], attention: [], occlusions: [], access: [] };
+    const perception = {
+      ...{ policyVersion: "1", actors: ["keeper"], modality: "sight", modalities: {} },
+      policy: {
+        ...{ version: 3, modalities: [{ modality: "sight", range: 0 }] },
+        ...{ ...kept, ...denied },
+      },
+    };
+    const signal = {
+      ...{ cause: "act", visitorKey: "ada", spaceId: "hall" },
+      personaId: "ada" as WorldPersonaId,
+    };
+    return pursuitSignals(state, policy as never, signal as never, perception).length > 0;
+  };
+  const lamp = lit(true);
+  const observerId = "keeper";
+  expect(sees(lamp)).toBe(true);
+  expect(sees(lamp, { occlusions: [{ observerId, modality: "sight" }] })).toBe(false);
+  expect(sees(lamp, { attention: [{ observerId, modality: "sight" }] })).toBe(false);
+  expect(sees(lamp, { access: [{ observerId, effect: "deny" }] })).toBe(false);
+  expect(sees(lit(false))).toBe(false);
+  const elements = { things: { lamp: { heat: "burning", since: 0n } } };
+  expect(sees({ ...lit(false), elements } as never)).toBe(true);
+});
+
+it("records who went after the visitor before what other visitors privately heard", async () => {
+  const play = new Play();
+  const hum = { id: "hum", spaceId: "hall", radius: 1, silentWhenBurningIn: ["hall"] };
+  play.map = {
+    ...policy,
+    mobility: {
+      ...{ acceptsGifts: [], archetypes: [{ id: "lamp-kind", mobility: "world" }] },
+      bindings: [
+        {
+          ...{ policyId: "carry", policyVersion: "1", scopeId: "world", scopeType: "world" },
+          rules: { crossSpace: "allow", moveWithinSpace: "allow" },
+        },
+      ],
+    },
+    standingSounds: [{ ...hum, description: "Hums.", stopped: "Hush.", returned: "Hums again." }],
+  };
+  const nearby = opening("road");
+  play.state = createWorldState({
+    ...nearby,
+    entities: nearby.entities.map((t) =>
+      t.objectId === "lamp"
+        ? { ...t, burning: true, heldBy: { kind: "persona", personaId: "ada" as WorldPersonaId } }
+        : t,
+    ),
+  });
+  await play.command("visitor.join");
+  await play.command("visitor.join", {}, "bo");
+  const left = await play.command("visitor.move", { exit: "out" });
+  expect(left.events.map(({ type }) => type)).toEqual([
+    "VisitorTransition",
+    "visitor.mobility",
+    "pursuit.found",
+    "visitor.hearing",
+  ]);
+  expect(left.stableResult).toMatchObject({ eventCount: 2 });
 });

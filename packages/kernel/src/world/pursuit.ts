@@ -15,7 +15,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
-import { resolveVisitorSpeechAudience } from "../perception/resolver.js";
+import { keptFromSense, resolveVisitorSpeechAudience } from "../perception/resolver.js";
 import { sensesOf, visitorsOf } from "../visitor/bodies.js";
 import { goingAlong } from "../visitor/characters.js";
 import { lighting } from "../visitor/light.js";
@@ -68,6 +68,8 @@ function observe(
   const local = actor.spaceId === spaceId;
   const senses = visitorFact(map, bodyKind(actor), "senses");
   const uses = (sense: string) => !Array.isArray(senses) || senses.includes(sense);
+  const kept = (modality: "sight" | "smell") =>
+    perception !== undefined && keptFromSense(perception.policy, actor.objectId, modality);
   const held = state.entities.filter(
     (thing) =>
       thing.heldBy?.kind === "persona" &&
@@ -76,10 +78,13 @@ function observe(
       !thing.containment?.containerId,
   );
   if (uses("sight") && (!perception || perception.actors.includes(actor.objectId))) {
-    const flame = held.find((thing) => thing.burning);
+    const flame = held.find(
+      (thing) => thing.burning || state.elements?.things[thing.objectId]?.heat === "burning",
+    );
     if (
       flame &&
-      (local || map.spaces.find((room) => room.id === spaceId)?.lights?.includes(actor.spaceId))
+      (local || map.spaces.find((room) => room.id === spaceId)?.lights?.includes(actor.spaceId)) &&
+      !kept("sight")
     )
       return { spaceId, sense: "light", sourceId: flame.objectId };
     if (
@@ -96,7 +101,7 @@ function observe(
   if (uses("hearing") && heard?.has(actor.objectId)) return { spaceId, sense: "sound" };
   if (local && uses("smell")) {
     const scent = held.find((thing) => visitorItemById(map, thing.objectId)?.smell);
-    if (scent) return { spaceId, sense: "smell", sourceId: scent.objectId };
+    if (scent && !kept("smell")) return { spaceId, sense: "smell", sourceId: scent.objectId };
   }
   return;
 }

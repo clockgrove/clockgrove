@@ -204,26 +204,31 @@ export function appendControl(
   for (const event of following)
     events.push(draftOf(request, event.attribution, event, offset + events.length, following));
   if (made && following.length > 0) made = followed(made, following);
-  // The public receipt must not reveal how many other visitors heard the act.
+  // The public receipt must not reveal who went after the visitor, or how many others heard the act.
   const eventCount = events.length;
+  const hunt = record.pursuit;
+  const basis = made ?? hunt?.state;
+  let next = basis && recorded(basis);
+  const pursue = () => {
+    if (!hunt || !next || !events.length) return;
+    const reactions = pursuitEvents(hunt, next, events);
+    for (const event of reactions)
+      events.push(draftOf(request, event.attribution, event, offset + events.length, reactions));
+    if (reactions.length) next = followed(next, reactions);
+  };
+  // A reaction to the act reads its public events, which come before all private ones.
+  if (eventCount > 0) pursue();
+  const open = events.length;
   const sensory =
-    settlement && settleVisitorSenses({ ...settlement, firstEventIndex: offset + eventCount });
+    settlement && settleVisitorSenses({ ...settlement, firstEventIndex: offset + open });
   if (sensory) {
     if (!sensory.ok) return refused(sensory);
     for (const draft of sensory.events) events.push({ ...envelope, ...draft });
   }
   if (record.holding) events.push(holdingEvent(request, events, simulationTime, record.holding));
-  const hunt = record.pursuit;
-  const basis = made ?? hunt?.state;
-  let next = basis && recorded(basis);
-  if (hunt && next && events.length) {
-    const reactions = pursuitEvents(hunt, next, events, visitorSpaceId);
-    for (const event of reactions)
-      events.push(draftOf(request, event.attribution, event, offset + events.length, reactions));
-    if (reactions.length) next = followed(next, reactions);
-  }
-  const dispatches =
-    lifecycle.length + following.length ? worldReactionDispatches(request, events) : undefined;
+  if (next) next = events.slice(open).reduce(recordVisitorFacts, next);
+  if (eventCount === 0) pursue();
+  const dispatches = lifecycle.length ? worldReactionDispatches(request, events) : undefined;
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   const mobility = (movement ?? hands ?? putDown)?.evidence;
   const live = next
