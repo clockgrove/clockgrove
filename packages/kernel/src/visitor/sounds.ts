@@ -96,8 +96,14 @@ export function heardVisitorSound(
 ): HeardVisitorSound {
   const reach = visitorSoundReach(map, state.commons, spaceId, carries, state);
   // Resolve against the openings at the instant of hearing, even on journal recovery.
+  const bearings = new Map<string, SoundCue["bearing"]>();
   const faintAt = (listener: string) => {
-    const bearing = soundBearing(visitorSoundComesBy(map, state.commons, listener, spaceId, state));
+    if (!bearings.has(listener))
+      bearings.set(
+        listener,
+        soundBearing(visitorSoundComesBy(map, state.commons, listener, spaceId, state)),
+      );
+    const bearing = bearings.get(listener);
     return { distance: Math.max(1, reach.get(listener) ?? 1), ...(bearing && { bearing }) };
   };
   if (!perceivers) {

@@ -39,6 +39,7 @@ import type { VisitorMap } from "../visitor/map.js";
 import { visitorSoundComesBy } from "../visitor/sounds.js";
 import {
   agreedTransfers,
+  audibleDeed,
   type DoneDeed,
   deedsOfEvent,
   installedDeedPolicy,
@@ -569,24 +570,21 @@ export function perceiveWorldEvent(
     policy.knownSounds[observerId]!.includes(sounded);
   for (const reason of reasons) {
     const sense = reason.heardIn === undefined ? modality : "sound";
+    const effect =
+      sense === "sound" && first && audibleDeed(first.kind, reason.heardIn !== undefined);
     const bearing =
-      reason.heardIn && policy.soundMap && first
+      effect && reason.heardIn && policy.soundMap
         ? soundBearing(
             visitorSoundComesBy(policy.soundMap, state.commons, reason.heardIn, spaceId, state),
           )
         : undefined;
-    // Decision: an impact lasts as long as a knock.
-    const sound =
-      sense === "sound" &&
-      first &&
-      (first.kind === "forced" || first.kind === "broke" || first.kind === "shoved")
-        ? {
-            effect: first.kind,
-            lengthMs: 2000,
-            distance: reason.heardIn === undefined ? 0 : 1,
-            ...(bearing && { bearing }),
-          }
-        : undefined;
+    // Decision: use the duration of a knock for a single impact.
+    const sound = effect && {
+      effect,
+      lengthMs: 2000,
+      distance: reason.heardIn === undefined ? 0 : 1,
+      ...(bearing && { bearing }),
+    };
     const whole = {
       spaceId,
       regionIds,

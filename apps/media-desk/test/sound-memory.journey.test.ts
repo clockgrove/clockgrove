@@ -53,6 +53,12 @@ it("plays an attributed memory and a window of one hearing, keeping words past b
       })
     ).status,
   ).toBe(400);
+  const tail = await client.review({ actor: witness, sounds: [{ ...cue, at: 0 }] }, 1000, 3000);
+  expect(tail?.transcript.at(-1)).toEqual({
+    start: 0,
+    end: 1,
+    name: "Ada’s memory of knocking, faintly, from west.",
+  });
   const spent = await radioDesk({ budget: 0 });
   spent.client.sound(true);
   expect(await spent.client.memory(source)).toEqual({

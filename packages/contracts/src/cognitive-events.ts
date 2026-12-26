@@ -259,6 +259,8 @@ export function decodePerceptionRecorded(
     throw new ContractDecodeError(`${path}.sourceRevision`, "expected the source revision");
   const perceived =
     detailLevel === "none" ? undefined : decodePerceived(input.perceived, detailLevel, path);
+  if (perceived?.sound && input.modality !== "sound")
+    throw new ContractDecodeError(path, "only hearing carries a sound");
   return freeze({
     perceptionId: string(input.perceptionId, `${path}.perceptionId`),
     provenance,

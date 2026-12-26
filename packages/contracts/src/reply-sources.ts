@@ -171,7 +171,13 @@ function decodeHow(value: unknown, path: string): HowKnown {
 function decodeReplySource(value: unknown, path: string): ReplySource {
   const input = record(value, path);
   exactKeys(input, ["claim", "words", "how", "record"], ["parts", "memory"], path);
+  const how = decodeHow(input.how, `${path}.how`);
   const held = record(input.record, `${path}.record`);
+  if (
+    input.memory !== undefined &&
+    (how.way !== "heard" || (held.kind !== "belief" && held.kind !== "episode"))
+  )
+    throw new ContractDecodeError(path, "expected a heard memory");
   exactKeys(held, ["kind", "id", "revision"], [], `${path}.record`);
   const parts = optional(
     input,
@@ -193,7 +199,7 @@ function decodeReplySource(value: unknown, path: string): ReplySource {
     ...(input.memory === undefined ? {} : { memory: decodeSoundMemory(input.memory, path) }),
     claim: string(input.claim, `${path}.claim`),
     words: string(input.words, `${path}.words`),
-    how: decodeHow(input.how, `${path}.how`),
+    how,
     ...(parts === undefined ? {} : { parts }),
     record: freeze({
       kind: literal(held.kind, KNOWN_RECORDS, `${path}.record.kind`),

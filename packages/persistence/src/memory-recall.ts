@@ -7,6 +7,7 @@ import {
   type PerceptionRecordedPayload,
   perceivedHow,
   type Sensed,
+  soundBearing,
   type Told,
 } from "@clockgrove/contracts";
 
@@ -118,6 +119,7 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
       object(recall.source),
       detailLevel === "reduced",
       text(recall.actor_id),
+      soundBearing(text(object(perceived?.sound)?.bearing)),
     );
   if (detailLevel === "reduced")
     return `${indexed}. I perceived it only unclearly and caught no words: ${describePerception(policy, event)}`;
@@ -181,11 +183,13 @@ function soundText(
   source: Json | undefined,
   faint: boolean,
   actorId: string | undefined,
+  bearing: string | undefined,
 ): string {
   const doing = soundDoing(source?.kind);
   if (doing === undefined) return indexed;
   const maker = text(source?.speakerPersonaId);
-  if (faint) return `${indexed}. I heard someone ${doing}, faintly, and could not tell who`;
+  if (faint)
+    return `${indexed}. I heard someone ${doing}, faintly, and could not tell who${bearing ? `. It came from ${bearing}` : ""}`;
   if (!maker) return `${indexed}. I heard someone ${doing} and did not see who`;
   const toMe = actorId !== undefined && object(source?.at)?.characterId === actorId;
   return `${indexed}. I heard visitor ${maker} ${doing}${toMe ? " toward me" : ""}`;
