@@ -120,7 +120,7 @@ export function elementImpressions(
             "full",
             modality,
             cues,
-            reading,
+            remote ? undefined : reading,
           );
           continue;
         }

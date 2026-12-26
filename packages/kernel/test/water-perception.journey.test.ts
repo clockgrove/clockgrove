@@ -95,6 +95,21 @@ it("filters moving water at each exposure before combining senses", async () => 
       visitor.observerId,
     )?.waterLevels,
   ).toEqual(waterLevels);
+  const neighbour = {
+    ...visitor,
+    spaceId: "hall",
+    map: {
+      spaces: ["zone", "hall"].map((id) => ({
+        id,
+        name: id,
+        description: id,
+        exits: id === "hall" ? [{ name: "south", to: "zone" }] : [],
+      })),
+    },
+  };
+  expect(
+    elementImpressions(folded.state, undefined, [], neighbour).get(visitor.observerId),
+  ).toMatchObject({ cues: ["splashing"], waterLevels: [] });
   const frame = {
     protocolVersion: 1,
     type: "perception",
