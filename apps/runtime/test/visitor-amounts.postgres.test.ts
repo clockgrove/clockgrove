@@ -88,9 +88,10 @@ async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSql
       offers: [{ id: tradeId, give: { kind: "log", quantity: 7 } }],
     });
   }
+  // Both sides move in the one event that settles it.
   expect(await change(alice, { kind: "trade-accept", tradeId })).toMatchObject({
     ...committed,
-    eventCount: 3,
+    eventCount: 1,
   });
 
   await change(reader, {

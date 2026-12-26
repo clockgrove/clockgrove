@@ -1,0 +1,7 @@
+{
+  "order": 90,
+  "description": "; pour a carried holder (objectId) onto the ground or into another thing (into), or hold a carried flame (objectId) to a thing (targetId)",
+  "kinds": ["pour","hold"],
+  "needed": {"objectId":{"type":"string","minLength":1},"targetId":{"type":"string","minLength":1}},
+  "optional": {"into":{"type":"string","minLength":1}}
+}

@@ -2,7 +2,9 @@ import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
   createWorldState,
   DomainValidationError,
+  findEntity,
   type Holder,
+  sha256Hex,
   type VisitorBody,
   type VisitorIdentity,
   visitorKey,
@@ -11,12 +13,16 @@ import {
   withoutLiftsOf,
 } from "@clockgrove/domain";
 import { isBroughtArchetype } from "../brought.js";
+import { canonicalBytes } from "../canonical.js";
 import {
+  emptyVisitorSenses,
   placeAfter,
   placeBefore,
   type VisitorSenses,
   type VisitorTransition,
 } from "./knowledge.js";
+import { exposed } from "./light.js";
+import type { VisitorMap } from "./map.js";
 import type { Possession } from "./possessions.js";
 
 /**
@@ -32,6 +38,8 @@ export interface WorldVisitors {
   readonly standing: (spaceId: string) => readonly VisitorBody[];
   /** Every body, those of visitors who left the world among them, in key order. */
   readonly all: () => readonly VisitorBody[];
+  /** Whether a visitor has an active instruction. */
+  readonly instructed?: () => boolean;
   /** Whether two different players have ever been here: until then no one's consent is asked. */
   readonly shared: () => boolean;
   /** Everything held, in ID order. */
@@ -71,6 +79,7 @@ function walk({ visitors: bodies = [], entities }: WorldState): WorldVisitors {
     using: (personaId) => bodies.filter((body) => body.personaId === personaId),
     standing: (spaceId) => bodies.filter((body) => body.spaceId === spaceId),
     all: () => bodies,
+    instructed: () => bodies.some((body) => body.standing && "instruction" in body.standing),
     shared: () => bodies.some(({ principalId }) => principalId !== bodies[0]!.principalId),
     held: () => held,
     heldBy: (holders) => {
@@ -92,6 +101,7 @@ export function sensesOf(
   visitor: VisitorIdentity | undefined,
 ): VisitorSenses {
   const body = visitor && visitors.body(visitor);
+  if (body?.steppedOut?.mode === "out") return emptyVisitorSenses;
   return {
     burning: visitors.burning(),
     discoveries: (body?.discoveries ?? []).map((objectId) => ({
@@ -133,13 +143,35 @@ const identityOf = ({ principalId, worldMembershipId, personaId }: VisitorIdenti
   personaId,
 });
 
-function withBody(state: WorldState, body: VisitorBody): WorldState {
+export function withBody(state: WorldState, body: VisitorBody): WorldState {
   const key = visitorKey(body);
   const visitors = [
     ...(state.visitors ?? []).filter((other) => visitorKey(other) !== key),
     body,
   ].sort((left, right) => (visitorKey(left) < visitorKey(right) ? -1 : 1));
   return createWorldState({ ...state, visitors });
+}
+
+export function heldAtBody(state: WorldState, body: VisitorBody, id: string) {
+  const thing = findEntity(state.entities, id);
+  return (
+    thing?.spaceId === body.spaceId &&
+    exposed(thing) &&
+    thing.heldBy?.kind === "persona" &&
+    thing.heldBy.personaId === body.personaId
+  );
+}
+
+// Inventory travels with a persona, but only the body still with a garment can wear it.
+function withPlacedBody(state: WorldState, body: VisitorBody) {
+  function dressed(other: VisitorBody) {
+    if (other.personaId !== body.personaId || !other.needs?.worn.length) return other;
+    const worn = other.needs.worn.filter((id) => heldAtBody(state, other, id));
+    return worn.length === other.needs.worn.length
+      ? other
+      : { ...other, needs: { ...other.needs, worn } };
+  }
+  return withBody({ ...state, visitors: state.visitors?.map(dressed) ?? [] }, dressed(body));
 }
 
 function bodyIn(state: WorldState, visitor: VisitorIdentity): VisitorBody {
@@ -159,6 +191,7 @@ export function placeBody(
   visitor: VisitorIdentity,
   transition: VisitorTransition,
   placedBy: EventId,
+  policy?: Pick<VisitorMap, "playerNeeds">,
 ): WorldState {
   const key = visitorKey(visitor);
   const body = state.visitors?.find((other) => visitorKey(other) === key);
@@ -184,16 +217,147 @@ export function placeBody(
   const person: Holder = { kind: "persona", personaId: visitor.personaId };
   // Whoever comes to a persona others have used knows what it knows, and is as tired.
   const { knowHow, tiredUntil } = body ?? others[0] ?? {};
-  return withBody(withoutLiftsOf(state, { person, others }), {
+  const needs =
+    body?.needs ??
+    (policy?.playerNeeds && {
+      hunger: 0,
+      hungerRemainder: 0n,
+      wetness: 0,
+      wetnessRemainder: 0n,
+      thirst: 0,
+      thirstRemainder: 0n,
+      health: 10000,
+      healthRemainder: 0n,
+      integratedAt: state.simulationTime,
+      worn: [],
+    });
+  return withPlacedBody(withoutLiftsOf(state, { person, others }), {
     ...identityOf(visitor),
+    ...(needs && {
+      needs:
+        transition.kind === "moved"
+          ? needs
+          : {
+              ...needs,
+              integratedAt: state.simulationTime,
+              worn: [],
+            },
+    }),
     ...(knowHow && { knowHow }),
     ...(tiredUntil !== undefined && { tiredUntil }),
     spaceId: placeAfter(transition),
     placedBy,
+    ...(body?.steppedOut && transition.kind === "moved" && { steppedOut: body.steppedOut }),
+    ...(body?.standing && transition.kind !== "left" && { standing: body.standing }),
     turn: turn > last ? turn : last + 1,
     discoveries,
     crossings: gone ? crossings : [...crossings, way],
   });
+}
+
+/** Keep a follow order bound to one player without publishing their membership. */
+// package-export
+export function followBinding(visitor: VisitorIdentity): string {
+  return `sha256:${sha256Hex(canonicalBytes(visitorKey(visitor)))}`;
+}
+
+/** Apply a recorded departure without changing the event that proves membership. */
+// package-export
+export function stepOutBody(
+  state: WorldState,
+  visitor: VisitorIdentity,
+  cause: EventId,
+  policy: Pick<VisitorMap, "steppedOutBody">,
+  leader?: VisitorIdentity,
+  declaredBy?: VisitorIdentity["personaId"],
+): WorldState {
+  const body = bodyIn(state, visitor);
+  if (!body.spaceId || body.steppedOut)
+    throw new DomainValidationError("state.visitors", "visitor cannot step out");
+  const mode = policy.steppedOutBody ?? "live";
+  const steppedOut = { mode, cause, ...(declaredBy && { declaredBy }) };
+  if (mode === "live") return withBody(state, { ...body, steppedOut });
+  if (mode === "follow") {
+    if (
+      !leader ||
+      visitorKey(leader) === visitorKey(body) ||
+      visitorsOf(state).body(leader)?.spaceId !== body.spaceId
+    )
+      return withBody(state, { ...body, steppedOut: { ...steppedOut, mode: "live" } });
+    return withBody(state, {
+      ...body,
+      steppedOut,
+      standing: {
+        cause,
+        instruction: { kind: "follow", personaId: leader.personaId },
+        leader: followBinding(leader),
+      },
+    });
+  }
+  const { standing: _, coverId: _cover, ...rest } = body;
+  const others = visitorsOf(state)
+    .using(body.personaId)
+    .filter((other) => other !== body);
+  const person: Holder = { kind: "persona", personaId: body.personaId };
+  const released = withoutLiftsOf(state, { person, others });
+  // Holdings belong to a persona. A second body in the same room can still hold them.
+  const entities = released.entities.map((thing) => {
+    if (
+      thing.heldBy?.kind !== "persona" ||
+      thing.heldBy.personaId !== body.personaId ||
+      others.some((other) => other.spaceId === thing.spaceId)
+    )
+      return thing;
+    const { heldBy: _, ...dropped } = thing;
+    return dropped;
+  });
+  return withPlacedBody(
+    { ...released, entities },
+    {
+      ...rest,
+      ...(rest.needs && { needs: { ...rest.needs, worn: [] } }),
+      spaceId: null,
+      steppedOut: { ...steppedOut, returnTo: body.spaceId },
+    },
+  );
+}
+
+/** Restore the saved room or stay where play took the body. Never reclaim dropped things. */
+// package-export
+export function returnBody(state: WorldState, visitor: VisitorIdentity): WorldState {
+  const { steppedOut, standing, ...body } = bodyIn(state, visitor);
+  if (!steppedOut) return state;
+  return withBody(state, {
+    ...body,
+    ...(body.needs &&
+      steppedOut.mode === "out" && {
+        needs: { ...body.needs, integratedAt: state.simulationTime },
+      }),
+    spaceId: steppedOut.returnTo ?? body.spaceId,
+    ...(standing && standing.cause !== steppedOut.cause && { standing }),
+  });
+}
+
+/** Only a placed visitor may set or finish an instruction. */
+// package-export
+export function recordStanding(
+  state: WorldState,
+  visitor: VisitorIdentity,
+  standing: NonNullable<VisitorBody["standing"]>,
+): WorldState {
+  const body = bodyIn(state, visitor);
+  if (!body.spaceId) throw new DomainValidationError("state.visitors", "visitor is not here");
+  return withBody(state, { ...body, standing });
+}
+
+/** Apply a visitor's recorded choice of cover until their next placement. */
+// package-export
+export function recordCover(
+  state: WorldState,
+  visitor: VisitorIdentity,
+  coverId: ObjectId,
+): WorldState {
+  return withBody(state, { ...bodyIn(state, visitor), coverId });
 }
 
 /** The state once a visitor found a hidden thing: theirs to know, and no fact of the thing. */
@@ -236,6 +400,26 @@ export function recordHolder(
   objectId: ObjectId,
   holder: Holder | null,
 ): WorldState {
+  const facts = state.fastenings;
+  if (facts?.braces.some((b) => b.objectId === objectId))
+    state = {
+      ...state,
+      fastenings: { ...facts, braces: facts.braces.filter((b) => b.objectId !== objectId) },
+    };
+  if (state.visitors?.some((body) => body.needs?.worn.includes(objectId))) {
+    state = {
+      ...state,
+      visitors: state.visitors.map((body) =>
+        body.needs?.worn.includes(objectId) &&
+        (holder?.kind !== "persona" || holder.personaId !== body.personaId)
+          ? {
+              ...body,
+              needs: { ...body.needs, worn: body.needs.worn.filter((id) => id !== objectId) },
+            }
+          : body,
+      ),
+    };
+  }
   return withThing(state, objectId, ({ heldBy: _, ...thing }) =>
     holder === null ? thing : { ...thing, heldBy: holder },
   );

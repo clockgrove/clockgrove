@@ -12,7 +12,12 @@ import type {
   SpaceId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
-import { createWorldState, type WorldState } from "@clockgrove/domain";
+import {
+  createWorldState,
+  reduceWorldEvent,
+  type WorldEvent,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   countedAmounts,
   emptyVisitorSenses,
@@ -26,6 +31,8 @@ import {
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
+  changesWorld,
+  decodeCanonicalNode,
   decodeStoredPartitionDocument,
   executeWorldCommand,
   LivePartition,
@@ -281,7 +288,11 @@ function theYard({ more = [], held: besides = {}, map = policy, facts = [] }: Ya
     if (append.outcome === "rejected")
       return (append.stableResult as { refusal: { code: string } }).refusal.code;
     // The journaled events alone leave the world and the hands the act did.
-    state = append.events.reduce(replayVisitorEvent, state);
+    state = append.events.reduce((at, event) => {
+      if (changesWorld(event.type)) return replayVisitorEvent(at, event);
+      const { kernelEvent } = event.payload as { kernelEvent: never };
+      return reduceWorldEvent(at, decodeCanonicalNode(kernelEvent) as WorldEvent);
+    }, state);
     expect(state).toEqual(decodeStoredPartitionDocument(append.state!).state);
     expect(state.revision.toString()).toBe((append.stableResult as { revision: string }).revision);
     return append.stableResult as { made: string; lost: object };
@@ -494,13 +505,13 @@ async function settle(yard: Yard, before?: (world: ReturnType<typeof theYard>) =
 
 it("trades only the goods an offer names", async () => {
   expect(await settle({})).toEqual([["1 coin"], ["20 logs", "11 coins"]]);
-  // Ada puts the offered logs down; as many others in her hands are not what she offered.
+  // Ada puts the offered logs down, and the offer lapses: as many others in hand are not what it named.
   const outcome = settle({ more: [heap("others", "log", 20)] }, async ({ act, hands }) => {
     await act("ada", "visitor.mobility", { action: { kind: "drop", objectId: "logs" } });
     await act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: "others" } });
     expect(hands("ada")).toEqual(["20 logs"]);
   });
-  expect(await outcome).toBe("short");
+  expect(await outcome).toBe("unknown-offer");
 });
 
 it("lets a visitor decline what comes in amounts, and nothing moves", async () => {
@@ -631,6 +642,8 @@ it("lists for a player's own words only what the engine would allow, and counts 
     ["make A fence from what you hold", 6],
     ["offer bob some of your logs for some coins", 20, any],
     ["offer bob some of your logs for some bells", 20, any],
+    ["offer bob stick for some coins", any],
+    ["offer bob stick for some bells", any],
   ]);
 
   await world.change("ada", { ...offer, giveQuantity: 6 });

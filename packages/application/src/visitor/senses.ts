@@ -9,7 +9,7 @@ import {
 import type { WorldState } from "@clockgrove/domain";
 import {
   burningSpaces,
-  decideVisitorSense,
+  decideLivingSense,
   type MobilityState,
   replayVisitorSense,
   type SoundHearing,
@@ -31,7 +31,7 @@ import { VISITOR_HEARING, VISITOR_SENSE } from "./events.js";
 import type { VisitorFactEvent } from "./family.js";
 import { isRecord } from "./reading.js";
 
-type SenseAction = Parameters<typeof decideVisitorSense>[3];
+type SenseAction = Parameters<typeof decideLivingSense>[3];
 const physicalActs = [
   "move",
   "pickup",
@@ -55,6 +55,7 @@ type Listener = Visitor & { readonly spaceId: SpaceId };
 type Hearing = SoundHearing &
   Visitor & {
     readonly act: Act;
+    readonly distanceM?: number;
     /** The exit it was heard through then; absent when it was in the listener's room. */
     readonly exit?: string;
   };
@@ -153,7 +154,7 @@ function settle(input: Settlement | PhysicalSettlement) {
   } else {
     if (!("spaceId" in input)) throw new TypeError("Missing visitor anchor");
     const { personaId, spaceId, current } = input;
-    const result = decideVisitorSense(policy, current, { personaId, spaceId, senses }, action);
+    const result = decideLivingSense(policy, current, { personaId, spaceId, senses }, action);
     if (!result.ok) return result;
     found.push(...result.found);
     for (const fact of result.facts) {
@@ -184,12 +185,14 @@ function settle(input: Settlement | PhysicalSettlement) {
       new Set(burningSpaces(after, senses)),
       { before, after },
     )) {
-      const { exit } = standingSoundHeard(policy, hearing.soundId, hearing.spaceId, after) ?? {};
+      const { exit, distanceM } =
+        standingSoundHeard(policy, hearing.soundId, hearing.spaceId, after) ?? {};
       append(VISITOR_HEARING, {
         ...hearing,
         ...recipients.get(hearing.personaId)!,
         act: action.kind,
         ...(exit === undefined ? {} : { exit }),
+        ...(distanceM === undefined ? {} : { distanceM }),
       });
     }
   }
@@ -212,6 +215,7 @@ function isAct(value: unknown): value is Act {
     value === "touch" ||
     value === "light" ||
     value === "extinguish" ||
+    value === "hide" ||
     physicalActs.some((act) => act === value)
   );
 }
@@ -224,7 +228,7 @@ function privatePayload(event: VisitorFactEvent, type: string) {
   return payload;
 }
 
-/** What a `visitor.sense` event says was found, lit or put out. */
+/** What a `visitor.sense` event says the visitor found, hid by, lit or put out. */
 export function decodeVisitorSense(event: VisitorFactEvent): Sense {
   const payload = privatePayload(event, VISITOR_SENSE);
   const personaId = decodeOpaqueId(payload.personaId, "WorldPersonaId");
@@ -232,7 +236,8 @@ export function decodeVisitorSense(event: VisitorFactEvent): Sense {
   const { kind, burning } = payload;
   const count = Object.keys(payload).length;
   if (personaId !== event.attribution?.personaId) return malformed();
-  if (kind === "discovered" && count === 3) return { kind, personaId, objectId };
+  if ((kind === "discovered" || kind === "hid") && count === 3)
+    return { kind, personaId, objectId };
   if (kind === "light-changed" && count === 4 && typeof burning === "boolean")
     return { kind, personaId, objectId, burning };
   return malformed();
@@ -243,10 +248,13 @@ export function decodeVisitorHearing(
   event: VisitorFactEvent & { readonly eventId: string; readonly commandId: string },
 ): Evidence {
   const payload = privatePayload(event, VISITOR_HEARING);
-  const { kind, soundId, commandId, text, act, exit } = payload;
+  const { kind, soundId, commandId, text, act, exit, distanceM } = payload;
   if (
     // A hearing journaled before its exit was recorded has none.
-    (exit === undefined ? 9 : 10) !== Object.keys(payload).length ||
+    (distanceM !== undefined &&
+      (typeof distanceM !== "number" || !Number.isSafeInteger(distanceM) || distanceM < 2)) ||
+    (exit === undefined ? 9 : 10) + Number(distanceM !== undefined) !==
+      Object.keys(payload).length ||
     (exit !== undefined && typeof exit !== "string") ||
     (kind !== "sound-stopped" && kind !== "sound-returned") ||
     typeof soundId !== "string" ||
@@ -266,6 +274,7 @@ export function decodeVisitorHearing(
     commandId: decodeOpaqueId(commandId, "CommandId"),
     text,
     act,
+    ...(distanceM === undefined ? {} : { distanceM }),
     ...(typeof exit === "string" ? { exit } : {}),
   };
 }

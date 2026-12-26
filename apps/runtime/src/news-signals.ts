@@ -8,6 +8,7 @@ import {
   clockEarnedSimulationTime,
   type RuntimeAuthorizationContext,
   type WorldAuthorizationPort,
+  wallMsUntil,
 } from "@clockgrove/application";
 import {
   type DeliveryDecision,
@@ -464,14 +465,14 @@ async function reachedAt(
     time,
     since,
   );
-  const index = changes.findLastIndex(({ policy }) => policy.simulationAnchor < time);
+  const index = changes.findLastIndex(
+    ({ policy }) => clockEarnedSimulationTime(policy, policy.wallAnchor) < time,
+  );
   const under = changes[index]?.policy;
   const next = changes[index + 1];
   const known = [present];
-  if (under?.running) {
-    const speed = BigInt(under.simulationMillisecondsPerWallMillisecond);
-    known.push(Number(under.wallAnchor + (time - under.simulationAnchor + speed - 1n) / speed));
-  }
+  if (under?.running)
+    known.push(Number(under.wallAnchor + wallMsUntil(under, time, under.wallAnchor)));
   // A game's ending stops the clock but keeps its wall anchor, so when that was written counts too.
   if (next) known.push(Math.max(Number(next.policy.wallAnchor), next.writtenAt.getTime()));
   if (eventAt) known.push(eventAt.getTime());

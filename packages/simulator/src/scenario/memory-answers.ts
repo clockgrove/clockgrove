@@ -14,6 +14,7 @@ import {
   knownWords,
   MEMORY_WITHHOLDING_NOTICE,
   memorySearchText,
+  ownsUpTo,
   type PerceptionRecordedPayload,
   perceivedHow,
   type RelationshipRevisedPayload,
@@ -372,7 +373,10 @@ export class MemoryQuestion {
         cited.push({ kind, id, revision });
       } else withheld.push({ kind, id, revision, policyRule });
     }
-    const answer = scriptedMemoryAnswer(sources, withheld.length);
+    const answer = scriptedMemoryAnswer(
+      sources,
+      withheld.filter(({ policyRule }) => ownsUpTo(policyRule)).length,
+    );
     const base = {
       mode: "cognitive",
       step: this.step.key,
@@ -402,7 +406,7 @@ export class MemoryQuestion {
       MET_WITH[regard.response](from),
       ...(said.length > 0
         ? [`I believe: ${said.map(({ claim, words }) => `${claim} (${words})`).join("; ")}.`]
-        : kept.length > 0
+        : kept.some(({ policyRule }) => ownsUpTo(policyRule))
           ? [MEMORY_WITHHOLDING_NOTICE]
           : []),
     ];

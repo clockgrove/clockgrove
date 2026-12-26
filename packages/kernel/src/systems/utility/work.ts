@@ -4,6 +4,7 @@ import {
   distanceFloor,
   entityIsActive,
   isBuiltInKind,
+  isTradeAmount,
   isVisitorTradeOffer,
   MAX_OPEN_TRADES,
   type PlotDeclaration,
@@ -75,6 +76,12 @@ const NEED = Object.freeze({
 });
 
 type Kind = "food" | "water";
+/** The sides of an offer of food and water alone, which is all a resident's interests weigh. */
+function weighed({ give, want }: TradeOffer) {
+  if (!isTradeAmount(give) || !isTradeAmount(want)) return undefined;
+  if (!isBuiltInKind(give.kind) || !isBuiltInKind(want.kind)) return undefined;
+  return { give: { ...give, kind: give.kind }, want: { ...want, kind: want.kind } };
+}
 const other = (kind: Kind): Kind => (kind === "food" ? "water" : "food");
 
 /**
@@ -167,7 +174,10 @@ export function workOptions(
   );
   /** What its open offers may yet take from it together, which no other act or trade may spend. */
   const promised = (kind: Kind) =>
-    offered.reduce((sum, { give }) => (give.kind === kind ? sum + give.quantity : sum), 0);
+    offered.reduce(
+      (sum, { give }) => (isTradeAmount(give) && give.kind === kind ? sum + give.quantity : sum),
+      0,
+    );
   const interests = resident.goods ?? work.goods;
   const held = { food: quantity(basket), water: quantity(can) };
   tendPlots();
@@ -316,24 +326,29 @@ export function workOptions(
     for (const { offer, answer } of offersTo(self)) {
       if (answer === "wait") continue;
       const before = options.length;
-      if (answer === "accept" && isBuiltInKind(offer.give.kind))
+      const sides = weighed(offer);
+      if (answer === "accept" && sides !== undefined)
         say(NEED.answer, "trade.accept", {
           tradeId: offer.tradeId,
-          receiveObjectId: mine[offer.give.kind],
+          receiveObjectId: mine[sides.give.kind],
         });
       // Goods that moved since the offer was made cannot settle it, so it is turned down.
       if (options.length === before) say(NEED.answer, "trade.decline", { tradeId: offer.tradeId });
       return;
     }
     for (const offer of offered) {
-      const { give, want } = offer;
-      // Its interests say nothing of a declared kind: it stands by such an offer, made when asked to.
-      if (!isBuiltInKind(give.kind) || !isBuiltInKind(want.kind)) continue;
+      const sides = weighed(offer);
+      // Its interests say nothing of any other thing: it stands by such an offer, made when asked to.
+      if (sides === undefined) continue;
+      const { give, want } = sides;
       const told = "toActorId" in offer;
       const wanting = held[want.kind] < interests.keeps[want.kind];
       // One it made of its own accord comes out of what it does not keep, wherever its goods went since.
       const spare = held[give.kind] - (told ? 0 : interests.keeps[give.kind]);
-      const keeping = told || goodsHere(offer.toPersonaId, want.kind)?.objectId === want.objectId;
+      const keeping =
+        told ||
+        byId.get(want.objectId)?.heldBy !== undefined ||
+        goodsHere(offer.toPersonaId, want.kind)?.objectId === want.objectId;
       if (spare < promised(give.kind) || !wanting || !keeping) {
         say(NEED.answer, "trade.withdraw", { tradeId: offer.tradeId });
         return;
@@ -410,9 +425,10 @@ export function workOptions(
     self: WorkResident,
     { worth, keeps }: WorkInterests,
   ): "accept" | "decline" | "wait" {
-    const { give: gets, want: pays } = offer;
+    const sides = weighed(offer);
     // Its interests are in food and water alone, and it parts with nothing else unasked.
-    if (!isBuiltInKind(gets.kind) || !isBuiltInKind(pays.kind)) return "decline";
+    if (sides === undefined) return "decline";
+    const { give: gets, want: pays } = sides;
     const capacity =
       can !== undefined && policy.plots?.water?.vessels.some((vessel) => vessel.objectId === can)
         ? vesselCapacity(policy, can)

@@ -24,6 +24,7 @@ import { TENDING_ACTS } from "./claims.js";
 import { containerActs } from "./containers.js";
 import { worldContinuousAt } from "./continuous.js";
 import { WORLD_COMMAND_AUTHORITY_EVENTS } from "./events.js";
+import { tradesEnding } from "./held-trades.js";
 import type {
   WorldCommandRegistry,
   WorldContext,
@@ -143,6 +144,11 @@ export function runContainmentCommand(
       payload: { plotId, actorId: actorId as ObjectId, act: tending, ...term },
     });
   }
+  // An offer the command left without its goods ends with it. What the world does as time passes
+  // ends one at the clock's next step, within its budget.
+  if (payload === context.payload)
+    for (const lapsed of tradesEnding(input.pack.pack.policy, context.workingState()))
+      emit({ type: "trade.lapsed", payload: lapsed });
   const final = context.workingState();
   let schedules = createScheduleQueue(input.schedules);
   const mutations = [
@@ -262,6 +268,7 @@ export function registerContainmentChecks(
         const index = events.findIndex(
           (event, index) =>
             !allowed.includes(event.type) &&
+            event.type !== "trade.lapsed" &&
             !(
               type !== "world.weather.set" &&
               act === undefined &&

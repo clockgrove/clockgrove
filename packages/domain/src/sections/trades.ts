@@ -1,13 +1,16 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
 import { declare } from "../events/declaration.js";
+import { sameHolder } from "../people.js";
 import type { SectionReducer, WorldSection } from "../section.js";
 import { listPart, requireEntity, validateOwnedPart } from "../state-checks.js";
 import {
+  applyTradeMoves,
   MAX_OPEN_TRADES,
   type TradeEventData,
   type TradeOffer,
   type TradingPolicy,
+  tradeParties,
   validateTradeState,
   validateTradingPolicy,
   withTrade,
@@ -47,7 +50,7 @@ const reduce: SectionReducer<"trades"> = (state, event, advanced) => {
         event.attribution.effectiveActorId !== payload.actorId
       )
         throw new DomainValidationError("event.tradeId", "invalid trade offer");
-      const trades = withTrade(state.trades, payload);
+      const trades = withTrade(state.trades, payload, event.simulationTime);
       validateTradeState(trades);
       return { ...advanced, trades };
     }
@@ -68,10 +71,19 @@ const reduce: SectionReducer<"trades"> = (state, event, advanced) => {
               : "personaId" in open && open.personaId === settled.offererPersonaId);
       if (open === undefined || !party || event.attribution.effectiveActorId !== payload.actorId)
         throw new DomainValidationError("event.tradeId", "invalid trade settlement");
+      const moves = event.type === "trade.settled" ? event.payload.moves : undefined;
       return {
-        ...advanced,
+        ...(moves === undefined ? advanced : applyTradeMoves(advanced, moves)),
         trades: state.trades!.filter((entry) => entry !== open),
       };
+    }
+    case "trade.lapsed": {
+      const { tradeId, from, to } = event.payload;
+      const open = state.trades?.find((entry) => entry.tradeId === tradeId);
+      const parties = open && tradeParties(open);
+      if (!parties || !sameHolder(parties.from, from) || !sameHolder(parties.to, to))
+        throw new DomainValidationError("event.tradeId", "no such open offer");
+      return { ...advanced, trades: state.trades!.filter((entry) => entry !== open) };
     }
   }
 };
@@ -95,8 +107,12 @@ export const tradesSection: WorldSection<"trades"> = {
   },
   events: {
     "trade.declined": declare(1, ["payload", "actorId"], ["payload", "offererActorId"], null),
+    "trade.lapsed": declare(1, null, null, null),
     "trade.offered": declare(1, ["payload", "actorId"], ["payload", "toActorId"], null),
-    "trade.settled": declare(1, ["payload", "actorId"], ["payload", "offererActorId"], null),
+    "trade.settled": {
+      ...declare(1, ["payload", "actorId"], ["payload", "offererActorId"], null),
+      feed: "resource",
+    },
     "trade.withdrawn": declare(1, ["payload", "actorId"], null, null),
   },
   reduce,

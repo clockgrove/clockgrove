@@ -17,9 +17,8 @@ contract is in [Sensitive text](../protocols/sensitive-text.md).
 - **Payment cards** use `card-validator` (Braintree, MIT, with its dependency `credit-card-type`,
   MIT). Its `number` check covers issuer ranges, lengths per issuer and the Luhn checksum, which
   are data we should not maintain by hand.
-- **Bank accounts** use `ibantools` 4.3.9 (MPL-2.0). Later releases declare `MIT or MPL-2.0`,
-  which is not an SPDX expression, so the licence allowlist refuses them. `isValidIBAN` checks
-  the country's length, its BBAN shape and the mod-97 checksum.
+- **Bank accounts** use `ibantools` 4.5.4 (MIT or MPL-2.0). `isValidIBAN` checks the country's
+  length, its BBAN shape and the mod-97 checksum.
 - **Private keys** are recognised by their armour header, and **API keys** by a table of fixed
   provider prefixes and lengths. Both are written by hand, because they are fixed strings.
 

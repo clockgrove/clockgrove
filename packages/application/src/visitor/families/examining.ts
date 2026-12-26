@@ -136,7 +136,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
     const append = act.append(VISITOR_EXAMINED, recorded, {
       receipt: { examined: looked.examined },
     });
-    const source = seenBy(recorded, append.events[0]!.eventId, commandId);
+    const source = seenBy(recorded, act.eventId, commandId);
     return withPerceptions(act, append, state, (perceivers, options) =>
       perceiveVisitorSpeech(state, source, perceivers, options),
     );

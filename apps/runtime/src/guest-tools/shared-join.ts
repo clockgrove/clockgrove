@@ -6,7 +6,7 @@ import { defineSharedTool, type SharedPlay, SharedRefusal, sharedScope } from ".
  * Joins as a new guest, or resumes `token`'s admission. A refusal once the guest is admitted
  * carries the token, so the same guest (and its one place in the world's guest cap) can try again.
  */
-export async function join(shared: SharedPlay, resume?: string) {
+export async function join(shared: SharedPlay, resume?: string, allowSkip?: boolean) {
   const { required, charge, command, lookAt, perceptions, placeActions } = shared;
   const identity =
     resume === undefined
@@ -17,7 +17,12 @@ export async function join(shared: SharedPlay, resume?: string) {
   const admitted = await required("runtime", GUEST_JOIN_ROUTE, token, scope);
   try {
     await charge(token);
-    const joined = await command(token, scope, "join", {});
+    const joined = await command(
+      token,
+      scope,
+      "join",
+      allowSkip === undefined ? {} : { allowSkip },
+    );
     if (joined.status !== "committed")
       throw new SharedRefusal({
         ok: false,
@@ -31,6 +36,11 @@ export async function join(shared: SharedPlay, resume?: string) {
     return {
       token,
       personaId: admitted.personaId,
+      ...("others" in joined && {
+        others: joined.others,
+        clockChanges: joined.clockChanges,
+      }),
+      ...("steppedOutBy" in joined && { steppedOutBy: joined.steppedOutBy }),
       narrator: identity.narrator ?? null,
       howTo:
         "Look around to see the people, things and exits here. Wait to hear what happens next. You can also greet everyone, whisper to one person or take a listed exit.",

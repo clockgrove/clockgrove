@@ -32,7 +32,7 @@ export function visitorSpeechSource(
   return { eventId, commandId, spaceId: speech.spaceId, observers };
 }
 
-/** The committed act with what residents perceived of `speech`, its first event. */
+/** The committed act with what residents perceived of `speech`. */
 export function perceivedSpeech(
   act: VisitorAct,
   speech: VisitorSpeech,
@@ -40,7 +40,7 @@ export function perceivedSpeech(
 ): WorldCommandAppend {
   // An act only judged perceives nothing, and has recorded no event yet.
   if (!act.perception) return append;
-  const source = visitorSpeechSource(speech, append.events[0]!.eventId, act.commandId);
+  const source = visitorSpeechSource(speech, act.eventId, act.commandId);
   return withPerceptions(act, append, act.state, (policy, options) =>
     perceiveVisitorSpeech(act.state, source, policy, options),
   );

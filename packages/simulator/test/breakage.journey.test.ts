@@ -19,35 +19,16 @@ import {
 } from "../src/index.js";
 import { type GameSnapshot, ordinarySnapshot } from "../src/private-game.js";
 import { witnessNamed } from "../src/private-game-feed.js";
+import { chairInputs, chairSource } from "./damage-inputs.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 import { lighthouseSource } from "./fixtures/winnability.js";
 
 const ports = { sha256: sha256Hex };
 const packPorts = createSimulatorPackPorts(ports);
 const id = (value: string) => decodeOpaqueId(value, "ObjectId");
+
 const fact = (subject: string, name: string, value: PlainFactRecord["value"]) =>
   ({ subject, fact: name, status: "confirmed", value }) as PlainFactRecord;
-
-// A hammer of iron, a wicker chest, an oak settle, a pine desk already cracked, a glass, and a
-// heavy load of grain, which is loose matter. Visitors know how to mend wood.
-const FACTS: PlainFactRecord[] = [
-  fact("beacon.axe-01", "mass", 21000),
-  fact("beacon.axe-01", "material", "grain"),
-  fact("beacon.chair", "mass", 6000),
-  fact("beacon.chair", "material", "oak"),
-  fact("beacon.chair", "size", "two-person"),
-  fact("beacon.chest", "mass", 2000),
-  fact("beacon.chest", "material", "wicker"),
-  fact("beacon.chest", "size", "two-person"),
-  fact("beacon.desk", "condition", "cracked"),
-  fact("beacon.desk", "mass", 30000),
-  fact("beacon.desk", "material", "pine"),
-  fact("beacon.glass", "mass", 200),
-  fact("beacon.glass", "material", "glass"),
-  fact("beacon.hammer", "mass", 3000),
-  fact("beacon.hammer", "material", "ash and iron"),
-  fact("visitor", "mends", ["wood"]),
-];
 
 type WorldEntity = WorldState["entities"][number];
 
@@ -62,27 +43,7 @@ async function world(
   place = (entity: WorldEntity) => entity,
   open: readonly string[] = [],
 ) {
-  const source = await lighthouseSource((policy) => ({
-    ...policy,
-    ...(carrying && { carrying: true as const }),
-    entities: policy.entities.map(edit),
-    game,
-    mobility: {
-      ...policy.mobility!,
-      archetypes: [
-        ...policy.mobility!.archetypes.map((kind) =>
-          open.includes(kind.id) ? { ...kind, container: { open: true } } : kind,
-        ),
-        { id: "beacon.glass-kind", mobility: "world" as const },
-      ],
-    },
-  }));
-  const replaced = (entry: PlainFactRecord) =>
-    facts.some(({ subject, fact }) => subject === entry.subject && fact === entry.fact);
-  const key = ({ subject, fact }: PlainFactRecord) => `${subject}\u0000${fact}`;
-  source.manifest.facts = [...FACTS.filter((entry) => !replaced(entry)), ...facts]
-    .filter((entry) => entry.value !== undefined)
-    .sort((a, b) => (key(a) < key(b) ? -1 : 1));
+  const source = await chairSource(game, facts, edit, carrying, open);
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) throw new Error(JSON.stringify(built.error));
   const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
@@ -748,9 +709,7 @@ it("tells a visitor who saw a named thing crack of the change, with both conditi
   const joined = game.join(issuer, ada, { name: "Bo" });
   if (!joined.ok) throw new Error(joined.refusal.reason);
   const bo = joined.session;
-  const hammer = id("beacon.hammer");
-  play(ada, { kind: "pickup", objectId: hammer });
-  play(ada, { kind: "hit", toolId: hammer, targetId: "beacon.chair" });
+  for (const action of chairInputs) play(ada, action);
   expect(JSON.stringify(bo.perceptions())).toContain("Chair cracked.");
   expect(bo.thingHistory!("beacon.chair").changes).toEqual([
     expect.objectContaining({

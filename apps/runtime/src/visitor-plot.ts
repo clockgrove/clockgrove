@@ -7,8 +7,13 @@ import {
 import { ContractDecodeError } from "@clockgrove/contracts";
 import {
   claimOn,
+  type Holder,
+  isTradeAmount,
   isVisitorTradeOffer,
   plotHolder,
+  type TradeLapsedPayload,
+  type TradeMoves,
+  type TradeSide,
   timeOfDayAt,
   type WorldBehaviorPolicy,
   type WorldState,
@@ -175,6 +180,9 @@ function factEvents(payload: FactPayload, offers: ReadonlyMap<string, Offer>): A
     case "trade-accept": {
       const offer = typeof fact.tradeId === "string" ? offers.get(fact.tradeId) : undefined;
       if (offer === undefined) return [];
+      // Food or water traded for something carried by hand goes from or to a plot as any other.
+      const { changes } = (fact.moves ?? {}) as Partial<TradeMoves>;
+      const poured = changes?.filter(({ type }) => type === "resource.transferred");
       const transfer = (part: Offer["give"], toObjectId: unknown): AwayReportEvent => ({
         type: "resource.transferred",
         simulationTime,
@@ -186,8 +194,10 @@ function factEvents(payload: FactPayload, offers: ReadonlyMap<string, Offer>): A
         },
       });
       return [
-        transfer(offer.give, fact.receiveObjectId),
-        transfer(offer.want, offer.receiveObjectId),
+        ...(poured?.map(({ type, payload }) => ({ type, simulationTime, payload })) ?? [
+          transfer(offer.give, fact.receiveObjectId),
+          transfer(offer.want, offer.receiveObjectId),
+        ]),
         {
           type: "trade.settled",
           simulationTime,
@@ -204,13 +214,26 @@ function factEvents(payload: FactPayload, offers: ReadonlyMap<string, Offer>): A
       ];
     }
     case "amounts":
-      // Food or water traded for something carried by hand goes between two plots as any other.
       return (Array.isArray(fact.changes) ? fact.changes : [])
         .filter(({ type }) => type === "resource.transferred")
         .map(({ type, payload }) => ({ type, simulationTime, payload }));
     default:
       return [];
   }
+}
+
+/** A kernel event as the report reads it, with what a settled trade poured told as transfers of their own. */
+function withPoured(event: AwayReportEvent): readonly AwayReportEvent[] {
+  const { moves } = (event.type === "trade.settled" ? event.payload : {}) as {
+    readonly moves?: TradeMoves;
+  };
+  const { simulationTime } = event;
+  const poured = moves?.changes.flatMap(({ type, payload }) =>
+    type === "resource.transferred" ? [{ type, simulationTime, payload }] : [],
+  );
+  if (!poured) return [event];
+  const { moves: _moves, ...settled } = event.payload as Record<string, unknown>;
+  return [...poured, { ...event, payload: settled }];
 }
 
 /** The payload fields the away report names a party by, and those it names a holder by. */
@@ -367,6 +390,12 @@ export async function readVisitorPlot(
     if (known !== undefined) return { id: known.id, name: named(known) };
     return byReader && !entities.has(id) ? { id, name: "Someone" } : { name: "Someone" };
   };
+  // An amount by its kind; a whole thing by the handle and name this visitor knows it by.
+  const side = (goods: TradeSide) => {
+    if (isTradeAmount(goods)) return { kind: goods.kind, quantity: goods.quantity };
+    const known = knownItem(goods.objectId);
+    return known === undefined ? { name: "Something" } : { id: known.id, name: named(known) };
+  };
   // The open offers the caller made or was made.
   const offers = (state.trades ?? []).flatMap((offer) => {
     const byReader = isVisitorTradeOffer(offer) && offer.personaId === personaId;
@@ -381,8 +410,8 @@ export async function readVisitorPlot(
         id: offer.tradeId,
         from,
         to,
-        give: { kind: offer.give.kind, quantity: offer.give.quantity },
-        want: { kind: offer.want.kind, quantity: offer.want.quantity },
+        give: side(offer.give),
+        want: side(offer.want),
       },
     ];
   });
@@ -560,20 +589,25 @@ export async function readVisitorPlot(
     const offerer = payload?.offererPersonaId;
     if (typeof offerer === "string") personas.add(offerer);
     if (typeof payload?.toPersonaId === "string") personas.add(payload.toPersonaId);
+    if (kernel.type === "trade.lapsed")
+      for (const party of [payload?.from, payload?.to] as Holder[])
+        if (party.kind === "persona") personas.add(party.personaId);
     // A grower's answer to a visitor's offer also names the holder the visitor received into.
     const offer =
       (kernel.type === "trade.settled" || kernel.type === "trade.declined") &&
       typeof offerer === "string"
         ? offerFacts.get(String(payload?.tradeId))
         : undefined;
-    events.push({
-      type: kernel.type,
-      payload:
-        offer === undefined
-          ? kernel.payload
-          : { ...payload, offererReceiveObjectId: offer.receiveObjectId },
-      simulationTime: BigInt(kernel.simulationTime),
-    });
+    events.push(
+      ...withPoured({
+        type: kernel.type,
+        payload:
+          offer === undefined
+            ? kernel.payload
+            : { ...payload, offererReceiveObjectId: offer.receiveObjectId },
+        simulationTime: BigInt(kernel.simulationTime),
+      }),
+    );
   }
   // Every party and holder a line may name, named as visitors may know it: a visitor by its public
   // name, a thing or grower the author shows visitors by its public name, the plot's own things by
@@ -592,6 +626,21 @@ export async function readVisitorPlot(
     // The offerer of a trade a visitor accepted may be a grower.
     ...[...personas].map((id): [string, string] => [id, publicName(id) ?? read.personaName(id)]),
   ]);
+  // The parties to an offer that lapsed, and a whole thing named by one, are named inside its payload.
+  for (const { type, payload } of events) {
+    if (type !== "trade.lapsed" && type !== "trade.offered") continue;
+    const { from, to, give, want } = payload as Partial<TradeLapsedPayload>;
+    const inner = [
+      ...[from, to].flatMap((one) =>
+        one?.kind === "character" ? [[one.objectId, "Someone"]] : [],
+      ),
+      ...[give, want].flatMap((one) =>
+        one === undefined || isTradeAmount(one) ? [] : [[one.objectId, "something"]],
+      ),
+    ] as const;
+    for (const [id, unseen] of inner)
+      if (id !== undefined && !names.has(id)) names.set(id, publicName(id) ?? unseen!);
+  }
   for (const event of events)
     for (const [fields, unseen] of [
       [PARTY_FIELDS, () => "Someone"],

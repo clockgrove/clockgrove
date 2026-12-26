@@ -169,7 +169,7 @@ The kernel's `decideVisitorPlot(policy, state, {personaId, spaceId}, action)` re
 | Action | Fact |
 | --- | --- |
 | `{kind: "plot-claim", plotId}` | `{action: "plot-claim", personaId, plotId}` |
-| `{kind: "plot-release", plotId}` | `{action: "plot-release", personaId, plotId, plantId, standing, growth}` |
+| `{kind: "plot-release", plotId}` | `{action: "plot-release", personaId, plotId, plantId, standing, growth, offersStand}` |
 | `{kind: "plot-allow", plotId, personaId, uses}` | `{action: "plot-allow", personaId, plotId, helperPersonaId, uses}`, or `helperActorId` for a grower |
 | `{kind: "plot-water", plotId, quantity}` | `{action: "plot-water", personaId, plotId, plantId, fromObjectId, quantity, wetness, growth}` |
 | `{kind: "plot-harvest", plotId, quantity}` | `{action: "plot-harvest", personaId, plotId, plantId, toObjectId, quantity, seeds?}` |
@@ -178,9 +178,9 @@ The kernel's `decideVisitorPlot(policy, state, {personaId, spaceId}, action)` re
 | `{kind: "plot-fill", plotId, sourceObjectId}` | `{action: "plot-fill", personaId, plotId, fromObjectId, toObjectId, quantity}` |
 
 - A persona holds at most one plot. Claiming needs the visitor where the plant grows; releasing does
-  not. A release ends its helpers, growers among them, and its holder's open offers in which food
-  or water changes hands, since those are its can's and basket's; an offer of declared kinds alone stands.
-  A lapse does the same. `standing` says what became of the crop. A vacated owned plot is for actors to claim: it has no can or basket.
+  not. A release ends its helpers, growers among them, and each open offer of its can's or basket's goods
+  [lapses](trades.md#when-an-offer-lapses) next. A lapse does the same. `offersStand: true` says so; in
+  older journals without it, the claim's end itself drops its holder's offers of food or water. `standing` says what became of the crop. A vacated owned plot is for actors to claim: it has no can or basket.
 - A fact that tends the claim also carries its `term` ([claims](claims.md)).
 - Only the holder allows. `uses` is sorted and deduplicated; empty `uses` revokes. `personaId` may be
   the actor id of a grower in the plant's space, which agrees only to uses in its

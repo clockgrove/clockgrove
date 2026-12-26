@@ -4,6 +4,7 @@ import type {
   EncodedPartitionCognition,
   EncodedScheduleItem,
   EncodedStateRow,
+  EncodedUtilityInput,
   EncodedWorldContinuation,
   InstalledVisitorPolicy,
   JournalExecuteRequest,
@@ -39,6 +40,7 @@ import {
   recordMetric,
   stateRowChanges,
   undoActionOf,
+  VISITOR_HOLDING,
   VISITOR_REPLY,
   VISITOR_WITHDRAW,
   VISITOR_WRITE,
@@ -48,6 +50,13 @@ import {
 } from "@clockgrove/application";
 import type { CommandId, EventEnvelope } from "@clockgrove/contracts";
 import { leastDue, nextStepAt, passesOrder, processDeadline } from "./place-deadline.js";
+import {
+  type CaptureMemory,
+  captureRowsJson,
+  chainCaptures,
+  followingCaptures,
+  forgetCapture,
+} from "./postgres-capture-chain.js";
 import { mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
 import {
@@ -65,6 +74,7 @@ import {
   writesVisitorEvidence,
 } from "./postgres-place-visitors.js";
 import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
+import { statementInParts } from "./postgres-statement-parts.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { joinsWorldCommandGroup, withClientTransaction } from "./postgres-transaction.js";
 import { namedDeskItem, placeBrought, readBringingItem } from "./postgres-visitors.js";
@@ -352,6 +362,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   readonly #open: PlaceConnection;
   /** The one client this journal was given, if it was given one rather than a way to connect. */
   readonly #client: PostgreSqlClient | undefined;
+  /** The last capture committed by a batch or by what ran alone, which the next is written against. */
+  readonly #captures: CaptureMemory = new Map();
   #memory: PlaceMemory | undefined;
   /** The memory each glance was taken of: a write that fails throws that memory away. */
   readonly #glanced = new WeakMap<PlaceGlance, PlaceMemory>();
@@ -624,12 +636,19 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       )
         return alone();
       if (memory.embeddedCognition) return alone();
+      // Recheck the memberships of standing visitors under the command lock.
+      if (memory.live.visitors.instructed?.()) return alone();
       // Whether everyone in a lift may raise the thing, or go where one leads, reads their roles,
       // which no place keeps in memory: they are read, and their memberships locked, with the lone act.
       if (visitorsJudged(request.command, memory.live.head.lifts, memory.live.visitors).length > 0)
         return alone();
       const passes = passesOrder(nextStepAt(memory.live.head.orders), request.command);
-      const asked = PlaceVisitors.asked(request, caller, visitorPolicy, passes);
+      const asked = PlaceVisitors.asked(
+        request,
+        caller,
+        visitorPolicy,
+        passes || (caller !== undefined && memory.clockPolicy.time === "play"),
+      );
       const learners = learning === undefined ? [] : dueLearners(memory.locked, learning.actorIds);
       const unread = learners.filter((actorId) => !memory.learned.has(actorId));
       if (evidence === undefined || unread.length > 0 || !memory.visitors.holds(asked)) {
@@ -975,9 +994,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   ): PlaceGlance | undefined {
     const memory = this.clockFacts(scope) && this.#memory;
     if (memory === undefined) return undefined;
-    const { live, visitors, headSequence, locked } = memory;
+    const { live, visitors, headSequence, locked, clockPolicy } = memory;
     const { revision, packContentHash } = locked;
-    const at = { headSequence, revision, packContentHash, brought: visitors.brought };
+    const at = { headSequence, revision, packContentHash, clockPolicy, brought: visitors.brought };
     const glance = glanceAt(live, at, visitor, seeds);
     if (glance !== undefined) this.#glanced.set(glance, memory);
     return glance;
@@ -1360,6 +1379,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
 
   /** Nothing of a batch committed: throw the memory away, and with it every act stepped on it. */
   #failed(error: unknown, first: JournalExecuteRequest, acts: readonly QueuedAct[]): void {
+    // The capture its rows were written against may be what this database does not hold.
+    if (this.#memory) forgetCapture(this.#memory.scope, this.#captures);
     this.forget();
     if ((error as { code?: unknown } | null)?.code === UNDEFINED_FUNCTION) this.#unbatched = true;
     if ((error as { code?: unknown } | null)?.code === "CG040") this.staleBatches += 1;
@@ -1404,11 +1425,14 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     let results: JournalExecuteResult[];
     try {
       await this.options.testHooks?.beforeWrite?.(live.map((act) => act.request.command.commandId));
-      // One statement, sent alone: its own transaction, holding every act of the batch.
+      // One statement, sent alone: its own transaction, holding every act of the batch. A batch too
+      // long for one statement sends its parts first, in the one transaction.
       // Counted on the act that leads it: every act's entry settles only after its answer.
       const { meter } = live[0]!.act;
+      const [acts, writes, captures, committed] = encodeBatch(memory.scope, live, this.#captures);
       const { rows } = await connect((client) =>
-        (meter?.(client) ?? client).query(
+        statementInParts(
+          meter?.(client) ?? client,
           `SELECT clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::jsonb, $4::json, $5::text) AS written`,
           [
             JSON.stringify({
@@ -1430,11 +1454,14 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
               routingEpoch: memory.routingEpoch.toString(),
               ...learnedFence(live),
             }),
-            ...encodeBatch(live),
+            acts,
+            writes,
+            captures,
             this.options.testHooks?.failBeforeCommit?.() ? "before-commit" : null,
           ],
         ),
       );
+      committed();
       results = storedAnswers(live, memory.written.headSequence, rows[0]);
     } catch (error) {
       this.#failed(error, first, live);
@@ -1584,7 +1611,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       this.forget();
       for (const step of dropped) step.reject(new PlaceBatchStaleError());
       try {
-        return await operation();
+        return await followingCaptures(this.#captures, operation);
       } catch (error) {
         if (kept !== undefined && this.#memory === undefined && keepOnThrow?.() === true)
           this.#memory = { ...kept, incarnation: this.#incarnation };
@@ -1671,15 +1698,18 @@ function learnedFence(acts: readonly QueuedAct[]) {
  * membership locked until the batch commits, so a later act need not ask again.
  */
 function encodeBatch(
+  place: PlaceScope,
   batch: readonly QueuedAct[],
-): readonly [acts: string, writes: string, captures: string] {
+  own: CaptureMemory,
+): readonly [acts: string, writes: string, captures: string, committed: () => void] {
   const checked = new Set<string>();
   const callers = new Map<string, number>();
   const rows = new Map<string, RowWrite>();
   const schedules = new Map<string, ScheduleWrite>();
   const acts: string[] = [];
   const dispatches: string[] = [];
-  const captures: string[] = [];
+  const captures: { commandId: string; captures: readonly EncodedUtilityInput[] }[] = [];
+  const owners = new Map<string, Readonly<{ by: number; decision_id: string }>>();
   const records: string[] = [];
   let last: Pick<WorldCommandAppend, "state" | "continuation"> | undefined;
   /** Acts that completed an occurrence: each retires expired schedule rows, as it would alone. */
@@ -1704,11 +1734,10 @@ function encodeBatch(
       command_id: commandId,
       decision_id: authorityDecision.authorityDecisionId,
     };
-    // Each capture's document is JSON text already, and goes in as it is.
-    for (const [draft_index, { document, hash }] of (append.utilityInputs ?? []).entries())
-      captures.push(
-        `{"by":${by},"command_id":${JSON.stringify(commandId)},"decision_id":${JSON.stringify(owner.decision_id)},"draft_index":${draft_index},"hash":"${hash}","document":${document}}`,
-      );
+    if (append.utilityInputs?.length) {
+      owners.set(commandId, { by, decision_id: owner.decision_id });
+      captures.push({ commandId, captures: append.utilityInputs });
+    }
     for (const record of [
       ...(append.cognitionReads ?? []),
       ...(fences.proposal === undefined ? [] : [proposalCitation(request, append)]),
@@ -1754,6 +1783,7 @@ function encodeBatch(
       });
     }
   }
+  const chain = chainCaptures(place, captures, own);
   const state = last?.state;
   const written = [...schedules.values()];
   const addressed = (kept: (row: RowWrite) => unknown) =>
@@ -1771,7 +1801,8 @@ function encodeBatch(
             },
           )}}`
     }}`,
-    `[${captures.join(",")}]`,
+    captureRowsJson(chain.rows, ({ command_id }) => owners.get(command_id)!),
+    chain.committed,
   ];
 }
 
@@ -2071,9 +2102,11 @@ function storedAnswers(
       // The caller's own copy of the JSON the receipt stores, a bigint as its digits.
       value: JSON.parse(encodeSchedules(append.stableResult ?? null)) as unknown,
       projectionDelta: append.projectionDelta ?? null,
-      // A visitor's answer never says who else sensed or heard the act.
+      // A visitor's answer never says who else sensed or heard the act, and none says who holds what.
       events:
-        fences.caller === undefined ? events : events.filter((event) => !isVisitorEvidence(event)),
+        fences.caller === undefined && !events.some(({ type }) => type === VISITOR_HOLDING)
+          ? events
+          : events.filter((event) => !isVisitorEvidence(event)),
     };
   });
 }

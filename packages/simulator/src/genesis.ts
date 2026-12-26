@@ -19,6 +19,7 @@ import {
   EnvironmentValidationError,
   ecologyDisagreement,
   environmentDisagreement,
+  hasCharacter,
   initialBoundaryExchanges,
   initialPlotClaims,
   initialPlots,
@@ -54,6 +55,8 @@ import {
   createDeterministicIdSource,
   createWorldSchedules,
   executeWorldKernel,
+  initialWorldElements,
+  locateSupports,
   serializeNamedRandomState,
   simulationTimeMs,
   TIMED_ACT_KINDS,
@@ -324,26 +327,51 @@ interface ScriptedSeeds {
 
 /** Facts read from the manifest and resources that the validated pack does not keep in order. */
 interface SourceFacts {
+  readonly fire: boolean;
+  readonly ties: Parameters<typeof initialWorldElements>[4];
+  readonly waters: Parameters<typeof initialWorldElements>[3];
   readonly scripted: ScriptedSeeds | undefined;
   readonly actorLoc: ReadonlyMap<string, string>;
+  readonly structure?: NonNullable<WorldState["structure"]>;
   /** What each character knows how to do as the world begins, by the visitor policy. */
   readonly known: ReadonlyMap<string, readonly string[]>;
 }
 
-/** Reads `knownBy` of the pack's visitor policy, which validation has already parsed. */
-function readKnown(
+/** Reads initial knowledge, supports and fire settings from the validated visitor policy. */
+function readVisitorFacts(
   policies: readonly { readonly path: string }[],
   resources: Record<string, Uint8Array>,
-): ReadonlyMap<string, readonly string[]> {
+): Pick<SourceFacts, "known" | "fire" | "structure" | "waters" | "ties"> {
+  let structure: WorldState["structure"];
+  let fire = false;
+  let ties: SourceFacts["ties"];
+  let waters: SourceFacts["waters"];
   const known = new Map<string, readonly string[]>();
   policies.forEach(({ path }, index) => {
     const policy = decodeResource(resources[path]!, path);
     if (!isRecord(policy) || policy.type !== VISITOR_POLICY_TYPE) return;
     const at = `manifest.policies[${index}]`;
-    for (const { id, knownBy = [] } of parseVisitorPolicy(policy, at).knowHow ?? [])
+    const visitor = parseVisitorPolicy(policy, at);
+    structure = visitor.game?.structure ?? structure;
+    fire = visitor.game?.fire === true;
+    ties = visitor.fastenings?.flatMap(({ id, on, to, fastened }) =>
+      "entityId" in on && to !== undefined ? [{ id, objectId: on.entityId, to, fastened }] : [],
+    );
+    waters = visitor.waters?.map(({ driver, ...body }) => ({
+      ...body,
+      phase: 0,
+      driver:
+        typeof driver === "string"
+          ? driver
+          : {
+              ...driver,
+              fastened: visitor.fastenings!.find((f) => f.id === driver.fasteningId)!.fastened,
+            },
+    }));
+    for (const { id, knownBy = [] } of visitor.knowHow ?? [])
       for (const who of knownBy) known.set(who, [...(known.get(who) ?? []), id].sort(compareUtf16));
   });
-  return known;
+  return { known, fire, waters, ties, ...(structure && { structure }) };
 }
 
 function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts {
@@ -404,7 +432,11 @@ function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts
     last = seedIndex;
   }
   if (last < 0)
-    return { scripted: undefined, actorLoc, known: readKnown(manifest.policies ?? [], resources) };
+    return {
+      scripted: undefined,
+      actorLoc,
+      ...readVisitorFacts(manifest.policies ?? [], resources),
+    };
   merged.sort((left, right) => compareUtf16(left.entry.ref, right.entry.ref));
   const state = {
     schemaVersion: SCRIPTED_COGNITION_VERSION,
@@ -428,7 +460,7 @@ function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts
       origins: merged.map((item) => ({ seed: item.seed, entry: item.index })),
     },
     actorLoc,
-    known: readKnown(manifest.policies ?? [], resources),
+    ...readVisitorFacts(manifest.policies ?? [], resources),
   };
 }
 
@@ -438,6 +470,21 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
   if (policy === null) return state;
   const epoch = state.simulationTime;
   const extras: Record<string, unknown> = {};
+  const elements = initialWorldElements(
+    {
+      entities: state.entities
+        .filter((entity) => !hasCharacter(entity))
+        .map(({ objectId }) => ({ id: objectId })),
+      facts: pack.facts ?? [],
+      elementClasses: pack.elementClasses ?? [],
+      ...(facts.fire && { game: { fire: true } }),
+    },
+    epoch,
+    policy.decisionIntervalMs,
+    facts.waters,
+    facts.ties,
+  );
+  if (elements) extras.elements = elements;
   if (policy.confrontations !== undefined) {
     extras.confrontations = policy.confrontations.map(({ id, playerId, residentId }) => ({
       id,
@@ -631,7 +678,15 @@ function initialState(pack: ValidatedWorldPack, ids: WorldIds, facts: SourceFact
     const knowHow = facts.known.get(entity.objectId);
     return knowHow ? { ...entity, knowHow } : entity;
   });
-  return withSections(pack, facts.known.size > 0 ? { ...state, entities } : state, facts);
+  return withSections(
+    pack,
+    locateSupports(state, {
+      ...state,
+      entities,
+      ...(facts.structure && { structure: facts.structure }),
+    }),
+    facts,
+  );
 }
 
 function entityState(pack: ValidatedWorldPack, ids: WorldIds): WorldState {

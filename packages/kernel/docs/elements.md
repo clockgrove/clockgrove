@@ -1,0 +1,92 @@
+# Material transitions
+
+The kernel's `elementRules` compiles material classes, sealed facts, capacities and the initial
+state. Only explicit fire opt-in lets dry fuel catch. An unsorted material has no absorption or
+burn rate. The [turn game](../../simulator/docs/private-game.md#fire-water-heat-and-cold)
+passes its placement, protection and damage checks to `stepElements` and keeps its turn timing.
+
+## World time
+
+`actOnElements` applies a validated hold or pour immediately. It does not advance the clock,
+spread fire or consume fuel. A pour fills available capacity first. The remainder spills, grouped
+by place and substance. Water poured onto fuel wets it and puts out an unsealed fire.
+
+`advanceElements` takes one world decision interval. The caller must stop at each deadline and
+supply the world at that instant, including any change of weather there. The transition returns
+nothing at other times. After a successful step the caller records the deadline as the new
+integration time. A bounded continuation resumes from that time.
+
+Positive rain intensity wets exposed things. In dry weather the world's bright light band dries
+and warms them, unless the temperature band is cold or freezing. Cold takes heat down one step
+toward cold, freezing one step toward frozen. Rain can coincide with cold. A container or a
+covered place shields its contents from the sky. The world ignores private game rain and sun
+facts. Standing water still acts in a covered place.
+
+Rain and immersion quench unsealed fires before heat spreads. A surviving fire heats its neighbours and can ignite a dry fuel in contact. A newly spread fire
+waits until the next interval to spread again. Tinder, cloth and wood burn through in one, two
+and three intervals, following the turn game's relative fuel lifetimes. The result lists ash,
+mass lost and any spilled contents. The caller owns placement, authorization and journal writes.
+
+## Living worlds
+
+Genesis compiles manifest facts and element classes for non-character objects. The visitor
+policy's explicit `game.fire` enables combustion. The physical header keeps the resulting
+rules, current readings, last integrated time and decision interval. Live places and PostgreSQL
+include the next exposure in the earliest wake even without actor schedules. A timed load includes those things and their
+containers. At each deadline, after weather and before decisions, a single `elements.changed`
+event records the new readings, spills and changes. The event advances the integration time
+even when the readings are steady. Replay needs no pack lookup.
+
+A carried fire uses the carrier's holder key when it has no setter. In a shared world each
+interval checks the setter and carrier against current ownership, including inherited claims,
+permissions and open rooms. An anonymous flame has nobody's permission. A protected source
+cannot spread or burn down while permission is withheld. Water can still extinguish it.
+
+## Visitor contact
+
+A joined visitor uses `visitor.commons` with an action of kind `pour` or `hold`. The
+`objectId` must be in hand. A pour takes an optional `into` (otherwise the ground).
+A hold takes a `targetId`. Both use reachable public handles. The world checks permission
+on both things and takes the flame from the actual light or a burning material. Each
+act defaults to the same ten seconds of play time as pickup. Its commons fact records
+the resolved contact and setter. Replay applies that contact without consuming an exposure.
+A sighted visitor's look gives `elements` readings for visible, individually named things
+in the room and in hand. It omits the setter and internal burn counters.
+
+## What reaches a witness
+
+An active, exposed material fire lights its room and the direct neighbours in
+`lights`, like a visitor's lamp. Contained flames do not light a room. Shallow
+or deep standing water counts as a flooded place even without tracked things.
+Spilling a measure does not change the water level.
+
+When a hold ignites fuel and at each `elements.changed` boundary the audience resolver checks fire at each
+source pose and water at the room origin. Firelight uses sight,
+the smell of smoke uses smell, and crackling and splashing use sound. Water is
+visible in lit rooms. A fire consumed during that interval still gives
+a final impression. Sound can cross an open exit at reduced detail. Each sense
+uses its own range, weather, occlusion, attention and access checks.
+
+Each actor gets at most one perception per event. Only full observations name
+cues. A visitor's look lists current `elementCues` and scene replay describes
+the event through the visitor's available senses. Without a perception policy
+a visitor senses fire through one open way as in the turn game, and hears
+splashing through one open way. No cue names a fuel, its owner or its setter.
+
+## Moving water
+
+Genesis keeps [water marks](../../world-pack-sdk/docs/waters.md) and the initial
+sluice setting with the material rules. Each exposure advances a counter per
+body. At its boundary sample the new weather or current latch before applying
+immersion. The interval event records every resulting ordinal in declaration
+order. Replay advances the counters and restores depth from those readings.
+
+A loose wood or wax object rides at the current mark with its contents.
+Immovable physics or a fastened tie from any part of the load to something
+outside it keeps the load down. A tie inside the load does not. Its
+own mass in grams is its cargo allowance. Without a known mass it supports
+only an empty load. Unweighed cargo or unconverted measures sink it.
+Carrying or putting it down changes its height immediately. Existing movement
+and ownership checks still apply. Immersion takes precedence over sunshine.
+Bodies receive no new harm. Above a way's last open mark both faces close
+until the water recedes.

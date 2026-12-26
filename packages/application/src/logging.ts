@@ -152,6 +152,7 @@ export type RuntimeResponseCode =
   | "owner_mailbox_full"
   | "owner_mailbox_expired"
   | "owner_mailbox_timeout"
+  | "place_overloaded"
   | "inspector_unavailable"
   | "durable_state_corrupt"
   | "noop_command_failed"

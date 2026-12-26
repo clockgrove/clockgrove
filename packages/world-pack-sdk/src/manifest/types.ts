@@ -283,6 +283,8 @@ export interface ValidatedWorldPack {
   readonly cueBindings?: readonly CueBinding[];
   readonly randomStreams: readonly RandomStreamEntry[];
   readonly expectedSeedProjectionHash: string;
+  /** World time after seeding and before the visitor arrives. */
+  readonly openingRun?: { readonly durationMs: bigint };
   readonly clockPolicy: ClockPolicy;
   readonly spaces: readonly SpaceEntry[];
   /** Domain rule definitions sorted by id then version. */

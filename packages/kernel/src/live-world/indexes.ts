@@ -24,6 +24,10 @@ const PLACE_INDEXES = Object.freeze({
   room: { table: "visitor", field: (item) => item.spaceId ?? undefined },
   /** Visitors by the player they are. */
   player: { table: "visitor", field: (item) => item.principalId },
+  instructed: {
+    table: "visitor",
+    field: (item) => (record(item.standing)?.instruction ? "active" : undefined),
+  },
   /** Every visitor, under the one value `"visitor"`. */
   visitor: { table: "visitor", field: () => "visitor" },
   /** Things by the space they are in. */

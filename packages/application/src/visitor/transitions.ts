@@ -5,6 +5,7 @@ import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 
 type WitnessedVisit = VisitorTransition & {
+  readonly playerNeeds?: true;
   readonly arrivals: readonly string[];
   readonly departures: readonly string[];
 };
@@ -55,7 +56,14 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
   const arrivals = witnessIds(payload.arrivals);
   const departures = witnessIds(payload.departures);
   if (payload.kind === "joined" && departures.length === 0)
-    return { kind: "joined", spaceId, arrivals, departures };
+    return {
+      kind: "joined",
+      spaceId,
+      arrivals,
+      departures,
+      ...("playerNeeds" in payload &&
+        payload.playerNeeds === true && { playerNeeds: true as const }),
+    };
   if (payload.kind === "left" && arrivals.length === 0 && Object.keys(payload).length === 4)
     return { kind: "left", spaceId, arrivals, departures };
   if (

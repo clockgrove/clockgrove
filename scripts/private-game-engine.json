@@ -464,9 +464,6 @@
       "ExpeditionState.won"
     ]
   },
-  "packages/simulator/src/fastenings.ts": {
-    "fields": ["Brace.exit", "Brace.objectId", "Brace.spaceId"]
-  },
   "packages/simulator/src/hints.ts": {
     "fields": ["Hint.cost", "Hint.level", "Hint.text", "HintVerdict.key", "HintVerdict.reveals"]
   },
@@ -979,7 +976,6 @@
       "Turn.witnessed"
     ]
   },
-  "packages/simulator/src/structures.ts": {},
   "packages/simulator/src/walkthrough.ts": {},
   "packages/simulator/src/word.ts": {
     "acts": ["fetch", "forgive", "guard", "question", "refuse", "warn"]

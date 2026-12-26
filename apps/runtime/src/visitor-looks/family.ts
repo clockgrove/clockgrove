@@ -29,7 +29,9 @@ export interface LookReads {}
 
 type View = ReturnType<typeof lookAsVisitor>;
 
-export type VisitorLook = View & { readonly [Field in keyof LookFields]?: LookFields[Field] };
+export type VisitorLook = View & {
+  readonly [Field in keyof LookFields]?: LookFields[Field];
+};
 
 /** A visitor as others see them. */
 export interface PublicVisitor {
@@ -55,6 +57,7 @@ export interface MapSight {
 
 /** What the visitor sees by: the map as it is to them, where they stand, hold and have found. */
 export interface Sight extends Standing {
+  readonly act: import("@clockgrove/domain").StandingAct | undefined;
   readonly policy: VisitorMap;
   readonly possessions: PlaceGlance["view"]["possessions"];
   /** The other visitors standing where they are. */
@@ -83,6 +86,8 @@ export interface Look extends Read {
   readonly guest: boolean;
   /** The looker was invited only to watch. */
   readonly watching: boolean;
+  /** The clock policy the place runs by; undefined for one that has none yet. */
+  readonly clockPolicy: PlaceGlance["clockPolicy"];
 }
 
 /** What a family's own read is answered from. */

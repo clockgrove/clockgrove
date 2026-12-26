@@ -159,7 +159,8 @@ export function thingsInside(
 
 /**
  * The IDs of the transfers among `events` that settled a trade, which both sides agreed to: the two
- * its `trade.settled` follows in the same command (`packages/domain/src/trades.ts`).
+ * its `trade.settled` follows in the same command. Only a journal from before a settlement held all that
+ * moved has such transfers (`packages/domain/src/trades.ts`).
  */
 export function agreedTransfers(
   events: readonly {

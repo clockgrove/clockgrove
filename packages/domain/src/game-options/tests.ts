@@ -1,0 +1,216 @@
+import { z } from "zod";
+import {
+  type GameOption,
+  type GamePerson,
+  id,
+  MAX_GAME_TESTS,
+  person,
+  personOf,
+  samePerson,
+} from "../game-option.js";
+import type { GameDeclaration, GamesState } from "../games.js";
+/** How a test of skill went, as the player's own client says. No other result can be claimed. */
+// package-export
+export const TRY_RESULTS = ["good", "fair", "poor"] as const;
+// package-export
+export type TryResult = (typeof TRY_RESULTS)[number];
+
+/** A visitor's own act a test of skill can cover, and one they did, in the same words. */
+// package-export
+export type TestedAct =
+  | { readonly kind: "moved"; readonly spaceId: string }
+  | { readonly kind: "pickup" | "drop"; readonly objectId: string }
+  | { readonly kind: "put"; readonly objectId: string; readonly containerId: string }
+  | { readonly kind: "use"; readonly use: string; readonly targetId: string }
+  | { readonly kind: "sensed"; readonly sense: string };
+
+/** What a claimed result may cause: whether the act happens, and the words the player is told. */
+// package-export
+export interface TryOutcome {
+  readonly happens: boolean;
+  readonly words: string;
+}
+
+/** A test of skill: the act it covers, what the player does, and the range of what a claim causes. */
+// package-export
+export type GameTest = Readonly<Record<TryResult, TryOutcome>> & {
+  readonly id: string;
+  readonly act: TestedAct;
+  readonly does: string;
+};
+
+declare module "../games.js" {
+  interface GameDeclaration {
+    /** What its players' clients may settle; only in a game that players start and invite others to. */
+    readonly tests?: readonly GameTest[];
+  }
+  interface GameOptionFacts {
+    tests: {
+      readonly action: "game-try";
+      readonly test: string;
+      readonly result: TryResult;
+      /** Whether the act took place, as the pack has it for this result. */
+      readonly happens: boolean;
+      readonly source: "client";
+    };
+  }
+}
+const CODE = "INVALID_POLICY";
+export const option: GameOption = {
+  keys: ["tests"],
+  reader({ isRecord, record, space, thing, oneOf, fail, told, text, each, distinct }) {
+    function testedAct(input: unknown, at: string): TestedAct {
+      const kind = isRecord(input) ? input.kind : undefined;
+      const fields = (...needed: string[]) => record(input, at, ["kind", ...needed]);
+      switch (kind) {
+        case "moved":
+          return { kind, spaceId: space(fields("spaceId").spaceId, `${at}.spaceId`) };
+        case "pickup":
+        case "drop":
+          return { kind, objectId: thing(fields("objectId").objectId, `${at}.objectId`) };
+        case "put": {
+          const raw = fields("objectId", "containerId");
+          return {
+            kind,
+            objectId: thing(raw.objectId, `${at}.objectId`),
+            containerId: thing(raw.containerId, `${at}.containerId`),
+          };
+        }
+        case "use": {
+          const raw = fields("use", "targetId");
+          return {
+            kind,
+            use: oneOf(raw.use, `${at}.use`, ["strike", "open", "pry", "consume"]),
+            targetId: thing(raw.targetId, `${at}.targetId`),
+          };
+        }
+        case "sensed": {
+          const senses = ["listen", "touch", "light", "extinguish"] as const;
+          return { kind, sense: oneOf(fields("sense").sense, `${at}.sense`, senses) };
+        }
+        default:
+          return fail(CODE, `${at}.kind`, "expected a visitor's own act");
+      }
+    }
+
+    function test(input: unknown, at: string): GameTest {
+      const raw = record(input, at, ["id", "act", "does", ...TRY_RESULTS]);
+      const outcome = (result: (typeof TRY_RESULTS)[number]) => {
+        const { happens, words } = record(raw[result], `${at}.${result}`, ["happens", "words"]);
+        if (typeof happens !== "boolean")
+          return fail(CODE, `${at}.${result}.happens`, "expected a boolean");
+        return { happens, words: told(words, `${at}.${result}.words`) };
+      };
+      const fair = outcome("fair");
+      // A player whose client runs no test sends the act plainly, which is as good as a fair try.
+      if (!fair.happens) fail(CODE, `${at}.fair.happens`, "a fair try must let the act happen");
+      return {
+        id: text(raw.id, `${at}.id`, CODE),
+        act: testedAct(raw.act, `${at}.act`),
+        does: told(raw.does, `${at}.does`),
+        good: outcome("good"),
+        fair,
+        poor: outcome("poor"),
+      };
+    }
+
+    return ({ raw, at }, { start }) => {
+      const tests =
+        raw.tests === undefined ? undefined : each(raw.tests, `${at}.tests`, MAX_GAME_TESTS, test);
+      if (tests) {
+        // Only then did everyone in the game start it or come by a player's invitation.
+        if (start.on !== "players")
+          fail(CODE, `${at}.tests`, "expected a game that players start and invite others to");
+        distinct(
+          tests.map(({ id }) => id),
+          `${at}.tests`,
+        );
+        distinct(
+          tests.map(({ act }) => JSON.stringify(act)),
+          `${at}.tests`,
+        );
+      }
+
+      return tests ? { tests } : {};
+    };
+  },
+  facts: [
+    {
+      schema: z.strictObject({
+        action: z.literal("game-try"),
+        ...person,
+        test: id,
+        result: z.enum(TRY_RESULTS),
+        happens: z.boolean(),
+        source: z.literal("client"),
+      }),
+      // The journal alone keeps the claim. Its consequences are the events beside it.
+      apply: ({ games }) => games,
+      receipt(fact) {
+        if (fact.action !== "game-try") throw new Error("expected a game try");
+        const { test, result, happens, source } = fact;
+        return { test, result, happens, source };
+      },
+    },
+  ],
+};
+/** What a player's client says of a try: the game it is part of, and how the test of skill went. */
+// package-export
+export interface VisitorClaim {
+  readonly gameId: string;
+  readonly result: string;
+}
+
+const no = (code: string, reason: string) => ({ ok: false, code, reason }) as const;
+
+/** Whether two acts are the same one, whatever order their fields are in. */
+const sameAct = (one: TestedAct, two: TestedAct) => {
+  const [these, those] = [Object.entries(one), new Map(Object.entries(two))];
+  return these.length === those.size && these.every(([name, value]) => those.get(name) === value);
+};
+
+/**
+ * What a claim may cause in the game it names, by one rule in every world. `judged` is the act as the
+ * world's rules allow it, asked only of someone who plays a game that takes claims: the claim picks one of
+ * the results the pack declared for that act, and never does what the rules refuse.
+ */
+// package-export
+export function decideTry<Refused>(
+  declared: readonly GameDeclaration[] | undefined,
+  games: GamesState | undefined,
+  who: GamePerson,
+  { gameId, result: claimed }: VisitorClaim,
+  judged: () => { readonly done: TestedAct | undefined } | { readonly refused: Refused },
+) {
+  const open = games?.open.find((game) => game.gameId === gameId);
+  const game = declared?.find(({ id }) => id === open?.game);
+  if (!open || !game) return no("unknown-game", "There is no such game being played.");
+  if (!open.players.some((player) => player.status === "playing" && samePerson(player, who)))
+    return no("not-playing", "You are not playing this game.");
+  const untested = no("no-skill-test", "No test of skill covers this act.");
+  // Whoever is in a game that players start began it or was invited to it.
+  if (!game.tests?.length || game.start.on !== "players") return untested;
+  if (open.since === undefined) return no("not-begun", "This game has not begun.");
+  const result = TRY_RESULTS.find((known) => known === claimed);
+  if (!result)
+    return no("unknown-skill-result", "A test of skill went good, fair or poor, and no other way.");
+  const act = judged();
+  if ("refused" in act) return { ok: false, refused: act.refused } as const;
+  const { done } = act;
+  const test: GameTest | undefined = done && game.tests.find((one) => sameAct(one.act, done));
+  if (!test) return untested;
+  const { happens, words } = test[result];
+  return {
+    ok: true,
+    words,
+    fact: {
+      action: "game-try",
+      ...personOf(who),
+      gameId,
+      test: test.id,
+      result,
+      happens,
+      source: "client",
+    },
+  } as const;
+}

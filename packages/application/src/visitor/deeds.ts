@@ -17,6 +17,7 @@ import {
 } from "@clockgrove/kernel";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, type VisitorAct, withPerceptions } from "./act.js";
+import { beforeDamage } from "./damage.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY } from "./events.js";
 import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
 
@@ -325,6 +326,7 @@ export function perceiveDeeds(
     readonly targetId: string;
     readonly spaceId: string;
   },
+  clash = false,
 ): PerceiveRecorded {
   const doerId = (payload as { readonly asked?: string }).asked ?? attribution?.personaId;
   if (doerId === undefined && deeds.length > 0)
@@ -338,8 +340,9 @@ export function perceiveDeeds(
         commandId,
         deeds: deeds.map(({ lit: _lit, partOf: _of, ...deed }) => ({ ...deed, doerId: doerId! })),
         // One act is done in one light.
-        lit: did?.lit === true || deeds.some(({ lit }) => lit),
-        audible: where.type === undefined,
+        clash,
+        lit: clash || did?.lit === true || deeds.some(({ lit }) => lit),
+        audible: clash || where.type === undefined,
       },
       policy,
       options,
@@ -349,11 +352,21 @@ export function perceiveDeeds(
 /** What a recorded move or change of amounts did, seen by those with the light to see them. */
 export function recoverActs(event: RecordedVisitorEvent): PerceiveRecorded | undefined {
   const acts = event.payload as RecordedActs;
-  const { action, fact } = event.payload as {
+  const { action, fact, prior } = event.payload as {
+    readonly prior?: readonly unknown[];
     /** What a move moved. */
     readonly action?: { readonly objectId: string };
     readonly fact?: VisitorAmountFact;
   };
+  if (fact?.clash && fact.action === "amounts") {
+    const { spaceId, left } = fact.clash;
+    return perceiveDeeds(
+      event,
+      {},
+      { type: VISITOR_COMMONS, spaceId, targetId: left.objectId },
+      true,
+    );
+  }
   if (!acts.deeds && !acts.did) return undefined;
   const change = fact?.changes[0];
   // What went in with another, or was used up, may be gone: it was done at what it went into.
@@ -364,6 +377,8 @@ export function recoverActs(event: RecordedVisitorEvent): PerceiveRecorded | und
         ? change.payload.made.objectId
         : action?.objectId;
   return (state, policy, options) => {
+    // The owner can see the return even when the thing breaks on impact.
+    if (prior) state = beforeDamage(state, { prior });
     const spaceId = state.entities.find(({ objectId }) => objectId === targetId)?.spaceId;
     if (targetId === undefined || spaceId === undefined) return undefined;
     const type: typeof VISITOR_COMMONS | typeof VISITOR_MOBILITY =
@@ -433,13 +448,13 @@ export function perceiveUse(
     perceiveVisitorUse(state, { commandId, eventId, targetId, spaceId }, policy, options);
 }
 
-/** The committed use `append` begins with, as the residents about it perceived it. */
+/** The committed use in `append`, as the residents about it perceived it. */
 export function perceivingUse(
   act: VisitorAct,
   append: WorldCommandAppend,
   state: WorldState,
 ): WorldCommandAppend {
-  const [event] = append.events;
+  const event = append.events.find(({ eventId }) => eventId === act.eventId);
   if (!event) return append;
   const recorded = { ...event, commandId: act.commandId, attribution: act.attribution };
   const perceive = perceiveUse(recorded, event.payload as Parameters<typeof perceiveUse>[1]);

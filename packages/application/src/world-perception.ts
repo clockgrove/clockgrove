@@ -30,7 +30,6 @@ import {
   reviseWorldRelationships,
   type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
-
 import {
   type BeliefCheckSubject,
   beliefCheckSubject,
@@ -38,6 +37,7 @@ import {
 } from "./belief-check-shadow.js";
 import { decodeCanonicalNode } from "./canonical-node.js";
 import { WORLD_KERNEL_EVENT_TYPES } from "./event-registry.js";
+import { openingEvidence, openingRecord } from "./opening-cognition.js";
 import type { PhysicalPartitionReplayPorts } from "./partition-replay.js";
 import { replayToSequence } from "./partition-replay.js";
 import { plainValue } from "./partition-state.js";
@@ -136,6 +136,13 @@ export interface PerceptionReplayBaseline {
 
 export type PerceptionReplayPorts = PhysicalPartitionReplayPorts &
   PartitionSnapshotPorts & {
+    readonly birth: PhysicalPartitionReplayPorts["birth"] & {
+      readOpening?(input: {
+        authorization: RuntimeAuthorizationContext;
+        worldId: string;
+        timelineId: string;
+      }): Promise<string | undefined>;
+    };
     readonly guideReadings?: NonNullable<PerceptionStorePort["guideReadings"]>;
     /**
      * What consolidation recorded of beliefs on the scope's own timeline, in each actor's stream
@@ -511,13 +518,23 @@ export async function rebuildActorCognition(
     (await replayToSequence(authorization, scope, 0n, committed.packContentHash, ports));
   const foldScope = { worldId: scope.worldId, timelineId: scope.timelineId };
   const relating = relationships?.relationships === true ? relationships : undefined;
-  const inherited = baseline?.drafts ?? [];
+  const opening =
+    baseline === undefined
+      ? await ports.birth.readOpening?.({
+          authorization,
+          worldId: scope.worldId,
+          timelineId: scope.timelineId,
+        })
+      : undefined;
+  const inherited =
+    baseline?.drafts ??
+    (opening === undefined ? [] : openingEvidence(openingRecord(opening), scope).drafts);
   const drafts = inherited.filter((draft) => draft.actorId === actorId);
   const seen = new Set(drafts.map((draft) => draft.eventId));
   const history: BeliefHistoryRevision[] = inherited
     .filter((draft) => draft.type === "BeliefRevised")
     .map((draft) => ({
-      timelineId: baseline!.parentTimelineId,
+      timelineId: baseline?.parentTimelineId ?? scope.timelineId,
       payload: decodeBeliefRevised(draft.payload),
     }));
   const relationshipHistory = relationshipDraftHistory(
@@ -547,10 +564,12 @@ export async function rebuildActorCognition(
     baseline === undefined
       ? physicalSources(await ports.events.readPartition(partition, { from, to }))
       : await baseline.sources(from, to);
+  const inheritedIds = new Set(inherited.map((draft) => draft.eventId));
   const maintenance = new Map<string | null, CognitiveEventDraft[]>();
   if (beliefs !== undefined)
     for (const { after, draft } of (await ports.beliefMaintenance?.(authorization, scope)) ?? [])
-      maintenance.set(after, [...(maintenance.get(after) ?? []), draft]);
+      if (!inheritedIds.has(draft.eventId))
+        maintenance.set(after, [...(maintenance.get(after) ?? []), draft]);
   const keep = (draft: CognitiveEventDraft): void => {
     if (draft.actorId !== actorId || seen.has(draft.eventId)) return;
     seen.add(draft.eventId);
@@ -563,6 +582,7 @@ export async function rebuildActorCognition(
     }
   };
   maintain(null);
+  for (const { eventId } of inherited) maintain(eventId);
   const readBeliefs = new Set<string>();
   const readKey = ({ actorId, beliefId }: BeliefHistoryKey) => beliefId ?? `all of ${actorId}`;
   const readRelationships = new Set<string>();

@@ -1,27 +1,12 @@
+import { PART_KINDS, STRUCTURE_PARTS, type StructurePart } from "@clockgrove/domain";
+
+export { PART_KINDS, type PartKind, STRUCTURE_PARTS, type StructurePart } from "@clockgrove/domain";
+
 import { fail } from "../../errors.js";
 import { exact, nonNegativeInteger, text } from "../../validation/shape.js";
 import type { VisitorPolicy } from "../../visitor-policy.js";
 import { code } from "../parsing.js";
 import type { GameSubject } from "../subject.js";
-
-/** The kinds of part a structure is built of. */
-export const PART_KINDS = ["post", "beam", "panel", "floor", "door"] as const;
-export type PartKind = (typeof PART_KINDS)[number];
-
-/** Decision (#1959): "a few dozen parts", with room for a 40-part building. */
-export const STRUCTURE_PARTS = 64;
-
-/** One part of a structure: a visitor-policy thing, what holds it up and what it bears. */
-export interface StructurePart {
-  readonly id: string;
-  readonly part: PartKind;
-  /** The parts that carry its weight; none, it stands on the ground. */
-  readonly restsOn: readonly string[];
-  /** The parts it hangs from when nothing it rests on still stands. */
-  readonly joinedTo: readonly string[];
-  /** The load in grams it bears on top of its own mass. */
-  readonly bears: number;
-}
 
 declare module "../subject.js" {
   interface PrivateGameRules {

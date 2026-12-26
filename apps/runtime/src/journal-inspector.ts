@@ -17,6 +17,7 @@ import {
   replayToSequence,
   shownWithout,
   snapshotCompatibility,
+  WORLD_GENESIS_CREATED,
 } from "@clockgrove/application";
 import { ContractDecodeError, decodeBrowserScope, type PrincipalId } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -34,6 +35,7 @@ import {
 } from "@clockgrove/persistence";
 import { replayHistory } from "./history-replay.js";
 import { assertIdLengths, INSPECT_GRANT } from "./inspector.js";
+import { openingCauses } from "./opening-causes.js";
 import type { RuntimeScope } from "./types.js";
 import { assertWorldCommandContext, worldAuthorization } from "./world-commands.js";
 
@@ -94,6 +96,7 @@ export type JournalReplay =
 export interface JournalPage {
   readonly schemaVersion: 1;
   readonly journalHead: string;
+  readonly opening?: readonly import("@clockgrove/contracts").OpeningCause[];
   /** Newest first: every event of one window of partition positions the caller may read. */
   readonly events: readonly JournalEventRow[];
   /** The cursor of the next older window, or null at the start of the journal. */
@@ -214,10 +217,14 @@ export class PostgreSqlJournalInspector {
               placement,
               cut,
             );
+      const birth = window.events.some((e) => e.type === WORLD_GENESIS_CREATED)
+        ? await openingCauses(this.client, authorization, input.scope)
+        : undefined;
       reasonCode = "served";
       return {
         schemaVersion: 1,
         journalHead: head.toString(),
+        ...(birth && { opening: birth.opening }),
         events: window.events.map((event) => ({
           eventId: event.eventId,
           type: event.type,

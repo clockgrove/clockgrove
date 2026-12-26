@@ -79,7 +79,9 @@ an undo line. An undo puts the first image after the point back. Rows a taken-ba
 record move whole to `taken_back_rows`.
 
 - State, visitors and the clock: `partition_states`, `partition_state_rows`, `partition_cognition`.
-  Visitors, what they hold and games are in the state.
+  Visitors, their standing instructions, what they hold, private pieces and the decks they came from, offers and
+  trades, stances and closed subjects, pursuits, clashes, and games with the accounts given in them are in the
+  state. How far each player's own time has got is in the clock.
 - Schedules: `partition_schedules`.
 - Beliefs and memories: `cognitive_events`, `cognitive_search`, `cognitive_embeddings`, `actor_beliefs`,
   `actor_relationships`, `consolidation_jobs`, `consolidation_wake_inputs`, `graph_nodes`,
@@ -119,6 +121,12 @@ said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fiber
 `artifact_tombstones`, `ingestion_requests`, `ingestion_events`, `ingestion_chunks`,
 `ingestion_deletions`, `embedding_routes`, `embedding_sweeps`. Deleting media ends undo to before the
 deletion, so nothing erased comes back.
+
+What a player wrote for later worlds at a [game's ending](../../packages/domain/docs/game-carryover.md):
+`game_writings`. It left this world when it was written, worlds born since hold their own copies, and its
+town's moderators may be reading it. An ending taken back takes no new writing. When the players reach an
+ending again and write once more, the new writing takes the old one's place among the recent ones, so undoing
+and writing again never crowds out what others left.
 
 **Stays: people and operators.** `world_memberships`, `member_news`, `actor_mutes`, `actor_mute_changes`,
 `moderation_cases`, `moderation_case_audit`, `moderation_case_evidence`, `moderation_case_grants`,

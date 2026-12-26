@@ -23,7 +23,7 @@ asked is its own deed.
 | `returned` | put another's thing back with that other |
 
 A thing is whose its [ownership](../../domain/docs/ownership.md) says, a part whose the whole was. A loose thing nobody owns
-makes [no deed](visitor-acts.md), nor does an act on one's own thing, either transfer of a settled trade, or moving or
+makes [no deed](visitor-acts.md), nor does an act on one's own thing, a settled trade, or moving or
 setting down what the doer already had on it. Putting a thing in what the doer carries is taking it.
 What goes along inside a moved thing, or is used up with another to
 [make something](../../domain/docs/amounts.md), is a deed of its own whose ID also hashes the

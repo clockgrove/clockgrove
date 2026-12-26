@@ -14,7 +14,7 @@ name, effect class, required runtime grant and exact input parser.
 | --------------- | --------------- | ------------------------ | ------------------------------------ |
 | `inspect`       | `read`          | `runtime:world-observe`  | none                                 |
 | `why`           | `read`          | `runtime:world-observe`  | `commandId`                          |
-| `world.command` | `world_command` | `runtime:world-command` and the world's declaration | `type` and command-specific fields; normally 1–4 identifiers (`objectId` and `kind` for an offer) |
+| `world.command` | `world_command` | `runtime:world-command` and the world's declaration | `type` and command-specific fields; 1–4 identifiers (an offer's `objectId`, `kind`); more for [`trade.offer`](../../packages/domain/docs/trades.md#commands-and-events) |
 | `delivery.request` | `external-write` | Authorized proactive activation only; current `runtime:world-command` and delivery authority | `urgency`, `quietHoursBehavior` |
 | `subscription.create` | `actor-write` | `runtime:world-command` | `eventType` (1–256 bytes), `input` (1–1,024 bytes) |
 | `subscription.revoke` | `actor-write` | `runtime:world-command` | `subscriptionId` |

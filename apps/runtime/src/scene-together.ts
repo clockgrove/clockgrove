@@ -49,7 +49,14 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 export function describeTogether(
   { type, payload }: Together,
   { personaId, spaceId, nameOf, knowHow, here }: Onlooker,
-): { readonly text: string; readonly modality: "sight" | "social" } | undefined {
+):
+  | {
+      readonly text: string;
+      readonly modality: "sight" | "social";
+      /** Everyone the line names but whoever reads it. */
+      readonly people: readonly Holder[];
+    }
+  | undefined {
   const self = personaHolder(personaId);
   const isSelf = (one: Holder) => sameHolder(one, self);
   const name = (one: Holder) =>
@@ -61,42 +68,56 @@ export function describeTogether(
   // Whoever reads it comes first of them all.
   const all = (people: readonly Holder[]) =>
     listed([...people.filter(isSelf), ...people.filter((one) => !isSelf(one))].map(name));
-  const seen = (text: string) => ({ text: sentence(text), modality: "sight" }) as const;
-  const told = (text: string) => ({ text: sentence(text), modality: "social" }) as const;
+  const line =
+    (modality: "sight" | "social") =>
+    (text: string, ...named: readonly Holder[]) => ({
+      text: sentence(text),
+      modality,
+      people: named.filter((one) => !isSelf(one)),
+    });
+  const seen = line("sight");
+  const told = line("social");
   if (type === "person.learned") {
     const { person, knowHow: id, by } = payload;
     return isSelf(person) && by.kind === "taught"
-      ? told(`${name(by.teacher)} teaches you ${knowHow(id) ?? id}.`)
+      ? told(`${name(by.teacher)} teaches you ${knowHow(id) ?? id}.`, by.teacher)
       : undefined;
   }
   const thing = nameOf(payload.objectId) ?? "something";
   switch (type) {
     case "lift.asked":
       return isSelf(payload.person)
-        ? told(`${name(payload.by)} asks you to help lift ${thing}. You can accept or decline.`)
+        ? told(
+            `${name(payload.by)} asks you to help lift ${thing}. You can accept or decline.`,
+            payload.by,
+          )
         : undefined;
     case "lift.answered":
       return payload.others.some(isSelf)
         ? told(
             `${name(payload.person)} ${payload.agreed ? "agrees to" : "will not"} help lift ${thing}.`,
+            payload.person,
           )
         : undefined;
     case "lift.raised":
       return here(payload.objectId)
-        ? seen(`${all(payload.bearers)} lift ${thing} together.`)
+        ? seen(`${all(payload.bearers)} lift ${thing} together.`, ...payload.bearers)
         : undefined;
     case "lift.set-down":
       return here(payload.objectId)
         ? seen(
             `${name(payload.by)} ${isSelf(payload.by) ? "let" : "lets"} go of ${thing}, and ${all(payload.bearers)} set it down.`,
+            payload.by,
+            ...payload.bearers,
           )
         : undefined;
     case "lift.carried": {
       const who = `${all(payload.bearers)} carry ${thing}`;
-      if (payload.bearers.some(isSelf)) return seen(`${who} through the way ${payload.exit}.`);
-      if (payload.spaceId === spaceId) return seen(`${who} in together.`);
+      if (payload.bearers.some(isSelf))
+        return seen(`${who} through the way ${payload.exit}.`, ...payload.bearers);
+      if (payload.spaceId === spaceId) return seen(`${who} in together.`, ...payload.bearers);
       return payload.fromSpaceId === spaceId
-        ? seen(`${who} out together, by the way ${payload.exit}.`)
+        ? seen(`${who} out together, by the way ${payload.exit}.`, ...payload.bearers)
         : undefined;
     }
   }

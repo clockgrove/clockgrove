@@ -7,17 +7,10 @@ const WORK_EVENT_TYPES: Readonly<Record<WorkActionKind, readonly string[]>> = Ob
   "harvest-plot": ["resource.transferred", "plot.seeds-gathered", "claim.tended"],
   "plant-plot": ["growth.integrated", "plot.planted", "claim.tended"],
   "store-food": ["resource.transferred"],
-  trade: [
-    "resource.transferred",
-    "trade.settled",
-    "trade.declined",
-    "trade.offered",
-    "trade.withdrawn",
-  ],
+  trade: ["trade.settled", "trade.declined", "trade.offered", "trade.withdrawn"],
   "water-plot": ["growth.integrated", "plot.watered", "claim.tended"],
 });
-/** The most events one act of work journals: a settled trade's two transfers and its settlement, or a
- * harvest's transfer, seed and tending. */
+/** The most events one act of work journals: a harvest's transfer, seed and tending. */
 export const MAX_WORK_EVENTS = 3;
 /**
  * Whether an event is an act of the work its actor has just selected, at the same instant: of a
@@ -37,7 +30,7 @@ export function isWorkEvent(events: readonly WorldEvent[], index: number): boole
     return false;
   const { kind, targetObjectId } = chosen.payload.action;
   if (!isWorkAction(kind) || !WORK_EVENT_TYPES[kind].includes(event.type)) return false;
-  if (event.type !== "resource.transferred" || kind === "trade") return true;
+  if (event.type !== "resource.transferred") return true;
   const { fromObjectId, toObjectId } = event.payload;
   return (kind === "store-food" ? toObjectId : fromObjectId) === targetObjectId;
 }

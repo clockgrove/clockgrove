@@ -1,17 +1,23 @@
 import {
   ABANDONED,
+  type AccountEvidence,
   AGREED,
   applyGameFact,
   entityIsActive,
   GAVE_UP,
   type GameCondition,
   type GameDeclaration,
+  type GameEnding,
   type GameFact,
+  type GameOptionAction,
   type GameOutcome,
   type GamePerson,
   type GamePlayer,
   type GamesState,
   type GameTable,
+  gameActs,
+  gameOptions,
+  gameStarting,
   gameTableKey,
   MAX_GAME_INVITED,
   type OpenGame,
@@ -29,9 +35,18 @@ declare module "../family.js" {
 
 /** What a player does about a game, beside playing it. */
 export type GameAction =
-  | { readonly kind: "game-start"; readonly game: string }
-  | { readonly kind: "game-invite"; readonly gameId: string; readonly personaId: string }
+  | GameOptionAction
+  | { readonly kind: "game-start"; readonly sideId?: string; readonly game: string }
+  | {
+      readonly kind: "game-invite";
+      readonly sideId?: string;
+      readonly gameId: string;
+      readonly personaId: string;
+    }
   | { readonly kind: "game-join" | "game-give-up" | "game-agree"; readonly gameId: string };
+
+const isOptionAction = (action: GameAction): action is GameOptionAction =>
+  gameActs.some((act) => act.kind === action.kind);
 
 /** The world as a game's conditions read it. */
 export interface GameWorld {
@@ -43,12 +58,18 @@ export interface GameWorld {
   readonly holds: (personaId: string, thing: string) => boolean;
   /** What the player's client claimed of the act that left the world so, when it claimed anything. */
   readonly tried?: GameTry;
+  /** Deals what these games call for, once every start is settled, and finds what each player holds. */
+  readonly dealt?: (games: GamesState | undefined) => PiecesOf;
 }
 
 export type GameTry = Extract<GameFact, { readonly action: "game-try" }>;
 
+/** The pieces a player holds unseen in a game; `undefined` when they have no hand to ask of. */
+type PiecesOf = (player: GamePerson, game: OpenGame) => ReadonlySet<string> | undefined;
+
 /** What just happened, as the declared starts read it. */
 export interface GameHappenings {
+  readonly actor?: GamePerson;
   /** The world time the act began at: that of the world's birth, for its first. */
   readonly from: bigint;
   /** Whoever came into the world with the act. */
@@ -62,7 +83,11 @@ export interface GameHappenings {
   readonly mayStop: boolean;
 }
 
-type Playing = { readonly game: OpenGame; readonly player: GamePlayer };
+type Playing = {
+  readonly game: OpenGame;
+  readonly player: GamePlayer;
+  readonly pieces: PiecesOf | undefined;
+};
 
 /** How deep a thing may lie in others and still count as inside; a decision of issue 2173. */
 const MAX_NESTING = 16;
@@ -76,13 +101,22 @@ function inside(world: GameWorld, thing: string, container: string): boolean {
   return false;
 }
 
+/** Whether the condition asks for a piece, which nobody can be asked for before they are dealt. */
+function asksForPiece(condition: GameCondition): boolean {
+  if (condition.is === "all" || condition.is === "any") return condition.of.some(asksForPiece);
+  if (condition.is === "not") return asksForPiece(condition.of);
+  return condition.is === "player-holds-piece";
+}
+
 function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing): boolean {
-  const { player, game } = playing;
+  const { player, game, pieces } = playing;
   const present = (id: string) => {
     const thing = world.thing(id);
     return thing !== undefined && entityIsActive(thing) ? thing : undefined;
   };
   switch (condition.is) {
+    case "account-held":
+      return game.accountHeld === true;
     case "thing-in":
       return present(condition.thing)?.spaceId === condition.space;
     case "thing-inside":
@@ -106,6 +140,8 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
       return (
         present(condition.thing) !== undefined && world.holds(player.personaId, condition.thing)
       );
+    case "player-holds-piece":
+      return pieces?.(player, game)?.has(condition.piece) === true;
     case "score":
       return player.score >= condition.atLeast;
     case "elapsed": {
@@ -135,6 +171,7 @@ const stillPlaying = (game: OpenGame) => game.players.filter(({ status }) => sta
 const plays = (game: OpenGame, person: GamePerson) =>
   game.players.some((player) => samePerson(player, person));
 const deserted = (game: OpenGame, visitors: GameWorld["visitors"]) =>
+  !game.sides &&
   !stillPlaying(game).some((player) => visitors.some((visitor) => samePerson(visitor, player)));
 /** Whether one more player is enough of them for play to begin. */
 const beginsWithOneMore = (game: GameDeclaration, open: OpenGame) =>
@@ -149,6 +186,21 @@ const nextGameId = (games: GamesState | undefined) =>
 type Refusal = { readonly ok: false; readonly code: string; readonly reason: string };
 const no = (code: string, reason: string): Refusal => ({ ok: false, code, reason });
 
+/** Fill empty sides first, counting outstanding offers when choosing a default. */
+function seatFor(open: OpenGame, requested?: string) {
+  const load = (id: string) =>
+    [...open.players, ...open.invited].filter((one) => one.sideId === id).length;
+  return open.sides
+    ?.filter(
+      (side) =>
+        (requested === undefined || side.id === requested) &&
+        side.departure?.effect !== "hold" &&
+        side.departure?.effect !== "dissolve" &&
+        open.players.filter((one) => one.sideId === side.id).length < side.capacity,
+    )
+    .sort((a, b) => load(a.id) - load(b.id))[0];
+}
+
 /** Whether a visitor may do `action`, and what is recorded of it. */
 export function decideGame(
   declared: readonly GameDeclaration[] | undefined,
@@ -158,6 +210,7 @@ export function decideGame(
     readonly visitors: GameWorld["visitors"];
   },
   action: GameAction,
+  evidence?: AccountEvidence,
 ): Refusal | { readonly ok: true; readonly fact: GameFact } {
   const { roles, visitors } = who;
   const person = personOf(who);
@@ -170,6 +223,11 @@ export function decideGame(
     if (game?.start.on !== "players") return no("unknown-game", "There is no such game to start.");
     if (!mayPlay(game, roles)) return no("not-allowed", "You may not play this game.");
     if (alreadyPlays(game.id)) return no("already-playing", "You are already playing this game.");
+    const side =
+      action.sideId === undefined
+        ? game.sides?.[0]
+        : game.sides?.find((one) => one.id === action.sideId);
+    if (action.sideId !== undefined && !side) return no("not-allowed", "There is no such side.");
     const running = runningOf(games, game.id);
     if (running.length >= game.atOnce && !running.some((one) => deserted(one, visitors)))
       return no("game-running", "This game is already being played.");
@@ -179,7 +237,8 @@ export function decideGame(
         action: "game-start",
         gameId: nextGameId(games),
         game: game.id,
-        players: [person],
+        ...gameStarting(game),
+        players: [side ? { ...person, sideId: side.id } : person],
         begins: game.players.min <= 1,
       },
     };
@@ -190,28 +249,51 @@ export function decideGame(
   if (!open || !game) return no("unknown-game", "There is no such game being played.");
   const full = open.players.length >= game.players.max;
   if (action.kind === "game-join") {
-    if (!open.invited.some((one) => samePerson(one, person)))
+    const invitation = open.invited.find((one) => samePerson(one, person));
+    if (!invitation)
       return no("not-invited", "Only someone its players invited can join this game.");
     if (!mayPlay(game, roles)) return no("not-allowed", "You may not play this game.");
     if (alreadyPlays(game.id)) return no("already-playing", "You are already playing this game.");
-    if (full) return no("game-full", "This game has no room for another player.");
+    if (full || (open.sides && !seatFor(open, invitation.sideId)))
+      return no("game-full", "This game has no room for another player.");
     return {
       ok: true,
-      fact: { action: "game-join", ...person, gameId, begins: beginsWithOneMore(game, open) },
+      fact: { action: "game-join", ...invitation, gameId, begins: beginsWithOneMore(game, open) },
     };
   }
-  if (!stillPlaying(open).some((player) => samePerson(player, person)))
-    return no("not-playing", "You are not playing this game.");
+
+  const member = stillPlaying(open).find((player) => samePerson(player, person));
+  if (!member) return no("not-playing", "You are not playing this game.");
+  const kind = action.kind;
+  if (isOptionAction(action)) {
+    return (
+      gameActs.find((act) => act.kind === kind)?.decide(game, open, member, action, evidence) ??
+      no("not-allowed", "You may not play this game.")
+    );
+  }
   if (action.kind !== "game-invite")
     return { ok: true, fact: { action: action.kind, ...person, gameId } };
   const named = visitors.filter(({ personaId }) => personaId === action.personaId);
-  const invited = named.filter((visitor) => !plays(open, visitor)).map(personOf);
+  // The last player can arrange a handover before leaving. Joining still requires a vacancy.
+  const successor =
+    open.players.length === 1 && (action.sideId === undefined || action.sideId === member.sideId)
+      ? open.sides?.find((side) => side.id === member.sideId && side.onAbandon.kind === "invite")
+      : undefined;
+  const side = seatFor(open, action.sideId) ?? successor;
+  if (!side && (open.sides || action.sideId !== undefined))
+    return no("game-full", "There is no seat on that side.");
+  const invited = named
+    .filter((visitor) => !plays(open, visitor))
+    .map((visitor) => ({
+      ...personOf(visitor),
+      ...(side && { sideId: side.id }),
+    }));
   if (!invited.length)
     return named.length || open.players.some(({ personaId }) => personaId === action.personaId)
       ? no("already-playing", "They are already in this game.")
       : no("absent", "They are not in this world.");
   const waiting = open.invited.filter((one) => !invited.some((also) => samePerson(one, also)));
-  if (full || waiting.length + invited.length > MAX_GAME_INVITED)
+  if ((full && !successor) || waiting.length + invited.length > MAX_GAME_INVITED)
     return no("game-full", "This game has no room for another player.");
   return { ok: true, fact: { action: "game-invite", ...person, gameId, invited } };
 }
@@ -249,7 +331,7 @@ export function settleGames(
   declared: readonly GameDeclaration[],
   before: GamesState | undefined,
   world: GameWorld,
-  { from, arrived, happened, mayStop }: GameHappenings,
+  { from, arrived, happened, mayStop, actor }: GameHappenings,
   tableOf: FindTable,
 ): { readonly games: GamesState | undefined; readonly facts: readonly GameFact[] } {
   const facts: GameFact[] = [];
@@ -264,12 +346,20 @@ export function settleGames(
     game: GameDeclaration,
     open: OpenGame,
     ending: string,
-    { name, says, result, others, world: goesOn }: GameOutcome,
+    {
+      name,
+      says,
+      result,
+      others,
+      world: goesOn,
+      carryover,
+    }: GameOutcome & Pick<GameEnding, "carryover">,
     named: (player: GamePlayer) => boolean,
     points = 0,
   ) => {
     const players = open.players.map((player) => ({
       ...personOf(player),
+      ...(player.sideId && { sideId: player.sideId }),
       score: player.score + (named(player) ? points : 0),
       result: player.status === "gave-up" ? game.givingUp.result : named(player) ? result : others,
     }));
@@ -280,6 +370,7 @@ export function settleGames(
     );
     record({
       action: "game-ended",
+      ...(carryover && { carryover }),
       gameId: open.gameId,
       game: game.id,
       ending,
@@ -298,6 +389,7 @@ export function settleGames(
     if (start.on === "world") {
       if (!games?.started.some((one) => one.game === game.id))
         record({
+          ...gameStarting(game),
           action: "game-start",
           gameId: nextGameId(games),
           game: game.id,
@@ -340,6 +432,7 @@ export function settleGames(
         .slice(0, players.max);
       if (taken.length >= players.min)
         record({
+          ...gameStarting(game),
           action: "game-start",
           gameId: nextGameId(games),
           game: game.id,
@@ -354,6 +447,7 @@ export function settleGames(
     }
   }
 
+  const pieces = world.dealt?.(games);
   const claimedFirst = (games?.open ?? []).toSorted(
     (one, two) =>
       Number(two.gameId === world.tried?.gameId) - Number(one.gameId === world.tried?.gameId),
@@ -363,11 +457,17 @@ export function settleGames(
     const game = declared.find(({ id }) => id === current().game);
     // Its declaration is gone from the pack: nothing can judge it.
     if (!game) continue;
+
+    for (const option of gameOptions) option.settle?.(game, current(), world.time, actor, record);
     const { since, players } = current();
     // One that started with the world waits for whoever comes.
-    if (!players.length) continue;
+    if (!players.length) {
+      if (current().sides && !current().invited.length)
+        end(game, current(), ABANDONED, unfinished(game), () => false);
+      continue;
+    }
     const playing = stillPlaying(current());
-    if (playing.length < (since === undefined ? 1 : game.players.min)) {
+    if (!current().sides && playing.length < (since === undefined ? 1 : game.players.min)) {
       end(game, current(), GAVE_UP, game.givingUp, ({ status }) => status === "gave-up");
       continue;
     }
@@ -378,8 +478,11 @@ export function settleGames(
     if (since === undefined) continue;
     const holding = (condition: GameCondition) => {
       const open = current();
-      return stillPlaying(open).filter((player) =>
-        holdsFor(condition, world, { game: open, player }),
+      const dealt = asksForPiece(condition);
+      return stillPlaying(open).filter(
+        (player) =>
+          (!dealt || pieces?.(player, open) !== undefined) &&
+          holdsFor(condition, world, { game: open, player, pieces }),
       );
     };
     for (const { id, worth, when } of game.score?.points ?? [])
@@ -394,7 +497,10 @@ export function settleGames(
         current(),
         ending.id,
         ending,
-        (player) => named.some((one) => samePerson(one, player)),
+        (player) =>
+          named.some((one) =>
+            player.sideId ? one.sideId === player.sideId : samePerson(one, player),
+          ),
         ending.points,
       );
       break;
@@ -448,6 +554,27 @@ export const forgottenTables = (
     return key && !games?.tables.some((table) => table.key === key) ? [key] : [];
   });
 
+/** A game's condition as its players read it: that a piece decides it, never which one. */
+type PublicCondition =
+  | Exclude<GameCondition, { readonly is: "player-holds-piece" | "all" | "any" | "not" }>
+  | { readonly is: "player-holds-piece" }
+  | { readonly is: "all" | "any"; readonly of: readonly PublicCondition[] }
+  | { readonly is: "not"; readonly of: PublicCondition };
+
+function publicCondition(condition: GameCondition): PublicCondition {
+  switch (condition.is) {
+    case "player-holds-piece":
+      return { is: condition.is };
+    case "all":
+    case "any":
+      return { is: condition.is, of: condition.of.map(publicCondition) };
+    case "not":
+      return { is: condition.is, of: publicCondition(condition.of) };
+    default:
+      return condition;
+  }
+}
+
 const about = ({ id, name, about }: GameDeclaration) => ({ id, name, about });
 
 /**
@@ -490,14 +617,34 @@ export function gamesView(
       .filter(({ open }) => plays(open, person))
       .map(({ open, game }) => {
         const table = runningTable(games, gameTableKey(game.id, open.players), tableOf);
+        const sideId = open.sides && stillPlaying(open).find(is)?.sideId;
         return {
           id: open.gameId,
           game: about(game),
           status: open.since === undefined ? "gathering" : "playing",
-          players: open.players.map(({ awarded: _awarded, ...player }) => named(player)),
-          invited: open.invited.map(named),
-          // No game has turns yet (issue 1990 and its sides): nobody's is it.
+          players: open.players.map(({ awarded: _awarded, activeAt: _activeAt, ...player }) =>
+            named(player),
+          ),
+          invited: open.invited
+            .filter((seat) => !open.sides || (sideId !== undefined && seat.sideId === sideId))
+            .map(named),
+          ...(open.sides && {
+            sides: open.sides.map(({ id, name, capacity, departure, holds }) => ({
+              id,
+              name,
+              capacity,
+              ...(sideId === id && { holds }),
+              ...(departure && {
+                departure: { player: nameOf(departure.personaId), effect: departure.effect },
+              }),
+            })),
+          }),
+          // No game has turns yet.
           turn: null,
+          ...(game.question && {
+            question: game.question.map(({ ask, answer }) => ({ ask, answer })),
+            ...(open.accountHeld !== undefined && { accountHeld: open.accountHeld }),
+          }),
           ...(game.tests && { tests: game.tests }),
           ...(game.score && {
             score: {
@@ -508,13 +655,21 @@ export function gamesView(
           }),
           endsWhen: [
             ...game.endings.map((ending) =>
-              stop(ending, ending.how, { by: "goal", when: ending.when, who: ending.who }),
+              stop(ending, ending.how, {
+                by: "goal",
+                when: publicCondition(ending.when),
+                who: ending.who,
+              }),
             ),
-            stop(
-              game.givingUp,
-              `Fewer than ${game.players.min} of its players are left, the others having given up.`,
-              { by: "giving-up", fewerThan: game.players.min },
-            ),
+            ...(open.sides
+              ? []
+              : [
+                  stop(
+                    game.givingUp,
+                    `Fewer than ${game.players.min} of its players are left, the others having given up.`,
+                    { by: "giving-up", fewerThan: game.players.min },
+                  ),
+                ]),
             stop(game.agreeing, "Everyone still playing agrees to stop.", {
               by: "agreeing",
               who: "all",
@@ -539,6 +694,7 @@ export function gamesView(
       .map(({ open, game }) => ({
         id: open.gameId,
         game: about(game),
+        ...(open.sides && { sideId: open.invited.find(is)?.sideId }),
         players: open.players.map(({ personaId: id }) => ({ id, name: nameOf(id) })),
       })),
     mayStart: declared
@@ -554,6 +710,7 @@ export function gamesView(
 export const gamesFamily: VisitorFamily<"games"> = {
   id: "games",
   lengths: {
+    ...Object.fromEntries(gameActs.map(({ kind }) => [kind, 0])),
     "game-start": 0,
     "game-invite": 0,
     "game-join": 0,

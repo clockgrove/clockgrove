@@ -34,7 +34,8 @@ The result is frozen: `{ lines, eventCount }`, one line per reported event. Each
 | `plot.granted` | `A allowed B to water and harvest X.`; empty `uses`: `A revoked B's use of X.` |
 | `resource.transferred` | `N food moved from X to Y.`, prefixed by the actor when the payload names `actorId` |
 | `resource.weather-integrated` | `X collected N water from rain.` |
-| `trade.offered` | `A offered B 3 water for 1 food.` |
+| `trade.offered` | `A offered B 3 water for 1 food.`; a whole thing by its name |
+| `trade.lapsed` | `The offer A made B, 3 water for 1 food, lapsed.` |
 | `trade.settled`, `trade.declined` | `A traded with B.`; `A declined a trade offered by B.` |
 | any other | `<type> touched X.` |
 

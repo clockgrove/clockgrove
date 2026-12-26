@@ -1,4 +1,5 @@
 import {
+  type DamageNotice,
   decodeCanonicalNode,
   eventSubject,
   type JournalExecuteResult,
@@ -68,7 +69,9 @@ function movementKind(type: string): SceneCueKind | undefined {
 /** Where a visitor's recorded act on a thing sounds. Only public physical changes do. */
 export function visitorSoundSource(
   event: StoredEvent,
-): Pick<VisitorUsePayload, "targetId" | "spaceId"> | undefined {
+):
+  | (Pick<VisitorUsePayload, "targetId" | "spaceId"> & { readonly notice?: DamageNotice })
+  | undefined {
   if (event.privacyClass !== "public_scene") return undefined;
   if (event.type === VISITOR_REFEREE)
     return (event.payload as VisitorRefereePayload).effect.transition ?? undefined;

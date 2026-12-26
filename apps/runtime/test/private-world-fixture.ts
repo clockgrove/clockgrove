@@ -44,7 +44,11 @@ export async function startPrivateWorld(town: NativeWorldOwner, invited = false)
 }
 
 /** The started world `scope` names, driven through `town`'s runtime, which may have restarted since. */
-export async function privateWorld(town: NativeWorldOwner, scope: NativeWorldOwner["scope"]) {
+export async function privateWorld(
+  town: NativeWorldOwner,
+  scope: NativeWorldOwner["scope"],
+  commandPrefix = "private",
+) {
   // A client names the place's route as the runtime last gave it out.
   const epoch = await town.sql(
     `SELECT DISTINCT routing_epoch FROM clockgrove.timeline_partitions WHERE world_id='${scope.worldId}'`,
@@ -52,7 +56,7 @@ export async function privateWorld(town: NativeWorldOwner, scope: NativeWorldOwn
   const post = (path: string, fields: object = {}, credential?: string) =>
     town.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields }, credential);
   // The town itself may be driven this way too, and a command's id is its own among both.
-  const named = scope.worldId === town.scope.worldId ? "town" : "private";
+  const named = scope.worldId === town.scope.worldId ? "town" : commandPrefix;
   let commands = 0;
   /** One world command and its answer, and then every perception it owes its characters. */
   const command = async (type: string, payload: object, credential?: string, status = 200) => {

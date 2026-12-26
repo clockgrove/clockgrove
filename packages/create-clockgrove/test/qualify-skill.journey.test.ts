@@ -35,7 +35,7 @@ it("installed tool argument arrays have exact harness grants and evidence reject
     expect(await qualificationDestination(path.join(alias, leaf))).toBe(
       path.join(path.parse(root).root, leaf),
     );
-    for (const harness of ["claude", "codex", "copilot"]) {
+    for (const harness of ["claude-code", "codex", "copilot-cli"]) {
       const workspace = path.join(root, harness);
       const installation = JSON.parse(
         execFileSync(
@@ -51,7 +51,7 @@ it("installed tool argument arrays have exact harness grants and evidence reject
         ),
       );
       const skill =
-        harness === "claude"
+        harness === "claude-code"
           ? path.join(installation.destination, "skills/make-a-world")
           : installation.destination;
       const commands = JSON.parse(
@@ -68,11 +68,11 @@ it("installed tool argument arrays have exact harness grants and evidence reject
       for (const argv of Object.values(commands) as string[][]) {
         expect(argv).toHaveLength(1);
         const prefix = argv.join(" ");
-        if (harness === "claude")
+        if (harness === "claude-code")
           expect(args[args.indexOf("--allowedTools") + 1]!.split(",")).toContain(
             `Bash(${prefix} *)`,
           );
-        if (harness === "copilot") expect(args).toContain(`shell(${prefix}:*)`);
+        if (harness === "copilot-cli") expect(args).toContain(`shell(${prefix}:*)`);
       }
       if (harness === "codex") {
         expect(args.slice(args.indexOf("--sandbox"), args.indexOf("--sandbox") + 2)).toEqual([
@@ -90,7 +90,7 @@ it("installed tool argument arrays have exact harness grants and evidence reject
       if (marker === "directory") await mkdir(path.join(foreign, ".git"));
       else await writeFile(path.join(foreign, ".git"), "gitdir: elsewhere\n");
       await expect(
-        qualify({ harness: "claude", output: path.join(foreign, "not-created") }),
+        qualify({ harness: "claude-code", output: path.join(foreign, "not-created") }),
       ).rejects.toThrow("outside every Git work tree");
       await expect(
         qualificationDestination(path.join(foreignAlias, "not-created")),
@@ -212,7 +212,7 @@ it("long evidence paths keep socket temp paths short and host tools visible in C
     await chmod(unrelatedNpx, 0o755);
     const toolDirectories = qualificationToolDirectories(environment, workspace);
     expect(toolDirectories).toEqual(expected);
-    const args = harnessCommand("claude", {
+    const args = harnessCommand("claude-code", {
       prompt: "Fixture",
       workspace,
       plugin: path.join(workspace, "plugin"),
@@ -444,7 +444,7 @@ it("qualification driver rejects early offers and validates separate recorded tr
     "--",
     "Use make-a-world",
   ]);
-  const claude = harnessCommand("claude", options);
+  const claude = harnessCommand("claude-code", options);
   const settings = JSON.parse(claude[claude.indexOf("--settings") + 1]!);
   expect(settings.sandbox).toMatchObject({
     enabled: true,
@@ -473,7 +473,7 @@ it("qualification driver rejects early offers and validates separate recorded tr
   expect(claude[claude.indexOf("--permission-prompts") + 1]).toBe("none");
   expect(claude).toContain("--strict-mcp-config");
   expect(claude).toContain("--plugin-dir");
-  expect(harnessCommand("copilot", options)).toContain("--sandbox");
+  expect(harnessCommand("copilot-cli", options)).toContain("--sandbox");
   const credential = ["synthetic", "credential"].join("-");
   const environment = await qualificationEnvironment(
     {
@@ -499,13 +499,13 @@ it("qualification driver rejects early offers and validates separate recorded tr
     npm_config_cache: "/world/.qualification-npm",
     ASSETGROVE_CONFIG: "/world/.qualification-assetgrove/settings.json",
   });
-  expect(harnessCommand("copilot", options)).toContain("--attachment");
-  for (const harness of ["claude", "codex"]) {
+  expect(harnessCommand("copilot-cli", options)).toContain("--attachment");
+  for (const harness of ["claude-code", "codex"]) {
     const argv = harnessCommand(harness, options);
     expect(argv.slice(-2)).toEqual(["--", options.prompt]);
   }
-  expect(harnessCommand("copilot", options).at(-1)).toBe(`--prompt=${options.prompt}`);
-  expect(harnessCommand("copilot", { ...options, prompt: "--allow-all" }).at(-1)).toBe(
+  expect(harnessCommand("copilot-cli", options).at(-1)).toBe(`--prompt=${options.prompt}`);
+  expect(harnessCommand("copilot-cli", { ...options, prompt: "--allow-all" }).at(-1)).toBe(
     "--prompt=--allow-all",
   );
   expect(() => harnessCommand("unknown", options)).toThrow("choose --harness");
@@ -515,5 +515,5 @@ it("qualification driver rejects early offers and validates separate recorded tr
       [new URL("../src/qualify-skill.mjs", import.meta.url).pathname, "--help"],
       { encoding: "utf8" },
     ),
-  ).toContain("--harness claude|codex|copilot");
+  ).toContain("--harness claude-code|codex|copilot-cli");
 });

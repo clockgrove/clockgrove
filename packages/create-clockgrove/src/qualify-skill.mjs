@@ -20,7 +20,7 @@ import { git } from "./git.mjs";
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
 const repository = path.resolve(packageRoot, "../..");
-const harnesses = ["claude", "codex", "copilot"];
+const harnesses = ["claude-code", "codex", "copilot-cli"];
 const offerIds = ["notes", "pictures", "art", "sound", "github", "pendulum"];
 // Decision in the Objective plan: one foreground pass, at most twenty minutes.
 const deadlineMs = 20 * 60 * 1000;
@@ -177,8 +177,8 @@ export function harnessCommand(
     );
     return argv.join(" ");
   });
-  assert(harnesses.includes(harness), "choose --harness claude|codex|copilot");
-  if (harness === "claude")
+  assert(harnesses.includes(harness), "choose --harness claude-code|codex|copilot-cli");
+  if (harness === "claude-code")
     return [
       "claude",
       "--print",
@@ -426,7 +426,7 @@ export async function qualificationDestination(output) {
 }
 
 export async function qualify({ harness, output }) {
-  assert(harnesses.includes(harness), "choose --harness claude|codex|copilot");
+  assert(harnesses.includes(harness), "choose --harness claude-code|codex|copilot-cli");
   assert(output, "--out <new private directory outside the checkout> is required");
   const destination = await qualificationDestination(output);
   const candidate = qualificationCandidate(repository);
@@ -586,7 +586,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     });
     if (values.help)
       console.log(
-        "qualify:skill --harness claude|codex|copilot --out <new-private-directory>\nRun on the delivered head with an authenticated harness and installed Chromium. No provider keys or world spending are needed. The output must be outside every Git work tree. The recorded head is always packed. Evidence is private; review IMAGE_SUPPORTED and both offer replies before recording operator acceptance.",
+        "qualify:skill --harness claude-code|codex|copilot-cli --out <new-private-directory>\nRun on the delivered head with an authenticated harness and installed Chromium. No provider keys or world spending are needed. The output must be outside every Git work tree. The recorded head is always packed. Evidence is private; review IMAGE_SUPPORTED and both offer replies before recording operator acceptance.",
       );
     else await qualify({ harness: values.harness, output: values.out });
   } catch (error) {

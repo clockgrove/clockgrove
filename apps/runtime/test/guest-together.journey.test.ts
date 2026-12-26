@@ -214,6 +214,7 @@ it("two guests part in the cave, one lights the lantern, the other hears the hum
       position: 6,
       sound: "A low hum.",
       exit: "seep",
+      distanceM: 4,
     },
   ]);
   // Bo joining at the hut is Ada's first perception; Ada's walk away is Bo's.

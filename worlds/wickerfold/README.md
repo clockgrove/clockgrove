@@ -48,7 +48,10 @@ guests share the village, and offers two narrator voices. The green's beds are a
 from any grower, and a grower with no needs never seeks their cans or baskets. Unwatered, they
 grow on the rain alone, as the growers' dry crops do.
 
-Visitors trade their plot's water and food with each other, or offer it to a grower. Growers
+By the well lie a flask, a satchel of cakes and a willow whistle, which any visitor may pick up, so one
+without a plot has something to [trade](../../packages/domain/docs/trades.md).
+
+Visitors trade what they hold and their plot's water and food with each other, or offer it to a grower. Growers
 speak in an `interpreted` voice, and the actor-command policy `wick.actor-commands` lets a grower's
 own Talk propose `trade.accept`, its plot commands (`plot.claim`, `plot.grant`, `plot.water`, `plot.harvest`,
 `plot.clear` and `plot.plant`) and `water.draw`, one call a turn and nothing else. Watering and
@@ -111,6 +114,7 @@ All numbers are authored choices for this sample, not measurements of real crops
 | Moonmarrow | sprout 12 h, leafing 48 h, ripe 96 h (yield 10), spoiled 168 h | A slow crop that ripens late in the month |
 | Well | 1200 water, not a rain collector | A finite store for refilling cans |
 | Rain barrels | capacity 30, catchment 1 an hour, evaporation 0 | Lidded barrels that fill over a rainy spell and then stop collecting |
+| Satchel, flask | 6 food; empty | Enough for a few trades by visitors without a plot, and something to take water in |
 | Lowwater Exchange | food, absorbs 240, supplies 0, pays 3 water per unit from a 600 purse | Selling is finite and the market never sends food back |
 
 Growth times are growing hours, counted only while the crop is both lit and wet enough. Carried

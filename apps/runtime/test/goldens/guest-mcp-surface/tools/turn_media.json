@@ -1,0 +1,32 @@
+{
+  "name": "turn_media",
+  "description": "When the player asks, switch pictures or sound clips on or off for their private game. Both start off. Leave a switch out to keep it. On look and act, pass what this app presents each time. Text gets picture descriptions and clip transcripts.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "gameId": {
+        "type": "string",
+        "pattern": "^[a-f0-9-]{36}$"
+      },
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "pictures": {
+        "type": "boolean"
+      },
+      "sound": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "gameId",
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  }
+}

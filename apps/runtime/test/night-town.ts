@@ -1,7 +1,9 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { PostgreSqlWorldOwnerReader, WebCryptoKeyring } from "@clockgrove/persistence";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
-import { expect, onTestFinished } from "vitest";
+import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
+import { expect, type OnTestFinishedHandler } from "vitest";
 import { installRuntimeClock, offsetClock } from "../src/clock.js";
 import { sweepNewsSignals } from "../src/news-signals.js";
 import { worldDatabase } from "./admin-sql.js";
@@ -14,11 +16,18 @@ export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
 const LOT = "beacon.store";
 
+/** How far ahead of the platform's a sweep's clock runs, seen by that sweep alone. */
+const ahead = new AsyncLocalStorage<number>();
+installRuntimeClock(offsetClock(() => ahead.getStore() ?? 0));
+
 type Answer = (request: Request) => Promise<Response>;
 
 /** A town at night, whose hall can be claimed under the rule `lapse` if there is one, two guests in it who agreed to be told of friends, and a storyteller's address. */
-export async function nightTown(limit: number, lapse?: object) {
-  onTestFinished(() => installRuntimeClock(undefined));
+export async function nightTown(
+  onTestFinished: (handler: OnTestFinishedHandler) => void,
+  limit: number,
+  lapse?: object,
+) {
   const posts: { headers: Record<string, string>; body: string }[] = [];
   let answer: Answer = async () => new Response(null, { status: 200 });
   const start = await guestWorlds(onTestFinished);
@@ -100,22 +109,20 @@ export async function nightTown(limit: number, lapse?: object) {
     );
   let receive = async () => 200;
   const sweep = async (after: number, keys = keyring) => {
-    const offset = begun + after - Date.now();
-    installRuntimeClock(offsetClock(() => offset));
-    const before = posts.length;
-    await sweepNewsSignals(runtime, {
+    const options = {
       reader: new PostgreSqlWorldOwnerReader(runtime),
       world: memberships,
       codeVersion: "test",
       keys: await WebCryptoKeyring.fromJson(keys),
       clientOrigins: new Set([ORIGIN]),
-      async sender({ url, headers, body }) {
+      async sender({ url, headers, body }: Parameters<WebhookSender>[0]) {
         expect(url).toBe(URL_);
         posts.push({ headers: { ...headers }, body });
         return { status: await receive(), body: "" };
       },
-    });
-    installRuntimeClock(undefined);
+    };
+    const before = posts.length;
+    await ahead.run(begun + after - Date.now(), () => sweepNewsSignals(runtime, options));
     return posts.slice(before);
   };
   const say = (token: string, text: string) => call("shared_say", { token, text });

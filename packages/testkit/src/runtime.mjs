@@ -28,6 +28,9 @@ function shared() {
     optionsFor: undefined,
     /** Settles when the last holder in line has returned the runtime. */
     queue: Promise.resolve(),
+    /** Holders of the shared runtime and worlds in line for it; whether a world runs beside them. */
+    held: 0,
+    beside: false,
     /** Set inside a world that holds the shared runtime. */
     holding: new AsyncLocalStorage(),
     /** Storage the shared runtime may still run on, removed once it is reconfigured. */
@@ -120,6 +123,9 @@ export function createWorldClock(apply) {
  * it with `setOptions`; a world nested inside one that holds it, or one asked for with
  * `ownRuntime`, gets a Miniflare of its own, disposed when the world ends.
  *
+ * With `beside`, a world that finds the shared runtime held runs beside it on a runtime of its own,
+ * one such world at a time in a process; the next waits in line. Tests that run at once ask for it.
+ *
  * `storage` names a directory the caller keeps instead, for worlds that continue one another (one
  * test's), and removes with `removeWorldStorage`.
  *
@@ -129,13 +135,30 @@ export function createWorldClock(apply) {
  * only removed once the runtime has moved on: `wipe` first moves it onto an empty directory.
  */
 export async function withRuntimeWorld(
-  { Miniflare, options, ownRuntime = false, storage: kept, applyClock = async () => undefined },
+  {
+    Miniflare,
+    options,
+    ownRuntime = false,
+    beside = false,
+    storage: kept,
+    applyClock = async () => undefined,
+  },
   operation,
 ) {
   const state = shared();
-  const borrow = !ownRuntime && state.holding.getStore() === undefined;
-  const release = borrow ? await hold(state) : () => undefined;
+  const lent = !ownRuntime && state.holding.getStore() === undefined;
+  const aside = lent && beside && state.held > 0 && !state.beside;
+  const borrow = lent && !aside;
   const generation = state.generation;
+  if (aside) state.beside = true;
+  if (borrow) state.held += 1;
+  const next = borrow ? await hold(state) : () => undefined;
+  const release = () => {
+    next();
+    if (state.generation !== generation) return;
+    if (aside) state.beside = false;
+    if (borrow) state.held -= 1;
+  };
   const abandoned = () => {
     if (state.generation !== generation)
       throw new Error("the process's runtime was abandoned (abandonSharedRuntime)");
@@ -246,6 +269,8 @@ export async function abandonSharedRuntime() {
   state.on = undefined;
   state.optionsFor = undefined;
   state.queue = Promise.resolve();
+  state.held = 0;
+  state.beside = false;
   const retired = state.retired.splice(0);
   await Promise.all(runtimes.map((runtime) => runtime?.dispose().catch(() => {})));
   await Promise.all(retired.map((directory) => removeDirectory(directory)));

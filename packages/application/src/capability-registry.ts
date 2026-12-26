@@ -1,5 +1,5 @@
 import { decodeCapturedWeatherRead, MAX_FIELD_GUIDE_RECIPIENTS } from "@clockgrove/contracts";
-import { holderSchema, PLOT_USES } from "@clockgrove/domain";
+import { holderSchema, PLOT_USES, TRADE_PAYLOAD_SCHEMAS } from "@clockgrove/domain";
 import type { CapabilityValue } from "./capabilities.js";
 
 /**
@@ -305,6 +305,7 @@ const WAKE_INPUT = { type: "string", minLength: 1, maxLength: 1024 } as const;
  * one extra identifier. (`containment.transfer` has 3 too but no `quantity`, which the runtime always
  * adds, so it does not fit.)
  * `boundary.exchange` (5, naming the acting actor) stays out of reach.
+ * `trade.offer` is parsed whole, by its own schema.
  */
 const MAX_WORLD_COMMAND_FIELDS = 4;
 /**
@@ -525,6 +526,16 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
           learningGoal: text(fields.learningGoal),
           evidence: fields.evidence.map(text),
         };
+      }
+      if (type === "trade.offer") {
+        const to = Object.hasOwn(fields, "toPersonaId") ? "toPersonaId" : "toActorId";
+        const stored = Object.hasOwn(fields, "receiveObjectId") ? ["receiveObjectId"] : [];
+        record(input, ["type", "tradeId", "actorId", "give", "want", to, ...stored]);
+        for (const name of ["tradeId", "actorId", to, ...stored]) identifier(fields[name]);
+        const offer = TRADE_PAYLOAD_SCHEMAS[type].safeParse({ schemaVersion: 1, ...fields });
+        if (!offer.success) throw new CapabilityInputError("offer refused");
+        // Every field the schema passed is JSON as it came.
+        return { type, ...fields } as CapabilityValue;
       }
       if (type === "object.allow") {
         record(input, ["type", "actorId", "objectId", "to", "allowed"]);

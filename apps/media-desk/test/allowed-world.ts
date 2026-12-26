@@ -32,7 +32,7 @@ import { allowedMediaOf, guestMediaOf } from "../../runtime/src/visitors.js";
 import { RuntimeWorker } from "../../runtime/src/worker.js";
 import { authenticationFixture } from "../../runtime/test/auth-fixture.js";
 import { createDesk } from "../src/desk.js";
-import { createPictures, readLook } from "../src/picture/index.js";
+import { createPictures, readLook, type Sounds } from "../src/picture/index.js";
 import { createDeskServer } from "../src/server.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
@@ -194,13 +194,14 @@ export async function visitorWorld(
 }
 
 /** A desk with the owner's budget, behind its HTTP server, and a world whose Settings read asks it. */
-export async function deskAndWorld(budgetMicrousd: number) {
+export async function deskAndWorld(budgetMicrousd: number, sounds?: Sounds) {
   const recorded = await recordedDeps("clear", { budgetMicrousd });
   const desk = await createDesk(recorded.deps);
   const real = createPictures(await readLook(here("fixtures/pictures/ink/picture")));
   const draw = vi.fn(real.picture);
   const server: Server = createDeskServer(desk, {
     ownerToken: OWNER_TOKEN,
+    ...(sounds && { sounds }),
     pictures: { look: real.look, picture: draw },
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

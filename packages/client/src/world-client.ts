@@ -23,6 +23,7 @@ import {
   decodeFollowDisposition,
   decodeGiftReceipt,
   decodeInfluenceReceipt,
+  decodeNotebookPage,
   decodeOfferChoice,
   decodeOfferList,
   record as decodeRecord,
@@ -51,6 +52,7 @@ import {
   type GiftReceipt,
   type InfluenceReceipt,
   type LivingPose,
+  type NotebookPage,
   nonNegativeInteger,
   type ObjectId,
   type RecordedWhy,
@@ -352,6 +354,7 @@ type ObservationEndpoint =
   | "/v1/runtime/guests/perceptions"
   | "/v1/runtime/visitors/look"
   | "/v1/runtime/visitors/map"
+  | "/v1/runtime/visitors/notebook"
   | "/v1/runtime/view-trace"
   | "/v1/runtime/why"
   | "/v1/runtime/world-status"
@@ -641,6 +644,29 @@ export class WorldClient {
         { version: 1, ...scope },
         signal,
         decodeWorldLook,
+        trace,
+      ),
+    );
+  }
+
+  /**
+   * A page of the visitor's notebook, the latest first: what they perceived and who told them what,
+   * all of it or `about` one person, place or thing by id or name. `before` is a page's `earlier`.
+   */
+  readNotebook(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    query: { readonly about?: string; readonly before?: string },
+    signal: AbortSignal,
+    options?: TraceOptions,
+  ): Traced<NotebookPage> {
+    return traceCall(options, (trace) =>
+      this.read(
+        "/v1/runtime/visitors/notebook",
+        credential,
+        { ...query, scope: { version: 1, ...scope } },
+        signal,
+        decodeNotebookPage,
         trace,
       ),
     );

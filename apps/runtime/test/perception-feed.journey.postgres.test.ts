@@ -318,6 +318,34 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
         expect(replay.perceptions).toHaveLength(2);
         replay.socket.close();
       }
+      // The last hit removes its target. The guest can see the break, and a listener
+      // beyond the door can still hear it. Neither receipt contains the journal delta.
+      const here = await open(guest);
+      const there = await open(nextDoor);
+      const action = { kind: "hit", toolId: "beacon.hammer", targetId: "beacon.desk" };
+      for (const key of ["crack", "break"]) {
+        const revision = BigInt(
+          await owner.sql("SELECT revision FROM clockgrove.partition_states"),
+        );
+        const answer = await owner.submit({
+          ...advanceCommand(owner.world, key, 0n, revision),
+          type: "visitor.use",
+          payload: { schemaVersion: 1, action },
+        });
+        expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+        const { events } = decodeCanonicalNode(answer.body) as { events: { payload: unknown }[] };
+        expect(events.map((event) => event.payload)).toEqual([
+          { ...action, use: "hit" },
+          ...(key === "break" ? [{}] : []),
+        ]);
+      }
+      await expect
+        .poll(() => here.perceptions.at(-1))
+        .toMatchObject({ modality: "sight", description: "Something breaks." });
+      await expect
+        .poll(() => there.perceptions.map((event) => event.modality))
+        .toEqual(["sound", "sound"]);
+      await expectHistoryReplayInert(owner);
     } finally {
       for (const socket of sockets) socket.close();
     }

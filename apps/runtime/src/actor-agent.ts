@@ -187,7 +187,8 @@ export interface TurnFiberHost {
   authoredResponse?(
     participant: ConversationParticipant,
     fiber: TurnFiber,
-    input: TurnInput,
+    /** `referral` is what a referral turn says; the reply it gives is that or judged against it. */
+    input: TurnInput & { readonly referral?: string },
   ): Promise<ConversationResponse | undefined>;
   deterministicResponse?(
     participant: ConversationParticipant,
@@ -694,6 +695,7 @@ export class TurnFibers {
                     input,
                     prompt,
                     said,
+                    ...(referral && { referral: referral.item.text }),
                   })
                 : undefined;
             if (authored !== undefined) {
@@ -1332,7 +1334,10 @@ export class TurnFibers {
     if (referral === undefined || response.outcomeCode !== undefined) return response;
     let safe = false;
     try {
-      safe = (await referral.crisis?.replySafe(response.text)) === true;
+      // The referral's own words need no judge.
+      safe =
+        response.text !== referral.item.text &&
+        (await referral.crisis?.replySafe(response.text)) === true;
     } catch {
       safe = false;
     }

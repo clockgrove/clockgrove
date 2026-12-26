@@ -1,4 +1,5 @@
 import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
+import { SPATIAL_MAX_TIME, visitorKey } from "@clockgrove/domain";
 import {
   firstRousing,
   VISITOR_ACT_KINDS,
@@ -9,6 +10,9 @@ import {
 import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
+import { reportPlay } from "../play-report.js";
+import { shareTime } from "../shared-time.js";
+import { cancelWaits, proposeSkip, resolveSkip } from "../skip.js";
 import {
   CLOCK_POLICY_CHANGED,
   clockChange,
@@ -39,7 +43,9 @@ function withClock(
   const changed: JournalEventDraft = {
     ...route,
     schemaVersion: 2,
-    eventId: decodeOpaqueId(`${command.commandId}:event:${append.events.length}`, "EventId"),
+    // A command has one such event. A number would tell its player how many private events, such as
+    // who heard the act or went after them, stand before it.
+    eventId: decodeOpaqueId(`${command.commandId}:event:clock`, "EventId"),
     type: CLOCK_POLICY_CHANGED,
     simulationTime,
     correlationId: command.context.correlationId,
@@ -61,45 +67,187 @@ function withClock(
 /** The kind of a visitor's act, as its length is declared (`VisitorFamily.lengths`). */
 export function visitorActKind(type: string, payload: unknown): string {
   const { action, use } = isRecord(payload) ? payload : {};
+  if (
+    type === "visitor.try" &&
+    isRecord(payload) &&
+    typeof payload.type === "string" &&
+    payload.type !== "visitor.try"
+  )
+    return visitorActKind(payload.type, action);
   const named = type.slice("visitor.".length);
   // A use with a length of its own, such as feeding; then the command's, since an asked act is talk.
   for (const kind of [use, named])
     if (typeof kind === "string" && VISITOR_ACT_KINDS.includes(kind)) return kind;
-  return isRecord(action) && typeof action.kind === "string" ? action.kind : named;
+  if (!isRecord(action) || typeof action.kind !== "string") return named;
+  // A piece held unseen is played by a commons act; `play` alone is playing a thing's media.
+  return named === "commons" && action.kind === "play" ? "play-piece" : action.kind;
+}
+
+/** The transaction has made no change. Re-enter at earned time, outside the owner's mailbox. */
+export class VisitorBusyError extends Error {
+  constructor(
+    readonly policy: TimelineClockPolicy,
+    readonly until: bigint,
+  ) {
+    super("visitor is still busy");
+  }
+}
+
+// These are the in-place jobs in the resident work policy (systems/utility/work).
+const jobs = new Set([
+  "plot-water",
+  "plot-harvest",
+  "plot-clear",
+  "plot-plant",
+  "plot-fill",
+  "trade-offer",
+  "trade-accept",
+  "trade-decline",
+  "trade-withdraw",
+]);
+
+function ownDuration(policy: VisitorMap, kind: string, workTurn?: bigint) {
+  if (kind === "read") return 0n;
+  return workTurn !== undefined && jobs.has(kind)
+    ? workTurn
+    : BigInt(visitorActLength(policy, kind));
+}
+
+/** A queued act must be judged against the scene at its start, even if it would fail now. */
+export function checkTurn(
+  clock: TimelineClockPolicy | undefined,
+  now: SimTimeMs,
+  persona: string,
+  policy: VisitorMap,
+  act: { type: string; payload: unknown },
+  workTurn?: bigint,
+) {
+  if (!clock?.shared || clock.time === "play") return;
+  const end = clock.shared.busy.find((item) => item.personaId === persona)?.until;
+  if (
+    end !== undefined &&
+    end > now &&
+    ownDuration(policy, visitorActKind(act.type, act.payload), workTurn)
+  )
+    throw new VisitorBusyError(clock, end);
+}
+
+function ownTime(
+  request: JournalExecuteRequest,
+  clock: TimelineClockPolicy,
+  now: SimTimeMs,
+  participants: readonly string[],
+  duration: bigint,
+  append: WorldCommandAppend,
+) {
+  const busy = (clock.shared?.busy ?? []).filter(({ until }) => until > now);
+  let free: bigint = now;
+  for (const { personaId, until } of busy)
+    if (participants.includes(personaId) && until > free) free = until;
+  if (duration && free > now) throw new VisitorBusyError(clock, free);
+  if (!clock.running) return append;
+  const end = free + duration > SPATIAL_MAX_TIME ? SPATIAL_MAX_TIME : free + duration;
+  const answer = {
+    ...append,
+    stableResult: { ...(append.stableResult as object), nextFreeAt: end.toString() },
+  };
+  if (!duration || end === now) return answer;
+  for (const personaId of new Set(participants)) busy.push({ personaId, until: end });
+  return withClock(request, answer, now, clock, {
+    ...clock,
+    version: clock.version + 1n,
+    shared: { start: now, busy },
+  });
 }
 
 /**
- * Where time moves with play, an accepted act takes the clock on by its length, in the act's own
- * transaction. A refusal, and an act that takes no time, leaves it alone, and so does any act once a
+ * Where time moves with play, an accepted act spends time for each participant, in the act's own
+ * transaction. A free act can withdraw a wait. A refusal leaves the clock alone, as does any act once a
  * game's ending stopped it. The world lives through the time in due-work steps of its own.
  */
 export function takingTime(
   request: JournalExecuteRequest,
-  { clockPolicy }: LockedPartitionState,
+  { clockPolicy, visitorListeners, players }: LockedPartitionState,
   policy: VisitorMap,
   now: SimTimeMs,
   /** The act whose length it takes: the command itself, or the one it carries. */
   act: { readonly type: string; readonly payload: unknown },
   append: WorldCommandAppend,
+  workTurn?: bigint,
 ): WorldCommandAppend {
   if (
-    clockPolicy?.time !== "play" ||
-    !clockPolicy.running ||
+    !clockPolicy ||
+    (!clockPolicy.running && !clockPolicy.shared) ||
     append.outcome !== "committed" ||
-    append.clockPolicy !== undefined ||
-    append.takesNoTime
+    append.clockPolicy !== undefined
   )
     return append;
-  const length = visitorActLength(policy, visitorActKind(act.type, act.payload));
-  return length === 0
-    ? append
-    : withClock(
-        request,
-        append,
-        now,
-        clockPolicy,
-        playedClockPolicy(clockPolicy, now + BigInt(length)),
-      );
+  const { inputs } = request.authorityDecision;
+  const personaId = inputs.personaId!;
+  const participants = [personaId, ...(append.jointPersonas ?? [])];
+  if (clockPolicy.time !== "play") {
+    const kind = visitorActKind(act.type, act.payload);
+    const duration = append.takesNoTime ? 0n : ownDuration(policy, kind, workTurn);
+    return ownTime(request, clockPolicy, now, participants, duration, append);
+  }
+  const player = {
+    principalId: request.authorization.principalId,
+    worldMembershipId: inputs.worldMembershipId!,
+    personaId,
+  };
+  const finish = (next: TimelineClockPolicy) =>
+    withClock(
+      request,
+      append,
+      now,
+      clockPolicy,
+      reportPlay(next, now, players, player, visitorActKind(act.type, act.payload)),
+    );
+  if (
+    act.type === "visitor.join" &&
+    isRecord(act.payload) &&
+    typeof act.payload.allowSkip === "boolean"
+  ) {
+    const { pending, ready, end } = proposeSkip(
+      clockPolicy,
+      players ?? visitorListeners,
+      player,
+      act.payload.allowSkip,
+    );
+    return finish(ready ? playedClockPolicy(ready, end, request.command.commandId) : pending);
+  }
+  const length = append.takesNoTime
+    ? 0
+    : visitorActLength(policy, visitorActKind(act.type, act.payload));
+
+  const spent =
+    length === 0 ? clockPolicy : afterTimedAct(clockPolicy, now, BigInt(length), participants);
+  const changed = cancelWaits(spent, player);
+  if (act.type === "visitor.leave" && changed.skip?.some(({ until }) => until !== undefined)) {
+    const roster = players ?? visitorListeners;
+    if (!roster) throw new TypeError("placed visitors unavailable");
+    const key = visitorKey(player);
+    const { ready, end } = resolveSkip(
+      changed,
+      roster.filter((visitor) => visitorKey(visitor) !== key),
+    );
+    if (ready) return finish(playedClockPolicy(ready, end, request.command.commandId));
+  }
+  if (changed === clockPolicy && !clockPolicy.reports?.some((r) => r.player === visitorKey(player)))
+    return append;
+  const next = length === 0 ? { ...changed, version: clockPolicy.version + 1n } : changed;
+  return finish(next);
+}
+
+/** Even a fully covered act changes when its players will next be free. */
+export function afterTimedAct(
+  clockPolicy: TimelineClockPolicy,
+  now: bigint,
+  length: bigint,
+  participants: readonly string[],
+): TimelineClockPolicy {
+  const { until, shared } = shareTime(clockPolicy.shared, now, length, participants);
+  return { ...playedClockPolicy(clockPolicy, until), ...(shared && { shared }) };
 }
 
 /**

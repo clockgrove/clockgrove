@@ -14,7 +14,8 @@ const COMMANDS = {
   1: "pnpm run test:tier1",
   2: "the nightly Qualification run",
 };
-// The workflow whose runs upload a tier's evidence artifact, `<artifact>-<run_attempt>`.
+// The workflow whose runs upload a tier's evidence artifact, `<artifact>-<run_attempt>`, or one for
+// each share, `<artifact>-<run_attempt>-<share>`.
 const EVIDENCE = {
   0: { workflow: "runtime.yml", artifact: TIER0_ARTIFACT },
   1: { workflow: "tier1.yml", artifact: ARTIFACT },
@@ -146,8 +147,10 @@ export function loadRunEvidence(repo, runId, runAttempt, { workflow, artifact } 
       String(id),
       "--repo",
       repo,
-      "--name",
+      "--pattern",
       `${artifact}-${attempt}`,
+      "--pattern",
+      `${artifact}-${attempt}-*`,
       "--dir",
       directory,
     ]);

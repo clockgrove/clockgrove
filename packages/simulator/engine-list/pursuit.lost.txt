@@ -1,0 +1,2 @@
+event pursuit.lost 1
+reducer pursuit.lost 1

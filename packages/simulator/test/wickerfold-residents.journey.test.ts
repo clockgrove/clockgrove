@@ -237,8 +237,8 @@ it("offers a visitor only what it can keep to: within its reserve, its space and
   expect(chosen(both(4))?.type).toBe("trade.accept");
   expect(chosen(both(5))?.type).toBe("trade.decline");
 
-  // It deals in food and water alone: a neighbour's logs are declined however many they are, an offer
-  // of its own for logs stands, and a visitor who names it by a handle is told so.
+  // Its work deals in food and water alone: a neighbour's logs are declined however many they are, an
+  // offer of its own for logs stands, and a visitor who names it by a handle is told it has none.
   const logs = { objectId: "wick.logs", kind: "log", quantity: 1_000 };
   const forLogs = { ...second, want: logs };
   const neighbours = { ...second, actorId: "wick.ansel", give: logs, toActorId: SORREL };
@@ -257,14 +257,11 @@ it("offers a visitor only what it can keep to: within its reserve, its space and
       to,
       give: "food",
     });
-  expect(told("seen-sorrel")).toMatchObject({
-    code: "unknown-party",
-    reason: expect.stringContaining("only food and water"),
-  });
-  expect(told(SORREL)).toMatchObject({ reason: expect.stringContaining("Nobody of that name") });
-  // Nor may an offer to a visitor name anything else.
-  const toVisitor = { ...made!.payload, give: logs };
-  expect(TRADE_PAYLOAD_SCHEMAS["trade.offer"].safeParse(toVisitor).success).toBe(false);
+  for (const to of ["seen-sorrel", SORREL])
+    expect(told(to)).toMatchObject({
+      code: "unknown-party",
+      reason: expect.stringContaining("has log to trade"),
+    });
 
   // Six water in the can, two kept: an offer for five waits, so the can is filled though over half
   // full; one for four is taken at once, and without an offer there is no draw.

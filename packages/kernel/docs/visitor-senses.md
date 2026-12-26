@@ -41,7 +41,7 @@ source, use the description alone.
 `standingSoundHeard` gives one sound's description as a listener in a place hears it by
 that rule, whether or not it sounds now, or undefined beyond its radius.
 `heardStandingSounds` gives the same sounds with each one's description (`sound`, never its id), its `text`,
-and, for a source in another room with a route, the first `exit` towards it.
+and, for a source in another room with a route, the first `exit` towards it. Remote sounds also carry `distanceM` for mixing, one metre plus the number of ways on the existing hearing route from source to listener. Local sounds use the mixer default of one metre.
 
 Compare sets of `burningSpaces` immediately before and after each act with
 `standingSoundChanges`, supplying the corresponding states as `{ before, after }`.

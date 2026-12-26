@@ -1,7 +1,7 @@
 // A turn's script: the turn's own words, in a fixed order, each with who says it. The radio play
 // says these lines and nothing else, so it says nothing the words don't.
 import type { LookRadio, LookVoice } from "../picture/look.js";
-import type { SpeechLine } from "../ports.js";
+import type { MixPart, SpeechLine } from "../ports.js";
 import type { HeardTurn } from "./turn.js";
 
 export const NARRATOR = "Narrator";
@@ -10,6 +10,7 @@ export interface ScriptLine extends SpeechLine {
   /** A standing sound this line tells stopping or starting, as `heard` names and places it. */
   readonly change?: {
     readonly sound: string;
+    readonly distanceM?: number;
     readonly exit?: string;
     readonly kind: "sound-stopped" | "sound-returned";
   };
@@ -47,8 +48,12 @@ function piecesOf(words: string, most: number): string[] {
 }
 
 /** How a voice says a line: its delivery and, in the dark, what the dark adds to it. */
-function deliveryOf(voice: LookVoice, dark: boolean): string | undefined {
-  const said = [voice.delivery, dark ? voice.dark : undefined].filter((part) => part !== undefined);
+function deliveryOf(voice: LookVoice, dark: boolean, stopped: boolean): string | undefined {
+  const said = [
+    voice.delivery,
+    dark ? voice.dark : undefined,
+    stopped ? voice.stopped : undefined,
+  ].filter((part) => part !== undefined);
   return said.length === 0 ? undefined : said.join(", ");
 }
 
@@ -63,7 +68,7 @@ export function scriptOf(turn: HeardTurn, radio: LookRadio): ScriptLine[] {
         ? radio.narrator
         : (radio.voices.get(speaker.name) ??
           (speaker.kind === "visitor" ? radio.visitor : radio.inhabitant));
-    const delivery = deliveryOf(voice, turn.dark);
+    const delivery = deliveryOf(voice, turn.dark, change?.kind === "sound-stopped");
     const most = delivery === undefined ? MAX_LINE_CHARS : MAX_DELIVERED_CHARS;
     return piecesOf(text, most).map((words, piece) => ({
       speaker: speaker?.name ?? NARRATOR,
@@ -77,25 +82,51 @@ export function scriptOf(turn: HeardTurn, radio: LookRadio): ScriptLine[] {
   });
 }
 
-/**
- * Decision: where a sound through an exit sits, by the exit's compass name: east right, west left,
- * the diagonals half way, anything else in the middle.
- */
-export function panOf(exit: string | undefined): number {
-  const name = exit?.toLowerCase().trim() ?? "";
-  const pans: Record<string, number> = {
-    east: 1,
-    e: 1,
-    west: -1,
-    w: -1,
-    northeast: 0.5,
-    southeast: 0.5,
-    ne: 0.5,
-    se: 0.5,
-    northwest: -0.5,
-    southwest: -0.5,
-    nw: -0.5,
-    sw: -0.5,
-  };
-  return pans[name] ?? 0;
+type Bearing = Pick<MixPart, "direction" | "pan">;
+
+// The listener faces north. Diagonals keep half of the side pan.
+const bearings = new Map<string, Bearing>([
+  ["north", { direction: "front", pan: 0 }],
+  ["south", { direction: "back", pan: 0 }],
+  ["east", { pan: 1 }],
+  ["west", { pan: -1 }],
+  ["northeast", { direction: "front", pan: 0.5 }],
+  ["northwest", { direction: "front", pan: -0.5 }],
+  ["southeast", { direction: "back", pan: 0.5 }],
+  ["southwest", { direction: "back", pan: -0.5 }],
+  ["up", { direction: "above", pan: 0 }],
+  ["down", { direction: "below", pan: 0 }],
+]);
+const aliases = new Map([
+  ["n", "north"],
+  ["s", "south"],
+  ["w", "west"],
+  ["e", "east"],
+  ["ne", "northeast"],
+  ["nw", "northwest"],
+  ["se", "southeast"],
+  ["sw", "southwest"],
+  ["above", "up"],
+  ["below", "down"],
+]);
+
+/** Only the listener's added phrase can describe an opaque exit. The sound itself is a label. */
+export function placedSound(sound: string, words: string, exit?: string) {
+  if (!exit) return { name: words };
+  const phrase = words.startsWith(`${sound} `)
+    ? words.slice(sound.length).trim().toLowerCase()
+    : "";
+  const label = phrase.replace(/^(?:comes? )?from (?:the )?/, "").replace(/[.!?]$/, "");
+  const named = aliases.get(label) ?? label;
+  const stated = bearings.get(named);
+  if (stated) {
+    const name = label.length <= 2 && named !== label ? `${words} (${named})` : words;
+    return { name, ...stated };
+  }
+
+  const key = exit.trim().toLowerCase();
+  const compass = aliases.get(key) ?? key;
+  const bearing = bearings.get(compass);
+  const name = bearing ? `${words} (${compass})` : words === sound ? `${words} (${exit})` : words;
+  return { name, ...(bearing ?? { pan: 0 }) };
 }

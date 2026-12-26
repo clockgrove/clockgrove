@@ -75,8 +75,10 @@ export const line = (id: string, text: string, kind = "say") => ({
   text,
 });
 
-// Bundle without a Wrangler deploy dry run.
-function buildWorker(work: string) {
+// The run's one build of the local Worker, or a bundle without a Wrangler deploy dry run.
+async function buildWorker(work: string) {
+  const built = process.env.CLOCKGROVE_TEST_LOCAL_WORKER;
+  if (built) return built;
   const outfile = join(work, "world-entry.js");
   return build({
     entryPoints: [join(import.meta.dirname, "../local/world-entry.ts")],
@@ -107,6 +109,7 @@ export async function startWorld(
   extra: {
     policy?: Record<string, unknown> | ((policy: VisitorPolicy) => Record<string, unknown>);
     dayLengthMs?: bigint;
+    decisionAndTideIntervalMs?: bigint;
     time?: ClockTime;
     /** The facts of its things, sorted by subject then fact; confirmed ones, unless they say. */
     facts?: readonly object[];
@@ -133,29 +136,46 @@ export async function startWorld(
     }));
     const { manifest, resources } = source;
     const { dayLengthMs, facts, stacks, recipes } = extra;
+    const decisionIntervalMs = extra.decisionAndTideIntervalMs;
     if (facts) manifest.facts = facts.map((fact) => ({ status: "confirmed", ...fact }));
     if (stacks) await comeInAmounts(source, stacks, recipes);
-    const rewrite = async (path: string, resource: unknown) => {
+    const rewrite = async (path: string, resource: unknown, entries = manifest.policies) => {
       resources[path] = encodeResource(resource);
-      const entry = manifest.policies.find((item: { path: string }) => item.path === path);
+      const entry = entries.find((item: { path: string }) => item.path === path);
       entry.sha256 = await sha256Hex(resources[path]);
     };
-    if (extra.time !== undefined) {
+    if (decisionIntervalMs !== undefined) {
+      const path = "rules/on-tide.json";
+      const tide = decodeResource(resources[path]!, path) as { trigger: { everyMs: bigint } };
+      tide.trigger.everyMs = decisionIntervalMs;
+      await rewrite(path, tide, manifest.rules);
+    }
+    if (extra.time !== undefined || decisionIntervalMs !== undefined) {
       const path = "policies/clock.json";
       const clock = decodeResource(resources[path]!, path) as object;
-      await rewrite(path, { ...clock, time: extra.time });
+      await rewrite(path, {
+        ...clock,
+        ...(extra.time !== undefined && { time: extra.time }),
+        ...(decisionIntervalMs !== undefined && { decisionIntervalMs }),
+      });
     }
-    if (dayLengthMs !== undefined) {
+    if (dayLengthMs !== undefined || decisionIntervalMs !== undefined) {
       const path = "policies/behavior.json";
       const behavior = decodeResource(resources[path]!, path) as {
-        policy: { environment: { dayLengthMs: bigint; phases: { startMs: bigint }[] } };
+        policy: {
+          decisionIntervalMs: bigint;
+          environment: { dayLengthMs: bigint; phases: { startMs: bigint }[] };
+        };
       };
-      const { environment } = behavior.policy;
-      environment.phases[1]!.startMs = dayLengthMs / 2n;
-      environment.dayLengthMs = dayLengthMs;
+      if (decisionIntervalMs !== undefined) behavior.policy.decisionIntervalMs = decisionIntervalMs;
+      if (dayLengthMs !== undefined) {
+        const { environment } = behavior.policy;
+        environment.phases[1]!.startMs = dayLengthMs / 2n;
+        environment.dayLengthMs = dayLengthMs;
+      }
       await rewrite(path, behavior);
     }
-    if (stacks || dayLengthMs !== undefined) {
+    if (stacks || dayLengthMs !== undefined || decisionIntervalMs !== undefined) {
       const seed = await previewSeedProjection(source, { sha256: sha256Hex });
       if (!seed.ok) throw new Error(JSON.stringify(seed.error));
       manifest.expectedSeedProjectionHash = seed.value.actual;

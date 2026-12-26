@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { lstatSync, readFileSync, renameSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   buildWorldPack,
   encodeResource,
@@ -10,6 +10,7 @@ import {
   type WorldPackBuild,
   type WorldPackPorts,
 } from "@clockgrove/world-pack-sdk";
+import { declaresOpening, OPENING_FILE, recordOpening } from "../../src/opening-run.js";
 import { type CommandSpec, optionValue } from "../args.js";
 import { encodePackArtifact, readPackArtifact } from "../artifact.js";
 import { failed, succeed, usage } from "../envelope.js";
@@ -108,13 +109,30 @@ export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts))
         const { files, changed } = recordedFiles(read, built.value);
         // The built pack's seed world passes every state check over the whole of it (#1964), so a
         // pack a world could not be born from is not written.
-        const { previewSeedProjection } = await import("../../src/index.js");
-        const seeded = await previewSeedProjection(sdkSource(files), {
+        const { previewSeedProjection, seedGenesis } = await import("../../src/index.js");
+        const source = sdkSource(files);
+        const ports = {
           ...simulatorPorts,
           ...(resolved.limits === undefined ? {} : { packLimits: resolved.limits }),
-        });
-        if (!seeded.ok) return failed(seeded.error);
-        const file = encodePackArtifact(built.value.artifact, files);
+        };
+        let opening: Uint8Array | undefined;
+        const record = join(directory, OPENING_FILE);
+        if (declaresOpening(source)) {
+          if (resolve(out) === resolve(record))
+            return usage("OUT_UNWRITABLE", "--out", "output would overwrite the opening record");
+          const seeded = await seedGenesis({ source, artifact: built.value.artifact }, ports);
+          if (!seeded.ok) return failed(seeded.error);
+          const recorded = await recordOpening(source, seeded.value, ports);
+          if (!recorded.ok) return failed(recorded.error);
+          opening = recorded.value;
+        } else {
+          const seeded = await previewSeedProjection(source, ports);
+          if (!seeded.ok) return failed(seeded.error);
+        }
+        const file = encodePackArtifact(
+          built.value.artifact,
+          opening ? { ...files, openingRunHash: await ports.sha256(opening) } : files,
+        );
         try {
           await writeFile(out, file.bytes, { flag: "wx" });
         } catch (error) {
@@ -133,6 +151,21 @@ export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts))
           if (refused !== null) {
             await rm(out, { force: true });
             return usage("PACK_UNWRITABLE", "--pack", refused);
+          }
+        }
+        if (opening) {
+          const staged = join(directory, `.${OPENING_FILE}.${randomBytes(8).toString("hex")}.tmp`);
+          try {
+            await writeFile(staged, opening, { flag: "wx", mode: 0o600 });
+            // Never follow a link out of the pack or leave a partially written record.
+            renameSync(staged, record);
+          } catch (error) {
+            await rm(out, { force: true });
+            if (isFileSystemError(error))
+              return usage("PACK_UNWRITABLE", "--pack", "cannot save the opening record");
+            throw error;
+          } finally {
+            await rm(staged, { force: true });
           }
         }
         const { artifact, unsortedMaterials } = built.value;

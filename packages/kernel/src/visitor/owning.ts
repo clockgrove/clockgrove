@@ -1,10 +1,11 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  type EffectiveOwner,
   type Holder,
-  type Owner,
   type OwnershipPolicy,
   ownerOf,
   owns,
+  sameOwner,
   type WorldState,
   withheldFrom,
   withheldFromDoers,
@@ -82,8 +83,9 @@ export function ownerInWords(
   policy: VisitorMap,
   state: WorldState,
   taker: Taker,
-  owner: Owner,
+  owner: EffectiveOwner,
 ): string {
+  if (owner.kind === "side") return "a side in a game";
   if (owner.kind === "persona") return "another player";
   if (owner.kind === "household") return "a household here";
   return hidden(policy, state, taker, owner.objectId)
@@ -113,12 +115,12 @@ export function consentDenial(
     typeof to === "string" ? (ownerOf(state, ownership, to)?.owner ?? undefined) : to;
   const acting = doers(taker);
   for (const id of ids) {
-    const theirs = withheldFromDoers(state, ownership, id, acting);
+    const theirs = withheldFromDoers(state, ownership, id, acting, policy.gameActor);
     if (theirs === undefined) continue;
     const { owner } = theirs;
     if (receiver !== undefined) {
-      if (receiver.kind === "household") {
-        if (owner.kind === "household" && owner.householdId === receiver.householdId) continue;
+      if (receiver.kind === "household" || receiver.kind === "side") {
+        if (sameOwner(owner, receiver)) continue;
       } else if (owns(state, ownership, owner, receiver)) continue;
     }
     return {
@@ -132,15 +134,20 @@ export function consentDenial(
   return undefined;
 }
 
-/** Whether `from` may not trade the thing away to `to`: it is a third's, who has not said they may. */
+/**
+ * Whether `from` may not trade the thing away to `to`: it is a third's, who has not said they may, or
+ * a side's, whose members use its things and cannot pass on its title.
+ */
 export function keptFromTrade(
-  policy: Pick<VisitorMap, "consent" | "ownership"> | undefined,
+  policy: Pick<VisitorMap, "consent" | "ownership" | "gameActor"> | undefined,
   state: WorldState,
   id: string,
   from: Holder,
   to: Holder,
 ): boolean {
   if (policy?.consent === undefined) return false;
-  const theirs = withheldFrom(state, policy.ownership, id, from);
+  const owner = ownerOf(state, policy.ownership, id)?.owner;
+  if (owner?.kind === "side") return !owns(state, policy.ownership, owner, to);
+  const theirs = withheldFrom(state, policy.ownership, id, from, policy.gameActor);
   return theirs !== undefined && !owns(state, policy.ownership, theirs.owner, to);
 }

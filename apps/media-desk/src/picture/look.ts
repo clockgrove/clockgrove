@@ -47,6 +47,7 @@ export interface LookVoice extends StockVoice {
   readonly delivery?: string;
   /** What a line spoken in the dark adds to the delivery. */
   readonly dark?: string;
+  readonly stopped?: string;
 }
 
 /** How a world sounds as a radio play. Voices are stock voices; sounds are set keys. */
@@ -62,6 +63,8 @@ export interface LookRadio {
   readonly things: ReadonlyMap<string, string>;
   /** The sound key of each standing sound, by the words it is heard as; else made from them. */
   readonly sounds: ReadonlyMap<string, string>;
+  readonly acts: ReadonlyMap<string, ReadonlyMap<string, string>>;
+  readonly ways: ReadonlyMap<string, string>;
 }
 
 export interface Look {
@@ -310,7 +313,7 @@ function voice(value: unknown, path: string): LookVoice {
       `must be one of the voice styles: ${Object.keys(VOICE_STYLES).join(", ")}; or a stock voice as { "model", "voice" }`,
     );
   const source = object(value, path);
-  exact(source, path, ["model", "voice", "delivery", "dark"]);
+  exact(source, path, ["model", "voice", "delivery", "dark", "stopped"]);
   const model = text(source.model, `${path}.model`);
   if (!Object.hasOwn(STOCK_VOICES, model))
     fail(`${path}.model`, `must be one of: ${Object.keys(STOCK_VOICES).join(", ")}`);
@@ -321,7 +324,7 @@ function voice(value: unknown, path: string): LookVoice {
       `${path}.voice`,
       `must be one of the stock voices of ${model}: ${Object.keys(voices).join(", ")}`,
     );
-  const words = (field: "delivery" | "dark") => {
+  const words = (field: "delivery" | "dark" | "stopped") => {
     if (source[field] === undefined) return {};
     if (!takesDelivery)
       fail(
@@ -332,7 +335,16 @@ function voice(value: unknown, path: string): LookVoice {
       );
     return { [field]: text(source[field], `${path}.${field}`, MAX_DELIVERY_CHARS).trim() };
   };
-  return { model, id, ...words("delivery"), ...words("dark") };
+  const parsed: LookVoice = {
+    model,
+    id,
+    ...words("delivery"),
+    ...words("dark"),
+    ...words("stopped"),
+  };
+  if ([parsed.delivery, parsed.dark, parsed.stopped].filter(Boolean).join(", ").length > 1024)
+    fail(path, "combined delivery exceeds the speech model limit of 1024 characters");
+  return parsed;
 }
 
 function key(value: unknown, path: string): string {
@@ -365,7 +377,11 @@ function parseRadio(value: unknown): LookRadio {
     "places",
     "things",
     "sounds",
+    "acts",
+    "ways",
   ]);
+  if (radio.acts !== undefined)
+    exact(object(radio.acts, "radio.acts"), "radio.acts", ["pickup", "light", "extinguish", "put"]);
   return {
     narrator: voice(radio.narrator, "radio.narrator"),
     voices: entries(radio.voices, "radio.voices", voice),
@@ -382,6 +398,8 @@ function parseRadio(value: unknown): LookRadio {
       };
     }),
     things: entries(radio.things, "radio.things", key),
+    acts: entries(radio.acts, "radio.acts", (value, path) => entries(value, path, key)),
+    ways: entries(radio.ways, "radio.ways", key),
     sounds: entries(radio.sounds, "radio.sounds", key),
   };
 }

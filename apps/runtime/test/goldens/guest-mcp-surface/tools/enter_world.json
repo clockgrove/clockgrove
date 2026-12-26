@@ -1,6 +1,6 @@
 {
   "name": "enter_world",
-  "description": "Enter a world someone started, by the invitation they gave you, or by its worldId when anyone may enter or you are in it already. An invitation to play joins you, as shared_join does; one to watch lets you look and wait there, and do nothing else. Returns world, as (`play` or `watch`), and a token that plays or watches there with every shared_* tool. Pass your token, if you have one, to stay the same visitor.",
+  "description": "Enter a world someone started, by the invitation they gave you, or by its worldId when anyone may enter or you are in it already. An invitation to play joins you, as shared_join does; one to watch lets you look and wait there, and do nothing else. Returns world, as (`play` or `watch`), and a token that plays or watches there with every shared_* tool. Pass your token, if you have one, to stay the same visitor. Ask the player before passing allowSkip. If time moves with play, may the others skip ahead without you? Omission gives no new permission.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -15,6 +15,9 @@
       "worldId": {
         "type": "string",
         "minLength": 1
+      },
+      "allowSkip": {
+        "type": "boolean"
       }
     },
     "required": [],

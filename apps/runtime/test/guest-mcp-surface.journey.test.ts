@@ -83,6 +83,7 @@ it("lets shared_retry resend exactly the commands the shared tools declare", () 
     "visitor.referee",
     "visitor.reply",
     "visitor.say",
+    "visitor.stand",
     "visitor.tear",
     "visitor.try",
     "visitor.use",

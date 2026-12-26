@@ -223,7 +223,9 @@ unauthenticated callers and outsiders learn nothing about readiness.
 
 ### Physical owner mailbox
 
-SpaceDO admits all partition work through one FIFO mailbox (`apps/runtime/src/mailbox.ts`). Route and
+SpaceDO admits all partition work through one mailbox (`apps/runtime/src/mailbox.ts`), in the
+order they came, except that clock work lets waiting acts, and client entries before them, go first; a
+[hand-over](#where-owners-run) keeps its turn. Reads never hold up clock work. Route and
 authorization checks run before enqueue, so a refused request never occupies it. Each entry carries
 its kind, enqueue order and time, deadline and start time, plus:
 
@@ -267,7 +269,7 @@ them.
 | `maxDepth` | 32 | Decision: a command runs at most 8 overdue steps inline (280 to 419 ms measured) and its catch-up ends within `CATCH_UP_BUDGET_MS` plus one step. Measured: 32 concurrent clients fill it unrefused; 48 is the first refused level. |
 | `retryAfterSeconds` | 1 | Decision: the hint `world_catching_up` gives. Measured: a full mailbox frees about 24 entries a second (41 to 43 ms per command, p50). |
 
-[word-budget]: # (499)
+[word-budget]: # (528)
 
 ### Causal-chain inspector
 
@@ -460,7 +462,7 @@ Submit through `POST /v1/runtime/commands`:
 | Command | Payload |
 | --- | --- |
 | `PauseWorld`, `ResumeWorld` | `{ schemaVersion: 1 }` |
-| `SetClockPolicy` | `{ schemaVersion: 1, simulationMillisecondsPerWallMillisecond, catchUpCapMs }`, optional `forkPauseBoundMs` (1 to 2000) |
+| `SetClockPolicy` | `{ schemaVersion: 1, simulationMillisecondsPerWallMillisecond, catchUpCapMs }`, optional `forkPauseBoundMs` (1 to 2000), `slowestSpeedPercent` (1 to 100) |
 
 Speed is an integer from 1 to 1000000; the cap is a positive signed-64-bit bigint of simulation ms.
 Results return `clockPolicy` in `WorldCommandResult.value`. Retry with the exact accepted bytes
@@ -475,14 +477,18 @@ Results return `clockPolicy` in `WorldCommandResult.value`. Retry with the exact
   step that would pass `CATCH_UP_BUDGET_MS` (time spent plus the slowest step; the first always runs),
   refuses with retryable 503 `world_catching_up` (`Retry-After: 1`). Inspection adds a non-canonical
   `earned` view.
+- **Slowed places.** A place that can't keep up
+  [slows its time](../protocols/runtime-world-commands.md#a-place-that-cant-keep-up). The runtime-state
+  view's `clock` gives owners `placeSpeedPercent`, `slowestSpeedPercent` and `slowed` (`times`, `wallMs`
+  in all, `since` or null); `place_speed` counts changes.
 - **Commit.** Policy, version, receipt, authority decision and `ClockPolicyChanged` commit together.
   Autonomous commits check the policy version. Trusted work runs as `system:world:<worldId>`
   (`db/schema/01_tenancy.sql`).
 - **Budgets.** Each activation starts at most four attempts, none after 250 ms
   (`OWNER_ACTIVATION_BUDGET`); each advance keeps `DUE_WORK_ADVANCE_BUDGET` (16 inputs, 4096 events).
   See [Runtime budgets and load curves](#runtime-budgets-and-load-curves).
-- **Process deadlines.** A trigger derives `next_process_due_at` from the state document, so actorless
-  worlds wake for processes, promises and orders.
+- **Process deadlines.** The `next_process_due_at` trigger wakes actorless worlds for processes,
+  promises, claims, orders and material exposure.
 - **Owner generations.** An incarnation claims the next generation on the partition row before its
   first attempt; a superseded one is refused at any delay.
 - **Alarms.** A 1 s recovery alarm is set before canonical work (a decision: it outlasts the 250 ms
@@ -497,7 +503,7 @@ Results return `clockPolicy` in `WorldCommandResult.value`. Retry with the exact
   test owner, a `setTimeout` of 1 s or more follows the test clock, so `owner.clock.advance` skips
   real waits.
 
-[word-budget]: # (431)
+[word-budget]: # (467)
 
 ### Durable sleeping-world catch-up
 
@@ -683,7 +689,9 @@ ranges, not bounds.
 | `DUE_WORK_ADVANCE_BUDGET.maxEvents` (`@clockgrove/application`) | 4096 | the kernel's per-call maximum (`packages/kernel/src/world/limits.ts`) | not reached: at most 646 events per advance |
 | `DUE_WORK_ADVANCE_BUDGET.maxInputs` | 16 | Decision, from the keepers sweep | 64 keepers; 16 inputs took 350 to 363 ms, 64 held the partition lock about 2 s |
 | `CATCH_UP_BUDGET_MS` (`world-commands.ts`) | 1,000 | Decision: twice the worst inline catch-up (7 steps, 462 ms) | a scripted 600 ms step: refused after one; a step on memory counts no database wait |
-| `CATCH_UP_BEHIND_MS` (`world-commands.ts`) | 60,000 | Decision: half the shortest storm sleep | due work a minute late starts a catch-up Workflow |
+| `CATCH_UP_BEHIND_MS` (`place-pace.ts`) | 60,000 | Decision: half the shortest storm sleep | due work a minute late starts a catch-up Workflow |
+| `PLACE_BEHIND_MS`, `STILL_BEHIND_MS` (`place-pace.ts`) | 2,000 | Decision: twice the 1 s recovery alarm; an alarm that came late slows nobody | 1,000 due steps a second |
+| `PACE_LOOK_MS` (`place-pace.ts`) | 5,000 | Decision: longer than slowing takes, so a place settles | a slowed place that keeps up again |
 | `OVERDUE_DEADLINE_LIMIT` (`world-commands.ts`) | 8 | Decision: keeps added latency to a few hundred ms | an 8-minute sleep (280 to 419 ms); a slower host can hit `CATCH_UP_BUDGET_MS` first |
 | `SPACE_MAILBOX_BOUNDS.maxDepth` (`mailbox.ts`) | 32 | [Physical owner mailbox](#physical-owner-mailbox) | 48 clients |
 | `SPACE_MAILBOX_BOUNDS.requestDeadlineMs` | 30000 | As above | not reached (1.4 to 1.7 s oldest wait) |
@@ -701,7 +709,7 @@ a dedicated owner.
 the same host. Authentication readers open their own connections, so PostgreSQL allows 400. Hosted limits and Hyperdrive pooling stay with the validation
 deployment.
 
-[word-budget]: # (678)
+[word-budget]: # (730)
 
 ### Deployed busy place
 
@@ -802,6 +810,7 @@ Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]
 | `rls_denials` | an artifact put refused with SQLSTATE 42501, or a get of another tenant's locator | `artifact_write`, `artifact_read` | 1 / 0 |
 | `projection_lag_ms` | each clock advance (`world-commands.ts`) | `partition-state` | wall ms behind earned work / simulated ms |
 | `alarm_lateness_ms` | each `SpaceDO` alarm delivery with a stored scope | `planned`, `recovery` | ms late / 0 |
+| `place_speed` | each change of a place's own speed (`cloudflare-adapters.ts`) | `slowed`, `raised` | new speed, percent / ms behind |
 | `alarm_batch_ms` | each alarm activation that ran due work | `drained`, `refused`, `continued`, `catch-up` | batch ms / commands |
 | `catch_up_starts` | Workflow start | `workflow` | 1 / 0 |
 | `catch_up_step_ms` | each catch-up step (`SpaceDO.catchUp`) | `continue`, `complete`, `superseded`, `failed` | enqueue-to-settle ms / commands |
@@ -832,7 +841,7 @@ stable code and mailbox refusals (`owner_mailbox_*`) on Worker-answered requests
 `owner-metrics.postgres.test.ts` (`test:runtime`) asserts the owner's exact points;
 `alarm-safety.test.ts` measures an alarm delivered behind a running entry.
 
-[word-budget]: # (806)
+[word-budget]: # (828)
 
 ## Structured logs
 
@@ -1692,16 +1701,17 @@ line says `"clock": { "running": false, "advance": "<origin>/v1/runtime/clock/ad
 `POST {origin}/v1/runtime/clock/advance` takes the owner credential (`runtime:world-clock`) and
 `{ "tenantId", "worldId", "timelineId", "spaceId" }` with exactly one of:
 
-- `spanMs`: positive integer of simulated ms past the space's current time (repeating it moves twice);
+- `spanMs`: positive simulated ms past the space's current time (repeating it moves twice);
 - `throughMs`: absolute simulation time to reach (safe to repeat; at target it answers
   `"commands": 0`).
 
-Each advance runs due work one deadline per transaction, then settles the space at the target.
+Each advance runs due work one deadline per transaction, settles the space at the target, then
+takes the snapshots now due.
 Each step reaches scene subscribers as it commits. Advance each ready-line `spaces` entry you watch.
 
 - **200** `{ "simulationTime", "revision", "commands", "complete" }`. A request runs at most 32
   clock commands (`LOCAL_ADVANCE_MAX_COMMANDS`). Paused replies include the revision after rule
-  effects settle within the same 30 s deadline. Rule commands do not count toward the 32.
+  effects settle within the same 30 s deadline. Rule commands do not count.
   `"complete": false` means advance again.
 - **Refusals:** `400 invalid_clock_advance`; 401; `403 authorization_refused` (the player);
   `404 space_not_found`; mailbox or rule catch-up 503s with `retry-after`. A timed-out advance may

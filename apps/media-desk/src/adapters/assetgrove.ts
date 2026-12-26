@@ -49,20 +49,24 @@ export function assetgroveMixer(): Mixer {
       let mixed: Awaited<ReturnType<typeof mixScene>> | undefined;
       // Decision: a mix whose peaks keep it from the target is made 4 dB quieter, twice at most; a
       // quieter clip beats none. The library refuses a level that would clip.
-      for (const target of [-16, -20, -24])
+      // Mastering brings even a lone distant bed back to full loudness. Keep the nearest
+      // part's inverse-distance loss in the target. Any local part anchors the usual mix.
+      const nearest = Math.min(...parts.map((part) => part.distanceM ?? 1));
+      const loss = 20 * Math.log10(nearest);
+      for (const base of [-16, -20, -24])
         try {
           mixed = await mixScene(
             { parts: [...parts], formats: ["mp3"] },
             files,
             {
               ...SOUND_PROFILE,
-              loudness: { ...SOUND_PROFILE.loudness, target },
+              loudness: { ...SOUND_PROFILE.loudness, target: base - loss },
             },
             { signal },
           );
           break;
         } catch (error) {
-          if (target === -24 || !String(error).includes("true peak")) throw error;
+          if (base === -24 || !String(error).includes("true peak")) throw error;
         }
       if (mixed === undefined) throw new Error("The mix gave no clip");
       const [output] = mixed.outputs;

@@ -26,7 +26,12 @@ import { createScheduleQueue, type ScheduleQueue } from "../scheduler.js";
 import type { ScheduledKernelInput } from "../transition.js";
 import { actingCharacter } from "./character.js";
 import { executing } from "./executing.js";
-import type { WorldCommand, WorldKernelInput, WorldScheduledPayload } from "./input.js";
+import type {
+  WorldCommand,
+  WorldContinuation,
+  WorldKernelInput,
+  WorldScheduledPayload,
+} from "./input.js";
 import { dispatchWorldDecision, validateDecisionQueue } from "./schedules.js";
 import { livingActorsOf } from "./things.js";
 
@@ -75,6 +80,18 @@ function partitionState(input: WorldKernelInput, live: LiveState | undefined): W
 export const continuationIdentity = (fingerprint: string, schedules: unknown): string =>
   canonicalSerialize({ state: fingerprint, schedules });
 export const worldFingerprint = (state: WorldState): string => fingerprintOfRows(worldRows(state));
+
+/** Bind a stopped advance to the final rows after application-owned settlement. */
+export function settledContinuation(
+  continuation: WorldContinuation,
+  state: WorldState,
+  schedules: WorldKernelInput["schedules"],
+): WorldContinuation {
+  return Object.freeze({
+    ...continuation,
+    stateIdentity: continuationIdentity(worldFingerprint(state), schedules),
+  });
+}
 
 function decodeScheduledInput(input: WorldKernelInput, live: LiveState | undefined): WorldState {
   const scheduled = (input.input as { scheduled: ScheduledKernelInput }).scheduled;

@@ -20,6 +20,10 @@ export function parseTierHeader(
 export function readListedTiers(directory: string): Record<string, TierEntry>;
 export function readTierList(directory: string): Record<string, TierEntry>;
 export function tierEntry(file: string): TierEntry | undefined;
+export function shareOfFiles<File extends { name: string; seconds: number }>(
+  files: File[],
+  share: { index: number; count: number },
+): File[];
 export function selectedTiers(environment?: NodeJS.ProcessEnv): number[] | undefined;
 export function outsideTier(
   configRoot: string,

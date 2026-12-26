@@ -1,0 +1,205 @@
+// package-export: *
+
+import { z } from "zod";
+import { DomainValidationError } from "./actor-process.js";
+import { MAX_GAMES_AT_ONCE, personOf, samePerson } from "./game-option.js";
+import { type GamePerson } from "./games.js";
+
+/** Something a visitor can hold unseen: a card, a role, a sealed bid. */
+export interface HoldingPiece {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+}
+
+/** Pieces a pack deals out, each for its holder alone. */
+export interface HoldingDeclaration {
+  readonly id: string;
+  /** The named random stream of the world they are shuffled from. */
+  readonly stream: string;
+  readonly pieces: readonly HoldingPiece[];
+  /** How many each holder is dealt. */
+  readonly deal: number;
+  /** What the others can tell of a hand: how many pieces are in it, or nothing. */
+  readonly outside: "count" | "nothing";
+  /** The game whose players are dealt them, afresh each time; absent, every visitor of the world. */
+  readonly game?: string;
+}
+
+/** The limits below are decisions of issue 2184: they bound what one act deals and a state holds. */
+export const MAX_HOLDINGS = 16;
+export const MAX_HOLDING_PIECES = 64;
+
+/** What one person holds of a deck, in the order it came to them. */
+export interface PrivateHand extends GamePerson {
+  /** Nobody but its holder may be shown it; the world's owner reads it on record. */
+  readonly for: "holder";
+  readonly pieces: readonly string[];
+}
+
+export interface HeldDeck {
+  /** The declaration it was dealt from. */
+  readonly holding: string;
+  readonly gameId?: string;
+  /** The pieces nobody holds or has played, the next to be dealt first. */
+  readonly pile: readonly string[];
+  readonly hands: readonly PrivateHand[];
+}
+
+/** Every deck in use, in the order first dealt. */
+export type PrivateHoldings = readonly HeldDeck[];
+
+type OfDeck = { readonly holding: string; readonly gameId?: string };
+
+/** What a private `visitor.holding` event records. */
+export type HoldingFact = OfDeck &
+  (
+    | {
+        readonly action: "dealt";
+        readonly by: GamePerson;
+        readonly pieces: readonly string[];
+        /** The pieces left after it. */
+        readonly pile: readonly string[];
+      }
+    /** Their pieces go under the pile. */
+    | { readonly action: "returned"; readonly by: GamePerson }
+    /** The deck is put away with every hand of it. */
+    | { readonly action: "cleared" }
+    | {
+        readonly action: "shown" | "passed";
+        readonly by: GamePerson;
+        readonly to: GamePerson;
+        readonly piece: string;
+        readonly spaceId: string;
+      }
+    | {
+        readonly action: "played";
+        readonly by: GamePerson;
+        readonly piece: string;
+        readonly spaceId: string;
+      }
+  );
+
+const id = z.string().min(1);
+const person = z.strictObject({ principalId: id, worldMembershipId: id, personaId: id });
+const pieces = z
+  .array(id)
+  .max(MAX_HOLDING_PIECES)
+  .refine((ids) => new Set(ids).size === ids.length, "must be distinct");
+const deck = { holding: id, gameId: id.optional() };
+
+const holdingsSchema = z
+  .array(
+    z
+      .strictObject({
+        ...deck,
+        pile: pieces,
+        hands: z
+          .array(z.strictObject({ ...person.shape, for: z.literal("holder"), pieces }))
+          .min(1),
+      })
+      .refine(({ pile, hands }) => {
+        const all = [...pile, ...hands.flatMap((hand) => hand.pieces)];
+        return new Set(all).size === all.length;
+      }, "a piece is in one place"),
+  )
+  .min(1)
+  .max(MAX_HOLDINGS * (MAX_GAMES_AT_ONCE + 1));
+
+const factSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("dealt"), ...deck, by: person, pieces, pile: pieces }),
+  z.strictObject({ action: z.literal("returned"), ...deck, by: person }),
+  z.strictObject({ action: z.literal("cleared"), ...deck }),
+  z.strictObject({
+    action: z.enum(["shown", "passed"]),
+    ...deck,
+    by: person,
+    to: person,
+    piece: id,
+    spaceId: id,
+  }),
+  z.strictObject({ action: z.literal("played"), ...deck, by: person, piece: id, spaceId: id }),
+]);
+
+export function validatePrivateHoldings(value: unknown): asserts value is PrivateHoldings {
+  const parsed = holdingsSchema.safeParse(value);
+  if (!parsed.success)
+    throw new DomainValidationError(
+      ["state.privateHoldings", ...parsed.error.issues[0]!.path.map(String)].join("."),
+      "invalid private holdings",
+    );
+}
+
+export function decodeHoldingFact(value: unknown): HoldingFact {
+  const parsed = factSchema.safeParse(value);
+  if (!parsed.success) throw new DomainValidationError("visitor.holding", "invalid holding fact");
+  return parsed.data as HoldingFact;
+}
+
+const ofDeck = (one: OfDeck, two: OfDeck) =>
+  one.holding === two.holding && one.gameId === two.gameId;
+
+/** The deck of `holding`, for one game where it is dealt to a game's players. */
+export const deckOf = (
+  held: PrivateHoldings | undefined,
+  holding: string,
+  gameId?: string,
+): HeldDeck | undefined => held?.find((one) => ofDeck(one, { holding, gameId } as OfDeck));
+
+export const handIn = (deck: HeldDeck | undefined, who: GamePerson): PrivateHand | undefined =>
+  deck?.hands.find((hand) => samePerson(hand, who));
+
+/** `state` with these holdings, or without any once nothing is dealt. */
+export function withPrivateHoldings<
+  State extends { readonly privateHoldings?: PrivateHoldings | undefined },
+>(state: State, held: PrivateHoldings | undefined): State {
+  const { privateHoldings: _before, ...rest } = state;
+  return { ...rest, ...(held && { privateHoldings: held }) } as State;
+}
+
+/** The holdings as `fact` leaves them; `undefined` once nothing is dealt. */
+export function applyHoldingFact(
+  held: PrivateHoldings = [],
+  fact: HoldingFact,
+): PrivateHoldings | undefined {
+  const { holding, gameId } = fact;
+  const at = deckOf(held, holding, gameId);
+  const refuse = (message: string): never => {
+    throw new DomainValidationError("visitor.holding", message);
+  };
+  const others = held.filter((one) => one !== at);
+  if (fact.action === "dealt") {
+    if (handIn(at, fact.by)) refuse("already dealt a hand");
+    const hand: PrivateHand = { ...personOf(fact.by), for: "holder", pieces: fact.pieces };
+    const dealt: HeldDeck = {
+      holding,
+      ...(gameId !== undefined && { gameId }),
+      pile: fact.pile,
+      hands: [...(at?.hands ?? []), hand],
+    };
+    return at ? held.map((one) => (one === at ? dealt : one)) : [...held, dealt];
+  }
+  if (!at) return refuse("no such deck");
+  if (fact.action === "cleared") return others.length ? others : undefined;
+  const from = handIn(at, fact.by);
+  if (!from) return refuse("holds no hand");
+  const changed = (next: Partial<HeldDeck>) =>
+    held.map((one) => (one === at ? { ...at, ...next } : one));
+  if (fact.action === "returned") {
+    const hands = at.hands.filter((hand) => hand !== from);
+    return hands.length ? changed({ hands, pile: [...at.pile, ...from.pieces] }) : refuse("last");
+  }
+  if (!from.pieces.includes(fact.piece)) refuse("holds no such piece");
+  if (fact.action === "shown") return held;
+  const to = fact.action === "passed" ? handIn(at, fact.to) : undefined;
+  if (fact.action === "passed" && (!to || to === from)) refuse("nobody to pass to");
+  return changed({
+    hands: at.hands.map((hand) =>
+      hand === from
+        ? { ...hand, pieces: hand.pieces.filter((one) => one !== fact.piece) }
+        : hand === to
+          ? { ...hand, pieces: [...hand.pieces, fact.piece] }
+          : hand,
+    ),
+  });
+}

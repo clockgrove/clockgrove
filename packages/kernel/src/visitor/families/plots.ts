@@ -529,6 +529,7 @@ function decide(
         plantId: plot.plantId,
         standing,
         growth: standing === "restarts" ? settledGrowth(policy, state, plot.plantId) : null,
+        offersStand: true,
       };
     }
     case "plot-allow": {
@@ -898,7 +899,13 @@ function applyAct(state: WorldState, fact: VisitorPlotFact): WorldState {
                 payload: fact.growth,
               } as Pick<WorldEvent, "type" | "payload">);
         return createWorldState({
-          ...endPlotClaim(settled, fact.plotId, fact.plantId, fact.standing),
+          ...endPlotClaim(
+            settled,
+            fact.plotId,
+            fact.plantId,
+            fact.standing,
+            fact.offersStand === true,
+          ),
           revision: state.revision,
           simulationTime: state.simulationTime,
         });

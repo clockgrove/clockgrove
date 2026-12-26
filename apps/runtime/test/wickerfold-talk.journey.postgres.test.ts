@@ -63,6 +63,11 @@ it("answers a guest who asks a grower about the well from what that grower has h
         (await call("shared_talk", { token: asker.token, personId, text })).value;
       expect(asker.look.residents).toContainEqual({ id: "wick.bettany", name: "Bettany Crake" });
       expect(asker.look.actions).toContainEqual({ kind: "talk", personId: "wick.bettany" });
+      // The village declares no notebook, so its players have none.
+      expect(await call("shared_notebook", { token: asker.token })).toEqual({
+        error: true,
+        value: expect.objectContaining({ ok: false, status: 409, error: "no-notebook" }),
+      });
 
       // One guest whispers to Bettany what no one else in the village hears.
       const visit = async (credential: string, action: object) => {

@@ -102,12 +102,15 @@ function plotFact(record: unknown): VisitorPlotFact | undefined {
   const fields = fieldsOf(PLOT_FACT_FIELDS, action);
   // A harvest names the seed it yielded only when it yielded some.
   const seeds = action === "plot-harvest" && "seeds" in record;
+  const stand = action === "plot-release" && "offersStand" in record;
   if (
     fields &&
     typeof record.personaId === "string" &&
-    Object.keys(record).length === fields.length + (seeds ? 3 : 2) + ("term" in record ? 1 : 0) &&
+    Object.keys(record).length ===
+      fields.length + (seeds || stand ? 3 : 2) + ("term" in record ? 1 : 0) &&
     termed(record) &&
     (!seeds || Number.isSafeInteger(record.seeds)) &&
+    (!stand || record.offersStand === true) &&
     fields.every((field) =>
       field === "growth"
         ? record.growth === null ||

@@ -6,4 +6,6 @@
 
 [`shared_talk {personId,text,talkId?}`](../../guest-talk.md).
 
-[word-budget]: # (12)
+[`shared_notebook {about?,before?}`](../../notebook.md): what they were told, by whom.
+
+[word-budget]: # (19)

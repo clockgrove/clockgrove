@@ -337,10 +337,11 @@ original menu, then replaces one hunger/thirst level (0..10000) using fixed scor
 Labelled actual/hypothetical traces exclude outcome links. Identical selections count as
 unchanged. Typed refusals, including baseline mismatches, reveal neither trace.
 Live commands atomically retain scoring state, manifest, named substream and learned inputs per
-draft in `decision_utility_inputs`. Preview reads verify original receipt trace and fork cut;
-speculative projections retain no inputs.
+draft in `decision_utility_inputs`, each as its difference from the capture before it, starting whole
+again after 256 or once the differences outweigh the whole one. Reads rebuild it and check its hash.
+Preview reads verify original receipt trace and fork cut; speculative projections retain no inputs.
 
-[word-budget]: # (72)
+[word-budget]: # (101)
 
 ## Sharing and competition at a holder
 

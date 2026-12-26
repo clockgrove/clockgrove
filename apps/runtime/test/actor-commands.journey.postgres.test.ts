@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 21
+// test-seconds: 29.5
 // test-claim: An actor can propose only the commands its world declares
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
 //   to main.
@@ -140,7 +140,7 @@ it.skipIf(isNativeWorldOwnerChild())(
   async () => {
     const root = await mkdtemp(path.join(tmpdir(), "actor-commands-"));
     try {
-      for (const pack of [
+      const packs = [
         await world(root, "transfer", [
           "resource.offer",
           "resource.transfer",
@@ -159,20 +159,26 @@ it.skipIf(isNativeWorldOwnerChild())(
         await world(root, "lead-reduced", ["social.lead"]),
         await world(root, "weather", ["world.weather.set"], "fixture.keeper"),
         await world(root, "undeclared"),
-      ])
-        await runNativeWorldOwnerProcess(FILE, pack, {
-          timeoutMs: 180_000,
-          prepare: async (fixture) => {
-            const { truthOf } = await import("./world-fixture.js");
-            await truthOf(fixture)(
-              `UPDATE clockgrove.world_memberships
+      ];
+      // Two worlds run at a time, while the others prepare or drop their databases.
+      const runs = await Promise.allSettled(
+        packs.map((pack) =>
+          runNativeWorldOwnerProcess(FILE, pack, {
+            timeoutMs: 180_000,
+            prepare: async (fixture) => {
+              const { truthOf } = await import("./world-fixture.js");
+              await truthOf(fixture)(
+                `UPDATE clockgrove.world_memberships
                   SET grants = ARRAY(SELECT DISTINCT unnest(grants ||
                         ARRAY['runtime:world-observe', 'runtime:world-command'])),
                       persona_id = 'persona-caretaker',
                       privacy_ceiling = '{"version":1,"allowedCategories":["public_scene","conversation"]}'`,
-            );
-          },
-        });
+              );
+            },
+          }),
+        ),
+      );
+      for (const run of runs) if (run.status === "rejected") throw run.reason;
     } finally {
       await rm(root, { recursive: true, force: true });
     }

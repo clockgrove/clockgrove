@@ -4,23 +4,17 @@ import {
   freeTextRefusal,
 } from "@clockgrove/application";
 import {
-  type ClientPresents,
   ContractDecodeError,
   capBringing,
   decodeSettingsRequest,
   decodeSettingsTargetRequest,
-  MEDIA_KINDS,
-  type MediaEntitlements,
-  mediaEntitlements,
   type SettingsReadRequest,
-  type SettingsRequest,
   type SettingsTargetRequest,
 } from "@clockgrove/contracts";
-import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { ActorMuteRefusedError } from "@clockgrove/persistence";
 import { ActorMuteTargetNotFoundError, GOVERN_GRANT } from "../../cognition.js";
 import { OBSERVE_GRANT } from "../../inspector.js";
-import { deskBudgetSpent } from "../../media-desk.js";
+import { readMediaSettings } from "../../media-desk.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
 import {
   assertContextScope,
@@ -108,8 +102,13 @@ async function settings(
                 ? { status: "refused", rule: refusal.rule, claim: refusal.claim }
                 : { status: "allowed" },
         },
-        ...(await mediaRead(server, scope, presents ?? "text", context)),
-        ...(forms?.length ? { forms } : {}),
+        ...(await readMediaSettings(
+          server.bindings.mediaDesk,
+          scope,
+          context.principalId,
+          await server.mediaGrant(scope, context),
+          { presents: presents ?? "text", forms: forms ?? [] },
+        )),
         ...(bringing ? { bringing: capBringing(bringing, bringingCap) } : {}),
       };
     } else {
@@ -162,25 +161,4 @@ async function settings(
       return server.observationRefusal(note, new AuthorizationRefusedError("actor mute refused"));
     return server.observationRefusal(note, error);
   }
-}
-
-/**
- * Each media kind gated by the installed pack, the caller's grant, what the caller's app presents
- * and the desk's budget, computed on every read; with the desk on and some kind allowed, the
- * world's signed pass for the desk to check before it makes anything.
- */
-async function mediaRead(
-  server: RouteServer,
-  scope: SettingsRequest,
-  presents: ClientPresents,
-  context: TrustedContext,
-): Promise<{ media: MediaEntitlements; mediaPass?: string }> {
-  const { allowed, granted } = await server.mediaGrant(scope, context);
-  const before = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
-  const open = MEDIA_KINDS.filter((kind) => before[kind].allowed);
-  const desk = server.bindings.mediaDesk;
-  if (open.length === 0 || desk === undefined || desk === "invalid") return { media: before };
-  if (await deskBudgetSpent(desk, scope, context.principalId))
-    return { media: mediaEntitlements(allowed, granted, { presents, budgetSpent: true }) };
-  return { media: before, mediaPass: await desk.signer.pass(scope, context.principalId, open) };
 }

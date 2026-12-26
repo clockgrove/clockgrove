@@ -93,6 +93,14 @@ const FLOOR: Record<(typeof SET_FLOORS)[number], [number, number]> = {
   wood: [140, 0.08],
 };
 
+// Decision: four soft heel strikes at the usual walking pace. A longer decay than
+// the stone click keeps the steps audible alongside a short spoken line.
+function plainSteps(): SetSound {
+  const samples = new Float32Array(2 * RATE);
+  for (const at of [0.1, 0.55, 1, 1.45]) strike(samples, at, 180, 0.1, 0.2, Math.round(at * 10));
+  return { bytes: wav(samples) };
+}
+
 /** The ready-made set, made by code: the same bytes on every start. */
 export function readySet(): SoundSet {
   const set = new Map<string, SetSound>();
@@ -112,6 +120,7 @@ export function readySet(): SoundSet {
     add(`footsteps.${floor}`, steps);
   }
   set.set("footsteps", set.get("footsteps.stone") as SetSound);
+  set.set("footsteps.dark", plainSteps());
   const door = noise(1.5, 14, 0.05, (t) => (t < 1 ? 0.3 * Math.sin(Math.PI * t) : 0));
   strike(door, 1.05, 70, 0.12, 0.6);
   add("door", door);
@@ -179,6 +188,7 @@ export function soundSource(
     async sound(key, want, signal) {
       const ready = set.get(key);
       if (ready !== undefined) return ready;
+      if (key === "footsteps.dark") return set.get("footsteps") ?? plainSteps();
       // Kept by key and kind: a sound heard from another side is the same sound.
       const name = sha256(JSON.stringify([key, want.kind]));
       const kept = await shelf.read(name).catch(() => undefined);

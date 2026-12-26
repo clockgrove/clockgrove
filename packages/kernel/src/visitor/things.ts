@@ -24,6 +24,7 @@ class ItemIndex {
   #size: number;
   #hides: boolean;
   #lights: boolean;
+  readonly pursuers: Item[] = [];
   constructor(readonly base?: ItemIndex) {
     this.#size = base ? base.#size : 0;
     this.#hides = base ? base.#hides : false;
@@ -43,6 +44,7 @@ class ItemIndex {
     if (item.media?.playerId !== undefined) op(this.#players.add(item.media.playerId));
     if (item.discoverBy || item.group) this.#hides = true;
     if (item.light) this.#lights = true;
+    if (item.pursuitMs) this.pursuers.push(item);
   }
   /** Every item describing the thing `id`, in pack order. */
   itemsOf(id: string): readonly Item[] {
@@ -149,6 +151,12 @@ export function foundCondition(policy: VisitorMap, id: string): Condition | unde
     visit();
     return row.state === "found";
   });
+}
+
+/** Only authored entities may follow a visitor. Look up the pack list once, even with brought items. */
+// package-export
+export function pursuersOf({ entities }: Items): readonly Item[] {
+  return indexedItems({ entities }).pursuers;
 }
 
 /** The pack's first item describing the thing `id`, found through the pack's index. */

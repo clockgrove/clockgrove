@@ -5,6 +5,8 @@ import type {
   RuntimeAuthorizationContext,
 } from "@clockgrove/application";
 
+import { captureRowsJson, chainCaptures, forgetCapture } from "./postgres-capture-chain.js";
+import { queryInParts } from "./postgres-statement-parts.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 
 type Row = Readonly<Record<string, unknown>>;
@@ -89,7 +91,8 @@ export async function insertPartitionCognition(
  * migration 0090), in the caller's open transaction, in one statement. Each row names the session
  * principal and the command's allowing authority decision, which the writer policy requires this
  * transaction to have recorded. The same statement stores scorer inputs independently for every
- * captured utility draft, including drafts that read no private cognition.
+ * captured utility draft, including drafts that read no private cognition, each as its difference
+ * from the one before (`chainCaptures`). Call what it gives back once the transaction commits.
  */
 export async function insertDecisionCognitionReads(
   client: PostgreSqlClient,
@@ -97,23 +100,37 @@ export async function insertDecisionCognitionReads(
   command: Readonly<{ commandId: string; principalId: string; authorityDecisionId: string }>,
   records: readonly EncodedDecisionCognitionReads[],
   captures: readonly EncodedUtilityInput[] = [],
-): Promise<void> {
-  if (!records.length && !captures.length) return;
-  await client.query(
-    `WITH retained_inputs AS (
+): Promise<(() => void) | undefined> {
+  if (!records.length && !captures.length) return undefined;
+  const chain = chainCaptures(key, [{ commandId: command.commandId, captures }]);
+  const { rows } = await queryInParts(
+    client,
+    `WITH capture AS MATERIALIZED (
+       SELECT * FROM json_to_recordset($8::json) AS item(draft_index integer, hash text, document json,
+              prior_command_id text, prior_draft_index integer, prior_hash text, links integer)
+     ), held AS MATERIALIZED (
+       SELECT NOT EXISTS (
+         SELECT 1 FROM capture WHERE prior_hash IS NOT NULL AND NOT EXISTS (
+           SELECT 1 FROM clockgrove.decision_utility_inputs prior
+            WHERE (prior.tenant_id,prior.timeline_id,prior.partition_id,prior.command_id,prior.draft_index)
+                =($1,$2,$3,capture.prior_command_id,capture.prior_draft_index)
+              AND prior.input_hash=capture.prior_hash AND prior.links=capture.links-1)) AS prior
+     ), retained_inputs AS (
        INSERT INTO clockgrove.decision_utility_inputs
-         (tenant_id,timeline_id,partition_id,command_id,draft_index,principal_id,authority_decision_id,document,input_hash)
-       SELECT $1,$2,$3,$4,ordinal-1,$6,$7,document::json,input_hash
-         FROM unnest(string_to_array($8::text,E'\\n'), $9::text[])
-              WITH ORDINALITY AS capture(document,input_hash,ordinal)
-     )
-     INSERT INTO clockgrove.decision_cognition_reads
-       (tenant_id, timeline_id, partition_id, command_id, draft_index, object_id, simulation_time,
-        privacy_class, document_version, document, reads_hash, principal_id, authority_decision_id)
-     SELECT $1, $2, $3, $4, item.draft_index, item.object_id, item.simulation_time::bigint,
-            'private_cognition', item.document_version, item.document, item.reads_hash, $6, $7
-       FROM jsonb_to_recordset($5::jsonb) AS item(draft_index integer, object_id text,
-            simulation_time text, document_version integer, document jsonb, reads_hash text)`,
+         (tenant_id,timeline_id,partition_id,command_id,draft_index,principal_id,authority_decision_id,
+          document,input_hash,prior_command_id,prior_draft_index,links)
+       SELECT $1,$2,$3,$4,draft_index,$6,$7,document,hash,prior_command_id,prior_draft_index,links
+         FROM capture WHERE (SELECT prior FROM held)
+     ), retained_reads AS (
+       INSERT INTO clockgrove.decision_cognition_reads
+         (tenant_id, timeline_id, partition_id, command_id, draft_index, object_id, simulation_time,
+          privacy_class, document_version, document, reads_hash, principal_id, authority_decision_id)
+       SELECT $1, $2, $3, $4, item.draft_index, item.object_id, item.simulation_time::bigint,
+              'private_cognition', item.document_version, item.document, item.reads_hash, $6, $7
+         FROM jsonb_to_recordset($5::jsonb) AS item(draft_index integer, object_id text,
+              simulation_time text, document_version integer, document jsonb, reads_hash text)
+        WHERE (SELECT prior FROM held)
+     ) SELECT prior FROM held`,
     [
       key.tenantId,
       key.timelineId,
@@ -131,11 +148,13 @@ export async function insertDecisionCognitionReads(
       ),
       command.principalId,
       command.authorityDecisionId,
-      // JSON.stringify escapes newlines in string data, so each complete canonical node is one line.
-      captures.map(({ document }) => document).join("\n"),
-      captures.map(({ hash }) => hash),
+      captureRowsJson(chain.rows),
     ],
   );
+  if ((rows[0] as Row).prior === true) return chain.committed;
+  // The capture this process remembers is not in this database: the first is written whole.
+  forgetCapture(key);
+  return insertDecisionCognitionReads(client, key, command, records, captures);
 }
 
 /** A snapshot's cognition record (`clockgrove.snapshot_cognition`), under the installed ceiling. */

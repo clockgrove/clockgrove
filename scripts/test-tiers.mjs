@@ -184,6 +184,22 @@ export function outsideTier(
   );
 }
 
+/**
+ * The files of share `index` (from 1) of `count`: each file, longest first, goes to the share with the
+ * least time so far, so every share computes the same division and the shares take about as long.
+ * `file` is `{ name, seconds }`.
+ */
+export function shareOfFiles(files, { index, count }) {
+  const shares = Array.from({ length: count }, () => ({ seconds: 0, files: [] }));
+  const order = (a, b) => b.seconds - a.seconds || (a.name < b.name ? -1 : 1);
+  for (const file of [...files].sort(order)) {
+    const least = shares.reduce((a, b) => (b.seconds < a.seconds ? b : a));
+    least.seconds += file.seconds;
+    least.files.push(file);
+  }
+  return shares[index - 1].files;
+}
+
 /** Every entry of `directories` (lists and headers) as `[file relative to the checkout, entry]`. */
 export function allTierEntries(directories) {
   return directories.flatMap((directory) =>

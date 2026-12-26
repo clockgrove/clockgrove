@@ -174,17 +174,18 @@ it.concurrent("runs pnpm dev:world for the plain-text client and an MCP installa
     const { entries } = (await directory.json()) as { entries: (typeof scope)[] };
     expect(entries.map((entry) => entry.spaceId)).toEqual(ready.spaces);
     // A game page on the named origin may read the world's answers; another origin may not.
-    const preflight = async (from: string) =>
+    const preflight = async (from: string, route = "/v1/connection-tickets") =>
       (
-        await fetch(new URL("/v1/connection-tickets", origin), {
+        await fetch(new URL(route, origin), {
           method: "OPTIONS",
           headers: { origin: from, "access-control-request-method": "POST" },
         })
       ).headers.get("access-control-allow-origin");
-    expect([await preflight(GAME_PAGE), await preflight("http://localhost:5174")]).toEqual([
-      GAME_PAGE,
-      null,
-    ]);
+    expect([
+      await preflight(GAME_PAGE),
+      await preflight(GAME_PAGE, ready.clock.advance),
+      await preflight("http://localhost:5174"),
+    ]).toEqual([GAME_PAGE, GAME_PAGE, null]);
 
     // Remote MCP installation: list, install, consent to (review) and remove (revoke).
     const install = (action: string, fields?: object) =>

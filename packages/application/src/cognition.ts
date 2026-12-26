@@ -11,12 +11,13 @@ import {
   type KnownRecord,
   MAX_ACTOR_DOCUMENTS,
   MAX_DOCUMENT_OCTETS,
+  ownsUpTo,
   resolveDocumentPath,
   skillListItems,
   skillSections,
   type WriteClass,
 } from "@clockgrove/contracts";
-import { personalitySchema } from "@clockgrove/domain";
+import { personalitySchema, type StancesHeard } from "@clockgrove/domain";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 
 /** Validates an authored component before its communication style enters Talk context. */
@@ -768,7 +769,11 @@ export async function assembleContext(
     })),
     input,
     ...(inputs.declaresDisclosure === true
-      ? { withheld: memories.filter(({ rule }) => rule === "disclosure_withheld").length }
+      ? {
+          withheld: memories.filter(
+            ({ memory, rule }) => rule === "disclosure_withheld" && ownsUpTo(memory.withheldBy),
+          ).length,
+        }
       : {}),
   };
 }
@@ -899,7 +904,7 @@ export function recordedInputs(
 
 /** The exact prompt the model reads: sections in order, each untrusted part labelled. */
 export function renderPrompt(
-  header: Readonly<Record<string, string | number>>,
+  header: Readonly<Record<string, string | number | StancesHeard>>,
   context: AssembledContext,
 ): string {
   const keys = new Map(

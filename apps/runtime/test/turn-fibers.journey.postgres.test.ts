@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 13.1
+// test-seconds: 20.2
 // test-claim: Turns that crash at any phase boundary recover without a duplicate message, run
 //   commit or turn
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
@@ -49,7 +49,7 @@ it.skipIf(isNativeWorldOwnerChild())(
   240_000,
 );
 
-it.skipIf(!isNativeWorldOwnerChild())(
+it.skipIf(!isNativeWorldOwnerChild()).concurrent(
   "recovers turns crashed at every phase boundary without duplicating a message, run commit or turn",
   async () => {
     await withNativeWorldOwner(async (owner) => {
@@ -388,7 +388,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
   240_000,
 );
 
-it.skipIf(!isNativeWorldOwnerChild())(
+it.skipIf(!isNativeWorldOwnerChild()).concurrent(
   "preserves model scene grounding and uncertainty across checkpoint recovery and transcript reload",
   async () => {
     await withNativeWorldOwner(async (owner) => {

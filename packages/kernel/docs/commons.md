@@ -159,14 +159,14 @@ food", a holder the reader traded from or into as "one of your stores", any othe
 of sight", and a party as "Someone". It reads at most 4,096 events and keeps the last 64 lines.
 The answer also carries `offers`: each open trade offer the caller made or was made,
 as `{id, from, to, give, want}`, where `from` and `to` are `{id, name}` and `give` and `want` are
-`{kind, quantity}`; a grower the visitor cannot tell apart is `{name: "Someone"}`, with its `id` only when the policy does
+`{kind, quantity}`, or `{id, name}` for a whole thing; a grower the visitor cannot tell apart is `{name: "Someone"}`, with its `id` only when the policy does
 not list it and the reader named it. It names no holder.
 
 ## Visitor trades
 
-A visitor trades the water in its plot's can and the food in its basket; see
+A visitor trades anything they hold, and the water and food of their plot; see
 [visitor offers](../../domain/docs/trades.md#visitor-offers). The trade actions (`trade-offer
-{to, give, giveQuantity, want, wantQuantity}`, and `trade-accept`, `trade-decline` and
+{to, give, giveQuantity?, want, wantQuantity?}`, and `trade-accept`, `trade-decline` and
 `trade-withdraw` with `{tradeId}`) ride `visitor.commons` as the plot actions do. The application
 decides them with `decideVisitorTrade` under the world's behavior policy, and every reader replays
 a recorded `VisitorTradeFact` with `applyVisitorTradeFact` at the event's simulation time.

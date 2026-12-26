@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 45
+// test-seconds: 15.7
 // test-claim: A storyteller registered over /mcp with one guest's token, and gone since, gets one signed signal that holds nothing but its handle in that guest's morning for news of their night; a lost one is sent again, a stale one, one past the limit and one for a guest it did not register for never. A registration outlives a new sealing key and a late 410, and news outlives a change of the agreement.
 // test-reason: The registration, the guest's agreement, their own perceptions and the signed post meet only across /mcp, the world's database and the cron's sweep.
 
@@ -9,8 +9,10 @@ import { Webhook } from "standardwebhooks";
 import { expect, it } from "vitest";
 import { HOUR, MINUTE, nightTown, SECRET, URL_ } from "./night-town.js";
 
-it("tells the one registered storyteller once, in its player's morning", async () => {
-  const town = await nightTown(2);
+it.concurrent("tells the one registered storyteller once, in its player's morning", async ({
+  onTestFinished,
+}) => {
+  const town = await nightTown(onTestFinished, 2);
   const { world, call, ada, bo, teller, registered, sweep, say, decided } = town;
   let asked = 0;
   const { client, feed, register } = await teller(URL_);
@@ -109,8 +111,10 @@ it("tells the one registered storyteller once, in its player's morning", async (
   expect(await registered()).toBe("");
 }, 60_000);
 
-it("keeps a registration and the news that waits through whatever changes meanwhile", async () => {
-  const town = await nightTown(9);
+it.concurrent("keeps a registration and the news that waits through whatever changes meanwhile", async ({
+  onTestFinished,
+}) => {
+  const town = await nightTown(onTestFinished, 9);
   const { world, call, runtime, keyring, sql, ada, bo, begun, registered, sweep, say } = town;
   const { feed, register } = await town.teller(URL_);
   town.answers(feed.createWebhookHandler());

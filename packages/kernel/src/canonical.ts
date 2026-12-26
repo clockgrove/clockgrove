@@ -31,12 +31,6 @@ export function canonicalDocument(value: unknown, shared: SharedCanonicalNodes =
   return { node: encodeSharedCanonicalNode(value, shared), bytes: canonicalBytes(value) };
 }
 
-/** `canonicalDocument` with the document as JSON text, encoded once for the text and its bytes. */
-export function canonicalDocumentText(value: unknown) {
-  const text = encodeCanonicalNodeJson(value);
-  return { text, bytes: canonicalTextBytes(text) };
-}
-
 /** `canonicalBytes` of a value whose node is already JSON text. */
 export function canonicalTextBytes(text: string): Uint8Array<ArrayBuffer> {
   return utf8.encode(`[${JSON.stringify(CANONICAL_ENCODING_VERSION)},${text}]`);

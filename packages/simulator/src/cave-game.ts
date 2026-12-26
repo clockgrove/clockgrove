@@ -1,11 +1,13 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import {
   canonicalBytes,
+  conditionWords,
   type LiveDecisionPoint,
   type LiveDecisionRecord,
   nameReading,
   replayLiveDecision,
   resolveLiveDecision,
+  sealedLock,
 } from "@clockgrove/kernel";
 import type { PrivateGameCharacter } from "@clockgrove/world-pack-sdk";
 import { bytesEqual } from "./canonical-decode.js";
@@ -18,7 +20,6 @@ import {
   type PlayerScope,
   tell,
 } from "./cave-session.js";
-import { conditionWords, sealedLock } from "./fastenings.js";
 import { type PlayedAct, playedKey } from "./played-elements.js";
 import type {
   EarnedPoint,

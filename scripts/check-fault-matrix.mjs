@@ -18,15 +18,15 @@ function commandOf(file, databaseFiles) {
 }
 
 /**
- * A Vitest call (`it`, `it.skipIf(...)`, `it.each(...)`, `test`) whose name is exactly `name`, outside
- * comments: the source is re-printed by TypeScript without them, so a commented-out test is not one.
+ * A Vitest call (`it`, `it.skipIf(...)`, `it.each(...)`, `test`, each also `.concurrent`) whose name is
+ * exactly `name`, outside comments: the source is re-printed by TypeScript without them, so a commented-out test is not one.
  */
 function declaresTest(source, name) {
   const file = ts.createSourceFile("cited.ts", source, ts.ScriptTarget.Latest);
   const code = ts.createPrinter({ removeComments: true }).printFile(file);
   const literal = JSON.stringify(name).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   return new RegExp(
-    `\\b(?:it|test)(?:\\.\\w+\\((?:[^()]|\\([^()]*\\))*\\))?\\(\\s*${literal}`,
+    `\\b(?:it|test)(?:\\.\\w+\\((?:[^()]|\\([^()]*\\))*\\))?(?:\\.concurrent)?\\(\\s*${literal}`,
     "u",
   ).test(code);
 }
@@ -114,13 +114,14 @@ export async function checkFaultMatrix(root) {
     ),
   ].map((match) => match[1]);
   // Negative control: a renamed test, a commented-out test, an unknown disposition and an unmapped
-  // row are each reported.
+  // row are each reported; a concurrent test is found.
   const tested = { row: "a", case: "c", disposition: "tested", test: "x", command: "test" };
   const control = faultMatrixProblems(
     {
       rows: [
         { ...tested, file: "f.test.ts" },
         { ...tested, file: "g.test.ts" },
+        { ...tested, file: "h.test.ts" },
         { row: "a", case: "c", disposition: "proven" },
       ],
     },
@@ -128,6 +129,7 @@ export async function checkFaultMatrix(root) {
     new Map([
       ["f.test.ts", 'it("kept x", () => {});'],
       ["g.test.ts", '// it("x", () => {});\n/* it("x", () => {}); */'],
+      ["h.test.ts", 'it.skipIf(slow).concurrent("x", () => {});'],
     ]),
     [],
   );

@@ -14,6 +14,7 @@ import {
   type GameAnswer,
   type GameEvent,
   type GameIssuer,
+  previewSeedProjection,
   seedGenesis,
 } from "../../src/index.js";
 import { sha256Hex } from "./lamp-hall.js";
@@ -109,6 +110,9 @@ export async function elementSource(
     status: "confirmed",
     class: name,
   }));
+  const seed = await previewSeedProjection(source, ports);
+  if (!seed.ok) throw new Error(JSON.stringify(seed.error));
+  source.manifest.expectedSeedProjectionHash = seed.value.actual;
   return source;
 }
 

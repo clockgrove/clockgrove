@@ -1,0 +1,135 @@
+// package-export: *
+
+import type { EventId, ObjectId } from "@clockgrove/contracts";
+import {
+  createWorldState,
+  DomainValidationError,
+  type VisitorBody,
+  type VisitorIdentity,
+  visitorKey,
+  type WorldBehaviorPolicy,
+  type WorldState,
+} from "@clockgrove/domain";
+import {
+  integrateWellbeingWithCrossings,
+  wellbeingSnapshotOf,
+  wellbeingSystemState,
+} from "../systems/wellbeing/index.js";
+import { integrateNeedsWith } from "../world/continuous.js";
+import { heldAtBody, visitorsOf, withBody } from "./bodies.js";
+import { exposed } from "./light.js";
+import type { VisitorMap } from "./map.js";
+
+export function dressPlayer(
+  state: WorldState,
+  map: Pick<VisitorMap, "playerNeeds">,
+  visitor: VisitorIdentity,
+  objectId: ObjectId,
+  wear: boolean,
+) {
+  const visitors = visitorsOf(state);
+  const body = visitors.body(visitor);
+  if (
+    !body?.spaceId ||
+    body.steppedOut ||
+    !body.needs ||
+    body.needs.diedBy ||
+    !map.playerNeeds?.clothing?.includes(objectId) ||
+    !heldAtBody(state, body, objectId) ||
+    (wear
+      ? visitors.using(body.personaId).some((b) => b.needs?.worn.includes(objectId))
+      : !body.needs.worn.includes(objectId))
+  )
+    return { ok: false, code: "cannot-dress" } as const;
+  const worn = wear
+    ? [...body.needs.worn, objectId].sort()
+    : body.needs.worn.filter((id) => id !== objectId);
+  return { ok: true, state: withBody(state, { ...body, needs: { ...body.needs, worn } }) } as const;
+}
+
+function warmth(state: WorldState) {
+  const fires = new Set<string>();
+  for (const thing of state.entities) {
+    if (!exposed(thing)) continue;
+    if (thing.burning || state.elements?.things[thing.objectId]?.heat === "burning")
+      fires.add(thing.spaceId);
+  }
+  return (body: VisitorBody) =>
+    !!body.spaceId &&
+    (fires.has(body.spaceId) ||
+      body.needs?.worn.some((id) => heldAtBody(state, body, id)) === true);
+}
+
+/** Fold a clock change before any movement or transfer at the new time. Use the old weather. */
+export function settlePlayerNeeds(
+  before: WorldState,
+  after: WorldState,
+  policy: WorldBehaviorPolicy,
+  cause: EventId,
+): WorldState {
+  const through = after.simulationTime;
+  if (
+    through === before.simulationTime ||
+    !after.visitors?.some((b) => b.spaceId && b.needs && !b.needs.diedBy)
+  )
+    return after;
+  const { environment, wellbeing, decisionIntervalMs } = policy;
+  const record = before.environment;
+  if (!environment || !wellbeing || !record || through < before.simulationTime)
+    throw new DomainValidationError("state.visitors", "invalid player needs interval");
+  const warm = warmth(before);
+  const visitors = after.visitors.map((body) => {
+    const needs = body.needs;
+    if (!body.spaceId || !needs || needs.diedBy) return body;
+    if (needs.integratedAt !== before.simulationTime)
+      throw new DomainValidationError("state.visitors", "unsettled player needs");
+    const result = integrateWellbeingWithCrossings(
+      {
+        objectId: visitorKey(body),
+        environment,
+        wellbeing,
+        decisionIntervalMs,
+        integrate: (current, protection, rain, to) =>
+          integrateNeedsWith(current, protection, rain, to, policy),
+      },
+      wellbeingSystemState({
+        ...needs,
+        protection: warm(body) ? 10000 : 0,
+        rain: before.weather.rainIntensity,
+        rainUntil: record.nextWeatherBoundary,
+      }),
+      before.simulationTime,
+      through,
+    );
+    return {
+      ...body,
+      needs: {
+        ...needs,
+        ...wellbeingSnapshotOf(result.state),
+        integratedAt: through,
+        ...(result.enteredCritical && !needs.illness && { illness: cause }),
+      },
+    };
+  });
+  return createWorldState({ ...after, visitors });
+}
+
+export function playerCondition(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  visitor: VisitorIdentity,
+) {
+  const body = visitorsOf(state).body(visitor);
+  const needs = body?.needs;
+  if (!body?.spaceId || !needs || !policy.wellbeing || !policy.environment) return undefined;
+  const warm = warmth(state)(body);
+  return {
+    warm,
+    cold: !warm && needs.wetness >= policy.environment.discomfortThreshold,
+    tired:
+      (body.tiredUntil ?? 0n) > state.simulationTime ||
+      needs.hunger >= policy.wellbeing.urgentHunger ||
+      needs.thirst >= policy.wellbeing.urgentThirst,
+    fatal: needs.health === 0 && !needs.diedBy,
+  };
+}

@@ -26,7 +26,7 @@ pnpm run verify:docs             # ADR and wave-plan metadata; needs python3
 - Do not edit the bodies of the `check`, `test`, `test:db`, `test:runtime` or `verify:docs` scripts.
 - `verify:supply-chain` reads the npm registry and is not a validation command here.
 - `tests/ci/qualify-wave1.test.mjs` fails on a shallow or single-commit checkout. That is a checkout fact, not your defect.
-- The engine runs no browser. `pnpm check` refuses Playwright, `@vitest/browser` and browser launches.
+- The engine runs no browser, except in `scripts/browser-host/` with `tests/browser-host/` and in `templates/game-target/`. Elsewhere `pnpm check` refuses Playwright, `@vitest/browser` and browser launches.
 
 ## Tests and the budget
 
@@ -57,7 +57,7 @@ Answer all six in the plan comment before code, and in the PR body with `file:li
 
 ## Protected paths
 
-- Never change `scripts/test-budget.json` or `scripts/ci/toolchain.sh`; they are `PENDULUM_PROTECTED_PATHS` in `.github/workflows/pendulum.yml`.
+- Never change `scripts/test-budget.json`, `scripts/test-file-limit.json` or `scripts/ci/toolchain.sh`; they are `PENDULUM_PROTECTED_PATHS` in `.github/workflows/pendulum.yml`.
 - Never commit to `.github/`, `.agents/skills/` or `.claude/`. Add no tool-orchestration workflow, vendored tool code or secret.
 - Provider SDK types stay behind project-owned adapters. Cloudflare types stay in the runtime's Cloudflare entry and adapter modules.
 - PostgreSQL is the canonical durable history; nothing else becomes world-truth authority.

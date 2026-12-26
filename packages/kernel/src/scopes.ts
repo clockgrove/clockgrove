@@ -1,6 +1,9 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import {
+  type Holder,
+  sameHolder,
   taskThings,
+  tradeParties,
   underWay,
   type WorldBehaviorPolicy,
   type WorldOrder,
@@ -148,6 +151,19 @@ const lapsingBy = (
         );
 
 /**
+ * What each open offer names, whose it is and where it goes, for a command that passes time: an offer
+ * whose goods are lost ends as it passes. Its parties are actors, who are read anyway.
+ */
+const offeredGoods = (input: WorldKernelInput): readonly string[] =>
+  strings(
+    (headerOf(input).trades ?? []).flatMap(({ give, want, receiveObjectId }) => [
+      give.objectId,
+      want.objectId,
+      receiveObjectId,
+    ]),
+  );
+
+/**
  * A walk or a passage: the mover's room, and what time changes while they are on their way, which is
  * at most one decision interval (`movement.passed-time`).
  */
@@ -160,6 +176,7 @@ export const movingScope: Scope = (payload, input) => {
   return {
     ...thingsScope("objectId", "portalId")(payload, input),
     named: [...goingBy(input, through), ...lapsingBy(input, "thing", through)],
+    referenced: offeredGoods(input),
     spaces: lapsingBy(input, "space", through),
     timed: true,
   };
@@ -168,7 +185,7 @@ export const movingScope: Scope = (payload, input) => {
 /** A door opened or shut: a passage, and where whoever does it stands (`character.at-door`). */
 export const doorScope: Scope = (payload, input) => ({
   ...movingScope(payload, input),
-  referenced: sender(input),
+  referenced: [...sender(input), ...offeredGoods(input)],
 });
 
 /** What a character does where it stands that moves nothing: itself, and what it turns to. */
@@ -244,8 +261,10 @@ export const dueChoiceScope: Scope = (payload, input) => {
   const item = (
     input.schedules as readonly ScheduledItem<{ readonly objectId?: unknown } | undefined>[]
   ).find(({ id }) => id === scheduleId);
+  const choice = choiceOf(payload, input, strings([item?.payload?.objectId]));
   return {
-    ...choiceOf(payload, input, strings([item?.payload?.objectId])),
+    ...choice,
+    referenced: [...(choice.referenced ?? []), ...offeredGoods(input)],
     named: [...goingBy(input, item?.dueAt), ...lapsingBy(input, "thing", item?.dueAt)],
     spaces: lapsingBy(input, "space", item?.dueAt),
   };
@@ -278,6 +297,7 @@ export const passingScope: Scope = (payload, input) => {
   return {
     things: due,
     named: [...goingBy(input, target, maxEvents), ...lapsingBy(input, "thing", target, maxEvents)],
+    referenced: offeredGoods(input),
     spaces: lapsingBy(input, "space", target, maxEvents),
     timed: true,
     ...soughtBy(input, due),
@@ -396,6 +416,12 @@ export const offerScope: Scope = (payload, input) => {
   };
 };
 
+/** What is in the hands of any of `parties`, for a command whose caller read it. */
+const heldByParties = (input: WorldKernelInput, parties: readonly Holder[]): readonly string[] =>
+  (input.people?.possessions ?? []).flatMap(({ objectId, holder }) =>
+    parties.some((one) => sameHolder(one, holder)) ? [objectId] : [],
+  );
+
 /** An offer accepted: the holders and people it names, and the holder its goods go into. */
 export const acceptScope: Scope = (payload, input) => {
   const open = headerOf(input).trades?.find((offer) => offer.tradeId === payload.tradeId);
@@ -407,6 +433,10 @@ export const acceptScope: Scope = (payload, input) => {
       ...strings([open !== undefined && "actorId" in open ? open.actorId : undefined]),
       ...strings([open !== undefined && "toActorId" in open ? open.toActorId : undefined]),
     ],
+    // What each side carries already counts against what it can take by hand.
+    named: open === undefined ? [] : heldByParties(input, Object.values(tradeParties(open))),
+    // A visitor stops wearing what they hand over.
+    personas: strings([open !== undefined && "personaId" in open ? open.personaId : undefined]),
   };
 };
 

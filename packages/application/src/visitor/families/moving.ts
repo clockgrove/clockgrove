@@ -53,8 +53,9 @@ function mapFor(
 /** Whether the world has no place for one more. People who share a persona are each a player. */
 function worldFull({ policy, locked, principalId, worldMembershipId, personaId }: VisitorAct) {
   if (policy.maximumPlayers === undefined) return false;
-  if (!locked.visitorListeners) throw new TypeError("placed visitors unavailable");
-  const others = locked.visitorListeners.filter(
+  const players = locked.players ?? locked.visitorListeners;
+  if (!players) throw new TypeError("placed visitors unavailable");
+  const others = players.filter(
     (visitor) =>
       visitor.principalId !== principalId ||
       visitor.worldMembershipId !== worldMembershipId ||
@@ -72,7 +73,11 @@ export const movingFamily: VisitorFamily<"moving"> = {
   unlearned: [VISITOR_MOVE],
   recordedDenials: ["entry-denied", "too-dark"],
   decode({ type, payload, installed, personaId }) {
-    if (type === VISITOR_JOIN && holdsOnly(payload))
+    if (
+      type === VISITOR_JOIN &&
+      (holdsOnly(payload) ||
+        (holdsOnly(payload, "allowSkip") && typeof payload.allowSkip === "boolean"))
+    )
       return (anchor, context) =>
         decideVisitorAction(mapFor(installed, personaId, anchor, context), anchor, {
           kind: "join",
@@ -166,8 +171,10 @@ export const movingFamily: VisitorFamily<"moving"> = {
     const settlement = settling(act);
     return act.append(
       VISITOR_TRANSITION,
-      transition &&
-        witnessedVisit(movement?.laden && moved ? { ...moved, laden: true } : transition, state),
+      transition && {
+        ...witnessedVisit(movement?.laden && moved ? { ...moved, laden: true } : transition, state),
+        ...(transition.kind === "joined" && act.policy.playerNeeds && { playerNeeds: true }),
+      },
       {
         ...settled,
         ...(moved &&

@@ -122,7 +122,7 @@ export const playingFamily: VisitorFamily<"playing"> = {
       perceiveVisitorUse(
         state,
         {
-          eventId: append.events[0]!.eventId,
+          eventId: act.eventId,
           commandId,
           targetId: objectId,
           spaceId,

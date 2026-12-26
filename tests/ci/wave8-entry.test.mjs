@@ -1,8 +1,11 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import Ajv from "ajv";
 import ts from "typescript";
 import { expect, it } from "vitest";
+import { scenarioInputs } from "../../apps/runtime/local/wave8-scenarios.ts";
+import { QUALIFICATION_INPUTS } from "../../apps/runtime/src/qualification-scenarios.ts";
 
 const root = new URL("../../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
@@ -161,4 +164,13 @@ it("accepts the frozen Wave 8 declaration and rejects missing identities, duplic
     mutate(changed);
     expect(() => validate(changed)).toThrow();
   }
+});
+
+it("has the Worker accept each scenario as it is committed", async () => {
+  const committed = (await scenarioInputs()).map(({ name, input }) => ({
+    name,
+    sha256: createHash("sha256").update(input).digest("hex"),
+  }));
+  expect(committed.filter(({ sha256 }) => !QUALIFICATION_INPUTS.has(sha256))).toEqual([]);
+  expect(QUALIFICATION_INPUTS.size).toBe(committed.length);
 });

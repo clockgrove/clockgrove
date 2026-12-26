@@ -46,7 +46,7 @@ plot's state entry is `vacated`, and `holderActorId` names an actor that claims 
 | `plot.claimed@1` | `{plotId, actorId, objectId}`, `objectId` the plot's plant |
 | `plot.released@1` | `{plotId, actorId, objectId, standing, lost?}` |
 | `claim.tended@1` | `{plotId, actorId, act, afterMs, warnMs, standing}`, after the actor's act |
-| `claim.lapsed@1` | `{place, holders, tendedAt, tendedBy, act, standing}` with `plotId`, `objectId` and `lost?`, or `spaceId`, or a thing's `objectId` |
+| `claim.lapsed@1` | `{place, holders, tendedAt, tendedBy, act, standing}` with `plotId`, `objectId`, `lost?` and `offersStand?` ([plots](plots.md#open-plots-and-visitors)), or `spaceId`, or a thing's `objectId` |
 
 The kernel fires `claim.lapsed` when world time reaches `deadline`, and a live world wakes for it. Its
 payload is its cause: who held the place, and when, how and by whom it was last tended. Visitors'

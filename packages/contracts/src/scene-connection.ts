@@ -49,6 +49,7 @@ import {
   string,
   unsignedDecimal,
 } from "./validation.js";
+import type { WaterReading } from "./water-reading.js";
 
 export const SCENE_PROTOCOL = "clockgrove.scene.v1";
 /**
@@ -374,6 +375,7 @@ type PerceptionFrame<Time> = {
       readonly detailLevel: "full";
       readonly actorId?: string;
       readonly targetId?: string;
+      readonly waterLevels?: readonly WaterReading[];
       readonly speech?: {
         readonly kind: "say" | "emote" | "whisper";
         readonly speakerPersonaId: WorldPersonaId;

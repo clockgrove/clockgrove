@@ -28,6 +28,7 @@ import {
   STRUCTURAL_RELATIONSHIPS_TYPE,
   type StructuralRelationshipCatalog,
   SUCCESSOR_POLICY_TYPE,
+  stancesDisagreement,
   type TraitDefinition,
   type WorldBehaviorPolicy,
   withResourcePerception,
@@ -678,6 +679,19 @@ function checkRelationshipPolicy(value: unknown, actorIds: ReadonlySet<string>, 
   }
 }
 
+function parseOpeningRun(manifest: Rec, epoch: bigint) {
+  if (!Object.hasOwn(manifest, "openingRun")) return undefined;
+  const path = "manifest.openingRun";
+  const { durationMs } = exact(manifest.openingRun, ["durationMs"], [], path);
+  if (typeof durationMs !== "bigint" || durationMs <= 0n || durationMs > MAX_SIM_TIME - epoch)
+    return fail(
+      "INVALID_CLOCK_POLICY",
+      `${path}.durationMs`,
+      "expected a positive bigint duration within remaining simulation time",
+    );
+  return { durationMs };
+}
+
 function parseClockPolicy(value: unknown, loc: string): ClockPolicy {
   const record = exact(
     value,
@@ -850,7 +864,7 @@ export async function validateWorldPackSource(
   const manifest = exact(
     top.manifest,
     MANIFEST_FIELDS,
-    ["cueBindings", "materialClasses", "facts", "elementClasses"],
+    ["cueBindings", "materialClasses", "facts", "elementClasses", "openingRun"],
     "manifest",
   );
   if (manifest.schemaVersion !== WORLD_PACK_SCHEMA_VERSION)
@@ -1155,6 +1169,18 @@ export async function validateWorldPackSource(
         if (ports.eventCatalog?.includes(event) === false)
           fail("INVALID_POLICY", `${policy.loc}.rousing[${i}].event`, "no such world event");
       });
+      visitor.games?.forEach(({ starts }, i) => {
+        const allocation = starts?.allocation;
+        if (
+          allocation?.by === "seeded" &&
+          !randomStreams.some(({ name }) => name === allocation.stream)
+        )
+          fail(
+            "INVALID_POLICY",
+            `${policy.loc}.games[${i}].starts.allocation.stream`,
+            "start stream is not declared in manifest.randomStreams",
+          );
+      });
       const holdings = visitor.game?.holdings;
       if (holdings && !randomStreams.some((stream) => stream.name === holdings.stream))
         fail(
@@ -1162,6 +1188,14 @@ export async function validateWorldPackSource(
           `${policy.loc}.game.holdings.stream`,
           "holdings stream is not declared in manifest.randomStreams",
         );
+      visitor.holdings?.forEach(({ stream }, i) => {
+        if (!randomStreams.some(({ name }) => name === stream))
+          fail(
+            "INVALID_POLICY",
+            `${policy.loc}.holdings[${i}].stream`,
+            "holdings stream is not declared in manifest.randomStreams",
+          );
+      });
       if (visitor.mobility) {
         checkVisitorReferences(
           visitor.mobility.archetypes,
@@ -1252,6 +1286,16 @@ export async function validateWorldPackSource(
         policy.loc,
         archetypes.map(({ entry }) => `${entry.id}@${entry.version}`),
       );
+      for (const fight of behavior.amounts?.clashes ?? []) {
+        if (
+          !actorIds.has(fight.left.objectId) ||
+          !actorIds.has(fight.right.objectId) ||
+          !spaces.some(({ entry }) => entry.id === fight.spaceId)
+        )
+          fail("INVALID_POLICY", policy.loc, "unknown clash group or ground");
+        if (fight.chance && !randomStreams.some(({ name }) => name === "clash"))
+          fail("INVALID_POLICY", policy.loc, "declare the clash random stream for even odds");
+      }
       const repertoire = behavior.utility?.repertoire;
       if (repertoire !== undefined) {
         for (const field of ["choiceStream", "timingStream"] as const) {
@@ -1269,6 +1313,15 @@ export async function validateWorldPackSource(
       });
       if (unknown !== undefined)
         fail("INVALID_POLICY", `${policy.loc}#policy.ownership.${unknown}`, "unknown reference");
+      const absent = stancesDisagreement(behavior.stances, {
+        character: (id) => actorIds.has(id),
+        thing: (id) =>
+          actorIds.has(id) ||
+          spaces.some(({ entry }) => entry.id === id) ||
+          behavior.plots?.entries.some((plot) => plot.id === id) === true,
+      });
+      if (absent !== undefined)
+        fail("INVALID_POLICY", `${policy.loc}#policy.stances.${absent}`, "unknown reference");
       behaviors.push(behavior);
       return;
     }
@@ -1290,9 +1343,23 @@ export async function validateWorldPackSource(
   const behaviorPolicy = behaviors[0]
     ? deepFreeze(withResourcePerception(behaviors[0], perceptionPolicy))
     : null;
+  if (visitorPolicy?.playerNeeds && !behaviorPolicy?.wellbeing)
+    fail("INVALID_POLICY", `${visitorPolicyLoc}.playerNeeds`, "player needs require wellbeing");
+  if (visitorPolicy?.waters) {
+    const path = visitorPolicyLoc + ".waters";
+    if (!behaviorPolicy) fail("INVALID_POLICY", path, "water levels require a behavior policy");
+    const standing = new Set(
+      facts.filter(({ fact }) => fact === "water").map(({ subject }) => subject),
+    );
+    visitorPolicy.waters.forEach(({ spaceId }, i) => {
+      if (standing.has(spaceId))
+        fail("INVALID_POLICY", `${path}[${i}].spaceId`, "this place already has a water fact");
+    });
+  }
   const [clockPolicy] = clocks;
   if (clockPolicy === undefined)
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");
+  const openingRun = parseOpeningRun(manifest, clockPolicy.epoch);
   for (const seed of cognitive)
     if (!isRecord(decode(seed)))
       fail("MALFORMED_RESOURCE", seed.loc, "expected a cognitive seed record");
@@ -1641,6 +1708,7 @@ export async function validateWorldPackSource(
     assets: assets.sort((left, right) => compareText(left.id, right.id)),
     randomStreams,
     expectedSeedProjectionHash: expected,
+    ...(openingRun ? { openingRun } : {}),
     ...(structural ? { structuralRelationships: structural.catalog } : {}),
     clockPolicy,
     spaces: spaceEntries,

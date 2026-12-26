@@ -7,7 +7,7 @@ import { journalScenario } from "./qualification-products.js";
 
 // Pin the complete input before decoding it. The runner supplies the exact UTF-8 manifest,
 // path-sorted resources and scenario from this revision, keeping them out of the Worker bundle.
-const inputs = new Set([
+export const QUALIFICATION_INPUTS: ReadonlySet<string> = new Set([
   // fixture/reference/favorite-snack-house
   "f36116c30cabc56e97095a6c6c6244c2c534da617607734b5d01fe1fcf144362",
   // fixture/reference/rain-shelter-comfort
@@ -29,7 +29,7 @@ const inputs = new Set([
   // fixture/neutral-conformance
   "785391af72eaa2483d6a2ac920ad05ae35d15d30a441982edd16b138a87ede8b",
   // mirror-room/mirror-room-traces
-  "f7d12759cc312f126c3a46d854fad4eda66e77dfaffa6da8370ef8b20529a22a",
+  "4dd5d7da800c98e11717fb687496641d508ad3f36cc19824c163ab5d85b1ab94",
   // playground/weathered-rock
   "b34060b67f165fee784eca75e53e4683c9d576d2896d76d3db381a740b24e374",
 ]);
@@ -41,7 +41,10 @@ export async function qualifyScenario(
 ) {
   const { input, journal } = (await request.json()) as { input?: unknown; journal?: unknown };
   const encoder = new TextEncoder();
-  if (typeof input !== "string" || !inputs.has(await sha256Hex(encoder.encode(input)))) {
+  if (
+    typeof input !== "string" ||
+    !QUALIFICATION_INPUTS.has(await sha256Hex(encoder.encode(input)))
+  ) {
     throw new Error("Unrecognized qualification scenario");
   }
   const { manifest, resources, scenario } = JSON.parse(input) as {

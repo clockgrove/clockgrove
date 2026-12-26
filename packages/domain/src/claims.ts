@@ -203,6 +203,8 @@ export type ClaimLapsedPayload = Readonly<
         objectId: string;
         /** The food on a crop that restarted. */
         lost?: Readonly<{ quantity: number }>;
+        /** A visitor held it: `endPlotClaim`. */
+        offersStand?: true;
       }
     | { place: "space"; spaceId: string }
     | { place: "thing"; objectId: string }

@@ -28,6 +28,7 @@ Start from the Documentation map and read only the contract for the package or s
 - A new subsystem document is listed nowhere else; its first lines say what it covers.
 - Package READMEs are short human overviews of at most about 150 lines. They change only for user-facing usage.
 - Cross-package protocol contracts live under `docs/protocols/`.
+- Keep docs short: cut what is no longer true, and don't repeat what the code already says.
 
 [word-budget]: # (59)
 

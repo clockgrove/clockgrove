@@ -360,10 +360,10 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     expect
       .soft(
         await owner.sql(
-          "SELECT string_agg(simulation_time::text, ',' ORDER BY partition_sequence) FROM clockgrove.events WHERE event_type='weather.transitioned' OR command_id='climb'",
+          "SELECT string_agg(event_type || '@' || simulation_time::text, ',' ORDER BY partition_sequence) FROM clockgrove.events WHERE event_type='weather.transitioned' OR command_id='climb'",
         ),
       )
-      .toBe("3600000,3620000");
+      .toBe("weather.transitioned@3600000,VisitorTransition@3620000,ClockPolicyChanged@3620000");
     expect((await clock("PauseWorld")).status).toBe(200);
     await owner.hibernateSpace();
     expect(await visit("resume", 200)).toMatchObject({

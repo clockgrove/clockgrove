@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 60
+// test-seconds: 215
 // test-claim: In a private Wickerfold whose time moves with play, one guest waters, trades and sleeps until morning for three days, and each night leaves the very events and state of a town that lived through it with the same acts.
 // test-reason: The night must pass from the guest's tool to the database, through the owner's steps, the rules, a resident's own act and storage.
 import { mkdtemp, rm } from "node:fs/promises";

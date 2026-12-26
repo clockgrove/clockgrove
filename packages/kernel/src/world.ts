@@ -98,6 +98,7 @@ import { registerPolicyProposals } from "./world/policy-proposals.js";
 import { withoutCaptured } from "./world/results.js";
 import { validateDecisionQueue } from "./world/schedules.js";
 import { registerSocialCommands } from "./world/social.js";
+import { registerStances } from "./world/stances.js";
 import { registerWorldChecks } from "./world/state-checks.js";
 import { registerTeaching, registerTelling } from "./world/telling.js";
 import { livingActorsOf } from "./world/things.js";
@@ -119,6 +120,7 @@ export {
   worldResourceTotals,
 } from "./world/conservation.js";
 export { integrateNeedsWith, neededUntilNow, worldContinuousAt } from "./world/continuous.js";
+export { settledContinuation } from "./world/decoding.js";
 export type {
   AuthoringKernelInput,
   ContainmentKernelInput,
@@ -173,6 +175,7 @@ function buildWorldKernel(): WorldKernelCreation {
     () => registerMovementCommands(commands),
     () => registerSocialCommands(commands),
     () => registerCharacterCommands(commands, preconditions),
+    () => registerStances(commands),
     () => registerTeaching(commands),
     () => registerPolicyProposals(commands),
     () => registerTelling(commands, preconditions),

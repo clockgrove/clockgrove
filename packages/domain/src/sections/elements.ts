@@ -1,0 +1,196 @@
+import { z } from "zod";
+import { DomainValidationError } from "../actor-process.js";
+import { decimal, object } from "../decode.js";
+import {
+  ELEMENT_CLASSES,
+  type ElementChange,
+  type Elements,
+  FACT_HEATS,
+  FACT_POURABLES,
+  FACT_WETNESS,
+  type WorldElements,
+  withWaterBodies,
+} from "../elements.js";
+import { declare } from "../events/declaration.js";
+import type { WorldSection } from "../section.js";
+import { validateOwnedPart } from "../state-checks.js";
+
+declare module "../section.js" {
+  interface WorldSections {
+    elements: {
+      state: "elements";
+      events: {
+        readonly type: "elements.changed";
+        readonly payload: Elements & {
+          readonly levels?: readonly number[];
+          readonly changes: readonly ElementChange[];
+        };
+      };
+    };
+  }
+}
+declare module "../world.js" {
+  interface WorldState {
+    readonly elements?: WorldElements;
+  }
+}
+
+const id = z.string().min(1);
+const amount = z.int().positive();
+const schema = z.strictObject({
+  ties: z.array(z.strictObject({ id, objectId: id, to: id, fastened: z.boolean() })).optional(),
+  masses: z.array(z.tuple([id, z.int().nonnegative()])).optional(),
+  waters: z
+    .array(
+      z
+        .strictObject({
+          spaceId: id,
+          levels: z.array(id).min(2),
+          level: z.int().nonnegative(),
+          deepAt: amount,
+          every: amount,
+          phase: z.int().nonnegative(),
+          driver: z.union([
+            z.enum(["rise", "fall", "rain"]),
+            z.strictObject({ fasteningId: id, fastened: z.boolean() }),
+          ]),
+          closes: z.array(z.strictObject({ exit: id, above: z.int().nonnegative() })).optional(),
+        })
+        .refine(
+          (b) =>
+            b.level < b.levels.length &&
+            b.deepAt < b.levels.length &&
+            b.phase < b.every &&
+            b.closes?.every((c) => c.above < b.levels.length - 1) !== false,
+        ),
+    )
+    .min(1)
+    .optional(),
+  integratedAt: z.bigint().nonnegative(),
+  intervalMs: z.bigint().positive(),
+  fire: z.boolean(),
+  covered: z.array(id),
+  water: z.array(z.tuple([id, id])),
+  fuels: z.array(
+    z.strictObject({
+      id,
+      material: z.enum(ELEMENT_CLASSES.map((entry) => entry.name)).optional(),
+      capacity: amount.optional(),
+      sealed: z.array(z.enum(["heat", "wetness", "contents"])),
+      declared: z.boolean(),
+      unburnable: z.boolean(),
+    }),
+  ),
+  things: z.record(
+    id,
+    z.strictObject({
+      wetness: z.enum(FACT_WETNESS),
+      heat: z.enum(FACT_HEATS),
+      burnt: z.int().nonnegative().optional(),
+      by: id.optional(),
+      was: z.enum(FACT_HEATS).optional(),
+      ash: z.literal(true).optional(),
+      holds: z.enum(FACT_POURABLES).optional(),
+      amount: amount.optional(),
+    }),
+  ),
+  spilled: z.array(z.strictObject({ spaceId: id, substance: z.enum(FACT_POURABLES), amount })),
+});
+function validate(value: WorldElements) {
+  if (
+    !schema.safeParse(value).success ||
+    (!value.waters &&
+      !value.fuels.length &&
+      !value.water.some(([, depth]) => depth === "deep" || depth === "shallow"))
+  )
+    throw new DomainValidationError("state.elements", "invalid material state");
+  if (value.waters) {
+    const expected = withWaterBodies(value, value.waters).water;
+    if (
+      new Set(value.waters.map((b) => b.spaceId)).size !== value.waters.length ||
+      expected.length !== value.water.length ||
+      expected.some(
+        ([space, depth], i) => value.water[i]?.[0] !== space || value.water[i]?.[1] !== depth,
+      )
+    )
+      throw new DomainValidationError("state.elements.waters", "inconsistent water");
+  }
+  const seen = new Set<string>();
+  for (const fuel of value.fuels) {
+    const thing = value.things[fuel.id];
+    if (
+      !thing ||
+      seen.has(fuel.id) ||
+      (thing.heat === "burning" && (!value.fire || thing.ash)) ||
+      (thing.ash && thing.heat !== "charred") ||
+      (thing.holds === undefined) !== (thing.amount === undefined) ||
+      (thing.amount ?? 0) > (fuel.capacity ?? 0)
+    )
+      throw new DomainValidationError("state.elements.things", "invalid fuel or contents");
+    seen.add(fuel.id);
+  }
+  if (seen.size !== Object.keys(value.things).length)
+    throw new DomainValidationError("state.elements.things", "unexpected thing");
+  const spills = new Set(value.spilled.map((s) => JSON.stringify([s.spaceId, s.substance])));
+  if (spills.size !== value.spilled.length)
+    throw new DomainValidationError("state.elements.spilled", "duplicate spill");
+}
+
+export const elementsSection: WorldSection<"elements"> = {
+  id: "elements",
+  state: {
+    elements: {
+      check(state) {
+        validateOwnedPart(state.elements!, validate);
+        if (state.elements!.integratedAt > state.simulationTime)
+          throw new DomainValidationError("state.elements.integratedAt", "in the future");
+      },
+      decode(input, path) {
+        const record = object(
+          input,
+          ["integratedAt", "intervalMs", "fire", "covered", "water", "fuels", "things", "spilled"],
+          path,
+          ["waters", "masses", "ties"],
+        );
+        return {
+          ...record,
+          integratedAt: decimal(record.integratedAt, path + ".integratedAt"),
+          intervalMs: decimal(record.intervalMs, path + ".intervalMs"),
+        } as WorldElements;
+      },
+    },
+  },
+  events: { "elements.changed": declare(1, null, null, null) },
+  reduce(state, event, advanced) {
+    const before = state.elements;
+    if (!before || event.simulationTime !== before.integratedAt + before.intervalMs)
+      throw new DomainValidationError("event.simulationTime", "expected a new exposure");
+    const { things, spilled, levels } = event.payload;
+    if (
+      (levels !== undefined && !Array.isArray(levels)) ||
+      levels?.length !== before.waters?.length
+    )
+      throw new DomainValidationError("event.levels", "expected one reading per water body");
+    const next = { ...before, things, spilled, integratedAt: event.simulationTime };
+    return {
+      ...advanced,
+      elements: before.waters
+        ? withWaterBodies(
+            next,
+            before.waters.map((body, i) => {
+              const phase = (body.phase + 1) % body.every;
+              const level = levels![i]!;
+              if (
+                !Number.isSafeInteger(level) ||
+                level < 0 ||
+                level >= body.levels.length ||
+                Math.abs(level - body.level) > (phase === 0 ? 1 : 0)
+              )
+                throw new DomainValidationError("event.levels", "invalid water step");
+              return { ...body, phase, level };
+            }),
+          )
+        : next,
+    };
+  },
+};

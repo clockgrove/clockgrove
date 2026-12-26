@@ -533,7 +533,7 @@ function registration<T>(
 }
 
 // Canonical encodings carry bigints as decimal text; these read them back.
-const spatialTransformWireSchema = dataSchema(spatialShape(decimal.pipe(coordinate)));
+export const spatialTransformWireSchema = dataSchema(spatialShape(decimal.pipe(coordinate)));
 const needsWireSchema = dataSchema(
   needsShape(decimal.pipe(time), decimal.pipe(hungerRemainder), decimal.pipe(wetnessRemainder)),
 );

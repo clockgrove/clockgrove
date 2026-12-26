@@ -13,6 +13,7 @@ export const TIER0_ARTIFACT = "tier0-evidence";
 export function readEvidence(directory) {
   const reports = [];
   const unavailable = [];
+  const shares = new Map();
   let metadata;
   function visit(current) {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
@@ -21,8 +22,11 @@ export function readEvidence(directory) {
       else if (entry.name.endsWith(".json")) {
         try {
           const value = JSON.parse(readFileSync(file, "utf8"));
-          if (entry.name === "versions.json") metadata = value;
-          else if (Array.isArray(value.testResults)) reports.push(value);
+          if (entry.name === "versions.json") {
+            metadata = value;
+            if (value.share)
+              shares.set(value.share.index, existsSync(path.join(current, "runtime.json")));
+          } else if (Array.isArray(value.testResults)) reports.push(value);
           else unavailable.push(`${path.relative(directory, file)} has no runner results`);
         } catch {
           unavailable.push(`${path.relative(directory, file)} is unreadable or incomplete JSON`);
@@ -31,6 +35,12 @@ export function readEvidence(directory) {
     }
   }
   visit(directory);
+  // A share the step limit stopped leaves its versions and no results; a lost one leaves nothing.
+  for (let index = 1; index <= (metadata?.share?.count ?? 0); index++)
+    if (!shares.get(index))
+      unavailable.push(
+        `share ${index} of ${metadata.share.count} left no ${shares.has(index) ? "runtime results" : "evidence"}`,
+      );
   return {
     versions: metadata?.versions ?? {},
     ...(unavailable.length ? { unavailable } : {}),
@@ -71,7 +81,17 @@ export async function captureVersions() {
   return versions;
 }
 
-export async function runTier1() {
+/** `--share=2/3` as `{ index, count }`; undefined without one, which runs all of tier 1. */
+export function parseShare(argument) {
+  if (argument === undefined) return undefined;
+  const [index, count] = (/^--share=(\d+)\/(\d+)$/u.exec(argument) ?? []).slice(1).map(Number);
+  if (!(index >= 1 && index <= count))
+    throw new Error("usage: node scripts/ci/tier1-evidence.mjs [--share=<index>/<count>]");
+  return { index, count };
+}
+
+/** Tier 1, or one share of it: the first share runs the package suites, each its runtime files. */
+export async function runTier1(share) {
   const workspaces = [
     ".",
     ...["packages", "apps"].flatMap((parent) =>
@@ -88,10 +108,12 @@ export async function runTier1() {
     rmSync(directory, { recursive: true, force: true });
     mkdirSync(directory, { recursive: true });
   }
-  const versions = await captureVersions();
-  writeFileSync(
-    path.join(root, ".tier1-evidence/versions.json"),
-    JSON.stringify({ root, versions }),
+  // Beside the suites, which need none of it.
+  const recorded = captureVersions().then((versions) =>
+    writeFileSync(
+      path.join(root, ".tier1-evidence/versions.json"),
+      JSON.stringify({ root, versions, ...(share && { share }) }),
+    ),
   );
   const environment = { ...process.env, CLOCKGROVE_TEST_TIER: "1" };
   const run = (args) =>
@@ -107,23 +129,24 @@ export async function runTier1() {
   // depend on: neither writes a file a test reads, and the merge queue's Quality checks share ran
   // `pnpm check` on this very commit, so repeating 14 type-checks here only slows the journeys.
   // Force execution: Turbo's test cache stores no JSON outputs. Continue independent suites on red.
+  const packageSuites = [
+    "exec",
+    "turbo",
+    "run",
+    "test",
+    "--only",
+    "--cache-dir=.turbo/cache",
+    "--concurrency=25%",
+    "--force",
+    "--continue=always",
+    "--",
+    "--passWithNoTests",
+    "--reporter=default",
+    "--reporter=json",
+    "--outputFile=.tier1-evidence/runner.json",
+  ];
   const [packages, runtime] = await Promise.all([
-    run([
-      "exec",
-      "turbo",
-      "run",
-      "test",
-      "--only",
-      "--cache-dir=.turbo/cache",
-      "--concurrency=25%",
-      "--force",
-      "--continue=always",
-      "--",
-      "--passWithNoTests",
-      "--reporter=default",
-      "--reporter=json",
-      "--outputFile=.tier1-evidence/runner.json",
-    ]),
+    (share?.index ?? 1) === 1 ? run(packageSuites) : 0,
     run([
       "exec",
       "vitest",
@@ -133,7 +156,9 @@ export async function runTier1() {
       "--reporter=default",
       "--reporter=json",
       `--outputFile=${path.join(root, ".tier1-evidence/runtime.json")}`,
+      ...(share ? [`--shard=${share.index}/${share.count}`] : []),
     ]),
+    recorded,
   ]);
   return packages || runtime;
 }
@@ -159,5 +184,5 @@ export async function runRuntimeTier0() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv[2] === "--versions") console.log(JSON.stringify(await captureVersions()));
   else if (process.argv[2] === "--runtime-tier0") process.exitCode = await runRuntimeTier0();
-  else process.exitCode = await runTier1();
+  else process.exitCode = await runTier1(parseShare(process.argv[2]));
 }

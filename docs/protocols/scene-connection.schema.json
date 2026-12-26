@@ -2066,6 +2066,25 @@
             "targetId": {
               "$ref": "#/$defs/__schema1"
             },
+            "waterLevels": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "level": {
+                    "$ref": "#/$defs/__schema2"
+                  },
+                  "description": {
+                    "$ref": "#/$defs/__schema6"
+                  }
+                },
+                "required": [
+                  "level",
+                  "description"
+                ],
+                "additionalProperties": false
+              }
+            },
             "speech": {
               "type": "object",
               "properties": {
@@ -3904,6 +3923,9 @@
               ]
             },
             "speed": {
+              "$ref": "#/$defs/__schema35"
+            },
+            "placeSpeedPercent": {
               "$ref": "#/$defs/__schema35"
             },
             "dayLengthMs": {

@@ -143,6 +143,52 @@ export function decodeReplySources(value: unknown, path = "sources"): readonly R
   return freeze(sources);
 }
 
+/** A source as it was given aloud: it names no teller the speaker's words do not. */
+export interface SpokenSource {
+  /** What was said. */
+  readonly claim: string;
+  /** How the speaker said they knew: `Bettany Crake told me`. */
+  readonly words: string;
+  readonly way: HowKnown["way"];
+}
+
+/** A source as it is journaled with the line that finishes saying it. */
+export interface JournaledSource extends SpokenSource {
+  /** The events of the earlier lines that said the rest of it: only who heard those too heard it whole. */
+  readonly saidIn?: readonly string[];
+  /** Beside `saidIn`: this line said the last of the claim, and those did not say all of it. */
+  readonly endsClaim?: true;
+}
+
+export function decodeSpokenSource(value: unknown, path = "source"): SpokenSource {
+  const input = record(value, path);
+  exactKeys(input, ["claim", "words", "way"], [], path);
+  return freeze({
+    claim: string(input.claim, `${path}.claim`),
+    words: string(input.words, `${path}.words`),
+    way: literal(input.way, [...SENSED_WAYS, "told", "guessed"] as const, `${path}.way`),
+  });
+}
+
+/** Decodes the sources journaled with a line: at least one, since a line that gave none has none. */
+export function decodeJournaledSources(
+  value: unknown,
+  path = "sources",
+): readonly JournaledSource[] {
+  const sources = array(value, path, (item, at): JournaledSource => {
+    const { saidIn, endsClaim, ...spoken } = record(item, at);
+    const source = decodeSpokenSource(spoken, at);
+    if (endsClaim !== undefined && (endsClaim !== true || saidIn === undefined))
+      throw new ContractDecodeError(`${at}.endsClaim`, "expected true, beside saidIn");
+    if (saidIn === undefined) return source;
+    const lines = array(saidIn, `${at}.saidIn`, string);
+    if (lines.length === 0) throw new ContractDecodeError(`${at}.saidIn`, "expected a line");
+    return freeze({ ...source, saidIn: freeze(lines), ...(endsClaim && { endsClaim }) });
+  });
+  if (sources.length === 0) throw new ContractDecodeError(path, "expected a source");
+  return freeze(sources);
+}
+
 const SENSED_WORDS: Readonly<Record<SensedWay, string>> = {
   saw: "I saw it",
   heard: "I heard it",

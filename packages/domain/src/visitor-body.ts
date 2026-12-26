@@ -11,6 +11,7 @@ import type {
 } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
+import { SPATIAL_MAX_TIME } from "./spatial/parse.js";
 
 /** Who holds a thing: a visitor, by the persona they use, or a character. */
 export type Holder =
@@ -37,22 +38,59 @@ export interface VisitorCrossing {
  * may show it.
  */
 export interface VisitorBody extends VisitorIdentity {
+  readonly needs?: PlayerNeeds;
   /** What they know and how tired they are: `PersonFacts`, shared by all who use the persona. */
   readonly knowHow?: readonly string[];
   readonly tiredUntil?: SimTimeMs;
-  /** Null once they left the world, until they join again. */
+  /** The declaring event. Only an out-of-play body needs its room saved for return. */
+  readonly steppedOut?: {
+    readonly cause: EventId;
+    readonly mode: "live" | "out" | "follow";
+    readonly returnTo?: SpaceId;
+    readonly declaredBy?: WorldPersonaId;
+  };
+  /** Null while out of play or once they left the world, until they join again. */
   readonly spaceId: SpaceId | null;
+  /** What screens this body from sight until it moves. */
+  readonly coverId?: ObjectId;
   /** The event that last placed them, or said they left; the journal is asked by it whether they may still visit. */
   readonly placedBy: EventId;
   /** Among bodies of one persona, the highest is the one that moved last. */
   readonly turn: number;
   /** Hidden things they found, in the order found. */
   readonly discoveries: readonly ObjectId[];
+  /** The last instruction, or why it ended. */
+  readonly standing?: StandingAct;
   /** Ways they went, in the order first gone. */
   readonly crossings: readonly VisitorCrossing[];
 }
 
 const id = z.string().min(1);
+
+export const standingInstruction = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("lift"),
+    personaId: id.max(512),
+    objectId: id.max(512).refine((value) => value.trim() === value),
+  }),
+  z.strictObject({ kind: z.literal("follow"), personaId: id.max(512) }),
+  z.strictObject({ kind: z.literal("task"), task: z.enum(["listen", "touch"]) }),
+  z.strictObject({
+    kind: z.literal("until"),
+    time: z
+      .string()
+      .regex(/^(0|[1-9][0-9]{0,18})$/)
+      .refine((t) => t.length < 19 || t <= SPATIAL_MAX_TIME.toString()),
+  }),
+  z.strictObject({ kind: z.literal("wait"), perception: z.enum(["arrival", "sound"]) }),
+  z.strictObject({ kind: z.literal("stop") }),
+]);
+export type StandingInstruction = z.infer<typeof standingInstruction>;
+export const standingAct = z.union([
+  z.strictObject({ cause: id, instruction: standingInstruction, leader: id.optional() }),
+  z.strictObject({ cause: id, ended: id, by: id }),
+]);
+export type StandingAct = z.infer<typeof standingAct>;
 
 export const holderSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("persona"), personaId: id }).readonly(),
@@ -65,17 +103,95 @@ export const knowHowSchema = z
   .refine((ids) => ids.every((one, at) => at === 0 || ids[at - 1]! < one));
 export const tiredUntilSchema = z.bigint().min(0n);
 
+const points = z.int().min(0).max(10000);
+const remainder = z.bigint().nonnegative();
+const vitals = z.strictObject({
+  hunger: points,
+  hungerRemainder: remainder,
+  thirst: points,
+  thirstRemainder: remainder,
+  wetness: points,
+  wetnessRemainder: remainder,
+  health: points,
+  healthRemainder: remainder,
+  integratedAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME),
+  illness: id.optional(),
+});
+
+const playerNeedsSchema = vitals
+  .extend({
+    worn: z
+      .array(id)
+      .refine((ids) => ids.every((one, i) => !i || ids[i - 1]! < one))
+      .readonly(),
+    injury: z.strictObject({ cause: id, lasting: z.boolean() }).optional(),
+    treatedBy: id.optional(),
+    diedBy: id.optional(),
+  })
+  .refine((n) => !n.diedBy || n.health === 0);
+
+export type PlayerNeeds = Readonly<z.infer<typeof playerNeedsSchema>>;
+
+/** Only the time-dependent fields, in the order of the participating bodies. */
+export type PlayerVitals = Readonly<z.infer<typeof vitals>>;
+
+export function elapsedVitals(bodies: readonly VisitorBody[]): PlayerVitals[] {
+  return bodies.flatMap(({ spaceId, needs }) => {
+    if (!spaceId || !needs || needs.diedBy) return [];
+    const { worn, injury, treatedBy, diedBy, ...values } = needs;
+    return [values];
+  });
+}
+
+export function applyVitals(
+  bodies: readonly VisitorBody[],
+  values: readonly PlayerVitals[],
+  from: bigint,
+  to: bigint,
+) {
+  if (!Array.isArray(values) || !values.length || from >= to)
+    throw new DomainValidationError("event.playerVitals", "invalid elapsed interval");
+  let index = 0;
+  const visitors = bodies.map((body) => {
+    const { needs, spaceId } = body;
+    if (!spaceId || !needs || needs.diedBy) return body;
+    const row = vitals.safeParse(values[index++]);
+    if (
+      !row.success ||
+      row.data.integratedAt !== to ||
+      needs.integratedAt !== from ||
+      (needs.illness && row.data.illness !== needs.illness)
+    )
+      throw new DomainValidationError("event.playerVitals", "invalid elapsed needs");
+    return { ...body, needs: { ...needs, ...row.data } };
+  });
+  if (index !== values.length)
+    throw new DomainValidationError("event.playerVitals", "invalid elapsed bodies");
+  return visitors;
+}
+
 const visitorBodySchema = z.strictObject({
   principalId: id,
   worldMembershipId: id,
   personaId: id,
   spaceId: id.nullable(),
   placedBy: id,
+  coverId: id.optional(),
+  steppedOut: z
+    .strictObject({
+      cause: id,
+      mode: z.enum(["live", "out", "follow"]),
+      returnTo: id.optional(),
+      declaredBy: id.optional(),
+    })
+    .optional(),
+  standing: standingAct.optional(),
   turn: z.number().int().positive(),
   discoveries: z.array(id).refine((ids) => new Set(ids).size === ids.length),
   crossings: z.array(z.strictObject({ fromSpaceId: id, spaceId: id, exit: id })),
   knowHow: knowHowSchema.optional(),
   tiredUntil: tiredUntilSchema.optional(),
+  needs: playerNeedsSchema.optional(),
 });
 
 /** The key of a visitor's row, exact for any three ids. */
@@ -83,7 +199,14 @@ export const visitorKey = (visitor: VisitorIdentity): string =>
   JSON.stringify([visitor.principalId, visitor.worldMembershipId, visitor.personaId]);
 
 export function validateVisitorBody(body: VisitorBody): void {
-  if (!visitorBodySchema.safeParse(body).success)
+  if (
+    !visitorBodySchema.safeParse(body).success ||
+    (body.coverId !== undefined && body.spaceId === null) ||
+    (body.steppedOut &&
+      (body.steppedOut.mode === "out"
+        ? !body.steppedOut.returnTo || body.spaceId !== null || body.standing !== undefined
+        : body.steppedOut.returnTo !== undefined || body.spaceId === null))
+  )
     throw new DomainValidationError("state.visitors", "invalid visitor");
 }
 

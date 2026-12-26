@@ -101,6 +101,7 @@ export const browserSchemas = {
       simulationTime: revision,
       runState: z.enum(["running", "paused"]),
       speed: positive,
+      placeSpeedPercent: positive.optional(),
       dayLengthMs: revision.nullable(),
       day: revision.nullable(),
       timeOfDayMs: revision.nullable(),

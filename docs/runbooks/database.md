@@ -206,10 +206,12 @@ Actors' scripted cognition stays out of `public_scene` partition state (`db/sche
 - A snapshot's record goes with its snapshot through a cascading foreign key.
 - A partition state that still embeds cognition is moved out at its next command and is not snapshotted (the sweep counts it `legacyHeads`; a direct call throws `SnapshotLegacyStateError`).
 - `clockgrove.decision_cognition_reads` holds one `private_cognition` row per committed routine decision that read a belief or memory, with the same RLS, grants and immutability. Replay reads none of it.
+- `clockgrove.decision_utility_inputs` holds each decision's captured input: whole, or as its difference from the row `prior_command_id`, `prior_draft_index` name. `readUtilityInput` rebuilds it. Retire such rows only with their whole timeline.
+- A world command's statement over 1 MiB (`MAX_STATEMENT_BYTES`) sends its text first in parts, as transaction-local `clockgrove.part_<n>` settings.
 
 `inspector_accesses` subject `decision-cognition` records each `POST /v1/runtime/decision-cognition` access; an access without `private_cognition` is answered and recorded with reason `withheld`.
 
-[word-budget]: # (165)
+[word-budget]: # (213)
 
 ## Dispatch claims and leases
 
@@ -228,7 +230,7 @@ The adapter is `PostgreSqlDispatchStore`; `apps/runtime/test/dispatch-claims.pos
 
 Publication `status = delivered` means the Queue accepted the message. A non-null `event_dispatches.consumed_at` means a consumer verified and committed the batch, as the world's `system:world:<world_id>` principal (`consumed_principal_id`).
 
-- `PostgreSqlDispatchStore.consumeWorldReaction` calls `consume_world_reaction` (`db/schema/07_actors.sql`). It checks the envelope against the committed events, records one disposition, and returns `duplicate` on redelivery or `invalid` for inconsistent input. Database errors propagate for transport retry.
+- `PostgreSqlDispatchStore.consumeWorldReaction` calls `consume_world_reaction` (`db/schema/07_actors.sql`). It checks the envelope against the committed events, which it counts without what visitors privately sensed or hold unseen, and records one disposition, and returns `duplicate` on redelivery or `invalid` for inconsistent input. Database errors propagate for transport retry.
 - `due_world_reaction_principals` lets scheduled reconciliation find due work after a lost hint. Autonomous claims and settles require the principal's world to match the dispatch's.
 - When `status` and `consumed_at` disagree, `consumed_at` wins. Only `failed` rows with `consumed_at IS NULL` need republication.
 - Operators recover dispatches through the runtime's operator actions, not a database role ([runtime.md](runtime.md#world-reactions-queue-lifecycle)). Do not log payloads.

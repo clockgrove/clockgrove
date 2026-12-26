@@ -82,6 +82,13 @@ function count(value: unknown): string | undefined {
 function sentence(event: AwayReportEvent, match: string, name: (id: unknown) => string): string {
   const p = event.payload;
   const kind = typeof field(p, "kind") === "string" ? (field(p, "kind") as string) : "food";
+  /** One side of a trade: an amount, or a whole thing by its name. */
+  const side = (key: "give" | "want") => {
+    const goods = field(p, key);
+    return typeof field(goods, "objectId") === "string" && field(goods, "kind") === undefined
+      ? name(field(goods, "objectId"))
+      : `${count(field(goods, "quantity")) ?? "some"} ${String(field(goods, "kind") ?? "food")}`;
+  };
   switch (event.type) {
     case "growth.stage-changed": {
       const plant = name(field(p, "objectId") ?? match);
@@ -143,10 +150,13 @@ function sentence(event: AwayReportEvent, match: string, name: (id: unknown) => 
     case "trade.settled":
       return `${name(field(p, "actorId"))} traded with ${name(field(p, "offererActorId") ?? field(p, "offererPersonaId"))}.`;
     case "trade.offered": {
-      const side = (key: "give" | "want") =>
-        `${count(field(field(p, key), "quantity")) ?? "some"} ${String(field(field(p, key), "kind") ?? "food")}`;
       const to = name(field(p, "toActorId") ?? field(p, "toPersonaId"));
       return `${name(field(p, "actorId"))} offered ${to} ${side("give")} for ${side("want")}.`;
+    }
+    case "trade.lapsed": {
+      const party = (key: "from" | "to") =>
+        name(field(field(p, key), "objectId") ?? field(field(p, key), "personaId"));
+      return `The offer ${party("from")} made ${party("to")}, ${side("give")} for ${side("want")}, lapsed.`;
     }
     case "trade.declined":
       return `${name(field(p, "actorId"))} declined a trade offered by ${name(field(p, "offererActorId") ?? field(p, "offererPersonaId"))}.`;

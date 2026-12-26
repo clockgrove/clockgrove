@@ -421,11 +421,13 @@ export async function runNativeWorldOwnerProcess(
       await withDisposableDatabase(
         async (fixture: BridgedFixture & { readonly database: string }) => {
           await prepare(fixture);
-          // The provisioned database, for reset between scenario runs (no connection is open here).
-          await truthOf(
-            fixture,
-            "postgres",
-          )(`CREATE DATABASE ${fixture.database}_pristine TEMPLATE ${fixture.database}`);
+          // For reset where a world runs on the provisioned database itself: a journey's steps, a
+          // child run, a qualification. Every other world is a copy of it, and nothing else opens it.
+          if (!runsHere || Object.hasOwn(ONE_JOURNEY, testFile))
+            await truthOf(
+              fixture,
+              "postgres",
+            )(`CREATE DATABASE ${fixture.database}_pristine TEMPLATE ${fixture.database}`);
           const { output, entry } = await bundle;
           // The child must not write the parent's Qualification evidence, nor its test timings: the
           // parent's file duration already holds the child's, which the artifact would add again.
@@ -705,8 +707,7 @@ function worldOfTest(test: object, parent: NativeFixture, file: string): WorldOf
     ? [database, `${database}_pristine`]
     : [database];
   const made = (async () => {
-    for (const copy of copies)
-      await cluster(`CREATE DATABASE ${copy} TEMPLATE ${parent.database}_pristine`);
+    for (const copy of copies) await cluster(`CREATE DATABASE ${copy} TEMPLATE ${parent.database}`);
   })();
   made.catch(() => {});
   const world: WorldOfTest = {
@@ -850,9 +851,8 @@ export async function withNativeWorldOwner(
   // A child run's test ends its world itself; runChildTests ends an in-process test's.
   if (ownWorld !== undefined && fresh && running === undefined)
     onTestFinished(() => endTestWorld(test as object));
-  await ownWorld?.made;
   const database = ownWorld?.database ?? parent.database;
-  const pristine = `${parent.database}_pristine`;
+  const pristine = ownWorld ? parent.database : `${parent.database}_pristine`;
   const fixture: NativeFixture = {
     ...parent,
     database,
@@ -1184,6 +1184,9 @@ export async function withNativeWorldOwner(
   };
   const storage = ownWorld?.storage ?? path.join(parent.owner, "storage");
   const operate = async (started: RuntimeWorld) => {
+    // workerd boots while the database is copied: a Worker opens no connection until its first
+    // request (issue 580).
+    await ownWorld?.made;
     runtimeWorld = started;
     let completed = false;
     try {
@@ -1206,7 +1209,10 @@ export async function withNativeWorldOwner(
   };
   try {
     if (runtime)
-      await withRuntimeWorld({ Miniflare, options, applyClock, ownRuntime, storage }, operate);
+      await withRuntimeWorld(
+        { Miniflare, options, applyClock, ownRuntime, beside: true, storage },
+        operate,
+      );
     else await operate(unstartedWorld(storage, applyClock));
   } finally {
     await distant?.close();

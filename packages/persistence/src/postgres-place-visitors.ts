@@ -16,6 +16,7 @@ import {
   usesVisitorSenses,
   VISITOR_BROUGHT,
   VISITOR_HEARING,
+  VISITOR_HOLDING,
   VISITOR_SENSE,
   VISITOR_TRANSITION,
   type VisitorBody,
@@ -88,7 +89,12 @@ export class PlaceVisitors {
     /** The command may pass the next step of an order, which visitors may be there to meet or hear. */
     passesOrder = false,
   ): Asked {
-    const everyone = passesOrder || readsEveryone(policy, request.command.type);
+    const everyone =
+      request.command.type === "visitor.leave" ||
+      (request.command.type === "visitor.join" &&
+        (request.command.payload as { allowSkip?: boolean })?.allowSkip !== undefined) ||
+      passesOrder ||
+      readsEveryone(policy, request.command.type);
     return {
       caller,
       senses: caller !== undefined && policy !== undefined && usesVisitorSenses(policy),
@@ -136,7 +142,11 @@ export class PlaceVisitors {
     const { visitors } = this.world;
     const named = persona === undefined ? [] : visitors.using(persona);
     if (!everyone) return named;
-    return [...this.#placed(), ...named.filter((body) => !isPlaced(body))];
+    return [...this.#players(), ...named.filter((body) => !isPlaced(body) && !body.steppedOut)];
+  }
+
+  #players() {
+    return this.world.visitors.all().filter((body) => isPlaced(body) || body.steppedOut);
   }
 
   /** Every visitor who has a place now: one who left the world hears nothing and takes no room. */
@@ -161,7 +171,8 @@ export class PlaceVisitors {
   /** What a visitor's act reads under its locks, and the visitors it may reach. */
   visitorFacts(asked: Asked & { readonly caller: PlaceCaller }, payload: unknown) {
     const { visitors } = this.world;
-    const visitorAnchor = standingIn(visitors.body(asked.caller));
+    const body = visitors.body(asked.caller);
+    const visitorAnchor = body?.steppedOut?.returnTo ?? standingIn(body);
     const named = namedPersona(payload);
     let candidates = named ? visitors.using(named.personaId) : [];
     // A gift goes to whoever used the persona last; words need exactly one visitor using it here.
@@ -183,14 +194,19 @@ export class PlaceVisitors {
         visitorAnchor,
         ...(this.#brought.length ? { brought: this.#brought } : {}),
         ...(asked.senses ? { visitorSenses: sensesOf(visitors, asked.caller) } : {}),
-        ...(asked.everyone ? { visitorListeners: this.#listeners() } : {}),
+        ...(asked.everyone
+          ? {
+              visitorListeners: this.#listeners(),
+              players: this.#players().filter((player) => this.#authorized.get(visitorKey(player))),
+            }
+          : {}),
         holdings: {
           possessions: this.possessions,
           presentPersonas: presentRecipient ? [presentRecipient.recipientPersonaId] : [],
           ...(presentRecipient ? { presentRecipient } : {}),
         },
       },
-      reached: [...(asked.everyone ? this.#placed() : []), ...candidates].map(this.#right),
+      reached: [...(asked.everyone ? this.#players() : []), ...candidates].map(this.#right),
     };
   }
 
@@ -199,6 +215,7 @@ export class PlaceVisitors {
     const { visitors } = this.world;
     return {
       locked: {
+        ...(this.#brought.length ? { brought: this.#brought } : {}),
         visitorSenses: sensesOf(visitors, undefined),
         visitorListeners: this.#listeners(),
       },
@@ -237,13 +254,13 @@ export class PlaceVisitors {
   });
 }
 
-/** Whether an act appends what a visitor sensed or heard, which is private evidence. */
+/** Whether an act appends what a visitor sensed, heard or holds unseen, which is private evidence. */
 export function writesVisitorEvidence(events: readonly JournalEventDraft[]): boolean {
   return events.some(isVisitorEvidence);
 }
 
 export function isVisitorEvidence({ type }: Pick<JournalEventDraft, "type">): boolean {
-  return type === VISITOR_SENSE || type === VISITOR_HEARING;
+  return type === VISITOR_SENSE || type === VISITOR_HEARING || type === VISITOR_HOLDING;
 }
 
 /** Where the events of `append` end in its partition, when the command's result does not show it. */
@@ -254,7 +271,9 @@ export function unshownCommit(
 ): UnshownCommit | undefined {
   const { events } = append;
   const unshown =
-    events.length === 0 ? before.continuation !== undefined : writesVisitorEvidence(events);
+    events.length === 0
+      ? before.continuation !== undefined
+      : writesVisitorEvidence(events) || (append.privateResponses?.length ?? 0) > 0;
   if (append.outcome !== "committed" || !unshown) return undefined;
   const { partitionId } = route!;
   const own = events.filter((event) => event.partitionId === partitionId).length;

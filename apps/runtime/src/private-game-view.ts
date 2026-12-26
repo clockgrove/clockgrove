@@ -33,6 +33,7 @@ type PlayerAnswer = {
   [K in Exclude<
     keyof GameAnswer,
     | "look"
+    | "performed"
     | "moves"
     | "speech"
     | "lightLeft"
@@ -52,6 +53,7 @@ type PlayerAnswer = {
   >]: GameAnswer[K];
 } & {
   moves?: number;
+  performed?: NonNullable<GameAnswer["performed"]>;
   lightLeft?: NonNullable<GameAnswer["lightLeft"]>;
   speech?: NonNullable<GameAnswer["speech"]>;
   facts?: NonNullable<GameAnswer["facts"]>;
@@ -151,6 +153,7 @@ export function playerAnswer(answer: GameAnswer, narrator?: Narrator): PlayerAns
     gameId: answer.gameId,
     guestId: answer.guestId,
     turn: answer.turn,
+    ...(answer.performed && { performed: answer.performed }),
     ...(answer.moves === undefined ? {} : { moves: answer.moves }),
     ...playerScore(answer),
     outcome: answer.outcome,

@@ -37,8 +37,15 @@ if (args[0] === "api") process.stdout.write(JSON.stringify(args.some((arg) => ar
   { id: 103, run_number: 3, head_sha: "green123", run_attempt: 2 },
   { id: 101, run_number: 1, head_sha: "old" }
 ] : { run_number: 4, run_attempt: 3 }));
-if (args[0] === "run" && args[1] === "download") require("node:fs").cpSync(
-  process.env.FAKE_GH_EVIDENCE + "/" + args[2] + "/" + args[args.indexOf("--name") + 1], args[args.indexOf("--dir") + 1], { recursive: true });
+if (args[0] === "run" && args[1] === "download") {
+  // As gh does for patterns: each artifact in a directory of its own name, and an error for none.
+  const fs = require("node:fs");
+  const from = process.env.FAKE_GH_EVIDENCE + "/" + args[2];
+  const patterns = args.filter((_, index) => args[index - 1] === "--pattern");
+  const names = fs.readdirSync(from).filter((name) => patterns.some((pattern) => require("node:path").matchesGlob(name, pattern)));
+  if (!names.length) process.exit(1);
+  for (const name of names) fs.cpSync(from + "/" + name, args[args.indexOf("--dir") + 1] + "/" + name, { recursive: true });
+}
 `;
   writeFileSync(path.join(dir, "gh"), fake);
   chmodSync(path.join(dir, "gh"), 0o755);
@@ -256,10 +263,10 @@ it("fake-only CLI wiring downloads the last earlier green artifact and includes 
     );
     expect(write.at(-1)).toContain("- postgresql: `18.7`; last green: `18.6` **CHANGED**.");
     expect(write.at(-1)).toContain(
-      "Evidence unavailable: current run: partial.json is unreadable or incomplete JSON.",
+      "Evidence unavailable: current run: tier1-evidence-3/partial.json is unreadable or incomplete JSON.",
     );
     expect(write.at(-1)).toContain(
-      "Evidence unavailable: last green run: partial.json is unreadable or incomplete JSON.",
+      "Evidence unavailable: last green run: tier1-evidence-2/partial.json is unreadable or incomplete JSON.",
     );
   }
 });
@@ -352,6 +359,7 @@ it("fake-only CLI selects exact run attempts and leaves missing green-attempt ev
   for (const [id, attempt, status] of [
     [104, 1, "passed"],
     [104, 3, "failed"],
+    [104, 30, "passed"],
     [103, 1, "failed"],
     [103, 2, "passed"],
   ]) {
@@ -377,8 +385,11 @@ it("fake-only CLI selects exact run attempts and leaves missing green-attempt ev
     expect(
       result.calls
         .filter((call) => call[0] === "run")
-        .map((call) => call[call.indexOf("--name") + 1]),
-    ).toEqual(["tier1-evidence-3", "tier1-evidence-2"]);
+        .map((call) => call.filter((_, index) => call[index - 1] === "--pattern")),
+    ).toEqual([
+      ["tier1-evidence-3", "tier1-evidence-3-*"],
+      ["tier1-evidence-2", "tier1-evidence-2-*"],
+    ]);
     expect(
       result.calls.find((call) => call[0] === "api" && call.includes("--jq")).at(-1),
     ).toContain("run_attempt");
@@ -390,4 +401,31 @@ it("fake-only CLI selects exact run attempts and leaves missing green-attempt ev
     );
     if (missing) expect(body).toContain("last green run artifact or lookup unavailable");
   }
+});
+
+it("reports every share's failures once and names a share stopped before its results or lost", () => {
+  const share = (index, file) => {
+    const artifact = path.join(dir, "artifacts", "104", `tier1-evidence-3-${index}`);
+    mkdirSync(artifact, { recursive: true });
+    const versions = { root: "/repo", versions: {}, share: { index, count: 4 } };
+    writeFileSync(path.join(artifact, "versions.json"), JSON.stringify(versions));
+    if (!file) return;
+    const failed = { fullName: "runs", status: "failed", failureMessages: ["Error: broke"] };
+    const testResults = [{ name: `/repo/${file}`, assertionResults: [failed] }];
+    writeFileSync(path.join(artifact, "runtime.json"), JSON.stringify({ testResults }));
+  };
+  share(1, "test/a.ts");
+  share(2, "test/b.ts");
+  share(3);
+  const { status, calls } = run(["--tier", "1"], "41", true);
+  expect(status).toBe(0);
+  const comments = calls.filter((call) => call[1] === "comment");
+  expect(comments).toHaveLength(1);
+  const body = comments[0].at(-1);
+  expect(body).toContain("- `test/a.ts` — `runs`: `Error: broke`.");
+  expect(body).toContain("- `test/b.ts` — `runs`: `Error: broke`.");
+  expect(body).toContain(
+    "Evidence unavailable: current run: share 3 of 4 left no runtime results.",
+  );
+  expect(body).toContain("Evidence unavailable: current run: share 4 of 4 left no evidence.");
 });

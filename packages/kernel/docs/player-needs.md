@@ -1,0 +1,28 @@
+# Player body transitions
+
+These kernel functions implement the [player needs declaration](../../world-pack-sdk/docs/player-needs.md).
+The command adopter supplies the validated map to `placeBody` on join. Without it the body has no
+needs. Each new body starts fed, dry and at full health. Movement preserves needs. A body out of
+play drops clothing and skips elapsed time until return. Live and following bodies stay exposed.
+
+Fold `settlePlayerNeeds` with the old and newly advanced state and the causal event, before changing
+position, clothing, possession or fire. Use the same fold on replay. The resident wellbeing system
+integrates the elapsed interval, including weather changes and comfort crossings. Urgent hunger,
+urgent thirst or work awaiting rest makes a player tired. Wet discomfort without warmth means cold.
+A worn, held garment or an exposed fire in the room gives full protection, using the resident drying
+rate. Only declared clothing can be worn. Giving it up removes it.
+
+[word-budget]: # (155)
+
+## Harm and care
+
+Critical health leaves illness until treated. A body at zero health is still alive. Record an injury
+only under a game's harm rule and the affected player's journaled agreement. Lasting injury and death
+also require the affected player to act and agree to that consequence. A fatal act returns a warning
+without changing state. Only the matching prior warning from the locked command record can confirm it.
+Treatment clears illness and reversible injury. It supplies neither food nor water.
+
+The latest cause of each current condition and the last treatment stay on the body. History belongs
+to the journal. Sight in the same lit room reveals signs. Only the declared know-how reveals causes.
+
+[word-budget]: # (120)

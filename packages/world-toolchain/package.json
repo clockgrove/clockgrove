@@ -33,7 +33,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.6.0",
-    "ai": "7.1.4",
+    "ai": "7.1.15",
     "esbuild": "0.28.2",
     "vitest": "5.1.2"
   }

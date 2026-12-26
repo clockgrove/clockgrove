@@ -1,6 +1,7 @@
 import { TokenRefusedError, type VerifiedExternalIdentity } from "@clockgrove/application";
 import {
   ContractDecodeError,
+  decodeGameMediaSettingsRequest,
   decodeOpaqueId,
   decodeRunInspectRequest,
   type MediaKind,
@@ -51,6 +52,8 @@ import {
   carriesAsset,
   MEDIUM_KINDS,
   OPEN_WITHIN_S,
+  readMediaSettings,
+  renderTurn,
   sendFields,
   worldDigest,
 } from "./media-desk.js";
@@ -72,7 +75,7 @@ import {
   openGameMedia,
   type PrivateGameDesk,
 } from "./private-game-media.js";
-import { everBrought, gameSender } from "./private-game-media-store.js";
+import { deskSender, everBrought, gameSender } from "./private-game-media-store.js";
 import { NEWS_KINDS, offeredNews, parseNewsChange } from "./private-game-news.js";
 import {
   changedAnswer,
@@ -1428,6 +1431,27 @@ export function openPrivateGames(options: {
     const member = store.membership(gameId, viewer) !== undefined;
     if (!member && route !== "erase") return json({ error: "unknown-game" }, 404);
     const desk = options.mediaDesk;
+    if (route === "settings") {
+      try {
+        const presentation = decodeGameMediaSettingsRequest(value);
+        const settings = await readMediaSettings(
+          desk,
+          options.scope,
+          deskSender(gameId, viewer),
+          {
+            allowed: options.definition.policy.allowedMedia ?? [],
+            granted: await grantedMedia(verifier, credential, player.issuer),
+          },
+          presentation,
+        );
+        // The player may have left while the desk answered the budget request.
+        if (!store.membership(gameId, viewer)) return json({ error: "unknown-game" }, 404);
+        return json(settings, 200);
+      } catch (error) {
+        if (error instanceof ContractDecodeError) return json({ error: "invalid-body" }, 400);
+        throw error;
+      }
+    }
     if (!desk && route !== "open")
       return json(
         {
@@ -1515,6 +1539,48 @@ export function openPrivateGames(options: {
     if (path === MEDIA_GONE_ROUTE && request.method === "POST") return mediaGone(request);
     // Only the MCP adapter sends this path over the private games binding. It is
     // outside /v1/private-games so neither public router forwards it.
+    const turn = /^\/internal\/turn-media\/([a-f0-9-]{36})\/(preferences|render)$/u.exec(path);
+    if (turn && request.method === "POST") {
+      const credential = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+      const player = credential && (await verifier.verifyToken(credential).catch(() => undefined));
+      if (!credential || !player || player.callerKind === "service") return denied();
+      const viewer = await viewerId(player);
+      const id = turn[1]!;
+      const input = (await request.json()) as Record<string, unknown>;
+      if (turn[2] === "preferences") {
+        const choices = store.turnPreferences(id, viewer, {
+          ...(typeof input.pictures === "boolean" && { pictures: input.pictures }),
+          ...(typeof input.sound === "boolean" && { sound: input.sound }),
+        });
+        return choices ? json(choices) : denied();
+      }
+      const answer = input.answer as Record<string, unknown>;
+      if (answer.gameId !== id || answer.guestId !== viewer) return denied();
+      const choices = store.turnPreferences(id, viewer);
+      if (!choices) return denied();
+      if (!choices.pictures && !choices.sound) return json([]);
+      const content = await renderTurn(
+        options.mediaDesk,
+        choices,
+        answer,
+        input.presents,
+        async (desk, presents) =>
+          readMediaSettings(
+            desk,
+            options.scope,
+            deskSender(id, viewer),
+            {
+              allowed: options.definition.policy.allowedMedia ?? [],
+              granted: await grantedMedia(verifier, credential, player.issuer),
+            },
+            { presents },
+          ),
+      );
+      const current = store.turnPreferences(id, viewer);
+      if (!current || current.pictures !== choices.pictures || current.sound !== choices.sound)
+        return denied();
+      return json(content);
+    }
     const observation = /^\/internal\/private-game-events\/([a-f0-9-]{36})$/u.exec(path);
     if (observation && request.method === "GET") {
       const credential = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];

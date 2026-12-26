@@ -44,7 +44,7 @@ export function emptyResourceQuantityChanges(): ResourceQuantityChanges {
  */
 export function addResourceQuantityChanges(
   changes: ResourceQuantityChanges,
-  events: readonly WorldSemanticEvent[],
+  events: readonly Pick<WorldSemanticEvent, "type" | "payload">[],
 ): void {
   const total = (kind: string, quantity: bigint) => {
     changes.totals[kind] = under(changes.totals, kind) + quantity;
@@ -54,7 +54,7 @@ export function addResourceQuantityChanges(
     holder.set(kind, (holder.get(kind) ?? 0n) + quantity);
     changes.holders.set(objectId, holder);
   };
-  for (const event of events) {
+  for (const event of events as readonly WorldSemanticEvent[]) {
     switch (event.type) {
       case "object.created":
         if (event.payload.object.resource !== undefined) {
@@ -164,6 +164,10 @@ export function addResourceQuantityChanges(
         change(event.payload.objectId, event.payload.kind, delta);
         break;
       }
+      // A settlement by hand holds the changes of amounts it made.
+      case "trade.settled":
+        addResourceQuantityChanges(changes, event.payload.moves?.changes ?? []);
+        break;
       case "lifecycle.died": {
         const { objectId, lost } = event.payload;
         if (lost === undefined) break;

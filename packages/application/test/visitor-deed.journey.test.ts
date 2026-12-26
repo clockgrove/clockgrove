@@ -830,7 +830,7 @@ it("rebuilds a trade as agreed up to a cursor that stands between its two transf
     trades: [
       {
         ...{ tradeId: "offer", actorId: "keeper", receiveObjectId: "crate", toActorId: "porter" },
-        ...{ give: crate, want: purse },
+        ...{ give: crate, want: purse, deadline: 1_000n },
       },
     ],
   } as never);

@@ -15,14 +15,8 @@ change your suggestions. Ask about consequential tradeoffs before building aroun
   new repository. Keep its web demo separate from the text world. Skip the web URL handoff.
   Use the approved bible for reference art and all pictures. A changed look needs a new yes.
 - Suggest text alone because it works without keys or purchases. Ask which media to allow.
-  Restrict even proposals for generation to the allowed media. When media work is requested,
-  follow **Before the first paid step** in order, starting with prices and the real
-  `node <skill>/scripts/budget-estimate.mjs <command> --args <json>` forecasts. Show the
-  sum, rounded suggestion, any lower existing cap and why these steps justify the amount.
-  Wait for their explicit yes before setting the media budget, even for a lower limit.
-  Without a usable estimate or agreement leave the profile alone and continue free.
-  Never publish or spend without separate approval for each. Keep the settings, key,
-  exact capped forecast and spend reporting steps intact.
+  Restrict even proposals for generation to the allowed media. If they commission media,
+  follow [the paid steps](paid.md), including the explicit text-world budget decision.
 
 ## Write draft.json
 

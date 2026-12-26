@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   buildWorldPack,
   decodeResource,
@@ -7,6 +9,7 @@ import {
 } from "@clockgrove/world-pack-sdk";
 import { packPorts, ports } from "../../cli/ports.js";
 import { previewSeedProjection, seedGenesis, verifyGenesisBundle } from "../../src/index.js";
+import { declaresOpening, OPENING_FILE, recordOpening } from "../../src/opening-run.js";
 import { type FixtureSource, reorderSource, sha256Hex } from "../fixtures/lamp-hall.js";
 import { CHECKS, type ConformanceProblem, failCheck, throwIfProblems } from "./failure.js";
 import { bytesEqual } from "./golden.js";
@@ -255,6 +258,17 @@ export async function checkSeedGenesis(pack: LoadedPack, build: WorldPackBuild):
       CHECKS.seed,
       `seedGenesis refused: ${seeded.error.code} at ${seeded.error.path}: ${seeded.error.message}`,
     );
+  if (declaresOpening(pack.source)) {
+    const opening = await recordOpening(pack.source, seeded.value, ports);
+    if (!opening.ok) return failCheck(pack.name, CHECKS.seed, opening.error.message);
+    const saved = await readFile(join(pack.directory, OPENING_FILE)).catch(() => null);
+    if (!saved || !bytesEqual(saved, opening.value))
+      return failCheck(
+        pack.name,
+        CHECKS.seed,
+        `${OPENING_FILE} is missing or differs from the live run`,
+      );
+  }
   const projection = seeded.value.bundle.seedProjection;
   if (projection.expected !== projection.actual || projection.actual !== recorded)
     return failCheck(

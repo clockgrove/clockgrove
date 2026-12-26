@@ -133,6 +133,7 @@ async function assemble(
     migrationSetHash: migrationSet.digest,
     randomStreams: pack.randomStreams,
     expectedSeedProjectionHash: pack.expectedSeedProjectionHash,
+    ...(pack.openingRun ? { openingRun: pack.openingRun } : {}),
     clockPolicy: pack.clockPolicy,
     capabilities: pack.capabilities,
     seedCommands: pack.seedCommands,

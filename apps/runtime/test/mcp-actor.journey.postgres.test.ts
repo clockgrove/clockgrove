@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 5.2
+// test-seconds: 5.9
 // test-claim: Canonical MCP admission is refreshed before an actor uses it, and no remote tool
 //   executes
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
@@ -61,7 +61,7 @@ it.skipIf(isNativeWorldOwnerChild())(
   },
   240_000,
 );
-it.skipIf(!isNativeWorldOwnerChild())(
+it.skipIf(!isNativeWorldOwnerChild()).concurrent(
   "refreshes canonical MCP admission before actor use without executing remote tools",
   async () => {
     await withNativeWorldOwner(async (owner) => {
@@ -299,7 +299,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
   },
   240_000,
 );
-it.skipIf(!isNativeWorldOwnerChild())(
+it.skipIf(!isNativeWorldOwnerChild()).concurrent(
   "keeps an owned credential out of actor prompts, populated run evidence, R2 keys and allocated owner names",
   async () => {
     await withNativeWorldOwner(async (owner) => {

@@ -187,6 +187,33 @@ export function withholdingRule(
   )?.id;
 }
 
+/** Begins the id of a rule made from a character's stance; no pack's own rule can have it. */
+const STANCE_RULE = "stance:";
+
+/**
+ * An actor's disclosure with what its stances keep back too: memories of the things each is about. The
+ * first rule that matches is the one recorded, so a stance's come first and stay unmentioned.
+ */
+export function withStances(
+  disclosure: ActorDisclosure | undefined,
+  actorId: string,
+  guarded: readonly { readonly id: string; readonly about: readonly string[] }[],
+): ActorDisclosure | undefined {
+  if (guarded.length === 0) return disclosure;
+  return {
+    actorId,
+    ...disclosure,
+    withhold: [
+      ...guarded.map(({ id, about }) => ({ id: `${STANCE_RULE}${id}`, about })),
+      ...(disclosure?.withhold ?? []),
+    ],
+  };
+}
+
+/** Whether a memory a rule keeps back is owned up to. A stance's is not: that would give it away. */
+export const ownsUpTo = (ruleId: string | undefined): boolean =>
+  ruleId?.startsWith(STANCE_RULE) !== true;
+
 export const MEMORY_WITHHOLDING_NOTICE = "I am withholding something I remember.";
 
 /** What a character with no model says it remembers, each thing with how it knows it. */

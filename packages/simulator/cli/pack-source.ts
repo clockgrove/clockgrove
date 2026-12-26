@@ -16,6 +16,8 @@ export interface NamedBytes {
 
 /** A pack in the documented `worlds/<dir>` layout, read byte-exact. */
 export interface PackFiles {
+  /** Commitment to the private opening record, present on built artifacts only. */
+  readonly openingRunHash?: string;
   readonly manifest: Uint8Array;
   /** Resource bytes by manifest path. */
   readonly resources: Readonly<Record<string, Uint8Array>>;

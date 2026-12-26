@@ -1,10 +1,11 @@
-import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
+import type { SimTimeMs } from "@clockgrove/contracts";
 import {
   eventRefersTo,
   type GameDeclaration,
   type GamePerson,
   type GamesState,
   gameFactOf,
+  gameReceipt,
   personOf,
   validateGamesState,
   visitorKey,
@@ -12,6 +13,7 @@ import {
 } from "@clockgrove/domain";
 import {
   isPlaced,
+  piecesAsked,
   settleGames,
   thingsOf,
   type VisitorMap,
@@ -46,12 +48,9 @@ import {
 } from "../world-continuation.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { GameTableForgottenError } from "./errors.js";
-import { headOf } from "./record.js";
-import {
-  KERNEL_EVENT_PRIVACY_CLASS,
-  type LockedPartitionState,
-  type WorldCommandAppend,
-} from "./types.js";
+import { dealHands } from "./holdings.js";
+import { followingEvent, headOf, worldReactionDispatches } from "./record.js";
+import type { Dealt, LockedPartitionState, WorldCommandAppend } from "./types.js";
 
 /** What a visitor may still do in a world whose game stopped it: come, go, and take out their media. */
 const AFTER_THE_END: ReadonlySet<string> = new Set([VISITOR_JOIN, VISITOR_LEAVE, VISITOR_WITHDRAW]);
@@ -88,7 +87,7 @@ export function refusedAfterTheEnd(
  * The events of an act's receipt (`visitorCommand` its type, when a visitor's) without what the act did to the world's games: whoever may perceive
  * that does, wherever they stand, and the players read it (`shared_games`). A visitor's own `visitor.commons`
  * act on a game stays, without who anyone is beside their persona. The clock a game's ending paused is
- * the world's, never a visitor's; the time a visitor's own act took is theirs.
+ * the world's, never a visitor's; the time a visitor's own act took is theirs. Other players' schedules stay private.
  */
 export function withoutGames<
   Event extends { readonly type: string; readonly payload: unknown; readonly payloadHash: string },
@@ -99,8 +98,19 @@ export function withoutGames<
       : undefined;
   return events.flatMap((event) => {
     if (event.type === CLOCK_POLICY_CHANGED) {
-      const reason = isRecord(event.payload) ? event.payload.reason : undefined;
-      return visitorCommand === undefined || reason === visitorCommand ? [event] : [];
+      if (visitorCommand === undefined) return [event];
+      const change = event.payload;
+      if (!isRecord(change) || change.reason !== visitorCommand) return [];
+      if (change.clockPolicy === undefined) return [event];
+      const policy = decodeCanonicalNode(change.clockPolicy);
+      if (
+        !isRecord(policy) ||
+        (!("shared" in policy) && !("skip" in policy) && !("reports" in policy))
+      )
+        return [event];
+      const { shared: _shared, skip: _skip, reports: _reports, ...visible } = policy;
+      const payload = { ...change, clockPolicy: encodeCanonicalNode(visible) };
+      return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
     }
     const fact =
       event.type === VISITOR_COMMONS && isRecord(event.payload)
@@ -108,21 +118,7 @@ export function withoutGames<
         : undefined;
     if (!fact) return [event];
     if (event !== own) return [];
-    const { action, gameId } = fact;
-    const payload = {
-      ...(event.payload as object),
-      fact: {
-        action,
-        gameId,
-        ...(fact.action === "game-start" && { game: fact.game }),
-        ...(fact.action === "game-try" && {
-          test: fact.test,
-          result: fact.result,
-          happens: fact.happens,
-          source: fact.source,
-        }),
-      },
-    };
+    const payload = { ...(event.payload as object), fact: gameReceipt(fact) };
     return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
   });
 }
@@ -133,7 +129,7 @@ function visitorsAfter(
   events: readonly JournalEventDraft[],
   after: Pick<WorldVisitors, "all">,
 ) {
-  const allowed = new Set((locked.visitorListeners ?? []).map(visitorKey));
+  const allowed = new Set((locked.players ?? locked.visitorListeners ?? []).map(visitorKey));
   let arrived: GamePerson | undefined;
   for (const event of events) {
     if (event.type !== VISITOR_TRANSITION) continue;
@@ -188,19 +184,22 @@ function startsOf(
 /**
  * The act with what it did to the world's games, each as an event of its own after the act's: the
  * games it started, the points it earned and the endings it brought. They are written with the act or
- * not at all. An act that touches no game is returned as it was. `began` is the world's time before it.
+ * not at all. An act that touches no game is returned as it was, and either way the state the act left
+ * goes on with it to `withHoldings`. `began` is the world's time before it.
  */
 export function withGames(
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
   append: WorldCommandAppend,
-  policy: Pick<VisitorMap, "games"> | undefined,
+  policy: Pick<VisitorMap, "games" | "holdings"> | undefined,
   mayStop: boolean,
   perception: WorldCommandPerceptions | undefined,
   began: SimTimeMs,
+  wallTime?: () => bigint,
 ): WorldCommandAppend {
-  // The state an act left, and a claim made of it, are handed over for its games alone.
-  const { after, tried, ...act } = append;
+  // A claim made of the act is handed over for its games alone.
+  const { tried, ...act } = append;
+  const { after } = act;
   const { events, state, rowChanges } = act;
   if (
     !policy?.games?.length ||
@@ -237,12 +236,43 @@ export function withGames(
     const holder = thing(id)?.heldBy;
     return holder?.kind === "persona" && holder.personaId === personaId;
   };
+  const { holdings } = policy;
+  const found = live ? live.head : after!.state;
+  let dealt: Dealt | undefined;
+  const { principalId, worldMembershipId, personaId } = request.command.attribution;
   const settled = settleGames(
     policy.games,
-    (live ? live.head : after!.state).games,
-    { time, thing, visitors, holds, ...(tried && { tried: tried.fact }) },
+    found.games,
+    {
+      time,
+      thing,
+      visitors,
+      holds,
+      ...(tried && { tried: tried.fact }),
+      // The hands of the games just started are part of the state their conditions are asked of.
+      ...(holdings && {
+        dealt: (games: GamesState | undefined) => {
+          dealt = dealHands(
+            holdings,
+            {
+              held: found.privateHoldings,
+              facts: [],
+              randomState: live ? live.randomState : after!.randomState,
+            },
+            live ? live.visitors : visitorsOf(found),
+            games,
+          );
+          return piecesAsked(holdings, dealt.held);
+        },
+      }),
+    },
     {
       from,
+      ...(principalId &&
+        worldMembershipId &&
+        personaId && {
+          actor: personOf({ principalId, worldMembershipId, personaId }),
+        }),
       ...(arrived !== undefined && {
         arrived: {
           person: arrived,
@@ -260,32 +290,14 @@ export function withGames(
   );
   if (!settled.facts.length) return act;
 
-  const { command, route } = request;
-  if (route === undefined) throw new TypeError("a world command always has a route");
-  const { principalId } = command.attribution;
   const added: JournalEventDraft[] = [];
   const add = (type: string, payload: object, policyVersions: Record<string, string> = {}) =>
-    added.push({
-      ...route,
-      schemaVersion: 2,
-      eventId: decodeOpaqueId(
-        `${command.commandId}:event:${events.length + added.length}`,
-        "EventId",
-      ),
-      type,
-      simulationTime: time,
-      correlationId: command.context.correlationId,
-      attribution: {
-        ...command.attribution,
-        authorityDecisionId: request.authorityDecision.authorityDecisionId,
-      },
-      ...(principalId !== undefined && { principalId }),
-      ...(events[0]?.ruleFiringId && { ruleFiringId: events[0].ruleFiringId }),
-      policyVersions,
-      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
-      payloadHash: computePayloadHash(payload),
-      payload,
-    });
+    added.push(
+      followingEvent(request, [...events, ...added], type, payload, {
+        simulationTime: time,
+        policyVersions,
+      }),
+    );
   let { revision } = state;
   for (const fact of settled.facts) {
     revision += 1n;
@@ -306,6 +318,7 @@ export function withGames(
           { type: "PauseWorld", schemaVersion: 1 },
           time,
           running.wallAnchor,
+          wallTime?.(),
         )
       : undefined;
   if (clockPolicy)
@@ -327,15 +340,20 @@ export function withGames(
     simulationTime: time,
   };
   const commit = live?.amend(header);
-  const next =
-    commit?.state ?? encodePartitionState({ ...after!, state: { ...after!.state, ...header } });
+  const left = commit ? undefined : { ...after!, state: { ...after!.state, ...header } };
+  const next = commit?.state ?? encodePartitionState(left!);
   const ended = settled.facts.some(({ action }) => action === "game-ended");
+  const { reports: _reports, skip: _skip, shared: _shared, ...visibleClock } = clockPolicy ?? {};
   const result = act.stableResult as Readonly<Record<string, unknown>>;
   // `eventCount` stays the act's own: its receipt never says that a game elsewhere went on or ended.
   return {
     ...act,
     events: all,
+    // The act's one dispatch counts what it did to the games too.
+    ...(act.dispatches && { dispatches: worldReactionDispatches(request, all) }),
     state: next,
+    ...(left && { after: left }),
+    ...(dealt && { dealt }),
     ...(commit && { rowChanges: commit.rowChanges }),
     ...(clockPolicy && { clockPolicy }),
     stableResult: {
@@ -344,7 +362,7 @@ export function withGames(
       simulationTime: next.simulationTime.toString(),
       stateHash: next.stateHash,
       // A clock control answers with the policy it leaves.
-      ...(clockPolicy && act.clockPolicy && { clockPolicy: encodeCanonicalNode(clockPolicy) }),
+      ...(clockPolicy && act.clockPolicy && { clockPolicy: encodeCanonicalNode(visibleClock) }),
     },
     projectionDelta: {
       fromRevision: locked.revision.toString(),

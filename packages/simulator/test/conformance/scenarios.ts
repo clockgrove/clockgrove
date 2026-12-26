@@ -400,11 +400,14 @@ export async function checkScenarios(
     if (options.ruleIntents ?? true) {
       const ruleIds = new Set(await packRuleIds(pack, options.validation));
       const emitted = new Set<string>();
+      let counted = false;
       for (const item of evidence)
         for (const run of item.bundle.runs as Rec[])
-          for (const intent of (run.rules?.intents ?? []) as Rec[])
-            emitted.add(String(intent.ruleId));
-      if (ruleIds.size > 0 && ![...ruleIds].some((id) => emitted.has(id)))
+          if (Array.isArray(run.rules?.intents))
+            for (const intent of run.rules.intents) emitted.add(String(intent.ruleId));
+          // A summarised run keeps how many intents its rules emitted, not which rules.
+          else if (run.rules?.intents?.count > 0) counted = true;
+      if (ruleIds.size > 0 && !counted && ![...ruleIds].some((id) => emitted.has(id)))
         add(CHECKS.ruleIntents, "no rule of the pack emits an intent in any committed scenario");
     }
   } finally {

@@ -1,3 +1,13 @@
+import {
+  FACT_HEATS,
+  FACT_POURABLES,
+  FACT_SIZES,
+  FACT_WETNESS,
+  MATERIAL_KINDS,
+} from "@clockgrove/domain";
+
+export { FACT_SIZES, MATERIAL_KINDS, type MaterialKind, materialKind } from "@clockgrove/domain";
+
 import { fail } from "./errors.js";
 import { array, compareText, exact, isRecord, text } from "./validation/shape.js";
 
@@ -24,6 +34,9 @@ export const THING_STATE_FACTS = [
   "amount",
   "capacity",
   "people",
+  "propulsion",
+  "riderMass",
+  "runsOn",
 ] as const;
 /**
  * What a thing does when it is used on a character: the kind of food it is, how much hunger it takes
@@ -51,15 +64,12 @@ export type PlainFactName =
   | (typeof BODY_READING_FACTS)[number]
   | (typeof PLACE_FACTS)[number]
   | (typeof PLACE_STATE_FACTS)[number];
-export const FACT_SIZES = ["palm", "hand", "armful", "two-person", "fixed"] as const;
 export const FACT_REACHES = ["short", "ordinary", "long"] as const;
 export const FACT_STRENGTHS = ["weak", "ordinary", "strong"] as const;
 export const FACT_HEIGHTS = ["short", "ordinary", "tall"] as const;
 export const FACT_SENSES = ["sight", "touch", "smell", "hearing"] as const;
 export const FACT_LIGHTS = ["dark", "dim", "bright"] as const;
-export const FACT_WETNESS = ["dry", "damp", "soaked"] as const;
-export const FACT_HEATS = ["frozen", "cold", "warm", "hot", "burning", "charred"] as const;
-export const FACT_POURABLES = ["water", "oil", "grain"] as const;
+export { FACT_HEATS, FACT_POURABLES, FACT_WETNESS };
 export const FACT_SKIES = ["covered", "clear", "sun", "rain"] as const;
 export const FACT_WATERS = ["none", "shallow", "deep"] as const;
 /** How well the ground holds a thing set on it against a push. */
@@ -72,39 +82,6 @@ export const FACT_SERVICES = ["lead", "bandage"] as const;
 /** Whether a body comes on a lead. */
 export const FACT_LED = ["comes", "balks"] as const;
 export const FACT_STATUSES = ["proposed", "confirmed", "sealed"] as const;
-/** Kinds of material, softest first; `mends` lists the kinds a body knows how to mend. */
-export const MATERIAL_KINDS = [
-  "loose",
-  "cloth",
-  "wood",
-  "bone",
-  "clay",
-  "glass",
-  "stone",
-  "metal",
-] as const;
-export type MaterialKind = (typeof MATERIAL_KINDS)[number] | "other";
-
-const MATERIAL_WORDS: Readonly<Record<(typeof MATERIAL_KINDS)[number], readonly string[]>> = {
-  loose: ["sand", "grain", "flour", "soil", "earth", "dust", "salt", "gravel", "meal", "powder"],
-  cloth: ["cloth", "linen", "wool", "cotton", "silk", "leather", "rope", "hemp", "canvas", "paper"],
-  wood: ["wood", "oak", "pine", "elm", "beech", "birch", "timber", "plank", "wicker", "willow"],
-  bone: ["bone", "horn", "antler", "ivory", "shell"],
-  clay: ["clay", "pottery", "ceramic", "earthenware", "porcelain", "terracotta", "stoneware"],
-  glass: ["glass", "crystal"],
-  stone: ["stone", "rock", "granite", "marble", "slate", "flint", "brick"],
-  metal: ["metal", "iron", "steel", "bronze", "copper", "brass", "tin", "lead", "silver", "gold"],
-};
-
-/** The hardest kind a `material` phrase names by its words, or `other` when it names none. */
-export function materialKind(material: string): MaterialKind {
-  const words = material.toLowerCase().split(/[^a-z]+/u);
-  for (let index = MATERIAL_KINDS.length - 1; index >= 0; index -= 1) {
-    const kind = MATERIAL_KINDS[index]!;
-    if (MATERIAL_WORDS[kind].some((word) => words.includes(word))) return kind;
-  }
-  return "other";
-}
 export type PlainFactValue = number | string | readonly string[];
 
 export interface PlainFactRecord {
@@ -167,6 +144,9 @@ function phrase(value: unknown): string | undefined {
 /** The value checked for `fact`, or undefined when it is not a valid value. */
 export function factValue(fact: PlainFactName, value: unknown): PlainFactValue | undefined {
   switch (fact) {
+    case "propulsion":
+      return has(["pull", "row", "ride", "drive"] as const, value) ? value : undefined;
+    case "riderMass":
     case "mass":
     case "bears":
       return typeof value === "number" && Number.isSafeInteger(value) && value > 0
@@ -222,9 +202,10 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return has(FACT_SERVICES, value) ? value : undefined;
     case "led":
       return has(FACT_LED, value) ? value : undefined;
+    case "runsOn":
     case "eats":
     case "reads": {
-      if (!Array.isArray(value)) return undefined;
+      if (!Array.isArray(value) || (fact === "runsOn" && !value.length)) return undefined;
       const phrases = value.map(phrase);
       if (!phrases.every((each) => each !== undefined)) return undefined;
       return new Set(phrases).size === phrases.length ? phrases.sort(compareText) : undefined;
@@ -288,6 +269,18 @@ export function parseFacts(manifest: Record<string, unknown>): PlainFactRecord[]
     entries.find((entry) => entry.subject === subject && entry.fact === fact)?.value;
   entries.forEach((entry, index) => {
     const loc = `manifest.facts[${index}].value`;
+    if (["propulsion", "runsOn", "riderMass"].includes(entry.fact)) {
+      for (const required of [
+        "propulsion",
+        "people",
+        "runsOn",
+        "riderMass",
+        "mass",
+        "bears",
+      ] as const)
+        if (factOf(entry.subject, required) === undefined)
+          fail("MALFORMED_SOURCE", loc, `a carrier needs ${required}`);
+    }
     if (entry.fact === "holds" && factOf(entry.subject, "capacity") === undefined)
       fail("MALFORMED_SOURCE", loc, "a thing that holds something needs a capacity");
     if (entry.fact === "script" && factOf(entry.subject, "writing") === undefined)
@@ -325,13 +318,23 @@ export interface FactSubject {
 export function checkFacts(
   record: readonly PlainFactRecord[],
   policy:
-    | { readonly entities: readonly Described[]; readonly spaces: readonly Described[] }
+    | {
+        readonly entities: readonly Described[];
+        readonly spaces: readonly Described[];
+        readonly carrying?: boolean;
+      }
     | undefined,
   kinds: ReadonlySet<string> = new Set(),
 ): FactSubject[] {
   const things = new Set(policy?.entities.map((entity) => entity.id));
   const places = new Set(policy?.spaces.map((space) => space.id));
   record.forEach((entry, index) => {
+    if (entry.fact === "propulsion" && !policy?.carrying)
+      fail(
+        "MALFORMED_SOURCE",
+        `manifest.facts[${index}].subject`,
+        "a carrier needs carrying enabled",
+      );
     const kind = factKind(entry.fact);
     const known =
       kind === "thing"

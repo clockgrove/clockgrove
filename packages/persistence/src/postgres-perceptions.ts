@@ -521,15 +521,27 @@ export class PostgreSqlPerceptionStore {
     to: bigint,
     perceptions: readonly RecordedPerceptionRow[],
   ): Promise<"recorded" | "moved"> {
+    return withClientTransaction(this.client, { authorization }, () =>
+      this.recordInTransaction(authorization, scope, from, to, perceptions),
+    );
+  }
+
+  /** Also used inside the private start transaction, before its world becomes visible. */
+  async recordInTransaction(
+    authorization: RuntimeAuthorizationContext,
+    scope: PerceptionCursorScope,
+    from: bigint,
+    to: bigint,
+    perceptions: readonly RecordedPerceptionRow[],
+  ): Promise<"recorded" | "moved"> {
     if (to < from) throw new RangeError("the perception cursor does not move backward");
     verifyCognitiveEvents(
       perceptions.map((row) => row.draft),
       JOURNAL_EVENT_REGISTRY,
     );
-    return withClientTransaction(this.client, { authorization }, async () =>
-      asWorldOwner(this.client, authorization, scope, async () => {
-        await this.client.query(
-          `INSERT INTO clockgrove.perception_cursors
+    return asWorldOwner(this.client, authorization, scope, async () => {
+      await this.client.query(
+        `INSERT INTO clockgrove.perception_cursors
              (tenant_id, world_id, timeline_id, partition_id, covered_sequence)
            VALUES ($1, $2, $3, $4, coalesce((
              SELECT (cursor->>'coveredSequence')::bigint
@@ -538,48 +550,47 @@ export class PostgreSqlPerceptionStore {
               WHERE cut.tenant_id=$1 AND cut.world_id=$2 AND cut.branch_timeline_id=$3
                 AND cursor->>'partitionId'=$4), 0))
            ON CONFLICT (tenant_id, timeline_id, partition_id) DO NOTHING`,
-          [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
-        );
-        const locked = await this.client.query(
-          `SELECT covered_sequence::text AS covered_sequence FROM clockgrove.perception_cursors
+        [scope.tenantId, scope.worldId, scope.timelineId, scope.partitionId],
+      );
+      const locked = await this.client.query(
+        `SELECT covered_sequence::text AS covered_sequence FROM clockgrove.perception_cursors
             WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3 FOR UPDATE`,
-          [scope.tenantId, scope.timelineId, scope.partitionId],
-        );
-        if (coveredSequence(locked.rows) !== from) return "moved";
+        [scope.tenantId, scope.timelineId, scope.partitionId],
+      );
+      if (coveredSequence(locked.rows) !== from) return "moved";
 
-        const lockedActors = new Set<string>();
-        // Perceptions and relationship revisions go in many to a statement, in order. An episode or a
-        // belief is judged against what is already recorded, so those before it are written first.
-        let batch: RecordedPerceptionRow[] = [];
-        const flush = async () => {
-          if (batch.length > 0) await this.insertBatch(authorization, scope, batch);
-          batch = [];
-        };
-        for (const row of perceptions) {
-          if (!lockedActors.has(row.draft.actorId)) {
-            lockedActors.add(row.draft.actorId);
-            await this.lockActor(scope, row.draft.actorId);
-          }
-          if (row.draft.type === "PerceptionRecorded" || row.draft.type === "RelationshipRevised") {
-            batch.push(row);
-            if (batch.length === RECORD_BATCH) await flush();
-            continue;
-          }
-          await flush();
-          const inserted = await this.insert(authorization, scope, row);
-          if (inserted !== undefined && row.draft.type === "BeliefRevised")
-            await this.projectBelief(authorization, scope, row.draft);
+      const lockedActors = new Set<string>();
+      // Perceptions and relationship revisions go in many to a statement, in order. An episode or a
+      // belief is judged against what is already recorded, so those before it are written first.
+      let batch: RecordedPerceptionRow[] = [];
+      const flush = async () => {
+        if (batch.length > 0) await this.insertBatch(authorization, scope, batch);
+        batch = [];
+      };
+      for (const row of perceptions) {
+        if (!lockedActors.has(row.draft.actorId)) {
+          lockedActors.add(row.draft.actorId);
+          await this.lockActor(scope, row.draft.actorId);
+        }
+        if (row.draft.type === "PerceptionRecorded" || row.draft.type === "RelationshipRevised") {
+          batch.push(row);
+          if (batch.length === RECORD_BATCH) await flush();
+          continue;
         }
         await flush();
-        await this.client.query(
-          `UPDATE clockgrove.perception_cursors
+        const inserted = await this.insert(authorization, scope, row);
+        if (inserted !== undefined && row.draft.type === "BeliefRevised")
+          await this.projectBelief(authorization, scope, row.draft);
+      }
+      await flush();
+      await this.client.query(
+        `UPDATE clockgrove.perception_cursors
               SET covered_sequence = $4::bigint, updated_at = DEFAULT
             WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
-          [scope.tenantId, scope.timelineId, scope.partitionId, to.toString()],
-        );
-        return "recorded";
-      }),
-    );
+        [scope.tenantId, scope.timelineId, scope.partitionId, to.toString()],
+      );
+      return "recorded";
+    });
   }
 
   /**

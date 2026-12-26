@@ -70,9 +70,7 @@ own time, so a month settled at once equals one lived through.
 Visitors act through `visitor.commons` with `amount-divide {objectId, quantity}`,
 `amount-join {objectId, withObjectId}`, `amount-single {objectId}`,
 `amount-give {objectId, quantity, to}` and `amount-make {recipeId, times}`. They act on what they hold or
-what lies loose beside them, and make from what they hold. A [trade](trades.md#visitor-offers) between two
-visitors may name a declared kind on either side. The fact is `{action: "amounts", personaId, changes,
-tradeId?}`, and `visitor.mobility` events beside it say whose hands things are in.
+what lies loose beside them, and make from what they hold. The fact is `{action: "amounts", personaId, changes}`, and `visitor.mobility` events beside it say whose hands things are in. Either side of a [trade](trades.md) may be some of a declared kind.
 
 Units go no further than the [archetype](../../world-pack-sdk/docs/visitors.md#object-mobility) they are in
 lets it: none leave an anchored amount for a loose or carried one, nor one that keeps to its room for one
@@ -91,3 +89,37 @@ many to count. Only the holder is told the number (`counted`), if they can
 [count](../../kernel/docs/examining.md#what-is-told) it.
 
 [word-budget]: # (41)
+
+## Clashes
+
+A pack can add up to 64 `clashes` beside recipes. Each names a pair of groups at a place.
+For example, with a named `clash` stream in the manifest:
+
+```json
+{
+  "id": "crossing",
+  "spaceId": "ford",
+  "left": {"objectId":"guard","ground":3,"cover":1,"tiredness":2,"supplies":4,"orders":"hold"},
+  "right": {"objectId":"riders","ground":0,"cover":0,"tiredness":1,"supplies":2,"orders":"charge"},
+  "chance": "even"
+}
+```
+
+Each rating is worth 0 to 10 fighters. Pressure is one plus one per full five fighters after
+adding ground and supplies, subtracting tiredness and adding five for a charge. Negative strength
+counts as zero. Protection is cover plus one for holding. Each side loses the other side's pressure
+less its own protection, at least one. Both losses use the counts before the clash. Leave one
+survivor so an acting group never dies by a count change.
+
+A visitor here in the light may commit through `visitor.commons` with
+`{kind:"amount-clash", id:"crossing"}`. Both groups must be loose, visible and
+permitted targets of a strike under [consent](ownership.md#consent). No individual is struck.
+The offer and the first command’s confirmation warning tell the terms. Repeat the action with
+`confirmCommandId` beside `action`, naming that warning at the same revision. One draw gives one extra loss
+to the left if negative, otherwise to the right, still leaving one survivor. Omit `chance`
+for no draw.
+
+The receipt gives both losses with pressure, protection and the extra loss flag. Those who
+see or hear the clash learn the losses. Others can hear a witness tell it by ordinary speech.
+
+[word-budget]: # (235)

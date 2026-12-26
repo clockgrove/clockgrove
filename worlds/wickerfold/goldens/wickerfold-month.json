@@ -2,18 +2,18 @@
   "artifact": {
     "assetManifestHash": "b2777dc88e82fa7bf3ce0513c4eb3bcdfa9151c0ba90c288f32e6e51d3d5c3c6",
     "buildToolVersion": "clockgrove-world-pack-sdk@0.1.0",
-    "contentHash": "cba2ef95414a6e7ab2cee4671081980e85d063db3ac91f60952917bb81fd93c2",
+    "contentHash": "58832b9890d5107c288d1be78f798dccd65f6b96ce8334db40b7c1d6e4463026",
     "engineCompatibility": ">=1.0.0 <2.0.0",
     "migrationSetHash": "5a49b0e503fc168120bdc07d486689582e8a65170777aeb88405676b2ba64c34",
     "packId": "sample.wickerfold",
-    "resourceManifestHash": "2a0760bce2d3ed36299bdce65ad55bd3da89235d13206879ce0afabb1afdd2bd",
+    "resourceManifestHash": "3097673d83913b03ffc7b3438c1e5f4553a2fd12d5ce8dec0b01d6223d61c237",
     "version": "1.0.0"
   },
   "fields": {
-    "artifact": "68f5ca175c4448c30bcda412e342a1f3f0cd1e4243a2386ececc861a8830296c",
+    "artifact": "b189d74d2ee65865e4c20baf83e46b3e0b4e46f544e9407eecd64e3d1021195f",
     "assertions": "ca4f464f643558ba87cb620966944a9990495fa268dcb834eed40f82192209a3",
     "equivalences": "377a0f672f66d9c1f778275404da357c06dc59f7c06c3f31d82b864cd366bdb8",
-    "genesis": "c3351f69f99581ecf94013651eaec7adfec84731cc6be5a9fc814147ef213d74",
+    "genesis": "d8dfdf5362110e19a548e8eed10e0be1c1b0ec7065da448ab813f12c12d6e30e",
     "kind": "368de4b2874c2e3b99acf87d23ae7731e8f02a473b15fa050450467a95a50d56",
     "pack": "0e42519e6ccabe4b6cd309cab93b6ab81b9c3575f45ed1c5f777f64a0dd8120a",
     "prng": "dd3011e57f27ebc6a08288b2ab37362e21e3869accfdddae7cc9e90099bfa76e",
@@ -35,7 +35,7 @@
         "size": 16,
         "summarised": true
       },
-      "finalStateHash": "e3846848e11a85db8bb282b82cbee9d34d9a8d5bf321e7ffb0e5c241ae7a6325",
+      "finalStateHash": "1d83d86a522011948df6322f6d269c6a3720143b92eefba5d3f13f58a5789be4",
       "name": "main",
       "parts": {
         "cognition": "ca9db41238eb383d5a1d9a6f75681eb9d666bbc154122d8f2b6e02f36b909621",
@@ -43,23 +43,23 @@
         "decisions": "6a8104715389931a68529b2d95867a22e35b0e8fd5c723e99b0738f4fb8e6708",
         "eventCounts": "1d13798ac70d2d3bb494072f48e30cd29f5551dce1140815b3fadecce1a8752b",
         "events": "9cb863c9cb9323a94dc905db61580f2e0272ab71c1ef5800d0bb3dee6a0580d0",
-        "finalState": "0e71cf9cdeb65929d1ef251907afb503a3fad193ed81532e3f1dd1ae94fc93d3",
-        "finalStateHash": "5f552bc54f6496a2cff238a9142d9f08a215851ecd6c286bd63f1fbb151084bb",
+        "finalState": "b08b24c3c775306a11c59a130a00a2003d496789df5ae8740990adb3b8303cf7",
+        "finalStateHash": "e9a7be774a8283ee8512d6f9bce0498ff99eae8ff73914d22cb6403acc8bc5e7",
         "perception": "655babaa3e2d5da72d2acd6f6b2d886f222116f62e7c3e21939fe8f85d35c8b4",
         "randomState": "b2a6cadb26b984c25668d325f9810c790503411aa5ed862c21f7d5b83030d7d1",
         "recording": "faa5b0c8cc85e0f07e59f19f433d4ba684b5d5afdc83df9ed5ccc29b8a8b605b",
-        "replay": "3d1bf9db0f7cc4200437b054321ede4811fb4f65246ed21b16c618c1ef74cf2d",
+        "replay": "f0a54292616b2f22eb8084daaec40902cc41e1e94a4b163cbea43a4fdb7caf47",
         "rules": "d2ca677c817f8d05e6c024450a5e42ac678da2e0ad5c9b2d8f385f79c83d1e3e",
         "schedule": "5812710ccf9601fdde365fd7856b97cb5f3fb219af6179b89ca72af1317155d6",
         "scheduleMutations": "85828a692524aef73afc002f073f07863703d1bb503fefa6c7078151520fabe5",
         "scheduledInputs": "a1e6cffecfebacf8b5dd237106eef73132bc2aca0cab6b339fbe8efd5fa380e2",
         "scriptedInputsUsed": "377a0f672f66d9c1f778275404da357c06dc59f7c06c3f31d82b864cd366bdb8",
-        "startStateHash": "f1459b22fd77fd7835051c8da9bd7670f0a6ae9c23ca693b6813c23701dada4f",
-        "summary": "62f8a2367d2b5d8d8bf3d8819eae9bae4c8e0836ea529e8a939897f04c705691"
+        "startStateHash": "4513dde0fea7a351e30cc41105a646229f7994470768e2374ec42e7afbf1d118",
+        "summary": "fb64eee49cac06a39efec8174a738d5570412fe234ae4ec2fdab5982eea6d3d9"
       }
     }
   ],
-  "sha256": "01516f0c5fedbc485972c5bfa3206b3aabd80ce87b5e3cb5f3b9430a53a84865",
-  "size": 277048,
+  "sha256": "8d2e06b89611f7fb6abc305ccfdd112940ffa898882f2ba86c74246b2ae02125",
+  "size": 278364,
   "version": 2
 }

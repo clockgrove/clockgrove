@@ -79,6 +79,8 @@ the step count; failure names its step (or loading, or the finish after the last
 screenshot path only when one was captured, and exits nonzero. Only a successful
 check leads to one Git commit. It holds every file the world's own `.gitignore` allows; the
 person's global excludes don't apply. Failed worlds remain available for diagnosis without a commit.
+For interactive play, `node .clockgrove/replay-world.mjs --serve` keeps the same loopback
+server open and prints its URL without launching automation. Stop it with Ctrl+C.
 Replaying remains owned by the game-target template, outside browser-free engine packages.
 
 The package journey uses its real npm tarball in a fresh consumer, real Assetgrove and Chromium,
@@ -164,7 +166,7 @@ head in a private throwaway repository before merge (issue decision `comment:767
 ## Packaged make-a-world skill
 
 The npm release contains `plugin/.claude-plugin/plugin.json` and the shared
-`plugin/skills/make-a-world` tree. The `make-a-world-install --harness <name>` command installs
+`plugin/skills/make-a-world` tree. The `make-a-world-install --harness <claude-code|codex|copilot-cli>` command installs
 into a selected workspace (`--directory`, default current directory). Claude Code receives a
 plugin directory loaded with `claude --plugin-dir`; Codex receives `.agents/skills/make-a-world`;
 Copilot receives `.github/skills/make-a-world`. Existing destinations are refused. Installation
@@ -216,10 +218,10 @@ Actual agent behavior is qualified by the operator on the delivered candidate, w
 harness and Chromium installed:
 
 ```sh
-pnpm --filter create-clockgrove qualify:skill --harness claude --out /absolute/private/new-claude-run
+pnpm --filter create-clockgrove qualify:skill --harness claude-code --out /absolute/private/new-claude-run
 ```
 
-Select `codex` or `copilot` to qualify those harnesses separately. `--out` is required and must name
+Select `codex` or `copilot-cli` to qualify those harnesses separately. `--out` is required and must name
 a new private directory outside every Git work tree (including unrelated repositories).
 The driver rejects Git ancestors before packing or setup and always packs the recorded head;
 there is no option to substitute a prebuilt tarball. Tracked and untracked source inputs must be
