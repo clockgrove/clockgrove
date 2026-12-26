@@ -125,6 +125,7 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       });
       if (prompt.includes(dug)) return pick(0, dug);
       if (prompt.includes(found)) return pick(1, found);
+      if (prompt.includes("You found it dug.")) return pick(1, "You found it dug");
       if (prompt.includes("I say")) return pick(999, "you found it dug");
       if (prompt.includes("No matter")) return { error: "invalid response" };
       if (prompt.includes("well?")) return { subjects: [], claims: [] };
@@ -190,7 +191,7 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       }
       expect(await talk(cy, dug + "?")).toBe(LIE);
       expect(await talk(cy, "It is not true that " + dug + ".")).toBe(LIE);
-      expect(await talk(cy, found + ".")).toBe(DONE);
+      expect(await talk(await join(), found + ".")).toBe(DONE);
 
       // Anything else is ordinary talk, and what she keeps back is in no prompt.
       const remember = "What have you heard of the well?";
