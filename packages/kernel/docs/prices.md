@@ -27,3 +27,7 @@ and hold their respective accounts. Listed stock may also stand loose at the sel
 The kernel checks the current quote and both transfers at the command revision. One
 `shop.paid` records the money and, for sales, the goods. Replay applies those exact quantities
 without re-evaluating beliefs. No scheduled work or outside payment is involved.
+
+An actor can propose `shop.pay` only when its world declares that command and the member
+holds the existing world command grant. As for resource transfers, the runtime supplies
+quantity one (one good for a sale, one money unit otherwise). Raw member commands are refused.
