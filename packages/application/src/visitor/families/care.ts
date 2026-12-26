@@ -138,17 +138,22 @@ export const careFamily: VisitorFamily<"care"> = {
         throw new PartitionStateIntegrityError("malformed-document");
       if (action.kind === "condition" || action.kind === "observe") return state;
       // Replay uses the choices accepted at this event, independent of later pack edits.
-      const next = decideBodyAction(
-        state,
-        {
-          playerNeeds: "objectId" in action ? { clothing: [action.objectId] } : {},
-          ...("agree" in action && { game: { harm: true } }),
-        },
-        visitorOf(event.attribution),
-        action,
-        decodeOpaqueId(event.eventId, "EventId"),
-        typeof warning === "string" ? warning : undefined,
-      );
+      const decide = (confirmed?: string) =>
+        decideBodyAction(
+          state,
+          {
+            playerNeeds: "objectId" in action ? { clothing: [action.objectId] } : {},
+            ...("agree" in action && { game: { harm: true } }),
+          },
+          visitorOf(event.attribution),
+          action,
+          decodeOpaqueId(event.eventId, "EventId"),
+          confirmed,
+        );
+      // The warning was matched when the player confirmed it, before anything that followed the act.
+      const asked = decide();
+      const next =
+        !asked.ok && asked.code === "confirm-fatal" && warning ? decide(asked.warning) : asked;
       if (!next.ok) throw new PartitionStateIntegrityError("malformed-document");
       return next.state;
     },

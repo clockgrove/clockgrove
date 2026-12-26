@@ -118,9 +118,10 @@ export const gamesFamily: VisitorFamily<"games"> = {
         ? {
             ...act.accountEvidence,
             // Whoever acts is back in play by it. The dead have no say either.
-            away: (state.visitors ?? []).filter(
-              (one) => (one.steppedOut || one.needs?.diedBy) && visitorKey(one) !== visitorKey(act),
-            ),
+            away: [
+              ...(act.locked.players ?? []).filter(({ steppedOut }) => steppedOut),
+              ...(state.visitors ?? []).filter(({ needs }) => needs?.diedBy),
+            ].filter((one) => visitorKey(one) !== visitorKey(act)),
           }
         : undefined,
     );

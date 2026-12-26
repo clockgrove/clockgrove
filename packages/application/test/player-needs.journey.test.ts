@@ -67,7 +67,11 @@ function session(harm = true, offer = false) {
         },
       ],
     }),
-    visitors: start.visitors!.map((b) => (b.personaId === "doc" ? { ...b, knowHow: ["aid"] } : b)),
+    visitors: start.visitors!.map((b) => ({
+      ...b,
+      ...(b.personaId === "doc" && { knowHow: ["aid"] }),
+      ...(offer && b.personaId === "pat" && { needs: { ...b.needs!, health: 0 } }),
+    })),
   });
   const installed = { ...policy, game: harm ? policy.game : {} };
   let document = new LivePartition({
@@ -256,9 +260,7 @@ it("requires lasting consent and a fresh personal fatal warning", async () => {
 });
 
 it("ends the offers of a player who dies", async () => {
-  const { run, advance, offers } = session(true, true);
-  await run("pat", { kind: "lasting", agree: ["harm", "lasting"] });
-  await advance(8000n);
+  const { run, offers } = session(true, true);
   expect(offers()).toEqual(["swap"]);
   const fatal = { kind: "fatal", agree: ["harm", "fatal"] };
   const warned = await run("pat", fatal);
