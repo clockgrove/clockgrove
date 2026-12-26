@@ -133,7 +133,8 @@ const identityOf = ({ principalId, worldMembershipId, personaId }: VisitorIdenti
   personaId,
 });
 
-function withBody(state: WorldState, body: VisitorBody): WorldState {
+// package-export
+export function withBody(state: WorldState, body: VisitorBody): WorldState {
   const key = visitorKey(body);
   const visitors = [
     ...(state.visitors ?? []).filter((other) => visitorKey(other) !== key),
@@ -190,6 +191,7 @@ export function placeBody(
     ...(tiredUntil !== undefined && { tiredUntil }),
     spaceId: placeAfter(transition),
     placedBy,
+    ...(body?.standing && transition.kind !== "left" && { standing: body.standing }),
     turn: turn > last ? turn : last + 1,
     discoveries,
     crossings: gone ? crossings : [...crossings, way],

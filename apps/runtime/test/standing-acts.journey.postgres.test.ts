@@ -1,0 +1,95 @@
+// test-tier: 0
+// test-seconds: 3
+// test-claim: Visitors follow, search and wait under current membership, with replayable causes and pack interruptions.
+import { verifyPartitionReplay } from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { PostgreSqlArtifactStore, type PostgreSqlClient } from "@clockgrove/persistence";
+import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { perceptionReplayPorts } from "../src/perceptions.js";
+import { visitorFixture } from "./visitor-fixture.js";
+import { type DatabaseFixture, withClient } from "./world-fixture.js";
+
+it("follows, searches and waits only while allowed, and records what roused the player", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { sql, submit, identity, target, route, authorization } = await visitorFixture(
+      fixture,
+      "standing",
+    );
+    const bo = {
+      principalId: decodeOpaqueId("bo", "PrincipalId"),
+      worldMembershipId: decodeOpaqueId("bo-member", "WorldMembershipId"),
+      personaId: decodeOpaqueId("bo-persona", "WorldPersonaId"),
+    };
+    await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','bo');
+ INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+ SELECT tenant_id,world_id,timeline_id,space_id,'bo','bo-member','bo-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
+    const stand = async (key: string, instruction: object) => {
+      expect((await submit(key, { instruction }, null, identity, "visitor.stand")).outcome).toBe(
+        "committed",
+      );
+    };
+    const advance = (key: string, targetTime: bigint) =>
+      submit(key, { targetTime, maxInputs: 64, maxEvents: 256 }, null, bo, "world.advance");
+    const facts = async () =>
+      JSON.parse(
+        await sql(
+          `SELECT json_agg(json_build_array(event_type,principal_id,causation_id,payload->>'spaceId',payload->>'ended') ORDER BY partition_sequence) FROM clockgrove.events WHERE causation_id IN ('watch:event:0','walk:event:0','search:event:0','rest:event:0','again:event:0')`,
+        ),
+      );
+    await submit("join");
+    await stand("watch", { kind: "wait", perception: "arrival" });
+    await submit("bo-here", undefined, null, bo);
+    expect(await facts()).toEqual([
+      ["visitor.standing", "reader", "watch:event:0", null, "Someone arrived."],
+    ]);
+    const follow = { kind: "follow", personaId: bo.personaId };
+    await stand("walk", follow);
+    await submit("up", "north", null, bo);
+    await submit("down", "south", null, bo);
+    expect((await facts()).slice(1)).toEqual([
+      ["VisitorTransition", "reader", "walk:event:0", "beacon.gallery", null],
+      ["visitor.standing", "reader", "walk:event:0", null, "Footsteps south."],
+    ]);
+    await stand("search", { kind: "task", task: "listen" });
+    await advance("first", 1000n);
+    await advance("second", 2000n);
+    expect((await facts()).slice(3)).toEqual(
+      Array(2).fill(["VisitorSpeech", "reader", "search:event:0", "beacon.gallery", null]),
+    );
+    await stand("rest", { kind: "until", time: "4000" });
+    await advance("early", 3000n);
+    expect(await facts()).toHaveLength(5);
+    await advance("due", 4000n);
+    expect((await facts()).at(-1)).toEqual([
+      "visitor.standing",
+      "reader",
+      "rest:event:0",
+      null,
+      "The time you waited for has come.",
+    ]);
+    await submit("back", "north", null, bo);
+    await stand("again", follow);
+    await sql(
+      "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe'] WHERE principal_id='reader'",
+    );
+    await submit("higher", "up", null, bo);
+    expect((await facts()).slice(6)).toEqual([
+      ["visitor.standing", "reader", "again:event:0", null, "You can no longer act here."],
+    ]);
+    await withClient(fixture.environment, async (client: PostgreSqlClient) => {
+      const verifier = {
+        ...authorization,
+        principalId: decodeOpaqueId(`system:world:${target.worldId}`, "PrincipalId"),
+      };
+      const replay = await verifyPartitionReplay(
+        verifier,
+        { ...target, ...route },
+        "exact",
+        perceptionReplayPorts(client, new PostgreSqlArtifactStore(client), verifier),
+      );
+      expect(replay.mismatches).toEqual([]);
+    });
+  });
+});

@@ -679,7 +679,16 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             }
           }
           const passes = passesOrder(nextStepAt(locked.document.state.orders), request.command);
-          const asked = PlaceVisitors.asked(request, caller, visitorPolicy, passes);
+          const standing =
+            locked.document.state.visitors?.filter(
+              (body) => body.standing && "instruction" in body.standing,
+            ) ?? [];
+          const asked = PlaceVisitors.asked(
+            request,
+            caller,
+            visitorPolicy,
+            passes || standing.length > 0,
+          );
           const holds = readsPossessions(request.command) || learning?.possessions || passes;
           let visiting: Partial<LockedPartitionState> = {};
           if (caller !== undefined || asked.everyone || holds) {
@@ -689,7 +698,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             );
             await visitors.readRights(this.client, place, asked);
             const { state } = locked.document;
-            const led = visitorsJudged(request.command, state.lifts, visitorsOf(state));
+            const led = [
+              ...standing,
+              ...visitorsJudged(request.command, state.lifts, visitorsOf(state)),
+            ];
             visiting = {
               ...(caller !== undefined
                 ? visitors.visitorFacts({ ...asked, caller }, request.command.payload).locked
@@ -750,7 +762,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 ...locked,
                 // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
                 // beside the kernel, so its world opens here, which checks the same.
-                ...(isVisitorCommand(request.command.type)
+                ...(isVisitorCommand(request.command.type) && !standing.length
                   ? { live: new LivePartition(locked.document) }
                   : {}),
                 ...visiting,

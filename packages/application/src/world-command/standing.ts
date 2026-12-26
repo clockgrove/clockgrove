@@ -1,0 +1,208 @@
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  borneBy,
+  personaHolder,
+  type VisitorBody,
+  visitorKey,
+  type WorldBehaviorPack,
+} from "@clockgrove/domain";
+import { firstRousing, sensesOf, standingResponse, visitorsOf } from "@clockgrove/kernel";
+import { decodeCanonicalNode } from "../canonical-node.js";
+import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
+import { plainValue } from "../partition-state.js";
+import { VISITOR_HEARING, VISITOR_TRANSITION } from "../visitor/events.js";
+import type { InstalledVisitorPolicy } from "../visitor/family.js";
+import { isRecord } from "../visitor/reading.js";
+import { familiesOf } from "../visitor/registered.js";
+import { decodeVisitorTransition } from "../visitor/transitions.js";
+import { appendControl } from "./record.js";
+import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
+import { runVisit } from "./visit.js";
+
+function semantic(event: JournalEventDraft) {
+  const { payload } = event;
+  if (!isRecord(payload) || !payload.kernelEvent) return event;
+  const told = plainValue(decodeCanonicalNode(payload.kernelEvent as never));
+  return isRecord(told) ? { ...event, payload: told.payload } : event;
+}
+
+/** Only events of the triggering act are inputs. Responses cannot start a chain of followers. */
+export function withStanding(
+  request: JournalExecuteRequest,
+  locked: LockedPartitionState,
+  step: WorldCommandAppend,
+  behavior: WorldBehaviorPack,
+  installed: InstalledVisitorPolicy,
+  began: bigint,
+): WorldCommandAppend {
+  if (!step.after || !step.state || !locked.visitorRoles) return step;
+  const active = locked.document.state.visitors?.filter(
+    (body) => body.standing && "instruction" in body.standing,
+  );
+  if (!active?.length) return step;
+  let after = step.after;
+  let state = step.state;
+  const events = [...step.events];
+  const { rousing } = installed.policy;
+  const mark = rousing?.length ? firstRousing(rousing, step.events.map(semantic)) : undefined;
+  const crossings = step.events
+    .filter((e) => e.type === VISITOR_TRANSITION)
+    .map((e) => ({ event: e, way: decodeVisitorTransition(e) }));
+  const time = step.state.simulationTime;
+  for (const original of active) {
+    const visitors = visitorsOf(after.state);
+    const body = visitors.body(original);
+    if (
+      !body?.spaceId ||
+      !body.standing ||
+      !("instruction" in body.standing) ||
+      body.standing.cause !== original.standing?.cause
+    )
+      continue;
+    const { cause, instruction } = body.standing;
+    const { principalId, worldMembershipId, personaId, spaceId } = body;
+    const key = visitorKey(body);
+    const roles = locked.visitorRoles[key];
+    const leader =
+      instruction.kind === "follow" &&
+      crossings.find(
+        ({ event, way }) =>
+          event.attribution.personaId === instruction.personaId &&
+          way.kind === "moved" &&
+          way.fromSpaceId === spaceId,
+      );
+    const arrival = crossings.find(
+      ({ event, way }) =>
+        way.kind !== "left" && way.spaceId === spaceId && event.attribution.personaId !== personaId,
+    );
+    const sound = step.events.find(
+      ({ type, payload }) =>
+        type === VISITOR_HEARING &&
+        isRecord(payload) &&
+        payload.principalId === principalId &&
+        payload.worldMembershipId === worldMembershipId &&
+        payload.personaId === personaId,
+    );
+    const response = mark
+      ? { ended: mark.text }
+      : !roles
+        ? { ended: "You can no longer act here." }
+        : standingResponse(instruction, {
+            time,
+            elapsed: time > began,
+            arrival: !!arrival,
+            sound: !!sound,
+            ...(leader && leader.way.kind === "moved" && { exit: leader.way.exit }),
+          });
+    if (!response) continue;
+    const attribution = {
+      principalId,
+      worldMembershipId,
+      personaId,
+      effectiveActorId: personaId,
+      immediateCauseId: cause,
+      causalRootActionId: request.command.attribution.causalRootActionId,
+    };
+    const attributed = { ...request, command: { ...request.command, attribution } };
+    const end = (ended: string) =>
+      appendControl(
+        attributed,
+        { ...locked, document: after },
+        "visitor.standing",
+        {
+          cause,
+          ended,
+          by:
+            mark?.event.eventId ??
+            (instruction.kind === "wait"
+              ? instruction.perception === "sound"
+                ? sound?.eventId
+                : arrival?.event.eventId
+              : undefined) ??
+            request.command.commandId,
+        },
+        {},
+        events.length,
+      );
+    const act = (): WorldCommandAppend => {
+      if (response.ended !== undefined) return end(response.ended);
+      if (!roles || borneBy(after.state, personaHolder(personaId), spaceId))
+        return end("You cannot do that now.");
+      const { type, payload } = response;
+      const family = familiesOf(type)[0]!;
+      const decide = family.decode({ type, payload, installed, personaId });
+      if (!decide) throw new TypeError("invalid standing response");
+      // The live membership supplies the acting roles, never the leader's or the clock's.
+      const acting = {
+        ...attributed,
+        authorization: { ...request.authorization, principalId },
+        command: {
+          ...attributed.command,
+          type,
+          payload,
+          expected: { partitionRevision: after.state.revision },
+        },
+        authorityDecision: {
+          ...request.authorityDecision,
+          inputs: {
+            ...request.authorityDecision.inputs,
+            principalId,
+            personaId,
+            worldMembershipId,
+            roles: roles.map((role) => decodeOpaqueId(role, "RoleId")),
+          },
+        },
+      };
+      const listeners = (locked.visitorListeners ?? []).flatMap((v) => {
+        const here = visitors.body(v)?.spaceId;
+        return here ? [{ ...v, spaceId: here }] : [];
+      });
+      const result = runVisit(
+        { admitted: { family, decide }, installed, referee: undefined },
+        acting,
+        {
+          ...locked,
+          document: after,
+          visitorAnchor: spaceId,
+          visitorListeners: listeners,
+          holdings: { possessions: visitors.held(), presentPersonas: [] },
+        },
+        { ...attribution, authorityDecisionId: request.authorityDecision.authorityDecisionId },
+        behavior,
+        after.state,
+        sensesOf(visitors, body),
+        undefined,
+        visitors.shared(),
+        events.length,
+      );
+      if (result.outcome === "rejected") return end("You cannot do that now.");
+      return result;
+    };
+    const result = act();
+    if (!result.after || !result.state)
+      throw new TypeError("standing response requires a locked world");
+    after = result.after;
+    state = result.state;
+    for (const event of result.events)
+      events.push({ ...event, causationId: decodeOpaqueId(cause, "CausationId") });
+  }
+  if (events.length === step.events.length) return step;
+  return {
+    ...step,
+    after,
+    state,
+    events,
+    stableResult: {
+      ...(step.stableResult as object),
+      stateHash: state.stateHash,
+      revision: state.revision.toString(),
+    },
+    ...(state.revision !== step.state.revision && {
+      projectionDelta: {
+        fromRevision: locked.revision.toString(),
+        ...(step.projectionDelta as object),
+        toRevision: state.revision.toString(),
+      },
+    }),
+  };
+}

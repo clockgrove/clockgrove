@@ -49,10 +49,25 @@ export interface VisitorBody extends VisitorIdentity {
   /** Hidden things they found, in the order found. */
   readonly discoveries: readonly ObjectId[];
   /** Ways they went, in the order first gone. */
+  readonly standing?: StandingAct;
   readonly crossings: readonly VisitorCrossing[];
 }
 
 const id = z.string().min(1);
+
+export const standingInstruction = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("follow"), personaId: id.max(512) }),
+  z.strictObject({ kind: z.literal("task"), task: z.enum(["listen", "touch"]) }),
+  z.strictObject({ kind: z.literal("until"), time: z.string().regex(/^(0|[1-9][0-9]{0,18})$/) }),
+  z.strictObject({ kind: z.literal("wait"), perception: z.enum(["arrival", "sound"]) }),
+  z.strictObject({ kind: z.literal("stop") }),
+]);
+export type StandingInstruction = z.infer<typeof standingInstruction>;
+export const standingAct = z.union([
+  z.strictObject({ cause: id, instruction: standingInstruction }),
+  z.strictObject({ cause: id, ended: id, by: id }),
+]);
+export type StandingAct = z.infer<typeof standingAct>;
 
 export const holderSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("persona"), personaId: id }).readonly(),
@@ -71,6 +86,7 @@ const visitorBodySchema = z.strictObject({
   personaId: id,
   spaceId: id.nullable(),
   placedBy: id,
+  standing: standingAct.optional(),
   turn: z.number().int().positive(),
   discoveries: z.array(id).refine((ids) => new Set(ids).size === ids.length),
   crossings: z.array(z.strictObject({ fromSpaceId: id, spaceId: id, exit: id })),

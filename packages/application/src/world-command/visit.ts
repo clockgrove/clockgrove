@@ -119,6 +119,7 @@ export function runVisit(
   perception: ActPerception | undefined,
   /** Whether more than one player has been in the world: then whose a thing is, is asked. */
   shared: boolean,
+  standingOffset?: number,
 ): WorldCommandAppend {
   const { family } = admitted;
   if (from !== undefined && locked.visitorAnchor && locked.visitorAnchor !== from)
@@ -173,11 +174,18 @@ export function runVisit(
       perception,
       offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),
       append: (type, payload, record) =>
-        appendControl(request, locked, type, payload, {
-          visitorSpaceId: spaceId,
-          simulationTime: state.simulationTime,
-          ...record,
-        }),
+        appendControl(
+          request,
+          locked,
+          type,
+          payload,
+          {
+            visitorSpaceId: spaceId,
+            simulationTime: state.simulationTime,
+            ...record,
+          },
+          standingOffset,
+        ),
       perceiveEvents: (after, append) =>
         perception === undefined
           ? append
@@ -191,6 +199,8 @@ export function runVisit(
   const sent = carried
     ? { ...act, carried: carriedBy(carried.family, carried.decide(anchor, act), actAt) }
     : act;
+  // A response happens during the triggering step, without advancing the clock again.
+  if (standingOffset !== undefined) return family.run(sent, decided);
   return takingTime(
     request,
     locked,

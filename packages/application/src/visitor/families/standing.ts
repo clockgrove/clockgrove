@@ -1,0 +1,60 @@
+import {
+  type StandingInstruction,
+  standingAct,
+  standingInstruction,
+  visitorKey,
+} from "@clockgrove/domain";
+import { visitorsOf, withBody } from "@clockgrove/kernel";
+import { refused } from "../act.js";
+import { visitorOf } from "../bodies.js";
+import type { VisitorFamily } from "../family.js";
+import { holdsOnly, joined } from "../reading.js";
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    standing: { readonly instruction: StandingInstruction };
+  }
+}
+
+export const standingFamily: VisitorFamily<"standing"> = {
+  id: "standing",
+  commands: ["visitor.stand"],
+  events: ["visitor.standing"],
+  decode({ payload }) {
+    if (!holdsOnly(payload, "instruction")) return undefined;
+    const parsed = standingInstruction.safeParse(payload.instruction);
+    return parsed.success ? joined({ instruction: parsed.data }) : undefined;
+  },
+  offers: () => [],
+  run(act, { instruction }) {
+    if (instruction.kind === "follow") {
+      const here = act.locked.visitorListeners?.filter(
+        (v) =>
+          v.spaceId === act.spaceId &&
+          v.personaId === instruction.personaId &&
+          visitorKey(v) !== visitorKey(act),
+      );
+      if (here?.length !== 1)
+        return refused({ code: "policy-denied", reason: "Name one other player here." });
+    }
+    if (instruction.kind === "until" && BigInt(instruction.time) <= act.state.simulationTime)
+      return refused({ code: "policy-denied", reason: "Choose a time still to come." });
+    const cause = act.eventId;
+    return {
+      ...act.append(
+        "visitor.standing",
+        instruction.kind === "stop"
+          ? { cause, ended: "You stopped.", by: cause }
+          : { cause, instruction },
+      ),
+      takesNoTime: true,
+    };
+  },
+  facts: {
+    "visitor.standing": (state, event) => {
+      const body = visitorsOf(state).body(visitorOf(event.attribution));
+      if (!body?.spaceId) return undefined;
+      return withBody(state, { ...body, standing: standingAct.parse(event.payload) });
+    },
+  },
+};

@@ -35,6 +35,7 @@ import {
 import { refusedAfterTheEnd, withGames } from "./games.js";
 import { runKernel } from "./kernel-step.js";
 import { appendControl, headOf } from "./record.js";
+import { withStanding } from "./standing.js";
 import type {
   LearnedReadFailure,
   LockedPartitionState,
@@ -288,7 +289,18 @@ export async function runWorldCommand(
           placementPolicy,
           pickFor(locked),
         );
-        const append = settled(step);
+        const append = settled(
+          installed
+            ? withStanding(
+                journalRequest,
+                locked,
+                step,
+                behavior,
+                ports.visitors ?? { policy: installed, contentHash: behavior.contentHash },
+                began,
+              )
+            : step,
+        );
         if (request.previewStep && append.continuation) {
           return {
             outcome: "rejected",
