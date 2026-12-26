@@ -297,6 +297,7 @@ async function living(
       clock: append.clockPolicy,
       code: result.refusal?.code,
       told,
+      append,
       types: append.events.map((event) => event.type),
       /** The world's revision each of them says the act it is about left. */
       atRevisions: (append.perceptions?.perceptions ?? []).map(
@@ -340,6 +341,11 @@ async function living(
     },
     back() {
       state = returnBody(state, this.body("bo")!);
+    },
+    /** Whoever went after a visitor has forgotten them. */
+    forget() {
+      const { pursuits: _, ...rest } = state;
+      state = rest;
     },
     now: () => state.simulationTime,
     join: (who: Player) => act(who, "visitor.join", {}),
@@ -468,6 +474,37 @@ it("keeps a body live, removes it from play or follows a named friend under the 
       expect(world.thing("beacon.hammer")?.heldBy).toBeUndefined();
     }
   }
+});
+
+it("tells a helper's reply from what else the asker's own act holds", async () => {
+  const pilot = (entity: Policy["entities"][number]) =>
+    entity.id === "beacon.master" ? { ...entity, pursuitMs: 3000 } : entity;
+  const world = await living((policy) => {
+    const lifts = lifting(policy);
+    return { ...lifts, entities: lifts.entities.map(pilot) };
+  }, CARRIED);
+  await world.join("ada");
+  await world.join("bo");
+  const instruction = { kind: "lift", personaId: PLAYERS.bo, objectId: "beacon.chest" };
+  const agreed = await world.act("ada", "visitor.stand", { instruction });
+  world.stepOut();
+  world.forget();
+  const asked = await world.act("bo", "visitor.commons", {
+    action: { kind: "lift", objectId: "beacon.chest", personId: PLAYERS.ada },
+  });
+  const { events, stableResult, privateResponses } = asked.append;
+  const [act, cause] = [events[1]!.eventId, agreed.append.events[0]!.eventId];
+  const { ada, bo } = PLAYERS;
+  expect(events.map((e) => [e.type, e.attribution.personaId, e.causationId])).toEqual([
+    ["visitor.standing", bo, undefined],
+    ["lift.asked", bo, undefined],
+    ["lift.answered", ada, cause],
+    ["lift.raised", ada, cause],
+    ["pursuit.found", bo, act],
+    ["visitor.standing", ada, cause],
+  ]);
+  expect(stableResult).toMatchObject({ eventCount: 2 });
+  expect(privateResponses).toEqual([2, 3, 5].map((index) => events[index]!.eventId));
 });
 
 it("ends an offer once whoever would hand its goods over steps out of play", async () => {

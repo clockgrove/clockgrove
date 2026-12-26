@@ -6,6 +6,7 @@ import { causedEvents } from "./causing.js";
 import { VISITOR_SENSE, VISITOR_SPEECH, VISITOR_TRANSITION } from "./events.js";
 import { decodeVisitorSound, decodeVisitorSpeech, VISITOR_SOUND } from "./families.list.js";
 import type { InstalledVisitorPolicy } from "./family.js";
+import { isRecord } from "./reading.js";
 import { decodeVisitorTransition } from "./transitions.js";
 
 export type PursuitAct = Pick<
@@ -36,7 +37,8 @@ export function pursuitEvents(
     events.find((event) =>
       [VISITOR_TRANSITION, VISITOR_SENSE, VISITOR_SPEECH].includes(event.type),
     ) ??
-    events[0]!;
+    // The marker of a player who came back into play stands before their act.
+    events.find(({ payload }) => !isRecord(payload) || payload.returned !== true)!;
   const heard = new Set<string>();
   if (source.type === VISITOR_SOUND) {
     const sound = decodeVisitorSound(source);

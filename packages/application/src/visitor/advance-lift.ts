@@ -7,8 +7,10 @@ import {
   sensesOf,
   visitorsOf,
 } from "@clockgrove/kernel";
+import type { JournalEventDraft } from "../journal.js";
 import { computePayloadHash } from "../journal-verification.js";
 import type { VisitorAct } from "./act.js";
+import { visitorOf } from "./bodies.js";
 import { causedEvents, followed } from "./causing.js";
 import { VISITOR_TRANSITION } from "./events.js";
 import { installedMap } from "./mobility.js";
@@ -79,19 +81,20 @@ export function advanceLift(
     changed,
     remaining: locked.document.schedules,
   });
-  const events = append.events.map((event, index) =>
-    index < asked.length
-      ? event
-      : {
-          ...event,
-          principalId,
-          causationId: decodeOpaqueId(cause, "CausationId"),
-        },
+  // The helper's reply is what bears their name. The asker's own act may hold more than the ask: its
+  // return to play, an offer it ends, or whoever goes after them.
+  const replied = (event: JournalEventDraft) =>
+    visitorKey(visitorOf(event.attribution)) === visitorKey(helper);
+  const events = append.events.map((event) =>
+    replied(event)
+      ? { ...event, principalId, causationId: decodeOpaqueId(cause, "CausationId") }
+      : event,
   );
+  const answered = append.stableResult as { readonly eventCount: number };
   return act.perceiveEvents(changed, {
     ...append,
     events,
-    stableResult: { ...(append.stableResult as object), eventCount: asked.length },
-    privateResponses: events.slice(asked.length).map((event) => event.eventId),
+    stableResult: { ...answered, eventCount: answered.eventCount - reply.length },
+    privateResponses: events.filter(replied).map((event) => event.eventId),
   });
 }
