@@ -1,16 +1,13 @@
 import { CLIENT_PRESENTS, ContractDecodeError, literal } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { readMediaSettings, renderTurn } from "../../media-desk.js";
-import { type TurnRadio, turnRadio } from "../../turn-radio.js";
+import { guestRadio, turnRadio } from "../../turn-radio.js";
 import type { RuntimeScope } from "../../types.js";
 import type { PostgreSqlCommandOwner } from "../../world-commands.js";
 import { type RouteGroup, route } from "../group.js";
 import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
-  interface RouteBindings {
-    readonly turnRadio?: TurnRadio | undefined;
-  }
   interface RouteGroups {
     turns: true;
   }
@@ -48,7 +45,8 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               if (asked === "text")
                 throw new ContractDecodeError("turnMedia", "expected pictures, sound or both");
               const shows = literal(presents, CLIENT_PRESENTS, "presents");
-              const { mediaDesk, turnRadio: radio } = server.bindings;
+              const { mediaDesk } = server.bindings;
+              const radio = guestRadio.get(request);
               const desk = mediaDesk === "invalid" ? undefined : mediaDesk;
               const grant = await server.mediaGrant(scope, context);
               const sound =

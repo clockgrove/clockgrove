@@ -8,7 +8,7 @@ import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
-import type { TurnRadio } from "../turn-radio.js";
+import { guestRadio, type TurnRadio } from "../turn-radio.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { accepted, parsed, requestRefused, SharedRefusal } from "./accepted.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
@@ -180,7 +180,7 @@ const RUNNING = {
 /** The parts of a world's guest MCP that shared play uses. */
 export interface SharedGuest {
   readonly games?: ((request: Request) => Promise<Response>) | undefined;
-  readonly runtime?: ((request: Request, radio?: TurnRadio) => Promise<Response>) | undefined;
+  readonly runtime?: ((request: Request) => Promise<Response>) | undefined;
   readonly charge?:
     | ((
         token: string,
@@ -212,17 +212,16 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (ticket !== undefined) headers.set(PERSONAL_DETAILS_HEADER, ticket);
     const handler = serve === "games" ? guest.games : guest.runtime;
     if (handler === undefined) throw new SharedRefusal(NOT_SHARED);
-    return handler(
-      new Request(`${origin}${path}`, {
-        method: body === undefined ? "GET" : "POST",
-        headers,
-        ...(body !== undefined && {
-          body: file || typeof body === "string" ? body : JSON.stringify(body),
-        }),
-        ...(file && { duplex: "half" }),
-      } as RequestInit),
-      radio,
-    );
+    const request = new Request(`${origin}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers,
+      ...(body !== undefined && {
+        body: file || typeof body === "string" ? body : JSON.stringify(body),
+      }),
+      ...(file && { duplex: "half" }),
+    } as RequestInit);
+    if (radio) guestRadio.set(request, radio);
+    return handler(request);
   }
   async function call(...args: Parameters<typeof send>) {
     const response = await send(...args);

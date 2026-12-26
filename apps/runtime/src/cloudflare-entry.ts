@@ -3784,11 +3784,7 @@ export interface MessageBatch {
   }[];
 }
 
-async function runtimeFetch(
-  request: Request,
-  env: RuntimeEnvironment,
-  turnRadio?: import("./turn-radio.js").TurnRadio,
-): Promise<Response> {
+async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
   if (new URL(request.url).pathname === LOCAL_CLOCK_ADVANCE_ROUTE) {
     if (env.PROVIDER_ENVIRONMENT !== "local")
       return Response.json({ error: "local_clock_unavailable" }, { status: 404 });
@@ -4146,7 +4142,6 @@ async function runtimeFetch(
       // timeline, so a branch read routes and materializes nothing.
       allowedMedia: async (scope, context) =>
         allowedMediaOf(await installedPolicies(scope, context)),
-      turnRadio,
       guestMedia: async (scope, context) => guestMediaOf(await installedPolicies(scope, context)),
       bringing: async (scope, context) => bringingOf(await installedPolicies(scope, context)),
       bringingCap: bringCap,
@@ -4874,7 +4869,7 @@ export default {
             },
             // Shared play's runtime calls, admitted above with the rest of the exchange; each
             // shared call is charged to the guest's own MCP budgets too.
-            runtime: (inner, radio) => runtimeFetch(inner, env, radio),
+            runtime: (inner) => runtimeFetch(inner, env),
             retrySecret: env.RUNTIME_SIGNING_SECRET,
             newsKeys: newsKeys(env),
             charge: guestMcpCharge(env),

@@ -160,7 +160,7 @@ export async function standInDesk(words: () => string) {
     answers,
     erased,
     asked,
-    worldKey: world.publicJwk,
+    worldKey: await exportJWK(world.publicKey),
     drawn,
     intakes,
     receipt,

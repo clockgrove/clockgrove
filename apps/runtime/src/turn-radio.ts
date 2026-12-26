@@ -3,6 +3,9 @@ import { type DeskAccess, readCapped, type readMediaSettings } from "./media-des
 
 /** Supplied by the adapter in process, never decoded from the HTTP caller's body. */
 export type TurnRadio = { clip: string } | { world: object; before?: object };
+// Both local and deployed MCP dispatch the same Request object in process. An HTTP
+// caller cannot set this association, even by posting an identical body.
+export const guestRadio = new WeakMap<Request, TurnRadio>();
 const text = (text: string) => ({ type: "text" as const, text });
 const unavailable = (reason = "It isn't available just now.") => ({
   content: [text(`Sound clip unavailable. ${reason}`)],
