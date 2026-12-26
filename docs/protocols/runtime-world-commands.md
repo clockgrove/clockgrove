@@ -65,6 +65,21 @@ an out-of-envelope measurement, which stays reportable.
 
 [word-budget]: # (132)
 
+## Private holdings
+
+`ReadHoldings` accepts `{ schemaVersion: 1 }` in the same command envelope and requires
+the world's owner (role `owner`, never an actor or system identity) with `runtime:world-inspect` and the
+`operator_evidence` ceiling. Its result's `value.holdings` lists every deck of
+[private holdings](../../packages/domain/docs/private-holdings.md) with its hands and pile, by piece
+`id` and `name`. It settles no game or hand, commits one `HoldingsRead` event naming who read
+them, and works while the world is paused. The receipt keeps the revision read, never the holdings.
+
+Every request, a repeated one too, is authorized before any stored answer is looked up; a refusal is not
+stored. A repeat reads the holdings afresh and commits its own `HoldingsRead` under a new
+command ID; the answer has that reading's revision and event.
+
+[word-budget]: # (127)
+
 ## Timeline clock controls
 
 These use the same `CommandEnvelope` transport, encoded with `encodeCanonicalNode`

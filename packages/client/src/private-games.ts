@@ -618,8 +618,13 @@ function knowHowCause(value: unknown, path: string) {
   }
 }
 
+export const decodeMixDistance = positiveInteger;
+
 /** A standing sound as heard from a place: by its description, with the exit it comes through. */
-export const decodeHeardSound = fields({ sound: string, text: string }, { exit: string });
+export const decodeHeardSound = fields(
+  { sound: string, text: string },
+  { exit: string, distanceM: positiveInteger },
+);
 export type HeardSound = ReturnType<typeof decodeHeardSound>;
 
 /** A plain fact the visitor's senses reach, as data and in words. */
@@ -631,6 +636,10 @@ const knownFact = fields({
   words: string,
 });
 
+export const decodePerformed = fields({
+  kind: choice("move", "pickup", "put", "light", "extinguish"),
+  target: string,
+});
 const player = { gameId: string, guestId: string };
 const score = { score: integer };
 const scoreDetails = { ...assisted, maximumScore: positiveInteger, rank: string };
@@ -654,6 +663,7 @@ export const decodePrivateGameAnswer = fields(
      * they were given in the same place, though the dark names none.
      */
     moves: nonNegativeInteger,
+    performed: decodePerformed,
     speech: list(decodePrivateGameSpeech),
     narrator: decodeNarrator,
     refusal,
@@ -703,7 +713,9 @@ export const decodePrivateGameAnswer = fields(
     ),
     /** In a game with holdings: the visitor's own pieces, and how many others here hold if told. */
     holding: fields(
-      { pieces: list(fields({ id: string, name: string }, { description: string })) },
+      {
+        pieces: list(fields({ id: string, name: string, private: yes }, { description: string })),
+      },
       { others: list(fields({ id: string, name: string, count: nonNegativeInteger })) },
     ),
     /** Only on an examination sent to act: what that look, touch, smell or listen told. */
@@ -728,14 +740,14 @@ export const decodePrivateGameAnswer = fields(
           act: choice(...actions),
           position: nonNegativeInteger,
         },
-        { sound: string, exit: string },
+        { sound: string, exit: string, distanceM: positiveInteger },
       ),
     ),
     /** The sound changes others' actions made the visitor hear since their own last action. */
     heardSince: list(
       fields(
         { kind: sound, text: string, cause: nonNegativeInteger, position: nonNegativeInteger },
-        { act: choice(...actions), sound: string, exit: string },
+        { act: choice(...actions), sound: string, exit: string, distanceM: positiveInteger },
       ),
     ),
   },

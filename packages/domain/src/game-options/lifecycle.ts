@@ -37,6 +37,8 @@ export type GameCondition =
     }
   | { readonly is: "player-in"; readonly space: string }
   | { readonly is: "player-holds"; readonly thing: string }
+  /** They hold this declared piece ([private holdings](../../docs/private-holdings.md)). */
+  | { readonly is: "player-holds-piece"; readonly piece: string }
   | { readonly is: "score"; readonly atLeast: number }
   | { readonly is: "elapsed"; readonly ms: number }
   /** Of the act just done alone: the player's client claimed this result of the test for it. */
@@ -98,6 +100,8 @@ interface Counted {
   /** How many it has listed so far. */
   conditions: number;
   readonly scored: boolean;
+  /** The pieces dealt to its players. */
+  readonly pieces: ReadonlySet<string>;
   /** The tests of skill a condition may name here: a game's points may, and its endings never. */
   tests: ReadonlySet<string> | undefined;
   /** The most score an ending may wait for, in a game with tests of skill. */
@@ -245,6 +249,12 @@ export const option: GameOption = {
             return { is, space: space(fields(["space"]).space, `${at}.space`) };
           case "player-holds":
             return { is, thing: thing(fields(["thing"]).thing, `${at}.thing`) };
+          case "player-holds-piece": {
+            const piece = text(fields(["piece"]).piece, `${at}.piece`, CODE);
+            if (!counted.pieces.has(piece))
+              fail(CODE, `${at}.piece`, "expected a piece dealt to this game's players");
+            return { is, piece };
+          }
           case "score":
             if (!counted.scored) fail(CODE, at, "expected a game that keeps a score");
             return {
@@ -280,6 +290,7 @@ export const option: GameOption = {
         conditions: 0,
         scored: raw.score !== undefined,
         tests: new Set(tests?.map(({ id }) => id)),
+        pieces: policy.pieces(text(raw.id, `${at}.id`, CODE)),
       };
       let score: GameDeclaration["score"];
       if (raw.score !== undefined) {

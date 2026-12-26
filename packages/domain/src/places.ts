@@ -263,6 +263,7 @@ export function splitIntoPlaces(
     state.exchanges ||
     state.orders ||
     state.visitors ||
+    state.privateHoldings ||
     state.fastenings
   )
     fail("state", "a world is divided before anyone has played in it");
@@ -326,6 +327,9 @@ export function splitIntoPlaces(
           ) as WorldElements["things"],
           covered: here(elements.covered, inSpace),
           water: here(elements.water, ([id]) => inSpace(id)),
+          ...(elements.waters && {
+            waters: here(elements.waters, ({ spaceId }) => inSpace(spaceId)),
+          }),
           spilled: here(elements.spilled, ({ spaceId }) => inSpace(spaceId)),
         },
       }),
@@ -350,6 +354,10 @@ export function splitIntoPlaces(
     };
     for (const key of ["spatialRegions", "anchorGraphs", "lifts", "structure"] as const)
       if (own[key]?.length === 0) delete (own as Partial<Record<typeof key, unknown>>)[key];
+    if (own.elements?.waters?.length === 0) {
+      const { waters: _none, ...rest } = own.elements;
+      Object.assign(own, { elements: rest });
+    }
     return { declaration, state: own };
   });
 }

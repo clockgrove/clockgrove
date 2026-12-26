@@ -21,6 +21,8 @@ export interface FixturePackOptions {
   readonly decisionPoint?: boolean;
   /** Assertions appended to the scenario's own. */
   readonly assertions?: readonly Json[];
+  /** Records totals in place of the full lists. */
+  readonly summarised?: boolean;
 }
 
 export const FIXTURE_SCENARIO = "hall-day";
@@ -28,6 +30,7 @@ export const FIXTURE_SCENARIO = "hall-day";
 /** The scenario document committed by the fixture pack. */
 export function fixtureScenario(options: FixturePackOptions = {}): Json {
   return scenario({
+    ...(options.summarised === true && { recording: "summarised" }),
     assertions: [
       { kind: "eventCount", id: "count-holds", run: "main", operator: "gte", value: 0 },
       ...(options.failingAssertion === true

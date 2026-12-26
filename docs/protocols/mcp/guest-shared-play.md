@@ -17,10 +17,11 @@ and `speech` (`kind`: `say`, `emote`, `whisper`). Pending/refused consume neithe
 
 `private: true` marks part of an answer nobody else there could perceive, so a storyteller
 in a group chat can send it privately. A whisper carries it on its `items`, `events`, `causes`
-and `speech` entries, for its listener only. Other parts have no `private` field.
-`perceived`, plain text, has no mark. The whisperer's own `outcome` has none: the listener heard it.
+and `speech` entries, for its listener only. So do a guest's own [holdings](../../../packages/domain/docs/private-holdings.md):
+each piece in their look, and the news of one dealt, shown or passed to them. Other parts have no `private` field.
+`perceived`, plain text, has no mark, so it leaves that news out: read it in `items`. The whisperer's own `outcome` has none: the listener heard it.
 
-[word-budget]: # (66)
+[word-budget]: # (98)
 
 ## Identity and limits
 

@@ -7,7 +7,7 @@ import type { Desk, PassHolder } from "../desk.js";
 import type { Look, LookRadio } from "../picture/look.js";
 import type { Mixer, MixLine, MixPart, PaintingShelf, SpokenLine } from "../ports.js";
 import { atOnce } from "./at-once.js";
-import { panOf, type ScriptLine, scriptOf } from "./script.js";
+import { placedSound, type ScriptLine, scriptOf } from "./script.js";
 import type { NoSound, SetSound, SoundSource } from "./set.js";
 import { type HeardTurn, readTurn, type TurnBody } from "./turn.js";
 
@@ -79,7 +79,7 @@ const sha256 = (data: string) => createHash("sha256").update(data).digest("hex")
 const keyWords = (key: string) => key.replaceAll(/[._:-]+/g, " ").trim();
 
 /** One sound the scene wants, and where it plays, by the script's lines. `until` absent: to the end. */
-interface Want {
+interface Want extends Pick<MixPart, "pan" | "direction"> {
   readonly key: string;
   readonly kind: "sound-effect" | "ambience";
   readonly prompt: string;
@@ -87,7 +87,7 @@ interface Want {
   readonly role: "bed" | "effect";
   readonly from: number | { readonly line: number };
   readonly until?: { readonly line: number };
-  readonly exit?: string;
+  readonly distanceM?: number;
 }
 
 /** A line of the script that tells a standing sound stopping or starting. */
@@ -95,6 +95,7 @@ interface SoundChange {
   readonly line: number;
   readonly sound: string;
   readonly exit?: string;
+  readonly distanceM?: number;
   readonly started: boolean;
 }
 
@@ -139,7 +140,8 @@ function standingOf(turn: HeardTurn, script: readonly ScriptLine[]) {
   const changes = script.flatMap(({ change }, line): SoundChange[] =>
     change === undefined ? [] : [{ ...change, line, started: change.kind === "sound-returned" }],
   );
-  const standing: { sound: string; text: string; exit?: string; span: Span }[] = [];
+  const standing: { sound: string; text: string; exit?: string; distanceM?: number; span: Span }[] =
+    [];
   for (const sound of new Set([...turn.heard, ...changes].map((entry) => entry.sound))) {
     const heard = turn.heard.filter((entry) => entry.sound === sound);
     const told = changes.filter((entry) => entry.sound === sound);
@@ -154,12 +156,28 @@ function standingOf(turn: HeardTurn, script: readonly ScriptLine[]) {
     if (ways.length > 1 && ways.some(({ agrees }) => !agrees))
       ways = [{ exit: (heard[0] ?? told.at(-1))?.exit, ...spansOf(heard.length, told) }];
     for (const { exit, spans } of ways) {
-      const text =
-        [...turn.heard, ...turn.earlier].find(
-          (entry) => entry.sound === sound && entry.exit === exit,
-        )?.text ?? sound;
-      for (const span of spans)
-        standing.push({ sound, text, span, ...(exit === undefined ? {} : { exit }) });
+      const matches = (entry: { sound: string; exit?: string }) =>
+        entry.sound === sound && entry.exit === exit;
+      const current = turn.heard.find(matches);
+      const earlier = turn.earlier.find(matches);
+      // Keep the listener's own phrase. A change can arrive without either adjoining look.
+      const words = current?.text ?? earlier?.text ?? sound;
+      for (const span of spans) {
+        const atChange = told.find(
+          (entry) => entry.line === (span.until ?? span.from) && matches(entry),
+        );
+        const distanceM =
+          span.until === undefined && current
+            ? current.distanceM
+            : (atChange?.distanceM ?? earlier?.distanceM);
+        standing.push({
+          sound,
+          text: words,
+          span,
+          ...(distanceM === undefined ? {} : { distanceM }),
+          ...(exit === undefined ? {} : { exit }),
+        });
+      }
     }
   }
   return standing;
@@ -170,7 +188,7 @@ function standingOf(turn: HeardTurn, script: readonly ScriptLine[]) {
  * when the turn has them, footsteps on arriving, a door that opened or shut, and each thing dropped.
  */
 export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly ScriptLine[]): Want[] {
-  const place = radio.places.get(turn.place);
+  const place = turn.dark ? undefined : radio.places.get(turn.place);
   const wants: Want[] = [];
   if (place?.ambience !== undefined)
     wants.push({
@@ -181,24 +199,45 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
       role: "bed",
       from: 0,
     });
-  for (const { sound, text, exit, span } of standingOf(turn, script))
+  for (const { sound, text, exit, distanceM, span } of standingOf(turn, script))
     wants.push({
       key: radio.sounds.get(sound) ?? `heard:${sound}`,
       kind: "ambience",
       prompt: sound,
-      name: text,
+      ...placedSound(sound, text, exit),
+      ...(exit === undefined ? {} : { distanceM: AWAY_M }),
+      ...(distanceM === undefined ? {} : { distanceM }),
       role: "bed",
       from: span.from === undefined ? 0 : { line: span.from },
       ...(span.until === undefined ? {} : { until: { line: span.until } }),
-      ...(exit === undefined ? {} : { exit }),
     });
   const floor = place?.floor;
-  if (turn.moved) {
-    const key = floor === undefined ? "footsteps" : `footsteps.${floor}`;
+  const act = turn.performed;
+  const effect =
+    act?.kind === "move"
+      ? radio.ways.get(act.target)
+      : act && radio.acts.get(act.kind)?.get(act.target);
+  if (effect !== undefined) {
+    wants.push({
+      key: effect,
+      kind: "sound-effect",
+      prompt: keyWords(effect),
+      name: act?.kind === "move" ? "Movement." : `${keyWords(effect)}.`,
+      role: "effect",
+      from: 0,
+    });
+  } else if (turn.moved) {
+    const surface = turn.fromDark ? undefined : floor;
+    const key =
+      turn.dark || turn.fromDark
+        ? "footsteps.dark"
+        : surface === undefined
+          ? "footsteps"
+          : `footsteps.${surface}`;
     wants.push({
       key,
       kind: "sound-effect",
-      prompt: `footsteps${floor === undefined ? "" : ` on ${floor}`}`,
+      prompt: `footsteps${surface === undefined ? "" : ` on ${surface}`}`,
       name: "Footsteps.",
       role: "effect",
       from: 0,
@@ -267,7 +306,9 @@ async function scene(
     const placed = {
       role: want.role,
       name: want.name,
-      ...(want.exit === undefined ? {} : { pan: panOf(want.exit), distanceM: AWAY_M }),
+      ...(want.pan === undefined ? {} : { pan: want.pan }),
+      ...(want.direction === undefined ? {} : { direction: want.direction }),
+      ...(want.distanceM === undefined ? {} : { distanceM: want.distanceM }),
     };
     files.set(id, sound.bytes);
     const from = at(want.from);

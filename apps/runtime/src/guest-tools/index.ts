@@ -12,6 +12,7 @@ import "./why.js";
 import "./recap.js";
 import "./hint.js";
 import "./game-media.js";
+import "./turn-media.js";
 import "./gazette.js";
 import "./shared-join.js";
 import "./shared-look.js";
@@ -47,6 +48,7 @@ import "./shared-media-bring.js";
 import "./shared-media-delete.js";
 import "./pass.js";
 import "./private-world.js";
+import "./shared-stand.js";
 import "./shared-sequence.js";
 
 export { type GuestTool, type GuestToolContext, guestTools } from "./registry.js";

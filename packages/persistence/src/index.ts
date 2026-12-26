@@ -118,8 +118,8 @@ export {
   sweepForgottenMedia,
   type VisitorHeard,
   visitorBrought,
+  visitorEvidenceEvents,
   visitorHeard,
-  visitorSenseEvents,
   visitorWitnessed,
   withdrawnThings,
 } from "./postgres-visitors.js";

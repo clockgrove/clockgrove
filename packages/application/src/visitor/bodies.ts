@@ -6,12 +6,16 @@ import {
   type SpaceId,
 } from "@clockgrove/contracts";
 import {
+  applyHoldingFact,
   applyOwnershipPass,
+  createWorldState,
   DomainValidationError,
+  decodeHoldingFact,
   type Holder,
   type OwnershipPass,
   type VisitorIdentity,
   type WorldState,
+  withPrivateHoldings,
 } from "@clockgrove/domain";
 import {
   emptyVisitorSenses,
@@ -56,14 +60,16 @@ function recorded(apply: () => WorldState): WorldState {
 
 /** `VisitorTransition`: the visitor stands where they joined or the exit led, or left the world. */
 export const transitionFacts = (state: WorldState, event: VisitorFactEvent) =>
-  recorded(() =>
-    placeBody(
+  recorded(() => {
+    const transition = decodeVisitorTransition(event);
+    return placeBody(
       state,
       visitorOf(event.attribution),
-      decodeVisitorTransition(event),
+      transition,
       decodeOpaqueId(event.eventId, "EventId") as EventId,
-    ),
-  );
+      transition.playerNeeds ? { playerNeeds: {} } : undefined,
+    );
+  });
 
 /** `visitor.sense`: the visitor found a hidden thing, or a thing was lit or put out. */
 export const senseFacts = (state: WorldState, event: VisitorFactEvent) =>
@@ -73,6 +79,17 @@ export const senseFacts = (state: WorldState, event: VisitorFactEvent) =>
       ? recordDiscovery(state, visitorOf(event.attribution), fact.objectId)
       : recordFlame(state, fact.objectId, fact.burning);
   });
+
+/** `visitor.holding`: a hand was dealt or given back, or a piece of one moved. */
+export const holdingFacts = (state: WorldState, payload: unknown) =>
+  recorded(() =>
+    createWorldState(
+      withPrivateHoldings(
+        state,
+        applyHoldingFact(state.privateHoldings, decodeHoldingFact(payload)),
+      ),
+    ),
+  );
 
 /** A thing came into `holder`'s hands or, for `null`, left whoever had it. */
 export const holderFacts = (state: WorldState, objectId: ObjectId, holder: Holder | null) =>

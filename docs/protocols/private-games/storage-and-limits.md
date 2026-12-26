@@ -19,6 +19,10 @@ whose journal has not changed is answered from there, and an act moves only what
 other game resumes from its journal, not from these rows. The rows are written whole when a game starts and never
 rebuilt afterwards.
 
+The separate `mcp.turn-media` collection in `game_rows` keeps one [presentation choice](media.md#turn-pictures-and-sound-in-mcp)
+per player with media on. Turning both off, leaving or game expiry removes it.
+It is never part of simulation or replay.
+
 Locally, each world has a directory under `$XDG_STATE_HOME/clockgrove/private-games`
 (default `~/.local/state/clockgrove/private-games`). The directory name hashes the
 resolved pack path, content hash and seed option. Restart with the same

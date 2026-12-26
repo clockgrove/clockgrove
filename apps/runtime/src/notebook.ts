@@ -44,7 +44,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { ReplayBudget } from "./scene-perception-history.js";
-import { quotation, readScenePerceptions } from "./scene-perceptions.js";
+import { HOLDING_ALONE, quotation, readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import { behaviorPolicyOf, visitorPolicyOf } from "./visitors.js";
 import { publicVisitor, worldAuthorization } from "./world-commands.js";
@@ -400,7 +400,7 @@ export async function readNotebook(
         },
         guestEvidence: {
           joined() {},
-          perceived(frame, sequence, source, _category, subject, resident, people = []) {
+          perceived(frame, sequence, source, category, subject, resident, people = []) {
             const full = frame.detailLevel === "full" ? frame : undefined;
             const noted = {
               eventId: source.eventId,
@@ -453,6 +453,7 @@ export async function readNotebook(
                   known.item(full?.targetId),
                   here,
                 ),
+                ...(category === HOLDING_ALONE && { private: true }),
               },
             });
           },

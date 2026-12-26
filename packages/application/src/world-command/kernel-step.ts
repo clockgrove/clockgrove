@@ -33,6 +33,7 @@ import {
   resolveLiveDecision,
   restoreNamedRandomState,
   serializeNamedRandomState,
+  settledContinuation,
   sha256Hex,
   type ThingLookup,
   thingsOf,
@@ -83,6 +84,7 @@ import {
 import { commandPerceptions, holdsAll, spacesOf } from "./perceive.js";
 import type { PlaceMessage } from "./place-message.js";
 import { rousedIn, wakened } from "./play-time.js";
+import { settlePlayerClock } from "./player-clock.js";
 import { draftOf, graphOf, headOf, thingsBefore, worldReactionDispatches } from "./record.js";
 import { ruleCommandId } from "./trusted.js";
 import {
@@ -336,15 +338,20 @@ export function runKernel(
         state.lifts,
       ),
       ...(placementPolicy &&
-        (placementPolicy.fastenings || state.fastenings?.braces.length) && {
+        (placementPolicy.fastenings ||
+          state.fastenings?.braces.length ||
+          state.elements?.waters) && {
           passages: placementPolicy,
         }),
       ...orderFacts(state, locked, placementPolicy),
     }) as unknown as WorldKernelInput;
   // On a live world, `state` names its version and holds only its own fields until read whole.
   let state = world?.current ?? locked.document.state;
+  const playerClock = !!(visit?.installed.policy ?? placementPolicy)?.playerNeeds;
   let moved = false;
   if (open === undefined && runAt !== undefined && runAt > state.simulationTime) {
+    // A header-only jump would lose exposure before the act and give replay no cause.
+    if (playerClock) throw new WorldTimeWorkPendingError(runAt);
     // A pure lazy advance probes the span: with only `time.advanced` in it, no boundary lies there
     // and the command's own events carry canonical time to `runAt`.
     const probe = run(
@@ -584,8 +591,19 @@ export function runKernel(
     };
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
-  const events = result.events.map((event, index) =>
-    draftOf(request, attribution, event, index, result.events, firing, message?.eventId),
+  const elapsed =
+    playerClock &&
+    result.events.length &&
+    result.events.at(-1)!.simulationTime > basis.current().simulationTime
+      ? settlePlayerClock(basis.state(), result.events, behavior.policy, request)
+      : undefined;
+  // Retain the kernel's own rows for everything outside the visitor clock.
+  const settledState =
+    elapsed && createWorldState({ ...(world?.state ?? result.state), visitors: elapsed.visitors });
+  if (settledState && world) world.adopt(settledState);
+  const recorded = elapsed?.events ?? result.events;
+  const events = recorded.map((event, index) =>
+    draftOf(request, attribution, event, index, recorded, firing, message?.eventId),
   );
   const dispatches = worldReactionDispatches(request, events);
   const prefixes = previewPrefix as readonly {
@@ -641,7 +659,7 @@ export function runKernel(
   // Private cognition is fixed at birth and stored apart (`partition_cognition`), so the state written
   // below never carries it; a kernel that changed it would lose that change, which is a defect.
   const before = world === undefined ? locked.document.state : basis.current();
-  const after = world === undefined ? result.state : world.current;
+  const after = world?.current ?? settledState ?? result.state;
   if (
     after.scriptedCognition !== before.scriptedCognition &&
     encodePartitionCognition(after)?.cognitionHash !==
@@ -657,7 +675,7 @@ export function runKernel(
   const commit = live?.encode(beside, unmoved);
   const stepped = commit
     ? undefined
-    : { ...beside, state: unmoved ? locked.document.state : result.state };
+    : { ...beside, state: unmoved ? locked.document.state : after };
   const next = commit?.state ?? encodePartitionState(stepped!);
   if (!result.complete && result.continuation === undefined) {
     throw new TypeError("an incomplete kernel result omitted its continuation");
@@ -669,7 +687,9 @@ export function runKernel(
           originCommand: kernelCommand,
           attribution: kernelAttribution,
           chunk: (open?.record.chunk ?? 0) + 1,
-          continuation: result.continuation,
+          continuation: settledState
+            ? settledContinuation(result.continuation, settledState, result.schedules)
+            : result.continuation,
         });
   const append: WorldCommandAppend = {
     outcome: "committed",

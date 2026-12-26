@@ -2,7 +2,8 @@
 // test-seconds: 0.5
 // test-claim: A character that goes into a room of another place ends its walk and its talk, takes
 //   what it holds, as wet and tired as they were, and is nowhere until that place records it; a room
-//   no way leads to refuses it, and so does a lift several people hold up
+//   no way leads to refuses it, and so does a lift several people hold up. Moving water starts in the
+//   place of its room
 
 import type { EventId, ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import {
@@ -10,7 +11,10 @@ import {
   createWorldState,
   openExchanges,
   type PlaceDeparture,
+  splitIntoPlaces,
+  type WaterBody,
   type WorldState,
+  withWaterBodies,
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { executeWorldKernel, type WorldKernelInput } from "../src/index.js";
@@ -202,4 +206,45 @@ it("sends a character that walks on into another place out of this one", async (
     ok: false,
     error: { path: "payload.objectId" },
   });
+});
+
+it("starts each body of moving water in the place of its room", async () => {
+  const { state } = (await spatialFixture([mover(GOER, [0n, 0n], talker)])).partition;
+  const pool: WaterBody = {
+    spaceId: "yard",
+    levels: ["dry", "ankle", "chest"],
+    level: 1,
+    deepAt: 2,
+    every: 5,
+    phase: 0,
+    driver: "rise",
+  };
+  const { integratedAt, intervalMs } = { integratedAt: state.simulationTime, intervalMs: 60_000n };
+  const lists = { covered: [], water: [], spilled: [], fuels: [], things: {} };
+  const elements = withWaterBodies({ integratedAt, intervalMs, fire: false, ...lists }, [pool]);
+  const [ground] = state.spatialFrames;
+  const whole = createWorldState({
+    ...state,
+    spatialFrames: [...state.spatialFrames, { ...ground!, frameId: YARD }],
+    elements,
+  });
+  const zone = String(whole.entities[0]!.spaceId);
+  const [inside, outside] = splitIntoPlaces(
+    {
+      places: [
+        {
+          placeId: "inside",
+          spaces: [zone, ...state.spatialFrames.map((f) => f.frameId).filter((f) => f !== GROUND)],
+        },
+        { placeId: "outside", spaces: ["yard"] },
+      ],
+    } as never,
+    whole,
+    whole.spatialFrames.map(({ frameId }) => ({
+      spaceId: frameId === YARD ? "yard" : frameId === GROUND ? zone : frameId,
+      frameId,
+    })),
+  ).map((part) => createWorldState(part.state));
+  expect(inside!.elements).not.toHaveProperty("waters");
+  expect(outside!.elements).toMatchObject({ waters: [pool], water: [["yard", "shallow"]] });
 });

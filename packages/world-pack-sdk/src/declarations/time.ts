@@ -14,7 +14,8 @@ declare module "../visitor-policy.js" {
   interface VisitorPolicy {
     /**
      * How long kinds of act take where time moves with play, in milliseconds of world time, instead of
-     * the engine's own lengths; 0 takes no time. Talk, orders, sounds, showing and looking closely never take any.
+     * the engine's own lengths; 0 takes no time. Talk, orders, sounds, showing, passing a piece held
+     * unseen and looking closely never take any.
      */
     readonly actLengths?: Readonly<Record<string, number>>;
     /** How a body behaves while its player steps out. Defaults to live. */

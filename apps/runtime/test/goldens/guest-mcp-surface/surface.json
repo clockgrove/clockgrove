@@ -45,6 +45,7 @@
         "game_media_send",
         "game_media_bring",
         "game_media_delete",
+        "turn_media",
         "gazette",
         "shared_join",
         "shared_look",
@@ -84,6 +85,7 @@
         "enter_world",
         "invite_to_world",
         "shared_leave",
+        "shared_stand",
         "shared_sequence"
       ],
       "resultType": "complete",
@@ -429,6 +431,7 @@
         "game_media_send",
         "game_media_bring",
         "game_media_delete",
+        "turn_media",
         "gazette",
         "shared_join",
         "shared_look",
@@ -468,6 +471,7 @@
         "enter_world",
         "invite_to_world",
         "shared_leave",
+        "shared_stand",
         "shared_sequence"
       ]
     }
