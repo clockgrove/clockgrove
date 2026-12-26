@@ -2,7 +2,8 @@
 // test-seconds: 50
 // test-claim: Where time moves with play, an accepted act and a try that fails take their lengths, refusals, looks and talk take none, a wait ends at its time or at what the pack marks as rousing, and the record alone gives the clock.
 // test-reason: An act's length passes from the guest's tool through the owner's steps to the stored clock and back into the answer.
-import { decodeCanonicalNode } from "@clockgrove/contracts";
+import { computePayloadHash } from "@clockgrove/application";
+import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { visitorRequest } from "../../../packages/client/src/index.js";
 import { gold, guestScope, guestWorlds, pair, poster, scratch } from "./guest-shared-world.js";
@@ -205,7 +206,7 @@ it("moves time by each act's length and by nothing else", {
   expect(BigInt(seen.now)).toBe(seen.clock!.simulationAnchor);
   await sleeping;
 
-  // Two who act at once take turns: the second acts where the first one's time has taken the world.
+  // Both moves cost one interval. The second still happens at the new present.
   const other = (await call("enter_world", { invitation: mine.invitation })).value.token;
   const from = now;
   const goes = async (who: string): Promise<object> => {
@@ -213,13 +214,25 @@ it("moves time by each act's length and by nothing else", {
     return outcome.code === "world_command_conflict" ? goes(who) : outcome;
   };
   expect(await Promise.all([token, other].map(goes))).toMatchObject([done, done]);
-  await took(4 * MINUTE, "two at once");
+  await took(2 * MINUTE, "two at once");
   const turns = await truthOf(fixture as never)(
     `SELECT string_agg((simulation_time - ${from})::text, ',' ORDER BY partition_sequence)
      FROM clockgrove.events WHERE world_id = '${worldId}' AND event_type = 'VisitorTransition'
        AND payload ->> 'kind' = 'moved' AND simulation_time >= ${from}`,
   );
   expect(turns).toBe(`0,${2 * MINUTE}`);
+
+  // On the way back the second receipt shows elapsed time without either player's busy end.
+  await takes(2 * MINUTE, "shared_go", { token: other, exit: "south" }, done);
+  const receipt = (await send({ kind: "move", exit: "south" })) as {
+    events: { type: string; payload: { clockPolicy: unknown }; payloadHash: string }[];
+  };
+  await took(0, "return together");
+  const { shared, ...visible } = (await clockOf(worldId!)).clock;
+  expect(shared.busy).toHaveLength(2);
+  const change = receipt.events.find(({ type }) => type === "ClockPolicyChanged")!;
+  expect(change.payload.clockPolicy).toEqual(encodeCanonicalNode(visible));
+  expect(change.payloadHash).toBe(computePayloadHash(change.payload));
 
   // Nothing else moves this clock: not the town's control, and not the time that passes outside.
   const moved = await post(

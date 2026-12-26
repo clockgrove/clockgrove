@@ -678,6 +678,19 @@ function checkRelationshipPolicy(value: unknown, actorIds: ReadonlySet<string>, 
   }
 }
 
+function parseOpeningRun(manifest: Rec, epoch: bigint) {
+  if (!Object.hasOwn(manifest, "openingRun")) return undefined;
+  const path = "manifest.openingRun";
+  const { durationMs } = exact(manifest.openingRun, ["durationMs"], [], path);
+  if (typeof durationMs !== "bigint" || durationMs <= 0n || durationMs > MAX_SIM_TIME - epoch)
+    return fail(
+      "INVALID_CLOCK_POLICY",
+      `${path}.durationMs`,
+      "expected a positive bigint duration within remaining simulation time",
+    );
+  return { durationMs };
+}
+
 function parseClockPolicy(value: unknown, loc: string): ClockPolicy {
   const record = exact(
     value,
@@ -850,7 +863,7 @@ export async function validateWorldPackSource(
   const manifest = exact(
     top.manifest,
     MANIFEST_FIELDS,
-    ["cueBindings", "materialClasses", "facts", "elementClasses"],
+    ["cueBindings", "materialClasses", "facts", "elementClasses", "openingRun"],
     "manifest",
   );
   if (manifest.schemaVersion !== WORLD_PACK_SCHEMA_VERSION)
@@ -1293,6 +1306,7 @@ export async function validateWorldPackSource(
   const [clockPolicy] = clocks;
   if (clockPolicy === undefined)
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");
+  const openingRun = parseOpeningRun(manifest, clockPolicy.epoch);
   for (const seed of cognitive)
     if (!isRecord(decode(seed)))
       fail("MALFORMED_RESOURCE", seed.loc, "expected a cognitive seed record");
@@ -1641,6 +1655,7 @@ export async function validateWorldPackSource(
     assets: assets.sort((left, right) => compareText(left.id, right.id)),
     randomStreams,
     expectedSeedProjectionHash: expected,
+    ...(openingRun ? { openingRun } : {}),
     ...(structural ? { structuralRelationships: structural.catalog } : {}),
     clockPolicy,
     spaces: spaceEntries,
