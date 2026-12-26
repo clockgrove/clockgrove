@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { affectedTests, testPackages } from "../../scripts/ci/affected.mjs";
 import { assertCommitOnMain } from "../../scripts/ci/candidate-on-main.mjs";
 import { canonicalCommands } from "../../scripts/ci/canonical-commands.mjs";
@@ -49,6 +49,7 @@ import {
   nextRelease,
   registryPackageUrl,
   sameContents,
+  untilListed,
 } from "../../scripts/ci/npm-release.mjs";
 import {
   CALIBRATION_REFERENCE_MS,
@@ -113,6 +114,25 @@ it("npm releases raise the minor version only when contents beyond the stamped f
     expect(await sameContents(restamped, released, directory)).toBe(true);
     expect(await sameContents(changed, released, directory)).toBe(false);
   }));
+
+it("a release goes on waiting for npm to list its version after a dropped connection", async () => {
+  const listing = (versions) => async () => Response.json({ name: "clockgrove", versions });
+  const answers = [
+    async () => {
+      throw new TypeError("fetch failed");
+    },
+    async () => new Response(null, { status: 503 }),
+    listing({ "0.7.0": {} }),
+    listing({ "0.7.0": {}, "0.8.0": {} }),
+  ];
+  vi.stubGlobal("fetch", () => answers.shift()());
+  try {
+    await untilListed("clockgrove", "0.8.0", 1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect(answers).toHaveLength(0);
+});
 
 it("npm build stages a new world pin for a deploy-only change and none for docs", () =>
   inTemporary("clockgrove-deploy-release-", async (directory) => {
