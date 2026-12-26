@@ -1,0 +1,2 @@
+event shop.paid 1
+reducer shop.paid 1

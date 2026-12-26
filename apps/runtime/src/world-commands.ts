@@ -25,6 +25,7 @@ import {
   denyDecision,
   encodeCanonicalNode,
   executeEcologyControl,
+  executeGameDeadline,
   executeMediaWithdrawal,
   executeRuleCommand,
   executeStanceAnswer,
@@ -47,6 +48,7 @@ import {
   PartitionStateIntegrityError,
   type PartitionStateIntegrityReason,
   perceptionPolicyOf,
+  placeSpeedPercent,
   plainValue,
   READ_HOLDINGS,
   type RelationshipPolicy,
@@ -64,6 +66,7 @@ import {
   runtimeLogRecord,
   SET_PLACE_SPEED,
   type StanceAsked,
+  type TimelineClockPolicy,
   VISITOR_ANSWER,
   VISITOR_REFEREE,
   VISITOR_WRITE,
@@ -113,6 +116,7 @@ import {
   indexVisitorMap,
   isCharacterCommand,
   lookAsVisitor,
+  returnBody,
   STANCE_ANSWER,
   sensesOf,
   sha256Hex,
@@ -149,7 +153,9 @@ import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
   passedAtDesk,
+  readTimelineClockPolicy,
   requireVisitor,
+  visitorsWhoMay,
   type WorldActAnswer,
   type WorldActResource,
   withAtomicWorldCommands,
@@ -189,11 +195,12 @@ import {
   type RuntimeScope,
 } from "./types.js";
 import type { SpaceAdmissionGrant } from "./usage-admission.js";
-import type { SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
+import type { ActsRead, SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
 import {
   glancedThings,
   lookFields,
   type OwnerReads,
+  openActs,
   ownerReads,
   seenMap,
 } from "./visitor-looks/registered.js";
@@ -336,6 +343,7 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     command.type === "social.demonstrate" ||
     command.type === "actor.policy-propose" ||
     // A grower answers an offer and withdraws its own only through its own proposal.
+    command.type === "shop.pay" ||
     command.type === "trade.accept" ||
     command.type === "trade.decline" ||
     command.type === "trade.withdraw" ||
@@ -763,11 +771,18 @@ type ClockRun = Readonly<{
 /** The clock facts an alarm plan reads: the clock owner's row, or a place memory's. */
 type AlarmFacts = Pick<
   ClockOwnerState,
-  "policy" | "horizon" | "nextDueAt" | "continuation" | "simulationTime" | "previewStopped"
+  | "policy"
+  | "horizon"
+  | "gameDeadline"
+  | "nextDueAt"
+  | "continuation"
+  | "simulationTime"
+  | "previewStopped"
 >;
 
 /** An alarm's next time. */
 export interface AlarmPlan {
+  readonly gameDeadline?: bigint;
   readonly policyVersion: bigint;
   readonly nextAlarmAt: number | null;
   readonly previewStopped?: true;
@@ -779,6 +794,15 @@ export interface AlarmPlan {
 
 /** When the native alarm fires next, from the clock facts and the wall time. */
 function alarmPlanOf(owner: AlarmFacts, wallTime: bigint): AlarmPlan {
+  const plan = simulationAlarm(owner, wallTime);
+  const deadline = owner.gameDeadline;
+  if (!owner.policy.running || owner.previewStopped || owner.continuation || deadline == null)
+    return plan;
+  const at = Number(deadline < 8_640_000_000_000_000n ? deadline : 8_640_000_000_000_000n);
+  return { ...plan, gameDeadline: deadline, nextAlarmAt: Math.min(plan.nextAlarmAt ?? at, at) };
+}
+
+function simulationAlarm(owner: AlarmFacts, wallTime: bigint): AlarmPlan {
   const { policy, nextDueAt } = owner;
   // Where time moves with play, only what the last act left to live through is ever due: all of it,
   // also the stretch after its last deadline (`livePlayed`).
@@ -826,6 +850,48 @@ function alarmPlanOf(owner: AlarmFacts, wallTime: bigint): AlarmPlan {
 export function publicVisitor(personaId: string) {
   const guest = GUEST_PERSONA.exec(personaId)?.[1];
   return { id: personaId, name: guest ? `Guest ${guest}` : "A visitor", kind: "visitor" } as const;
+}
+
+/** The parts of a clock policy that change nothing a player should be told. */
+type UntoldClock =
+  | "schemaVersion"
+  | "version"
+  | "simulationAnchor"
+  | "wallAnchor"
+  | "catchUpCapMs"
+  | "forkPauseBoundMs"
+  | "wait"
+  | "slowestSpeedPercent"
+  | "slowed"
+  // A player is told their own of these, as `clockChanges`.
+  | "reports"
+  | "skip"
+  | "shared";
+
+/**
+ * How a world's time moves, as its players are told. Every field of the policy is told or listed as
+ * untold, so a new way for time to move does not compile until it is said here.
+ */
+function timeOf(policy: TimelineClockPolicy) {
+  const {
+    running,
+    simulationMillisecondsPerWallMillisecond: speed,
+    time,
+    pace,
+    ...untold
+  } = policy;
+  untold satisfies Record<Exclude<keyof typeof untold, UntoldClock>, never>;
+  // Only as a player acts, by the length of each act: no speed, as the wall moves nothing.
+  if (time === "play") return { moves: "play" as const, running };
+  return {
+    /** `own`: by itself, whether or not anyone acts. */
+    moves: "own" as const,
+    running,
+    /** The world's milliseconds in each real one. */
+    speed,
+    /** How much of that speed the player's own place runs at, while it has a pace of its own. */
+    ...(pace && { placeSpeedPercent: placeSpeedPercent(policy) }),
+  };
 }
 
 /** Where the visitor stands, and what they know. */
@@ -955,6 +1021,51 @@ export class PostgreSqlCommandOwner {
       ...(revision && {
         partitionRevision: (await this.reader.revision(authorization, scope)).toString(),
       }),
+    };
+  }
+
+  /**
+   * What every player is told of the world they are in: how its time moves, and the acts it has for
+   * them beside those a look lists. Someone who left is told too, and may do nothing. One whose body
+   * stepped out of the world is told what is open once they are back, as their next act brings them.
+   */
+  async visitorWorld(scope: RuntimeScope, context: TrustedExecutionContext) {
+    const { authorization, state, installed, visitor, watching } = await this.visitorRead(
+      scope,
+      context,
+    );
+    const policy = await withClientTransaction(this.client, { authorization }, () =>
+      readTimelineClockPolicy(this.client, visitor),
+    );
+    const { principalId } = authorization;
+    const self = { ...visitor, principalId };
+    const stored = state.document.state;
+    const steppedOut = visitorsOf(stored).body(self)?.steppedOut?.mode === "out";
+    const current = steppedOut ? returnBody(stored, self) : stored;
+    // More than one family may ask who is here, side by side: they share one read.
+    let here: ReturnType<ActsRead["visitors"]> | undefined;
+    const world: ActsRead = {
+      authorization,
+      installed,
+      state: current,
+      visitor,
+      roles: context.roles.map(String),
+      timed: policy.time === "play",
+      visitors: () => {
+        const placed = visitorsOf(current).all();
+        here ??= visitorsWhoMay(this.client, authorization, visitor, placed).then((able) =>
+          able.flatMap(({ spaceId, ...who }) => (spaceId ? [{ ...who, spaceId }] : [])),
+        );
+        return here;
+      },
+    };
+    return {
+      version: 1,
+      ...scope,
+      time: timeOf(policy),
+      // No act brings anyone back to a world its game's ending stopped.
+      ...(steppedOut && current.games?.over === undefined && { steppedOut }),
+      acts: watching ? [] : await openActs(world),
     };
   }
 
@@ -2632,6 +2743,34 @@ export class PostgreSqlCommandOwner {
       throw new WorldCatchingUpError();
   }
 
+  /** Run outside place batching after the alarm has re-read the committed clock. */
+  async expireGames(scope: RuntimeScope, owner: ClockOwnerState, ownerGeneration: bigint) {
+    const { authorization, gameDeadline } = owner;
+    if (gameDeadline == null) throw new TypeError("missing game deadline");
+    return executeGameDeadline(
+      {
+        authorization,
+        target: scope,
+        route: { partitionId: owner.partitionId, spaceId: scope.spaceId, streamId: owner.streamId },
+      },
+      owner.revision,
+      gameDeadline,
+      {
+        journal: new PostgreSqlWorldCommandJournal(
+          this.client,
+          this.notifier,
+          {},
+          undefined,
+          { routingEpoch: owner.routingEpoch, authorityEpoch: owner.routingEpoch },
+          owner.policy.version,
+          ownerGeneration,
+          this.metrics,
+        ),
+        ...this.behaviorPorts(authorization, scope),
+      },
+    );
+  }
+
   /** One due-work command under the owner's generation and policy version: what the alarm runs. */
   private dueWorkStep(
     owner: ClockOwnerState,
@@ -3149,7 +3288,7 @@ export class PostgreSqlCommandOwner {
             ? { ...plan, policyVersion: earliest.policyVersion }
             : earliest,
         );
-    const owner = await this.reader.clockOwner(scope, ownerGeneration);
+    const owner = await this.reader.clockOwner(scope, ownerGeneration, undefined, undefined, true);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
     read?.(owner);
     return alarmPlanOf(owner, wallTime);

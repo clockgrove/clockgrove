@@ -48,3 +48,10 @@ export function passesOrder(
 /** When the next step of an order falls due, from a partition's own orders. */
 export const nextStepAt = (orders: LivePartition["head"]["orders"] = []): bigint | null =>
   leastDue(orders.map(({ nextAt }) => nextAt));
+
+/** Wall milliseconds, independent of the simulation schedule. */
+export function gameDeadline(games: LivePartition["head"]["games"]): bigint | null {
+  return leastDue(
+    (games?.open ?? []).map(({ turn }) => (turn?.deadline ? BigInt(turn.deadline) : null)),
+  );
+}

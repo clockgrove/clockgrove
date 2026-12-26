@@ -1,5 +1,5 @@
 import { readVisitorPlot, type VisitorPlotQuery } from "../../visitor-plot.js";
-import type { LookFamily } from "../family.js";
+import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -13,6 +13,19 @@ declare module "../family.js" {
 
 export const plotsLookFamily: LookFamily<"plots"> = {
   id: "plots",
+  acts: ({ state }) =>
+    state.plots?.length
+      ? actsOf(
+          "plot-claim",
+          "plot-release",
+          "plot-allow",
+          "plot-water",
+          "plot-harvest",
+          "plot-clear",
+          "plot-plant",
+          "plot-fill",
+        )
+      : [],
   reads: {
     visitorPlot: ({ client, visitor, person, ...read }, query) =>
       readVisitorPlot(

@@ -29,7 +29,9 @@ effectiveAt}`, with optional `attributedTo`.
 - `validateUtilityPolicy` and `validateScriptedCognition` throw `UtilityValidationError` at
   `policy.utility...` or `state.scriptedCognition...`.
 - `scriptedCognitionDisagreement` names the first entry whose actor is unknown, retired or has no
-  needs, or whose target is not an active food holder, water holder or shelter.
+  needs, or whose target is not an active food holder, water holder or shelter. A seller's belief
+  may also target an active resource named by its [pricing rule](../../kernel/docs/prices.md)
+  when the actor, belief reference and input all match.
 - `scriptedAbout` leaves out entries about things that have gone: `withoutThing` and the joining of the
   stored record, which stays as it was at birth, both use it.
 - Entries for dead actors (`lifecycle.status: "dead"`) remain recorded but are skipped, never refusing a kernel call.

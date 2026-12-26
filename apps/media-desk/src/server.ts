@@ -383,9 +383,14 @@ export function createDeskServer(
     const gone = new AbortController();
     response.on("close", () => gone.abort());
     const asked = { answer: body.answer, world: body.world, before: body.before };
-    const made = alone
-      ? await plays.ambience(asked, gone.signal)
-      : await plays.play(passHolder, asked, gone.signal);
+    const made =
+      alone && body.memory !== undefined
+        ? Object.keys(body).length === 1
+          ? await plays.memory(body.memory, gone.signal)
+          : "invalid"
+        : alone
+          ? await plays.ambience(asked, gone.signal)
+          : await plays.play(passHolder, asked, gone.signal);
     if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
     if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });
     send(response, 200, made);

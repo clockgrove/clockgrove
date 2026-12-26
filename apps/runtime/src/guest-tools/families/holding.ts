@@ -18,7 +18,14 @@ export const holdingGuestFamily: GuestFamily<"holding"> = {
     actions: {
       show: { fields: ["pieceId", "personId"] },
       pass: { fields: ["pieceId", "personId"] },
-      play: { fields: ["pieceId"] },
+      play: {
+        fields: ["pieceId"],
+        // `play` is there the playing of a recording, as `shared_play` does it.
+        played: {
+          kind: "play-piece",
+          description: "Play a piece you hold unseen, for all here to know.",
+        },
+      },
     },
     description:
       "; or, with a piece in your look's `holding` that only you can see, show it to one person here (`pieceId`, `personId`), pass it to them, or play it for all here to know",

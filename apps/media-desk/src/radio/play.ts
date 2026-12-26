@@ -7,8 +7,10 @@ import type { Desk, PassHolder } from "../desk.js";
 import type { Look, LookRadio } from "../picture/look.js";
 import type { Mixer, MixLine, MixPart, PaintingShelf, SpokenLine } from "../ports.js";
 import { atOnce } from "./at-once.js";
+import { readMemory } from "./memory.js";
 import { placedSound, type ScriptLine, scriptOf } from "./script.js";
 import type { NoSound, SetSound, SoundSource } from "./set.js";
+import { silence } from "./set.js";
 import { type HeardTurn, readTurn, type TurnBody } from "./turn.js";
 
 /** The first words of every AI-made clip's answer and transcript. */
@@ -57,6 +59,7 @@ export type Ambience =
   | { readonly silent: true; readonly why?: "budget" };
 
 export interface Radio {
+  memory(body: unknown, signal: AbortSignal): Promise<Ambience | "invalid">;
   play(
     holder: PassHolder,
     body: TurnBody,
@@ -86,7 +89,7 @@ interface Want extends Pick<MixPart, "pan" | "direction"> {
   readonly name: string;
   readonly role: "bed" | "effect";
   readonly from: number | { readonly line: number };
-  readonly until?: { readonly line: number };
+  readonly until?: number | { readonly line: number };
   readonly distanceM?: number;
 }
 
@@ -467,6 +470,44 @@ export function createRadio(deps: RadioDeps): Radio {
       }
     },
 
+    async memory(body, signal) {
+      const account = readMemory(body);
+      if (!account) return "invalid";
+      const { wants, end } = account;
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)]);
+      try {
+        // Only the fixed set of effects is kept. Witness names and timings are caller supplied.
+        const found = await have(wants, deadline);
+        if (found === "budget") return { silent: true, why: "budget" };
+        if (found.had.length !== wants.length) return { silent: true };
+        const { parts, files } = await scene(mixer, found.had, [], { lead: 0, end }, deadline);
+        const last = Math.max(...wants.map((w) => w.until));
+        if (last < end) {
+          files.set("tail", silence(end - last));
+          parts.push({
+            id: "tail",
+            file: "tail",
+            role: "bed",
+            name: "Silence",
+            start: last,
+            distanceM: Math.min(...wants.map((w) => w.distanceM)),
+          });
+        }
+        const mixed = await mixer.mix(parts, files, { signal: deadline });
+        return {
+          silent: false,
+          ...(found.made && { madeBy: "ai" as const }),
+          type: mixed.mediaType,
+          audio: Buffer.from(mixed.bytes).toString("base64"),
+          transcript: [
+            ...(found.made ? [{ id: "label", start: 0, end: 0, name: AI_LABEL }] : []),
+            ...merged(mixed.transcript.filter((line) => line.id !== "tail")),
+          ],
+        };
+      } catch {
+        return { silent: true };
+      }
+    },
     async ambience(body, signal) {
       const turn = readTurn(body);
       if (typeof turn === "string") return turn;

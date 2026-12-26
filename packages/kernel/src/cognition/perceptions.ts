@@ -9,6 +9,7 @@ import {
   PERCEPTION_RECORDED_SCHEMA_VERSION,
   type PerceivedEvent,
   type PerceptionRecordedPayload,
+  soundBearing,
 } from "@clockgrove/contracts";
 import {
   type ElementChange,
@@ -35,8 +36,10 @@ import {
 } from "../perception/resolver.js";
 import { sha256Hex } from "../perception/sha256.js";
 import type { VisitorMap } from "../visitor/map.js";
+import { visitorSoundComesBy } from "../visitor/sounds.js";
 import {
   agreedTransfers,
+  audibleDeed,
   type DoneDeed,
   deedsOfEvent,
   installedDeedPolicy,
@@ -79,6 +82,7 @@ function outermost(entities: WorldState["entities"], id: string): string {
 /** A world's installed perception declaration. */
 // package-export
 export interface WorldPerceptionPolicy {
+  readonly soundMap?: Pick<VisitorMap, "spaces">;
   /** `<resource id>@<version>` of the installed policy resource. */
   readonly policyVersion: string;
   readonly coveredMap?: Pick<VisitorMap, "spaces">;
@@ -153,7 +157,7 @@ export function perceptionPolicyOf(
   return {
     ...(deeds === undefined ? {} : { deeds }),
     ...(behavior?.policy.ownership && { ownership: behavior.policy.ownership }),
-    ...(visitors && passageSenses(visitors)),
+    ...(visitors && { soundMap: { spaces: visitors.spaces }, ...passageSenses(visitors) }),
     ...(visitors?.spaces.some((room) => room.exits.some((exit) => exit.way?.covers)) && {
       coveredMap: { spaces: visitors.spaces },
     }),
@@ -566,6 +570,21 @@ export function perceiveWorldEvent(
     policy.knownSounds[observerId]!.includes(sounded);
   for (const reason of reasons) {
     const sense = reason.heardIn === undefined ? modality : "sound";
+    const effect =
+      sense === "sound" && first && audibleDeed(first.kind, reason.heardIn !== undefined);
+    const bearing =
+      effect && reason.heardIn && policy.soundMap
+        ? soundBearing(
+            visitorSoundComesBy(policy.soundMap, state.commons, reason.heardIn, spaceId, state),
+          )
+        : undefined;
+    // Decision: use the duration of a knock for a single impact.
+    const sound = effect && {
+      effect,
+      lengthMs: 2000,
+      distance: reason.heardIn === undefined ? 0 : 1,
+      ...(bearing && { bearing }),
+    };
     const whole = {
       spaceId,
       regionIds,
@@ -581,6 +600,7 @@ export function perceiveWorldEvent(
       },
       reason,
       modality: sense,
+      ...(sound && { sound }),
       resolverVersion,
       revision: state.revision,
       policyVersion: policy.policyVersion,
@@ -678,6 +698,7 @@ export function perceiveElements(
 /** One observer of a visitor's words or sound, with how it took them in and why it was there. */
 // package-export
 export interface SpeechObserver {
+  readonly sound?: PerceivedEvent["sound"];
   readonly observerId: string;
   readonly modality: "sound" | "sight";
   readonly reasonCode: AudienceInclusionReason;
@@ -716,7 +737,7 @@ export function perceiveRecordedSpeech(
     .filter(({ observerId }) => declared.has(observerId))
     .sort((left, right) => compareText(left.observerId, right.observerId));
   const { type = VISITOR_SPEECH_EVENT_TYPE } = source;
-  for (const { observerId, modality, reasonCode, faintlyIn } of observers) {
+  for (const { observerId, modality, reasonCode, faintlyIn, sound } of observers) {
     const draft = perceptionDraft({
       source: {
         eventId: source.eventId,
@@ -729,6 +750,7 @@ export function perceiveRecordedSpeech(
         detailLevel: faintlyIn === undefined ? "full" : "reduced",
       },
       modality,
+      ...(sound && { sound }),
       resolverVersion:
         type === VISITOR_SPEECH_EVENT_TYPE ? VISITOR_SPEECH_RESOLVER_VERSION : `${type}@1`,
       revision: state.revision,
@@ -800,6 +822,7 @@ export function cognitionTime(time: bigint): number {
 }
 
 function perceptionDraft(input: {
+  readonly sound?: PerceivedEvent["sound"];
   readonly source: {
     readonly eventId: string;
     readonly type: string;
@@ -831,6 +854,7 @@ function perceptionDraft(input: {
       : {
           simulationTime: cognitionTime(source.simulationTime),
           spaceId: perceived.spaceId,
+          ...(input.sound && { sound: input.sound }),
           regionIds: perceived.regionIds,
           ...(reason.detailLevel === "full" &&
             perceived.waterLevels?.length && { waterLevels: perceived.waterLevels }),

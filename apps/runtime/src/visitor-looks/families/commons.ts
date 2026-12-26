@@ -1,7 +1,7 @@
 import { commonsClaimsOf } from "@clockgrove/domain";
 import { commonsVisitorMap, isSightless, UNSEEN, visitorDark } from "@clockgrove/kernel";
 import { lapseNotice } from "@clockgrove/simulator";
-import type { LookFamily } from "../family.js";
+import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -30,6 +30,18 @@ declare module "../family.js" {
 
 export const commonsLookFamily: LookFamily<"commons"> = {
   id: "commons",
+  acts({ installed: { policy }, state, visitor: { personaId } }) {
+    if (!policy.commons) return [];
+    const mine = commonsClaimsOf(state, personaId).map(({ id }) => id);
+    return [
+      ...actsOf("claim", "make", "name", "propose"),
+      ...(mine.length > 0 ? actsOf("keep", "build") : []),
+      ...mine.flatMap((spaceId) =>
+        ["release", "describe", "share", "access"].map((kind) => ({ kind, spaceId })),
+      ),
+      ...(state.commons?.proposals ?? []).map(({ proposalId }) => ({ kind: "vote", proposalId })),
+    ];
+  },
   // Built rooms, their exits and closures, as this persona's moves read them.
   map: {
     order: 20,

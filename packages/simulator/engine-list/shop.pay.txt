@@ -1,0 +1,1 @@
+command shop.pay 1

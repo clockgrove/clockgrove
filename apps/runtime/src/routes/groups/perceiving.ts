@@ -1,6 +1,7 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type {
+  GuestReread,
   readGuestPerceptions,
   readVisitorPage,
   VisitorEventQuery,
@@ -23,11 +24,11 @@ declare module "../visitor-read.js" {
       context: TrustedContext,
       query: VisitorEventQuery,
     ): ReturnType<typeof readVisitorPage>;
-    /** A shared guest's perceptions since its last read (issue 1761). */
+    /** A shared guest's perceptions since its last read (issue 1761), or those it reads `again`. */
     guestPerceptions?(
       scope: RuntimeScope,
       context: TrustedContext,
-      eventIds?: readonly string[],
+      again?: GuestReread,
     ): ReturnType<typeof readGuestPerceptions>;
   }
 }
@@ -57,9 +58,9 @@ export const perceivingRoutes: RouteGroup<"perceiving"> = {
       handle: (server, request, note, right) =>
         visitorRead(server, request, note, right, {
           name: "guestPerceptions",
-          split: splitEventIds,
-          ask: async (read, scope, context, eventIds) => ({
-            answer: await read(scope, context, eventIds),
+          split: splitReread,
+          ask: async (read, scope, context, again) => ({
+            answer: await read(scope, context, again),
             ok: true,
           }),
         }),
@@ -67,11 +68,20 @@ export const perceivingRoutes: RouteGroup<"perceiving"> = {
   ],
 };
 
-function splitEventIds(body: unknown): { scope: unknown; query: string[] | undefined } {
-  if (typeof body !== "object" || body === null || !("eventIds" in body))
-    return { scope: body, query: undefined };
-  const { eventIds: ids, ...scope } = body;
-  if (!Array.isArray(ids) || !ids.length)
-    throw new ContractDecodeError("eventIds", "expected citations");
-  return { scope, query: ids.map((id) => decodeOpaqueId(id, "EventId", "eventIds")) };
+/** The most of a guest's latest perceptions one read gives; a decision of issue 2187. */
+const MAX_LATEST = 100;
+
+function splitReread(body: unknown): { scope: unknown; query: GuestReread | undefined } {
+  if (typeof body !== "object" || body === null) return { scope: body, query: undefined };
+  const { eventIds: ids, latest, ...scope } = body as Record<string, unknown>;
+  if (ids !== undefined) {
+    if (!Array.isArray(ids) || !ids.length || latest !== undefined)
+      throw new ContractDecodeError("eventIds", "expected citations");
+    const eventIds = ids.map((id) => decodeOpaqueId(id, "EventId", "eventIds"));
+    return { scope, query: { eventIds } };
+  }
+  if (latest === undefined) return { scope, query: undefined };
+  if (typeof latest !== "number" || !Number.isInteger(latest) || latest < 1 || latest > MAX_LATEST)
+    throw new ContractDecodeError("latest", `expected 1 to ${MAX_LATEST}`);
+  return { scope, query: { latest } };
 }

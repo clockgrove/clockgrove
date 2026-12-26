@@ -1,6 +1,6 @@
 import type { InstalledVisitorPolicy, RuntimeAuthorizationContext } from "@clockgrove/application";
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import type { VisitorIdentity, WorldState } from "@clockgrove/domain";
 import type { lookAsVisitor, VisitorMap, VisitorObserver } from "@clockgrove/kernel";
 import type {
   InstalledWorldResources,
@@ -110,6 +110,25 @@ export interface MapPart extends Ordered {
   see(map: VisitorMap, sight: MapSight): VisitorMap;
 }
 
+/** What tells which acts a world has for one visitor. */
+export interface ActsRead
+  extends Pick<SightedRead, "authorization" | "installed" | "state" | "visitor"> {
+  readonly roles: readonly string[];
+  /** Whether the world's time moves with play, so that a player may let it pass. */
+  readonly timed: boolean;
+  /** Everyone in the world who may still visit, each where they stand; read only when asked for. */
+  readonly visitors: () => Promise<readonly (VisitorIdentity & { readonly spaceId: SpaceId })[]>;
+}
+
+export interface OpenAct {
+  readonly kind: string;
+  readonly [field: string]: string;
+}
+
+/** Acts of these kinds, for the player to fill in. */
+export const actsOf = (...kinds: readonly string[]): readonly OpenAct[] =>
+  kinds.map((kind) => ({ kind }));
+
 /** What one family of visitor act adds to a look. */
 export interface LookFamily<K extends keyof LookFamilies = keyof LookFamilies> {
   readonly id: K;
@@ -117,6 +136,11 @@ export interface LookFamily<K extends keyof LookFamilies = keyof LookFamilies> {
   /** The things a look must be able to name wherever they are, besides those in view. */
   readonly glanced?: (standing: Standing) => readonly string[];
   readonly looks?: readonly LookPart[];
+  /**
+   * The acts of this family this world has for a visitor beside those a look lists, as `play_act`
+   * takes them: with the ids the world alone knows, and without what the player is to choose.
+   */
+  readonly acts?: (world: ActsRead) => readonly OpenAct[] | Promise<readonly OpenAct[]>;
   readonly reads?: {
     readonly [Name in keyof LookReads]?: LookReads[Name] extends (...asked: infer Asked) => infer A
       ? (read: SightedRead, ...asked: Asked) => A
