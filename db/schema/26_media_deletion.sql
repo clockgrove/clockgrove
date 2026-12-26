@@ -335,9 +335,10 @@ REVOKE ALL ON FUNCTION clockgrove.carried_lines(text[],boolean[],text[]) FROM PU
 -- places of the lines one of them added, there or in an earlier version that every version since has
 -- carried on. What the line says never counts. `added`: this version is such a run's own and adds
 -- some. A line that was taken out and later written anew is its new writer's. Versions an undo took back
--- (30_undo.sql) are among them, each followed on its own `stretch` from `made_at` `until` it went.
+-- (30_undo.sql) are among them, each followed on its own `stretch` from `made_at` `until` it went. `here`: the
+-- version is of that very stretch, and not only one that a version of it followed.
 CREATE FUNCTION clockgrove.document_lines_of(t text, runs text[])
-RETURNS TABLE(document text, stretch bigint, edition integer, lines text[], told integer[], added boolean, made_at timestamptz, until timestamptz)
+RETURNS TABLE(document text, stretch bigint, edition integer, lines text[], told integer[], added boolean, made_at timestamptz, until timestamptz, here boolean)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   written record;
@@ -349,7 +350,7 @@ DECLARE
 BEGIN
   FOR written IN
     SELECT v.document, v.stretch, v.version, v.content, coalesce(v.run_id = ANY (runs), false) AS own,
-           v.made_at, v.until, v.own AS here
+           v.made_at, v.until, v.own AS of_it
       FROM clockgrove.document_stretches(t, ARRAY(SELECT DISTINCT theirs.document_id FROM clockgrove.document_record AS theirs
         WHERE theirs.tenant_id = t AND theirs.run_id = ANY (runs))) AS v
      ORDER BY v.document, v.stretch, v.version
@@ -375,10 +376,7 @@ BEGIN
     END IF;
     told := ARRAY(SELECT places[m.at] FROM unnest(marked) WITH ORDINALITY AS m(is_told, at) WHERE m.is_told ORDER BY m.at);
     before := said;
-    -- One it only follows is told of on the stretch it is of.
-    IF written.here THEN
-      RETURN QUERY SELECT document, stretch, edition, lines, told, added, written.made_at, written.until;
-    END IF;
+    RETURN QUERY SELECT document, stretch, edition, lines, told, added, written.made_at, written.until, written.of_it;
   END LOOP;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.document_lines_of(text,text[]) FROM PUBLIC;
@@ -443,6 +441,8 @@ BEGIN
     ) AS all_of;
     IF btrim(cleaned, E' \t\r\n') = '' THEN cleaned := ''; END IF;
     before := kept || replaced;
+    -- One this stretch only follows is cleaned on its own.
+    CONTINUE WHEN NOT written.here;
     IF written.until <> 'infinity' THEN
       UPDATE clockgrove.taken_back_rows AS aside
          SET held = aside.held || jsonb_build_object('content', cleaned, 'byte_length', octet_length(cleaned),
@@ -482,7 +482,7 @@ BEGIN
   WHILE touched <> '{}' LOOP
     WITH carried AS (
       SELECT l.document, l.edition::text AS version, l.made_at, l.until FROM clockgrove.document_lines_of(t, touched) AS l
-       WHERE l.told <> '{}'
+       WHERE l.here AND l.told <> '{}'
     ), said AS (
       SELECT DISTINCT r.session_id, r.input_message_id || ':reply' AS message_id FROM clockgrove.agent_runs AS r
        WHERE r.tenant_id = t AND r.run_id = ANY (touched)

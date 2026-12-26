@@ -153,8 +153,8 @@ export const PINNED = new Map([
 // the relations such a function reaches is listed too.
 export const DYNAMIC = new Map([
   // Issue 2172: puts the rows of the stores `undo_stores()` names back to what `undo_images` holds.
-  ["clockgrove.take_back(jsonb,bool)", "245ed4a4624e51fc290463f748b52601"],
-  ["clockgrove.undo_stores()", "1642af735a93fede982b021dd6485ef3"],
+  ["clockgrove.take_back(jsonb,bool)", "751f13d75f50e4658864e0befb4258f7"],
+  ["clockgrove.undo_stores()", "d7005e5aa7c85bd690582197aebeacfc"],
 ]);
 
 // The functions a read's own WHERE, JOIN … ON or policy expression may call beside the rule.

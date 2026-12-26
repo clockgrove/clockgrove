@@ -101,8 +101,10 @@ within the stretch they were set aside in.
   `actor_activation_policies`, `actor_activations`.
 - Perceptions and feeds: `perception_cursors`.
 - Rule firings: `rule_firings`, `rule_pass_cursors`. A firing's id names the line, so the same firing on
-  the new one is another. A pass over rules or perceptions that an undo overtakes records nothing, and a
+  the new one is another. One made before the act whose command ran after it waits again under a new id, and its
+  command runs anew. A pass over rules or perceptions that an undo overtakes records nothing, and a
   firing set aside runs no command.
+- Guides shared and read in a Talk: `field_guide_operations`. A guide read in a Talk taken back teaches nothing.
 - Conversations: `conversation_sessions`. One the undo reaches into is closed with its words kept, and
   the next Talk starts afresh. An answer still coming to words that were taken back is never said: the
   Talk gets `reply: null`, and so does the same Talk sent again. A prompt put together before an undo is put
@@ -150,7 +152,7 @@ and writing again never crowds out what others left.
 `moderation_eval_label_settings`, `moderation_legal_holds`, `moderation_shadow`, `principal_sanctions`,
 `principal_sanction_journal`, `principal_sanction_statements`, `visitor_reviews`,
 `visitor_moderator_actions`, `visitor_moderation_settings`, `inspector_accesses`,
-`runtime_operator_actions`, `owner_placements`, `field_guide_operations`, `world_modes`, `clock_admissions`.
+`runtime_operator_actions`, `owner_placements`, `world_modes`, `clock_admissions`.
 
 **Stays: the world's birth and its previews.** `worlds`, `timelines`, `fork_manifests`, `changesets`,
 `compiled_policy_artifacts`, `authoring_workflows`, `preview_activity_receipts`,

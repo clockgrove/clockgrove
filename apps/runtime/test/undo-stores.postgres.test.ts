@@ -81,6 +81,8 @@ it("names what an undo does with every store of a world", async () => {
       ["actor_document_versions", diary(2, "read", "4"), 1],
       ["actor_document_versions", { ...diary(3, "after", "5"), content: "- read\n- after" }, 1],
       ["actor_document_versions", diary(4, "anew", "6"), 1],
+      // One undo took this back, and a later one the version it had replaced.
+      ["actor_document_versions", { ...diary(2, "read", "2"), document_id: "letter" }, 0],
     ];
     const others: [string, object, number?][] = [
       ["media_writings", { object_id: "brought.letter", words: "stays" }],
@@ -88,6 +90,7 @@ it("names what an undo does with every store of a world", async () => {
       ["consolidation_jobs", { result: { source: "episode-2" } }],
       ["actor_document_versions", diary(1, "before", "1"), 1],
       ["actor_document_versions", diary(2, "first", "2"), 0],
+      ["actor_document_versions", { ...diary(1, "before", "1"), document_id: "letter" }, 1],
     ];
     await sql(`DELETE FROM clockgrove.taken_back_rows WHERE timeline_id = 'timeline-a';
       INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line, taken_back_at)
@@ -114,7 +117,7 @@ it("names what an undo does with every store of a world", async () => {
     const left = await sql(`SELECT json_agg(json_build_array(store, held) ORDER BY entry_id)
       FROM clockgrove.taken_back_rows WHERE timeline_id = 'timeline-a'`);
     // A change set says who wrote and when, not what.
-    const cleaned = ["- before", "- before\n- after", "- anew"];
+    const cleaned = ["- before", "- before\n- after", "- anew", "- before"];
     expect(JSON.parse(left)).toMatchObject(
       [
         ...aside.filter(([store]) => store === "document_change_sets"),
@@ -263,6 +266,27 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
           principal_id, call_id, capability_id, grant_id, policy_version, arguments_hash, reserved_microusd, disposition)
         SELECT ${at}, 'space-a', id, id, 'keeper', 'principal-a', id, 'read', 'grant', 'policy', repeat('a', 64), 1, 'started'
           FROM unnest(ARRAY['done', 'reserved', 'never']) AS id`);
+    // What a character read of a guide in a Talk, and rule firings that wait for their commands.
+    const read = (id: string) =>
+      bare(`INSERT INTO clockgrove.artifact_references SELECT (jsonb_populate_record(a, '{"artifact_id": "${id}"}')).*
+          FROM clockgrove.artifact_references a WHERE tenant_id = 'tenant-a' LIMIT 1`).then(() =>
+        sql(`INSERT INTO clockgrove.field_guide_operations VALUES ('tenant-a', 'reading', '${id}', '${id}', '{}', 'principal-a', '${id}', '{}', '', '{}',
+          '{"grantEventId": "${id}", "sequence": 1}')`),
+      );
+    const firing = (n: string) =>
+      bare(`INSERT INTO clockgrove.rule_firings (tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id, rule_version,
+            trigger_command_id, simulation_time, depth, trigger, evidence, intent, command_id, disposition, principal_id)
+          VALUES (${at}, 'partition-a', 'rule-firing:${n.repeat(64)}', 'rule', 1, 'command-a', 1, 1, '{}', '{"evaluation": "{}"}', '{}',
+            'trusted:rule:${n.repeat(64)}', 'pending', 'system:world:world-a')`);
+    const refused = (n: string) =>
+      bare(`INSERT INTO clockgrove.command_receipts (tenant_id, command_id, request_hash, command_bytes, target_address, status,
+            provenance, attribution, action_id, correlation_id, expected, authority_decision_id, committed_at)
+          VALUES ('tenant-a', 'trusted:rule:${n.repeat(64)}', '', '', '{}', 'rejected', 'attributed', '{}', '', '', '{}', '${n}', statement_timestamp())`);
+    await bare(`INSERT INTO clockgrove.conversation_sessions (tenant_id, world_id, timeline_id, partition_id, space_id, session_id, actor_id, voice_mode)
+      VALUES (${at}, 'partition-a', 'space-a', 'reading', 'keeper', 'cognitive')`);
+    await read("read-before");
+    for (const n of ["a", "b"]) await firing(n);
+    await refused("a");
     await attempt("done");
     await delivered("told-before");
     await waiting("before", "principal-a2");
@@ -273,6 +297,8 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
     await sql(
       "UPDATE clockgrove.partition_state_rows SET value = '[1]' WHERE timeline_id = 'timeline-a'",
     );
+    await read("read-since");
+    await refused("b");
     await attempt("reserved");
     await delivered("told-since");
     await waiting("since", "principal-a2");
@@ -299,5 +325,21 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
       await sql(`SELECT string_agg(command_id || ' ' || coalesce(refusal ->> 'code', 'waits'), ', ' ORDER BY place)
         FROM clockgrove.waiting_acts WHERE timeline_id = 'timeline-a'`),
     ).toBe("before waits, since taken-back");
+    // The next command teaches the character the first guide alone.
+    const readings =
+      await sql(`SET app.tenant_id = 'tenant-a'; SET app.principal_id = 'system:world:world-a';
+      SELECT string_agg(command_id, ' ') FROM clockgrove.field_guide_readings(${at}, 'partition-a', 100)`);
+    expect(readings.split("\n").at(-1)).toBe("read-before");
+    // The firing whose command was refused before the act keeps that answer; the other is asked anew.
+    const firings = (
+      await sql(`SELECT string_agg(concat_ws(' ', firing_id, command_id, r.status), ' ' ORDER BY r.status)
+        FROM clockgrove.rule_firings f LEFT JOIN clockgrove.command_receipts r USING (tenant_id, command_id)
+        WHERE f.timeline_id = 'timeline-a' AND disposition = 'pending' AND rule_id = 'rule'`)
+    ).split(" ");
+    const [early = "", , , anew = ""] = firings;
+    const command = (id: string) => id.replace("rule-firing:", "trusted:rule:");
+    expect(early).toBe(`rule-firing:${"a".repeat(64)}`);
+    expect(anew).not.toBe(`rule-firing:${"b".repeat(64)}`);
+    expect(firings).toEqual([early, command(early), "rejected", anew, command(anew)]);
   });
 }, 60_000);

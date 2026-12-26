@@ -178,7 +178,7 @@ LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
       'actor_beliefs', 'actor_relationships', 'consolidation_jobs', 'consolidation_wake_inputs',
       'actor_activation_policies', 'actor_activations', 'graph_nodes', 'graph_edges', 'graph_evidence', 'graph_claims',
       'graph_proposals', 'graph_proposal_decisions', 'perception_cursors', 'rule_firings', 'rule_pass_cursors',
-      'media_writings', 'conversation_sessions']) WITH ORDINALITY AS named(store, place)
+      'media_writings', 'field_guide_operations', 'conversation_sessions']) WITH ORDINALITY AS named(store, place)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.undo_stores() FROM PUBLIC;
 
@@ -202,6 +202,13 @@ BEGIN
              (SELECT jsonb_object_agg(k, to_jsonb(c) -> k) FROM unnest(TG_ARGV) AS k), CASE TG_OP WHEN 'INSERT' THEN NULL ELSE to_jsonb(c) END
         FROM changed AS c JOIN clockgrove.actor_processes AS p USING (tenant_id, process_id)
         JOIN clockgrove.undo_lines AS l ON (l.tenant_id, l.timeline_id) = (p.tenant_id, p.timeline_id) RETURNING tenant_id, timeline_id)
+    SELECT array_agg(DISTINCT tenant_id || '/' || timeline_id) INTO lines FROM kept;
+  ELSIF TG_TABLE_NAME = 'field_guide_operations' THEN
+    WITH kept AS (INSERT INTO clockgrove.undo_images (tenant_id, timeline_id, store, row_key, was)
+      SELECT l.tenant_id, l.timeline_id, TG_TABLE_NAME,
+             (SELECT jsonb_object_agg(k, to_jsonb(c) -> k) FROM unnest(TG_ARGV) AS k), CASE TG_OP WHEN 'INSERT' THEN NULL ELSE to_jsonb(c) END
+        FROM changed AS c JOIN clockgrove.conversation_sessions AS s USING (tenant_id, session_id)
+        JOIN clockgrove.undo_lines AS l ON (l.tenant_id, l.timeline_id) = (s.tenant_id, s.timeline_id) RETURNING tenant_id, timeline_id)
     SELECT array_agg(DISTINCT tenant_id || '/' || timeline_id) INTO lines FROM kept;
   ELSE
     WITH kept AS (INSERT INTO clockgrove.undo_images (tenant_id, timeline_id, store, row_key, was)
@@ -417,6 +424,12 @@ CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.media_writings REFERENCIN
   WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'writing_id');
 CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.media_writings REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
   WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'writing_id');
+CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.field_guide_operations REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'session_id', 'message_id', 'proposal_artifact_id');
+CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.field_guide_operations REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'session_id', 'message_id', 'proposal_artifact_id');
+CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.field_guide_operations REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'session_id', 'message_id', 'proposal_artifact_id');
 CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.conversation_sessions REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
   WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'session_id');
 CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.conversation_sessions REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
@@ -729,6 +742,40 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.may_undo(text,text,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.may_undo(text,text,boolean) TO clockgrove_runtime;
 
+-- A firing that waits again though its command was decided after the point: that receipt is of the line left
+-- behind. The firing is set aside with it, and waits under an id of its own, so that its command runs anew. One
+-- whose command was decided before the point keeps its receipt, and is settled from it.
+CREATE FUNCTION clockgrove.renew_firings(t text, tl text, since timestamptz, went bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE
+  firing clockgrove.rule_firings;
+  was jsonb;
+  anew text;
+BEGIN
+  FOR firing IN SELECT f.* FROM clockgrove.rule_firings f JOIN clockgrove.command_receipts r ON (r.tenant_id, r.command_id) = (f.tenant_id, f.command_id)
+     WHERE (f.tenant_id, f.timeline_id, f.disposition) = (t, tl, 'pending')
+       AND CASE WHEN r.status = 'committed' AND r.canonical_event_ids <> '{}' THEN EXISTS (
+           SELECT FROM clockgrove.journal_events e JOIN clockgrove.taken_back gone USING (tenant_id, timeline_id, partition_id)
+            WHERE (e.tenant_id, e.timeline_id, e.command_id) = (t, tl, f.command_id)
+              AND e.partition_sequence > gone.after_sequence AND e.partition_sequence <= gone.through_sequence)
+         -- One that changed nothing left no event to go by.
+         ELSE r.status IN ('committed', 'rejected') AND r.committed_at >= since END LOOP
+    was := to_jsonb(firing);
+    anew := encode(sha256(convert_to(firing.firing_id || '/line/' || went, 'UTF8')), 'hex');
+    DELETE FROM clockgrove.rule_firings f WHERE (f.tenant_id, f.firing_id) = (t, firing.firing_id);
+    INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line)
+      VALUES (t, firing.world_id, tl, 'rule_firings', was, went - 1);
+    -- An undo to an earlier point finds the firing as it was.
+    INSERT INTO clockgrove.undo_images (tenant_id, timeline_id, store, row_key, was)
+      VALUES (t, tl, 'rule_firings', jsonb_build_object('tenant_id', t, 'firing_id', firing.firing_id), was),
+             (t, tl, 'rule_firings', jsonb_build_object('tenant_id', t, 'firing_id', 'rule-firing:' || anew), NULL);
+    firing.firing_id := 'rule-firing:' || anew;
+    firing.command_id := 'trusted:rule:' || anew;
+    INSERT INTO clockgrove.rule_firings SELECT firing.*;
+  END LOOP;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.renew_firings(text,text,timestamptz,bigint) FROM PUBLIC;
+
 -- Restores the world of the open command to just before its caller's last act, or says why not:
 -- `refused` is a code, and `waiting` names the players who have yet to agree. The caller then writes
 -- the undo as an event. `p_action` is the act's: undo, undo-agree or undo-decline; `p_running`, whether
@@ -871,7 +918,7 @@ BEGIN
         INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line)
         SELECT $1, $2, $3, %1$L, gone.held, $4 FROM gone WHERE %3$L', held.store, matching,
         held.store IN ('cognitive_events', 'actor_documents', 'actor_document_versions', 'document_change_sets', 'actor_policy_bindings',
-          'consolidation_jobs', 'rule_firings', 'media_writings'), held.store = 'partition_schedules') USING t, line.world_id, tl, line.line, changed;
+          'consolidation_jobs', 'rule_firings', 'media_writings', 'field_guide_operations'), held.store = 'partition_schedules') USING t, line.world_id, tl, line.line, changed;
       CONTINUE;
     END IF;
     SELECT string_agg(quote_ident(a.attname), ', ' ORDER BY a.attnum), string_agg('made.' || quote_ident(a.attname), ', ' ORDER BY a.attnum),
@@ -902,6 +949,7 @@ BEGIN
   DELETE FROM clockgrove.undo_images i WHERE (i.tenant_id, i.timeline_id) = (t, tl)
     AND (i.xid = point.xid OR NOT pg_visible_in_snapshot(i.xid, point.seen));
   UPDATE clockgrove.undo_lines l SET line = l.line + 1 WHERE (l.tenant_id, l.timeline_id) = (t, tl) RETURNING l.line INTO went;
+  PERFORM clockgrove.renew_firings(t, tl, point.acted_at, went);
   PERFORM set_config('app.taking_back', '', true);
 
   SELECT * INTO STRICT state FROM clockgrove.partition_states s WHERE (s.tenant_id, s.timeline_id, s.partition_id) = (t, tl, part);

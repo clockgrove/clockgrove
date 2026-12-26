@@ -644,14 +644,16 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         `SELECT event_id, actor_id, actor_sequence::text, event_type, schema_version,
                 simulation_time::text, privacy_class, payload, payload_hash
            FROM clockgrove.cognitive_events AS evidence
-          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4 AND command_id=$5
+          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
+            AND command_id=(SELECT job.command_id FROM clockgrove.consolidation_jobs AS job
+              WHERE job.tenant_id=$1 AND job.consolidation_id=$5)
           ORDER BY evidence.actor_sequence LIMIT $6`,
         [
           job.tenantId,
           job.worldId,
           job.timelineId,
           job.actorId,
-          `${TRUSTED_ID_PREFIX}consolidation:${job.consolidationId}`,
+          job.consolidationId,
           (job.committedEventIds?.length ?? 0) + 2,
         ],
       );
@@ -1051,7 +1053,9 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
         .filter((draft) => draft.type !== "ConsolidationRecorded")
         .map((draft) => draft.eventId as string)
         .sort();
-      const commandId = `${TRUSTED_ID_PREFIX}consolidation:${job.consolidationId}`;
+      // A job that an undo put back commits again, under another ID: the first commit keeps its receipt.
+      const line = await readLine(this.client, job);
+      const commandId = `${TRUSTED_ID_PREFIX}consolidation:${job.consolidationId}${line.slice(job.timelineId.length)}`;
       const decisionId = await this.recordDecision(job, principalId, commandId, revised);
       for (const draft of drafts) {
         await this.client.query(

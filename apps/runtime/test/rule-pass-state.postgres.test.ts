@@ -3,16 +3,18 @@
 // test-claim: Each post-commit rule pass starts from the state the owner's last pass reached, so a
 //   day's passes read that day's events, not the history, and replays when another writer moved the
 //   cursor past that state. A pass over a world without rules keeps following the world, and one goes on
-//   past whatever an undo took back. An undo while a pass works leaves it nothing to record or to run.
+//   past whatever an undo took back. An undo while a pass works leaves it nothing to record or to run, and
+//   a firing that waited since before the act runs again.
 
 import {
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
+  type RuleFiringCommand,
   RuleFiringTakenBackError,
   replayToSequence,
   worldStateHash,
 } from "@clockgrove/application";
-import { decodeOpaqueId, decodeRuleFiringId } from "@clockgrove/contracts";
+import { decodeOpaqueId, decodeRuleFiringId, encodeCanonicalNode } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
@@ -24,6 +26,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 
 import { type RulePassState, recordCommittedRuleFirings } from "../src/rule-firings.js";
+import type { RuntimeScope } from "../src/types.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
@@ -201,6 +204,52 @@ it.skipIf(parent)("starts each rule pass from the state the last one reached", a
     expect(await head()).toBe(last);
     await passes(last);
     expect(await cursor()).toBe(last);
+    // One that waited since before the act runs its command anew when the first run went back with the act.
+    const at = `timeline_id = '${scope.timelineId}'`;
+    const waiting = `rule-firing:${"b".repeat(64)}`;
+    const intent = {
+      commandType: "world.weather.set",
+      command: encodeCanonicalNode({ schemaVersion: 2, rainIntensity: 1234 }),
+    };
+    await owner.sql(`INSERT INTO clockgrove.rule_firings (tenant_id, world_id, timeline_id, partition_id, firing_id, rule_id, rule_version,
+        trigger_command_id, simulation_time, depth, trigger, evidence, intent, command_id, disposition, principal_id)
+      VALUES ('${scope.tenantId}', '${scope.worldId}', '${scope.timelineId}', '${partitionId}', '${waiting}', 'fixture.waiting', 1,
+        'undone-day', 1, 1, '{}', '{"evaluation": "{}"}', '${JSON.stringify(intent)}', 'trusted:rule:${"b".repeat(64)}', 'pending',
+        'system:world:${scope.worldId}')`);
+    await owner.submit(advanceCommand(owner.world, "act-day", start + 10_000n, null));
+    let undos = 0;
+    await owner.withSqlClient(async (client) => {
+      const by = {
+        submit: (space: RuntimeScope, firing: RuleFiringCommand) =>
+          new PostgreSqlCommandOwner(client).submitRule(space, firing),
+        beforeSettle: async () => {
+          if (undos++ > 0) return;
+          const [tenantId, principalId] = (
+            await owner.sql(`SELECT tenant_id || ' ' || principal_id FROM clockgrove.undo_points
+              WHERE ${at} AND command_id = 'act-day'`)
+          ).split(" ");
+          const opened = { tenantId, timelineId: scope.timelineId, route: { partitionId } };
+          await owner.sql(`SET app.tenant_id = '${tenantId}'; SET app.principal_id = '${principalId}';
+            SET app.journal_command = '${JSON.stringify({ ...opened, commandId: "undo" })}';
+            SELECT clockgrove.take_back('{"kind": "undo"}', false)`);
+        },
+      };
+      const pass = async () =>
+        recordCommittedRuleFirings(
+          client,
+          new PostgreSqlArtifactStore(client),
+          { scope, partitionSequence: await head() },
+          by,
+        );
+      expect(await pass()).toEqual({ continue: true });
+      while ((await pass()).continue);
+    });
+    expect(undos).toBeGreaterThan(1);
+    expect(
+      await owner.sql(`SELECT string_agg((f.firing_id <> '${waiting}') || ' ' || f.disposition, ' ')
+        FROM clockgrove.rule_firings f JOIN clockgrove.events e USING (tenant_id, command_id)
+        WHERE f.rule_id = 'fixture.waiting' AND e.event_type = 'weather.changed'`),
+    ).toBe("true committed");
     // Each day's passes read the day's events plus the same fixed rows, whatever the history.
     expect(new Set(pastOwnEvents).size).toBe(1);
     expect(afterOtherWriter).toBeGreaterThan(pastOwnEvents[0]!);

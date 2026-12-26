@@ -28,9 +28,9 @@ const MOVES_ON: Readonly<Record<string, string>> = {
   perception_cursors: "covered_sequence,updated_at",
 };
 const REVISION = /\["revision", \["bigint", "\d+"\]\]/gu;
-/** Digests, minted IDs, the name a guest's ID gives them, the wall clock, and where in the record a thing stands. */
+/** Digests, minted IDs (with the line of work done again), the name a guest's ID gives them, the wall clock, and where in the record a thing stands. */
 const MINTED =
-  /membership-(?:guest-)?[0-9a-f]{16}|[a-z]+(?:id)?[_-][0-9a-f]{16,64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{64}|Guest [0-9a-f]{6}|\d{4}-\d\d-\d\dT[\d:.]+[+-]\d\d:\d\d|(?<=evision": )\d+|(?<=wick\.village:)\d+(?=:)/gu;
+  /membership-(?:guest-)?[0-9a-f]{16}|[a-z]+(?:id)?[_-][0-9a-f]{16,64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{64}(?:\/line\/\d+)?|Guest [0-9a-f]{6}|\d{4}-\d\d-\d\dT[\d:.]+[+-]\d\d:\d\d|(?<=evision": )\d+|(?<=wick\.village:)\d+(?=:)/gu;
 
 const LIE = "I came on it like that.";
 const DONE = "We are done with that.";
@@ -182,7 +182,9 @@ async function restoredRows(sql: (query: string) => Promise<string>) {
           ? `world_id = '${worldId}'`
           : store === "actor_process_segments"
             ? `process_id IN (SELECT process_id FROM clockgrove.actor_processes WHERE timeline_id = '${timelineId}')`
-            : `timeline_id = '${timelineId}'`;
+            : store === "field_guide_operations"
+              ? `session_id IN (SELECT session_id FROM clockgrove.conversation_sessions WHERE timeline_id = '${timelineId}')`
+              : `timeline_id = '${timelineId}'`;
       return `SELECT '${store} ' || (to_jsonb(x) - '{${MOVES_ON[store] ?? ""}}'::text[])::text FROM clockgrove.${store} x WHERE ${of}`;
     });
     // What passes and what is said is perceived after it is done; many other acts nobody perceives.

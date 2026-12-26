@@ -3223,7 +3223,10 @@ BEGIN
  PERFORM 1 FROM clockgrove.conversation_sessions session
  WHERE (session.tenant_id,session.world_id,session.timeline_id,session.session_id,session.actor_id)=(t,w,tl,s,a)
    AND session.state IN ('active','archived') FOR NO KEY UPDATE;
- IF NOT FOUND OR NOT clockgrove.runtime_actor_memory_reader(t,w,tl,a) THEN
+ IF NOT FOUND OR NOT clockgrove.runtime_actor_memory_reader(t,w,tl,a)
+   -- An undo ended it, and holds the same locks: what a turn there still does belongs to the line left behind.
+   OR EXISTS (SELECT 1 FROM clockgrove.taken_back_rows gone WHERE (gone.tenant_id,gone.timeline_id,gone.store)=(t,tl,'conversation_sessions')
+     AND gone.held->>'session_id'=s) THEN
    RETURN jsonb_build_object('refused','conversation_not_active');
  END IF;
  -- KEY SHARE remains compatible with recordCommand's cancellation fence.

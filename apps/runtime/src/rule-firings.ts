@@ -282,6 +282,7 @@ export async function recordCommittedRuleFirings(
   };
 
   let space: RuntimeScope | undefined;
+  /** Runs a firing's command and settles it; what the pass answers when it can't go on from there. */
   const run = async (firing: RuleFiringCommand) => {
     if (space === undefined) {
       const spaceId = await store.spaceOf(authorization, scope);
@@ -290,14 +291,17 @@ export async function recordCommittedRuleFirings(
     }
     try {
       const decided = await owner.submit(space, firing);
-      await settle(firing.firingId, decided.outcome === "rejected", decided.value);
-      return true;
+      return await settle(firing.firingId, decided.outcome === "rejected", decided.value);
     } catch (error) {
       // The undo's own commit brings the next pass, which starts from the world gone back to.
-      if (error instanceof RuleFiringTakenBackError) return false;
+      if (error instanceof RuleFiringTakenBackError) return { continue: false };
       throw error;
     }
   };
+  /**
+   * A firing no longer pending was settled by another pass, or an undo took its command back and it
+   * waits again under another ID. The pass starts over, so that what waits runs in its order.
+   */
   const settle = async (firingId: string, rejected: boolean, value: unknown) => {
     await owner.beforeSettle?.();
     const stored = value as {
@@ -305,13 +309,14 @@ export async function recordCommittedRuleFirings(
       readonly reasonCode?: unknown;
     } | null;
     const reason = String(stored?.refusal?.code ?? stored?.reasonCode ?? "refused");
-    await store.settle(
+    const settled = await store.settle(
       authorization,
       tenantId,
       firingId,
       rejected ? "refused" : "committed",
       rejected ? reason : null,
     );
+    return settled ? undefined : { continue: true };
   };
   // A pending firing's command may have been decided before its pass stopped: its receipt, found by
   // the request ID the firing ID derives, settles it without a second submission.
@@ -321,11 +326,12 @@ export async function recordCommittedRuleFirings(
   for (const pending of pendingPage) {
     const receipt = await store.receipt(authorization, tenantId, pending.commandId);
     if (receipt !== undefined) {
-      await settle(pending.firingId, receipt.status === "rejected", receipt.result);
+      const over = await settle(pending.firingId, receipt.status === "rejected", receipt.result);
+      if (over) return over;
       continue;
     }
     const intent = pending.intent as { commandType: string; command: unknown };
-    const ran = await run({
+    const over = await run({
       firingId: decodeRuleFiringId(pending.firingId),
       triggerCommandId: decodeOpaqueId(pending.triggerCommandId, "CommandId"),
       commandType: intent.commandType,
@@ -334,7 +340,7 @@ export async function recordCommittedRuleFirings(
         perceived: causeOf(pending.trigger.perceived as Record<string, unknown>),
       }),
     });
-    if (!ran) return { continue: false };
+    if (over) return over;
   }
   if (pendingPage.length === RULE_PASS_PENDING) return { continue: true };
 
@@ -750,7 +756,10 @@ export async function recordCommittedRuleFirings(
   );
   if (recorded === "moved") return { continue: false };
   reach({ packHash, state: after, ...(perception && { perception }) });
-  for (const firing of emitting) if (!(await run(firing))) return { continue: false };
+  for (const firing of emitting) {
+    const over = await run(firing);
+    if (over) return over;
+  }
   return { continue: through < to || heldGroup !== undefined };
 }
 
