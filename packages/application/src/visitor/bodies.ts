@@ -8,12 +8,14 @@ import {
 import {
   applyHoldingFact,
   applyOwnershipPass,
+  applySealedFact,
   assignedStartOf,
   createWorldState,
   DomainValidationError,
   decodeHoldingFact,
   type Holder,
   type OwnershipPass,
+  sealedFactOf,
   type VisitorIdentity,
   type WorldState,
   withPrivateHoldings,
@@ -93,6 +95,8 @@ export const holdingFacts = (state: WorldState, payload: unknown) =>
       if (!next) throw new PartitionStateIntegrityError("malformed-document");
       return next;
     }
+    const sealed = sealedFactOf(payload);
+    if (sealed) return createWorldState({ ...state, games: applySealedFact(state.games, sealed) });
     return createWorldState(
       withPrivateHoldings(
         state,

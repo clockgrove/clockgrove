@@ -9,6 +9,7 @@ import {
   orderPlace,
   personaHolder,
   sameHolder,
+  samePerson,
   type ThingWant,
   taskBodies,
   underWay,
@@ -277,6 +278,20 @@ export function visitorsJudged(
     .filter((one) => act === "carry" || !isActor(one))
     .flatMap((one) => (one.kind === "persona" ? using(one.personaId) : []))
     .filter(({ spaceId }) => spaceId !== null);
+}
+
+/** Those in play whose sealed orders the world's own command may settle, each by their own rights. */
+export function roundPlayers(
+  { type }: Pick<JournalExecuteRequest["command"], "type">,
+  { games, visitors = [] }: Pick<WorldState, "games" | "visitors">,
+): readonly VisitorBody[] {
+  const waiting =
+    type === "world.game-deadline" ? (games?.open.filter(({ turn }) => turn?.waits) ?? []) : [];
+  return visitors.filter(
+    (body) =>
+      body.spaceId !== null &&
+      waiting.some(({ turn }) => turn!.seats.some((one) => samePerson(one, body))),
+  );
 }
 
 /**

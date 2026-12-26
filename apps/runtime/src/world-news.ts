@@ -48,8 +48,9 @@ export function worldNewsRules(policies: readonly unknown[], forOne: boolean): W
   const policy = visitorPolicyOf(policies);
   return {
     turns:
-      policy?.games?.some((game) => game.turns?.phases.some((phase) => phase.rule === "ordered")) ??
-      false,
+      policy?.games?.some((game) =>
+        game.turns?.phases.some(({ rule }) => rule === "ordered" || rule === "sealed"),
+      ) ?? false,
     others: policy !== undefined && !forOne && (policy.maximumPlayers ?? Infinity) > 1,
     residents: policies.some((value) => residents.safeParse(value).success),
     lapses:

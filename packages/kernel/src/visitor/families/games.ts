@@ -1,10 +1,8 @@
 import {
   ABANDONED,
   type AccountEvidence,
-  AGREED,
   applyGameFact,
   entityIsActive,
-  GAVE_UP,
   type GameCondition,
   type GameDeclaration,
   type GameEnding,
@@ -24,6 +22,7 @@ import {
   type OpenGame,
   type PrivateHoldings,
   personOf,
+  roundClosed,
   samePerson,
   type WorldEntity,
 } from "@clockgrove/domain";
@@ -31,9 +30,14 @@ import {
   type CharacterChoice,
   characterSeat,
   type GameMove,
+  leaveRound,
+  quitting,
+  settleMoves,
   settleTurn,
   turnView,
+  unfinished,
 } from "../game-turns.js";
+import { closeLateRound, lastRound } from "../sealed-rounds.js";
 
 export type { GameMove } from "../game-turns.js";
 
@@ -79,6 +83,8 @@ export interface GameWorld {
   readonly holdings?: PrivateHoldings;
   readonly chooseCharacter?: CharacterChoice;
   readonly moves?: readonly GameMove[];
+  /** The moves are a settled round's orders: each is settled before the next, as if sent alone. */
+  readonly inOrder?: boolean;
   readonly present?: (who: GamePerson) => boolean;
   readonly departed?: (who: GamePerson, space: string) => boolean;
   readonly wallTime?: () => bigint;
@@ -240,6 +246,18 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
         tried.result === condition.result
       );
     }
+    case "chosen":
+      return (
+        game.chosen?.some(
+          ({ phase, results }) =>
+            phase === condition.phase &&
+            results.some(
+              ({ option, by }) =>
+                (condition.option === undefined || option === condition.option) &&
+                (by === undefined || samePerson(by, player) !== (condition.who === "another")),
+            ),
+        ) === true
+      );
     case "all":
       return condition.of.every((one) => holdsFor(one, world, playing));
     case "any":
@@ -255,6 +273,7 @@ const plays = (game: OpenGame, person: GamePerson) =>
 const deserted = (game: OpenGame, visitors: GameWorld["visitors"]) =>
   !game.sides &&
   !game.turn?.holder &&
+  !game.turn?.waits &&
   !stillPlaying(game).some((player) => visitors.some((visitor) => samePerson(visitor, player)));
 /** Whether one more player is enough of them for play to begin. */
 const beginsWithOneMore = (game: GameDeclaration, open: OpenGame) =>
@@ -331,6 +350,10 @@ export function decideGame(
   const { gameId } = action;
   const open = games?.open.find((game) => game.gameId === gameId);
   const game = declared?.find(({ id }) => id === open?.game);
+  const over = "round" in action && games?.ended.find((one) => one.gameId === gameId);
+  // How a game ended is for whoever was in it (`gamesView`).
+  if (over && over.players.some((one) => samePerson(one, person)))
+    return no("round-closed", `That game has ended. ${over.says}`);
   if (!open || !game) return no("unknown-game", "There is no such game being played.");
   const full = open.players.length >= game.players.max;
   if (action.kind === "game-join") {
@@ -384,13 +407,6 @@ export function decideGame(
     return no("game-full", "This game has no room for another player.");
   return { ok: true, fact: { action: "game-invite", ...person, gameId, invited } };
 }
-
-const unfinished = (game: GameDeclaration): GameOutcome => ({
-  name: "Abandoned",
-  says: `${game.name} was left unfinished.`,
-  result: "neither",
-  others: "neither",
-});
 
 /** The table with this key, wherever it is kept; `undefined` when nobody has added to one. */
 export type FindTable = (key: string) => GameTable | undefined;
@@ -450,13 +466,16 @@ export function settleGames(
       score: player.score + (named(player) ? points : 0),
       result: player.status === "gave-up" ? game.givingUp.result : named(player) ? result : others,
     }));
-    // An act can both finish a turn and win. Nobody is up in a game that ended.
+    // An act can both finish a turn and win, or settle a round and win. Nobody is up in a game that ended.
     const index = facts.findIndex(
-      (fact) => fact.action === "game-turn" && fact.gameId === open.gameId && fact.beginsTurn,
+      (fact) =>
+        fact.action === "game-turn" &&
+        fact.gameId === open.gameId &&
+        (fact.beginsTurn || fact.news),
     );
     const last = facts[index];
     if (last?.action === "game-turn") {
-      const { beginsTurn: _notice, ...progress } = last;
+      const { beginsTurn: _notice, news: _news, to: _to, ...progress } = last;
       facts[index] = progress;
     }
     const table =
@@ -570,55 +589,51 @@ export function settleGames(
           begins: beginsWithOneMore(game, current()),
         });
       }
+    closeLateRound(current(), world.wallTime, record);
+    const moves = world.moves?.filter((move) => move.gameId === gameId) ?? [];
+    // Whoever left between two of the moves leaves in their place among them, if any are settled below.
+    const inPlace = !roundClosed(current()) && current().since !== undefined;
+    const went = (who: GamePerson) => moves.some((move) => move.leaves && samePerson(move, who));
+    if (!inPlace)
+      for (const player of stillPlaying(current()).filter(went))
+        record({ action: "game-give-up", gameId, ...personOf(player) });
     if (game.turns?.leaveOnExit && game.space && world.departed)
       for (const player of stillPlaying(current()))
         if (
-          character(player)
+          !went(player) &&
+          (character(player)
             ? world.thing(player.personaId)?.spaceId !== game.space
-            : world.departed(player, game.space)
+            : world.departed(player, game.space))
         )
           record({ action: "game-give-up", gameId, ...personOf(player) });
+    leaveRound(current(), moves, record);
     for (const option of gameOptions) option.settle?.(game, current(), world.time, actor, record);
-    const { since, players } = current();
-    // One that started with the world waits for whoever comes.
-    if (!players.length) {
-      if (current().sides && !current().invited.length)
-        end(game, current(), ABANDONED, unfinished(game), () => false);
-      continue;
-    }
-    const playing = stillPlaying(current());
-    if (!current().sides && playing.length < (since === undefined ? 1 : game.players.min)) {
-      end(game, current(), GAVE_UP, game.givingUp, ({ status }) => status === "gave-up");
-      continue;
-    }
-    // A clock tick must never play an unattended table against itself.
-    if (characters.length && playing.every(character)) {
-      end(game, current(), ABANDONED, unfinished(game), () => false);
-      continue;
-    }
-    if (playing.every(({ agrees }) => agrees)) {
-      end(game, current(), AGREED, game.agreeing, () => true);
-      continue;
-    }
-    if (since === undefined) continue;
+    // What a closed round holds is settled first, though its players have left or agreed to stop since.
+    if (roundClosed(current())) continue;
+    const quit = () => {
+      const how = quitting(game, current());
+      if (how) end(game, current(), how.ending, how.outcome, how.named);
+      return how !== undefined || !current().players.length;
+    };
+    if (quit() || current().since === undefined) continue;
     if (game.turns) {
-      const earned = settleTurn(
-        game,
-        current(),
-        world.moves ?? [],
-        (who) => character(who) || (world.present?.(who) ?? true),
+      const turning = [
+        (who: GamePerson) => character(who) || (world.present?.(who) ?? true),
         world.wallTime,
         record,
-        (player) => !gameActRefusal(game, current(), player, world, dealtPieces, "game-agree"),
+        (player: GamePlayer) =>
+          !gameActRefusal(game, current(), player, world, dealtPieces, "game-agree"),
         world.chooseCharacter,
-      );
+      ] as const;
+      const earned =
+        world.inOrder && moves.length
+          ? settleMoves(game, current(), moves, world.time, ...turning)
+          : settleTurn(game, current(), moves, ...turning);
       if (earned && mayStop && declared.length === 1 && game.start.on === "world")
         world.earnRound?.(earned);
     }
-    if (characters.length && stillPlaying(current()).every(({ agrees }) => agrees)) {
-      end(game, current(), AGREED, game.agreeing, () => true);
-      continue;
-    }
+    // A character may have agreed to stop, or a player left between two of the moves.
+    if (game.turns && quit()) continue;
     const holding = (condition: GameCondition) => {
       const open = current();
       const dealt = asksForPiece(condition);
@@ -634,7 +649,7 @@ export function settleGames(
           record({ action: "game-points", ...personOf(player), gameId, points: id, worth });
     for (const ending of game.endings) {
       const named = holding(ending.when);
-      if (named.length < (ending.who === "all" ? playing.length : 1)) continue;
+      if (named.length < (ending.who === "all" ? stillPlaying(current()).length : 1)) continue;
       end(
         game,
         current(),
@@ -777,6 +792,23 @@ export function gamesView(
     scores: scores.map(named),
     complete,
   });
+  // An account entry has room for so much: what a round came to is told whole here, after the end too.
+  const rounds = (game: Pick<OpenGame, "told" | "chosen">) => {
+    const last = lastRound(game, person);
+    return {
+      ...(last && { lastRound: last }),
+      ...(game.chosen?.length && {
+        chosen: game.chosen.map(({ phase, round, results }) => ({
+          phase,
+          round,
+          results: results.map(({ by, ...result }) => ({
+            ...result,
+            ...(by && { by: { id: by.personaId, name: nameOf(by.personaId), you: is(by) } }),
+          })),
+        })),
+      }),
+    };
+  };
   const known = (id: string) => declared.find((game) => game.id === id);
   const opened = (games?.open ?? []).flatMap((open) => {
     const game = known(open.game);
@@ -818,6 +850,7 @@ export function gamesView(
             })),
           }),
           turn: turnView(game, open, person, nameOf),
+          ...rounds(open),
           ...(game.question && {
             question: game.question.map(({ ask, answer }) => ({ ask, answer })),
             ...(open.accountHeld !== undefined && { accountHeld: open.accountHeld }),
@@ -856,7 +889,7 @@ export function gamesView(
       }),
     ended: (games?.ended ?? [])
       .filter(({ players }) => players.some(is))
-      .map(({ gameId, game, ending, name, says, players, table, at }) => ({
+      .map(({ gameId, game, ending, name, says, players, table, at, ...kept }) => ({
         id: gameId,
         game: { id: game, name: known(game)?.name ?? game },
         ending,
@@ -864,6 +897,7 @@ export function gamesView(
         says,
         at: at.toString(),
         players: players.map(named),
+        ...rounds(kept),
         ...(table && { table: tabled(table) }),
       })),
     invitations: opened

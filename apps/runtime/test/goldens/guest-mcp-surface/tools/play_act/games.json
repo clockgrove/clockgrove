@@ -1,6 +1,6 @@
 {
   "order": 50,
-  "description": "; or play a game (`play_games` lists them): start one (`game`), invite someone here to it (`gameId`, `personaId`), choose a side for either with optional `sideId`, join one you were invited to, pass your turn, use a listed `startId` to choose a start when starting or joining, give it up, or agree to stop, which ends it once everyone playing has agreed",
+  "description": "; or play a game (`play_games` lists them): start one (`game`), invite someone here to it (`gameId`, `personaId`), choose a side for either with optional `sideId`, join one you were invited to, pass your turn, use a listed `startId` to choose a start when starting or joining, give it up, or agree to stop, which ends it once everyone playing has agreed. Where its `turn` is a sealed round, nobody else learns what you give until everyone's settles together: give or change your orders with `game-orders` (`round`, and `orders` in the order you want them done, each an act this round takes as `{type, payload}`, such as `{type: \"visitor.move\", payload: {exit}}`; an empty list says you are done), your vote, bid or pick with `game-choose` (`option`: its id, or your bid in digits), or take it back with `game-withdraw`",
   "acts": [
     {
       "type": "object",
@@ -128,6 +128,102 @@
       "required": [
         "kind",
         "gameId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "game-orders"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "round": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "orders": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "minLength": 1
+              },
+              "payload": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "gameId",
+        "round",
+        "orders"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "game-choose"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "round": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "option": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "gameId",
+        "round",
+        "option"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "game-withdraw"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "round": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "kind",
+        "gameId",
+        "round"
       ],
       "additionalProperties": false
     }

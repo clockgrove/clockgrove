@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 20
-// test-claim: A private world takes its town's running clock, and one nobody visited catches up to the very events and state of one that lived through the same time; only a private world's clock may rest, and one that moves with play wakes itself for any time still to be lived through.
+// test-claim: A private world takes its town's running clock, and one nobody visited catches up to the very events and state of one that lived through the same time; only a private world's clock may rest, which it does in a sealed round but not in an ordered turn someone waits to be told of, and one that moves with play wakes itself for any time still to be lived through.
 import {
   decodeClockCommand,
   encodeCanonicalNode,
@@ -8,7 +8,9 @@ import {
 } from "@clockgrove/application";
 import { type PostgreSqlClient, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { roundsWait } from "../src/world-news-kinds.js";
 import {
   fingerprint,
   openTown,
@@ -22,6 +24,7 @@ import {
   commandRequest,
   holdCluster,
   type ProvisionedPartition,
+  packWorld,
   testWorld,
   truthOf,
   withClient,
@@ -130,6 +133,77 @@ it("lets only a private world nobody has been in for an hour rest", async () => 
     expect(await owner.unattended(played)).toBeNull();
   });
 }, 60_000);
+
+it("rests while each game with turns waits on a sealed round, and not for an ordered turn", async () => {
+  const sealed = {
+    ...{ id: "night", rule: "sealed", from: "everyone", conflicts: "none", missing: "hold" },
+    ...{ orders: { most: 1, kinds: ["move"] }, lengthMs: 1, deadlineMs: 1, advance: false },
+  };
+  const phases = [sealed, { id: "talk", rule: "ordered", end: { count: 1 } }];
+  const when = { is: "elapsed", ms: 1_000_000_000 };
+  const game = {
+    ...{ id: "valleys", name: "Valleys", about: "Orders, then talk.", start: { on: "world" } },
+    players: { min: 1, max: 2 },
+    turns: { acts: ["move"], pieces: ["beacon.lamp"], leaveOnExit: false, phases },
+    endings: [{ id: "late", name: "Late", how: "Wait.", says: "Late.", when, result: "neither" }],
+  };
+  const source = await lighthouseSource((policy) => ({ ...policy, games: [game] }));
+  const world = (await packWorld(source as never)) as Awaited<ReturnType<typeof testWorld>>;
+  const truth = truthOf(cluster.fixture);
+  await withClient(cluster.fixture.environment, async (client: PostgreSqlClient) => {
+    const born = await start(client, packBirth(world), "rounds", "person-4");
+    const played = scopeOf(await partitionOf(cluster.fixture, world, born));
+    const at = `'${played.tenantId}', '${born.worldId}', '${born.timelineId}', 'person-4'`;
+    await truth(
+      `SET session_replication_role = replica;
+       UPDATE clockgrove_birth.kept_worlds SET played_at = now() - interval '61 minutes'
+        WHERE world_id = '${born.worldId}';
+       UPDATE clockgrove.authority_decisions SET decided_at = now() - interval '61 minutes'
+        WHERE world_id = '${born.worldId}';
+       INSERT INTO clockgrove.member_news VALUES (${at}, 1, '{"on":true,"kinds":["turn"],"limit":3}');
+       INSERT INTO clockgrove.member_news_places (tenant_id, world_id, timeline_id, principal_id, space_id, looked_through)
+        VALUES (${at}, '${played.spaceId}', 0)`,
+    );
+    const owner = new PostgreSqlCommandOwner(client);
+    const rests = async (turns: object[]) => {
+      const open = turns.map((turn) => ({ game: "valleys", turn }));
+      const document = JSON.stringify(
+        encodeCanonicalNode({ header: { state: { games: { open } } } }),
+      );
+      await truth(
+        `SET session_replication_role = replica;
+         UPDATE clockgrove.partition_states SET document = '${document}' WHERE world_id = '${born.worldId}'`,
+      );
+      return owner.unattended(played);
+    };
+    const [round, talk] = [{ phase: "night", waits: true }, { phase: "talk" }];
+    expect(await rests([])).toBe(false);
+    expect(await rests([talk])).toBe(false);
+    expect(await rests([round, talk])).toBe(false);
+    expect(await rests([round])).toBe(true);
+    // Other news that time brings keeps it awake in a round too.
+    await truth(
+      `SET session_replication_role = replica;
+       UPDATE clockgrove.member_news SET agreement = jsonb_set(agreement, '{kinds}', '["turn","claim"]')
+        WHERE world_id = '${born.worldId}'`,
+    );
+    expect(await rests([round])).toBe(false);
+  });
+}, 60_000);
+
+it("stays awake for a sealed round that the world itself may open", () => {
+  const phases = [{ id: "night", rule: "sealed" }];
+  const declared = (start: object) => [{ id: "storm", start, turns: { phases } }] as never;
+  const weather = { on: "event", type: "weather.transitioned" };
+  expect(roundsWait(declared(weather), [])).toBe(false);
+  expect(
+    roundsWait(declared(weather), [
+      { game: "storm", turn: { phase: "night", waits: true } } as never,
+    ]),
+  ).toBe(true);
+  // Players alone start this one, and whoever does is there.
+  expect(roundsWait(declared({ on: "players" }), [])).toBe(true);
+});
 
 it("wakes a world whose time moves with play for all an act left to live through", async () => {
   const world = await testWorld();

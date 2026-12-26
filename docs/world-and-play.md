@@ -66,7 +66,7 @@ give them a meaning of their own: `pnpm check` refuses a document under `docs/` 
 This page says what the words mean, for new work to be built to. The contracts below say what runs
 today. [Games](../packages/domain/docs/games.md) have players, endings and scores. A clock that
 [moves with play](protocols/time-with-play.md) is built for private worlds. Skipping ahead when several
-players share one, and a game's own turn rule, are not built yet in the living world.
+players share one is not built yet in the living world.
 
 The private-game engine in `packages/simulator` is being retired. Add nothing to it.
 

@@ -1,4 +1,9 @@
-import type { GameHintLevel } from "@clockgrove/domain";
+import {
+  type GameDeclaration,
+  type GameHintLevel,
+  gamePhase,
+  type OpenGame,
+} from "@clockgrove/domain";
 import {
   decideGame,
   forgottenTables,
@@ -31,6 +36,25 @@ declare module "../family.js" {
   }
 }
 
+/** What a player may do about the sealed round that is open; what they give is theirs to choose. */
+function roundActs(game: GameDeclaration | undefined, open: OpenGame) {
+  const phase = game && gamePhase(game, open);
+  const { round } = open.turn ?? {};
+  if (phase?.rule !== "sealed" || !round) return [];
+  const at = { gameId: open.gameId, round };
+  const { choose } = phase;
+  return [
+    choose
+      ? {
+          ...at,
+          kind: "game-choose" as const,
+          option: choose.by === "bid" ? "0" : choose.options[0]!.id,
+        }
+      : { ...at, kind: "game-orders" as const, orders: [] },
+    { ...at, kind: "game-withdraw" as const },
+  ];
+}
+
 export const gamesLookFamily: LookFamily<"games"> = {
   id: "games",
   // Only what the rules of the games would let this player do now, in the world as it stands.
@@ -58,6 +82,9 @@ export const gamesLookFamily: LookFamily<"games"> = {
           ...(["game-pass", "game-give-up", "game-agree"] as const).flatMap((kind) =>
             may({ kind, gameId }) ? [{ kind, gameId }] : [],
           ),
+          ...roundActs(game, open)
+            .filter(may)
+            .map(({ kind, round }) => ({ kind, gameId, round })),
           // Whom to invite is the player's to choose, when there is anyone they could.
           ...(here.some(({ personaId }) => may({ kind: "game-invite", gameId, personaId }))
             ? [{ kind: "game-invite", gameId }]

@@ -25,7 +25,7 @@ describe("an act's length", () => {
   it("is nothing for talk, orders, close looks, a game's acts and undo, and the pack's where it says so", () => {
     const free = VISITOR_ACT_KINDS.filter((kind) => visitorActLength({}, kind) === 0);
     expect(free).toEqual(
-      "answer ask decline detain draw-card emote examine game-account game-agree game-give-up game-invite game-join game-pass game-start hear join keep lay leave listen order own-keep own-release pass play-piece plot-release question release reply say show sound stand touch undo undo-agree undo-decline whisper withdraw"
+      "answer ask decline detain draw-card emote examine game-account game-agree game-choose game-give-up game-invite game-join game-orders game-pass game-start game-withdraw hear join keep lay leave listen order own-keep own-release pass play-piece plot-release question release reply say show sound stand touch undo undo-agree undo-decline whisper withdraw"
         .split(" ")
         .sort(),
     );
@@ -35,7 +35,7 @@ describe("an act's length", () => {
     expect(visitorActLength({ actLengths: { join: 5 } }, "join")).toBe(5);
     const always = VISITOR_ACT_KINDS.filter((kind) => !TIMED_ACT_KINDS.includes(kind));
     expect(always).toEqual(
-      "answer ask detain draw-card emote examine game-account game-agree game-give-up game-invite game-join game-pass game-start hear lay listen order pass play-piece question reply say show sound touch undo undo-agree undo-decline whisper".split(
+      "answer ask detain draw-card emote examine game-account game-agree game-choose game-give-up game-invite game-join game-orders game-pass game-start game-withdraw hear lay listen order pass play-piece question reply say show sound touch undo undo-agree undo-decline whisper".split(
         " ",
       ),
     );

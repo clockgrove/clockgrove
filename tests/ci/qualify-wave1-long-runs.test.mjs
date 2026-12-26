@@ -1,6 +1,7 @@
 // Per-PR proof of the Wave 1 long-run qualifier on short horizons: the same documents, cut to hours
 // and days, run on Node and workerd through the qualifier, and each invariant check refuses a bundle
 // that breaks it. The 30-day and one-year runs themselves belong to the qualification workflow.
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -75,6 +76,14 @@ beforeAll(async () => {
 }, 120_000);
 afterAll(async () => {
   if (directory) await rm(directory, { recursive: true, force: true });
+});
+
+it("loads in plain Node, as the nightly job starts it", () => {
+  const script = path.join(root, "scripts/ci/qualify-wave1-long-runs.mjs");
+  const { stderr } = spawnSync(process.execPath, [script, "--no-such-option"], {
+    encoding: "utf8",
+  });
+  expect(stderr).toContain("unknown argument --no-such-option");
 });
 
 it("short horizons pass every observable check with identical Node and workerd bundles", async () => {

@@ -56,6 +56,7 @@ import {
   RuleFiringTakenBackError,
   readsPossessions,
   recordMetric,
+  roundPlayers,
   standingIn,
   stateRowChanges,
   UtilityPrepared,
@@ -801,6 +802,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             const { state } = locked.document;
             const led = [
               ...standing,
+              ...roundPlayers(request.command, state),
               ...visitorsJudged(request.command, state.lifts, visitorsOf(state)),
             ];
             visiting = {

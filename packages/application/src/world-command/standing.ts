@@ -8,28 +8,21 @@ import {
   visitorKey,
   type WorldBehaviorPack,
 } from "@clockgrove/domain";
-import {
-  firstRousing,
-  followBinding,
-  sensesOf,
-  standingResponse,
-  visitorsOf,
-} from "@clockgrove/kernel";
+import { firstRousing, followBinding, standingResponse, visitorsOf } from "@clockgrove/kernel";
 import { decodeCanonicalNode } from "../canonical-node.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash } from "../journal-verification.js";
-import { plainValue, scheduleChanges } from "../partition-state.js";
+import { plainValue } from "../partition-state.js";
 import type { ActPerception } from "../visitor/act.js";
 import { visitorOf } from "../visitor/bodies.js";
 import { VISITOR_HEARING, VISITOR_TRANSITION } from "../visitor/events.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import { isRecord } from "../visitor/reading.js";
-import { familiesOf } from "../visitor/registered.js";
 import { decodeVisitorTransition } from "../visitor/transitions.js";
 import { decodeWorldContinuation, encodeWorldContinuation } from "../world-continuation.js";
-import { appendControl, worldReactionDispatches } from "./record.js";
+import { actFor, attributedTo, withActs } from "./acting.js";
+import { appendControl } from "./record.js";
 import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
-import { runVisit } from "./visit.js";
 
 function semantic(event: JournalEventDraft) {
   const { payload } = event;
@@ -98,6 +91,7 @@ export function withStanding(
     (body) => body.standing && "instruction" in body.standing,
   );
   if (!active?.length) return step;
+  const acting = { request, locked, behavior, installed, perception, wallTime };
   let after = step.after;
   let state = step.state;
   const events = [...step.events];
@@ -205,15 +199,7 @@ export function withStanding(
       if (response.ended !== undefined) endings.set(cause, { cause, ended: response.ended, by });
       continue;
     }
-    const attribution = {
-      principalId,
-      worldMembershipId,
-      personaId,
-      effectiveActorId: personaId,
-      immediateCauseId: cause,
-      causalRootActionId: request.command.attribution.causalRootActionId,
-    };
-    const attributed = { ...request, command: { ...request.command, attribution } };
+    const attributed = attributedTo(request, body, cause);
     const end = (ended: string) =>
       appendControl(
         attributed,
@@ -231,47 +217,12 @@ export function withStanding(
       if (response.ended !== undefined) return end(response.ended);
       if (!roles || borneBy(after.state, personaHolder(personaId), spaceId))
         return end("You cannot do that now.");
-      const { type, payload } = response;
-      const family = familiesOf(type)[0]!;
-      const decide = family.decode({ type, payload, installed, personaId });
-      if (!decide) throw new TypeError("invalid standing response");
-      // The live membership supplies the acting roles, never the leader's or the clock's.
-      const acting = {
-        ...attributed,
-        command: {
-          ...attributed.command,
-          type,
-          payload,
-          expected: { partitionRevision: after.state.revision },
-        },
-      };
-      const listeners = (locked.visitorListeners ?? []).flatMap((v) => {
-        const here = visitors.body(v)?.spaceId;
-        return here ? [{ ...v, spaceId: here }] : [];
+      const result = actFor(acting, after, events.length, {
+        body: { ...body, spaceId },
+        roles,
+        act: response,
+        cause,
       });
-      const result = runVisit(
-        {
-          admitted: { family, decide },
-          installed,
-          ...(wallTime && { wallTime }),
-          referee: undefined,
-        },
-        acting,
-        {
-          ...locked,
-          document: after,
-          visitorAnchor: spaceId,
-          visitorListeners: listeners,
-          holdings: { possessions: visitors.held(), presentPersonas: [] },
-        },
-        { ...attribution, authorityDecisionId: request.authorityDecision.authorityDecisionId },
-        behavior,
-        after.state,
-        sensesOf(visitors, body),
-        perception,
-        visitors.shared(),
-        { visitor: body, offset: events.length, roles },
-      );
       if (result.outcome === "rejected") return end("You cannot do that now.");
       return result;
     };
@@ -305,36 +256,5 @@ export function withStanding(
       }),
     };
   if (events.length === step.events.length) return step;
-  const startingThings = new Map(
-    // A thing stands as it did before the first of the command's acts to touch it.
-    [step, ...responses].reverse().flatMap((act) => [...(act.startingThings ?? [])]),
-  );
-  return {
-    ...step,
-    after,
-    state,
-    events,
-    gameMoves: [step, ...responses].flatMap((one) => one.gameMoves ?? []),
-    privateResponses,
-    // A command has one dispatch, whichever of its acts the world reacts to, and it counts them all.
-    ...([step, ...responses].some((act) => act.dispatches?.length) && {
-      dispatches: worldReactionDispatches(request, events),
-    }),
-    ...(startingThings.size > 0 && { startingThings }),
-    schedules: scheduleChanges(locked.schedules, state.schedules),
-    // The step's own perceptions end before the responses, so the pass reads them all from the journal.
-    ...(perception && responses.some((act) => act.perceptions) && { perceptions: perception }),
-    stableResult: {
-      ...(step.stableResult as object),
-      stateHash: state.stateHash,
-      revision: state.revision.toString(),
-    },
-    ...(state.revision !== step.state.revision && {
-      projectionDelta: {
-        fromRevision: locked.revision.toString(),
-        ...(step.projectionDelta as object),
-        toRevision: state.revision.toString(),
-      },
-    }),
-  };
+  return withActs(acting, step, responses, { after, state, events, privateResponses });
 }

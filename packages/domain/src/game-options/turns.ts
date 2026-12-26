@@ -1,4 +1,5 @@
 // game-order: after space
+// game-order: before lifecycle
 import { z } from "zod";
 import {
   count,
@@ -15,6 +16,7 @@ import {
   samePerson,
 } from "../game-option.js";
 import type { GameDeclaration, OpenGame } from "../games.js";
+import { readSealed, roundClosed, type SealedRules } from "./sealed.js";
 
 const replies = ["game-pass", "game-agree"] as const;
 type Reply = (typeof replies)[number];
@@ -46,6 +48,13 @@ type Phase = { readonly id: string } & (
       readonly advance: boolean;
       readonly end?: TurnEnd;
     }
+  | ({
+      /** A together phase whose orders nobody else learns until they all settle at once. */
+      readonly rule: "sealed";
+      readonly lengthMs: number;
+      readonly deadlineMs?: number;
+      readonly advance: boolean;
+    } & SealedRules)
 );
 
 const progress = z.strictObject({
@@ -54,15 +63,24 @@ const progress = z.strictObject({
   spentMs: count,
   done: z.boolean(),
 });
+const wall = z.string().regex(/^[0-9]+$/u);
 const turn = z.strictObject({
   phase: id,
   holder: z.strictObject(personFields).optional(),
+  /** In a sealed round, everyone it asks, in the order they joined, each done once they gave theirs. */
   seats: z.array(progress).max(MAX_GAME_PLAYERS),
-  deadline: z
-    .string()
-    .regex(/^[0-9]+$/u)
-    .optional(),
+  deadline: wall.optional(),
+  /** The number of the game's latest sealed round. */
+  round: count.min(1).optional(),
+  /** That round is open, or closed and not yet settled. */
+  waits: z.literal(true).optional(),
+  /** Why it closed. */
+  closed: z.enum(["everyone", "time"]).optional(),
+  /** When whoever still owes orders is reminded, until they have been. */
+  remindAt: wall.optional(),
 });
+// package-export
+export type GameTurn = z.infer<typeof turn>;
 declare module "../game-option.js" {
   interface GameOptionActs {
     pass: { readonly kind: "game-pass"; readonly gameId: string };
@@ -78,6 +96,9 @@ declare module "../games.js" {
       readonly action: "game-turn";
       readonly beginsTurn?: true;
       readonly turn: z.infer<typeof turn>;
+      /** What accounts say of a sealed round: it opened, its reminder is due, or it now asks `to` too. */
+      readonly news?: "opened" | "reminder" | "asked";
+      readonly to?: readonly GamePerson[];
     };
   }
   interface GameDeclaration {
@@ -111,6 +132,7 @@ function readPhases(input: GameInput, value: unknown, acts: readonly string[], m
       "free",
       "ordered",
       "together",
+      "sealed",
     ]);
     const common = ["id", "rule"];
     if (rule === "ordered") {
@@ -130,10 +152,18 @@ function readPhases(input: GameInput, value: unknown, acts: readonly string[], m
         }),
       };
     }
+    const shared = [...common, "lengthMs", "advance"];
     const row =
       rule === "free"
         ? record(raw, field, common, ["end"])
-        : record(raw, field, [...common, "lengthMs", "waitFor", "advance"], ["deadlineMs", "end"]);
+        : rule === "together"
+          ? record(raw, field, [...shared, "waitFor"], ["deadlineMs", "end"])
+          : record(
+              raw,
+              field,
+              [...shared, "from", "conflicts", "missing"],
+              ["deadlineMs", "remindMs", "orders", "choose"],
+            );
     const base = {
       id: told(row.id, `${field}.id`),
       ...(row.end !== undefined && { end: ending(row.end, `${field}.end`) }),
@@ -141,16 +171,21 @@ function readPhases(input: GameInput, value: unknown, acts: readonly string[], m
     if (rule === "free") return { ...base, rule };
     if (typeof row.advance !== "boolean")
       return fail(CODE, `${field}.advance`, "expected a boolean");
-    return {
-      ...base,
-      rule,
+    const timed = {
       lengthMs: whole(row.lengthMs, `${field}.lengthMs`, 1, DAY_MS),
-      waitFor: oneOf(row.waitFor, `${field}.waitFor`, ["everyone", "present"]),
       advance: row.advance,
       ...(row.deadlineMs !== undefined && {
         deadlineMs: whole(row.deadlineMs, `${field}.deadlineMs`, 1),
       }),
-    };
+    } as const;
+    return rule === "together"
+      ? {
+          ...base,
+          rule,
+          waitFor: oneOf(row.waitFor, `${field}.waitFor`, ["everyone", "present"]),
+          ...timed,
+        }
+      : { id: base.id, rule, ...timed, ...readSealed(input, row, field, acts) };
   });
   distinct(
     phases.map(({ id }) => id),
@@ -194,6 +229,11 @@ export function turnRefusal(
   const phase = gamePhase(game, open);
   if (!phase || open.since === undefined)
     return { code: "not-allowed", reason: "There is no turn in play." };
+  if (phase.rule === "sealed")
+    return {
+      code: "sealed-round",
+      reason: "This round takes its orders in secret and settles them together. Give yours for it.",
+    };
   if (phase.rule === "ordered") {
     const next = nextPlayer(open, phase.first);
     if (next && !samePerson(next, who))
@@ -209,10 +249,13 @@ export function turnRefusal(
 export const option: GameOption = {
   keys: ["turns"],
   open: { turn: turn.optional() },
-  leaving(open, who) {
-    return open.turn
-      ? { turn: { ...open.turn, seats: open.turn.seats.filter((one) => !samePerson(one, who)) } }
-      : {};
+  leaving(open, who, remaining) {
+    if (!open.turn || roundClosed(open)) return {};
+    const seats = open.turn.seats.filter((one) => !samePerson(one, who));
+    const { deadline: _deadline, remindAt: _remind, ...untimed } = open.turn;
+    // A round nobody is left to give anything for keeps no time until somebody joins.
+    const deserted = untimed.waits && !remaining.some(({ status }) => status === "playing");
+    return { turn: { ...(deserted ? untimed : open.turn), seats } };
   },
   acts: [
     {
@@ -238,6 +281,8 @@ export const option: GameOption = {
         ...person,
         beginsTurn: z.literal(true).optional(),
         turn,
+        news: z.enum(["opened", "reminder", "asked"]).optional(),
+        to: z.array(z.strictObject(personFields)).min(1).max(MAX_GAME_PLAYERS).optional(),
       }),
       apply({ fact, changed }) {
         if (fact.action !== "game-turn") throw new TypeError("expected a game turn");
