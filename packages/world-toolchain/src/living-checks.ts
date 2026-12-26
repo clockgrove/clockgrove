@@ -1,0 +1,196 @@
+import { type CommandSpec, type Options, optionValue } from "../../simulator/cli/args.js";
+import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelope.js";
+import { readingOption } from "../../simulator/cli/reading.js";
+import { type Position, playWorld } from "./play-world.js";
+
+type Step = { player: number } & (
+  | { kind: "move"; exit: string }
+  | { kind: "pickup" | "drop"; objectId: string }
+);
+type Branch = { position: Position; route: Step[] };
+
+// A full command and world snapshot per branch make the old compact solver's bound impractical.
+const DEFAULT_POSITIONS = 1000;
+
+function steps(text: string): Step[] | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return;
+  }
+  if (!Array.isArray(value)) return;
+  const result: Step[] = [];
+  for (const step of value) {
+    if (
+      !step ||
+      typeof step !== "object" ||
+      Object.keys(step).length !== 3 ||
+      !Number.isSafeInteger(step.player) ||
+      step.player < 1
+    )
+      return;
+    if (step.kind === "move" && typeof step.exit === "string" && step.exit) result.push(step);
+    else if (
+      (step.kind === "pickup" || step.kind === "drop") &&
+      typeof step.objectId === "string" &&
+      step.objectId
+    )
+      result.push(step);
+    else return;
+  }
+  return result;
+}
+
+function failure(code: string, message: string, result: unknown = null) {
+  return failed({ code, path: "game", message }, result);
+}
+
+async function check(options: Options): Promise<Outcome> {
+  const limit = Number(options["--max-positions"] ?? DEFAULT_POSITIONS);
+  if (!Number.isSafeInteger(limit) || limit < 1 || !/^\d+$/.test(options["--max-positions"] ?? "1"))
+    return usage("MALFORMED_VALUE", "--max-positions", "expected a positive integer");
+  const replay = options["--steps"] === undefined ? undefined : steps(options["--steps"]);
+  if (options["--steps"] !== undefined && !replay)
+    return usage("MALFORMED_VALUE", "--steps", "expected a JSON array of walkthrough steps");
+  const world = await playWorld(optionValue(options, "--pack"));
+  if (!world.ok) return failed(world.error);
+  const { policy, act } = world;
+  const game = policy.games?.find(({ id }) => id === options["--game"]);
+  if (!game || game.start.on !== "world" || game.players.roles)
+    return failure("UNSUPPORTED_GAME", "Select a world-start game open to ordinary players.");
+  const players = Math.min(game.players.max, policy.maximumPlayers ?? game.players.max);
+  if (players < game.players.min)
+    return failure("TOO_FEW_PLAYERS", "The world cannot seat enough players.");
+  const goals = game.endings
+    .filter((e) => e.result === "win" || e.others === "win")
+    .map((e) => e.id);
+  if (!goals.length) return failure("NO_GOAL", "The game declares no winning ending.");
+  let initial = world.initial;
+  const ending = (p: Position) => p.document.state.games?.ended.find((e) => e.game === game.id);
+  for (let player = 1; player <= players; player++) {
+    const joined = await act(initial, player, "visitor.join", {});
+    if (!joined.position) return failure("JOIN_FAILED", joined.refusal ?? joined.stopped);
+    initial = joined.position;
+    if (ending(initial)) break;
+  }
+  const elapsed = (p: Position) =>
+    (p.document.state.simulationTime - world.initial.document.state.simulationTime).toString();
+  const play = (position: Position, step: Step) => {
+    const { player, ...action } = step;
+    return action.kind === "move"
+      ? act(position, player, "visitor.move", { exit: action.exit })
+      : act(position, player, "visitor.mobility", { action });
+  };
+  const won = (p: Position) =>
+    ending(p)?.players.some((player) => player.result === "win") ?? false;
+  if (replay) {
+    let position = initial;
+    for (const [index, step] of replay.entries()) {
+      if (ending(position) || step.player > players)
+        return failure("INVALID_STEP", "Game ended or player absent.", { index });
+      const next = await play(position, step);
+      if (!next.position) return failure("STEP_FAILED", next.refusal ?? next.stopped, { index });
+      position = next.position;
+    }
+    const result = {
+      ending: ending(position)?.ending ?? null,
+      elapsedMs: elapsed(position),
+      steps: replay.length,
+    };
+    return won(position)
+      ? succeed(result)
+      : failure("NOT_WON", "The walkthrough did not win.", result);
+  }
+  // Explore distinct histories. Even a return to the same room can have changed time or due work.
+  const objects = policy.entities
+    .filter((item) =>
+      policy.mobility?.archetypes.some(
+        (a) =>
+          a.mobility !== "anchored" &&
+          initial.document.state.entities.some(
+            (e) => e.objectId === item.id && e.archetypeId.split("@")[0] === a.id,
+          ),
+      ),
+    )
+    .map((item) => item.id);
+  function* candidates(position: Position): Generator<Step> {
+    for (let player = 1; player <= players; player++) {
+      const space = position.document.state.visitors?.find(
+        (v) => v.personaId === `guest-${player}`,
+      )?.spaceId;
+      for (const exit of policy.spaces.find((s) => s.id === space)?.exits ?? [])
+        yield { player, kind: "move", exit: exit.name };
+      for (const objectId of objects)
+        for (const kind of ["pickup", "drop"] as const) yield { player, kind, objectId };
+    }
+  }
+  const queue: Branch[] = [{ position: initial, route: [] }];
+  const reached = new Set<string>();
+  let walkthrough: Step[] | undefined;
+  let loss: Step[] | undefined;
+  let stopped: string | undefined;
+  let attempts = 0;
+  let winTime: string | undefined;
+  search: for (const { position, route } of queue) {
+    const end = ending(position);
+    if (end) {
+      if (won(position)) {
+        reached.add(end.ending);
+        walkthrough ??= route;
+        winTime ??= elapsed(position);
+      } else loss ??= route;
+      continue;
+    }
+    let advanced = false;
+    for (const step of candidates(position)) {
+      attempts++;
+      const next = await play(position, step);
+      if (next.stopped) {
+        stopped = next.stopped;
+        break search;
+      }
+      if (!next.position) continue;
+      if (queue.length >= limit) {
+        stopped = "max-positions";
+        break search;
+      }
+      advanced = true;
+      queue.push({ position: next.position, route: [...route, step] });
+    }
+    if (!advanced) loss ??= route;
+  }
+  const result = {
+    scope: { game: game.id, players, acts: ["move", "pickup", "drop"], objects },
+    positions: queue.length,
+    attempts,
+    complete: !stopped,
+    stopped: stopped ?? null,
+    reached: [...reached],
+    walkthrough: walkthrough ?? null,
+    elapsedMs: winTime ?? null,
+    loss: loss ?? null,
+    ...(!stopped && { unreachable: goals.filter((goal) => !reached.has(goal)) }),
+  };
+  if (stopped)
+    return failure("INCOMPLETE", "Search stopped before exhausting the listed acts.", result);
+  if (loss || reached.size < goals.length)
+    return failure(
+      loss ? "TRAP" : "UNREACHABLE",
+      "A branch cannot win or a winning ending was never reached with the listed acts.",
+      result,
+    );
+  return succeed(result);
+}
+
+export function livingCommands(commands: Map<string, CommandSpec>) {
+  const legacy = commands.get("pack winnability")!;
+  const run = (options: Options) => readingOption("--pack", () => check(options));
+  commands.set("pack winnability", {
+    ...legacy,
+    optional: [...(legacy.optional ?? []), "--game"],
+    run: (options) => (options["--game"] ? run(options) : legacy.run(options)),
+  });
+  commands.set("pack walkthrough", { options: ["--pack", "--game", "--steps"], run });
+  return commands;
+}

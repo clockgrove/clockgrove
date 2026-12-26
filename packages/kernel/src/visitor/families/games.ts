@@ -12,7 +12,8 @@ import {
   type GamePlayer,
   type GamesState,
   type GameTable,
-  gameTableKey, gameTurn,
+  gameTableKey,
+  gameTurn,
   MAX_GAME_INVITED,
   type OpenGame,
   personOf,
@@ -260,11 +261,13 @@ export function settleGames(
     facts.push(fact);
   };
   if (games?.over !== undefined) return { games, facts };
-  if (acted) for (const open of before?.open ?? []) {
-    const game = declared.find(({id}) => id === open.game);
-    const turn = game && gameTurn(game, open);
-    if (turn && samePerson(turn, acted)) record({action:"game-turn", gameId:open.gameId, ...personOf(acted)});
-  }
+  if (acted)
+    for (const open of before?.open ?? []) {
+      const game = declared.find(({ id }) => id === open.game);
+      const turn = game && gameTurn(game, open);
+      if (turn && samePerson(turn, acted))
+        record({ action: "game-turn", gameId: open.gameId, ...personOf(acted) });
+    }
   if (world.tried) record(world.tried);
   const end = (
     game: GameDeclaration,

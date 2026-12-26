@@ -38,6 +38,34 @@ for Miniflare and real workerd. The CLI returns `result.reports` on success or t
 need Wrangler. Pass an absolute path or one relative to the current directory.
 The conformance journey compares Node and workerd reports and verifies rejection of a changed golden.
 
+## Checking a living game
+
+Run `clockgrove pack winnability --pack . --game race` for a world-start game in a pack with
+behavior and a play or either clock, without an opening run. The command seats ordinary players
+up to the game and world limits. It tries every player's exits and pickup and drop of listed
+movable objects, in breadth-first order. Time, joint play, turns, points and endings follow world
+commands. Other acts are outside the verdict. Roles and player- or event-start games are unsupported.
+
+A win means at least one player wins. The result includes the shortest winning `walkthrough`,
+a losing or stranded route in `loss`, and winning endings never reached in `unreachable`.
+A trap or missing goal fails the check. Distinct histories count separately, even in cycles.
+`--max-positions` defaults to 1000 because branches retain full worlds. A bound or unfinished due
+work fails with `complete: false` and a reason in `stopped`, without an unreachable claim.
+
+Save the winning steps in the pack's tests and replay them with the exported executable.
+For example, in a Node test, `execFileSync` throws on a refused step or a route that fails to win.
+
+```js
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+const cli = fileURLToPath(import.meta.resolve("clockgrove/clockgrove"));
+const steps = [{ player: 1, kind: "move", exit: "north" }];
+execFileSync(process.execPath, [cli, "pack", "walkthrough", "--pack", ".", "--game", "race",
+  "--steps", JSON.stringify(steps)]);
+```
+
+Use `objectId` instead of `exit` for `pickup` and `drop`. Players are numbered from one in join order.
+
 ## Local play
 
 `clockgrove world dev --pack <directory> --port 0` runs the

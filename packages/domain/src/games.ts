@@ -264,7 +264,10 @@ export type GameFact =
       readonly gameId: string;
       readonly begins: boolean;
     })
-  | (GamePerson & { readonly action: "game-give-up" | "game-agree" | "game-turn"; readonly gameId: string })
+  | (GamePerson & {
+      readonly action: "game-give-up" | "game-agree" | "game-turn";
+      readonly gameId: string;
+    })
   /** A claim by this player's client: it says how their try went, and the pack what that causes. */
   | (GamePerson & {
       readonly action: "game-try";
@@ -330,7 +333,12 @@ const gamesSchema = z.strictObject({
     z.strictObject({
       gameId: id,
       game: id,
-      lastPlayer: z.number().int().min(0).max(MAX_GAME_PLAYERS - 1).optional(),
+      lastPlayer: z
+        .number()
+        .int()
+        .min(0)
+        .max(MAX_GAME_PLAYERS - 1)
+        .optional(),
       since: z.bigint().min(0n).optional(),
       from: z.bigint().min(0n).optional(),
       players: distinct(
