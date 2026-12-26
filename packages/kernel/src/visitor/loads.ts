@@ -247,6 +247,8 @@ export function carriedLoad(
   let felt = 0;
   let units = 0;
   for (const thing of things) {
+    // A carrier bears its own weight. Its operator needs free hands only to travel.
+    if (visitorFact(policy, thing.objectId, "propulsion")) continue;
     felt += thing.rolled ? Math.ceil(thing.mass / 4) : thing.mass;
     const grip = thing.rolled ? ROLLED_UNITS : (SIZE_UNITS[thing.size ?? ""] ?? DEFAULT_UNITS);
     units += thing.shared ? Math.ceil(grip / peopleToLift(policy, thing.objectId)) : grip;
@@ -296,6 +298,8 @@ export function fitDenial(
   const outer = sizeOf(policy, container);
   const inner = sizeOf(policy, thing);
   const what = thingName(policy, thing);
+  if (visitorFact(policy, thing, "propulsion"))
+    return `${what} travels under its own power or with its crew.`;
   if (inner === "fixed") return `${capital(what)} is fixed in place.`;
   if (outer !== undefined && SIZE_RANK.indexOf(inner ?? "hand") >= SIZE_RANK.indexOf(outer))
     return `${capital(what)} is too big to go in ${thingName(policy, container)}.`;

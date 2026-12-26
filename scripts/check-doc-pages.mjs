@@ -1,6 +1,6 @@
 // A document split into pages, `docs/x.md` with pages `docs/x/*.md`, ends with a `## Pages` section
 // that lists them: one line per page, `- [the page's title](x/page.md)`, sorted by file name, and
-// nothing else but the word budget. A new subject is a new page and its line, so unrelated changes
+// nothing else but a leftover `[word-budget]` line. A new subject is a new page and its line, so unrelated changes
 // meet in neither. Any `x.md` beside a directory `x` that holds Markdown files
 // is such a document.
 // A package's docs are found by their folder: AGENTS.md links no file in a package's docs/, and a
