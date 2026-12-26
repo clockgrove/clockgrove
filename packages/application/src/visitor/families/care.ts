@@ -96,7 +96,7 @@ export const careFamily: VisitorFamily<"care"> = {
       const target = localPlayer(state, act, care.personaId);
       const signs = target && observePlayer(state, policy, act, target);
       if (!signs) return unavailable("unreachable");
-      return act.append(CARE, { action: { kind: "condition" } }, { receipt: { signs } });
+      return act.append(CARE, { action: care }, { receipt: { signs } });
     }
     if (care.kind === "condition") {
       const needs = visitorsOf(state).body(act)!.needs!;

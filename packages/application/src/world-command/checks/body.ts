@@ -8,5 +8,6 @@ const body: VisitCheck = ({ visit, request, state, standing }) => {
   if (actor?.needs?.diedBy) return { code: "policy-denied", reason: "This body has died." };
   if (actor?.steppedOut && !standing && request.command.type !== "visitor.care")
     return { code: "policy-denied", reason: "Return to your body first." };
+  return undefined;
 };
 export default body;
