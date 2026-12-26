@@ -258,6 +258,9 @@ export function splitIntoPlaces(
   for (const { frameId, parentFrameId } of state.spatialFrames)
     if (parentFrameId !== undefined && frame(frameId) !== frame(parentFrameId))
       fail(`state.spatialFrames[${frameId}].parentFrameId`, "spans two places");
+  // A seller, the stock and what its price goes by are read together, in one place.
+  for (const [index, { actorId, stockId, pricing }] of policy.shops?.listings.entries() ?? [])
+    placeNamedBy(`policy.shops.listings[${index}]`, [actorId, stockId, pricing?.inputId]);
   for (const { id, objectId, to, fastened } of state.elements?.ties ?? [])
     if (fastened) placeNamedBy(`state.elements.ties[${id}]`, [objectId, to]);
   if (
@@ -265,6 +268,7 @@ export function splitIntoPlaces(
     state.games ||
     state.exchanges ||
     state.orders ||
+    state.stalls ||
     state.visitors ||
     state.privateHoldings ||
     state.fastenings ||
@@ -492,6 +496,7 @@ export function heldInPlace(
     ["exchange", policy.boundaryExchanges],
     ["trade", state.trades],
     ["promise", state.promises],
+    ["stall", state.stalls?.map(({ stockId, tillId }) => [stockId, tillId])],
     ["encounter", state.confrontations?.filter(({ phase }) => phase !== "win" && phase !== "lose")],
     ["relationship", state.structuralRelationships],
     ["order", state.orders?.filter(underWay).map(orderThings)],

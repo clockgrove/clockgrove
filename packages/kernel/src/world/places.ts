@@ -16,6 +16,7 @@ import {
   type WorldState,
   withContents,
 } from "@clockgrove/domain";
+import { isBroughtArchetype } from "../brought.js";
 import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import { CommandRegistry, type HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
@@ -123,6 +124,13 @@ export function departTo(
   if (!goesAsOne(state, moving)) return refuse("payload.toSpaceId");
   const held = heldInPlace(policy, state, moving);
   if (held !== undefined) return refuse("payload.objectId", `place.held-by-${held}`);
+  // What a player brought is shown, found and deleted by the place it was brought into.
+  if (
+    state.entities.some(
+      ({ objectId: id, archetypeId }) => moving.has(id) && isBroughtArchetype(archetypeId),
+    )
+  )
+    return refuse("payload.objectId", "place.held-by-media");
   const fastenings = (input.passages?.fastenings ?? []).flatMap(({ on, ...item }) =>
     "entityId" in on ? [{ ...item, on }] : [],
   );

@@ -5,7 +5,8 @@
 //   no way leads to refuses it, and so does a lift several people hold up. What it heard on its
 //   stances goes with it, and its search ends; a search takes no way through another place. What it
 //   weighs and what is tied to it go too, and the latch that drives a place's water stays. Moving
-//   water starts in the place of its room
+//   water starts in the place of its room, a seller with the stock. What a player brought or a
+//   stall sells stays
 
 import type {
   EventId,
@@ -319,6 +320,24 @@ it("sends a character that walks on into another place out of this one", async (
   });
   const depart = { objectId: "beam", toSpaceId: "yard", reason: "To the yard." };
   expect(step(here, "place.depart", depart, { otherRooms: [yard] }).ok).toBe(true);
+
+  // What a player brought stays where it can be deleted, inside a thing sent too, and so do a stall's goods.
+  const inBeam = { archetypeId: "clockgrove.brought-photo@1", ...holds(1, "beam") };
+  const brought = here.entities.map((entity) =>
+    entity.objectId === "lamp" ? { ...entity, ...inBeam } : entity,
+  );
+  const terms = { spaceId: "zone", kind: "food", money: "shell", unitPrice: 1 };
+  const stall = { personaId: "player", stockId: "beam", tillId: "lamp", ...terms };
+  for (const [kept, check] of [
+    [{ entities: brought }, "place.held-by-media"],
+    [{ stalls: [stall] }, "place.held-by-stall"],
+  ] as const) {
+    const state = createWorldState({ ...here, ...kept } as WorldState);
+    expect(step(state, "place.depart", depart, { otherRooms: [yard] })).toMatchObject({
+      ok: false,
+      error: { path: "payload.objectId", check },
+    });
+  }
   expect(step(lifting, "place.depart", depart, { otherRooms: [yard] })).toMatchObject({
     ok: false,
     error: { path: "payload.objectId" },
@@ -433,8 +452,9 @@ it("looks for someone only by the ways of its own place", async () => {
   expect(went?.at(-1)).toMatchObject({ type: "character.arrived", payload: { spaceId: "lane" } });
 });
 
-it("starts each body of moving water in the place of its room", async () => {
-  const { state } = (await spatialFixture([mover(GOER, [0n, 0n], talker)])).partition;
+it("starts each water in the place of its room, and parts no seller from the stock", async () => {
+  const { state } = (await spatialFixture([mover(GOER, [0n, 0n], talker), mover("beam", [0n, 0n])]))
+    .partition;
   const pool: WaterBody = {
     spaceId: "yard",
     levels: ["dry", "ankle", "chest"],
@@ -454,22 +474,32 @@ it("starts each body of moving water in the place of its room", async () => {
     elements,
   });
   const zone = String(whole.entities[0]!.spaceId);
-  const [inside, outside] = splitIntoPlaces(
-    {
-      places: [
-        {
-          placeId: "inside",
-          spaces: [zone, ...state.spatialFrames.map((f) => f.frameId).filter((f) => f !== GROUND)],
-        },
-        { placeId: "outside", spaces: ["yard"] },
-      ],
-    } as never,
-    whole,
-    whole.spatialFrames.map(({ frameId }) => ({
-      spaceId: frameId === YARD ? "yard" : frameId === GROUND ? zone : frameId,
-      frameId,
-    })),
-  ).map((part) => createWorldState(part.state));
+  const places = {
+    places: [
+      {
+        placeId: "inside",
+        spaces: [zone, ...state.spatialFrames.map((f) => f.frameId).filter((f) => f !== GROUND)],
+      },
+      { placeId: "outside", spaces: ["yard"] },
+    ],
+  };
+  const spaces = whole.spatialFrames.map(({ frameId }) => ({
+    spaceId: frameId === YARD ? "yard" : frameId === GROUND ? zone : frameId,
+    frameId,
+  }));
+  const [inside, outside] = splitIntoPlaces(places as never, whole, spaces).map((part) =>
+    createWorldState(part.state),
+  );
   expect(inside!.elements).not.toHaveProperty("waters");
   expect(outside!.elements).toMatchObject({ waters: [pool], water: [["yard", "shallow"]] });
+
+  const listings = [{ actorId: GOER, stockId: "beam", unitPrice: 6 }];
+  const selling = { ...places, shops: { schemaVersion: 1, money: "shell", listings } } as never;
+  expect(splitIntoPlaces(selling, whole, spaces)).toHaveLength(2);
+  const apart = whole.entities.map((entity) =>
+    entity.objectId === "beam" ? { ...entity, spaceId: "yard" as SpaceId } : entity,
+  );
+  expect(() => splitIntoPlaces(selling, { ...whole, entities: apart }, spaces)).toThrow(
+    "spans two places",
+  );
 });

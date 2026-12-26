@@ -24,7 +24,7 @@ The pack's `clockgrove.world-behavior-policy` may list `places`:
 - Without the list, the world is one place.
 - With it, every space is in exactly one place, and the first place begins with the space whose ID is least.
 - Nothing may span two places at the start: a container and what is in it, a shelter, a portal, a
-  structural relationship, a process, plot, exchange, encounter, surface or built structure. The build
+  structural relationship, a process, plot, exchange, encounter, surface, priced stock with its seller or built structure. The build
   names what does. Nor may a pack fasten a way between two places, or let
   [water](../../packages/world-pack-sdk/docs/waters.md) close one: its two sides would disagree. A
   fastening that drives a place's water is in that place.
@@ -68,8 +68,9 @@ Whoever is on the way when a game ends the world still arrives or goes back. No 
 A place refuses with `place.no-room`, `place.already-here`, `place.things-full`, `place.actors-full`
 or the check an arrival fails. Whoever returns is taken back even where the place has filled up since: it then holds more than its
 limit, and nobody arrives, is made or is conceived there until it is back within it. A departure is refused with `place.held-by-…` while the place's own business names
-who would leave: a plot, claim, trade, promise, order, process, encounter, portal, surface, relationship,
+who would leave: a plot, claim, trade, promise, stall, order, process, encounter, portal, surface, relationship,
 fastened tie, latch that drives its water, built structure or something several people hold up. No order or search sends anyone to another place.
+A photo or recording a player brought stays too (`place.held-by-media`), where it can be shown and deleted.
 A player does not cross yet, nor does what a player has handed over: a way out into another place is refused with
 `other-place`. Players enter by the first place, which the build requires to hold the entry space, so what the pack deals them unseen is dealt there alone.
 
