@@ -45,7 +45,8 @@ it("replays a guided printworks brief, rejects a broken puzzle and checks the re
     "Wait for their explicit yes before setting the media budget",
     "budget-estimate.mjs",
     "Never publish or spend without separate approval for each.",
-  ]) expect(paid).toContain(instruction);
+  ])
+    expect(paid).toContain(instruction);
 
   const { calls } = JSON.parse(
     await readFile(join(import.meta.dirname, "fixtures/text-world.json"), "utf8"),

@@ -11,35 +11,47 @@ import { expect, it, onTestFinished } from "vitest";
 
 it("plays the first session printed in the packed skill", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "garden-"));
-  onTestFinished(() => rm(cwd, {recursive:true,force:true}));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const env = {
     ...process.env,
-    PATH: join(cwd,"node_modules/.bin")+":"+process.env.PATH,
+    PATH: join(cwd, "node_modules/.bin") + ":" + process.env.PATH,
     npm_config_cache: process.env.SCAFFOLD_TEST_NPM_CACHE!,
-    npm_config_offline:"true",
-    ASSETGROVE_CONFIG: join(cwd,"settings.json"),
-    GIT_CONFIG_GLOBAL: join(cwd,"gitconfig"),
+    npm_config_offline: "true",
+    ASSETGROVE_CONFIG: join(cwd, "settings.json"),
+    GIT_CONFIG_GLOBAL: join(cwd, "gitconfig"),
     GIT_CONFIG_NOSYSTEM: "1",
   };
-  execFileSync("npm",["install","--ignore-scripts","--no-audit","--no-fund",process.env.SCAFFOLD_TEST_TARBALL!],{cwd,env});
-  execFileSync("make-a-world-install",["--harness","codex"],{cwd,env});
-  const guide = await readFile(join(cwd,".agents/skills/make-a-world/SKILL.md"),"utf8");
+  execFileSync(
+    "npm",
+    ["install", "--ignore-scripts", "--no-audit", "--no-fund", process.env.SCAFFOLD_TEST_TARBALL!],
+    { cwd, env },
+  );
+  execFileSync("make-a-world-install", ["--harness", "codex"], { cwd, env });
+  const guide = await readFile(join(cwd, ".agents/skills/make-a-world/SKILL.md"), "utf8");
   const lines = guide.split("```sh\n")[1]!.split("\n```")[0]!.split("\n");
   const serve = lines.pop();
   expect(serve).toBe("node .clockgrove/replay-world.mjs --serve");
-  execFileSync("sh",["-ec",lines.join("\n")],{cwd,env});
-  const world = join(cwd,"garden");
-  expect(execFileSync("git",["status","--porcelain"],{cwd:world,env,encoding:"utf8"})).toBe("");
-  expect(JSON.parse(await readFile(join(world,".clockgrove/make-a-world.json"),"utf8")).session).toBe(1);
-  const server = spawn("node",serve!.split(" ").slice(1),{cwd:world,env,stdio:["ignore","pipe","inherit"]});
-  const closed = once(server,"close");
+  execFileSync("sh", ["-ec", lines.join("\n")], { cwd, env });
+  const world = join(cwd, "garden");
+  expect(
+    execFileSync("git", ["status", "--porcelain"], { cwd: world, env, encoding: "utf8" }),
+  ).toBe("");
+  expect(
+    JSON.parse(await readFile(join(world, ".clockgrove/make-a-world.json"), "utf8")).session,
+  ).toBe(1);
+  const server = spawn("node", serve!.split(" ").slice(1), {
+    cwd: world,
+    env,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const closed = once(server, "close");
   try {
-    const output = createInterface({input:server.stdout});
+    const output = createInterface({ input: server.stdout });
     const url = (await output[Symbol.asyncIterator]().next()).value;
     expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/u);
     const page = await fetch(url);
     expect(page.status).toBe(200);
-    expect(await page.text()).toBe(await readFile(join(world,"web/index.html"),"utf8"));
+    expect(await page.text()).toBe(await readFile(join(world, "web/index.html"), "utf8"));
   } finally {
     server.kill();
     await closed;

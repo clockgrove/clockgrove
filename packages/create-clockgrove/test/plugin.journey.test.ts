@@ -147,35 +147,49 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     const skill = path.join(installed, "plugin/skills/make-a-world");
     const commands: string[] = JSON.parse(bin("assetgrove", ["--help", "--json"])).commands;
     const named = new Set<string>();
-    const guides = (await readdir(skill, { recursive: true })).filter(file => file.endsWith(".md"));
+    const guides = (await readdir(skill, { recursive: true })).filter((file) =>
+      file.endsWith(".md"),
+    );
     expect(guides).toContain("references/paid.md");
-    const instructions = (await Promise.all(guides.map(file => readFile(path.join(skill, file), "utf8")))).join("\n");
+    const instructions = (
+      await Promise.all(guides.map((file) => readFile(path.join(skill, file), "utf8")))
+    ).join("\n");
     // Put fenced shell lines in the same form as inline invocations.
     const examples = instructions.replace(/```sh\n([\s\S]*?)\n```/gu, (_, body: string) =>
-      body.split("\n").map(line => `\`${line}\``).join("\n"));
+      body
+        .split("\n")
+        .map((line) => `\`${line}\``)
+        .join("\n"),
+    );
     for (const [, script] of examples.matchAll(/`node \.clockgrove\/([\w-]+\.mjs)/gu))
       await access(path.join(installed, "templates", script!));
-    for (const [, span] of examples.matchAll(
-        /`(?:npx )?assetgrove\s([^`]+)`/gu,
-      )) {
-        const words = span!.split(/\s+/u);
-        const command = [words.slice(0, 2).join(" "), words[0]!].find((name) =>
-          commands.includes(name),
-        );
-        expect(command, `assetgrove ${span}`).toBeDefined();
-        named.add(command!);
-        const usage = bin("assetgrove", [...command!.split(" "), "--help"]);
-        for (const option of words.filter((word) => word.startsWith("--")))
-          expect(usage, `assetgrove ${span}`).toContain(option);
-        const action = words[command!.split(" ").length];
-        if (/^[a-z]+$/u.test(action ?? "")) expect(usage, `assetgrove ${span}`).toContain(action);
-      }
+    for (const [, span] of examples.matchAll(/`(?:npx )?assetgrove\s([^`]+)`/gu)) {
+      const words = span!.split(/\s+/u);
+      const command = [words.slice(0, 2).join(" "), words[0]!].find((name) =>
+        commands.includes(name),
+      );
+      expect(command, `assetgrove ${span}`).toBeDefined();
+      named.add(command!);
+      const usage = bin("assetgrove", [...command!.split(" "), "--help"]);
+      for (const option of words.filter((word) => word.startsWith("--")))
+        expect(usage, `assetgrove ${span}`).toContain(option);
+      const action = words[command!.split(" ").length];
+      if (/^[a-z]+$/u.test(action ?? "")) expect(usage, `assetgrove ${span}`).toContain(action);
+    }
     expect([...named]).toEqual(
       expect.arrayContaining(["bible", "look sample", "ls", "settings change", "confirm"]),
     );
     const cli = path.join(installed, "bin/clockgrove.mjs");
-    const toolCommands = new Set(Array.from(examples.matchAll(/(?:`|^)clockgrove ([\w-]+ [\w-]+)/gmu), match => match[1]));
-    expect([...toolCommands].sort()).toEqual(["brief check", "pack check", "pack from-text", "pack winnability", "world dev"]);
+    const toolCommands = new Set(
+      Array.from(examples.matchAll(/(?:`|^)clockgrove ([\w-]+ [\w-]+)/gmu), (match) => match[1]),
+    );
+    expect([...toolCommands].sort()).toEqual([
+      "brief check",
+      "pack check",
+      "pack from-text",
+      "pack winnability",
+      "world dev",
+    ]);
     for (const command of toolCommands) {
       if (command === "world dev") {
         expect(run(cli, ["world", "dev", "--help"])).toContain("--pack");
@@ -189,7 +203,9 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       await access(path.join(skill, script!));
     const help = bin("create-clockgrove", ["--help"]);
     for (const [, args] of examples.matchAll(/(?:`|^)create-clockgrove ([^`\n]+)/gmu)) {
-      for (const word of args!.split(" ").filter(word => word.startsWith("--") || word === "publish"))
+      for (const word of args!
+        .split(" ")
+        .filter((word) => word.startsWith("--") || word === "publish"))
         expect(help).toContain(word);
     }
     const picture = path.join(scratch, "skill-picture.png");

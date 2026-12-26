@@ -13,7 +13,9 @@ try {
     },
   });
   if (values.help) {
-    console.log("make-a-world-install --harness claude-code|codex|copilot-cli [--directory <project>]");
+    console.log(
+      "make-a-world-install --harness claude-code|codex|copilot-cli [--directory <project>]",
+    );
   } else {
     const locations = {
       "claude-code": ".clockgrove/make-a-world/plugin",
@@ -24,7 +26,8 @@ try {
     if (!location) throw new Error("--harness must be claude-code, codex or copilot-cli");
     const destination = path.resolve(values.directory, location);
     const plugin = path.join(packageRoot, "plugin");
-    const source = values.harness === "claude-code" ? plugin : path.join(plugin, "skills/make-a-world");
+    const source =
+      values.harness === "claude-code" ? plugin : path.join(plugin, "skills/make-a-world");
     await readFile(path.join(plugin, "skills/make-a-world/SKILL.md"));
     await mkdir(path.dirname(destination), { recursive: true });
     // Exclusive creation preserves any existing installation or authored skill.
@@ -36,7 +39,9 @@ try {
         errorOnExist: true,
       });
     const skill =
-      values.harness === "claude-code" ? path.join(destination, "skills/make-a-world") : destination;
+      values.harness === "claude-code"
+        ? path.join(destination, "skills/make-a-world")
+        : destination;
     const commands = Object.fromEntries(
       ["create-clockgrove", "assetgrove", "assetgrove-prices", "clockgrove"].map((name) => [
         name,
@@ -54,7 +59,9 @@ try {
         harness: values.harness,
         destination,
         commands,
-        ...(values.harness === "claude-code" ? { launch: ["claude", "--plugin-dir", destination] } : {}),
+        ...(values.harness === "claude-code"
+          ? { launch: ["claude", "--plugin-dir", destination] }
+          : {}),
       }),
     );
   }
