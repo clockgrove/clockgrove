@@ -82,8 +82,9 @@ it("keeps the subject closed through undo, resume and replay", async ({ onTestFi
       const { journalHead } = await owner("journal", request);
       const { replay } = await owner("journal", { ...request, replayTo: journalHead });
       expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
-      expect(await talk(call, mine.token, "What about the bed?")).toBe("We are done with that.");
-      expect(await talk(call, mine.token, "You dug it.")).toBe("I dug it.");
+      const { token } = (await call("enter_world", { invitation: mine.invitation })).value;
+      expect(await talk(call, token, "What about the bed?")).toBe("We are done with that.");
+      expect(await talk(call, token, "You dug it.")).toBe("I dug it.");
     });
   });
 });
