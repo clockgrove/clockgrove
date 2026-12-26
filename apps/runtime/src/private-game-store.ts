@@ -47,7 +47,13 @@ function status({ outcome }: GameAnswer, { finished }: GameStanding) {
 const actionKey = (viewer: string, actionId: string) => JSON.stringify([viewer, actionId]);
 
 /** What one visitor of a game keeps for themselves: their refusals and assists switch. */
+export interface TurnPreferences {
+  pictures: boolean;
+  sound: boolean;
+}
+
 interface VisitorState {
+  turnMedia?: TurnPreferences;
   assists: boolean;
   refusal: NonNullable<GameAnswer["refusal"]> | null;
   refusals: NonNullable<GameAnswer["refusal"]>[];
@@ -862,6 +868,22 @@ export function openGameStore(db: GameSql, now: () => number) {
     },
     /** The member's view of the saved record, read as `peek` reads its journal. */
     peekRecord,
+    turnPreferences(id: string, viewer: string, changes?: Partial<TurnPreferences>) {
+      const read = (time: number) => {
+        const prior = peekGame(id, viewer, time)?.state;
+        if (typeof prior !== "string") return;
+        const state: StoredState = JSON.parse(prior);
+        const visitor = state.visitors[viewer] ?? freshVisitor();
+        const saved = visitor.turnMedia ?? { pictures: false, sound: false };
+        if (!changes) return saved;
+        // Keep the compact journal untouched, including other visitors' private choices.
+        const turnMedia = { ...saved, ...changes };
+        state.visitors[viewer] = { ...visitor, turnMedia };
+        db.query("UPDATE games SET state = ? WHERE id = ?", JSON.stringify(state), id);
+        return turnMedia;
+      };
+      return changes ? access(read) : read(now());
+    },
     observe(id: string, owner: string, after: number | null) {
       const row = peekGame(id, owner, now());
       if (typeof row?.state !== "string") return undefined;
@@ -918,7 +940,12 @@ export function openGameStore(db: GameSql, now: () => number) {
           const refusal = next.assists === undefined ? (answer.refusal ?? null) : state.refusal;
           const refusals =
             next.assists === undefined && refusal ? [...state.refusals, refusal] : state.refusals;
-          const visitor = { refusal, refusals, assists };
+          const visitor = {
+            refusal,
+            refusals,
+            assists,
+            ...(state.turnMedia && { turnMedia: state.turnMedia }),
+          };
           if (!save(id, prior, player.status, owner, answer, standing, journal, rows, visitor))
             return Response.json(
               { error: "game-changed" },

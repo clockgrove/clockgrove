@@ -23,6 +23,7 @@ import {
   ticket,
 } from "./schema.js";
 import { SharedRefusal } from "./shared-play.js";
+import { turnContent } from "./turn-content.js";
 
 const action = {
   oneOf: [
@@ -262,153 +263,173 @@ defineGuestTool({
           annotations: { readOnlyHint: false },
         },
         async (args) => {
-          const { gameId, token, action, key, ticket, presents } = args as {
+          const { gameId, token, presents } = args as {
             gameId: string;
             token: string;
-            action: Record<string, string>;
-            key?: string;
-            ticket?: string;
             presents?: string;
           };
-          const shown: ShownFile[] = [];
-          const pick = name === "act" ? opener(call, gameId, token, presents, shown) : asIs;
-          const played = async (response: Response) => {
-            const result = await answer(response, pick);
-            return { ...result, content: [...result.content, ...shown] };
-          };
-          const post = {
-            method: "POST",
-            ...(ticket !== undefined && { headers: { [PERSONAL_DETAILS_HEADER]: ticket } }),
-          };
-          // Sorted keys: the same action sends the same body, which is the key's request.
-          const body = JSON.stringify(
-            action.kind === "attempt"
-              ? actBody(action)
-              : Object.fromEntries(Object.entries(action).sort(([a], [b]) => (a < b ? -1 : 1))),
+          const result = await runAction(args);
+          if (name !== "act" || !("structuredContent" in result) || !result.structuredContent)
+            return result;
+          const extra = await turnContent(
+            shared,
+            gameId,
+            token,
+            presents,
+            result.structuredContent,
           );
-          const id = key === undefined ? undefined : actionId(key);
-          type Result = {
-            content: { type: "text"; text: string }[];
-            structuredContent?: Fields;
-            isError?: boolean;
-          };
-          // A repeat answers as the first call was answered; the world never acts on it again.
-          // With `kept`, an answer given before the game acted is stored under the key first.
-          const repeated = async (id: string, kept?: Result) => {
-            let taken: Fields;
-            try {
-              taken = await shared.required(
-                "games",
-                `/internal/private-game-actions/${gameId}/${id}`,
-                token,
-                { request: body, ...(kept && { answer: JSON.stringify(kept) }) },
-              );
-            } catch (error) {
-              if (!(error instanceof SharedRefusal)) throw error;
-              const status = Number(error.body.status);
-              return answer(new Response(JSON.stringify(error.body), { status }), asIs);
-            }
-            if (taken.taken !== true) {
-              if (kept?.isError) fail(kept.content[0]?.text ?? "");
-              return kept;
-            }
-            if (taken.same !== true) {
-              const text = JSON.stringify(KEY_REUSED);
-              fail(text);
-              return { content: [{ type: "text" as const, text }], isError: true };
-            }
-            if (Number(taken.status) === 0) {
-              const first = taken.body as Result;
-              if (first.isError) fail(first.content[0]?.text ?? "");
-              return first;
-            }
-            const first = new Response(JSON.stringify(taken.body), {
-              status: Number(taken.status),
-            });
-            return played(first);
-          };
-          const kept = async (result: Result) =>
-            id === undefined ? result : ((await repeated(id, result)) ?? result);
-          if (id !== undefined) {
-            const first = await repeated(id);
-            if (first !== undefined) return first;
-          }
+          return { ...result, content: [...result.content, ...extra] };
+        },
+      );
 
-          // Text with a sensitive-looking detail goes straight to the door, which screens it before
-          // anything is kept; the look first would record a call for an action it then refuses.
-          // A key goes with it, so an action the door lets through is answered once.
-          if (Object.values(action).some((value) => findSensitiveText(String(value)).length > 0)) {
-            const query = id === undefined ? "" : `?actionId=${id}`;
-            const response = await call(`/${gameId}/act${query}`, token, { ...post, body });
-            return answer(response, asIs);
+      async function runAction(args: unknown) {
+        const { gameId, token, action, key, ticket, presents } = args as {
+          gameId: string;
+          token: string;
+          action: Record<string, string>;
+          key?: string;
+          ticket?: string;
+          presents?: string;
+        };
+
+        const shown: ShownFile[] = [];
+        const pick = name === "act" ? opener(call, gameId, token, presents, shown) : asIs;
+        const played = async (response: Response) => {
+          const result = await answer(response, pick);
+          return { ...result, content: [...result.content, ...shown] };
+        };
+        const post = {
+          method: "POST",
+          ...(ticket !== undefined && { headers: { [PERSONAL_DETAILS_HEADER]: ticket } }),
+        };
+        // Sorted keys: the same action sends the same body, which is the key's request.
+        const body = JSON.stringify(
+          action.kind === "attempt"
+            ? actBody(action)
+            : Object.fromEntries(Object.entries(action).sort(([a], [b]) => (a < b ? -1 : 1))),
+        );
+        const id = key === undefined ? undefined : actionId(key);
+        type Result = {
+          content: { type: "text"; text: string }[];
+          structuredContent?: Fields;
+          isError?: boolean;
+        };
+        // A repeat answers as the first call was answered; the world never acts on it again.
+        // With `kept`, an answer given before the game acted is stored under the key first.
+        const repeated = async (id: string, kept?: Result) => {
+          let taken: Fields;
+          try {
+            taken = await shared.required(
+              "games",
+              `/internal/private-game-actions/${gameId}/${id}`,
+              token,
+              { request: body, ...(kept && { answer: JSON.stringify(kept) }) },
+            );
+          } catch (error) {
+            if (!(error instanceof SharedRefusal)) throw error;
+            const status = Number(error.body.status);
+            return answer(new Response(JSON.stringify(error.body), { status }), asIs);
           }
-          const seen = await call(`/${gameId}/look`, token);
-          if (!seen.ok) return answer(seen, asIs);
-          const look = (await seen.json()) as Record<string, unknown>;
-          if (name === "view_act" && !listedAction(action, guestActions(look))) {
-            const text = JSON.stringify({ ok: false, status: 422, error: "unlisted-action" });
+          if (taken.taken !== true) {
+            if (kept?.isError) fail(kept.content[0]?.text ?? "");
+            return kept;
+          }
+          if (taken.same !== true) {
+            const text = JSON.stringify(KEY_REUSED);
             fail(text);
             return { content: [{ type: "text" as const, text }], isError: true };
           }
-          const read =
-            action.kind === "status" || action.kind === "inventory" || action.kind === "examine";
-          if (read) {
-            const view = look.answer as Parameters<typeof observation>[0];
-            const detail = observation(view, action, lookThings(look));
-            if (detail !== undefined) return kept(success(look, { ...view, observation: detail }));
+          if (Number(taken.status) === 0) {
+            const first = taken.body as Result;
+            if (first.isError) fail(first.content[0]?.text ?? "");
+            return first;
           }
-          const unknown = read
-            ? String(action.characterId ?? action.objectId)
-            : unlistedOperand(action, look);
-          const keyed = id === undefined ? "" : `actionId=${id}&`;
-          // An operand the look no longer lists reaches the world only when another visitor took
-          // it since the caller's last turn, so the refusal names that change; else it is unknown.
-          const contested =
-            unknown !== undefined && !read
-              ? await call(`/${gameId}/act?${keyed}contested=1`, token, { ...post, body })
-              : undefined;
-          const unknownId =
-            unknown !== undefined &&
-            (!contested ||
-              (contested.status === 422 &&
-                message(
-                  await contested
-                    .clone()
-                    .json()
-                    .catch(() => undefined),
-                )?.error === "unknown-id"));
-          if (unknownId) {
-            const text = JSON.stringify({
-              ok: false,
-              status: 422,
-              error: "unknown-id",
-              reason:
-                "That is not something the current look lists. Look again and use one of its ids.",
-            });
-            if (id === undefined) fail(text);
-            return kept({ content: [{ type: "text" as const, text }], isError: true });
+          const first = new Response(JSON.stringify(taken.body), {
+            status: Number(taken.status),
+          });
+          return played(first);
+        };
+        const kept = async (result: Result) =>
+          id === undefined ? result : ((await repeated(id, result)) ?? result);
+        if (id !== undefined) {
+          const first = await repeated(id);
+          if (first !== undefined) return first;
+        }
+
+        // Text with a sensitive-looking detail goes straight to the door, which screens it before
+        // anything is kept; the look first would record a call for an action it then refuses.
+        // A key goes with it, so an action the door lets through is answered once.
+        if (Object.values(action).some((value) => findSensitiveText(String(value)).length > 0)) {
+          const query = id === undefined ? "" : `?actionId=${id}`;
+          const response = await call(`/${gameId}/act${query}`, token, { ...post, body });
+          return answer(response, asIs);
+        }
+        const seen = await call(`/${gameId}/look`, token);
+        if (!seen.ok) return answer(seen, asIs);
+        const look = (await seen.json()) as Record<string, unknown>;
+        if (name === "view_act" && !listedAction(action, guestActions(look))) {
+          const text = JSON.stringify({ ok: false, status: 422, error: "unlisted-action" });
+          fail(text);
+          return { content: [{ type: "text" as const, text }], isError: true };
+        }
+        const read =
+          action.kind === "status" || action.kind === "inventory" || action.kind === "examine";
+        if (read) {
+          const view = look.answer as Parameters<typeof observation>[0];
+          const detail = observation(view, action, lookThings(look));
+          if (detail !== undefined) return kept(success(look, { ...view, observation: detail }));
+        }
+        const unknown = read
+          ? String(action.characterId ?? action.objectId)
+          : unlistedOperand(action, look);
+        const keyed = id === undefined ? "" : `actionId=${id}&`;
+        // An operand the look no longer lists reaches the world only when another visitor took
+        // it since the caller's last turn, so the refusal names that change; else it is unknown.
+        const contested =
+          unknown !== undefined && !read
+            ? await call(`/${gameId}/act?${keyed}contested=1`, token, { ...post, body })
+            : undefined;
+        const unknownId =
+          unknown !== undefined &&
+          (!contested ||
+            (contested.status === 422 &&
+              message(
+                await contested
+                  .clone()
+                  .json()
+                  .catch(() => undefined),
+              )?.error === "unknown-id"));
+        if (unknownId) {
+          const text = JSON.stringify({
+            ok: false,
+            status: 422,
+            error: "unknown-id",
+            reason:
+              "That is not something the current look lists. Look again and use one of its ids.",
+          });
+          if (id === undefined) fail(text);
+          return kept({ content: [{ type: "text" as const, text }], isError: true });
+        }
+        const response =
+          contested ??
+          (await call(`/${gameId}/act${keyed && `?${keyed.slice(0, -1)}`}`, token, {
+            ...post,
+            body,
+          }));
+        if (id !== undefined && response.status === 409) {
+          const refusal = message(
+            await response
+              .clone()
+              .json()
+              .catch(() => undefined),
+          );
+          if (refusal?.error === "duplicate-action") {
+            const first = await repeated(id);
+            if (first !== undefined) return first;
           }
-          const response =
-            contested ??
-            (await call(`/${gameId}/act${keyed && `?${keyed.slice(0, -1)}`}`, token, {
-              ...post,
-              body,
-            }));
-          if (id !== undefined && response.status === 409) {
-            const refusal = message(
-              await response
-                .clone()
-                .json()
-                .catch(() => undefined),
-            );
-            if (refusal?.error === "duplicate-action") {
-              const first = await repeated(id);
-              if (first !== undefined) return first;
-            }
-          }
-          return played(response);
-        },
-      );
+        }
+        return played(response);
+      }
     }
   },
 });
