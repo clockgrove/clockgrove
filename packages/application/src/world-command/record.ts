@@ -93,6 +93,7 @@ export function appendControl(
 ): WorldCommandAppend {
   const { clockPolicy, visitorSpaceId, movement, putDown, hands, settlement, changed, remaining } =
     record;
+  const { skip: _private, shared: _busy, ...visibleClock } = clockPolicy ?? {};
   const { simulationTime = headOf(locked).simulationTime, lifecycle = [] } = record;
   const route = request.route;
   if (route === undefined) throw new TypeError("control command route required");
@@ -217,7 +218,7 @@ export function appendControl(
       ...record.receipt,
       ...(movement ? { inventory: movement.inventory } : {}),
       stateHash: state.stateHash,
-      ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(clockPolicy) }),
+      ...(clockPolicy === undefined ? {} : { clockPolicy: encodeCanonicalNode(visibleClock) }),
     },
     ...(mobility && { mobility }),
     projectionDelta:
