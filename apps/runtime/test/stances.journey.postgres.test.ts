@@ -35,7 +35,11 @@ const STANCES = {
           id: "bed",
           claims: [
             { id: "bed-dug", says: "She dug it.", heard: ["you dug it"], true: true },
-            { id: "bed-found", says: "She found it so.", heard: ["you found it dug"] },
+            {
+              id: "bed-found",
+              says: "She found it so.",
+              heard: ["you found it dug", "you did not dig it"],
+            },
           ],
         },
       ],
@@ -115,6 +119,7 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
   const prompts: string[] = [];
   const readings: string[] = [];
   const dug = "Your spade cut that furrow";
+  const negative = "You did not dig it";
   const found = "It was already tilled when you arrived";
   const model = await growersModel((_asked, prompt) => {
     if (prompt.includes("Identify subjects and claims")) {
@@ -124,6 +129,7 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
         claims: [{ choice, quote, kind: "assertion" }],
       });
       if (prompt.includes(dug)) return pick(0, dug);
+      if (prompt.includes(negative)) return pick(1, negative);
       if (prompt.includes(found)) return pick(1, found);
       if (prompt.includes("You found it dug.")) return pick(1, "You found it dug");
       if (prompt.includes("I say")) return pick(999, "you found it dug");
@@ -191,6 +197,9 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       }
       expect(await talk(cy, dug + "?")).toBe(LIE);
       expect(await talk(cy, "It is not true that " + dug + ".")).toBe(LIE);
+      expect(await talk(cy, negative + "?")).toBe(LIE);
+      expect(await talk(cy, "It is not true that " + negative + ".")).toBe(LIE);
+      expect(await talk(await join(), negative + ".")).toBe(DONE);
       expect(await talk(await join(), found + ".")).toBe(DONE);
 
       // Anything else is ordinary talk, and what she keeps back is in no prompt.

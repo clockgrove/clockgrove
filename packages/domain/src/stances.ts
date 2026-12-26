@@ -349,14 +349,17 @@ export function stanceReading(policy: StancesPolicy | undefined, actorId: string
         const words = tokensOf(quote);
         if (!picked || !raised.has(picked.subject) || !words.length || !text.includes(quote))
           return undefined;
-        // Check the quoted assertion in its original clause, including negation outside the quote.
+        // A declared wording can itself be negative. Only scan inside paraphrases for denial.
+        const matchesClaim = [picked.claim.says, ...picked.claim.heard].some(
+          (wording) => tokensOf(wording).join(" ") === words.join(" "),
+        );
         if (
           kind === "assertion" &&
           placesOf(heard, words).some(
             (at) =>
               !heard.asks[at + words.length - 1] &&
               !denied(heard, at, at + words.length) &&
-              !denied(heard, at + words.length - 1, at + words.length),
+              (matchesClaim || !denied(heard, at + words.length - 1, at + words.length)),
           )
         )
           claims.set(picked.fact, picked.claim.id);
