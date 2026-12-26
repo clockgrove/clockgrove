@@ -33,7 +33,7 @@ import {
   wireValue,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { memoryWords } from "./reply-claims.js";
+import { memoryWords, sourceOf } from "./reply-claims.js";
 
 /** The conversation routes of the HTTP API (`docs/protocols/conversations.openapi.json`). */
 export const CONVERSATION_ROUTES = [
@@ -115,9 +115,7 @@ export function scriptedConversationReply(
   if (disclosure !== undefined && isScriptedQuestion(input)) {
     const personaId = String(session.participants[0]?.personaId ?? "");
     const sources = disclosure.memories.map((memory): ReplySource => {
-      const { text, how, parts, record } = memory;
-      const words = memoryWords(memory, personaId);
-      return { claim: text, words, how, ...(parts && { parts }), record };
+      return sourceOf({ ...memory, words: memoryWords(memory, personaId) }, memory.text);
     });
     const first = (count: number) => ({
       text: scriptedMemoryAnswer(sources.slice(0, count), disclosure.withheld),

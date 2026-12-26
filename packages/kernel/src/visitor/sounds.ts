@@ -1,6 +1,7 @@
 // package-export: *
 
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import { type SoundCue, soundBearing } from "@clockgrove/contracts";
 import type { CommonsState, WorldState } from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import {
@@ -25,7 +26,10 @@ export const VISITOR_SOUNDS = Object.freeze({
   knock: { carries: 1, lengthMs: 2_000, doing: "knocking" },
   clap: { carries: 1, lengthMs: 5_000, doing: "clapping" },
   noise: { carries: 1, lengthMs: 3_000, doing: "making a noise" },
-} as const);
+} as const satisfies Record<
+  string,
+  { carries: number; lengthMs: number; doing: SoundCue["effect"] }
+>);
 export type VisitorSoundKind = keyof typeof VISITOR_SOUNDS;
 
 export function isVisitorSoundKind(value: unknown): value is VisitorSoundKind {
@@ -62,7 +66,12 @@ export interface HeardVisitorSound {
   /** Those of them who could also see who made it. */
   readonly saw: readonly string[];
   /** The characters who heard it faintly, and the room each was in. */
-  readonly faint: readonly { readonly actorId: string; readonly spaceId: string }[];
+  readonly faint: readonly {
+    readonly actorId: string;
+    readonly spaceId: string;
+    readonly distance?: number;
+    readonly bearing?: NonNullable<SoundCue["bearing"]>;
+  }[];
 }
 
 /** Who hears a sound: by its loudness, the ways out between, the world's hearing range and its rain. */
@@ -86,6 +95,17 @@ export function heardVisitorSound(
   carries: number = VISITOR_SOUNDS[kind].carries,
 ): HeardVisitorSound {
   const reach = visitorSoundReach(map, state.commons, spaceId, carries, state);
+  // Resolve against the openings at the instant of hearing, even on journal recovery.
+  const bearings = new Map<string, SoundCue["bearing"]>();
+  const faintAt = (listener: string) => {
+    if (!bearings.has(listener))
+      bearings.set(
+        listener,
+        soundBearing(visitorSoundComesBy(map, state.commons, listener, spaceId, state)),
+      );
+    const bearing = bearings.get(listener);
+    return { distance: reach.get(listener) ?? 1, ...(bearing && { bearing }) };
+  };
   if (!perceivers) {
     const witnesses = visitorWitnesses(state, spaceId).arrivals;
     const faint = [...reach.keys()]
@@ -94,6 +114,7 @@ export function heardVisitorSound(
         visitorWitnesses(state, id as SpaceId).arrivals.map((actorId) => ({
           actorId,
           spaceId: id,
+          ...faintAt(id),
         })),
       )
       .sort((a, b) => (a.actorId < b.actorId ? -1 : 1));
@@ -118,6 +139,10 @@ export function heardVisitorSound(
     saw: witnesses.filter((id) => seen.has(id)),
     faint: heard
       .filter(({ detailLevel }) => detailLevel !== "full")
-      .map(({ observerId }) => ({ actorId: observerId, spaceId: rooms.get(observerId)! })),
+      .map(({ observerId }) => ({
+        actorId: observerId,
+        spaceId: rooms.get(observerId)!,
+        ...faintAt(rooms.get(observerId)!),
+      })),
   };
 }

@@ -981,7 +981,8 @@ export class PostgreSqlCommandOwner {
       .map(({ content, path }) => decodeResource(content, path));
   }
 
-  async visitorContext(scope: RuntimeScope, context: TrustedExecutionContext) {
+  /** Who the caller is there and, unless `revision` is false, the state their next act starts from. */
+  async visitorContext(scope: RuntimeScope, context: TrustedExecutionContext, revision = true) {
     assertWorldCommandContext(context, scope);
     const { worldMembershipId, personaId } = context;
     if (
@@ -993,7 +994,6 @@ export class PostgreSqlCommandOwner {
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
     const route = await this.reader.route(authorization, scope);
-    const revision = await this.reader.revision(authorization, scope);
     return {
       version: 1,
       ...scope,
@@ -1001,7 +1001,9 @@ export class PostgreSqlCommandOwner {
       personaId,
       routingEpoch: route.routingEpoch.toString(),
       authorityEpoch: route.routingEpoch.toString(),
-      partitionRevision: revision.toString(),
+      ...(revision && {
+        partitionRevision: (await this.reader.revision(authorization, scope)).toString(),
+      }),
     };
   }
 

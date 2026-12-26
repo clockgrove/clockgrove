@@ -374,8 +374,9 @@ export interface ObservedDeed {
 }
 
 /** What is heard as itself from another room, and what only in the room it is done in. */
-const HEARD_FAR: ReadonlySet<DeedKind> = new Set(["forced", "broke"]);
-const HEARD_NEAR: ReadonlySet<DeedKind> = new Set(["forced", "broke", "shoved"]);
+export function audibleDeed(kind: DeedKind, remote: boolean) {
+  return kind === "forced" || kind === "broke" || (kind === "shoved" && !remote) ? kind : undefined;
+}
 
 /** The senses that tell a deed was done, or that something was, but never who or what. */
 const BLIND: ReadonlySet<string> = new Set(["sound", "smell", "touch"]);
@@ -442,13 +443,13 @@ export function observeDeed(
   }
   if (modality !== "sound") return undefined;
   if (perceived.spaceId !== placeId)
-    return HEARD_FAR.has(kind)
+    return audibleDeed(kind, true)
       ? known("heard", sure.heard, {
           // The kernel carries a sound through one exit, so the way it came is the room next door.
           heard: { at: perceived.spaceId, distance: 1, way: placeId },
         })
       : undefined;
-  return HEARD_NEAR.has(kind)
+  return audibleDeed(kind, false)
     ? known("heard", sure.heard, {
         placeId,
         ...(kind === "shoved" && ownerId === observerId ? { ownerId } : {}),

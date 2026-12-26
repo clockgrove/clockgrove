@@ -397,9 +397,17 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     ticket?: string,
     claim?: Claim,
   ) {
-    const context = await observe("/v1/runtime/visitors/context", token, scope);
-    const commandId = crypto.randomUUID();
     const type = `visitor.${kind}`;
+    const revised = guestCommands.get(type)?.partitionRevision === true;
+    // An act that starts from no one state is sent while the world still catches up: its own answer
+    // says so, with a retry.
+    const context = await observe(
+      "/v1/runtime/visitors/context",
+      token,
+      scope,
+      revised ? {} : { revision: false },
+    );
+    const commandId = crypto.randomUUID();
     const { tenantId, worldId, timelineId } = scope;
     const personaId = context.personaId;
     const bytes = JSON.stringify({
@@ -413,9 +421,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         commandId,
         type,
         target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
-        expected: guestCommands.get(type)?.partitionRevision
-          ? { partitionRevision: BigInt(String(context.partitionRevision)) }
-          : {},
+        expected: revised ? { partitionRevision: BigInt(String(context.partitionRevision)) } : {},
         issuedAt: nowDate().toISOString(),
         context: { version: 1, correlationId: `correlation-${commandId}`, requestId: commandId },
         attribution: {

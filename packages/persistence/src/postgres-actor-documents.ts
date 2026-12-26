@@ -40,6 +40,7 @@ import {
   MAX_FIELD_GUIDE_VERSIONS,
   memorySearchText,
   PACK_GOALS_CHANGE_PREFIX,
+  type PerceptionRecordedPayload,
   resolveDocumentPath,
   type SummaryEvidence,
   type SummaryProposal,
@@ -1204,7 +1205,15 @@ export class PostgreSqlActorDocuments {
       );
       for (const row of found.rows as RecallRow[]) {
         const how = recalledEpisodeHow(row);
-        known.set(`episode:${row.source_id}@1`, how && { how });
+        const cue = (row.perception as PerceptionRecordedPayload | null)?.perceived?.sound;
+        known.set(
+          `episode:${row.source_id}@1`,
+          how && {
+            how,
+            ...(how.way === "heard" &&
+              cue && { memory: { witness: String(row.actor_id), ...cue } }),
+          },
+        );
       }
     }
     const tellers = [...known.values()].flatMap((from) =>

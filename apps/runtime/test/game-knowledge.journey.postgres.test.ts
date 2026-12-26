@@ -8,9 +8,10 @@ import { join } from "node:path";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
+import { visitorRequest } from "../../../packages/client/src/index.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { localWorldSource } from "../local/world-pack.js";
-import { guestWorlds } from "./guest-shared-world.js";
+import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 import { wickerfold } from "./wickerfold-world.js";
 
 const hidden = "The seed came from Marlow.";
@@ -121,6 +122,16 @@ it("keeps the account shut through play and opens it only to the players on surr
   await act(a.token, "game-start", { game: "seed" });
   await act(a.token, "game-invite", { gameId, personaId: b.personaId });
   await act(b.token, "game-join", { gameId });
+  const scope = await guestScope(world.origin, a.token);
+  const post = poster(world.origin);
+  const context = await (
+    await post("/v1/runtime/visitors/context", { version: 1, ...scope }, a.token)
+  ).json();
+  const { body } = visitorRequest(scope as never, context as never, {
+    kind: "sound",
+    action: { kind: "clap" },
+  });
+  expect((await post("/v1/runtime/commands", body, a.token)).status).toBe(200);
   const whisperText = "Keep this between us.";
   const whisper = await play("shared_whisper", {
     token: b.token,
@@ -163,6 +174,12 @@ it("keeps the account shut through play and opens it only to the players on surr
     expect(knowledge.words).toContain(hidden);
     expect(knowledge.words).toContain(lie);
     const actors = knowledge.characters;
+    expect(actors.find((one: { actor: string }) => one.actor === personId).sounds).toContainEqual({
+      effect: "clapping",
+      lengthMs: 5000,
+      distance: 0,
+      at: expect.any(Number),
+    });
     expect(
       actors.find((one: { actor: string }) => one.actor === "wick.ansel").facts,
     ).toContainEqual(expect.objectContaining({ words: "She picked it.", truth: false }));

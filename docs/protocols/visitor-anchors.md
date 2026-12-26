@@ -278,6 +278,8 @@ response echoes `version: 1` and the four scope IDs and returns the caller's
 `worldMembershipId` and `personaId`, plus `routingEpoch`, `authorityEpoch` and
 `partitionRevision` as decimal strings. Both epochs follow the partition's
 routing epoch. Use the revision for `expected.partitionRevision` when moving.
+With `revision: false` in the request, the answer leaves the revision out and never waits for a world that is
+catching up: enough for an act that needs no revision, or to ask again about one already sent.
 The read reserves nothing. The owner checks the command against current authority
 and partition state when it arrives.
 
