@@ -93,7 +93,7 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
         expect((await call("play_games", { token: friend ?? token })).value.ended).toMatchObject([
           {
             ending: "home",
-            players: refill ? [win] : expect.arrayContaining([win, { result: "win", score: 0 }]),
+            players: refill ? [win] : expect.arrayContaining([expect.objectContaining({...win,id:personaId}), expect.objectContaining({result:"win",score:0,you:true})]),
           },
         ]);
         if (refill) {
