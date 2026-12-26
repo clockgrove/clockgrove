@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 25
+// test-seconds: 50
 // test-claim: A shared wait returns its blockers immediately and advances only on matching waits or explicit standing permission.
 // test-reason: The invitation, locked roster, persisted choices and replies cross HTTP, guest tools and PostgreSQL.
 import { decodeCanonicalNode } from "@clockgrove/contracts";

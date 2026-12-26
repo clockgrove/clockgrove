@@ -85,16 +85,23 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
         code: "time-runs-on",
         reason: "Time passes here by itself, so there is nothing to skip.",
       });
-    const decided =
-      typeof wait === "boolean"
-        ? ({ ok: true, until: wait } as const)
-        : decideVisitorWait(policy, behavior.policy.environment, state.simulationTime, wait);
-    if (!decided.ok) return denied(decided);
+    let choice: bigint | boolean;
+    if (typeof wait === "boolean") choice = wait;
+    else {
+      const decided = decideVisitorWait(
+        policy,
+        behavior.policy.environment,
+        state.simulationTime,
+        wait,
+      );
+      if (!decided.ok) return denied(decided);
+      choice = decided.until;
+    }
     const { pending, ready, end, waitingFor } = proposeSkip(
       clockPolicy,
       visitorListeners,
       personaId,
-      decided.until,
+      choice,
     );
     const next = ready ? playedClockPolicy(ready, end, commandId) : pending;
     return act.append(CLOCK_POLICY_CHANGED, clockChange(VISITOR_WAIT, clockPolicy, next), {

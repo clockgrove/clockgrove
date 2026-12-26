@@ -55,7 +55,7 @@ export function cancelWaits(
     return clock;
   return updated(
     clock,
-    clock.skip.flatMap(({ until, personaId, allowed }) => {
+    clock.skip.flatMap<SkipChoice>(({ until, personaId, allowed }) => {
       if (
         until !== undefined &&
         until > clock.simulationAnchor &&
@@ -83,8 +83,9 @@ export function proposeSkip(
       allowed,
       ...(typeof choice === "bigint" && { until: choice }),
     });
-  const pending = updated({ ...clock, version: clock.version + 1n }, Array.from(choices.values()));
-  if (!Array.from(choices.values()).some((item) => item.until !== undefined)) return { pending };
+  const entries = Array.from(choices.values());
+  const pending = updated({ ...clock, version: clock.version + 1n }, entries);
+  if (!entries.some((item) => item.until !== undefined)) return { pending };
   if (!listeners) throw new TypeError("placed visitors unavailable");
   const players = new Set([personaId, ...listeners.map((player) => player.personaId)]);
   const waitingFor: string[] = [];
@@ -96,7 +97,7 @@ export function proposeSkip(
   }
   if (end === undefined || waitingFor.length) return { pending, waitingFor };
   // All requests are spent together, even if a rousing event interrupts the skip.
-  const standing = Array.from(choices.values()).flatMap(({ personaId, allowed }) =>
+  const standing = entries.flatMap(({ personaId, allowed }) =>
     allowed ? [{ personaId, allowed }] : [],
   );
   return { pending, ready: updated(clock, standing), end };
