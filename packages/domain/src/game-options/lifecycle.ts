@@ -192,7 +192,7 @@ export const option: GameOption = {
   required: ["start", "endings"],
   keys: ["atOnce", "score", "givingUp", "agreeing"],
   reader:
-    () =>
+    (policy) =>
     (
       { raw, at, record, fail, isRecord, text, thing, space, whole, oneOf, each, distinct, told },
       { tests },
@@ -314,6 +314,22 @@ export const option: GameOption = {
       // Nor does an ending wait on a claim: a player whose client runs no test can finish the game.
       counted.tests = undefined;
       if (tests) counted.unclaimed = unclaimedScore(score?.points ?? []);
+      const optional = [
+        "who",
+        "others",
+        "points",
+        "world",
+        ...policy.endingOptions.map((option) => option.key),
+      ];
+      function endingFields(input: Rec, path: string) {
+        const fields: Partial<GameEnding> = {};
+        for (const option of policy.endingOptions) {
+          const value = input[option.key];
+          if (value !== undefined)
+            Object.assign(fields, option.read(value, `${path}.${option.key}`, policy));
+        }
+        return fields;
+      }
       const endings = each(
         raw.endings,
         `${at}.endings`,
@@ -323,7 +339,7 @@ export const option: GameOption = {
             one,
             inner,
             ["id", "name", "how", "says", "when", "result"],
-            ["who", "others", "points", "world"],
+            optional,
           );
           const id = text(input.id, `${inner}.id`, CODE);
           if ([GAVE_UP, AGREED, ABANDONED].includes(id))
@@ -342,6 +358,7 @@ export const option: GameOption = {
             ...(input.points !== undefined && {
               points: whole(input.points, `${inner}.points`, 1, MAX_GAME_WORTH),
             }),
+            ...endingFields(input, inner),
             ...world(input.world, `${inner}.world`),
           };
         },

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { GameEnding } from "./game-options/lifecycle.js";
 import type {
   GameDeclaration,
   GameFact,
@@ -78,6 +79,7 @@ export const ABANDONED = "abandoned";
 type Rec = Record<string, unknown>;
 // package-export
 export interface GameReader {
+  readonly endingOptions: readonly EndingOption[];
   readonly record: (value: unknown, path: string, needed: string[], optional?: string[]) => Rec;
   readonly text: (value: unknown, path: string, code: string) => string;
   readonly fail: (code: string, path: string, message: string) => never;
@@ -144,8 +146,13 @@ export interface GameChange {
   became(next: Partial<GamePlayer>): GamesState;
   leave(): GamesState;
 }
+interface EndingOption {
+  readonly key: keyof GameEnding;
+  read(value: unknown, path: string, reader: GameReader): Partial<GameEnding>;
+}
 // package-export
 export interface GameOption {
+  readonly ending?: EndingOption;
   required?: readonly (keyof GameDeclaration)[];
   keys: readonly (keyof GameDeclaration)[];
   /** One reader per policy, so cross-game checks never share state across packs. */

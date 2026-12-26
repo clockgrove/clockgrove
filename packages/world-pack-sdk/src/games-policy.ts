@@ -96,6 +96,7 @@ export function parseGames(
     spaces,
     things,
     eventRefersToThings,
+    endingOptions: gameOptions.flatMap((option) => (option.ending ? [option.ending] : [])),
   };
   const readers = gameOptions.flatMap((option) => (option.reader ? [option.reader(policy)] : []));
   const games = each(value, path, MAX_GAMES, (item, at): GameDeclaration => {

@@ -11,13 +11,14 @@ import {
   thingFasteningHold,
   VISITOR_SOUNDS,
   visitorDark,
+  visitorFact,
   visitorSoundReach,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling } from "../act.js";
 import type { VisitorFamily } from "../family.js";
-import { moveThing } from "../mobility.js";
+import { handsMap, moveThing } from "../mobility.js";
 import { offer, type VisitorOffer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
@@ -82,13 +83,19 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     for (const brace of world.fastenings?.braces ?? []) named.add(brace.objectId);
     return { named, spaces };
   },
-  offers({ policy, spaceId, state, things, exits }) {
+  offers({ act, policy, spaceId, state, things, exits }) {
     const offers: VisitorOffer[] = [];
     const add = (act: FasteningAct, says: string) => {
       const { kind, ...payload } = act;
       offers.push(offer(act, says, "visitor." + kind, payload));
     };
     const held = things.filter((thing) => thing.held);
+    const map = handsMap(act.installed);
+    const carriers = policy.carrying
+      ? things.filter(
+          (thing) => thing.loose && !thing.held && visitorFact(map, thing.objectId, "propulsion"),
+        )
+      : [];
     const list = (
       target: string,
       name: string,
@@ -106,6 +113,11 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     };
     for (const { name } of exits) {
       list(name, "the way " + name, livingDoor(policy, state, spaceId, name));
+      for (const thing of carriers)
+        add(
+          { kind: "brace", objectId: thing.id, exit: name },
+          `tip ${thing.name} across the way ${name}`,
+        );
       for (const thing of held)
         add(
           { kind: "brace", objectId: thing.id, exit: name },
@@ -129,11 +141,15 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       current,
       act,
       fastening,
+      {
+        roles: act.request.authorityDecision.inputs.roles,
+        spaceDefinitions: installed.spaceDefinitions ?? [],
+      },
     );
     if (!decision.ok) return refused(decision);
     const person = personaHolder(personaId);
     const force = fastening.kind === "force";
-    const work = force || decision.brace !== undefined;
+    const work = force || fastening.kind === "brace";
     const tired = work && tooTired(act, person);
     if (tired) return tired;
     const acting = work ? worked(act, person) : act;
