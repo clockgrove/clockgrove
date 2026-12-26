@@ -1085,7 +1085,8 @@ Pick up the lantern, enter the mouth, light it twice, enter the seep, extinguish
 touch the stone. Take the found stone through the mouth to the hut and put it on the shelf.
 
 - Private play gives a token and invitation. The clock records elapsed play time in place of
-  turn numbers. The repeated light leaves the flame on.
+  turn numbers. A second light now commits without changing the flame. The living sense command
+  treats the already lit lantern as a no-op, where the turn engine refused it.
 - Use `go` for move and `carry` for pickup. Discovery supplies a visitor handle for both pickup
   and `put`, keeping the hidden object's identity private.
 - The shelf condition belongs to the game. Read the shared win and point in `play_games`

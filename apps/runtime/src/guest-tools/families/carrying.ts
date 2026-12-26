@@ -27,9 +27,10 @@ export const carryingGuestFamily: GuestFamily<"carrying"> = {
       partitionRevision: true,
       performed({ payload }) {
         const action = message(payload?.action);
-        return action?.kind === "pickup" && typeof action.objectId === "string"
-          ? { kind: "pickup", target: action.objectId }
-          : undefined;
+        if (typeof action?.objectId !== "string") return undefined;
+        if (action.kind === "pickup") return { kind: "pickup", target: action.objectId };
+        if (action.kind === "placeInContainer") return { kind: "put", target: action.objectId };
+        return undefined;
       },
     },
   },

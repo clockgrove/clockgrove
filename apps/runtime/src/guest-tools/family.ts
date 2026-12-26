@@ -53,7 +53,7 @@ export interface GuestCommand {
   /** The sound cue for an act committed in the space the guest now sees. */
   readonly performed?: (
     sent: SentCommand,
-  ) => { kind: "move" | "pickup"; target: string } | undefined;
+  ) => { kind: "move" | "pickup" | "put"; target: string } | undefined;
   /** The committed outcome's `text`, told only with the look and perceptions after it. */
   readonly seen?: (sent: SentCommand, outcome: Fields, look: GuestLook) => string;
 }

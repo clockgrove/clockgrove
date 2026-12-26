@@ -37,7 +37,7 @@ it("wins Humming Cave by putting the stone found in darkness on the shelf", asyn
         const friend = together ? (await call("play_join", { invitation })).value.token : token;
         const act = async (action: object) => {
           const reply = await call("play_act", { token, action });
-          expect(reply, JSON.stringify([action, reply.value])).toMatchObject({
+          expect(reply, JSON.stringify([action, reply.value.outcome])).toMatchObject({
             error: false,
             value: { outcome: { status: "committed" } },
           });
@@ -59,16 +59,15 @@ it("wins Humming Cave by putting the stone found in darkness on the shelf", asyn
         }
         await act({ kind: "extinguish", target });
         const touch = await act({ kind: "touch" });
-        expect(touch.outcome.found, JSON.stringify(touch)).toEqual([
-          { id: "visitor-object-1", name: "stone" },
-        ]);
+        expect(touch.outcome.found).toEqual([{ id: "visitor-object-1", name: "stone" }]);
         const objectId = touch.outcome.found[0].id;
         await take(objectId);
         await go("mouth");
         await go("hut");
         const games = async () => (await call("play_games", { token: friend })).value.ended;
         expect(await games()).toEqual([]);
-        await act({ kind: "put", objectId, containerId: "cave.shelf" });
+        const placed = await act({ kind: "put", objectId, containerId: "cave.shelf" });
+        expect(placed.outcome.performed).toEqual({ kind: "put", target: objectId });
         const win = { result: "win", score: 1 };
         expect(await games()).toMatchObject([
           { ending: "home", players: together ? [win, win] : [win] },
