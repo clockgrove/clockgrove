@@ -61,14 +61,16 @@ function recorded(apply: () => WorldState): WorldState {
 
 /** `VisitorTransition`: the visitor stands where they joined or the exit led, or left the world. */
 export const transitionFacts = (state: WorldState, event: VisitorFactEvent) =>
-  recorded(() =>
-    placeBody(
+  recorded(() => {
+    const transition = decodeVisitorTransition(event);
+    return placeBody(
       state,
       visitorOf(event.attribution),
-      decodeVisitorTransition(event),
+      transition,
       decodeOpaqueId(event.eventId, "EventId") as EventId,
-    ),
-  );
+      transition.playerNeeds ? { playerNeeds: {} } : undefined,
+    );
+  });
 
 /** `visitor.sense`: the visitor found a thing, took cover or changed a light. */
 export const senseFacts = (state: WorldState, event: VisitorFactEvent) =>

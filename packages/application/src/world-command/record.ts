@@ -472,7 +472,7 @@ export function draftOf(
   }
   return {
     schemaVersion: 2,
-    eventId: decodeOpaqueId(`${command.commandId}:event:${index}`, "EventId"),
+    eventId: controlEventId(request, index),
     type: event.type,
     ...route,
     simulationTime: event.simulationTime,

@@ -8,6 +8,20 @@
 
 [word-budget]: # (58)
 
+## Turn pictures and sound in MCP
+
+Ask the app to turn pictures or sound on or off. It calls `turn_media` with the game's
+`gameId` and `token` and either or both booleans `pictures` and `sound`. Each player starts
+with both off. The game remembers them until the player leaves or the game expires.
+
+On `look` and `act`, pass `presents` each time. The adapter asks the desk for the enabled
+picture and ambient clip from that player's answer. It returns their description and
+transcript as text, adding inline image or audio only when the app presents it.
+The default is text. If the desk cannot supply them within two seconds, the words
+still arrive with a notice for each missing item.
+
+[word-budget]: # (125)
+
 ## Bring a photo or recording
 
 Where the pack's [bringing rules](../../../packages/world-pack-sdk/docs/visitors.md#bringing-photographs-and-recordings)

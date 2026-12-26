@@ -11,6 +11,16 @@
       "token": {
         "type": "string",
         "minLength": 1
+      },
+      "presents": {
+        "type": "string",
+        "enum": [
+          "pictures",
+          "sound",
+          "both",
+          "text"
+        ],
+        "description": "What this app can show the player: pictures, sound, both or only text (the default). It decides whether the file comes with the answer or `media` says why there are only words."
       }
     },
     "required": [
