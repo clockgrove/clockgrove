@@ -18,7 +18,7 @@ import {
   SOUND,
   writeAuthoredLighthouse,
 } from "../../simulator/test/fixtures/authored-lighthouse.js";
-import { writeLighthouseGame } from "../../simulator/test/fixtures/winnability.js";
+import { writePrivateLighthouse } from "../../simulator/test/fixtures/private-lighthouse.js";
 import { installToolchain } from "./installed-runtime.js";
 
 it("packed toolchain builds the real fixture and standalone web target outside the workspace", async () => {
@@ -71,14 +71,14 @@ it("packed toolchain builds the real fixture and standalone web target outside t
     const artifact = path.join(scratch, "artifact.json");
     expect(cli(["pack", "build", "--pack", pack, "--out", artifact]).status).toBe("ok");
     const game = path.join(scratch, "game");
-    await writeLighthouseGame(game, { win: { kind: "moved", spaceId: "beacon.tower" } }, "forward");
-    expect(cli(["pack", "winnability", "--pack", game])).toMatchObject({
+    await writePrivateLighthouse(game, "tower");
+    expect(cli(["pack", "winnability", "--pack", game, "--game", "climb"])).toMatchObject({
       command: "pack winnability",
       status: "ok",
       result: {
         walkthrough: [
-          { kind: "move", exit: "north" },
-          { kind: "move", exit: "up" },
+          { player: 1, kind: "move", exit: "north" },
+          { player: 1, kind: "move", exit: "up" },
         ],
       },
     });

@@ -8,12 +8,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
-import { buildVisitorWorldSource } from "../../simulator/test/fixtures/visitor-world.js";
+import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { installToolchain } from "./installed-runtime.js";
 
-it("checks and replays the lighthouse through both engines, including losses, cutoffs and joint play", async () => {
+it("checks and replays the lighthouse on the living path, including losses, cutoffs and joint play", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "living-pack-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   await installToolchain(cwd);
@@ -56,7 +56,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     const trap = scenario === "trap";
     const retrieval = scenario === "retrieval";
     const pursuit = scenario === "visible" || scenario === "withheld";
-    const source = await buildVisitorWorldSource(pursuit);
+    const source = await privateLighthouseSource(pursuit, scenario === "rules");
     if (pursuit) {
       source.manifest.facts = [
         { subject: "beacon.hammer", fact: "heat", status: "confirmed", value: "burning" },
@@ -79,11 +79,6 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     const corridor = ["timed", "disconnected", "environment"].includes(scenario ?? "");
     const cyclic =
       pursuit || scenario === "water" || keeper || loop || scenario === "missing" || corridor;
-    if (scenario !== "rules") {
-      for (const { path } of source.manifest.rules) delete source.resources[path];
-      source.manifest.rules = [];
-    }
-
     if (cyclic) {
       for (const { path } of source.manifest.cognitiveSeeds) delete source.resources[path];
       source.manifest.cognitiveSeeds = [];
@@ -129,14 +124,6 @@ it("checks and replays the lighthouse through both engines, including losses, cu
         source.resources[path],
       );
     }
-    const clock = "policies/clock.json";
-    source.resources[clock] = encodeResource({
-      ...(decodeResource(source.resources[clock]!, clock) as object),
-      time: "play",
-    });
-    source.manifest.policies.find((p: Json) => p.path === clock).sha256 = await sha256Hex(
-      source.resources[clock],
-    );
     const goal = {
       id: "light",
       name: "Light",
@@ -191,7 +178,8 @@ it("checks and replays the lighthouse through both engines, including losses, cu
                 : "anchored",
           })),
         },
-        game: { ...(pursuit && { fire: true }), win: { kind: "moved", spaceId: "beacon.tower" } },
+        livingOnly: true,
+        ...(pursuit && { game: { fire: true } }),
         actLengths: { move: scenario === "water" ? 6000 : keeper ? 60000 : 1234 },
         ...(scenario === "water" && {
           waters: [
@@ -276,8 +264,9 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     { ...north, player: 1 },
     { ...up, player: 1 },
   ];
-  expect(run("winnability")).toMatchObject({ status: "ok", result: { walkthrough: [north, up] } });
-  expect(check()).toMatchObject({
+  const climb = check();
+  expect(climb.result.walkthrough).toEqual(solo);
+  expect(climb).toMatchObject({
     status: "ok",
     result: { complete: true, walkthrough: solo, elapsedMs: "2468", unreachable: [] },
   });
