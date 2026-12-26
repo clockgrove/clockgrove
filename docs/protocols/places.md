@@ -76,7 +76,8 @@ A photo or recording a player brought stays too (`place.held-by-media`), where i
 A player does not cross yet, nor does what a player has handed over: a way out into another place is refused with
 `other-place`. Players enter by the first place, which the build requires to hold the entry space, so what the pack deals them unseen is dealt there alone.
 They act there by a membership of that place's first room or the entry space; one of another room is refused with
-`other-room`. A player is [removed](private-worlds.md) through a room of the first place only.
+`other-room`. A person has one body: while it is in the world, joining by their other membership is refused with
+`already-here`. A player is [removed](private-worlds.md) through a room of the first place only.
 
 No time passes for whoever is on the way: their needs stand still, and their next decision
 is as far off on arrival as it was. A message whose deliveries all fail is kept for an operator to

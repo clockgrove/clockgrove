@@ -520,6 +520,22 @@ it("lets whoever may act in a room that is not its place's first do so there alo
   });
 }, 60_000);
 
+it("gives a person one body, whichever room lets them in", async () => {
+  await play({ places: 3, change: sharing, visitors: { entrySpaceId: room(1) } }, async (all) => {
+    await using live = await liveRuntime(all);
+    for (const index of [0, 1])
+      await live.join(room(index), `room-${index}`, ["runtime:world-command"]);
+    const act = (index: number, key: string, type = "visitor.join") =>
+      live.submit(room(index), key, type, {});
+    const refused = { refusal: { code: "already-here" } };
+    await done(act(1, "by-entry"));
+    expect((await act(0, "by-first")).value).toMatchObject(refused);
+    await done(act(1, "out", "visitor.leave"));
+    await done(act(0, "by-first-now"));
+    expect((await act(1, "entry-again")).value).toMatchObject(refused);
+  });
+}, 60_000);
+
 /** What makes a thing of this name in a room. */
 const thing = (index: number, objectId: string) => {
   const pose = { frameId: room(index), frameVersion: 1, coordinates: [100n, 100n] };
