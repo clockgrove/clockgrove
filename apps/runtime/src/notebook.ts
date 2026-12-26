@@ -270,7 +270,10 @@ function answered(known: Known, { eventId, simulationTime, value, ruling }: OwnA
     readonly visitorSpaceId?: string;
   };
   const here = visitorSpaceId === undefined ? undefined : known.place(visitorSpaceId);
-  const perceived = (text: string, ...about: (NotebookSubject | undefined)[]): Extract<NotebookEntry, {kind:"perceived"}> => ({
+  const perceived = (
+    text: string,
+    ...about: (NotebookSubject | undefined)[]
+  ): Extract<NotebookEntry, { kind: "perceived" }> => ({
     kind: "perceived",
     eventId,
     at: simulationTime.toString(),
@@ -289,7 +292,8 @@ function answered(known: Known, { eventId, simulationTime, value, ruling }: OwnA
         ...found.map((one) => known.shown(one)),
       ),
     );
-  if (sounds?.length) entries.push({ ...perceived(`You listen. ${sounds.join(" ")}`), heard: true });
+  if (sounds?.length)
+    entries.push({ ...perceived(`You listen. ${sounds.join(" ")}`), heard: true });
   if (ruling) entries.push(perceived(ruling));
   // What a character taught is told by the lesson itself.
   if (learned?.length && !answer)

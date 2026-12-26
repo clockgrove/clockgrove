@@ -122,7 +122,11 @@ function entry(value: unknown, path: string): NotebookEntry {
   if (!told) {
     if (input.heard !== undefined && input.heard !== true)
       throw new ContractDecodeError(`${path}.heard`, "expected true");
-    return freeze({ kind: "perceived", ...noted, ...(input.heard === true && { heard: true as const }) });
+    return freeze({
+      kind: "perceived",
+      ...noted,
+      ...(input.heard === true && { heard: true as const }),
+    });
   }
   const said = optional(input, "said", string, path);
   const given = optional(input, "sources", sources, path);
