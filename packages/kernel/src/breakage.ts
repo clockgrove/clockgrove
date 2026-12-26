@@ -1,6 +1,8 @@
 // package-export: *
 import { FACT_SIZES, type MaterialKind, materialKind } from "@clockgrove/domain";
 
+export const PIECE_ARCHETYPE = "clockgrove.piece@1";
+
 /** A thing's condition, in named steps; a broken thing is replaced by its pieces. */
 export const CONDITION_STEPS = ["whole", "marked", "cracked", "broken"] as const;
 export type ConditionStep = (typeof CONDITION_STEPS)[number];
