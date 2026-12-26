@@ -1946,7 +1946,8 @@ export function createPrivateGameWorld(
     readonly words?: (mediaId: string) => string | undefined;
   },
 ) {
-  const authored = structuredClone(definition.policy);
+  // A private turn keeps its own conditions. Do not apply the living map a second time.
+  const { fastenings: common, ...authored } = structuredClone(definition.policy);
   const state = ownState(definition.state);
   // Each thing with a mass and a material holds the pieces it could break into from the start.
   // A character is a body, never a thing to break: it has no pieces and takes no damage.
@@ -2090,7 +2091,7 @@ export function createPrivateGameWorld(
     ),
     tired: new Map(),
   };
-  const fastenings = policy.game?.fastenings ?? [];
+  const fastenings = policy.game?.fastenings ?? common ?? [];
   /** A plain fact the pack records for `subject`. */
   const packFact = (subject: string, fact: string) =>
     policy.facts?.find((record) => record.subject === subject && record.fact === fact)?.value;

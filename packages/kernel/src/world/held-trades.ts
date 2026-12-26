@@ -22,6 +22,7 @@ import {
 import { canCarry, loosens, partFor } from "../visitor/amounts.js";
 import { possessionOf } from "../visitor/bodies.js";
 import { heldByCharacter } from "../visitor/characters.js";
+import { tiedToAnother } from "../visitor/fastenings.js";
 import { bodyKind, bodyOf, carriedLoad } from "../visitor/loads.js";
 import { keptFromTrade } from "../visitor/owning.js";
 import { sharedBy } from "../visitor/possession-acts.js";
@@ -172,6 +173,7 @@ function handingDenial(
   to: Holder,
 ): string | undefined {
   if (map === undefined) return undefined;
+  if (tiedToAnother(map, state, id)) return "That is fastened to something else.";
   if (from.kind === "persona") {
     const giver = {
       personaId: from.personaId,

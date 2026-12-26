@@ -26,3 +26,29 @@ Rain and immersion quench unsealed fires before heat spreads. A surviving fire h
 waits until the next interval to spread again. Tinder, cloth and wood burn through in one, two
 and three intervals, following the turn game's relative fuel lifetimes. The result lists ash,
 mass lost and any spilled contents. The caller owns placement, authorization and journal writes.
+
+## Living worlds
+
+Genesis compiles manifest facts and element classes for non-character objects. The visitor
+policy's explicit `game.fire` enables combustion. The physical header keeps the resulting
+rules, current readings, last integrated time and decision interval. Live places and PostgreSQL
+include the next exposure in the earliest wake even without actor schedules. A timed load includes those things and their
+containers. At each deadline, after weather and before decisions, a single `elements.changed`
+event records the new readings, spills and changes. The event advances the integration time
+even when the readings are steady. Replay needs no pack lookup.
+
+A carried fire uses the carrier's holder key when it has no setter. In a shared world each
+interval checks the setter and carrier against current ownership, including inherited claims,
+permissions and open rooms. An anonymous flame has nobody's permission. A protected source
+cannot spread or burn down while permission is withheld. Water can still extinguish it.
+
+## Visitor contact
+
+A joined visitor uses `visitor.commons` with an action of kind `pour` or `hold`. The
+`objectId` must be in hand. A pour takes an optional `into` (otherwise the ground).
+A hold takes a `targetId`. Both use reachable public handles. The world checks permission
+on both things and takes the flame from the actual light or a burning material. Each
+act defaults to the same ten seconds of play time as pickup. Its commons fact records
+the resolved contact and setter. Replay applies that contact without consuming an exposure.
+A sighted visitor's look gives `elements` readings for visible, individually named things
+in the room and in hand. It omits the setter and internal burn counters.

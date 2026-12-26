@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 3
 // test-claim: the release that made offers lapse gives each open offer of a stored world a day from
-//   when it was made, with the document, hashes and next deadline its own commands would write
+//   when it was made, with the document, hashes and next deadline its own commands would write,
+//   and still wakes the world for its materials
 
 import { readdirSync, readFileSync } from "node:fs";
 import { encodePartitionState } from "@clockgrove/application";
@@ -32,10 +33,11 @@ it("gives a stored world's open offers their deadlines", async () => {
       give: { objectId: "logs", kind: "log", quantity: 1 },
       want: { objectId: "coins", kind: "coin", quantity: 1 },
     });
-    const holding = (deadline: object) =>
+    const holding = (deadline: object, more: object = {}) =>
       encodePartitionState({
         state: {
           ...state,
+          ...more,
           trades: ["a", "b"].map((id) => ({ ...offer(id), ...deadline })),
         } as unknown as WorldState,
         schedules: [],
@@ -62,6 +64,20 @@ it("gives a stored world's open offers their deadlines", async () => {
       stateHash: kept.stateHash,
       due: Number(deadline),
     });
+
+    // The function it replaces also woke a world for its materials, which still come due first.
+    const elements = {
+      ...{ integratedAt: state.simulationTime, intervalMs: 60_000n, fire: false },
+      ...{
+        covered: [],
+        water: [],
+        spilled: [],
+        things: { logs: { wetness: "dry", heat: "cool" } },
+      },
+      fuels: [{ id: "logs", sealed: [], declared: false, unburnable: false }],
+    };
+    await sql(replaceStoredState(partition, holding({ deadline }, { elements })));
+    expect((await read()).due).toBe(Number(state.simulationTime + 60_000n));
 
     const wrong = replaceStoredState(partition, { ...holding({}), stateHash: "0".repeat(64) });
     await sql(`SET session_replication_role=replica; ${wrong}`);

@@ -252,3 +252,40 @@ it("ends an offer when its day is up or its goods are gone, and both residents a
     { simulationTime: dropped.simulationTime, payload: { ...lapse, reason: "goods" } },
   ]);
 });
+
+it("keeps a thing tied to another out of a trade until it is untied", async () => {
+  const room = await roomOf(ADA, BEN);
+  const map = {
+    ...{ spaces: [], entities: [] },
+    spaceDefinitions: [{ id: body.spaceId, frame: body.pose, boundary: { portals: [] } }],
+    mobility: {
+      acceptsGifts: [],
+      archetypes: [{ id: body.archetypeId.split("@")[0]!, mobility: "world" }],
+      bindings: [
+        {
+          ...{ policyId: "carry", policyVersion: "1", scopeId: "here", scopeType: "world" },
+          rules: { drop: "allow", give: "allow", moveWithinSpace: "allow", pickup: "allow" },
+        },
+      ],
+    },
+    fastenings: [
+      { id: "cord", kind: "chain", on: { entityId: "drum" }, to: "logs", fastened: true },
+    ],
+  } as never;
+  const visitor = (personaId: string) => ({ personaId, spaceId: body.spaceId, policy: map });
+  const untied = createWorldState({
+    ...room.state,
+    fastenings: { latches: { cord: "open" }, braces: [] },
+  });
+  const swap = { kind: "trade-offer", to: "ben", give: "drum", want: "hat" } as const;
+  const tied = { ok: false, code: "policy-denied" };
+  expect(decideVisitorTrade(policy, room.state, visitor("ada"), swap)).toMatchObject(tied);
+  const made = decideVisitorTrade(policy, untied, visitor("ada"), swap);
+  if (!made.ok) throw new Error(made.reason);
+  // Tied again once offered, it is not handed over; untied, it is.
+  const accept = { kind: "trade-accept", tradeId: made.state.trades![0]!.tradeId } as const;
+  const again = createWorldState({ ...made.state, fastenings: { latches: {}, braces: [] } });
+  expect(decideVisitorTrade(policy, again, visitor("ben"), accept)).toMatchObject(tied);
+  const settled = decideVisitorTrade(policy, made.state, visitor("ben"), accept);
+  expect(settled.ok && holderOf(settled.state, "drum")).toEqual(BEN);
+});

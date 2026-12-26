@@ -49,6 +49,7 @@ import { sharedWorld } from "../../world/ownership.js";
 import { carriedHolder, heldBy, active as stillThere } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
 import type { VisitorFamily } from "../family.js";
+import { tiedToAnother } from "../fastenings.js";
 import { keptFromTrade } from "../owning.js";
 import { givingDenial, type InstalledMap } from "../possessions.js";
 
@@ -625,6 +626,8 @@ function offerFromHands(
   if (to === undefined || party === personaId) return unknown;
   // Only now are the offerer's roles known; whoever accepts asks again for the rest.
   const visitor = { personaId: personaId as WorldPersonaId, spaceId: spaceId as SpaceId, roles };
+  if (map && !poured && tiedToAnother(map, state, objectId))
+    return refuse("policy-denied", "That is fastened to something else.");
   const denied =
     map && !poured && givingDenial(map, state, { ...visitor, presentPersonas: [] }, objectId, to);
   if (denied) return refuse("policy-denied", denied);

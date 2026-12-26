@@ -8,6 +8,7 @@ import {
   type GameEnding,
   type GameOutcome,
   type GameResult,
+  type GameSide,
   type GameTest,
   MAX_GAME_CONDITIONS,
   MAX_GAME_ENDINGS,
@@ -126,6 +127,51 @@ export function parseGames(
     if (!things.has(known)) fail(CODE, at, "expected a listed visitor entity");
     return known;
   };
+
+  // Games can overlap. A thing (including a character) or place has only one owner.
+  const heldEntities = new Set<string>();
+  const heldSpaces = new Set<string>();
+
+  function readSide(value: unknown, path: string): GameSide {
+    const side = record(value, path, ["id", "name", "capacity", "holds", "onAbandon"]);
+    const id = text(side.id, `${path}.id`, CODE);
+    const name = told(side.name, `${path}.name`);
+    const capacity = whole(side.capacity, `${path}.capacity`, 1, MAX_GAME_PLAYERS);
+    const holds = record(side.holds, `${path}.holds`, [], ["things", "places", "people"]);
+    function holding(key: keyof GameSide["holds"]) {
+      const place = key === "places";
+      const held = place ? heldSpaces : heldEntities;
+      return each(
+        holds[key],
+        `${path}.holds.${key}`,
+        place ? spaces.size : things.size,
+        (item, at) => {
+          const ref = place ? space(item, at) : thing(item, at);
+          if (held.has(ref)) fail(CODE, at, "already held by a side");
+          held.add(ref);
+          return ref;
+        },
+      );
+    }
+    const property = {
+      ...(holds.things !== undefined && { things: holding("things") }),
+      ...(holds.places !== undefined && { places: holding("places") }),
+      ...(holds.people !== undefined && { people: holding("people") }),
+    };
+    const at = `${path}.onAbandon`;
+    const rule = side.onAbandon;
+    const kind = oneOf(isRecord(rule) ? rule.kind : undefined, `${at}.kind`, [
+      "hold",
+      "invite",
+      "dissolve",
+    ]);
+    const input = record(rule, at, kind === "dissolve" ? ["kind", "property"] : ["kind"]);
+    const onAbandon: GameSide["onAbandon"] =
+      kind === "dissolve"
+        ? { kind, property: oneOf(input.property, `${at}.property`, ["release"]) }
+        : { kind };
+    return { id, name, capacity, holds: property, onAbandon };
+  }
 
   function testedAct(input: unknown, at: string): TestedAct {
     const kind = isRecord(input) ? input.kind : undefined;
@@ -286,7 +332,7 @@ export function parseGames(
       item,
       at,
       ["id", "name", "about", "players", "start", "endings"],
-      ["atOnce", "space", "score", "tests", "givingUp", "agreeing"],
+      ["atOnce", "space", "score", "sides", "abandonAfterMs", "tests", "givingUp", "agreeing"],
     );
     const name = told(raw.name, `${at}.name`);
     const people = record(raw.players, `${at}.players`, ["min", "max"], ["roles"]);
@@ -321,6 +367,22 @@ export function parseGames(
       raw.atOnce === undefined ? 1 : whole(raw.atOnce, `${at}.atOnce`, 1, MAX_GAMES_AT_ONCE);
     if (start.on === "world" && atOnce !== 1)
       fail(CODE, `${at}.atOnce`, "a game that starts with the world runs once");
+
+    const sides =
+      raw.sides === undefined ? undefined : each(raw.sides, `${at}.sides`, max, readSide);
+    if (raw.abandonAfterMs !== undefined && !sides)
+      fail(CODE, `${at}.abandonAfterMs`, "expected a game with sides");
+    if (sides) {
+      if (start.on !== "players")
+        fail(CODE, `${at}.sides`, "expected a game that players start and invite others to");
+      if (atOnce !== 1) fail(CODE, `${at}.atOnce`, "only one game may hold the sides' property");
+      distinct(
+        sides.map(({ id }) => id),
+        `${at}.sides`,
+      );
+      if (sides.reduce((total, side) => total + side.capacity, 0) !== max)
+        fail(CODE, `${at}.sides`, "side capacities must add up to players.max");
+    }
 
     const tests =
       raw.tests === undefined ? undefined : each(raw.tests, `${at}.tests`, MAX_GAME_TESTS, test);
@@ -420,6 +482,10 @@ export function parseGames(
       atOnce,
       ...(raw.space !== undefined && { space: space(raw.space, `${at}.space`) }),
       ...(score && { score }),
+      ...(sides && { sides }),
+      ...(raw.abandonAfterMs !== undefined && {
+        abandonAfterMs: whole(raw.abandonAfterMs, `${at}.abandonAfterMs`, 1),
+      }),
       ...(tests && { tests }),
       endings,
       givingUp: outcome(raw, "givingUp", at, {

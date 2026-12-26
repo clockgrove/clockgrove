@@ -251,6 +251,8 @@ CREATE FUNCTION clockgrove.world_process_deadline(p_document jsonb) RETURNS bigi
 DECLARE
   v_header jsonb;
   v_state jsonb;
+  v_elements jsonb;
+  v_exposure numeric;
   v_processes jsonb;
   v_section text;
   v_field text;
@@ -263,6 +265,18 @@ BEGIN
     FROM jsonb_array_elements(p_document->1) AS entry WHERE entry->>0 = 'header';
   SELECT entry->1 INTO v_state
     FROM jsonb_array_elements(v_header->1) AS entry WHERE entry->>0 = 'state';
+  SELECT entry->1 INTO v_elements
+    FROM jsonb_array_elements(v_state->1) AS entry WHERE entry->>0 = 'elements';
+  IF v_elements IS NOT NULL THEN
+    SELECT sum((entry->1->>1)::bigint) INTO v_exposure
+      FROM jsonb_array_elements(v_elements->1) AS entry
+      WHERE entry->>0 IN ('integratedAt', 'intervalMs') AND entry->1->>0 = 'bigint'
+      HAVING count(*) = 2;
+    IF v_exposure IS NULL THEN
+      RAISE EXCEPTION 'malformed material deadline' USING ERRCODE = '22023';
+    END IF;
+    IF v_exposure <= 9223372036854775807 THEN v_min := v_exposure::bigint; END IF;
+  END IF;
   FOREACH v_section IN ARRAY ARRAY['processes', 'promises', 'claims', 'orders', 'trades'] LOOP
     v_field := CASE WHEN v_section IN ('processes', 'orders') THEN 'nextAt' ELSE 'deadline' END;
     SELECT entry->1 INTO v_processes

@@ -117,5 +117,5 @@ replays a `VisitorTradeFact` without policy.
 | `unknown-kind` | the world has no such kind |
 | `too-much` | someone could not carry what they would receive |
 | `short` | a side lacks the quantity, or its goods moved |
-| `policy-denied` | the mobility policy keeps one side from giving its goods |
+| `policy-denied` | the mobility policy or a tie keeps one side from giving its goods |
 | `full` | a receiving holder cannot take the goods |

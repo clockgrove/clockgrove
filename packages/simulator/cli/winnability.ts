@@ -249,7 +249,7 @@ function ordinaryRoutes(
   tries = false,
 ) {
   const found = findRoutes(graph, order, limit);
-  const fastenings = definition.policy.game?.fastenings ?? [];
+  const fastenings = definition.policy.game?.fastenings ?? definition.policy.fastenings ?? [];
   const seals = new Set(fastenings.flatMap(({ id, sealed }) => (sealed ? [id] : [])));
   if (!seals.size) return report([found]);
   // What a seal closes is known only against every route with it: an incomplete search lists none.

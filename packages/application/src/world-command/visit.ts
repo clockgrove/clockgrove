@@ -162,7 +162,15 @@ export function runVisit(
   const actAt = (spaceId: SpaceId): VisitorAct => {
     const lit = !visitorDark(installed.policy, spaceId, state, senses);
     const named = withAmounts(installed.policy, behavior.policy.amounts, state, lit);
-    const policy = withOwners(named, behavior.policy.ownership, shared);
+    const actor = {
+      principalId: standing?.visitor.principalId ?? request.authorization.principalId,
+      personaId: standing?.visitor.personaId ?? inputs.personaId!,
+      worldMembershipId: standing?.visitor.worldMembershipId ?? inputs.worldMembershipId!,
+    };
+    const owned = withOwners(named, behavior.policy.ownership, shared);
+    const policy = state.games?.open.some((game) => game.sides)
+      ? { ...owned, gameActor: actor }
+      : owned;
     return {
       request,
       locked,
@@ -173,9 +181,7 @@ export function runVisit(
       current: { state, possessions: locked.holdings?.possessions ?? [] },
       senses,
       spaceId,
-      principalId: standing?.visitor.principalId ?? request.authorization.principalId,
-      personaId: standing?.visitor.personaId ?? inputs.personaId!,
-      worldMembershipId: standing?.visitor.worldMembershipId ?? inputs.worldMembershipId!,
+      ...actor,
       ...(standing && { standingRoles: standing.roles }),
       commandId,
       attribution,
