@@ -13,7 +13,11 @@ import {
   decodePerformed,
   decodePrivateGamePerson,
 } from "./private-games.js";
-import type { VisitorAction, VisitorCommandResult } from "./visitor-commands.js";
+import {
+  decodeOutcome,
+  type VisitorAction,
+  type VisitorCommandResult,
+} from "./visitor-commands.js";
 
 const fields = fieldsAt("worldTurn");
 const soundChange = choice("sound-stopped", "sound-returned");
@@ -57,6 +61,27 @@ const look = lenient(
     sounds: list(string),
     /** Each of `sounds` by its description, with the exit a distant one comes through. */
     heard: list(decodeHeardSound),
+    /** The visitor's acts that wait for an earlier one, and what came of those that waited. */
+    acts: list(
+      lenient(
+        { commandId: string, act: string, status: choice("waiting", "committed", "refused") },
+        {
+          startsAt: string,
+          /** Why one was refused: `reason` in the world's words, when it gives any. */
+          code: string,
+          reason: (value: unknown, path: string) => (value === null ? null : string(value, path)),
+          /** What one that was done told, as its command's own answer would have. */
+          value: decodeOutcome,
+          /** Its rulings and the pictures or recordings it opened. */
+          events: list(
+            lenient(
+              { type: string, eventId: string },
+              { payload: lenient({}, { outcome: (value: unknown) => value }) },
+            ),
+          ),
+        },
+      ),
+    ),
     /**
      * Every sound change the visitor ever heard, oldest first; `sound` is its description and
      * `exit` the exit it was heard through, as `heard` gives them.

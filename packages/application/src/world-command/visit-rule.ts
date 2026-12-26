@@ -17,6 +17,8 @@ export type VisitCheck = (input: {
   readonly request: JournalExecuteRequest;
   readonly timed: { readonly type: string; readonly payload: unknown };
   readonly workTurn: bigint | undefined;
+  /** When the last of the player's acts still waiting ahead of this one ends (`InLine`). */
+  readonly behind: bigint | undefined;
   readonly standing: boolean;
   readonly locked: LockedPartitionState;
   readonly state: WorldState;

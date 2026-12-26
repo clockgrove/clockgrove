@@ -1,4 +1,8 @@
-import { decodeCanonicalNode, type WorldCommandResult } from "@clockgrove/application";
+import {
+  decodeCanonicalNode,
+  uncommittedReason,
+  type WorldCommandResult,
+} from "@clockgrove/application";
 import {
   type CommandEnvelope,
   decodeOpaqueId,
@@ -125,9 +129,6 @@ export function purchaseReceipt(
   return {
     ...common,
     status: "rejected",
-    reason:
-      value.status === "denied"
-        ? value.reasonCode
-        : `${value.refusal.code} at ${value.refusal.path}`,
+    reason: uncommittedReason(value),
   };
 }
