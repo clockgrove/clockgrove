@@ -167,7 +167,8 @@ BEGIN
     JOIN clockgrove.timelines l USING (tenant_id, world_id, timeline_id)
    WHERE m.tenant_id = t AND m.world_id = kept.world_id AND m.principal_id = person
      AND clockgrove.membership_in_force(m) AND l.kind = 'live' AND l.state = 'active'
-   LIMIT 1;
+   -- Players enter a world of many places by its first, which begins with the least space.
+   ORDER BY m.space_id COLLATE "C" LIMIT 1;
   IF NOT FOUND THEN RETURN; END IF;
   -- An owner looking in keeps nobody's world from its expiry.
   UPDATE clockgrove_birth.kept_worlds k SET played_at = statement_timestamp()

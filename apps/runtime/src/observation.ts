@@ -506,6 +506,7 @@ export function feedSentence(
       case "movement.completed":
         return who === undefined ? undefined : `${who} arrived.`;
       case "character.arrived":
+      case "place.arrived":
         return who === undefined ? undefined : `${who} came in.`;
       case "movement.portal-crossed":
         return who === undefined || named("portalId") === undefined

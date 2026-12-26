@@ -13,11 +13,10 @@ export type ActLengths = Readonly<Record<string, number>>;
 /** What a family gives the wiring besides its own public functions. */
 export interface VisitorFamily<Id extends VisitorFamilyId> {
   readonly id: Id;
-  /**
-   * How long each kind of its acts takes, in milliseconds of world time, where time moves with play.
-   * Decisions: a pack may change them (`actLengths`), except talk, orders, sounds, showing, passing or playing a piece held unseen, looking closely, a game's acts and taking an act back, always 0.
-   */
+  /** Default milliseconds of world time per act where time moves with play. */
   readonly lengths: ActLengths;
+  /** Acts that always take zero time. Packs may override every other default, including zero. */
+  readonly timeless?: readonly string[];
   /** The commands of the world itself that belong to the family, which residents use too. */
   readonly world?: WorldActs;
   /** Its rules for acts that move things in or out of a visitor's hands, by kind of act. */

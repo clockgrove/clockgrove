@@ -100,6 +100,8 @@ Set `sharedGuests: true` to let [guests](../../../docs/world-and-play.md#player)
 `/mcp` ([guest play](../../../docs/protocols/mcp/guest-play.md)). Omitted or false,
 guests play only the older private games.
 
+Set `livingOnly: true` to refuse starts through the old private-game engine. Players use `play_start` for a private world. This setting grants no access.
+
 Optional `guestMedia` grants guests distinct kinds within `allowedMedia`, charged to the owner's budget.
 It applies to [private games](../../../docs/protocols/private-games/media.md) even without `sharedGuests`.
 Without `guestMedia`, guests get words alone.

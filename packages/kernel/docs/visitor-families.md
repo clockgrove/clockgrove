@@ -30,14 +30,15 @@ scenes. `world.ts`, `world-command.ts`, `visitor-command.ts` and
 1. Write its file in both packages. Each adds the id to `VisitorFamilies` and exports `<id>Family`.
    `sensing.ts` is a short pair. `offers` lists its open acts for a
    player's [own words](../../../docs/protocols/visitor-anchors.md), with `asks` for operands.
-   The kernel's gives [`lengths`](../../../docs/protocols/time-with-play.md).
+   Give kernel acts [`lengths`](../../../docs/protocols/time-with-play.md). List permanent zeros in
+   `timeless`. Packs may override other zeros.
 2. Give each event type its row, in
    [a schema file of its own](../../domain/docs/sections.md#event-types).
 
 Families that share a command or event type, as commons, plots and trades do, are asked by `order`,
 then by id.
 
-[word-budget]: # (78)
+[word-budget]: # (88)
 
 ## What the check refuses
 

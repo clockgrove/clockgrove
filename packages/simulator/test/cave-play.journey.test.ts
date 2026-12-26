@@ -1,9 +1,9 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { createPrivateGameWorld, type GameAction } from "../src/index.js";
-import { caveFixture } from "./cave-fixture.js";
+import { engineFixture } from "./engine-fixture.js";
 
-const { definition } = await caveFixture();
+const { definition } = await engineFixture();
 let issued = 0;
 const issuer = {
   issue() {
@@ -196,7 +196,7 @@ it("explains fixed choices and rebinds recorded ones to a copy's guest", async (
 });
 
 it("opens a gate with whichever of its guards' tools the visitor uses", async () => {
-  const { definition: gates } = await caveFixture(false, "two-gates");
+  const { definition: gates } = await engineFixture(false, "two-gates");
   const game = createPrivateGameWorld(gates, issuer).start(issuer);
   const id = (name: string) => decodeOpaqueId(`cave.${name}`, "ObjectId");
   for (const action of [

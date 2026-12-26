@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
 import { bindCave } from "../src/cave.js";
 import { createPrivateGameWorld } from "../src/index.js";
-import { caveFixture } from "./cave-fixture.js";
+import { engineFixture } from "./engine-fixture.js";
 
 it("spends only accepted turns, resolves local nouns and follows the exchange to the choir", async () => {
-  const { definition, home } = await caveFixture();
+  const { definition, home } = await engineFixture();
   const cave = bindCave(definition, home);
   let state = cave.initial();
   function play(command: string) {
@@ -60,7 +60,7 @@ it("spends only accepted turns, resolves local nouns and follows the exchange to
 });
 
 it("keeps a held treasure safe, opens a persistent route and requires a burning light", async () => {
-  const { definition, home } = await caveFixture();
+  const { definition, home } = await engineFixture();
   const cave = bindCave(definition, home);
   let state = cave.initial();
   for (const action of [
@@ -95,7 +95,7 @@ it("keeps a held treasure safe, opens a persistent route and requires a burning 
 });
 
 it("names the missing gate tool without offering or spending a turn", async () => {
-  const { definition, home } = await caveFixture(false, "fork");
+  const { definition, home } = await engineFixture(false, "fork");
   const cave = bindCave(definition, home);
   let state = cave.initial();
   for (const command of ["take key", "go mouth", "go seep", "go stairs"]) {
@@ -115,7 +115,7 @@ it("names the missing gate tool without offering or spending a turn", async () =
 });
 
 it("recalls a traded stone to the choir when its original stairs are inaccessible", async () => {
-  const { definition, home } = await caveFixture(false, "stairs");
+  const { definition, home } = await engineFixture(false, "stairs");
   const cave = bindCave(definition, home);
   let state = cave.initial();
   function play(actor: string, command: string) {
@@ -149,7 +149,7 @@ it("recalls a traded stone to the choir when its original stairs are inaccessibl
 });
 
 it("replays a likely meaning, a cornered bluff and the hermit's guarded secret", async () => {
-  const { definition } = await caveFixture();
+  const { definition } = await engineFixture();
   const issuer = { issue: () => ({ gameId: "cavern", guestId: "guest" }) };
   const cave = createPrivateGameWorld(definition, issuer).cave(issuer);
   const game = cave.start();
@@ -206,7 +206,7 @@ it("replays a likely meaning, a cornered bluff and the hermit's guarded secret",
 });
 
 it("journals chosen and fallback clarifications without advancing the cave", async () => {
-  const { definition } = await caveFixture();
+  const { definition } = await engineFixture();
   const issuer = { issue: () => ({ gameId: "cavern", guestId: "guest" }) };
   const cave = createPrivateGameWorld(definition, issuer).cave(issuer);
   const game = cave.start();
@@ -258,7 +258,7 @@ it("journals chosen and fallback clarifications without advancing the cave", asy
 });
 
 it("takes exactly the thing a typed key names by id, and never matches text", async () => {
-  const { definition, home } = await caveFixture();
+  const { definition, home } = await engineFixture();
   const cave = bindCave(definition, home);
   function typed(state: ReturnType<typeof cave.initial>, key: string) {
     const steps = cave.typedSteps(state, key, "solo", "Visitor 1");

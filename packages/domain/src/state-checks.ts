@@ -2,6 +2,7 @@ import type { ObjectId } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
 import type { EcologyState } from "./ecology/ecology.js";
 import { findEntity } from "./entity-list.js";
+import { LIFECYCLE_MAX_ENTRIES, WORLD_MAX_THINGS } from "./lifecycle/lifecycle.js";
 import { sameCoordinates } from "./spatial/reduce.js";
 import type { WellbeingEntry, WellbeingState } from "./wellbeing/wellbeing.js";
 import type { WorldEntity, WorldState } from "./world.js";
@@ -193,6 +194,32 @@ export function listPart<Item>(
     if (next[key] !== before[key] && Object.hasOwn(next, key))
       validateChangedPart(before[key], next[key], part);
   };
+}
+
+/**
+ * The checks of a list of lives, whole and as changed. A place of a world takes back whoever another
+ * turned away even where it has filled up since, so its list may outgrow the limit on lives.
+ */
+export function livesPart(
+  key: "lifecycle" | "wellbeing",
+  validate: (value: unknown, path: undefined, limit?: number) => void,
+) {
+  const [whole, place] = [undefined, WORLD_MAX_THINGS].map((limit) => {
+    const checked = (value: unknown) => validate(value, undefined, limit);
+    return {
+      check: (state: WorldState) => validateOwnedPart<unknown>(state[key], checked),
+      change: listPart(key, checked, byObjectId, limit ?? LIFECYCLE_MAX_ENTRIES),
+    };
+  }) as [LivesPart, LivesPart];
+  const of = (state: WorldState) => (state.place === undefined ? whole : place);
+  return {
+    check: (state: WorldState) => of(state).check(state),
+    change: (before: WorldState, next: WorldState) => of(next).change(before, next),
+  };
+}
+interface LivesPart {
+  readonly check: (state: WorldState) => void;
+  readonly change: (before: WorldState, next: WorldState) => void;
 }
 
 /**

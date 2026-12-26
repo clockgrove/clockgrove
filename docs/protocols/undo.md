@@ -65,6 +65,7 @@ does everyone's orders: whoever had given some must agree before a settled round
 | Code | When |
 | --- | --- |
 | `not-private` | The world is a town. |
+| `many-places` | The world is divided into [places](places.md), whoever asks or agrees. |
 | `world-goes-on` | Its time runs on its own and [anyone](private-worlds.md) may enter. |
 | `nothing-to-undo` | The caller has no act left to take back. |
 | `agreement-needed`, `undo-declined`, `no-such-undo` | See above. |

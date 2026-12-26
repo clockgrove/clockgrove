@@ -119,11 +119,14 @@ GRANT EXECUTE ON FUNCTION clockgrove.media_forgotten_replies(text,text) TO clock
 -- place never erases what they couldn't then take out.
 CREATE FUNCTION clockgrove.deletes_brought_as(t text, w text, tl text, s text, bringer text, claimed boolean)
 RETURNS text LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  WITH caller AS MATERIALIZED (
-    SELECT place.partition_id, m.membership_id, m.persona_id, m.roles
-      FROM clockgrove.timelines AS line
+  WITH asked AS MATERIALIZED (
+    SELECT coalesce(clockgrove.home_of_space(t, w, s), s) AS home
+  ), caller AS MATERIALIZED (
+    SELECT place.partition_id, asked.home, m.membership_id, m.persona_id, m.roles
+      FROM asked CROSS JOIN clockgrove.timelines AS line
       JOIN clockgrove.timeline_partitions AS place ON place.tenant_id = t AND place.world_id = w
-       AND place.timeline_id = tl AND place.space_id = s
+       AND place.timeline_id = tl AND place.space_id = asked.home
+      -- By their membership of the very room they ask from: one of another room lends no role here.
       JOIN clockgrove.world_memberships AS m ON m.tenant_id = t AND m.world_id = w AND m.space_id = s
        AND m.timeline_id = coalesce(line.parent_timeline_id, tl)
        AND m.principal_id = clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
@@ -132,8 +135,9 @@ RETURNS text LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalo
   SELECT CASE WHEN bringer = clockgrove.runtime_principal_id() THEN 'bringer'
               WHEN claimed OR 'owner' = ANY (caller.roles) THEN 'owner' END
     FROM caller
-   WHERE clockgrove.visitor_authorized(t, w, tl, caller.partition_id, s, caller.membership_id,
+   WHERE clockgrove.visitor_authorized(t, w, tl, caller.partition_id, caller.home, caller.membership_id,
      caller.persona_id, NULL, NULL, 'runtime:world-observe')
+   ORDER BY 1 LIMIT 1
 $$;
 REVOKE ALL ON FUNCTION clockgrove.deletes_brought_as(text,text,text,text,text,boolean) FROM PUBLIC;
 
@@ -157,7 +161,8 @@ CREATE FUNCTION clockgrove.deletable_brought_media(t text, w text, tl text, s te
 RETURNS TABLE(item text, thing text, sender text, kind text, held boolean, here boolean, elsewhere boolean, deletes_as text)
 LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH line AS (
-    SELECT l.timeline_id, l.parent_timeline_id FROM clockgrove.timelines AS l
+    SELECT l.timeline_id, l.parent_timeline_id, coalesce(clockgrove.home_of_space(t, w, s), s) AS home
+      FROM clockgrove.timelines AS l
      WHERE (l.tenant_id, l.world_id, l.timeline_id) = (t, w, tl)
   ), brought AS (
     SELECT e.*, ARRAY(SELECT gone.timeline_id FROM clockgrove.journal_events AS gone
@@ -169,12 +174,12 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   )
   SELECT b.payload ->> 'mediaId', b.payload ->> 'objectId', b.principal_id, b.payload ->> 'mediaKind',
          clockgrove.brought_media_held(t, w, b.payload ->> 'objectId'),
-         b.space_id = s AND NOT ARRAY[line.timeline_id, line.parent_timeline_id] && b.withdrawn
+         b.space_id = line.home AND NOT ARRAY[line.timeline_id, line.parent_timeline_id] && b.withdrawn
            -- A branch holds what its parent held when it was forked.
            AND (b.timeline_id = tl OR b.timeline_id = line.parent_timeline_id AND EXISTS (
              SELECT 1 FROM clockgrove.public_graph_fork_cut(t, w, tl) AS cut
               WHERE cut.partition_id = b.partition_id AND b.partition_sequence <= cut.head_sequence)),
-         bool_or((b.space_id, b.timeline_id) <> (s, tl) AND NOT b.timeline_id = ANY (b.withdrawn)) OVER (),
+         bool_or((b.space_id, b.timeline_id) <> (line.home, tl) AND NOT b.timeline_id = ANY (b.withdrawn)) OVER (),
          may.deletes_as
     FROM brought AS b CROSS JOIN line
    -- Once its words are erased, whoever began the deletion may still take the thing out.

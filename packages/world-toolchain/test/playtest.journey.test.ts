@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
-import { caveFixture } from "../../simulator/test/cave-fixture.js";
+import { engineFixture } from "../../simulator/test/engine-fixture.js";
 import { installRuntime, installToolchain } from "./installed-runtime.js";
 
 const sdk = createRequire(new URL("../../../apps/runtime/package.json", import.meta.url)).resolve(
@@ -66,7 +66,7 @@ it("records isolated guest cave runs through the installed CLI and fails when no
   const options = await installRuntime(cwd);
   const {
     source: { manifest, resources },
-  } = await caveFixture();
+  } = await engineFixture();
   for (const [path, bytes] of Object.entries(resources)) {
     const file = join(cwd, "cave/resources", path);
     await mkdir(dirname(file), { recursive: true });

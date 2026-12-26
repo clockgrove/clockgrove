@@ -46,6 +46,8 @@ const characterPhrases: Readonly<Record<string, string>> = {
   "character.called": "{actor} calls out.",
   "character.left": "{actor} leaves.",
   "character.turned": "{actor} turns to {target}.",
+  "place.arrived": "{actor} arrives from another place.",
+  "place.returned": "{actor} is back.",
   "lift.carried": "{actor} carry {target} together.",
   "lift.raised": "{actor} lift {target} together.",
   "lift.set-down": "{actor} set down {target}.",

@@ -31,6 +31,8 @@ export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
   "character.called",
   "character.left",
   "character.arrived",
+  "place.arrived",
+  "place.returned",
   "lift.raised",
   "lift.carried",
   "lift.set-down",

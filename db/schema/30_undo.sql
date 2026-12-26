@@ -752,12 +752,20 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $
 $$;
 REVOKE ALL ON FUNCTION clockgrove.undo_is_everyones(text,text) FROM PUBLIC;
 
+-- Whether the world is divided into places, which nothing takes back together: each runs on its own state.
+CREATE FUNCTION clockgrove.undo_is_divided(t text, tl text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT count(*) > 1 FROM clockgrove.partition_states s WHERE (s.tenant_id, s.timeline_id) = (t, tl)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.undo_is_divided(text,text) FROM PUBLIC;
+
 -- Whether the caller has an act to take back in this world now: `take_back` then does it, or asks whoever
 -- has acted since. It answers a member about themselves alone, and is false for anyone else.
 CREATE FUNCTION clockgrove.may_undo(w text, tl text, running boolean) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
   SELECT EXISTS (SELECT FROM clockgrove.world_memberships m WHERE (m.tenant_id, m.world_id, m.timeline_id, m.principal_id)
       = (clockgrove.runtime_tenant_id(), w, tl, clockgrove.runtime_principal_id()) AND clockgrove.membership_in_force(m))
+     AND NOT clockgrove.undo_is_divided(clockgrove.runtime_tenant_id(), tl)
      AND NOT (running AND clockgrove.undo_is_everyones(clockgrove.runtime_tenant_id(), tl))
      AND coalesce((SELECT NOT EXISTS (SELECT FROM clockgrove.fork_manifests f
            WHERE (f.tenant_id, f.parent_timeline_id) = (p.tenant_id, p.timeline_id) AND f.created_at >= p.acted_at)
@@ -838,6 +846,11 @@ DECLARE
 BEGIN
   IF t IS NULL OR who IS NULL OR opened ->> 'tenantId' IS DISTINCT FROM t THEN
     RAISE EXCEPTION 'no journal command is open for this request' USING ERRCODE = '22023';
+  END IF;
+  -- Refused before the lock below, which waits for every place that is writing: no place waits for another.
+  IF clockgrove.undo_is_divided(t, tl) THEN
+    RETURN jsonb_build_object('refused', CASE WHEN EXISTS (SELECT FROM clockgrove.undo_lines l
+      WHERE (l.tenant_id, l.timeline_id) = (t, tl)) THEN 'many-places' ELSE 'not-private' END);
   END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('undo/' || t || '/' || tl, 2172));
   SELECT * INTO line FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (t, tl);

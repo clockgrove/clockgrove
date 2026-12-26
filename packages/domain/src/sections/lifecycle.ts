@@ -15,6 +15,7 @@ import {
   type LifecyclePolicy,
   type LifecycleSeasonalHook,
   type LifecycleState,
+  livesKept,
   moveDeadToLineage,
   validateLifecyclePolicy,
   validateLifecycleState,
@@ -22,13 +23,11 @@ import {
 import { characterHolder, withoutLiftsOf } from "../people.js";
 import type { SectionReducer, WorldSection } from "../section.js";
 import {
-  byObjectId,
   compareNames,
-  listPart,
+  livesPart,
   requireBasisPoints,
   requireEntity,
   requireName,
-  validateOwnedPart,
 } from "../state-checks.js";
 import type { WorldState } from "../world.js";
 
@@ -149,7 +148,7 @@ const reduce: SectionReducer<"lifecycle"> = (state, event, advanced, elsewhere) 
         throw new DomainValidationError("event.childId", "does not match the gestation due now");
       if (findEntity(room.entities, childId) !== undefined || elsewhere.holds(childId))
         throw new DomainValidationError("event.childId", "the child id already names an entity");
-      if (lifecycle.entries.length >= LIFECYCLE_MAX_ENTRIES)
+      if (lifecycle.entries.length >= livesKept(room))
         throw new DomainValidationError("event.childId", "the lifecycle record is full");
       if (room.wellbeing === undefined)
         throw new DomainValidationError("state.wellbeing", "the state has no wellbeing record");
@@ -281,8 +280,7 @@ export const lifecycleSection: WorldSection<"lifecycle"> = {
   state: {
     lifecycle: {
       order: 180,
-      check: (state) => validateOwnedPart(state.lifecycle, validateLifecycleState),
-      change: listPart("lifecycle", validateLifecycleState, byObjectId, LIFECYCLE_MAX_ENTRIES),
+      ...livesPart("lifecycle", validateLifecycleState),
       decode: lifecycleState,
     },
   },

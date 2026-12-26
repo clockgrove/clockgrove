@@ -19,6 +19,7 @@ import {
   start,
   TOWN,
 } from "./kept-world-fixture.js";
+import { roundsGame } from "./rounds-game.js";
 import {
   advanceCommand,
   commandRequest,
@@ -135,18 +136,8 @@ it("lets only a private world nobody has been in for an hour rest", async () => 
 }, 60_000);
 
 it("rests while each game with turns waits on a sealed round, and not for an ordered turn", async () => {
-  const sealed = {
-    ...{ id: "night", rule: "sealed", from: "everyone", conflicts: "none", missing: "hold" },
-    ...{ orders: { most: 1, kinds: ["move"] }, lengthMs: 1, deadlineMs: 1, advance: false },
-  };
-  const phases = [sealed, { id: "talk", rule: "ordered", end: { count: 1 } }];
-  const when = { is: "elapsed", ms: 1_000_000_000 };
-  const game = {
-    ...{ id: "valleys", name: "Valleys", about: "Orders, then talk.", start: { on: "world" } },
-    players: { min: 1, max: 2 },
-    turns: { acts: ["move"], pieces: ["beacon.lamp"], leaveOnExit: false, phases },
-    endings: [{ id: "late", name: "Late", how: "Wait.", says: "Late.", when, result: "neither" }],
-  };
+  const talk = { id: "talk", rule: "ordered", end: { count: 1 } };
+  const game = roundsGame("beacon.lamp", { lengthMs: 1, deadlineMs: 1 }, [talk]);
   const source = await lighthouseSource((policy) => ({ ...policy, games: [game] }));
   const world = (await packWorld(source as never)) as Awaited<ReturnType<typeof testWorld>>;
   const truth = truthOf(cluster.fixture);

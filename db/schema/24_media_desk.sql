@@ -23,6 +23,19 @@ CREATE POLICY media_desk_item_sender ON clockgrove.media_desk_items
   WITH CHECK (clockgrove.has_runtime_context(tenant_id) AND principal_id = clockgrove.runtime_principal_id());
 GRANT SELECT, INSERT, DELETE ON clockgrove.media_desk_items TO clockgrove_runtime;
 
+-- Whether the caller may act in some room of the place whose partition is named by `s`.
+CREATE FUNCTION clockgrove.place_caller(t text, w text, tl text, s text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT clockgrove.runtime_space_caller(t, w, tl, s) OR EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships AS m
+     WHERE m.tenant_id = t AND m.world_id = w AND m.space_id <> s
+       AND m.principal_id = clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
+       AND clockgrove.membership_reaches(m.tenant_id, m.world_id, m.space_id, s)
+       AND (m.timeline_id = tl
+         OR clockgrove.physical_branch_member(t, w, tl, m.space_id, m.principal_id) IS NOT NULL))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.place_caller(text,text,text,text) FROM PUBLIC;
+
 -- The words of the brought photo or recording a visitor.media event showed (issue 1930), for a caller
 -- in that event's space who may read public scenes and stood in the room where it was played: the
 -- room of the caller's own latest transition, or where what they bore with others took them since, before the play (a branch inherits its parent's up to
@@ -37,7 +50,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
    WHERE (played.tenant_id, played.world_id, played.timeline_id, played.event_id) = (t, w, tl, played_event)
      AND played.event_type = 'visitor.media' AND played.privacy_class = 'public_scene'
      AND clockgrove.runtime_can_access(t, 'public_scene')
-     AND clockgrove.runtime_space_caller(t, w, tl, played.space_id)
+     AND clockgrove.place_caller(t, w, tl, played.space_id)
      AND played.payload ->> 'spaceId' = coalesce((
        WITH RECURSIVE stood(persona_id, sequence, room) AS (
          SELECT m.persona_id, placed.partition_sequence, placed.room
@@ -55,8 +68,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
                AND (visit.timeline_id = tl
                  OR (visit.timeline_id = cut.parent_timeline_id AND visit.partition_sequence <= cut.head_sequence))
              ORDER BY visit.partition_sequence DESC LIMIT 1) AS placed
-          WHERE (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id)
-              = (t, w, coalesce(cut.parent_timeline_id, tl), played.space_id, clockgrove.runtime_principal_id())
+          WHERE (m.tenant_id, m.world_id, m.timeline_id, m.principal_id)
+              = (t, w, coalesce(cut.parent_timeline_id, tl), clockgrove.runtime_principal_id())
+            AND clockgrove.membership_reaches(m.tenant_id, m.world_id, m.space_id, played.space_id)
             AND clockgrove.membership_in_force(m)
          UNION ALL
          -- Whoever bears a thing with others goes with it, though another of them led the way: but only

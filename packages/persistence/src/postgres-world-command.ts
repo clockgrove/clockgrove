@@ -51,6 +51,7 @@ import {
   LivePartition,
   MEDIA_WITHDRAWAL,
   NO_METRICS,
+  namedByCommand,
   PartitionStateIntegrityError,
   RefereePrepared,
   RuleFiringTakenBackError,
@@ -107,7 +108,7 @@ import {
   visitorRoles,
   withVisitorEvidence,
 } from "./postgres-visitors.js";
-import { writeWorldGraphInTransaction } from "./postgres-world-graph.js";
+import { worldNameTaken, writeWorldGraphInTransaction } from "./postgres-world-graph.js";
 
 /** Every fault point of a world command: the SQL stages, plus the gap after the kernel call. */
 export type WorldCommandFailureStage = JournalFailureStage | "after-kernel";
@@ -470,7 +471,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               request.authorization.tenantId,
               worldId,
               timelineId,
-              request.route.spaceId,
+              // Both are members of the room the request named.
+              request.authorizedSpaceId ?? request.route.spaceId,
               this.removePlayer,
               departing,
             ],
@@ -636,6 +638,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             request.authorization,
             roles,
             request.command,
+            request.authorizedSpaceId ?? route.spaceId,
           );
           if (
             type === VISITOR_ANSWER &&
@@ -781,6 +784,15 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               >;
             }
           }
+          const named = locked.document.state.place && namedByCommand(request.command);
+          const nameTaken =
+            named !== undefined &&
+            (named.engine ||
+              (await worldNameTaken(
+                this.client,
+                { ...key, worldId: request.command.target.worldId },
+                named.id,
+              )));
           const passes = passesOrder(nextStepAt(locked.document.state.orders), request.command);
           const standing =
             locked.document.state.visitors?.filter(
@@ -821,9 +833,12 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             };
           }
           if (removing) {
-            const departing = visiting.players?.find(
-              (p) => p.principalId === removing && p.personaId === this.removePlayer,
-            );
+            // Their body and what it carries are in the first place, so only there can both be taken out.
+            const { place } = locked.document.state;
+            if (place && !place.first) throw new AuthorizationRefusedError("removal refused");
+            // The whole person is removed, by whichever name of theirs the room that was asked for knows.
+            const theirs = visiting.players?.filter((p) => p.principalId === removing);
+            const departing = theirs?.find((p) => p.personaId === this.removePlayer) ?? theirs?.[0];
             // A voluntary leave ends presence only. An absent member still holds
             // a right to return, but there is no second transition to record.
             visiting = {
@@ -916,6 +931,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   ? { livePromotionAuthorized: true as const, branchPriorRule }
                   : {}),
                 policyProposalAuthorized,
+                ...(nameTaken ? { nameTaken } : {}),
                 clockPolicy,
                 ...(witnessedLead ? { witnessedLead } : {}),
                 ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),

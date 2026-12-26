@@ -67,6 +67,7 @@ const entryPoints = {
     "advanceDueWork",
     "continuationCommand",
     "continueWorldCommand",
+    "executePlaceMessage",
     "dueWorkAdvanceCommand",
     "executeBranchChangesetCommand",
     "executeEcologyControl",

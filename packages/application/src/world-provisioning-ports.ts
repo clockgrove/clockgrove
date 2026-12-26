@@ -162,7 +162,7 @@ export interface RecordGenesisInput extends CaseScope {
   readonly graph?: WorldGraphBatch;
 }
 
-/** The initial partition state a world goes live with, on the partition that holds its kernel state. */
+/** The initial state of one partition a world goes live with: its only one, or one for each place. */
 export interface LiveHandoff {
   readonly partition: BirthPartition;
   readonly state: EncodedPartitionState;
@@ -179,6 +179,8 @@ export interface BirthScope {
 export interface StoredBirth {
   readonly birth: BirthState;
   readonly seedResources: readonly BirthSeedResource[];
+  /** The pack's behavior policy resource, when it declares places: a replay divides the birth by it. */
+  readonly placesPolicy?: Pick<BirthSeedResource, "path" | "bytes">;
 }
 
 /**
@@ -211,7 +213,10 @@ export interface WorldProvisioningStore {
    * world and the case ready. The only path to a ready world.
    */
   commitReady(
-    input: CaseScope & { readonly journal: JournalExecuteRequest; readonly live: LiveHandoff },
+    input: CaseScope & {
+      readonly journal: JournalExecuteRequest;
+      readonly live: readonly LiveHandoff[];
+    },
   ): Promise<ProvisionedWorld>;
   /** Terminal: the case becomes `failed` with its refusal as evidence. */
   recordFailure(input: CaseScope & { readonly refusal: ProvisioningRefusal }): Promise<void>;

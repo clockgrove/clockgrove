@@ -115,5 +115,6 @@ declare module "../family.js" {
 export const markingFamily: VisitorFamily<"marking"> = {
   id: "marking",
   // An answer is talk, of a kind.
+  timeless: ["reply"],
   lengths: { write: 10_000, reply: 0 },
 };

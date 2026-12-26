@@ -1,4 +1,4 @@
-import type { ObjectId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import type { LearnedCognition } from "@clockgrove/domain";
 import {
   type BeliefPolicy,
@@ -25,6 +25,9 @@ import {
   type ClockCommand,
   clockChange,
   decodeTimelineClockPolicy,
+  followedClockPolicy,
+  isWorldClockControl,
+  SET_PLACE_SPEED,
   transitionTimelineClockPolicy,
 } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
@@ -33,6 +36,7 @@ import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import { actsAmongPeople } from "./changes.js";
 import {
   GamesUnreadError,
+  PlaceMessageRefusedError,
   TrustedCommandIdRefusedError,
   UtilityPrepared,
   WorldBehaviorMismatchError,
@@ -40,7 +44,8 @@ import {
 import { CharactersPrepared } from "./game-character.js";
 import { refusedAfterTheEnd, withGames } from "./games.js";
 import { withHoldings } from "./holdings.js";
-import { runKernel } from "./kernel-step.js";
+import { runKernel, WORLD_INPUT_ELSEWHERE } from "./kernel-step.js";
+import type { PlaceMessage } from "./place-message.js";
 import { appendControl, headOf, worldReactionDispatches } from "./record.js";
 import { withRounds } from "./rounds.js";
 import { withStanding } from "./standing.js";
@@ -88,6 +93,7 @@ export async function runWorldCommand(
     authorityDecision.outcome === "allow" &&
     request.clockCommand === undefined &&
     ruleControl === undefined &&
+    request.placeMessage?.kind !== "clock" &&
     !readsHoldings &&
     goneThing === undefined
       ? await ports.behavior.behaviorFor({
@@ -97,7 +103,12 @@ export async function runWorldCommand(
         })
       : undefined;
   const goes = behavior !== undefined && actsAmongPeople(command.type);
-
+  const { placeMessage } = request;
+  const leaves =
+    behavior?.policy?.places !== undefined &&
+    (command.type === "character.go" ||
+      command.type === "place.depart" ||
+      command.type.startsWith("surface."));
   const worldScope = {
     tenantId: command.target.tenantId,
     worldId: command.target.worldId,
@@ -117,7 +128,7 @@ export async function runWorldCommand(
     command.type === "world.game-deadline" &&
     installed?.games?.some((game) => game.turns?.phases.some(({ rule }) => rule === "sealed"));
   const spaces =
-    goes || hunts || settles
+    goes || hunts || leaves || settles
       ? (ports.visitors?.spaceDefinitions ?? (await ports.behavior.spacesFor?.()))
       : undefined;
   const facts =
@@ -180,6 +191,7 @@ export async function runWorldCommand(
     ...(request.writing && { writing: request.writing }),
     ...(request.byActor && { byActor: true }),
     ...(request.ruleFiringId && { ruleFiringId: request.ruleFiringId }),
+    ...(request.authorizedSpaceId && { authorizedSpaceId: request.authorizedSpaceId }),
   };
   const fields = command.payload;
   const recipientId = command.attribution.effectiveActorId;
@@ -267,8 +279,12 @@ export async function runWorldCommand(
         const clock = request.trustedWallTime ?? ports.wallTime;
         let sampled: bigint | undefined;
         const wallTime = clock && (() => (sampled ??= clock()));
-        const settled = (step: WorldCommandAppend) =>
-          withHoldings(
+        const settled = (step: WorldCommandAppend) => {
+          if (placeMessage && step.outcome === "rejected")
+            throw new PlaceMessageRefusedError(
+              `${placeMessage.kind}: ${JSON.stringify(step.stableResult)}`,
+            );
+          return withHoldings(
             journalRequest,
             locked,
             withGames(
@@ -285,6 +301,7 @@ export async function runWorldCommand(
             ),
             games,
           );
+        };
         const anchor = locked.visitorAnchor;
         if (visit) {
           if (anchor === undefined || !ports.visitors)
@@ -295,11 +312,17 @@ export async function runWorldCommand(
               ports.visitors.contentHash,
             );
         }
+        const { place } = headOf(locked);
+        if (placeMessage?.kind === "clock")
+          return settled(followClock(journalRequest, placeMessage, locked));
         // Removing someone already away changes only membership. Keep the caller's
         // decision and receipt without inventing a second departure in the world.
         if (command.type === "visitor.leave" && locked.departing === null)
           return appendControl(journalRequest, locked, command.type, null);
         if (request.clockCommand !== undefined) {
+          // How fast a place's own time runs is its owner's to set; the world's clock is the first's.
+          if (place && !place.first && request.clockCommand.type !== SET_PLACE_SPEED)
+            return WORLD_INPUT_ELSEWHERE;
           if (request.trustedWallTime === undefined)
             throw new TypeError("trusted clock wall time required");
           return settled(
@@ -404,6 +427,7 @@ export async function runWorldCommand(
           hunts && spaces
             ? { ...placementPolicy!, spaceDefinitions: spaces, ...(facts && { facts }) }
             : undefined,
+          { spaces: leaves ? spaces : undefined, message: placeMessage },
         );
         const result = settled(
           equipped
@@ -564,6 +588,34 @@ function runClock(
     locked,
     CLOCK_POLICY_CHANGED,
     clockChange(request.command.type, locked.clockPolicy, clockPolicy),
-    { clockPolicy },
+    {
+      clockPolicy,
+      announced: headOf(locked).place !== undefined && isWorldClockControl(request.command.type),
+    },
+  );
+}
+
+/**
+ * Records the world's clock as another place changed it. This place keeps its own speed, and the
+ * first place hands the change on.
+ */
+function followClock(
+  request: JournalExecuteRequest,
+  { clockPolicy: world, eventId }: Extract<PlaceMessage, { kind: "clock" }>,
+  locked: LockedPartitionState,
+): WorldCommandAppend {
+  if (locked.clockPolicy === undefined)
+    throw new PartitionStateIntegrityError("malformed-document");
+  const clockPolicy = followedClockPolicy(locked.clockPolicy, world, headOf(locked).simulationTime);
+  return appendControl(
+    request,
+    locked,
+    CLOCK_POLICY_CHANGED,
+    clockChange(request.command.type, locked.clockPolicy, clockPolicy),
+    {
+      clockPolicy,
+      causationId: decodeOpaqueId(eventId, "CausationId"),
+      announced: headOf(locked).place?.first === true,
+    },
   );
 }

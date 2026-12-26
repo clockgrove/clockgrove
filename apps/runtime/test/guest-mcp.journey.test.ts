@@ -16,7 +16,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { base64url, decodeJwt } from "jose";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
+import { engineFixture } from "../../../packages/simulator/test/engine-fixture.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { guestAct, mountPlayView, sceneText } from "../../../templates/play-view/index.js";
 import { bundleLocalWorker } from "../local/world.js";
@@ -102,7 +102,7 @@ beforeAll(async () => {
   [script, lighthouse, sealedCave, bellwater] = await Promise.all([
     bundleLocalWorker(owner, ENTRY),
     pack(source),
-    caveFixture().then(({ source }) => pack(source)),
+    engineFixture().then(({ source }) => pack(source)),
     localWorldSource(
       path.resolve(import.meta.dirname, "../../../examples/world-packs/bellwater"),
     ).then(pack),

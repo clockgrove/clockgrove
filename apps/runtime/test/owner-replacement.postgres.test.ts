@@ -353,18 +353,19 @@ describe("an owner far from its database (issue 2072)", () => {
             "1",
           );
         await woken("others-pause");
+        // No command goes through the world's owner, which so has nothing to measure itself for.
         await waitForOwnerSql(
           sql,
           `SELECT count(*) FROM clockgrove.owner_placements
             WHERE round_trip_ms = 80 AND route_name IN ('${routes.world}', '${routes.actor}')`,
-          "2",
+          "1",
         );
         expect(
           (await state()).owners.value
             .filter(({ distance }) => distance === "far")
             .map(({ kind }) => kind)
             .sort(),
-        ).toEqual(["actor-agent", "space", "world"]);
+        ).toEqual(["actor-agent", "space"]);
 
         // A turn still being accepted: its stream has begun, and it is in no fiber yet.
         await sql(`CREATE FUNCTION public.hold_turn() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -396,8 +397,7 @@ describe("an owner far from its database (issue 2072)", () => {
           });
           expect(await seatOf(owner, route)).toMatch(/^[0-9a-f-]{36}$/u);
         }
-        // The next command goes through the world's new owner, and its event wakes the actor's new
-        // one, which was told whom to wake for: each once.
+        // The next command's event wakes the actor's new owner, which was told whom to wake for: once.
         expect((await owner.submit(clock("others-resume", "ResumeWorld"))).status).toBe(200);
         await woken("others-resume");
         expect(await commandCounts(sql, "others-resume")).toBe(

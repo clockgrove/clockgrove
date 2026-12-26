@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import {
+  decodeResource,
   describePerception,
   encodeResource,
   NAMED_RANDOM_ALGORITHM,
@@ -147,6 +148,83 @@ it("validates living waters against the clock, place, fastening and stair", asyn
   expect(() => parseVisitorPolicy({ ...mill, waters: [body, body] })).toThrow(
     expect.objectContaining({ code: "INVALID_POLICY", path: "visitorPolicy.waters[1].spaceId" }),
   );
+});
+
+it.each([
+  ["a fastened way", ".fastenings[0].on", "up", {}],
+  [
+    "a way that water closes",
+    ".waters[0].closes[0].exit",
+    undefined,
+    { driver: "rain", closes: [{ exit: "up", above: 0 }] },
+  ],
+  [
+    "a latch that drives water",
+    ".waters[0].driver.fasteningId",
+    "in",
+    { spaceId: "beacon.loft", driver: { fasteningId: "hatch" } },
+  ],
+] as const)("refuses %s between two places of a divided world", async (_, field, exit, water) => {
+  const gauge = { levels: ["Dry.", "Damp.", "Deep."], level: 0, deepAt: 2, every: 1 };
+  const pack = await source(
+    {
+      ...policy,
+      spaces: [
+        {
+          ...hall,
+          exits: [
+            { name: "up", to: "beacon.loft" },
+            { name: "in", to: hall.id },
+          ],
+        },
+        { id: "beacon.loft", name: "Loft", description: "A dry loft.", exits: [] },
+      ],
+      ...(exit && {
+        fastenings: [{ id: "hatch", kind: "latch", on: { spaceId: hall.id, exit }, withstands: 5 }],
+      }),
+      ...("driver" in water && { waters: [{ spaceId: hall.id, ...gauge, ...water }] }),
+    },
+    false,
+    true,
+  );
+  const path = "policies/behavior.json";
+  const behavior = decodeResource(pack.resources[path]!, path) as { policy: object };
+  const loft = encodeResource({
+    ...(decodeResource(pack.resources["spaces/hall.json"]!, "hall") as object),
+    id: "beacon.loft",
+  });
+  const spaces = [
+    ...pack.manifest.spaces,
+    { id: "beacon.loft", version: 1, path: "spaces/loft.json", sha256: await ports.sha256(loft) },
+  ];
+  const validate = async (places: readonly (readonly string[])[]) => {
+    const bytes = encodeResource({
+      ...behavior,
+      policy: {
+        ...behavior.policy,
+        places: places.map((spaces) => ({ placeId: spaces.join("+"), spaces })),
+      },
+    });
+    const sha256 = await ports.sha256(bytes);
+    const policies = pack.manifest.policies.map((item) =>
+      item.path === path ? { ...item, sha256 } : item,
+    );
+    return validateWorldPack(
+      {
+        ...pack,
+        manifest: { ...pack.manifest, spaces, policies },
+        resources: { ...pack.resources, "spaces/loft.json": loft, [path]: bytes },
+      },
+      ports,
+    );
+  };
+  const refusal = { code: "INVALID_POLICY", path: `manifest.policies[0]${field}` };
+  expect(await validate([[hall.id], ["beacon.loft"]])).toMatchObject({ ok: false, error: refusal });
+  expect(await validate([[hall.id, "beacon.loft"]])).not.toMatchObject({ error: refusal });
+  expect(await validate([["beacon.loft"], [hall.id]])).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[0].entrySpaceId" },
+  });
 });
 
 it("leaves player needs absent even with resident wellbeing", async () => {

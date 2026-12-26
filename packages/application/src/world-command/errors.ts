@@ -22,6 +22,14 @@ export class WorldTimeWorkPendingError extends Error {
 }
 
 /**
+ * A place could not record what another's message means for it. Nothing is written, not even a receipt,
+ * so the message is delivered again and nobody on the way is lost.
+ */
+export class PlaceMessageRefusedError extends Error {
+  override readonly name = "PlaceMessageRefusedError";
+}
+
+/**
  * While a player waits, this step went past `at`, where something roused them, or got only as far as
  * `at`. Nothing is written: the world steps to `at` instead.
  */

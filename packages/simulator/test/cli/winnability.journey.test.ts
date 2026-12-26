@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it, onTestFinished } from "vitest";
-import { caveFixture } from "../cave-fixture.js";
+import { engineFixture } from "../engine-fixture.js";
 import { writeLighthouseGame } from "../fixtures/winnability.js";
 import {
   readEnvelope,
@@ -179,7 +179,7 @@ async function caveCheck(
   variant?: "stairs" | "recall-trap" | "spent-pin",
   command: "winnability" | "winnability-worst-case" = "winnability",
 ) {
-  const { source } = await caveFixture(trap, variant);
+  const { source } = await engineFixture(trap, variant);
   const { path, dispose } = await temporaryDirectory();
   onTestFinished(dispose);
   await writeFile(join(path, "manifest.json"), encodeResource(source.manifest));

@@ -12,6 +12,7 @@ import {
   decodeCanonicalNode,
   decodePartitionState,
   decodeWorldContinuation,
+  encodeCanonicalNode,
   executeWorldCommand,
   LivePartition,
   type LockedPartitionState,
@@ -234,4 +235,19 @@ it("keeps replay vitals out of command receipts and shared summary sources", asy
   ) as Record<string, unknown>;
   expect(playerVitals).toMatchObject([{ illness: event.eventId }]);
   expect(decodeCanonicalNode(source.kernelEvent as never)).toEqual(physical);
+});
+
+it("keeps what a character has heard on its stances out of receipts of its crossing", () => {
+  const stances = {
+    ended: [{ actorId: "keeper", subjectId: "gate", claimId: "shut" }],
+    closed: [],
+  };
+  const crossing = (cargo: object) => {
+    const kernelEvent = encodeCanonicalNode({ type: "place.departed", payload: { cargo } });
+    const payload = { kernelEvent };
+    return { type: "place.departed", payload, payloadHash: computePayloadHash(payload) };
+  };
+  const plain = crossing({ entities: [] });
+  expect(withoutBeliefs(crossing({ entities: [], stances }))).toEqual(plain);
+  expect(withoutBeliefs(plain)).toBe(plain);
 });

@@ -99,6 +99,10 @@ export interface ControlRecord {
   readonly following?: (after: WorldState) => readonly WorldSemanticEvent[];
   /** The state the act left, when more than `movement` changed the world. */
   readonly changed?: WorldState;
+  /** The event of another place that this one records. */
+  readonly causationId?: JournalEventDraft["causationId"];
+  /** Whether the world's other places are to record this too. */
+  readonly announced?: boolean;
   readonly randomState?: string;
   /** The schedules the act left, when it ended some. */
   readonly remaining?: LockedPartitionState["document"]["schedules"];
@@ -134,6 +138,7 @@ export function appendControl(
       ? {}
       : { principalId: request.command.attribution.principalId }),
     policyVersions: clockPolicy === undefined ? {} : { clock: clockPolicy.version.toString() },
+    ...(record.causationId && { causationId: record.causationId }),
   };
   const events: JournalEventDraft[] = [];
   const nextEventId = () =>
@@ -256,7 +261,8 @@ export function appendControl(
   if (eventCount === 0) pursue();
   // What the world does of itself after an act is close the life of whoever died by it, and only
   // `lifecycle` holds a death. An offer that merely lapses (`following`) asks for no reaction.
-  const dispatches = lifecycle.length ? worldReactionDispatches(request, events) : undefined;
+  const dispatches =
+    lifecycle.length || record.announced ? worldReactionDispatches(request, events) : undefined;
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   const mobility = (movement ?? hands ?? putDown)?.evidence;
   const live = next
@@ -452,6 +458,8 @@ export function draftOf(
   index: number,
   batch: readonly WorldSemanticEvent[],
   firing?: { readonly id: RuleFiringId; readonly perceivedEventId: EventId | undefined },
+  /** The event of another place the whole command answers. */
+  answered?: EventId,
 ): JournalEventDraft {
   const { command, route } = request;
   if (route === undefined) throw new TypeError("a world command always has a route");
@@ -460,7 +468,8 @@ export function draftOf(
     ...(event.type === "rule.authored" ? { ruleId: event.payload.ruleId } : {}),
   });
   let causationId: JournalEventDraft["causationId"] =
-    firing?.perceivedEventId && decodeOpaqueId(firing.perceivedEventId, "CausationId");
+    (firing?.perceivedEventId ?? answered) &&
+    decodeOpaqueId((firing?.perceivedEventId ?? answered)!, "CausationId");
   if (
     event.type === "pursuit.tracked" ||
     event.type === "pursuit.found" ||
@@ -488,6 +497,10 @@ export function draftOf(
     causationId = decodeOpaqueId(`${orderId}:event:0`, "CausationId");
   } else if (event.type === "social.lead-followed" || event.type === "social.refused") {
     causationId = decodeOpaqueId(`${event.payload.invitationId}:event:0`, "CausationId");
+  } else if (event.type === "place.arrived" || event.type === "place.refused") {
+    causationId = decodeOpaqueId(event.payload.departureEventId, "CausationId");
+  } else if (event.type === "place.returned") {
+    causationId = decodeOpaqueId(event.payload.refusalEventId, "CausationId");
   } else if (
     event.type === "movement.started" &&
     (batch[0]?.type === "social.lead-offered" || batch[0]?.type === "social.lead-followed")

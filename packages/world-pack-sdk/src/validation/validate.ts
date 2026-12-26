@@ -1385,6 +1385,44 @@ export async function validateWorldPackSource(
         fail("INVALID_POLICY", `${path}[${i}].spaceId`, "this place already has a water fact");
     });
   }
+  const placeOf = (spaceId: string) =>
+    behaviorPolicy?.places?.find((place) => place.spaces.includes(spaceId));
+  if (
+    visitorPolicy &&
+    behaviorPolicy?.places &&
+    placeOf(visitorPolicy.entrySpaceId) !== behaviorPolicy.places[0]
+  )
+    fail(
+      "INVALID_POLICY",
+      `${visitorPolicyLoc}.entrySpaceId`,
+      "players enter a divided world by its first place",
+    );
+  const leavesPlace = (spaceId: string, exit: string) => {
+    const { to } = visitorPolicy!.spaces
+      .find(({ id }) => id === spaceId)!
+      .exits.find(({ name }) => name === exit)!;
+    return placeOf(spaceId) !== placeOf(to);
+  };
+  // Each place keeps its own record, so a door between two would be shut in one and open in the other.
+  visitorPolicy?.fastenings?.forEach(({ on }, i) => {
+    if ("spaceId" in on && leavesPlace(on.spaceId, on.exit))
+      fail(
+        "INVALID_POLICY",
+        `${visitorPolicyLoc}.fastenings[${i}].on`,
+        "a way between two places cannot be fastened",
+      );
+  });
+  // So would a way that one place's water closes.
+  visitorPolicy?.waters?.forEach(({ spaceId, closes }, i) =>
+    closes?.forEach(({ exit }, j) => {
+      if (leavesPlace(spaceId, exit))
+        fail(
+          "INVALID_POLICY",
+          `${visitorPolicyLoc}.waters[${i}].closes[${j}].exit`,
+          "water cannot close a way between two places",
+        );
+    }),
+  );
   const [clockPolicy] = clocks;
   if (clockPolicy === undefined)
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");
@@ -1594,6 +1632,22 @@ export async function validateWorldPackSource(
     };
   });
 
+  // A place reads only its own latches, so what drives its water stands in it.
+  visitorPolicy?.waters?.forEach(({ spaceId, driver }, i) => {
+    if (typeof driver === "string") return;
+    const { on } = visitorPolicy!.fastenings!.find(({ id }) => id === driver.fasteningId)!;
+    const at =
+      "spaceId" in on
+        ? on.spaceId
+        : actorDefinitions.find(({ located }) => located.entry.id === on.entityId)?.placement?.space
+            .id;
+    if (at !== undefined && placeOf(at) !== placeOf(spaceId))
+      fail(
+        "INVALID_POLICY",
+        `${visitorPolicyLoc}.waters[${i}].driver.fasteningId`,
+        "a fastening in another place cannot drive this water",
+      );
+  });
   if (structural || behaviorPolicy?.shops) {
     const placed = new Set(
       actorDefinitions

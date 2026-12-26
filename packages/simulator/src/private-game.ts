@@ -763,6 +763,7 @@ export interface PrivateGameDefinition {
   /** The seeded world's serialized random state; a game with holdings deals from it. */
   readonly randomState?: string;
   readonly policy: VisitorMap & {
+    readonly livingOnly?: boolean;
     readonly opening?: string;
     /** The media kinds the pack allows, and those of them it grants guests; the host reads them. */
     readonly allowedMedia?: readonly MediaKind[];
@@ -1968,6 +1969,7 @@ export function createPrivateGameWorld(
     readonly words?: (mediaId: string) => string | undefined;
   },
 ) {
+  if (definition.policy.livingOnly) throw new Error("This pack plays only in a living world.");
   // A private turn keeps its own conditions. Do not apply the living map a second time.
   const { fastenings: common, ...authored } = structuredClone(definition.policy);
   const state = ownState(definition.state);

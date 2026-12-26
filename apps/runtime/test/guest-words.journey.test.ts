@@ -17,7 +17,7 @@ import {
   decodePrivateGameAction,
   decodePrivateGameAnswer,
 } from "../../../packages/client/src/index.js";
-import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
+import { engineFixture } from "../../../packages/simulator/test/engine-fixture.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { bundleLocalWorker } from "../local/world.js";
 import { privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
@@ -56,7 +56,7 @@ beforeAll(async () => {
   owner = await mkdtemp(path.join(tmpdir(), "guest-words-"));
   [script, cave, beacon] = await Promise.all([
     bundleLocalWorker(owner, ENTRY),
-    caveFixture(false, "renamed").then(({ source }) => pack(source)),
+    engineFixture(false, "renamed").then(({ source }) => pack(source)),
     lighthouseSource((policy) => ({
       ...policy,
       game: {
