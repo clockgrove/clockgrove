@@ -7,7 +7,7 @@ import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
   interface RouteGroups {
-    mediaSearch: true;
+    search: true;
   }
 }
 
@@ -21,8 +21,8 @@ declare module "../visitor-read.js" {
   }
 }
 
-export const mediaSearchRoutes: RouteGroup<"mediaSearch"> = {
-  id: "mediaSearch",
+export const searchRoutes: RouteGroup<"search"> = {
+  id: "search",
   routes: [
     route({
       path: "/v1/runtime/visitors/media-search",
@@ -33,7 +33,10 @@ export const mediaSearchRoutes: RouteGroup<"mediaSearch"> = {
           name: "mediaSearch",
           split: (body) => {
             const { words, ...scope } = record(body, "search");
-            return { scope, query: string(words, "search.words").trim() };
+            return {
+              scope,
+              query: string(typeof words === "string" ? words.trim() : words, "search.words"),
+            };
           },
           ask: async (read, scope, context, words) => ({
             answer: await read(scope, context, words),

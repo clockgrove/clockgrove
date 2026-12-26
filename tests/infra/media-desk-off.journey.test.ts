@@ -23,7 +23,11 @@ it("publishes the same variables and asks for the same secrets for a world witho
   expect(workerVariables(config, { MEDIA_SEARCH: "old" })).not.toHaveProperty("MEDIA_SEARCH");
   expect(workerVariables(config, {}, true).MEDIA_SEARCH).toBe("");
   const url = "https://index.example.org";
-  const enabled = worldEnvironmentSchema("clockgrove-test-world").parse({
+  const schema = worldEnvironmentSchema("clockgrove-test-world");
+  expect(schema.safeParse({ ...config, mediaSearch: "http://index.example.org" }).success).toBe(
+    false,
+  );
+  const enabled = schema.parse({
     ...config,
     mediaSearch: url,
   });
