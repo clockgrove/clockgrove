@@ -3,6 +3,7 @@ import {
   type AccountAnswer,
   type AccountEvidence,
   AGREED,
+  accountVerdict,
   applyGameFact,
   entityIsActive,
   GAVE_UP,
@@ -260,22 +261,25 @@ export function decideGame(
       ...new Set(answers.map((one) => one.citation).filter((id) => evidence.learned.includes(id))),
     ];
     const votes = [...previous.filter((one) => !samePerson(one, person)), { ...person, learned }];
-    const active = stillPlaying(open).map((player) => votes.find((one) => samePerson(one, player)));
-    const agreed = active.every((one) => one !== undefined);
-    const held =
-      agreed &&
+    const matches =
       answers.length === game.question.length &&
       answers.every(({ answer, citation }, i) => {
         const recorded = evidence.record[i];
-        return (
-          recorded?.answer === answer &&
-          recorded.causes.includes(citation) &&
-          active.some((one) => one?.learned.includes(citation))
-        );
+        return recorded?.answer === answer && recorded.causes.includes(citation);
       });
+    const required = matches ? [...new Set(answers.map((one) => one.citation))] : null;
+    const held = accountVerdict(open.players, votes, required);
     return {
       ok: true,
-      fact: { action: action.kind, ...person, gameId, proposal, learned, ...(agreed && { held }) },
+      fact: {
+        action: action.kind,
+        ...person,
+        gameId,
+        proposal,
+        learned,
+        required,
+        ...(held !== undefined && { held }),
+      },
     };
   }
   if (action.kind !== "game-invite")

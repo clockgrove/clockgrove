@@ -1,10 +1,10 @@
 // test-tier: 1
-// test-seconds: 35
+// test-seconds: 40
 // test-claim: A unanimous account needs the players' own evidence and only a supported account wins.
 // test-reason: Requires real guest identities, the notebook replay, command receipts and journal in a served world.
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { visitorRequest } from "../../../packages/client/src/index.js";
+import { decodeVisitorCommandResult, visitorRequest } from "../../../packages/client/src/index.js";
 import { guestScope, guestWorlds, journalOf, poster } from "./guest-shared-world.js";
 
 it("checks one supported account for everyone still playing", async ({ onTestFinished }) => {
@@ -73,14 +73,18 @@ it("checks one supported account for everyone still playing", async ({ onTestFin
         },
       });
       const response = await post("/v1/runtime/commands", body, token);
-      const result = decodeCanonicalNode(await response.json()) as {
+      const raw = await response.json();
+      const result = decodeCanonicalNode(raw) as {
         events: { payload: { fact: unknown } }[];
       };
       expect(
         response.status,
         JSON.stringify(result, (_, v) => (typeof v === "bigint" ? String(v) : v)),
       ).toBe(200);
-      return result.events[0]?.payload.fact;
+      const receipt = decodeVisitorCommandResult(raw);
+      const fact = result.events[0]?.payload.fact as { held?: boolean };
+      expect(receipt.status === "committed" && receipt.accountHeld).toBe(fact.held);
+      return fact;
     };
     const transitions = await journal.read(
       "SELECT event_id FROM clockgrove.events WHERE event_type='VisitorTransition' ORDER BY partition_sequence",

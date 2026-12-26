@@ -144,7 +144,8 @@ itself or one of up to 32 recorded causes. The limits bound notebook reads and c
 
 Each player still playing confirms the same list. Changing it replaces the proposal. At least one
 of those players must have each entry in their own notebook when confirming. Only the deciding
-act's public fact has `held`, one boolean. A no allows another round. A yes lasts for this game.
+confirmation returns `held`, one boolean. If a departure settles the vote, the game view shows
+`accountHeld`. A no allows another round. A yes lasts for this game.
 Use `{is:"account-held"}` in points or endings.
 
 [word-budget]: # (230)

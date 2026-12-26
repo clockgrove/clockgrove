@@ -15,6 +15,8 @@ import {
 
 export interface VisitorReceipt {
   readonly status: "committed";
+  /** Absent while the other players have yet to agree. */
+  readonly accountHeld?: boolean;
   readonly commandId: CommandId;
   readonly visitorSpaceId: SpaceId;
   readonly revision: string;
@@ -183,8 +185,12 @@ export function decodeVisitorCommandResult(
   ) {
     if (value.allowSkip !== undefined && typeof value.allowSkip !== "boolean")
       throw new ContractDecodeError("allowSkip", "expected a boolean");
+    const first = Array.isArray(result.events) ? result.events[0] : undefined;
+    const fact = first?.type === "visitor.commons" ? first.payload?.fact : undefined;
     return {
       status: "committed",
+      ...(fact?.action === "game-account" &&
+        typeof fact.held === "boolean" && { accountHeld: fact.held }),
       ...(value.allowSkip !== undefined && { allowSkip: value.allowSkip }),
       ...(value.waitingFor !== undefined && {
         waitingFor: array(value.waitingFor, "waitingFor", (id) =>

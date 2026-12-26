@@ -74,7 +74,7 @@ export const gamesFamily: VisitorFamily<"games"> = {
   },
   offers({ act, policy: { games: declared = [] }, state, people, personaId }) {
     const player = playerOf(act);
-    const open = (action: GameAction, says: string) =>
+    const open = (action: Exclude<GameAction, { kind: "game-account" }>, says: string) =>
       decideGame(declared, state.games, player, action).ok
         ? [offer({ ...action }, says, VISITOR_COMMONS, { action })]
         : [];
