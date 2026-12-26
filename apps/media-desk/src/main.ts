@@ -38,6 +38,7 @@ interface TokenPrice {
 
 /** The upload part's checks: every one of them, each with its provider's key. */
 export interface UploadsConfig {
+  readonly allowUnmatchedPhotos?: boolean;
   readonly aws: {
     readonly region: string;
     readonly accessKeyId: string;
@@ -392,6 +393,7 @@ function uploadsConfig(env: Env, names: Readonly<Record<string, string>>): Uploa
   );
   const sessionToken = env.AWS_SESSION_TOKEN;
   return {
+    allowUnmatchedPhotos: env.MEDIA_DESK_ALLOW_UNMATCHED_PHOTOS === "true",
     aws: {
       region: value("region"),
       accessKeyId: value("accessKeyId"),
@@ -565,6 +567,7 @@ export async function startDesk(
   const desk = await createDesk({
     tickets,
     matcher: noKnownImageMatcher,
+    allowUnmatchedPhotos: config.uploads?.allowUnmatchedPhotos === true,
     ...checks,
     keeper: groveKeeper({ hold, kept }),
     ledger: groveLedger(kept),
