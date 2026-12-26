@@ -126,6 +126,7 @@ it("plays successful acts by handle and way, charging nothing for an unmapped ac
   const step = async (action: GameAction) => {
     const now = play(action);
     const { body } = await post("/radio", { answer: now, before });
+    expect(body).toMatchObject({ sent: true });
     before = now;
     return body.transcript
       ?.filter((line: { name?: string }) => line.name && line.name !== "Made by AI.")
@@ -161,6 +162,7 @@ it("hears dark moves across both boundaries and between unnamed rooms", async ()
   for (const action of [go("mouth"), light, go("seep"), out, go("mouth"), go("hut")]) {
     const now = play(action);
     const { body } = await post("/radio", { answer: now, before });
+    expect(body).toMatchObject({ sent: true });
     const mix = body.sent ? mixes.at(-1) : undefined;
     steps.push(mix?.parts.filter((p) => p.role === "effect").length ?? 0);
     if (now.light === "dark" || before.light === "dark") {
