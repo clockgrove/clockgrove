@@ -32,6 +32,7 @@ export * from "./groups/rules.js";
 export * from "./groups/runs.js";
 export * from "./groups/saying.js";
 export * from "./groups/scene.js";
+export * from "./groups/search.js";
 export * from "./groups/settings.js";
 export * from "./groups/talking.js";
 export * from "./groups/turns.js";

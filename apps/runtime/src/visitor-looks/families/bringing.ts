@@ -1,7 +1,10 @@
-import { withBrought } from "@clockgrove/application";
+import { type MediaSearchView, withBrought } from "@clockgrove/application";
 import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
+  interface LookReads {
+    mediaSearchView(): Promise<MediaSearchView | null>;
+  }
   interface LookFamilies {
     bringing: true;
   }
@@ -9,6 +12,19 @@ declare module "../family.js" {
 
 export const bringingLookFamily: LookFamily<"bringing"> = {
   id: "bringing",
+  reads: {
+    mediaSearchView: async ({ state, sight }) => {
+      const { policy, anchor, observer, possessions } = sight;
+      if (!anchor || !policy.bringing || policy.bringing.level === "off") return null;
+      return {
+        policy,
+        room: anchor,
+        visitor: observer,
+        current: { state, possessions },
+        searchEveryRoom: policy.bringing.search === "world",
+      };
+    },
+  },
   acts({ installed: { policy } }) {
     // The author's own photos and recordings are played and torn whether or not visitors bring any.
     const found = policy.entities.some(({ media }) => media !== undefined);

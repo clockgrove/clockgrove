@@ -2,12 +2,8 @@
 // test-seconds: 20
 // test-claim: A real GroveIndex server indexes only brought items and converges after lost deletions in both directions.
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { expect, it, onTestFinished } from "vitest";
-import { fixture, OWNER_TOKEN, smallPhoto, startDesk } from "../apps/media-desk/test/recorded.ts";
+import { expect, it } from "vitest";
+import { fixture, OWNER_TOKEN, smallPhoto } from "../apps/media-desk/test/recorded.ts";
 import { mediaDeskSigner, PostgreSqlMediaItems } from "../apps/runtime/src/media-desk.ts";
 import { mediaSearchIndex } from "../apps/runtime/src/media-search-index.ts";
 import { advanceCommand } from "../apps/runtime/test/world-fixture.ts";
@@ -16,47 +12,10 @@ import { runNativeWorldOwnerJourney } from "../apps/runtime/test/world-owner/nat
 import { broughtObjectId } from "../packages/application/src/index.ts";
 import { mediaSearchBatch } from "../packages/persistence/src/index.ts";
 
-const bin = process.env.PATH.split(path.delimiter)
-  .map((p) => path.join(p, "gidx"))
-  .find(existsSync);
-const sdk = pathToFileURL(path.join(path.dirname(realpathSync(bin)), "index.js"));
-const { startServer, ScriptedEmbedder, createKey, GroveIndexClient } = await import(
-  /* @vite-ignore */ sdk.href
-);
+import { services } from "./media-search-services.mjs";
 
 it("reconciles brought things with GroveIndex and withdraws a missing recording", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "media-index-"));
-  const { entry, secret } = createKey({ label: "proof", scope: "write" });
-  const server = await startServer({
-    keys: [entry],
-    store: { dir },
-    fields: { room: "strings", thing: "string" },
-    embedder: new ScriptedEmbedder(),
-    port: 0,
-    log: () => {},
-  });
-  onTestFinished(async () => {
-    await server.close();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  const client = new GroveIndexClient({ url: server.url, key: secret });
-  const free = { maxCostMicrousd: () => 0 };
-  const desk = await startDesk("clear", {
-    describer: { ...free, describe: async () => ({ text: "A harbour wall.", costMicrousd: 0 }) },
-    transcriber: {
-      ...free,
-      transcribe: async () => ({
-        text: "Red lantern. Yellow cat.",
-        times: [
-          [12, 1000, 2000],
-          [24, 6100, 8100],
-        ],
-        costMicrousd: 0,
-      }),
-    },
-    tellWorld: async () => false,
-  });
-  onTestFinished(() => desk.close());
+  const { desk, server, secret, client } = await services();
   const publicKey = desk.tickets.deskPublicKey;
   const signer = mediaDeskSigner(
     { url: desk.url, worldKey: desk.worldSigningKey, deskKey: publicKey },

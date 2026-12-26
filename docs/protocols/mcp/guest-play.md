@@ -35,6 +35,7 @@ otherwise every tool here answers `guests-not-shared`, and only the [older tools
 | `play_undo {undoId?, answer?, key?}` | [takes back](#taking-back-an-act) the player's last act while `may.undo` is true, or answers another's question |
 | `play_leave {stepOut?, peer?, follow?}` | leaves; `play_join` with the same token comes back; with `stepOut`, only [steps out](#stepping-out-while-play-moves-time) |
 | `play_media {uploadId?}`, `play_media_delete`, app-only `play_media_send` | [the player's photos and recordings](../media-desk.md#sending-a-file) |
+| [`shared_media_search {words}`](../media-desk.md#optional-brought-media-index) | suggests visible photos and recordings, best matches first |
 
 [`gazette {day}`](../gazette.md), [`news`](../world-news.md), and `make_pass` and `use_pass`
 ([another app](../private-games/carry-on.md)) go with them.

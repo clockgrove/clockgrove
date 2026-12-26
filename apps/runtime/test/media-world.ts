@@ -20,12 +20,13 @@ import {
 } from "../local/world.js";
 import { eventClient } from "./guest-shared-world.js";
 import type { standInDesk } from "./media-desk-stand-in.js";
+import { withClient } from "./world-fixture.js";
 
 const VISITORS = "policies/visitors.json";
 export type Body = Record<string, unknown>;
 
 /** The shared lighthouse, whose visitors may bring what `bringing` says. */
-async function lighthouse(bringing: object): Promise<string> {
+async function lighthouse(bringing: object, mobility?: object): Promise<string> {
   const pack = await mkdtemp(path.join(tmpdir(), "media-world-"));
   onTestFinished(() => rm(pack, { recursive: true, force: true }));
   const source = path.resolve(
@@ -35,7 +36,7 @@ async function lighthouse(bringing: object): Promise<string> {
   await cp(source, pack, { recursive: true });
   const file = path.join(pack, "resources", VISITORS);
   const policy = decodeResource(await readFile(file), VISITORS) as Body;
-  const bytes = encodeResource({ ...policy, bringing });
+  const bytes = encodeResource({ ...policy, bringing, ...(mobility && { mobility }) });
   await writeFile(file, bytes);
   const manifest = JSON.parse(await readFile(path.join(pack, "manifest.json"), "utf8"));
   manifest.policies.find((entry: { path: string }) => entry.path === VISITORS).sha256 = createHash(
@@ -52,6 +53,7 @@ export interface MediaWorld {
   /** The world's name to the desk: the local origin and a digest of its tenant and world ids. */
   readonly name: string;
   readonly logs: readonly string[];
+  readonly withSqlClient: <T>(operation: Parameters<typeof withClient<T>>[1]) => Promise<T>;
   readonly sql: (query: string) => Promise<string>;
   /** An app that speaks only /mcp, signed in as `credential` or, without one, a guest's. */
   readonly app: (credential?: string) => Promise<{
@@ -116,8 +118,9 @@ export async function mediaWorld(
   bringing: object,
   journey: (world: MediaWorld) => Promise<void>,
   options: Partial<LocalWorldOptions> = {},
+  mobility?: object,
 ): Promise<void> {
-  const pack = await lighthouse(bringing);
+  const pack = await lighthouse(bringing, mobility);
   const games = await mkdtemp(path.join(tmpdir(), "media-world-games-"));
   onTestFinished(() => rm(games, { recursive: true, force: true }));
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
@@ -156,6 +159,7 @@ export async function mediaWorld(
         live,
         logs,
         name: `clockgrove-local#world-${digest}`,
+        withSqlClient: (operation) => withClient(fixture.environment, operation),
         sql: async (query) =>
           (await database.psqlQuery(fixture.tools, fixture.environment, query)).trim(),
         async app(credential) {
