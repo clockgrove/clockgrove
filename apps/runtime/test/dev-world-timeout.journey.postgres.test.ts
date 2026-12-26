@@ -33,6 +33,7 @@ it("stops the launcher and its world when the journey worker dies", async () => 
       "-e",
       `
     import { spawnDevWorld } from "./spawn-dev-world.ts";
+    process.stdin.resume().once("end", () => process.exit(1));
     const world = spawnDevWorld(process.env.TMPDIR, []);
     world.stderr.pipe(process.stderr);
     world.stdout.once("data", () => console.log(world.pid));
@@ -88,6 +89,6 @@ it("stops the launcher and its world when the journey worker dies", async () => 
         await delay(50);
     }
     // Never remove a live cluster's files if shutdown itself failed.
-    await rmdir(temporary);
+    if (!(await readdir(temporary)).length) await rmdir(temporary);
   }
 });
