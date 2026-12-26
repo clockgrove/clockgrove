@@ -46,7 +46,11 @@ import {
   withClient,
 } from "./world-fixture.js";
 
-type Journal = "alone" | "place";
+/**
+ * What writes a chunk: a lone command's journal, or the place's one journal, in a batch, running the
+ * act alone, or standing aside for a lone command's journal.
+ */
+type Journal = "alone" | "place" | "place-alone" | "place-aside";
 
 /** Wickerfold in this database, which `advance` lives a chunk on, towards two days on, at each call. */
 async function wickerfold(fixture: DatabaseFixture, maxInputs: number) {
@@ -65,21 +69,27 @@ async function wickerfold(fixture: DatabaseFixture, maxInputs: number) {
   });
   const through = BigInt(world.birth.state.simulationTime) + 172_800_000n;
   const command = advanceCommand(world, "long", through, null, { maxInputs, maxEvents: 4096 });
+  const counted = (raw: PostgreSqlClient): PostgreSqlClient => ({
+    query: (text, values = []) => {
+      const texts = values.filter((value) => typeof value === "string");
+      statements.at(-1)!.push(Buffer.byteLength(texts.join("")));
+      return raw.query(text, values);
+    },
+  });
+  const place = new PostgreSqlPlaceJournal(
+    (work) => withClient(fixture.environment, (raw) => work(counted(raw))),
+    { ownerGeneration },
+  );
   const advance = (journal: Journal) =>
     withClient(fixture.environment, async (raw) => {
-      const client: PostgreSqlClient = {
-        query: (text, values = []) => {
-          const texts = values.filter((value) => typeof value === "string");
-          statements.at(-1)!.push(Buffer.byteLength(texts.join("")));
-          return raw.query(text, values);
-        },
-      };
       let inputs: readonly CapturedUtilityDecision[] = [];
       const ports: DueWorkPorts = {
         journal:
           journal === "place"
-            ? new PostgreSqlPlaceJournal(client, { ownerGeneration })
-            : new PostgreSqlWorldCommandJournal(client),
+            ? place
+            : journal === "place-alone"
+              ? place.forAct({ alone: true })
+              : new PostgreSqlWorldCommandJournal(counted(raw)),
         behavior: provisioned.behavior,
         dueWork: new PostgreSqlDueWorkReader(raw),
         kernel: (input) => {
@@ -89,21 +99,25 @@ async function wickerfold(fixture: DatabaseFixture, maxInputs: number) {
         },
       };
       statements.push([]);
-      if (statements.length === 1)
-        await executeWorldCommand(commandRequest(provisioned, command), ports);
-      else await continueWorldCommand(provisioned.partition, ports);
+      const chunk = async () => {
+        if (statements.length === 1)
+          await executeWorldCommand(commandRequest(provisioned, command), ports);
+        else await continueWorldCommand(provisioned.partition, ports);
+      };
+      await (journal === "place-aside" ? place.exclusive(chunk) : chunk());
       captured.push(inputs);
     });
   const key = { ...target, partitionId: route.partitionId };
   return { advance, captured, statements, provisioned, key };
 }
 
-/** Each chunk in the record: its captures, their documents' bytes, and how many are whole. */
+/** Each chunk in the record: its captures, their bytes, how many are whole, and what it follows. */
 async function recorded(fixture: DatabaseFixture) {
   const rows = await truthOf(fixture)(`SELECT json_agg(chunk ORDER BY n) FROM (
     SELECT CASE command_id WHEN 'long' THEN 0 ELSE split_part(command_id, ':', 4)::integer END AS n,
            command_id AS id, count(*) AS rows, sum(octet_length(document::text)) AS bytes,
            count(*) FILTER (WHERE prior_command_id IS NULL) AS whole,
+           min(prior_command_id) FILTER (WHERE draft_index = 0) AS follows,
            bool_or(draft_index = 0 AND prior_command_id IS NULL) AS starts
       FROM clockgrove.decision_utility_inputs GROUP BY command_id) chunk`);
   return JSON.parse(rows) as {
@@ -111,6 +125,7 @@ async function recorded(fixture: DatabaseFixture) {
     rows: number;
     bytes: number;
     whole: number;
+    follows: string | null;
     starts: boolean;
   }[];
 }
@@ -119,14 +134,18 @@ const wholeText = (input: unknown) => JSON.stringify(encodeCanonicalNode(input))
 
 it("sends what changed since the last capture, and replays every decision from it", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const { advance, captured, provisioned, key } = await wickerfold(fixture, 32);
-    for (const journal of ["alone", "alone", "place", "place"] as const) await advance(journal);
+    const { advance, captured, provisioned, key } = await wickerfold(fixture, 24);
+    const journals = ["alone", "place", "place-alone", "place", "place-aside", "place"] as const;
+    for (const journal of journals) await advance(journal);
     const chunks = await recorded(fixture);
-    expect(chunks.map(({ rows }) => rows)).toEqual([32, 32, 32, 32]);
-    // Only the first chunk starts with a whole capture: each other follows the chunk before it.
-    expect(chunks.map(({ starts }) => starts)).toEqual([true, false, false, false]);
+    expect(chunks.map(({ rows }) => rows)).toEqual(journals.map(() => 24));
+    // Only the first chunk starts with a whole capture: each other follows the chunk just before it.
+    expect(chunks.map(({ follows }) => follows)).toEqual([
+      null,
+      ...chunks.slice(0, -1).map(({ id }) => id),
+    ]);
     for (const [index, { bytes, whole }] of chunks.entries()) {
-      // Written whole, the 32 decisions would be 32 captures.
+      // Written whole, the 24 decisions would be 24 captures.
       expect(whole).toBeLessThanOrEqual(1);
       expect(bytes).toBeLessThan(2 * Buffer.byteLength(wholeText(captured[index]![0])));
     }

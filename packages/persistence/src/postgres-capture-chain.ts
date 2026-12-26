@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import {
   applyNodeDelta,
   type CanonicalNode,
@@ -60,11 +62,18 @@ export type CaptureMemory = Map<string, LastCapture>;
  */
 const remembered: CaptureMemory = new Map();
 
+/** The memory of the place journal a writer runs under, whichever journal does the writing. */
+const following = new AsyncLocalStorage<CaptureMemory>();
+
+/** Runs `write` with every capture it writes following on from `own`, and remembered there. */
+export const followingCaptures = <T>(own: CaptureMemory, write: () => Promise<T>): Promise<T> =>
+  following.run(own, write);
+
 const placeOf = ({ tenantId, timelineId, partitionId }: PartitionCognitionKey): string =>
   JSON.stringify([tenantId, timelineId, partitionId]);
 
 /** Forgets the place's last capture, and its writer's `own`: the next is written whole. */
-export function forgetCapture(key: PartitionCognitionKey, own?: CaptureMemory): void {
+export function forgetCapture(key: PartitionCognitionKey, own = following.getStore()): void {
   own?.delete(placeOf(key));
   remembered.delete(placeOf(key));
 }
@@ -80,7 +89,7 @@ export function chainCaptures(
     readonly commandId: string;
     readonly captures: readonly EncodedUtilityInput[];
   }>,
-  own?: CaptureMemory,
+  own = following.getStore(),
 ): { readonly rows: readonly CaptureRow[]; readonly committed: () => void } {
   const place = placeOf(key);
   const rows: CaptureRow[] = [];

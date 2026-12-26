@@ -52,6 +52,7 @@ import {
   type CaptureMemory,
   captureRowsJson,
   chainCaptures,
+  followingCaptures,
   forgetCapture,
 } from "./postgres-capture-chain.js";
 import { mapDatabaseError } from "./postgres-journal.js";
@@ -357,7 +358,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   readonly #open: PlaceConnection;
   /** The one client this journal was given, if it was given one rather than a way to connect. */
   readonly #client: PostgreSqlClient | undefined;
-  /** The last capture this place's batches committed, which their next is written against. */
+  /** The last capture committed by a batch or by what ran alone, which the next is written against. */
   readonly #captures: CaptureMemory = new Map();
   #memory: PlaceMemory | undefined;
   /** The memory each glance was taken of: a write that fails throws that memory away. */
@@ -1592,7 +1593,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       this.forget();
       for (const step of dropped) step.reject(new PlaceBatchStaleError());
       try {
-        return await operation();
+        return await followingCaptures(this.#captures, operation);
       } catch (error) {
         if (kept !== undefined && this.#memory === undefined && keepOnThrow?.() === true)
           this.#memory = { ...kept, incarnation: this.#incarnation };
