@@ -455,10 +455,21 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> implements
   ): ReturnType<ReplaceableOwner["handOver"]>;
   /** Does nothing: the Worker beside the database asks it first, so that the object is created there. */
   async present(): Promise<void> {}
+  // Independent digests can finish out of order and admit ResumeWorld before PauseWorld.
+  // Share only the calculation, never the caller's grant or the current seat decision.
+  private pendingRoute: { key: string; name: Promise<string> } | undefined;
+
   /** The route is this object's, and the object still its owner. */
   protected async assertOwner(kind: "world" | "space", scope: RuntimeScope): Promise<void> {
-    if (this.seat.route !== (await runtimeRouteName(kind, scope)))
-      throw new RuntimeRouteKeyMismatchError();
+    const key = clockKey(scope, kind);
+    if (this.pendingRoute?.key !== key)
+      this.pendingRoute = { key, name: runtimeRouteName(kind, scope) };
+    const pending = this.pendingRoute;
+    try {
+      if (this.seat.route !== (await pending.name)) throw new RuntimeRouteKeyMismatchError();
+    } finally {
+      if (this.pendingRoute === pending) this.pendingRoute = undefined;
+    }
     await this.seat.held();
   }
   protected async assertCommandRoute(
