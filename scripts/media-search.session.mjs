@@ -128,6 +128,9 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
         (await index.rank({ words: "harbour", filter: { rooms: [room] }, limit: 10 })).hits[0]
           .objectId,
       ).toBe(image);
+      await submit("south", "visitor.move", { exit: "south" });
+      await sweep();
+      expect((await client.get({ id: image })).fields.room).not.toBe(room);
       await client.remove(id);
       await sweep();
       const pass = async () => {

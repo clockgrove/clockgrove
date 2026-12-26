@@ -76,7 +76,7 @@ export function mediaSearchIndex(env: SearchIndexSettings) {
     const complete =
       retired.length > 0 && record((await call("status", {})).removal, "removal").complete === true;
 
-    for (const row of due) {
+    async function compare(row: MediaSearchItem) {
       const checked = (result: Parameters<typeof batch.checked>[2]) =>
         sql((client) => batch.checked(client, row, result));
       const id = row.thing;
@@ -90,11 +90,21 @@ export function mediaSearchIndex(env: SearchIndexSettings) {
           const written = Array.isArray(answer.writtenIds) && answer.writtenIds.includes(id);
           await checked(written ? "held" : "pending");
         }
-      } else if (row.room !== row.indexedRoom) {
+      } else if (row.moved) {
         const answer = await call("patch", { ids: [id], fields: { room: row.room } });
         await checked(answer.patched === 1 ? "held" : "pending");
       } else await checked("held");
     }
+    // A single permanently refused document must not starve the rest of its batch.
+    let failed = false;
+    for (const row of due) {
+      try {
+        await compare(row);
+      } catch {
+        failed = true;
+      }
+    }
+    if (failed) throw new Error("Media comparison incomplete");
   }
   return { tenant, world, rank, reconcile };
 }
