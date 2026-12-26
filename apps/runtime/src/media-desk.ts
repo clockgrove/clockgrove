@@ -132,7 +132,33 @@ export function mediaDeskConfig(
   }
 }
 
+type TranscriptTimes = readonly (readonly [offset: number, startMs: number, endMs: number])[];
+
+function validTimes(value: unknown, words: string): value is TranscriptTimes {
+  if (!Array.isArray(value)) return false;
+  let offset = 0;
+  let previousStart = 0;
+  for (const part of value) {
+    if (!Array.isArray(part) || part.length !== 3 || !part.every(Number.isSafeInteger))
+      return false;
+    const [next, start, end] = part;
+    if (
+      next <= offset ||
+      next > words.length ||
+      !words.slice(offset, next).trim() ||
+      /[\uD800-\uDBFF]/u.test(words.charAt(next - 1)) ||
+      start < previousStart ||
+      end <= start
+    )
+      return false;
+    offset = next;
+    previousStart = start;
+  }
+  return offset === words.length;
+}
+
 export interface MediaReceipt {
+  readonly times?: TranscriptTimes;
   readonly item: string;
   readonly kind: MediaKind;
   /** `words`: the desk kept no file and confirmed every copy erased. */
@@ -295,10 +321,13 @@ export function mediaDeskSigner(
       } catch {
         throw new MediaReceiptRefusedError("not the desk's receipt for this sender");
       }
-      const { item, kind, keep, words } = payload;
+      const { item, kind, keep, words, times } = payload;
       const names = Object.keys(payload).sort().join();
       if (
-        names !== "aud,exp,iat,iss,item,keep,kind,sub,words" ||
+        names !==
+          (times === undefined
+            ? "aud,exp,iat,iss,item,keep,kind,sub,words"
+            : "aud,exp,iat,iss,item,keep,kind,sub,times,words") ||
         typeof item !== "string" ||
         !ITEM_ID.test(item) ||
         (kind !== "photo" && kind !== "sound") ||
@@ -308,7 +337,10 @@ export function mediaDeskSigner(
         words.length > MAX_WORDS
       )
         throw new MediaReceiptRefusedError("unexpected claims");
-      return { item, kind, keep, words };
+      if (times === undefined) return { item, kind, keep, words };
+      if (kind !== "sound" || !validTimes(times, words))
+        throw new MediaReceiptRefusedError("invalid transcript times");
+      return { item, kind, keep, words, times };
     },
   };
 }
@@ -454,8 +486,8 @@ export class PostgreSqlMediaItems implements MediaItems {
       }
       await this.client.query(
         `INSERT INTO clockgrove.media_desk_items
-           (tenant_id,world_id,item_id,principal_id,kind,words,state)
-         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+           (tenant_id,world_id,item_id,principal_id,kind,words,state,times)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
         [
           scope.tenantId,
           scope.worldId,
@@ -464,6 +496,7 @@ export class PostgreSqlMediaItems implements MediaItems {
           receipt.kind,
           receipt.words,
           state,
+          receipt.times ? JSON.stringify(receipt.times) : null,
         ],
       );
       const { rows } = await this.client.query(
@@ -484,13 +517,19 @@ export class PostgreSqlMediaItems implements MediaItems {
       { authorization, begin: "BEGIN READ ONLY" },
       () =>
         this.client.query(
-          `SELECT kind, words, state, clockgrove.media_desk_closed(tenant_id, world_id, item_id) AS closed
+          `SELECT kind, words, times, state, clockgrove.media_desk_closed(tenant_id, world_id, item_id) AS closed
              FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3`,
           [scope.tenantId, scope.worldId, item],
         ),
     );
     const row = rows[0] as
-      | { kind: MediaKind; words: string | null; state: MediaItemState; closed: boolean }
+      | {
+          kind: MediaKind;
+          words: string | null;
+          times: unknown;
+          state: MediaItemState;
+          closed: boolean;
+        }
       | undefined;
     // Only a `kept` item has a file at the desk.
     return (
@@ -499,6 +538,7 @@ export class PostgreSqlMediaItems implements MediaItems {
         kind: row.kind,
         keep: row.state === "kept" ? "file" : "words",
         words: row.words ?? "",
+        ...(row.words && validTimes(row.times, row.words) && { times: row.times }),
         state: row.state,
         ...(row.closed && { closed: true as const }),
       }
@@ -534,9 +574,16 @@ export class PostgreSqlMediaItems implements MediaItems {
     // `words` replaces a `kept` row and records an absent one; it never brings back an erased item.
     await this.client.query(
       `INSERT INTO clockgrove.media_desk_items
-         (tenant_id,world_id,item_id,principal_id,kind,words,state) VALUES ($1,$2,$3,$4,$5,$6,$7)
+         (tenant_id,world_id,item_id,principal_id,kind,words,state,times) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
        ON CONFLICT DO NOTHING`,
-      [...key, authorization.principalId, item.kind, state === "words" ? item.words : null, state],
+      [
+        ...key,
+        authorization.principalId,
+        item.kind,
+        state === "words" ? item.words : null,
+        state,
+        state === "words" && item.times ? JSON.stringify(item.times) : null,
+      ],
     );
     if (state === "erased")
       await this.client.query(
