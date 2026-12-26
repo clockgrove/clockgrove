@@ -1,4 +1,15 @@
-import { type GameOption, MAX_GAME_PLAYERS } from "../game-option.js";
+import { z } from "zod";
+import { DomainValidationError } from "../actor-process.js";
+import {
+  count,
+  distinct,
+  type GameOption,
+  type GamePerson,
+  id,
+  ids,
+  MAX_GAME_PLAYERS,
+  personFields,
+} from "../game-option.js";
 import type { HoldingPiece } from "../private-holdings.js";
 
 // package-export
@@ -13,7 +24,53 @@ export interface PlayerStart {
   readonly holding?: HoldingPiece;
 }
 
+const assignment = z.strictObject({
+  by: z.strictObject(personFields),
+  start: z.strictObject({
+    id,
+    place: id.optional(),
+    held: z.array(id).optional(),
+    amounts: z.array(z.strictObject({ thing: id, quantity: count.min(1) })).optional(),
+    knowHow: ids(MAX_GAME_PLAYERS).optional(),
+    beliefs: ids(MAX_GAME_PLAYERS).optional(),
+    holding: z.strictObject({ id, name: id, description: id.optional() }).optional(),
+  }),
+});
+const assignedStart = assignment.extend({
+  action: z.literal("assigned-start"),
+  gameId: id,
+});
+/** Only physical changes cross into rule replay. Receipts omit them. */
+export const placement = z.strictObject({ spaceId: id, frameId: id, items: z.array(id) });
+export type StartPlacement = z.infer<typeof placement>;
+export type AssignedStart = Omit<z.infer<typeof assignedStart>, "start"> & {
+  readonly start: PlayerStart;
+};
+
+/** The private assignment shares visitor.holding with ordinary deck facts. */
+export function assignedStartOf(payload: unknown): AssignedStart | undefined {
+  if (
+    typeof payload !== "object" ||
+    !payload ||
+    !("action" in payload) ||
+    payload.action !== "assigned-start"
+  )
+    return;
+  const parsed = assignedStart.safeParse(payload);
+  if (!parsed.success) throw new DomainValidationError("visitor.holding", "invalid player start");
+  return parsed.data as AssignedStart;
+}
+
 declare module "../games.js" {
+  interface GameStart {
+    readonly placement?: StartPlacement;
+  }
+  interface OpenGame {
+    readonly assignments?: readonly {
+      readonly by: GamePerson;
+      readonly start: PlayerStart;
+    }[];
+  }
   interface GameDeclaration {
     readonly starts?: {
       readonly allocation:
@@ -29,6 +86,11 @@ const CODE = "INVALID_POLICY";
 
 export const option: GameOption = {
   keys: ["starts"],
+  start: { placement: placement.optional() },
+  // Seats may be vacated. Keep both seat-sized lists (initial and reserved) until close.
+  open: {
+    assignments: distinct(assignment, MAX_GAME_PLAYERS * 2, (row) => row.start.id).optional(),
+  },
   reader({
     record,
     text,
