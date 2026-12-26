@@ -1,5 +1,6 @@
-import { passageHeld } from "./fastenings.js";
 // package-export: *
+
+import { passageHeld } from "./fastenings.js";
 
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";

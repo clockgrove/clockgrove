@@ -62,14 +62,10 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
       const result = await response.json();
       const decoded = decodeVisitorCommandResult(result, commandId);
       if (action.kind === "force" && decoded.status === "committed")
-        expect(decodeCanonicalNode(result)).toMatchObject({
-          events: expect.arrayContaining([
-            expect.objectContaining({
-              type: "visitor.fastening",
-              payload: { outcome: decoded.fastening },
-            }),
-          ]),
-        });
+{
+ const {events}=decodeCanonicalNode(result) as {events:{type:string,payload:unknown}[]};
+ expect(events.find(e=>e.type==="visitor.fastening")?.payload).toEqual({outcome:decoded.fastening});
+ }
       return decoded;
     };
   };
@@ -118,6 +114,8 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
     expect(
       await ada({ kind: "mobility", action: { kind: "pickup", objectId: "beacon.hammer" } }),
     ).toMatchObject({ status: "committed" });
+    const put={kind:"mobility",action:{kind:"placeInContainer",objectId:"beacon.hammer",containerId:"beacon.chest"}} as const;
+ if(!timed)expect(await ada(put as never)).toMatchObject({status:"refused",refusal:{code:"inaccessible"}});
     expect(await ada({ kind: "unfasten", target: "beacon.chest" })).toMatchObject({
       fastening: "open",
     });
@@ -127,13 +125,15 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
     await push({ kind: "force", target: "south" }, "forced");
     expect(await bo({ kind: "move", exit: "south" })).toMatchObject({ status: "committed" });
     if (!timed)
-      expect(await ada(ask)).toMatchObject({ status: "committed", answer: { outcome: "done" } });
+      expect(await ada(ask)).toMatchObject({ status: "committed", answer: { outcome: "later" } });
     expect(await ada({ kind: "fasten", target: "north" })).toMatchObject({ fastening: "fastened" });
     expect(
       await bo({ kind: "mobility", action: { kind: "pickup", objectId: "beacon.axe-01" } }),
     ).toMatchObject({ status: "committed" });
     await push({ kind: "force", target: "north", toolId: "beacon.axe-01" }, "forced");
     if (timed) return;
+ expect(await ada(put as never)).toMatchObject({status:"committed"});
+ expect(await ada({kind:"mobility",action:{...put.action,kind:"removeFromContainer"}} as never)).toMatchObject({status:"committed"});
     expect(
       await ada({
         kind: "commons",

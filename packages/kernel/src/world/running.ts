@@ -125,6 +125,7 @@ import {
   wellbeingAt,
 } from "./continuous.js";
 import { handlerTypes, REPEATABLE_MOVING_TYPES, spentBy } from "./events.js";
+import { destinationHeld } from "../visitor/fastenings.js";
 import { executing, needRoom, thingsInWorld } from "./executing.js";
 import type {
   ContainmentKernelInput,
@@ -445,6 +446,7 @@ export function runWorld(
       const goes =
         task !== undefined &&
         (mover === undefined || !moving.has(mover)) &&
+        !(input.passages && destinationHeld(input.passages,current(),entities.find(e=>e.objectId===promise.promisorId)?.spaceId,task.spaceId)) &&
         taskDone(current(), promise) !== undefined;
       const leaving = goes
         ? livingActorsOf(current()).filter(({ objectId }) => moving.has(objectId))
@@ -482,7 +484,7 @@ export function runWorld(
   function fireOrders(at: SimTimeMs): boolean {
     for (let due = nextOrder(current(), at); due !== undefined; due = nextOrder(current(), at)) {
       const now = { ...current(), simulationTime: at };
-      const next = orderStep(now, due, input.orderFacts, policy, mover);
+      const next = orderStep(now, due, input.orderFacts, policy, mover,input.passages);
       const { type, payload: step } = next;
       const words = orderWords(due, next);
       const leaving =

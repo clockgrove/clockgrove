@@ -461,3 +461,10 @@ export function describeHold(hold: FasteningHold | undefined, subject: string) {
       : "";
   return words + (hold.own.length || hold.far.length ? ` Something braces ${subject}.` : "");
 }
+
+/** A deferred crossing remembers its destination. Check the doors again at departure. */
+export function destinationHeld(policy:Pick<VisitorMap,"spaces"|"fastenings">|undefined,state:WorldState,from:string|undefined,to:string){
+ if(!policy||!from)return false;
+ const ways=policy.spaces.find(room=>room.id===from)?.exits.filter(exit=>exit.to===to&&!exit.way?.high&&!exit.way?.steady);
+ return !!ways?.length && ways.every(exit=>passageHeld(policy,state,from,exit.name));
+}
