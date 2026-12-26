@@ -21,6 +21,8 @@ import { nameReading, visitorHandle, visitorItemById } from "../things.js";
 export function replayVisitorSense(senses: VisitorSenses, fact: VisitorSenseFact): VisitorSenses {
   const visitor = { senses, personaId: fact.personaId };
   switch (fact.kind) {
+    case "hid":
+      return senses;
     case "moved":
       return remembersPassage(visitor, fact.fromSpaceId, fact.spaceId, fact.exit)
         ? senses
@@ -43,6 +45,7 @@ export function replayVisitorSense(senses: VisitorSenses, fact: VisitorSenseFact
 
 type SensoryAction =
   | { readonly kind: "listen" | "touch" }
+  | { readonly kind: "hide"; readonly target: string }
   | { readonly kind: "light" | "extinguish"; readonly target: string };
 
 export function decideVisitorSense(
@@ -58,12 +61,18 @@ export function decideVisitorSense(
     const resolved = resolveVisitorTarget(policy, current, visitor, action.target);
     if (!resolved.ok) return resolved;
     const { objectId } = resolved;
-    if (
-      current.state.entities.find((entity) => entity.objectId === objectId)?.containment
-        ?.containerId
-    )
-      return unknown;
-    if (!visitorItemById(policy, objectId)?.light)
+    const entity = current.state.entities.find((thing) => thing.objectId === objectId);
+    if (!entity || entity.containment?.containerId) return unknown;
+    const item = visitorItemById(policy, objectId);
+    if (action.kind === "hide") {
+      if (entity.heldBy || current.possessions.some((held) => held.objectId === objectId))
+        return unknown;
+      if (!item?.cover)
+        return { ok: false, code: "no-cover", reason: "That offers no cover." } as const;
+      facts.push({ kind: "hid", personaId, objectId });
+      return { ok: true, facts, found } as const;
+    }
+    if (!item?.light)
       return { ok: false, code: "not-light", reason: "That is not a light source." } as const;
     const burning = action.kind === "light";
     if (senses.burning.includes(objectId) !== burning)
@@ -103,5 +112,5 @@ declare module "../family.js" {
 
 export const sensingFamily: VisitorFamily<"sensing"> = {
   id: "sensing",
-  lengths: { listen: 0, touch: 0, light: 10_000, extinguish: 10_000 },
+  lengths: { listen: 0, touch: 0, hide: 0, light: 10_000, extinguish: 10_000 },
 };

@@ -87,6 +87,7 @@ export function visitorPlace(
   const spaces = [anchor ?? policy.entrySpaceId, ...(reads.spaces ?? [])];
   const named = new Set<string>(reads.named);
   const referenced = new Set<string>();
+  for (const item of policy.entities) if(item.pursuitMs) referenced.add(item.id);
   const receivers = new Set(named).add(personaId);
   // Whoever lifts with others bears a share of it beside what they hold.
   const lifting = liftingPersonas(world);
@@ -193,6 +194,7 @@ export function runVisit(
           payload,
           {
             visitorSpaceId: spaceId,
+            ...(policy.entities.some(item=>item.pursuitMs) && {pursuit:{policy,state,behavior,attribution,commandId,actor,perception}}),
             simulationTime: state.simulationTime,
             ...record,
           },

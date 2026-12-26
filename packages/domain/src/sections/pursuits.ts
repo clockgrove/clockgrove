@@ -10,6 +10,7 @@ import { compareNames, validateOwnedPart } from "../state-checks.js";
 // package-export
 export interface Pursuit {
   readonly objectId: ObjectId;
+  readonly cause: string;
   readonly personaId: WorldPersonaId;
   readonly spaceId: SpaceId;
   readonly sense: "sight" | "light" | "sound" | "smell";
@@ -39,6 +40,7 @@ declare module "../world.js" {
 const id = z.string().min(1);
 const pursuit = z.strictObject({
   objectId: id,
+  cause: id,
   personaId: id,
   spaceId: id,
   sense: z.enum(["sight", "light", "sound", "smell"]),

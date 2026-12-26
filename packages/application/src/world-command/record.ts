@@ -9,6 +9,7 @@ import {
 } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import {
+  pursuitSignals,
   type ThingLookup,
   thingsOf,
   versionOf,
@@ -29,7 +30,9 @@ import {
 } from "../journal-verification.js";
 import { encodePartitionState, scheduleChanges } from "../partition-state.js";
 import type { TimelineClockPolicy } from "../timeline-clock.js";
-import { refused } from "../visitor/act.js";
+import { causedEvents, followed } from "../visitor/causing.js";
+import { decodeVisitorSound } from "../visitor/families/sounding.js";
+import { refused, type VisitorAct } from "../visitor/act.js";
 import { VISITOR_MOBILITY } from "../visitor/events.js";
 import type { Movement, PutDown } from "../visitor/mobility.js";
 import { recordsFacts, recordVisitorFacts } from "../visitor/registered.js";
@@ -61,6 +64,7 @@ export type Settlement = Parameters<typeof settleVisitorSenses>[0];
 
 /** What an appended control event carries besides its own payload. */
 export interface ControlRecord {
+ readonly pursuit?: Pick<VisitorAct,"policy"|"state"|"behavior"|"attribution"|"commandId"|"perception"> & {readonly actor:import("@clockgrove/domain").VisitorIdentity};
   readonly clockPolicy?: TimelineClockPolicy;
   /** Where the visitor stands after the act; nowhere once they left the world. */
   readonly visitorSpaceId?: SpaceId | undefined;
@@ -169,7 +173,7 @@ export function appendControl(
     if (!sensory.ok) return refused(sensory);
     for (const draft of sensory.events) events.push({ ...envelope, ...draft });
   }
-  verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
+
   // The events say what became of the visitor and what they changed, live as in a replay. What the act
   // used up was let go and is gone from the state it made, so nothing holds it there.
   const recorded = (state: WorldState) => {
@@ -181,7 +185,27 @@ export function appendControl(
       .reduce(recordVisitorFacts, state);
   };
   const made = changed ?? movement?.next;
-  const next = made && recorded(made);
+  const hunt=record.pursuit;
+  const basis=made??hunt?.state;
+  let next = basis && recorded(basis);
+  const source=events.find(event=>event.type==="visitor.sound") ?? events.at(-1);
+  if(hunt && next && source){
+    const {actor,policy,perception}=hunt;
+    const body=next.visitors?.find(body=>body.personaId===actor.personaId && body.worldMembershipId===actor.worldMembershipId && body.principalId===actor.principalId);
+    const heard=new Set<string>();
+    if(source.type==="visitor.sound"){
+      const sound=decodeVisitorSound(source);
+      for(const id of sound.witnesses) heard.add(id);
+      for(const {actorId} of sound.faint)
+        if(!perception || perception.policy.knownSounds?.[actorId]?.includes(actor.personaId)) heard.add(actorId);
+    }
+    const reactions=causedEvents(hunt,next,pursuitSignals(next,policy,{
+      personaId:actor.personaId, spaceId:visitorSpaceId,coverId:body?.coverId,heard,cause:source.eventId,
+    },perception?.policy));
+    for(const event of reactions) events.push(draftOf(request,event.attribution,event,offset+events.length,reactions));
+    if(reactions.length) next=followed(next,reactions);
+  }
+  verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   const mobility = (movement ?? hands ?? putDown)?.evidence;
   const live = next
     ? locked.live?.move(next, remaining)
@@ -329,7 +353,9 @@ export function draftOf(
   });
   let causationId: JournalEventDraft["causationId"] =
     firing?.perceivedEventId && decodeOpaqueId(firing.perceivedEventId, "CausationId");
-  if (event.type === "social.demonstrated") {
+  if(event.type==="pursuit.tracked"||event.type==="pursuit.found"||event.type==="pursuit.lost"){
+    causationId=decodeOpaqueId(event.payload.cause,"CausationId");
+  } else if (event.type === "social.demonstrated") {
     const physicalIndex = batch.findIndex(
       (source) =>
         source.type === "resource.consumed" &&
