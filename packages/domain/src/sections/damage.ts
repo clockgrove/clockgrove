@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { materialQuantitySchema } from "../components/catalog/index.js";
+import {
+  materialQuantitySchema,
+  spatialTransformSchema,
+  spatialTransformWireSchema,
+} from "../components/catalog/index.js";
 import { FACT_SIZES, PART_KINDS, STRUCTURE_PARTS, type StructurePart } from "../matter.js";
 import type { WorldSection } from "../section.js";
 import { validateOwnedPart } from "../state-checks.js";
@@ -13,38 +17,44 @@ const supports = z
   .max(STRUCTURE_PARTS)
   .refine((ids) => new Set(ids).size === ids.length)
   .readonly();
-const structure = z
-  .array(
-    z
-      .strictObject({
-        id: event,
-        part: z.enum(PART_KINDS),
-        bears: materialQuantitySchema,
-        restsOn: supports,
-        joinedTo: supports,
-      })
-      .readonly(),
-  )
-  .min(1)
-  .max(STRUCTURE_PARTS)
-  .refine((parts) => {
-    // Lost parts stay in the graph so a fall can follow the supports to the ground.
-    const remaining = new Map(parts.map((p) => [p.id, p]));
-    if (remaining.size !== parts.length) return false;
-    const grounded = new Set<string>();
-    while (remaining.size) {
-      const before = remaining.size;
-      for (const [id, part] of remaining) {
-        if ([...part.restsOn, ...part.joinedTo].every((key) => grounded.has(key))) {
-          grounded.add(id);
-          remaining.delete(id);
+const structureShape = (
+  position: typeof spatialTransformSchema | typeof spatialTransformWireSchema,
+) =>
+  z
+    .array(
+      z
+        .strictObject({
+          id: event,
+          part: z.enum(PART_KINDS),
+          standingAt: position.optional(),
+          bears: materialQuantitySchema,
+          restsOn: supports,
+          joinedTo: supports,
+        })
+        .readonly(),
+    )
+    .min(1)
+    .max(STRUCTURE_PARTS)
+    .refine((parts) => {
+      // Lost parts stay in the graph so a fall can follow the supports to the ground.
+      const remaining = new Map(parts.map((p) => [p.id, p]));
+      if (remaining.size !== parts.length) return false;
+      const grounded = new Set<string>();
+      while (remaining.size) {
+        const before = remaining.size;
+        for (const [id, part] of remaining) {
+          if ([...part.restsOn, ...part.joinedTo].every((key) => grounded.has(key))) {
+            grounded.add(id);
+            remaining.delete(id);
+          }
         }
+        if (remaining.size === before) return false;
       }
-      if (remaining.size === before) return false;
-    }
-    return true;
-  }, "Support must lead to ground through known parts")
-  .readonly();
+      return true;
+    }, "Support must lead to ground through known parts")
+    .readonly();
+const structure = structureShape(spatialTransformSchema);
+const wireStructure = structureShape(spatialTransformWireSchema);
 const damage = z
   .strictObject({
     cause: event,
@@ -75,7 +85,9 @@ declare module "../section.js" {
 }
 declare module "../world.js" {
   interface WorldState {
-    readonly structure?: readonly StructurePart[];
+    readonly structure?: readonly (StructurePart & {
+      readonly standingAt?: z.infer<typeof spatialTransformSchema>;
+    })[];
   }
   interface WorldEntity {
     readonly damage?: z.infer<typeof damage>;
@@ -87,7 +99,7 @@ export const damageSection: WorldSection<"damage"> = {
   state: {
     structure: {
       check: (state) => validateOwnedPart(state.structure, structure.parse),
-      decode: (value) => structure.parse(value),
+      decode: (value) => wireStructure.parse(value),
     },
   },
   thing: {

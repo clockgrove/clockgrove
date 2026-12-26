@@ -411,6 +411,33 @@ export function perceptionInputOf(
   } as const;
 }
 
+export function fullerObservations<P extends RecordedPerception, E extends RecordedPerception>(
+  sides: readonly { perceptions: P[]; episodes: E[] }[],
+) {
+  // Whoever could tell it from both rooms knows it as the one they told it better from.
+  const fuller = new Map<string, (typeof sides)[number]>();
+  const clarity = (side: (typeof sides)[number] | undefined, observerId: string) =>
+    ["none", "reduced", "full"].indexOf(
+      side?.perceptions
+        .filter(({ draft }) => draft.actorId === observerId)
+        .map(({ draft }) => decodePerceptionRecorded(draft.payload).detailLevel)[0] ?? "",
+    );
+  for (const side of sides)
+    for (const { draft } of side.perceptions)
+      if (clarity(side, draft.actorId) > clarity(fuller.get(draft.actorId), draft.actorId))
+        fuller.set(draft.actorId, side);
+  const kept = <Record extends RecordedPerception>(
+    of: (side: (typeof sides)[number]) => readonly Record[],
+  ) =>
+    sides
+      .flatMap((side) => of(side).filter(({ draft }) => fuller.get(draft.actorId) === side))
+      .sort((a, b) => compareText(a.draft.actorId, b.draft.actorId));
+  return {
+    perceptions: kept(({ perceptions }) => perceptions),
+    episodes: kept(({ episodes }) => episodes),
+  };
+}
+
 /**
  * One event's perceptions, in observer order, and the episodes they form, in the same order,
  * resolved against `state`, the state after the event. `done` is the deeds the event did, if any,
@@ -437,28 +464,7 @@ export function perceiveWorldEvent(
     const sides = [state, { ...before, revision: state.revision }].map((at) =>
       perceiveWorldEvent(at, source, policy, declared),
     );
-    // Whoever could tell it from both rooms knows it as the one they told it better from.
-    const fuller = new Map<string, (typeof sides)[number]>();
-    const clarity = (side: (typeof sides)[number] | undefined, observerId: string) =>
-      ["none", "reduced", "full"].indexOf(
-        side?.perceptions
-          .filter(({ draft }) => draft.actorId === observerId)
-          .map(({ draft }) => decodePerceptionRecorded(draft.payload).detailLevel)[0] ?? "",
-      );
-    for (const side of sides)
-      for (const { draft } of side.perceptions)
-        if (clarity(side, draft.actorId) > clarity(fuller.get(draft.actorId), draft.actorId))
-          fuller.set(draft.actorId, side);
-    const kept = <Record extends RecordedPerception>(
-      of: (side: (typeof sides)[number]) => readonly Record[],
-    ) =>
-      sides
-        .flatMap((side) => of(side).filter(({ draft }) => fuller.get(draft.actorId) === side))
-        .sort((a, b) => compareText(a.draft.actorId, b.draft.actorId));
-    return {
-      perceptions: kept(({ perceptions }) => perceptions),
-      episodes: kept(({ episodes }) => episodes),
-    };
+    return fullerObservations(sides);
   }
   if (lapsed?.type === "claim.lapsed" && lapsed.payload.place === "space") {
     // A lapsed room is no object: whoever is in it with full sight of its origin perceives it.

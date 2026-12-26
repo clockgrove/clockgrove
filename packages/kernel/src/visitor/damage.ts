@@ -1,6 +1,7 @@
 // package-export: *
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  dividedClaims,
   entitiesInside,
   findEntity,
   hasCharacter,
@@ -8,6 +9,7 @@ import {
   WORLD_MAX_THINGS,
   type WorldEntity,
   type WorldState,
+  withClaims,
   withEntities,
   withoutThing,
 } from "@clockgrove/domain";
@@ -21,8 +23,10 @@ import {
   wearSteps,
 } from "../breakage.js";
 import { perceiveVisitorDeed } from "../cognition/fold.js";
-import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
+import { fullerObservations, type WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import { landing, lossesOf, nextFall, settlingOrder } from "../structures.js";
+import { thingsInWorld } from "../world/executing.js";
+import { gestatingCount } from "../world/things.js";
 import { canCarry } from "./amounts.js";
 import { fragments, massOf, sealed, substance, withDamage } from "./damage-matter.js";
 import { visitorDark } from "./light.js";
@@ -93,9 +97,19 @@ export function decideDamage(
     };
   };
   const remove = (id: ObjectId) => {
+    const { ecology } = state;
+    const tracks = (entry: { objectId: string }) => entry.objectId === id;
+    if (
+      ecology &&
+      (ecology.perishables.some(tracks) ||
+        ecology.waterHolders?.some(tracks) ||
+        ecology.plants.some(tracks))
+    )
+      return refuse("ecology-bound", "That must stay in place for the world's ecology.");
     affected.add(id);
     state = withoutThing(state, id);
     possessions = possessions.filter((p) => p.objectId !== id);
+    return undefined;
   };
   let taken: Set<string> | undefined;
   function strain(
@@ -138,14 +152,20 @@ export function decideDamage(
       ...(state.structure ?? []).map((part) => part.id),
     ]);
     const parts = fragments(policy, state, thing, cause, taken);
-    if (state.entities.length - 1 + parts.length > WORLD_MAX_THINGS)
+    if (thingsInWorld(state) + gestatingCount(state) - 1 + parts.length > WORLD_MAX_THINGS)
       return refuse("world-full", "There is no room for the pieces.");
     for (const part of parts) taken.add(part.objectId);
     changes.push({ ...change, pieces: parts.map((p) => p.objectId) });
     const spilled = children(state, id);
     if (spilled.some(protectedBody)) return body();
     for (const child of spilled) affected.add(child.objectId);
-    remove(id);
+    if (state.claims) {
+      let claims = state.claims;
+      for (const part of parts) claims = dividedClaims(claims, id, part.objectId);
+      state = withClaims(state, claims);
+    }
+    const denied = remove(id);
+    if (denied) return denied;
     replace(
       ...parts,
       ...spilled.map((child) => {
@@ -207,7 +227,8 @@ export function decideDamage(
       const mass = struck.mass + material.mass;
       if (!Number.isSafeInteger(mass)) return refuse("too-much", "That would weigh too much.");
       affected.add(targetId);
-      remove(stuff.objectId);
+      const blocked = remove(stuff.objectId);
+      if (blocked) return blocked;
       const { useCondition, ...rest } = target;
       replace({
         ...rest,
@@ -255,6 +276,17 @@ export function decideDamage(
       }
     }
   }
+  // Keep the standing place even after a post is carried away or replaced by pieces.
+  if (state.structure?.some((part) => !part.standingAt)) {
+    state = {
+      ...state,
+      structure: state.structure.map((part) => {
+        const thing = findEntity(current.state.entities, part.id);
+        if (part.standingAt || !thing) return part;
+        return { ...part, standingAt: { spaceId: thing.spaceId, pose: thing.pose } };
+      }),
+    };
+  }
   const ordered = settlingOrder(state.structure ?? []);
   const held = new Set<string>(possessions.map((p) => p.objectId));
   const standing = (id: string) => {
@@ -283,7 +315,9 @@ export function decideDamage(
       changes.findLast((change) => losses.has(change.objectId))?.objectId ??
       losses.values().next().value;
     const { on, at } = landing(ordered, part.id, standing);
-    const place = findEntity(current.state.entities, at) ?? get(at) ?? falling;
+    const place = on
+      ? get(on)!
+      : (state.structure?.find((p) => p.id === at)?.standingAt ?? falling);
     const position = { spaceId: place.spaceId, pose: place.pose };
     for (const child of contents) affected.add(child.objectId);
     affected.add(part.id);
@@ -345,18 +379,30 @@ export function perceiveDamage(
   source: { eventId: string; commandId: string; type: "visitor.use" | "visitor.mobility" },
 ) {
   if (change.to !== "broken" && change.to !== "fallen") return [];
-  // The resolver needs the target at the source. A break has already removed it.
-  const origin = change.to === "broken" ? { ...before, revision: state.revision } : state;
-  return perceiveVisitorDeed(
-    origin,
-    {
-      ...source,
-      targetId: change.objectId,
-      spaceId: change.spaceId,
-      lit: !visitorDark(map, change.spaceId, origin),
-      audible: true,
-      deeds: [],
-    },
-    policy,
+  const observe = (at: WorldState, spaceId: SpaceId) =>
+    perceiveVisitorDeed(
+      at,
+      {
+        ...source,
+        targetId: change.objectId,
+        spaceId,
+        lit: !visitorDark(map, spaceId, at),
+        audible: true,
+        deeds: [],
+      },
+      policy,
+    );
+  const prior = { ...before, revision: state.revision };
+  if (change.to === "broken") return observe(prior, change.spaceId);
+  const arrival = observe(state, change.spaceId);
+  const from = findEntity(before.entities, change.objectId)?.spaceId;
+  if (!from || from === change.spaceId) return arrival;
+  const sides = [arrival, observe(prior, from)];
+  const kept = fullerObservations(
+    sides.map((side) => ({
+      perceptions: side.filter(({ draft }) => draft.type === "PerceptionRecorded"),
+      episodes: side.filter(({ draft }) => draft.type !== "PerceptionRecorded"),
+    })),
   );
+  return [...kept.perceptions, ...kept.episodes];
 }

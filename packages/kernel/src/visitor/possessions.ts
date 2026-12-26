@@ -1,5 +1,6 @@
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
 import type { Holder, WorldEntity, WorldState } from "@clockgrove/domain";
+import { PIECE_ARCHETYPE } from "../breakage.js";
 import { isBroughtArchetype } from "../brought.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { CarryingMap } from "./loads.js";
@@ -137,7 +138,7 @@ export function ceilingOf({ mobility }: Pick<InstalledMap, "mobility">, archetyp
   const id = archetypeId.split("@")[0]!;
   return (
     mobility?.archetypes.find((entry) => entry.id === id)?.mobility ??
-    (isBroughtArchetype(archetypeId) || archetypeId === "clockgrove.piece@1" ? "world" : "anchored")
+    (isBroughtArchetype(archetypeId) || archetypeId === PIECE_ARCHETYPE ? "world" : "anchored")
   );
 }
 

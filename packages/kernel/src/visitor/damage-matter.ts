@@ -1,6 +1,6 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { FACT_SIZES, ownerOf, type WorldEntity, type WorldState } from "@clockgrove/domain";
-import { authoredStep, conditionValue, piecesOf } from "../breakage.js";
+import { authoredStep, conditionValue, PIECE_ARCHETYPE, piecesOf } from "../breakage.js";
 import { type CarryingFact, type CarryingMap, visitorFact, visitorFactRecord } from "./loads.js";
 import { visitorItemById } from "./things.js";
 
@@ -52,7 +52,7 @@ export function fragments(
   return piecesOf(matter, depth, taken).map(
     ({ id, mass, material, ...piece }, index): WorldEntity => ({
       objectId: decodeOpaqueId(id, "ObjectId"),
-      archetypeId: "clockgrove.piece@1",
+      archetypeId: PIECE_ARCHETYPE,
       spaceId: thing.spaceId,
       pose: thing.pose,
       containment: { kind: "object", capacity: 1 },
