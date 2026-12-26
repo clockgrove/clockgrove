@@ -216,3 +216,53 @@ it("offers a test of skill only once its game began, and a claim's renewal while
   expect(gathering).not.toContain("own-release");
   expect(await kinds(1n)).toContain("try");
 });
+
+it("offers to pass a turn only to the player whose turn it is", async () => {
+  const seat = (name: string) => ({
+    ...{ principalId: `guest:${name}`, personaId: name, worldMembershipId: name },
+    status: "playing",
+  });
+  const passes = async (name: string, turns: boolean) => {
+    const phases = [{ id: "choose", rule: "ordered", end: { count: 1 } }];
+    const world = {
+      authorization: { principalId: `guest:${name}` },
+      visitor: { ...scope, personaId: name, worldMembershipId: name },
+      roles: [],
+      timed: false,
+      visitors: async () => [],
+      installed: {
+        policy: {
+          entities: [],
+          games: [
+            {
+              ...{
+                id: "table",
+                players: { min: 1, max: 2 },
+                start: { on: "players" },
+                endings: [],
+              },
+              ...(turns && { turns: { acts: ["take"], pieces: [], leaveOnExit: false, phases } }),
+            },
+          ],
+        },
+      },
+      state: {
+        simulationTime: 5n,
+        entities: [],
+        games: {
+          open: [
+            {
+              ...{ game: "table", gameId: "g", since: 1n, invited: [] },
+              players: [seat("ada"), seat("ben")],
+            },
+          ],
+          ended: [],
+        },
+      },
+    } as unknown as ActsRead;
+    return (await openActs(world)).filter(({ kind }) => kind === "game-pass");
+  };
+  expect(await passes("ada", true)).toEqual([{ kind: "game-pass", gameId: "g" }]);
+  expect(await passes("ben", true)).toEqual([]);
+  expect(await passes("ada", false)).toEqual([]);
+});
