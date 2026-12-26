@@ -2,7 +2,7 @@
 
 The optional `turns` field of a living-world game describes which acts belong to it
 and how players share them. This contract covers pack validation and command enforcement.
-Runtime scheduling follows separately.
+The world alarm wakes for the earliest open deadline, even when time follows play.
 
 ```json
 {
@@ -25,7 +25,9 @@ A named end belongs to `acts`. An ordered turn needs an end, as does a free
 phase that leads to another. A together round gives each player `lengthMs` of
 world time, at most a day. An optional end lets a player finish earlier. The game
 waits for `everyone` or just those `present`. Optional `deadlineMs` measures
-elapsed wall time from opening, including time away.
+elapsed wall time from opening, including time away. At expiry unfinished players pass.
+A late wake closes one round. The next deadline runs from settlement. A paused
+world keeps its deadline until play resumes.
 
 Only the sole game starting with the world in a pack with `time` set to `play`
 can declare `advance` true.

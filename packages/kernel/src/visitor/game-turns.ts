@@ -72,11 +72,17 @@ export function settleTurn(
   }
   const waiting =
     phase.rule === "together" && phase.waitFor === "present" ? active.filter(present) : active;
+  const expired =
+    phase.rule === "together" &&
+    open.turn?.deadline !== undefined &&
+    wallTime !== undefined &&
+    wallTime() >= BigInt(open.turn.deadline);
   const complete =
-    phase.rule === "free"
+    expired ||
+    (phase.rule === "free"
       ? seats.some((one) => one.done)
       : (waiting.length > 0 || seats.some((one) => one.done)) &&
-        waiting.every((who) => seats.some((one) => one.done && samePerson(who, one)));
+        waiting.every((who) => seats.some((one) => one.done && samePerson(who, one))));
   const { phases } = game.turns;
   const next = complete ? phases[(phases.indexOf(phase) + 1) % phases.length]! : phase;
   let deadline = complete ? undefined : open.turn?.deadline;

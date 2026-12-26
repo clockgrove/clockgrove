@@ -53,6 +53,7 @@ export {
   WorldRousedEarlierError,
   WorldTimeWorkPendingError,
 } from "./world-command/errors.js";
+export { executeGameDeadline } from "./world-command/game-deadline.js";
 export { withoutGames } from "./world-command/games.js";
 export { type HeldChoice, LateChoices } from "./world-command/late-choices.js";
 export { namesNothing, VisitorBusyError, visitorActKind } from "./world-command/play-time.js";

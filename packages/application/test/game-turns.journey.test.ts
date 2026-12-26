@@ -157,3 +157,17 @@ it("keeps a departed visitor's seat without waiting for them in a present-only r
   expect(closed.clock?.simulationAnchor).toBe(world.now() + 100n);
   expect(view().turn).toMatchObject({ done: false, remainingMs: 100 });
 });
+
+it("lets players pass at the deadline while the world clock is paused", async () => {
+  const { world, view, clock } = await table([round]);
+  expect(view().turn?.deadline).toBe("1500");
+  const paused = { ...clock, running: false };
+  expect((await world.act("ada", "visitor.commons", pass, paused, 1500n)).code).toBeUndefined();
+  expect(view().turn).toMatchObject({ done: true, deadline: "1500" });
+  expect(
+    (await world.act("bo", "visitor.commons", pass, { ...clock, running: true }, 1500n)).refusal,
+  ).toMatchObject({
+    code: "out-of-turn",
+    reason: "The deadline for this round has passed.",
+  });
+});
