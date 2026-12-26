@@ -4,16 +4,21 @@
 // test-reason: The authorized roster, body and repeatable receipt cross the Worker and PostgreSQL.
 import { expect, it } from "vitest";
 import { decodeVisitorReceipt, visitorRequest } from "../../../packages/client/src/index.js";
-import { guestWorlds, poster } from "./guest-shared-world.js";
+import { guestWorlds, journalOf, poster } from "./guest-shared-world.js";
 
 it("returns an absent player with their own clock report and peer notice", {
   timeout: 120_000,
 }, async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
-  const { call, world } = await start("presence", true, undefined, {
+  const started = await start("presence", true, undefined, {
     time: "play",
-    policy: { steppedOutBody: "out" },
+    policy: ({ spaces }) => ({
+      steppedOutBody: "out",
+      spaces: spaces.map((room) => room.id === "beacon.gallery" ? { ...room, dark: true } : room),
+    }),
   });
+  const { call, world } = started;
+  const { read } = journalOf(started);
   const mine = (await call("start_world", { key: "ours" })).value;
   const friend = (await call("enter_world", { invitation: mine.invitation })).value;
   expect(friend.others).toEqual([{ personaId: mine.personaId }]);
@@ -51,6 +56,12 @@ it("returns an absent player with their own clock report and peer notice", {
   expect(returned.steppedOutBy).toBe(mine.personaId);
   expect(returned.others).toEqual([{ personaId: mine.personaId }]);
   expect(returned.clockChanges).toEqual([{ act: "move", elapsedMs: "120000" }]);
+  expect.soft(await read(
+    `SELECT event_type FROM clockgrove.events
+     WHERE event_id = command_id || ':event:0'
+       AND command_id IN (SELECT command_id FROM clockgrove.events
+         WHERE event_type = 'visitor.standing' AND payload->>'returned' = 'true')`,
+  )).toEqual([{ event_type: "VisitorSpeech" }]);
   const again = await app(say);
   expect(again.steppedOutBy).toBeUndefined();
   expect(again.clockChanges).toEqual([]);
@@ -62,6 +73,10 @@ it("returns an absent player with their own clock report and peer notice", {
   expect(back.steppedOutBy).toBeUndefined();
   await act("shared_leave", { stepOut: true });
   expect((await app(say)).others).toEqual([{ personaId: mine.personaId, steppedOut: "out" }]);
+  // The only way out in the dark is the crossing this player remembers.
+  await app({ kind: "move", exit: "north" });
+  await app({ kind: "stand", stepOut: true });
+  await app({ kind: "move", exit: "south" });
   const journal = async (fields: object) => {
     const answer = await send(
       "/v1/runtime/journal",
