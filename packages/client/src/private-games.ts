@@ -2,10 +2,13 @@ import {
   type BrowserScope,
   ContractDecodeError,
   decodeBrowserScope,
+  decodeClientForms,
+  decodeMediaEntitlements,
   decodeNarrator,
   decodeRunWalk,
   integer,
   literal,
+  type MediaPresentation,
   nonNegativeInteger,
   record,
   string,
@@ -1233,6 +1236,23 @@ export class PrivateGameClient {
         return result;
       },
       this.fetch,
+    );
+  }
+
+  /** The media this player can use, ready for the desk clients' useSettings. */
+  readSettings(
+    gameId: string,
+    token: string,
+    presentation: MediaPresentation = {},
+    options?: PrivateGamePlayerOptions,
+  ) {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/media/settings`,
+      token,
+      fields({ media: decodeMediaEntitlements }, { mediaPass: string, forms: decodeClientForms }),
+      "POST",
+      { version: 1, ...presentation },
     );
   }
 

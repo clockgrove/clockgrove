@@ -1,8 +1,9 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
-  accountAction,
   applyGameFact,
   type GameFact,
+  gameActFields,
+  gameActs,
   gameFactOf,
   personOf,
 } from "@clockgrove/domain";
@@ -27,7 +28,7 @@ declare module "../family.js" {
 }
 
 const GAME_ACTION_FIELDS: Readonly<Record<GameAction["kind"], readonly string[]>> = {
-  "game-account": ["gameId", "answers"],
+  ...gameActFields,
   "game-start": ["game"],
   "game-invite": ["gameId", "personaId"],
   "game-join": ["gameId"],
@@ -56,6 +57,8 @@ export const gamesFamily: VisitorFamily<"games"> = {
   events: [VISITOR_COMMONS],
   decode({ payload }) {
     if (!holdsOnly(payload, "action")) return undefined;
+    const kind = isRecord(payload.action) ? payload.action.kind : undefined;
+    const schema = gameActs.find((act) => act.kind === kind)?.schema;
     const commons = decodeAction<GameAction>(
       isRecord(payload.action) && "sideId" in payload.action
         ? {
@@ -65,12 +68,10 @@ export const gamesFamily: VisitorFamily<"games"> = {
           }
         : GAME_ACTION_FIELDS,
       payload.action,
-      (field, value) =>
-        field === "answers"
-          ? accountAction.safeParse(payload.action).success
-          : typeof value === "string",
+      (_field, value) => schema !== undefined || typeof value === "string",
     );
-    return commons && joined({ commons });
+    if (!commons || (schema && !schema.safeParse(payload.action).success)) return undefined;
+    return joined({ commons });
   },
   offers({ act, policy: { games: declared = [] }, state, people, personaId }) {
     const player = playerOf(act);
