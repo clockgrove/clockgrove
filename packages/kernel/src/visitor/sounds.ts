@@ -50,8 +50,9 @@ export function visitorSoundComesBy(
   commons: CommonsState | undefined,
   listener: string,
   origin: string,
+  state?: Pick<WorldState, "fastenings">,
 ): string | undefined {
-  const rooms = roomsWithBuilt(policy, commons);
+  const rooms = roomsWithBuilt(openings(policy, state), commons);
   return routes(rooms, listener, rooms.size).get(origin)?.exit;
 }
 

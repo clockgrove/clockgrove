@@ -481,7 +481,11 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
   if (facts.covers.length) {
     for (const cover of facts.covers)
       if (!canBraceAt(state, cover.objectId, cover.spaceId))
-        throw new Error("A cover must be loose at its exit");
+        refuse(
+          "INVALID_INITIAL_STATE",
+          "manifest.policies",
+          cover.objectId + " must lie loose at its covered exit",
+        );
     state = createWorldState({ ...state, fastenings: { latches: {}, braces: facts.covers } });
   }
   const policy = pack.behaviorPolicy;

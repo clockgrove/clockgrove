@@ -60,7 +60,8 @@ export function openings<P extends MapOfWays>(policy: P, state?: Placement): P {
     names.add(name);
     closed.set(id, names);
   }
-  for (const { spaceId, exit, objectId } of braces) {
+  for (const { spaceId, exit, objectId, support } of braces) {
+    if (support) continue;
     const face = policy.spaces
       .find((room) => room.id === spaceId)
       ?.exits.find((e) => e.name === exit);

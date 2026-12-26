@@ -7,29 +7,26 @@ import { expect, it } from "vitest";
 import { lighthouseSource } from "../../simulator/test/fixtures/winnability.js";
 import { living } from "./living-lighthouse.js";
 
-it("opens a floor, builds a ramp for a dog and tips a cart across it", async () => {
-  const first = "beacon.axe-01",
-    second = "beacon.chair",
-    cart = "beacon.chest",
-    dog = "beacon.master";
-  const hammer = decodeOpaqueId("beacon.hammer", "ObjectId");
-  const hall = "beacon.hall",
-    store = decodeOpaqueId("beacon.store", "SpaceId");
+const first = "beacon.axe-01",
+  second = "beacon.chair",
+  cart = "beacon.chest",
+  dog = "beacon.master";
+const hammer = decodeOpaqueId("beacon.hammer", "ObjectId");
+const hall = "beacon.hall",
+  store = decodeOpaqueId("beacon.store", "SpaceId");
+async function crossing(gapMm: number) {
+  const names = new Map([
+    [first, "Oak board"],
+    [second, "Ash board"],
+    [cart, "Cart"],
+    [dog, "Dog"],
+  ]);
   const source = await lighthouseSource((policy) => ({
     ...policy,
     carrying: true,
     entities: policy.entities.map((item) => ({
       ...item,
-      name:
-        item.id === dog
-          ? "Dog"
-          : item.id === first
-            ? "Oak board"
-            : item.id === second
-              ? "Ash board"
-              : item.id === cart
-                ? "Cart"
-                : item.name,
+      name: names.get(item.id) ?? item.name,
       ...(item.id === hammer && { toolUses: ["pry", "strike"] }),
     })),
     spaces: policy.spaces.map(({ denyEntry: _closed, ...room }) => ({
@@ -40,7 +37,7 @@ it("opens a floor, builds a ramp for a dog and tips a cart across it", async () 
         ...exit,
         ...(exit.name === "west" && { lit: true }),
         ...(exit.name === "east" && { way: { covers: [first, second] } }),
-        ...(exit.name === "north" && { way: { gapMm: 2000 } }),
+        ...(exit.name === "north" && { way: { gapMm } }),
         ...(exit.name === "up" && { way: { climb: true } }),
       })),
     })),
@@ -68,7 +65,8 @@ it("opens a floor, builds a ramp for a dog and tips a cart across it", async () 
   }));
   source.manifest.facts = [
     [first, "bears", 4000],
-    [first, "mass", 2000],
+    [first, "mass", 6000],
+    [first, "material", "oak"],
     [first, "spanMm", 1000],
     [second, "bears", 3000],
     [second, "mass", 2000],
@@ -83,6 +81,7 @@ it("opens a floor, builds a ramp for a dog and tips a cart across it", async () 
     ["beacon.glass", "mass", 1],
     [hall, "ground", "road"],
     [hammer, "mass", 3000],
+    [hammer, "material", "ash and iron"],
     [hammer, "serves", "lead"],
     ["beacon.keeper-kind", "hands", 0],
     ["beacon.keeper-kind", "led", "comes"],
@@ -97,12 +96,31 @@ it("opens a floor, builds a ramp for a dog and tips a cart across it", async () 
     expect(answer.refusal).toBeUndefined();
     return answer.events;
   };
+  await ok(world.join("ada"));
+  await ok(hand("pickup", hammer));
+  return { world, act, hand, move, brace, ok };
+}
+
+it("loses a single-board crossing when the recorded blow breaks its support", async () => {
+  const { world, act, hand, move, brace, ok } = await crossing(1000);
+  await ok(hand("pickup", first));
+  await ok(brace(first));
+  await ok(move("north"));
+  await ok(move("south"));
+  const hit = () => act("use", { action: { kind: "hit", targetId: first, toolId: hammer } });
+  await ok(hit());
+  const broken = await ok(hit());
+  expect(broken[0]?.payload).toMatchObject({ kind: "hit", targetId: first, toolId: hammer });
+  expect(world.thing(first)).toBeUndefined();
+  expect((await move("north")).code).toBe("fastened");
+});
+
+it("opens a floor, builds a ramp for a dog and tips a cart across it", async () => {
+  const { world, act, hand, move, brace, ok } = await crossing(2000);
   const senses = () => [
     visitorDark(world.policy, store, world.state(), { ...emptyVisitorSenses, burning: [hammer] }),
     heardStandingSounds(world.policy, store, new Set(), world.state()).map((s) => s.exit),
   ];
-  await ok(world.join("ada"));
-  await ok(hand("pickup", hammer));
   expect(senses()).toEqual([true, []]);
   expect((await move("east")).code).toBe("fastened");
   const forced = await ok(act("force", { target: "east", toolId: hammer }));

@@ -23,6 +23,7 @@ import {
 } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
 import { elementImpressions } from "../perception/elements.js";
+import { currentSenses, passageSenses } from "../perception/passages.js";
 import {
   type AudienceReason,
   PERCEIVABLE_EVENT_TYPES,
@@ -33,6 +34,7 @@ import {
   resolveVisitorSpeechAudience,
 } from "../perception/resolver.js";
 import { sha256Hex } from "../perception/sha256.js";
+import type { VisitorMap } from "../visitor/map.js";
 import {
   agreedTransfers,
   type DoneDeed,
@@ -79,6 +81,7 @@ function outermost(entities: WorldState["entities"], id: string): string {
 export interface WorldPerceptionPolicy {
   /** `<resource id>@<version>` of the installed policy resource. */
   readonly policyVersion: string;
+  readonly coveredMap?: Pick<VisitorMap, "spaces">;
   readonly darkRooms?: Readonly<Record<string, readonly string[]>>;
   readonly soundExits?: Readonly<Record<string, readonly string[]>>;
   readonly actors: readonly string[];
@@ -141,23 +144,7 @@ export function perceptionPolicyOf(
   // Installed resources have already passed the pack validator.
   const visitors = installed.find(
     ({ value }) => (value as { type?: unknown } | null)?.type === "clockgrove.visitor-policy",
-  )?.value as
-    | {
-        spaces: readonly {
-          id: string;
-          dark?: boolean;
-          lights?: readonly string[];
-          denyEntry?: string;
-          exits: readonly { to: string }[];
-        }[];
-      }
-    | undefined;
-  const open = visitors?.spaces.filter((space) => space.denyEntry === undefined) ?? [];
-  const accessible = new Set(open.map((space) => space.id));
-  const darkRooms = new Map<string, string[]>();
-  for (const room of visitors?.spaces ?? []) if (room.dark) darkRooms.set(room.id, [room.id]);
-  for (const room of visitors?.spaces ?? [])
-    for (const id of room.lights ?? []) darkRooms.get(id)?.push(room.id);
+  )?.value as Pick<VisitorMap, "spaces"> | undefined;
   const deeds = installedDeedPolicy(installed);
   const behavior = installed.find(
     ({ value }) =>
@@ -166,17 +153,10 @@ export function perceptionPolicyOf(
   return {
     ...(deeds === undefined ? {} : { deeds }),
     ...(behavior?.policy.ownership && { ownership: behavior.policy.ownership }),
-    ...(darkRooms.size && { darkRooms: Object.fromEntries(darkRooms) }),
-    ...(visitors === undefined
-      ? {}
-      : {
-          soundExits: Object.fromEntries(
-            open.map(({ id, exits }) => [
-              id,
-              exits.map(({ to }) => to).filter((to) => accessible.has(to)),
-            ]),
-          ),
-        }),
+    ...(visitors && passageSenses(visitors)),
+    ...(visitors?.spaces.some((room) => room.exits.some((exit) => exit.way?.covers)) && {
+      coveredMap: { spaces: visitors.spaces },
+    }),
     policyVersion: `${only.id}@${only.version}`,
     actors: value.actors as string[],
     ...(value.knownSounds && { knownSounds: value.knownSounds }),
@@ -186,8 +166,8 @@ export function perceptionPolicyOf(
   };
 }
 
-export function roomAcoustics(policy: WorldPerceptionPolicy, spaceId: string) {
-  const exits = policy.soundExits;
+export function roomAcoustics(policy: WorldPerceptionPolicy, spaceId: string, state?: WorldState) {
+  const exits = currentSenses(policy, state).soundExits;
   return exits === undefined
     ? {}
     : {
@@ -560,7 +540,7 @@ export function perceiveWorldEvent(
     event,
     perceptionStateAtEvent(state),
     policy.policy,
-    roomAcoustics(policy, spaceId),
+    roomAcoustics(policy, spaceId, state),
   );
   if (!outcome.ok) return result;
   const { resolverVersion } = outcome.value;
