@@ -54,6 +54,11 @@ it("lives through a private world's rest before anything is read there", async (
       // The first alarm notices the rest. On subsequent returns the read beats that alarm.
       if (index === 0) expect((await town.request("/advance-clock", scope)).status).toBe(200);
       expect(await simulated()).toBe(before);
+      // Who they are there, which an act that needs no revision asks first, is no part of that time.
+      const who = await post("visitors/context", { revision: false }, PERSON);
+      expect(who.status, JSON.stringify(who.body)).toBe(200);
+      expect(who.body).not.toHaveProperty("partitionRevision");
+      expect(await simulated()).toBe(before);
       const pending: unknown[] = [];
       const read = async () => {
         const { status, body } = await post(path, {}, PERSON);
