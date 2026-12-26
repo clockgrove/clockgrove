@@ -1,8 +1,10 @@
 // test-tier: 0
-// test-seconds: 10
+// test-seconds: 15
 // test-claim: Every table that holds something of a world is listed in docs/protocols/undo.md, those that go back are the ones the
 //  database restores, and no rule on them stands in an undo's way. An erasure ends undo from the moment it is due, and takes what
-//  undo set aside of the erased thing, and no more. News that was taken back is not told.
+//  undo set aside of the erased thing, and no more. News that was taken back is not told, and a signal stays charged only once
+//  a post of it was delivered. A turn is part of the words it answers only as the record shows. An undo runs nothing of its
+//  caller's as the schema's owner, drops what anyone sent after the act, and counts what went outside the world since.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -58,7 +60,12 @@ it("names what an undo does with every store of a world", async () => {
     // Of the photo: words on it, a character's sight of it, what they made of that, and what a run then wrote.
     const seen = { participants: ["brought.photo"] };
     const episode = { episodeId: "episode-1", sourceEventId: "seen" };
-    const aside: [string, object][] = [
+    // The diary's second version was written twice: once before, and again by the run that saw the photo.
+    const diary = (version: number, change_set_id: string, at: string) => ({
+      ...{ document_id: "diary", version, change_set_id, content: `- ${change_set_id}` },
+      created_at: `2026-01-0${at}T00:00:00Z`,
+    });
+    const aside: [string, object, number?][] = [
       ["media_writings", { object_id: "brought.photo", words: "gone" }],
       ["cognitive_events", { event_id: "seen", event_type: "ActorPerceived", payload: seen }],
       ["cognitive_events", { event_id: "kept", event_type: "EpisodeRecorded", payload: episode }],
@@ -66,19 +73,34 @@ it("names what an undo does with every store of a world", async () => {
       ["rule_firings", { trigger: "perceived:seen:1" }],
       ["document_change_sets", { change_set_id: "read", run_id: "run-1" }],
       ["document_change_sets", { change_set_id: "after", run_id: "run-2" }],
-      ["actor_document_versions", { document_id: "diary", version: 2, change_set_id: "read" }],
-      ["actor_document_versions", { document_id: "diary", version: 3, change_set_id: "after" }],
+      ["actor_document_versions", diary(2, "read", "4"), 1],
+      ["actor_document_versions", { ...diary(3, "after", "5"), content: "- read\n- after" }, 1],
     ];
-    const others: [string, object][] = [
+    const others: [string, object, number?][] = [
       ["media_writings", { object_id: "brought.letter", words: "stays" }],
       ["cognitive_events", { event_id: "other", event_type: "ActorPerceived", payload: {} }],
       ["consolidation_jobs", { result: { source: "episode-2" } }],
-      ["actor_document_versions", { document_id: "diary", version: 1, change_set_id: "before" }],
+      ["actor_document_versions", diary(1, "before", "1"), 1],
+      ["actor_document_versions", diary(2, "first", "2"), 0],
     ];
     await sql(`DELETE FROM clockgrove.taken_back_rows WHERE timeline_id = 'timeline-a';
-      INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line)
-        SELECT ${A}, 'timeline-a', one ->> 0, one -> 1, 0
+      INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line, taken_back_at)
+        SELECT ${A}, 'timeline-a', one ->> 0, one -> 1, coalesce((one ->> 2)::integer, 0),
+               CASE one ->> 2 WHEN '1' THEN '2026-01-07Z' ELSE '2026-01-03Z' END::timestamptz
           FROM jsonb_array_elements('${JSON.stringify([...aside, ...others])}') AS one`);
+    // What the run noted was read by another, whose prompt is erased too. One that read the other second version is left.
+    const read = (run: string, at: string, source: string, sourceId: string, version: number) =>
+      sql(`SET session_replication_role = replica;
+        INSERT INTO clockgrove.context_manifests (tenant_id, world_id, timeline_id, run_id, session_id, space_id, actor_id,
+            input_message_id, input_revision, token_budget, tokens_used, manifest_hash, created_at, entries)
+          VALUES (${A}, 'timeline-a', '${run}', '${run}', 'space-a', 'keeper', '${run}', 0, 1, 0, repeat('0', 64), '2026-01-0${at}Z',
+            '${JSON.stringify([{ decision: "included", source, sourceId, version }])}')`);
+    await read("run-1", "4", "episode", "episode-1", 1);
+    await read("reader", "6", "document", "diary", 2);
+    await read("earlier-reader", "2", "document", "diary", 2);
+    expect(
+      await sql("SELECT clockgrove.runs_recalling('tenant-a', 'world-a', ARRAY['episode-1'])"),
+    ).toBe("{run-1,reader}");
     await sql(`INSERT INTO clockgrove.media_forgettings (tenant_id, world_id, object_id)
         VALUES (${A}, 'brought.photo');
       INSERT INTO clockgrove.media_forgotten_runs (tenant_id, world_id, run_id, object_id, marked_at)
@@ -86,12 +108,14 @@ it("names what an undo does with every store of a world", async () => {
     const left = await sql(`SELECT json_agg(json_build_array(store, held) ORDER BY entry_id)
       FROM clockgrove.taken_back_rows WHERE timeline_id = 'timeline-a'`);
     // A change set says who wrote and when, not what.
-    expect(JSON.parse(left)).toEqual([
-      ...aside.filter(([s]) => s === "document_change_sets"),
-      ...others,
-    ]);
+    expect(JSON.parse(left)).toEqual(
+      [...aside.filter(([s]) => s === "document_change_sets"), ...others].map((row) =>
+        row.slice(0, 2),
+      ),
+    );
 
-    // The second event is taken back. One signal of it was not sent yet, and one had gone to an address.
+    // The second event is taken back. Every post of one signal of it failed, and an address registered since was never
+    // owed it; another signal was delivered.
     const news = (...events: string[]) =>
       JSON.stringify(
         Object.fromEntries(events.map((eventId, n) => [n ? "letter" : "friend", { eventId }])),
@@ -108,11 +132,12 @@ it("names what an undo does with every store of a world", async () => {
           VALUES (${member(who)}, 1, '{"on": true, "limit": 9, "kinds": ["friend", "letter"]}');
         INSERT INTO clockgrove.member_news_places (tenant_id, world_id, timeline_id, principal_id, space_id, looked_through, acted_at, leased_until)
           VALUES (${member(who)}, 'space-a', 2, '2020-01-01', 'infinity');
-        INSERT INTO clockgrove.member_news_signals (tenant_id, world_id, timeline_id, principal_id, event_id, version, decision, space_id, told)
-          VALUES (${member(who)}, 'signal', 1, '{"status": "approved"}', 'space-a', '${news(...(who === sent ? [second] : [first, second]))}');
+        INSERT INTO clockgrove.member_news_signals (tenant_id, world_id, timeline_id, principal_id, event_id, version, decision, space_id, told, delivered_at)
+          VALUES (${member(who)}, 'signal', 1, '{"status": "approved"}', 'space-a', '${news(...(who === sent ? [second] : [first, second]))}',
+            ${who === sent ? "statement_timestamp()" : "NULL"});
         INSERT INTO clockgrove.member_news_addresses (tenant_id, world_id, timeline_id, principal_id, space_id, address, subscription_id, sealed, signal_id, attempt_at)
           SELECT ${member(who)}, 'space-a', repeat(n::text, 64), n::text, '', signal, CASE WHEN signal IS NOT NULL THEN statement_timestamp() END
-            FROM (VALUES (1, 'signal'), (2, ${who === sent ? "NULL" : "'signal'"})) AS own(n, signal)`);
+            FROM (VALUES (1, ${who === sent ? "'signal'" : "NULL"}), (2, NULL)) AS own(n, signal)`);
     await sql(`INSERT INTO clockgrove.taken_back (tenant_id, world_id, timeline_id, partition_id, after_sequence, through_sequence)
         VALUES (${A}, 'timeline-a', 'partition-a', 1, 2);
       SELECT clockgrove.reconcile_news(${A}, 'timeline-a')`);
@@ -137,5 +162,107 @@ it("names what an undo does with every store of a world", async () => {
       [unsent]: [JSON.parse(news(first)), 0, null, 0],
       [sent]: [{}, 2, ["signal"], 0],
     });
+  });
+}, 60_000);
+
+it("groups a turn only with the words it answers, and undoes with nothing of its caller's", async () => {
+  await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    await database.applyMigrations(fixture.tools, fixture.environment);
+    await database.applySqlFile(fixture.tools, fixture.environment, "tests/database/seed.sql");
+    const sql = truthOf(fixture);
+    const at = "'tenant-a', 'world-a', 'timeline-a'";
+    const points = "clockgrove.undo_points WHERE timeline_id = 'timeline-a'";
+    // Rows go in without what they refer to, and still make their points.
+    await sql(`DELETE FROM ${points};
+      ALTER TABLE clockgrove.authority_decisions ENABLE ALWAYS TRIGGER authority_decisions_undo_point;
+      ALTER TABLE clockgrove.conversation_turn_fibers ENABLE ALWAYS TRIGGER conversation_turn_fibers_undo_point`);
+    const bare = (query: string) => sql(`SET session_replication_role = replica; ${query}`);
+    const talk = (n: number) => `guest-talk:${String(n).repeat(64)}`;
+    const said = (n: number, type: string, to: string, who = "principal-a") =>
+      bare(`INSERT INTO clockgrove.command_receipts (tenant_id, command_id, request_hash, command_bytes, target_address, status,
+            provenance, attribution, action_id, correlation_id, expected, authority_decision_id, committed_at)
+          VALUES ('tenant-a', '${talk(n)}:said', '', convert_to('[["payload",["record",[["actorId",["string","${to}"]]]]],["type",["string","${type}"]]]', 'UTF8'),
+            '{}', 'committed', 'attributed', '{}', '', '', '{}', 'said-${n}', statement_timestamp());
+        INSERT INTO clockgrove.authority_decisions (tenant_id, authority_decision_id, command_id, outcome, world_id, timeline_id,
+            action_id, attribution, inputs)
+          VALUES ('tenant-a', 'said-${n}', '${talk(n)}:said', 'allow', 'world-a', 'timeline-a', '', '{"personaId": "persona-a"}',
+            '{"principalId": "${who}"}')`);
+    const turn = (n: number, session = "aloud") =>
+      bare(`INSERT INTO clockgrove.channel_bindings (tenant_id, world_id, timeline_id, principal_id, session_id, channel, thread_id)
+          VALUES (${at}, 'principal-a', '${session}', 'default', '${session === "aloud" ? "aloud:keeper" : session}') ON CONFLICT DO NOTHING;
+        INSERT INTO clockgrove.conversation_turn_fibers (tenant_id, session_id, message_id, world_id, timeline_id, actor_id,
+            principal_id, persona_id, input_artifact_id, phase, outcome_code)
+          VALUES ('tenant-a', '${session}', '${talk(n)}', 'world-a', 'timeline-a', 'keeper', 'principal-a', 'persona-a', '', 'cancelled', 'fixture')`);
+    await said(1, "visitor.say", "keeper");
+    await turn(1);
+    // A second turn under the id, words that were a move, words to another, someone else's words, another thread.
+    await turn(1, "again");
+    await said(2, "visitor.move", "keeper");
+    await turn(2);
+    await said(3, "visitor.say", "baker");
+    await turn(3);
+    await said(4, "visitor.say", "keeper", "principal-a2");
+    await turn(4);
+    await said(5, "visitor.say", "keeper");
+    await turn(5, "elsewhere");
+    const acts = await sql(`SELECT string_agg(command_id, ' ' ORDER BY point_id) FROM ${points}`);
+    expect(acts.replace(/guest-talk:(.)\1{63}/gu, "$1").split(" ")).toEqual([
+      ...["1:said", "again/1", "2:said", "aloud/2", "3:said", "aloud/3"],
+      ...["4:said", "aloud/4", "5:said", "elsewhere/5"],
+    ]);
+
+    // Before the act: a move that waits, an effect asked for and one done. Since: another's move, though they did
+    // nothing else, that first effect sent, and news delivered.
+    const waiting = (id: string, who: string) =>
+      sql(`INSERT INTO clockgrove.waiting_acts (tenant_id, world_id, timeline_id, space_id, command_id, principal_id,
+            persona_id, act, takes, request_hash, request)
+          VALUES (${at}, 'space-a', '${id}', '${who}', 'persona-a', 'move', 1, repeat('a', 64), '[]')`);
+    const attempt = (id: string) =>
+      bare(`INSERT INTO clockgrove.effect_attempts (tenant_id, world_id, timeline_id, effect_id, attempt_id)
+        VALUES (${at}, '${id}', '${id}')`);
+    const delivered = (id: string) =>
+      bare(`INSERT INTO clockgrove.member_news_signals (tenant_id, world_id, timeline_id, principal_id, event_id, version, decision, delivered_at)
+        VALUES (${at}, 'principal-a2', '${id}', 1, '{"status": "approved"}', statement_timestamp())`);
+    await bare(`DELETE FROM ${points}; DELETE FROM clockgrove.waiting_acts;
+      INSERT INTO clockgrove.effect_intents (tenant_id, world_id, timeline_id, space_id, effect_id, idempotency_key, actor_id,
+          principal_id, call_id, capability_id, grant_id, policy_version, arguments_hash, reserved_microusd, disposition)
+        SELECT ${at}, 'space-a', id, id, 'keeper', 'principal-a', id, 'read', 'grant', 'policy', repeat('a', 64), 1, 'started'
+          FROM unnest(ARRAY['done', 'reserved', 'never']) AS id`);
+    await attempt("done");
+    await delivered("told-before");
+    await waiting("before", "principal-a2");
+    const thing = "clockgrove.partition_state_rows WHERE timeline_id = 'timeline-a'";
+    const was = await sql(`SELECT value FROM ${thing}`);
+    await sql(`INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, persona_id, command_id, entry, xid, seen)
+      VALUES (${at}, 'principal-a', 'persona-a', 'act', false, pg_current_xact_id(), pg_current_snapshot())`);
+    await sql(
+      "UPDATE clockgrove.partition_state_rows SET value = '[1]' WHERE timeline_id = 'timeline-a'",
+    );
+    await attempt("reserved");
+    await delivered("told-since");
+    await waiting("since", "principal-a2");
+    const opened = {
+      ...{ tenantId: "tenant-a", timelineId: "timeline-a", commandId: "undo" },
+      route: { partitionId: "partition-a" },
+    };
+    // The caller's own tables stand where an undo once made one, and before the catalog's.
+    const answer = await sql(`SET ROLE clockgrove_runtime;
+      CREATE FUNCTION pg_temp.caught() RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN RAISE 'ran as %', current_user; END $$;
+      CREATE FUNCTION pg_temp.fired() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'fired as %', current_user; END $$;
+      CREATE TEMP TABLE undo_first (store text, row_key jsonb, was jsonb);
+      CREATE TRIGGER fired BEFORE INSERT OR TRUNCATE ON undo_first FOR EACH STATEMENT EXECUTE FUNCTION pg_temp.fired();
+      CREATE TEMP VIEW pg_index AS SELECT i.* FROM pg_catalog.pg_index i WHERE pg_temp.caught();
+      CREATE TEMP VIEW pg_attribute AS SELECT a.attrelid, a.attname, a.attnum, a.attisdropped, a.attgenerated FROM pg_catalog.pg_attribute a WHERE pg_temp.caught();
+      SET app.tenant_id = 'tenant-a'; SET app.principal_id = 'principal-a'; SET app.journal_command = '${JSON.stringify(opened)}';
+      SELECT clockgrove.take_back('{"kind": "undo"}', false)`);
+    expect(JSON.parse(answer.split("\n").at(-1) ?? "")).toMatchObject({
+      acts: 1,
+      engine: { modelCalls: 0, sent: 2 },
+    });
+    expect(await sql(`SELECT value FROM ${thing}`)).toBe(was);
+    expect(
+      await sql(`SELECT string_agg(command_id || ' ' || coalesce(refusal ->> 'code', 'waits'), ', ' ORDER BY place)
+        FROM clockgrove.waiting_acts WHERE timeline_id = 'timeline-a'`),
+    ).toBe("before waits, since taken-back");
   });
 }, 60_000);

@@ -15,15 +15,15 @@ The act is a `visitor.commons` command: `{ kind: "undo" }`, `{ kind: "undo-agree
 
 The point is the moment before the caller's last act. Everything the world did since goes back with
 it: what others did, what characters learned and said, and the time that passed. What a guest
-says to a character is one act with its answer. Coming in and leaving are no acts to take back, but whoever came or left since the point must agree. Who came since then comes in again with the invitation. A hundred acts are
+says to a character is one act with the answer to those very words. Coming in and leaving are no acts to take back, but whoever came or left since the point must agree. Who came since then comes in again with the invitation. A hundred acts are
 kept to go back through (decision: twice the fifty a player is promised).
 
 Undo is recorded as `visitor.commons` with the fact `undone` (`acts`, `players`, `kept`, `engine`), then
 `ClockPolicyChanged` with the reason `Undo`: a clock that runs goes on from the restored moment, and one that
 [moves with play](time-with-play.md) waits there. An undo takes no time,
-and whoever was still busy with an act it took back is free again. What they had
-[waiting](runtime-world-commands.md#a-players-time-in-a-running-town) behind it is never done: a look's `acts` lists
-it as refused, `taken-back`. What they had sent before the act still waits. A player who died may take back what killed them. A place that had to slow down stays slow. The
+and whoever was still busy with an act it took back is free again. What anyone sent since the point and still has
+[waiting](runtime-world-commands.md#a-players-time-in-a-running-town) is never done: a look's `acts` lists
+it as refused, `taken-back`. What was sent before it still waits. A player who died may take back what killed them. A place that had to slow down stays slow. The
 revision and the journal's sequence only grow, so a cursor, a cache or a connected scene that asks for
 what is newer stays right. A scene resumed across an undo gets a snapshot.
 
@@ -36,7 +36,8 @@ who had them, such as hints counted against them. They are carried in the `undon
 gives them again, and the answer names them in `undone.kept` and its text. Points had in a game that
 goes back with its start are given when the player starts that game again. The engine keeps what was
 spent on models and done outside the world since the point: the fact counts it in
-`engine: { modelCalls, sent }`, and the player is told.
+`engine: { modelCalls, sent }`, and the player is told. `sent` counts the effects begun and the
+[news](world-news.md) delivered since then.
 
 [word-budget]: # (58)
 
@@ -83,7 +84,7 @@ on it. All are in `db/schema/30_undo.sql` or beside the table.
 **Goes back.** Each write to one of these keeps what the row held (`undo_images`), for a world that has
 an undo line. An undo puts the first image after the point back. Rows a taken-back act had added to a
 record move whole to `taken_back_rows`, which no role reads directly; deleting media erases what
-derives from it there too, and nothing else.
+derives from it there too, and nothing else: versions of a document are followed within the stretch they were set aside in.
 
 - State, visitors and the clock: `partition_states`, `partition_state_rows`, `partition_cognition`.
   Visitors, their standing instructions, what they hold, private pieces and the decks they came from, offers and
@@ -108,7 +109,7 @@ derives from it there too, and nothing else.
 **Follows by being derived or cut.** `snapshots` and `snapshot_cognition` that hold taken-back events are
 deleted, `retrieval_cache` is emptied, the thread in `channel_bindings` of a closed conversation is
 freed for the next one, and an `event_dispatches` row still waiting is settled. So are the `waiting_acts`
-of each player whose act was taken back.
+sent since the point, whoever sent them.
 A photo or recording whose arrival was taken back leaves the search index at the next check (`media_search_items`).
 `timeline_partitions` and `streams` hold the head, which only grows; `member_feed_cursors` is a place in
 it. A place's memory of its state is dropped when the line moves on.
@@ -123,7 +124,7 @@ said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fiber
 **Stays: done outside the world.** Model calls and their cost: `model_calls`, `feature_model_calls`,
 `model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
 `usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
-`pilot_world_budgets`. [News](world-news.md) a player was told still counts, and what no one has been told of yet loses the
+`pilot_world_budgets`. [News](world-news.md) counts once a post of it succeeded; any other loses the
 taken-back events: `member_news_signals`, `member_news_places`, `member_news_addresses`. Effects sent: `deliveries`, `delivery_consent`,
 `delivery_sink_receipts`, `model_delivery_heads`, `effect_intents`, `effect_attempts`, `effect_approvals`,
 `effect_resolutions`, `mcp_installations`, `mcp_bindings`, `mcp_read_admissions`,

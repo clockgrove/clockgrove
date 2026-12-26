@@ -332,9 +332,10 @@ REVOKE ALL ON FUNCTION clockgrove.carried_lines(text[],boolean[],text[]) FROM PU
 -- Where the lines of every document these runs wrote came from, version by version: `told` are the
 -- places of the lines one of them added, there or in an earlier version that every version since has
 -- carried on. What the line says never counts. `added`: this version is such a run's own and adds
--- some. A line that was taken out and later written anew is its new writer's.
+-- some. A line that was taken out and later written anew is its new writer's. Versions an undo took back
+-- (30_undo.sql) are among them, each followed on its own `stretch` from `made_at` `until` it went.
 CREATE FUNCTION clockgrove.document_lines_of(t text, runs text[])
-RETURNS TABLE(document text, edition integer, lines text[], told integer[], added boolean)
+RETURNS TABLE(document text, stretch bigint, edition integer, lines text[], told integer[], added boolean, made_at timestamptz, until timestamptz)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   written record;
@@ -345,20 +346,18 @@ DECLARE
   origin integer[];
 BEGIN
   FOR written IN
-    SELECT v.document_id, v.version, v.content, coalesce(change.run_id = ANY (runs), false) AS own
-      FROM clockgrove.actor_document_versions AS v
-      JOIN clockgrove.document_change_sets AS change USING (tenant_id, change_set_id)
-     WHERE v.tenant_id = t AND v.document_id IN (
-       SELECT theirs.document_id FROM clockgrove.document_change_sets AS made
-         JOIN clockgrove.actor_document_versions AS theirs USING (tenant_id, change_set_id)
-        WHERE made.tenant_id = t AND made.run_id = ANY (runs))
-     ORDER BY v.document_id, v.version
+    SELECT v.document, v.stretch, v.version, v.content, coalesce(v.run_id = ANY (runs), false) AS own,
+           v.made_at, v.until, v.own AS here
+      FROM clockgrove.document_stretches(t, ARRAY(SELECT DISTINCT theirs.document_id FROM clockgrove.document_record AS theirs
+        WHERE theirs.tenant_id = t AND theirs.run_id = ANY (runs))) AS v
+     ORDER BY v.document, v.stretch, v.version
   LOOP
-    IF document IS DISTINCT FROM written.document_id THEN
+    IF (document, stretch) IS DISTINCT FROM (written.document, written.stretch) THEN
       before := '{}';
       marked := '{}';
     END IF;
-    document := written.document_id;
+    document := written.document;
+    stretch := written.stretch;
     edition := written.version;
     lines := string_to_array(written.content, E'\n');
     SELECT coalesce(array_agg(btrim(l.line, E' \t\r') ORDER BY l.place), '{}'), coalesce(array_agg(l.place::integer ORDER BY l.place), '{}')
@@ -374,7 +373,10 @@ BEGIN
     END IF;
     told := ARRAY(SELECT places[m.at] FROM unnest(marked) WITH ORDINALITY AS m(is_told, at) WHERE m.is_told ORDER BY m.at);
     before := said;
-    RETURN QUERY SELECT document, edition, lines, told, added;
+    -- One it only follows is told of on the stretch it is of.
+    IF written.here THEN
+      RETURN QUERY SELECT document, stretch, edition, lines, told, added, written.made_at, written.until;
+    END IF;
   END LOOP;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.document_lines_of(text,text[]) FROM PUBLIC;
@@ -382,7 +384,8 @@ REVOKE ALL ON FUNCTION clockgrove.document_lines_of(text,text[]) FROM PUBLIC;
 -- Takes every line these runs added out of characters' documents, whatever it says, and the same line
 -- wherever a later version carries it, whoever wrote that; every other line stays. What such a line
 -- replaced comes back where it stands, as much as the 8,192 bytes of a version hold: the version it
--- was replaced in still has the rest. A version left with nothing is archived.
+-- was replaced in still has the rest. A version left with nothing is archived. One that an undo took back goes
+-- whole instead (`forget_taken_back`).
 CREATE FUNCTION clockgrove.scrub_run_documents(t text, runs text[]) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
@@ -401,7 +404,7 @@ BEGIN
         JOIN clockgrove.actor_document_versions AS v USING (tenant_id, change_set_id)
        WHERE made.tenant_id = t AND made.run_id = ANY (runs))
     ORDER BY d.document_id FOR UPDATE;
-  FOR written IN SELECT * FROM clockgrove.document_lines_of(t, runs) LOOP
+  FOR written IN SELECT * FROM clockgrove.document_lines_of(t, runs) AS l WHERE l.until = 'infinity' LOOP
     IF document IS DISTINCT FROM written.document THEN
       before := '{}';
       replaced := '{}';
@@ -451,7 +454,8 @@ REVOKE ALL ON FUNCTION clockgrove.scrub_run_documents(text,text[]) FROM PUBLIC;
 
 -- The runs whose context held a forgotten episode or belief, the other attempts of their turns, and
 -- those that read what such a run left behind: a document line it added, in whichever version carries
--- it on, or its reply in the chat, from its context or as what the actor last said (issue 1987).
+-- it on, or its reply in the chat, from its context or as what the actor last said (issue 1987). An undo gives
+-- a version's number to another, so a run read the one that was in play while its context was made.
 CREATE FUNCTION clockgrove.runs_recalling(t text, w text, recalled text[]) RETURNS text[]
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
@@ -464,21 +468,23 @@ BEGIN
      AND entry ->> 'source' IN ('episode', 'belief') AND entry ->> 'sourceId' = ANY (recalled);
   WHILE touched <> '{}' LOOP
     WITH carried AS (
-      SELECT l.document, l.edition::text AS version FROM clockgrove.document_lines_of(t, touched) AS l
+      SELECT l.document, l.edition::text AS version, l.made_at, l.until FROM clockgrove.document_lines_of(t, touched) AS l
        WHERE l.told <> '{}'
     ), said AS (
       SELECT DISTINCT r.session_id, r.input_message_id || ':reply' AS message_id FROM clockgrove.agent_runs AS r
        WHERE r.tenant_id = t AND r.run_id = ANY (touched)
     ), read AS (
       SELECT m.run_id, m.session_id, entry ->> 'source' AS source, entry ->> 'sourceId' AS source_id,
-             entry ->> 'version' AS version
+             entry ->> 'version' AS version, m.created_at, coalesce(r.started_at, m.created_at) AS began
         FROM clockgrove.context_manifests AS m CROSS JOIN LATERAL jsonb_array_elements(m.entries) AS entry
+        LEFT JOIN clockgrove.agent_runs AS r USING (tenant_id, run_id)
        WHERE m.tenant_id = t AND m.world_id = w AND NOT m.run_id = ANY (touched)
          AND entry ->> 'decision' = 'included' AND entry ->> 'source' IN ('document', 'message')
     )
     SELECT array_agg(DISTINCT found.run_id) INTO more FROM (
       SELECT read.run_id FROM read JOIN carried ON read.source = 'document'
          AND (read.source_id, read.version) = (carried.document, carried.version)
+         AND read.created_at >= carried.made_at AND read.began < carried.until
       UNION ALL SELECT read.run_id FROM read JOIN said ON read.source = 'message'
          AND (read.session_id, read.source_id) = (said.session_id, said.message_id)
       UNION ALL SELECT r.run_id FROM said JOIN clockgrove.conversation_turn_fibers AS turn

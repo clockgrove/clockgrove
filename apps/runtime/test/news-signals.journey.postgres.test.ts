@@ -175,10 +175,16 @@ it.concurrent("keeps a registration and the news that waits through whatever cha
     await again.register(ada.token);
     return 410;
   });
+  // Only a post that succeeded makes it delivered.
+  const undelivered =
+    "SELECT count(*) FROM clockgrove.member_news_signals WHERE decision ->> 'status' = 'approved' AND delivered_at IS NULL";
+  expect(await sql(undelivered)).toBe("0");
   expect(await sweep(6 * HOUR, both)).toHaveLength(1);
+  expect(await sql(undelivered)).toBe("1");
   expect(await registered()).toBe(handle);
   town.receives(async () => 200);
   expect(await sweep(6 * HOUR + MINUTE, both)).toHaveLength(1);
+  expect(await sql(undelivered)).toBe("0");
 
   // Registrations in another place of the world leave this one's news alone, the one too many included.
   const place =

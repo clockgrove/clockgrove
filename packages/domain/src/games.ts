@@ -560,7 +560,7 @@ export interface KeptPoints extends KeptGamePoints {
 /** What the engine had spent and sent since the act, which no undo gets back. */
 export interface EngineKept {
   readonly modelCalls: number;
-  /** What characters had sent or done outside the world. */
+  /** What characters had sent or done outside the world, and the news delivered to players. */
   readonly sent: number;
 }
 

@@ -149,8 +149,8 @@ export const PINNED = new Map([
 // the relations such a function reaches is listed too.
 export const DYNAMIC = new Map([
   // Issue 2172: puts the rows of the stores `undo_stores()` names back to what `undo_images` holds.
-  ["clockgrove.take_back(jsonb,bool)", "4cff7ea2e198e4a533b4d1f63698c9e3"],
-  ["clockgrove.undo_stores()", "f34f94eb89c5e7b14ce9f04357eebf36"],
+  ["clockgrove.take_back(jsonb,bool)", "245ed4a4624e51fc290463f748b52601"],
+  ["clockgrove.undo_stores()", "1642af735a93fede982b021dd6485ef3"],
 ]);
 
 // The functions a read's own WHERE, JOIN … ON or policy expression may call beside the rule.
@@ -391,7 +391,7 @@ const BUILTINS = new Set(
   pg_current_snapshot pg_current_xact_id pg_get_serial_sequence pg_get_userbyid pg_has_role
   pg_try_advisory_xact_lock pg_visible_in_snapshot plainto_tsquery regexp_replace regexp_split_to_array
   repeat replace right round row_number set_config sha256 starts_with statement_timestamp string_agg
-  string_to_array substr sum timezone to_char to_jsonb to_tsvector transaction_timestamp trunc ts_rank
+  string_to_array strpos substr sum timezone to_char to_jsonb to_tsvector transaction_timestamp trunc ts_rank
   unnest`.split(/\s+/u),
 );
 // Functions that run a query given as text or read whole tables by name: never allowed.
@@ -439,7 +439,8 @@ const CATALOG_RELATIONS = new Set(
     .map((name) => `pg_catalog.${name}`),
 );
 // Settings a file, a function or set_config may set. search_path is '' in a file, and a function's
-// starts with pg_catalog and names only schemas db/schema creates.
+// starts with pg_catalog and names only schemas db/schema creates. It may end in pg_temp, which is searched
+// first when it is not named.
 const SETTINGS = new Set([
   "check_function_bodies",
   "default_table_access_method",
@@ -663,7 +664,10 @@ function form(kind, node, at, out, rowType) {
       node.name === "search_path" &&
       !(
         values.join() === "" ||
-        (values[0] === "pg_catalog" && values.slice(1).every((schema) => schemas.includes(schema)))
+        (values[0] === "pg_catalog" &&
+          values
+            .slice(1, values.at(-1) === "pg_temp" ? -1 : undefined)
+            .every((schema) => schemas.includes(schema)))
       )
     )
       out.push(`search_path ${values.join(", ")} at ${at}`);

@@ -164,6 +164,17 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.settle_member_news_address(text,text,text,text,text,text,text,timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.settle_member_news_address(text,text,text,text,text,text,text,timestamptz) TO clockgrove_runtime;
 
+-- The caller's signal `event` was posted to one of their addresses, which took it, whatever became of the
+-- registration meanwhile: an undo (30_undo.sql) lets such a signal stand, and says it was sent.
+CREATE FUNCTION clockgrove.member_news_delivered(t text, w text, tl text, event text) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+  UPDATE clockgrove.member_news_signals s SET delivered_at = statement_timestamp()
+   WHERE clockgrove.has_runtime_context(t) AND s.tenant_id = t AND s.world_id = w AND s.timeline_id = tl
+     AND s.principal_id = clockgrove.runtime_principal_id() AND s.event_id = event
+$$;
+REVOKE ALL ON FUNCTION clockgrove.member_news_delivered(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.member_news_delivered(text,text,text,text) TO clockgrove_runtime;
+
 -- Up to `lim` addresses whose seal is like one of `old`, for the cron to seal again under the current key.
 CREATE FUNCTION clockgrove.member_news_addresses_to_reseal(old text[], lim integer)
 RETURNS TABLE(tenant_id text, principal_id text, world_id text, timeline_id text, sealed text)

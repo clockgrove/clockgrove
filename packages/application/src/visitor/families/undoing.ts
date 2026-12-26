@@ -62,7 +62,9 @@ const told = (act: VisitorAct, { kept, engine: { modelCalls, sent } }: UndoneFac
     return `${points}: ${worth} on ${name}`;
   }),
   ...(modelCalls > 0 ? [`what ${modelCalls} model call${modelCalls === 1 ? "" : "s"} cost`] : []),
-  ...(sent > 0 ? [`${sent} thing${sent === 1 ? "" : "s"} already done outside the world`] : []),
+  ...(sent > 0
+    ? [`${sent} thing${sent === 1 ? "" : "s"} already done or sent outside the world`]
+    : []),
 ];
 
 export const undoingFamily: VisitorFamily<"undoing"> = {
