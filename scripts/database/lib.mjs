@@ -185,16 +185,20 @@ export async function abstractUnixSocketAvailable() {
 
 /**
  * Starts a PostgreSQL cluster in a new owner-private temporary directory, with the Clockgrove roles
- * and an empty `clockgrove` database. `environment` reaches its `postgres` database as
+ * and an empty `clockgrove` database (the directory in `parent`). `environment` reaches its `postgres` database as
  * `clockgrove_admin`; `fixture(database)` is the fixture callers receive for one of its databases;
  * `stop()` stops the server and removes the directory. The shared test server and an own server both
  * start here.
  */
-/** @param {{maxConnections?: number | undefined, settings?: string[]}} options */
-export async function startPostgresCluster({ maxConnections, settings = [] } = {}) {
+/** @param {{maxConnections?: number | undefined, settings?: string[], parent?: string}} options */
+export async function startPostgresCluster({
+  maxConnections,
+  settings = [],
+  parent = os.tmpdir(),
+} = {}) {
   const transport = await databaseTransport();
   const tools = await discoverPostgresTools();
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "clockgrove-postgres-"));
+  const temporaryRoot = await mkdtemp(path.join(parent, "clockgrove-postgres-"));
   const dataDirectory = path.join(temporaryRoot, "data");
   const socketDirectory =
     transport === "socket" ? `@clockgrove-${process.pid}-${randomUUID()}` : undefined;
