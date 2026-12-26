@@ -36,11 +36,11 @@ export async function join(shared: SharedPlay, resume?: string, allowSkip?: bool
     return {
       token,
       personaId: admitted.personaId,
-      ...(joined.others !== undefined && {
+      ...("others" in joined && {
         others: joined.others,
         clockChanges: joined.clockChanges,
       }),
-      ...(joined.steppedOutBy !== undefined && { steppedOutBy: joined.steppedOutBy }),
+      ...("steppedOutBy" in joined && { steppedOutBy: joined.steppedOutBy }),
       narrator: identity.narrator ?? null,
       howTo:
         "Look around to see the people, things and exits here. Wait to hear what happens next. You can also greet everyone, whisper to one person or take a listed exit.",
