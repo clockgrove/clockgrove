@@ -123,6 +123,7 @@ it("freezes voluntary moderated game writings at birth", async ({ onTestFinished
     expect(await look(fourth)).toContain("Written here: “Upstairs”");
     expect(await town.sql("SELECT count(*) FROM clockgrove.game_writings")).toBe("2");
     await town.sql(`BEGIN;
+      SET LOCAL ROLE clockgrove_migrator;
       UPDATE clockgrove_birth.kept_worlds SET expiring=true
       WHERE tenant_id='${tenantId}' AND world_id='${first.scope.worldId}';
       SELECT clockgrove.delete_kept_worlds('${tenantId}',ARRAY['${first.scope.worldId}']);
