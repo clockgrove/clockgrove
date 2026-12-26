@@ -135,7 +135,8 @@ export async function buildingSource() {
   return source;
 }
 
-export async function chairSource(game:Record<string,unknown>,facts:readonly PlainFactRecord[]=[],edit=(entity:Parameters<Parameters<typeof lighthouseSource>[0]>[0]["entities"][number])=>entity,carrying=false,open:readonly string[]=[]){
+type Entity=Parameters<Parameters<typeof lighthouseSource>[0]>[0]["entities"][number];
+export async function chairSource(game:Record<string,unknown>,facts:readonly PlainFactRecord[]=[],edit:(entity:Entity)=>Entity=(entity)=>entity,carrying=false,open:readonly string[]=[]){
   const source = await lighthouseSource((policy) => ({
     ...policy,
     ...(carrying && { carrying: true as const }),

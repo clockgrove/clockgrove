@@ -44,7 +44,7 @@ it("plays the chair witness inputs, then makes the pieces available to mend a de
    expect((await world.act("ada","visitor.mobility",{action:{kind,objectId:glass}})).refusal).toBeUndefined();
   }
   expect(world.thing(glass)).toBeUndefined();
-  expect(world.thing("beacon.glass.heap")?.physics?.mass).toBe(200);
+  expect(["piece-1","piece-2","heap"].map(part=>world.thing(`beacon.glass.${part}`)?.physics?.mass)).toEqual([80,80,40]);
   const board = "beacon.chair.piece-2";
   expect((await world.act("ada","visitor.mobility",{action:{kind:"pickup",objectId:board}})).refusal).toBeUndefined();
   expect(world.thing(board)?.heldBy).toMatchObject({personaId:"visitor-person-1"});
