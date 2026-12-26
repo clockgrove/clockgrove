@@ -23,7 +23,7 @@ import {
   personOf,
   samePerson,
 } from "./game-option.js";
-import type { GameResult } from "./game-options/lifecycle.js";
+import type { GameEnding, GameResult } from "./game-options/lifecycle.js";
 import { validSeats } from "./game-options/sides.js";
 import { options } from "./game-options.list.js";
 import { sha256Hex } from "./sha256.js";
