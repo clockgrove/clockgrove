@@ -138,6 +138,10 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
       await owner.sql(`UPDATE clockgrove.world_memberships SET grants=grants || ARRAY['runtime:world-author','runtime:world-operate'],
       privacy_ceiling=jsonb_set(privacy_ceiling,'{allowedCategories}',privacy_ceiling->'allowedCategories' || '["private_cognition"]'::jsonb)
       WHERE principal_id='principal-runtime'`);
+      const query = new URLSearchParams(owner.scope);
+      expect((await owner.request(`/scene/rule-passes?${query}`, null)).body).toEqual({
+        settled: true,
+      });
       const { branchTimelineId: timelineId } = await forkFixtureWorld(owner, "media-branch");
       const advance = advanceCommand(owner.world, "materialize", 0n, null);
       const branch = await owner.submit(
