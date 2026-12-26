@@ -4,7 +4,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decodeOpaqueId, decodePrivacyCeiling, PRIVACY_CATEGORIES } from "@clockgrove/contracts";
 import { withClientTransaction } from "@clockgrove/persistence";
-import { previewSeedProjection } from "@clockgrove/simulator";
 import {
   type ClockTime,
   decodeResource,
@@ -16,7 +15,8 @@ import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { build } from "esbuild";
 import { expect, type OnTestFinishedHandler } from "vitest";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
-import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
+import { editVisitorPolicy } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { type LocalWorldOptions, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 
 import type { GuestFixture } from "./guest-background.js";
@@ -128,12 +128,7 @@ export async function startWorld(
   if (plain === undefined) {
     const when = { kind: "moved", spaceId: "beacon.gallery" };
     const game = { points: [{ id: "charts", when }], win: { points: ["charts"] } };
-    const source = await lighthouseSource((policy) => ({
-      ...policy,
-      game: sharedGuests ? game : { points: game.points },
-      ...(sharedGuests && { sharedGuests, narrator }),
-      ...(typeof extra.policy === "function" ? extra.policy(policy) : extra.policy),
-    }));
+    const source = await buildVisitorWorldSource();
     const { manifest, resources } = source;
     const { dayLengthMs, facts, stacks, recipes } = extra;
     const decisionIntervalMs = extra.decisionAndTideIntervalMs;
@@ -175,11 +170,13 @@ export async function startWorld(
       }
       await rewrite(path, behavior);
     }
-    if (stacks || dayLengthMs !== undefined || decisionIntervalMs !== undefined) {
-      const seed = await previewSeedProjection(source, { sha256: sha256Hex });
-      if (!seed.ok) throw new Error(JSON.stringify(seed.error));
-      manifest.expectedSeedProjectionHash = seed.value.actual;
-    }
+    // Cross-policy validation needs the final clock before it can check a game.
+    await editVisitorPolicy(source, (policy) => ({
+      ...policy,
+      game: sharedGuests ? game : { points: game.points },
+      ...(sharedGuests && { sharedGuests, narrator }),
+      ...(typeof extra.policy === "function" ? extra.policy(policy) : extra.policy),
+    }));
     for (const [name, bytes] of Object.entries(resources)) {
       await mkdir(dirname(join(pack, "resources", name)), { recursive: true });
       await writeFile(join(pack, "resources", name), bytes);
