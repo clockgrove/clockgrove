@@ -18,8 +18,8 @@ declare module "../family.js" {
 }
 export const shopsLookFamily: LookFamily<"shops"> = {
   id: "shops",
-  acts: ({ state }) =>
-    state.stalls?.length ? actsOf("stall-post", "stall-buy", "stall-withdraw") : [],
+  acts: ({ installed: { policy } }) =>
+    policy.stallMoney ? actsOf("stall-post", "stall-buy", "stall-withdraw") : [],
   looks: [
     {
       order: 21,

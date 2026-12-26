@@ -47,7 +47,7 @@ const policy = {
   ],
   entities: [
     ...["hammer", "jar", "stone", "bench"].map((id) => item(id, uses)),
-    ...["box", "coins", "logs", "bell", "bag", "purse", "vase"].map((id) => item(id)),
+    ...["box", "basket", "coins", "logs", "bell", "bag", "purse", "vase"].map((id) => item(id)),
     item(KEEPER, { ...uses, name: "Keeper", proper: true }),
     item("stranger", { targetUses: ["strike"] }),
     item("porter", { manner: { heeds: ["take", "drop", "use", "go"] } }),
@@ -95,7 +95,6 @@ const packOf = (owned: OwnershipPolicy | undefined) => ({
     ...base.pack.pack.policy,
     amounts: { schemaVersion: 1, kinds: [unit("coin"), unit("log")] },
     trading: { schemaVersion: 1 },
-    shops: { schemaVersion: 1, money: "coin", listings: [] },
     ...(owned && { ownership: owned }),
   },
 });
@@ -156,10 +155,13 @@ class World {
   readonly journal: { readonly type: string; readonly payload: Record<string, unknown> }[] = [];
   readonly behavior;
 
-  constructor(owned: OwnershipPolicy | undefined) {
+  constructor(
+    owned: OwnershipPolicy | undefined,
+    readonly initial = birth,
+  ) {
     this.behavior = packOf(owned);
     this.live = new LivePartition({
-      state: birth,
+      state: this.initial,
       schedules: base.schedules,
       randomState: serializeNamedRandomState(base.randomState),
     });
@@ -273,7 +275,7 @@ class World {
     const { journal } = this;
     const { stateHash } = await replayPartition(
       partition as never,
-      { state: birth, coveredPartitionSequence: 0n },
+      { state: this.initial, coveredPartitionSequence: 0n },
       BigInt(journal.length),
       {
         events: {
@@ -538,11 +540,24 @@ it("asks nobody's yes in a world of one player", async () => {
 });
 
 it("settles an away stall at the posted price after its owner leaves", async () => {
-  const world = await town();
-  expect(await world.hand(bob, "pickup", "logs")).toBe("");
-  expect(await world.say(bob, "amount-divide", { objectId: "logs", quantity: 7 })).toBe("");
-  const receiveId = world.state.entities.find((row) => row.partOf === "logs")!.objectId;
-  expect(await world.hand(bob, "drop", "logs")).toBe("");
+  const receiveId = "basket";
+  const world = new World(
+    ownership,
+    createWorldState({
+      ...birth,
+      entities: [
+        ...birth.entities.map((row) =>
+          row.objectId === "logs" ? { ...row, resource: { kind: "log", quantity: 2 } } : row,
+        ),
+        thing(receiveId, { resource: { kind: "log", quantity: 7 } }),
+      ],
+    } as never),
+  );
+  Object.assign(world.behavior.policy, {
+    shops: { schemaVersion: 1, money: "coin", listings: [] },
+  });
+  for (const one of [ada, bob]) expect(await world.act(one, "visitor.join", {})).toBe("");
+  expect(await world.hand(bob, "pickup", receiveId)).toBe("");
   expect(
     await world.act(KEEPER, "object.allow", {
       actorId: KEEPER,
