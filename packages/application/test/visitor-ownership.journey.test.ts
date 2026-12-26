@@ -95,6 +95,7 @@ const packOf = (owned: OwnershipPolicy | undefined) => ({
     ...base.pack.pack.policy,
     amounts: { schemaVersion: 1, kinds: [unit("coin"), unit("log")] },
     trading: { schemaVersion: 1 },
+    shops: { schemaVersion: 1, money: "coin", listings: [] },
     ...(owned && { ownership: owned }),
   },
 });
@@ -534,4 +535,49 @@ it("asks nobody's yes in a world of one player", async () => {
   const owned = await run(ownership);
   expect(owned.told).toEqual(["", "", "", "", "", "", ""]);
   expect(owned).toEqual(await run(undefined));
+});
+
+it("settles an away stall at the posted price after its owner leaves", async () => {
+  const world = await town();
+  expect(await world.hand(bob, "pickup", "logs")).toBe("");
+  expect(await world.say(bob, "amount-divide", { objectId: "logs", quantity: 7 })).toBe("");
+  const receiveId = world.state.entities.find((row) => row.partOf === "logs")!.objectId;
+  expect(await world.hand(bob, "drop", "logs")).toBe("");
+  expect(await world.hand(bob, "pickup", "purse")).toBe("");
+  const post = { stockId: "logs", tillId: "coins", unitPrice: 2 };
+  const buy = { stockId: "logs", purseId: "purse", receiveId, unitPrice: 2 };
+  for (const objectId of ["logs", "coins"]) {
+    expect(await world.hand(ada, "pickup", objectId)).toBe("");
+    expect(await world.say(ada, "own-claim", { objectId })).toBe("");
+    expect(await world.hand(ada, "drop", objectId)).toBe("");
+  }
+  expect(await world.say(bob, "stall-post", post)).toContain("stall-unavailable");
+  expect(await world.say(ada, "stall-post", post)).toBe("");
+  expect(await world.say(bob, "stall-withdraw", {})).toContain("stall-unavailable");
+  expect(await world.say(ada, "stall-withdraw", {})).toBe("");
+  expect(world.state.stalls).toBeUndefined();
+  expect(await world.say(ada, "stall-post", post)).toBe("");
+  expect(await world.act(ada, "visitor.leave", {})).toBe("");
+  const balances = () =>
+    ["logs", receiveId, "coins", "purse"].map((id) => world.thing(id).resource?.quantity);
+  const before = world.journal.length;
+  expect(await world.say(bob, "stall-buy", { ...buy, unitPrice: 1 })).toContain(
+    "stall-unavailable",
+  );
+  expect(balances()).toEqual([2, 7, 9, 5]);
+  expect(await world.say(bob, "stall-buy", buy)).toBe("");
+  expect(world.journal.slice(before)).toMatchObject([
+    {
+      type: "visitor.commons",
+      payload: {
+        fact: { action: "stall-buy", buyerId: "bob", stall: { personaId: "ada", unitPrice: 2 } },
+      },
+    },
+  ]);
+  expect(balances()).toEqual([1, 8, 11, 3]);
+  expect(await world.say(bob, "stall-buy", buy)).toBe("");
+  expect(world.state.stalls).toBeUndefined();
+  expect(await world.say(bob, "stall-buy", buy)).toContain("stall-unavailable");
+  expect(balances()).toEqual([0, 9, 13, 1]);
+  await world.replays();
 });

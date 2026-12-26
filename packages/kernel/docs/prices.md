@@ -31,3 +31,18 @@ without re-evaluating beliefs. No scheduled work or outside payment is involved.
 An actor can propose `shop.pay` only when its world declares that command and the member
 holds the existing world command grant. As for resource transfers, the runtime supplies
 quantity one (one good for a sale, one money unit otherwise). Raw member commands are refused.
+
+## Player stalls
+
+In a world with shops, claim a divisible pile of goods and a pile of the world's money.
+Put both down in the same space. Use these `visitor.commons` actions while joined.
+
+- `stall-post` takes `stockId`, `tillId` and a positive whole `unitPrice`. Posting replaces
+  your previous stall. A world holds at most 64 player stalls alongside its resident listings.
+- `stall-buy` takes the visible `stockId`, the posted `unitPrice`, and your held `purseId`
+  and `receiveId` (a pile of the same goods). One act buys one unit. Both transfers replay
+  together. A stale price or insufficient funds moves nothing.
+- `stall-withdraw` ends your posting. Selling the last unit also ends it.
+
+Leaving the world does not close a stall. The piles must remain loose in that space and
+belong to the seller at purchase time. Normal claim lapse rules still apply.

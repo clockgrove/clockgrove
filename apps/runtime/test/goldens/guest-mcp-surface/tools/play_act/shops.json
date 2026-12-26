@@ -1,0 +1,80 @@
+{
+  "order": 35,
+  "description": "; or post your own loose stock and money till at a unit price, withdraw your stall, or buy one unit from a stall listed in the look at its posted price with a held purse and matching receiving pile",
+  "acts": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "stall-post"
+        },
+        "stockId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tillId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unitPrice": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "kind",
+        "stockId",
+        "tillId",
+        "unitPrice"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "stall-buy"
+        },
+        "stockId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "purseId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "receiveId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unitPrice": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "kind",
+        "stockId",
+        "purseId",
+        "receiveId",
+        "unitPrice"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "stall-withdraw"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

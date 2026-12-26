@@ -33,11 +33,53 @@ const listing = z
     pricing: pricing.optional(),
   })
   .readonly();
+// The same bound on player and resident listings keeps both lookups small.
+// package-export
+export const MAX_STALLS = 64;
+const stall = z
+  .strictObject({
+    personaId: id,
+    spaceId: id,
+    stockId: id,
+    tillId: id,
+    kind: resourceKindSchema,
+    money: resourceKindSchema,
+    unitPrice: positive,
+  })
+  .refine((row) => row.stockId !== row.tillId && row.kind !== row.money)
+  .readonly();
+const stalls = z
+  .array(stall)
+  .min(1)
+  .max(MAX_STALLS)
+  .refine(
+    (rows) =>
+      new Set(rows.map((row) => row.personaId)).size === rows.length &&
+      new Set(rows.map((row) => row.stockId)).size === rows.length,
+  );
+const stallFact = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("stall-post"), stall }),
+  z.strictObject({ action: z.literal("stall-withdraw"), personaId: id }),
+  z.strictObject({
+    action: z.literal("stall-buy"),
+    stall,
+    buyerId: id,
+    purseId: id,
+    receiveId: id,
+  }),
+]);
+// package-export
+export type StallFact = z.infer<typeof stallFact>;
+// package-export
+export function parseStallFact(value: unknown): StallFact | undefined {
+  return stallFact.safeParse(value).data;
+}
+
 const shops = z
   .strictObject({
     schemaVersion: z.literal(1),
     money: resourceKindSchema,
-    listings: z.array(listing).max(64).readonly(),
+    listings: z.array(listing).max(MAX_STALLS).readonly(),
   })
   .readonly();
 
@@ -55,10 +97,13 @@ type Payment = Readonly<{
 
 declare module "../section.js" {
   interface WorldSections {
-    shops: { policy: "shops"; events: Payment };
+    shops: { state: "stalls"; policy: "shops"; events: Payment };
   }
 }
 declare module "../world.js" {
+  interface WorldState {
+    readonly stalls?: readonly z.infer<typeof stall>[];
+  }
   interface WorldBehaviorPolicy {
     /** Currency and the resident's starting terms ([shops](../../docs/shops.md)). */
     readonly shops?: z.infer<typeof shops>;
@@ -67,6 +112,16 @@ declare module "../world.js" {
 
 export const shopsSection: WorldSection<"shops"> = {
   id: "shops",
+  state: {
+    stalls: {
+      order: 90,
+      ends: true,
+      check({ stalls: rows }) {
+        if (rows !== undefined && !stalls.safeParse(rows).success)
+          throw new DomainValidationError("state.stalls", "invalid posted stock");
+      },
+    },
+  },
   events: {
     "shop.paid": {
       ...declare(1, ["payload", "actorId"], ["payload", "payeeId"], null),
