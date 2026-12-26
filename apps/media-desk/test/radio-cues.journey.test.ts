@@ -4,7 +4,12 @@
 //  dark move, a named direction and an extra delivery only where a standing sound stops.
 import { decodePrivateGameAnswer } from "@clockgrove/client";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { buildWorldPack, decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
+import {
+  buildWorldPack,
+  decodeResource,
+  parseVisitorPolicy,
+  validateWorldPack,
+} from "@clockgrove/world-pack-sdk";
 import { afterEach, expect, it } from "vitest";
 import {
   createPrivateGameWorld,
@@ -30,6 +35,8 @@ async function cave(hum = false) {
   const ports = { sha256: sha256Hex };
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
   if (!built.ok) throw new Error(JSON.stringify(built.error));
+  const validated = await validateWorldPack(source, createSimulatorPackPorts(ports));
+  if (!validated.ok) throw new Error(JSON.stringify(validated.error));
   const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
   if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
   const path = "policies/visitors.json";
@@ -40,6 +47,7 @@ async function cave(hum = false) {
       state: seeded.value.bundle.state,
       policy: {
         ...policy,
+        spaceDefinitions: validated.value.spaces,
         standingSounds: hum
           ? [
               {
