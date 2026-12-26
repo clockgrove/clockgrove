@@ -19,7 +19,7 @@ import {
   rousedClockPolicy,
   type TimelineClockPolicy,
 } from "../timeline-clock.js";
-import { VISITOR_REFEREE } from "../visitor/families/attempting.js";
+import { VISITOR_REFEREE } from "../visitor/families.list.js";
 import { isRecord } from "../visitor/reading.js";
 import { WorldRousedEarlierError } from "./errors.js";
 import {
