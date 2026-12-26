@@ -31,7 +31,7 @@ export function executeStanceAnswer(
     throw new TypeError("a character's answer requires the world system principal");
   const digest = sha256Hex(canonicalBytes([tenantId, sessionId, messageId]));
   const commandId = decodeOpaqueId(`${TRUSTED_ID_PREFIX}answer:${digest}`, "CommandId");
-  const { subjects, claims } = heard;
+
   const command: CommandEnvelope<string, unknown> = {
     schemaVersion: 1,
     commandId,
@@ -49,7 +49,7 @@ export function executeStanceAnswer(
       effectiveActorId: actorId,
       causalRootActionId: decodeOpaqueId(`action:${commandId}`, "ActionId"),
     },
-    payload: { schemaVersion: 1, speaker, subjects, claims, together, silent },
+    payload: { schemaVersion: 1, speaker, ...heard, together, silent },
   };
   return runWorldCommand(trustedRequest(request, command), ports);
 }

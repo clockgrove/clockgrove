@@ -354,6 +354,7 @@ import { PostgreSqlRuleFiringInspector } from "./rule-inspector.js";
 import { PostgreSqlRunInspector } from "./runs.js";
 import { recordSalienceScores, type SalienceScoringRoute } from "./salience-scoring.js";
 import { SCENE_JOIN_HEADER, signSceneJoin } from "./scene-connections.js";
+import { stanceReader } from "./stance-hearing.js";
 import {
   type CopiedStorage,
   dropTables,
@@ -1356,6 +1357,11 @@ export function composeConversations(
             pairedFixture || !selectionAdmission
               ? undefined
               : memorySelector(modelBindings, selectionAdmission, (operation) =>
+                  withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation),
+                ),
+            pairedFixture || !selectionAdmission
+              ? undefined
+              : stanceReader(modelBindings, selectionAdmission, (operation) =>
                   withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation),
                 ),
           ),
