@@ -83,6 +83,7 @@ function sameVisitor(a: Attribution, b: Attribution) {
 }
 
 type Settlement = Visitor & {
+  readonly processes?: import("@clockgrove/domain").WorldBehaviorPolicy["processes"];
   readonly policy: VisitorMap;
   readonly current: MobilityState;
   readonly senses: VisitorSenses;
@@ -158,6 +159,19 @@ function settle(input: Settlement | PhysicalSettlement) {
     if (!result.ok) return result;
     found.push(...result.found);
     for (const fact of result.facts) {
+      if (
+        fact.kind === "light-changed" &&
+        fact.burning &&
+        input.processes?.some(
+          ({ command }) =>
+            command.type === "amount.settle" &&
+            command.payload.change === "use" &&
+            command.payload.objectId === fact.objectId &&
+            command.payload.when?.burning,
+        ) &&
+        before.entities.find((thing) => thing.objectId === fact.objectId)?.resource?.quantity === 0
+      )
+        return { ok: false, code: "empty", reason: "There is no fuel left." } as const;
       if (fact.kind === "moved") throw new TypeError("Unexpected sensory crossing");
       senses = replayVisitorSense(senses, fact);
       append(VISITOR_SENSE, fact);

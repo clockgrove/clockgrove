@@ -147,7 +147,7 @@ it("finds a win from every cave position including every confirmed death recover
     "pack",
     "winnability",
     "--pack",
-    "packages/simulator/test/fixtures/expedition",
+    "packages/simulator/test/fixtures/engine-expedition",
   ]);
   expect(run.stderr).toBe("");
   expect(run.exitCode).toBe(0);

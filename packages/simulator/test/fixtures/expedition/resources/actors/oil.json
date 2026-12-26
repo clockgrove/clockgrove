@@ -1,0 +1,1 @@
+{"archetype":{"id":"cave.vessel","version":1},"capabilities":[],"id":"cave.oil","overrides":[],"placement":{"coordinates":[{"$bigint":"10"},{"$bigint":"20"}],"space":{"id":"cave.seep","version":1}},"traits":[]}

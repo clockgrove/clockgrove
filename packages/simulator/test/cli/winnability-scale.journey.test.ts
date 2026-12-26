@@ -108,7 +108,7 @@ it("reports the shortest route into a well with no way out", async () => {
 it("refuses a world with more positions than its limit", async () => {
   for (const [pack, limit] of [
     [await solverPack(), 20],
-    ["packages/simulator/test/fixtures/expedition", 100],
+    ["packages/simulator/test/fixtures/engine-expedition", 100],
   ] as const) {
     const failure = await winnability(pack, "--max-positions", String(limit));
     expect(failure.exitCode).toBe(1);

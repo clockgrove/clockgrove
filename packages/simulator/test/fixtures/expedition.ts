@@ -23,7 +23,7 @@ export async function loadExpedition(): Promise<{
   bind: (input?: VisitorPolicy) => World;
   expedition: ReturnType<World["expedition"]>;
 }> {
-  const { source } = await loadPack(join(import.meta.dirname, "expedition"));
+  const { source } = await loadPack(join(import.meta.dirname, "engine-expedition"));
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
   const validated = await validateWorldPack(source, packPorts);

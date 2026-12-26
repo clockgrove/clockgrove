@@ -190,7 +190,7 @@ export type AmountEventData =
   | Readonly<{
       type: "amount.settled";
       /** What a declared rule made or used up in its turn; `short` is how much it lacked. */
-      payload: Units & Readonly<{ change: "make" | "use"; short: number }>;
+      payload: Units & Readonly<{ change: "make" | "use"; short: number; extinguish?: true }>;
     }>;
 export const AMOUNT_EVENT_TYPES = Object.freeze([
   "amount.divided",
@@ -572,9 +572,16 @@ function changedThings(
       const { quantity, short, change } = payload;
       if (quantity < 0 || !Number.isSafeInteger(short) || short < 0)
         bad("quantity", "expected whole units");
+      const next = changed(entities, payload, change === "make" ? quantity : -quantity);
+      if (!payload.extinguish) return { entities: next, spent: [payload.objectId] };
+      const { burning, ...empty } = thing(payload.objectId);
+      if (!burning || change !== "use" || empty.resource?.quantity !== quantity)
+        bad("extinguish", "expected the last fuel of a burning thing");
       return {
-        entities: changed(entities, payload, change === "make" ? quantity : -quantity),
         spent: [payload.objectId],
+        entities: withEntities(next, [
+          [payload.objectId, { ...empty, resource: { ...empty.resource, quantity: 0 } }],
+        ]),
       };
     }
   }

@@ -26,7 +26,7 @@ const { Miniflare, convertV4MiniflareOptions } = runtimeRequire("miniflare");
 const ENTRY = path.resolve(import.meta.dirname, "../src/cloudflare-entry.ts");
 const PACK = path.resolve(
   import.meta.dirname,
-  "../../../packages/simulator/test/fixtures/expedition",
+  "../../../packages/simulator/test/fixtures/engine-expedition",
 );
 const ORIGIN = "https://cave.example";
 const LANTERN = { id: "cave.lantern", name: "lantern", capacity: 6 };

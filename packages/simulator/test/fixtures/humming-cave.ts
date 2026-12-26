@@ -20,7 +20,7 @@ async function update(source: FixtureSource, list: string, path: string, value: 
  * needs the light to pass the mouth, the found stone, and bringing it to the entry.
  */
 export async function hummingCaveSource() {
-  const source = (await loadPack(join(import.meta.dirname, "expedition")))
+  const source = (await loadPack(join(import.meta.dirname, "engine-expedition")))
     .source as unknown as FixtureSource;
   const containment = "clockgrove.containment";
   const component = (capacity: number) => ({

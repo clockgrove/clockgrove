@@ -24,7 +24,7 @@ export async function engineFixture(
   trap = false,
   variant?: "stairs" | "fork" | "recall-trap" | "spent-pin" | "two-gates" | "renamed",
 ) {
-  const { source } = await loadPack(join(import.meta.dirname, "fixtures/expedition"));
+  const { source } = await loadPack(join(import.meta.dirname, "fixtures/engine-expedition"));
   const { manifest, resources } = source;
   manifest.id = "fixture.engine-contract";
   const path = "policies/visitors.json";

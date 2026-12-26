@@ -60,7 +60,7 @@ export async function writeSharedCave(
     alike,
   }: { found?: string[]; deny?: string; group?: string; alike?: boolean } = {},
 ) {
-  const source = (await loadPack(join(import.meta.dirname, "expedition")))
+  const source = (await loadPack(join(import.meta.dirname, "engine-expedition")))
     .source as unknown as FixtureSource;
   // A thing a visitor carries is an object in the world's containment.
   const archetypePath = "archetypes/portable.json";

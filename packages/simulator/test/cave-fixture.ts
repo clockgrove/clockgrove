@@ -6,7 +6,7 @@ import { editVisitorPolicy } from "./fixtures/winnability.js";
 
 /** Bring the singing stone back to the hut and set it down. */
 export async function caveFixture() {
-  const { source } = await loadPack(join(import.meta.dirname, "fixtures/expedition"));
+  const { source } = await loadPack(join(import.meta.dirname, "fixtures/engine-expedition"));
   const { manifest, resources } = source;
   const type = "clockgrove.containment";
   manifest.components.push({ type, version: 1 });

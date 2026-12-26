@@ -696,7 +696,7 @@ it("remembers the tinker's bluff when cornered in a character's sight", async ()
 
 it("places characters in an expedition, who tell only what they saw", async () => {
   const { source } = (await loadPack(
-    join(REPO_ROOT, "packages/simulator/test/fixtures/expedition"),
+    join(REPO_ROOT, "packages/simulator/test/fixtures/engine-expedition"),
   )) as unknown as { source: FixtureSource };
   const actorPath = "actors/miner.json";
   const stone = decodeResource(source.resources["actors/stone.json"]!, "actors/stone.json") as Json;

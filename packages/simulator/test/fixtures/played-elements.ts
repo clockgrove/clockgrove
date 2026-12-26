@@ -124,7 +124,7 @@ export async function caveSource(
 
 /** The humming stone expedition, furnished. */
 export async function expeditionSource(facts: readonly Fact[], { fire = false } = {}) {
-  const { source } = await loadPack(join(import.meta.dirname, "expedition"));
+  const { source } = await loadPack(join(import.meta.dirname, "engine-expedition"));
   return furnished(source as unknown as FixtureSource, facts, fire);
 }
 
