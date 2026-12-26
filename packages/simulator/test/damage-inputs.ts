@@ -20,7 +20,7 @@ const fact = (subject: string, name: string, value: PlainFactRecord["value"]) =>
 
 // A hammer of iron, a wicker chest, an oak settle, a pine desk already cracked, a glass, and a
 // heavy load of grain, which is loose matter. Visitors know how to mend wood.
-const FACTS: PlainFactRecord[] = [
+const CHAIR_FACTS: PlainFactRecord[] = [
   fact("beacon.axe-01", "mass", 21000),
   fact("beacon.axe-01", "material", "grain"),
   fact("beacon.chair", "mass", 6000),
@@ -154,7 +154,7 @@ export async function chairSource(game:Record<string,unknown>,facts:readonly Pla
   const replaced = (entry: PlainFactRecord) =>
     facts.some(({ subject, fact }) => subject === entry.subject && fact === entry.fact);
   const key = ({ subject, fact }: PlainFactRecord) => `${subject}\u0000${fact}`;
-  source.manifest.facts = [...FACTS.filter((entry) => !replaced(entry)), ...facts]
+  source.manifest.facts = [...CHAIR_FACTS.filter((entry) => !replaced(entry)), ...facts]
     .filter((entry) => entry.value !== undefined)
     .sort((a, b) => (key(a) < key(b) ? -1 : 1));
 return source;
