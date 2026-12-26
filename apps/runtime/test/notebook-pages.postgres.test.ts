@@ -4,7 +4,7 @@
 //   it by in an earlier window, more declines at one event than a page holds are all reached with what came before
 //   them, also when only a later page can replay that, and a page whose record is too long to replay says so and
 //   still leads on to the rest; a character asked again how they know still names the line that made the claim,
-//   past the lines looked through for its words
+//   past the lines looked through for its words, and every line that made it when it was split between two
 
 import { decodeOpaqueId, type NotebookPage } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -12,7 +12,7 @@ import { PostgreSqlWorldOwnerReader, residentLinesBefore } from "@clockgrove/per
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
-import { linesClaiming } from "../src/guest-talk.js";
+import { linesClaiming, sourcesSaid, spokenLines } from "../src/guest-talk.js";
 import { notebookPlace, readNotebook } from "../src/notebook.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
@@ -153,7 +153,7 @@ it("names the line a claim was made in however often its speaker is asked how th
       return JSON.parse(event);
     };
     /** The lines the world would name if they asked now. */
-    const named = async (key: string) => {
+    const named = async (key: string, claim: string) => {
       const asked = await say(key, { text: "How do you know?" }, "visitor.say");
       return withClient(fixture.environment, async (client) =>
         linesClaiming(
@@ -163,14 +163,27 @@ it("names the line a claim was made in however often its speaker is asked how th
       );
     };
     await submit("join");
-    expect(await named("early")).toBeUndefined();
+    expect(await named("early", claim)).toBeUndefined();
     const { eventId } = await say("claim", { actorId, text: claim });
-    expect(await named("first")).toEqual([eventId]);
+    expect(await named("first", claim)).toEqual([eventId]);
     const words = "I've always known it";
     const source = { claim, words, way: "told", saidIn: [eventId] };
     // More answers than the lines that are looked through for the claim's own words.
     for (let time = 1; time <= 17; time++)
       await say(`answer-${time}`, { actorId, text: `${words}.`, sources: [source] });
-    expect(await named("again")).toEqual([eventId]);
+    expect(await named("again", claim)).toEqual([eventId]);
+
+    // One line ends inside a claim, and the next says the rest of it and its source.
+    const split = "The key to the tower is under the miller's bed.";
+    const lines = spokenLines(`${"Good day to you. ".repeat(28)}${split} A visitor told me.`);
+    expect(lines[1]).toBe("miller's bed. A visitor told me.");
+    const [, given] = sourcesSaid(lines, [
+      { claim: split, words: "A visitor told me", how: { way: "told", tellerId: "wick.teller" } },
+    ]);
+    const start = await say("split-0", { actorId, text: lines[0] });
+    const sources = given!.map(({ lines: _, ...one }) => ({ ...one, saidIn: [start.eventId] }));
+    const end = await say("split-1", { actorId, text: lines[1], sources });
+    // Who heard only the first of them is not given the claim by a later answer for it.
+    expect(await named("whole", split)).toEqual([start.eventId, end.eventId]);
   });
 }, 60_000);

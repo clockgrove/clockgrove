@@ -111,7 +111,7 @@ const LINES_WITHIN = 4_000n;
 export interface ResidentLines {
   /** Its last lines, newest first. */
   readonly lines: readonly { readonly eventId: string; readonly text: string }[];
-  /** For each claim whose source it has given them, however long ago: the lines its latest such line names. */
+  /** For each claim whose source it has given them, however long ago: the lines that said it, by the latest. */
   readonly sourced: ReadonlyMap<string, readonly string[]>;
 }
 
@@ -140,10 +140,11 @@ export function residentLinesBefore(
         ORDER BY partition_sequence DESC LIMIT ${LINES}`,
       [...from, before.toString(), (before - LINES_WITHIN).toString()],
     );
-    // A source with no other line named was given in the line that made its claim.
+    // The line that gave a source said some of its claim too when it names no other line, or says so.
     const sourced = await client.query(
       `SELECT DISTINCT ON (source->>'claim') source->>'claim' AS claim,
-              coalesce(source->'saidIn', jsonb_build_array(event_id)) AS "saidIn"
+              coalesce(source->'saidIn', '[]') || CASE WHEN source ? 'saidIn' AND NOT source ? 'endsClaim'
+                THEN '[]' ELSE jsonb_build_array(event_id) END AS "saidIn"
          FROM clockgrove.events CROSS JOIN LATERAL jsonb_array_elements(payload->'sources') source
         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
           AND event_type='VisitorSpeech' AND payload ? 'sources'

@@ -210,7 +210,12 @@ class Known {
   }
 
   /** Whoever a source's own words name as having told it. */
-  source({ way, saidIn: _saidIn, ...source }: JournaledSource): NotebookSource {
+  source({
+    way,
+    saidIn: _saidIn,
+    endsClaim: _endsClaim,
+    ...source
+  }: JournaledSource): NotebookSource {
     const from =
       way === "told"
         ? [...this.#items.values()].find(

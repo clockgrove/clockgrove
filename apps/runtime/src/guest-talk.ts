@@ -8,9 +8,9 @@ import {
   ContractDecodeError,
   decodeCreateConversationRequest,
   decodeTalkRequest,
+  type JournaledSource,
   type ObjectId,
   type ReplySource,
-  type SpokenSource,
   type TalkCommandOutcome,
   withoutEnd,
 } from "@clockgrove/contracts";
@@ -149,7 +149,7 @@ function claimsByLine(text: string, sentences: number, first: Cut["first"]): num
 const spaced = (text: string) => text.replace(/\s+/gu, " ").trim();
 
 /** A source given aloud, and where the rest of it was said. */
-export interface SaidSource extends SpokenSource {
+export interface SaidSource extends Omit<JournaledSource, "saidIn"> {
   /** The earlier of these lines that said some of it. */
   readonly lines: readonly number[];
   /** Its claim is in none of these lines: the speaker answers for what they said before. */
@@ -183,7 +183,8 @@ export function sourcesSaid(
     if (given < 0) continue;
     const spoken = saying(given, given + source.length);
     const last = spoken.at(-1)!;
-    const all = new Set([...(start < 0 ? [] : saying(start, from)), ...spoken]);
+    const claiming = start < 0 ? [] : saying(start, from);
+    const all = new Set([...claiming, ...spoken]);
     all.delete(last);
     said[last]!.push({
       claim,
@@ -191,6 +192,7 @@ export function sourcesSaid(
       way: how.way,
       lines: [...all],
       ...(start < 0 && { before: true }),
+      ...(claiming.length > 1 && claiming.includes(last) && { endsClaim: true }),
     });
   }
   return said;

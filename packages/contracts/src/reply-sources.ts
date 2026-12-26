@@ -156,6 +156,8 @@ export interface SpokenSource {
 export interface JournaledSource extends SpokenSource {
   /** The events of the earlier lines that said the rest of it: only who heard those too heard it whole. */
   readonly saidIn?: readonly string[];
+  /** Beside `saidIn`: this line said the last of the claim, and those did not say all of it. */
+  readonly endsClaim?: true;
 }
 
 export function decodeSpokenSource(value: unknown, path = "source"): SpokenSource {
@@ -174,12 +176,14 @@ export function decodeJournaledSources(
   path = "sources",
 ): readonly JournaledSource[] {
   const sources = array(value, path, (item, at): JournaledSource => {
-    const { saidIn, ...spoken } = record(item, at);
+    const { saidIn, endsClaim, ...spoken } = record(item, at);
     const source = decodeSpokenSource(spoken, at);
+    if (endsClaim !== undefined && (endsClaim !== true || saidIn === undefined))
+      throw new ContractDecodeError(`${at}.endsClaim`, "expected true, beside saidIn");
     if (saidIn === undefined) return source;
     const lines = array(saidIn, `${at}.saidIn`, string);
     if (lines.length === 0) throw new ContractDecodeError(`${at}.saidIn`, "expected a line");
-    return freeze({ ...source, saidIn: freeze(lines) });
+    return freeze({ ...source, saidIn: freeze(lines), ...(endsClaim && { endsClaim }) });
   });
   if (sources.length === 0) throw new ContractDecodeError(path, "expected a source");
   return freeze(sources);
