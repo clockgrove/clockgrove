@@ -1,18 +1,9 @@
+import { ELEMENT_CLASSES, type ElementClass } from "@clockgrove/domain";
 import { fail } from "./errors.js";
 import { FACT_STATUSES, type PlainFactRecord } from "./facts.js";
 import { array, compareText, exact, text } from "./validation/shape.js";
 
-/** How a material takes water and fire, each class with what it means to whoever sorts one. */
-export const ELEMENT_CLASSES = [
-  { name: "tinder", means: "Soaks through at once and burns away fast, like paper or straw." },
-  { name: "cloth", means: "Soaks through at once and burns, like linen or rope." },
-  { name: "wood", means: "Takes water slowly and burns long, like timber." },
-  { name: "wax", means: "Sheds water, softens when hot and does not burn." },
-  { name: "leather", means: "Takes water slowly and does not burn, like hide or bone." },
-  { name: "hard", means: "Sheds water and neither burns nor softens, like metal, stone or glass." },
-] as const;
-export type ElementClass = (typeof ELEMENT_CLASSES)[number]["name"];
-
+export { ELEMENT_CLASSES, type ElementClass };
 /** One material's class. Without `class` it was asked and got no usable answer: never asked again. */
 export interface ElementClassRecord {
   /** The `material` fact's phrase, exactly. */

@@ -1,6 +1,7 @@
 import { ContractDecodeError } from "@clockgrove/contracts";
 import { SPATIAL_MAX_TIME } from "@clockgrove/domain";
 import { encodeCanonicalNode } from "./canonical-node.js";
+import { decodeSharedTime, type SharedTime } from "./shared-time.js";
 import type { GenesisClockPolicy } from "./world-birth.js";
 
 export const CLOCK_POLICY_CHANGED = "ClockPolicyChanged";
@@ -27,6 +28,7 @@ export interface TimelineClockPolicy {
    * `simulationAnchor` is the time their last act took the world to. Absent, time runs on its own.
    */
   readonly time?: "play";
+  readonly shared?: SharedTime;
   /** The wait that took the world there, until the player's next act that takes time. */
   readonly wait?: ClockWait;
 }
@@ -317,11 +319,13 @@ export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
     "slowed",
     "time",
     "wait",
+    "shared",
   ];
   if (
     Object.keys(value).some((key) => !fields.includes(key)) ||
     ("time" in value && value.time !== "play") ||
     ("wait" in value && !("time" in value)) ||
+    ("shared" in value && (!("time" in value) || "wait" in value)) ||
     !("version" in value) ||
     typeof value.version !== "bigint" ||
     value.version < 0n ||
@@ -371,6 +375,9 @@ export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
         }
       : {}),
     ...("time" in value ? { time: "play" as const } : {}),
+    ...("shared" in value
+      ? { shared: decodeSharedTime(value.shared, value.simulationAnchor) }
+      : {}),
     ...("wait" in value ? { wait: decodeClockWait(value.wait) } : {}),
   };
 }
@@ -444,7 +451,7 @@ export function createTimelineClockPolicy(
  * to `until`. The world then lives through that time as a town's does (`clockEarnedSimulationTime`).
  */
 export function playedClockPolicy(
-  { wait: _over, ...policy }: TimelineClockPolicy,
+  { wait: _over, shared: _closed, ...policy }: TimelineClockPolicy,
   until: bigint,
   waitCommandId?: string,
 ): TimelineClockPolicy {
@@ -472,7 +479,7 @@ export function clockChange(
 /** The clock a fork starts with: nobody plays in one, so where time moves with play it is paused. */
 export function forkedClockPolicy(policy: TimelineClockPolicy): TimelineClockPolicy {
   if (policy.time === undefined) return policy;
-  const { time: _time, wait: _wait, ...own } = policy;
+  const { time: _time, wait: _wait, shared: _shared, ...own } = policy;
   return { ...own, running: false };
 }
 
@@ -594,7 +601,7 @@ export function transitionTimelineClockPolicy(
       ? simulationTime
       : later(simulationTime, worldEarnedSimulationTime(policy, wallTime));
   const pace = paceAfter(policy, command, world, simulationTime, wallTime);
-  const { pace: _pace, slowed: _slowed, ...held } = policy;
+  const { pace: _pace, slowed: _slowed, shared: _closed, ...held } = policy;
   const next: TimelineClockPolicy = {
     ...held,
     version: policy.version + 1n,

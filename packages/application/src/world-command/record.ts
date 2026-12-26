@@ -138,8 +138,17 @@ export function appendControl(
     });
   if (movement) journalMobility(movement.payload);
   hands?.payloads.forEach(journalMobility);
-  for (const event of lifecycle)
+  const jointPersonas = new Set<string>();
+  for (const event of lifecycle) {
     events.push(draftOf(request, event.attribution, event, events.length, lifecycle));
+    if (
+      event.type === "lift.raised" ||
+      event.type === "lift.carried" ||
+      event.type === "lift.set-down"
+    )
+      for (const bearer of event.payload.bearers)
+        if (bearer.kind === "persona") jointPersonas.add(bearer.personaId);
+  }
   // The public receipt must not reveal how many other visitors heard the act.
   const eventCount = events.length;
   const dispatches = lifecycle.length ? worldReactionDispatches(request, events) : undefined;
@@ -175,6 +184,7 @@ export function appendControl(
   const state = live?.state ?? encodePartitionState(after!);
   return {
     outcome: "committed",
+    ...(jointPersonas.size && { jointPersonas: [...jointPersonas] }),
     events,
     ...(clockPolicy === undefined ? {} : { clockPolicy }),
     state,
