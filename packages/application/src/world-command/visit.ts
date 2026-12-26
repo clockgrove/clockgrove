@@ -221,6 +221,7 @@ export function runVisit(
     // An act that carries another takes as long as that one.
     carried?.command ?? request.command,
     family.run(sent, decided),
+    behavior.policy.utility?.work?.turnMs,
   );
 }
 

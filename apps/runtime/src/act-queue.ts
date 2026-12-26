@@ -1,0 +1,66 @@
+import {
+  isClockCommand,
+  isVisitorCommand,
+  VisitorBusyError,
+  visitorActKind,
+  wallMsUntil,
+} from "@clockgrove/application";
+import { TIMED_ACT_KINDS } from "@clockgrove/kernel";
+import { OwnerMailboxError, SPACE_MAILBOX_BOUNDS } from "./mailbox.js";
+
+/** One open burst per player. Allow the hundred simultaneous acts of the harvest journey. */
+const MAX_PENDING = 100;
+
+/** Only the order of still-connected requests lives here. PostgreSQL owns every busy end. */
+export class ActQueue {
+  private readonly players = new Map<string, { tail: Promise<void>; pending: number }>();
+  private readonly wake = new Set<() => void>();
+
+  constructor(private readonly now: () => bigint) {}
+
+  async run<T>(
+    player: string,
+    command: { type: string; payload: unknown },
+    submit: () => Promise<T>,
+  ): Promise<T> {
+    if (!isVisitorCommand(command.type)) {
+      const result = await submit();
+      if (isClockCommand(command.type)) for (const wake of this.wake) wake();
+      return result;
+    }
+    const kind = visitorActKind(command.type, command.payload);
+    if (!TIMED_ACT_KINDS.includes(kind)) return this.atTurn(submit);
+    const lane = this.players.get(player) ?? { tail: Promise.resolve(), pending: 0 };
+    if (lane.pending >= MAX_PENDING)
+      throw new OwnerMailboxError("owner_mailbox_full", SPACE_MAILBOX_BOUNDS.retryAfterSeconds);
+    this.players.set(player, lane);
+    lane.pending++;
+    const result = lane.tail.then(() => this.atTurn(submit));
+    const done = () => {
+      if (--lane.pending === 0) this.players.delete(player);
+    };
+    lane.tail = result.then(done, done);
+    return result;
+  }
+
+  private async atTurn<T>(submit: () => Promise<T>): Promise<T> {
+    for (;;)
+      try {
+        return await submit();
+      } catch (error) {
+        if (!(error instanceof VisitorBusyError)) throw error;
+        // A speed change can move this estimate. Always earn and check the time again.
+        const delay = wallMsUntil(error.policy, error.until, this.now());
+        if (delay > 0n)
+          await new Promise<void>((resolve) => {
+            const wake = () => {
+              clearTimeout(timer);
+              this.wake.delete(wake);
+              resolve();
+            };
+            const timer = setTimeout(wake, Math.min(Number(delay), 2 ** 31 - 1));
+            this.wake.add(wake);
+          });
+      }
+  }
+}

@@ -142,6 +142,7 @@ import {
   type WorldPackLimits,
 } from "@clockgrove/world-pack-sdk";
 import { Agent, type FiberRecoveryContext } from "agents";
+import { ActQueue } from "./act-queue.js";
 import {
   ActivationGateBlockedError,
   type ActorAgentRecovery,
@@ -2898,6 +2899,7 @@ export class SpaceDO extends OwnerAdapter {
   /** Whether this owner knows of all the time still to live through: a new one, or one that failed, asks the record. */
   private playedKnown = false;
   /** Whether this world's time moves with play, which its birth settled; known once `playedKnown` is. */
+  private readonly acts = new ActQueue(() => this.now());
   private movesWithPlay = false;
 
   /**
@@ -3013,122 +3015,125 @@ export class SpaceDO extends OwnerAdapter {
         // Authorization precedes enqueue (§8): a refused request never occupies the lane.
         await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
         if (!input.previewStep) await this.assertTakesActs(input);
-        const entry = requestEntry("command", input.scope, context, input);
-        // A live place's client act goes into a batch: once the act is stepped into the place's
-        // memory its entry lets the next start, so the next act steps while the write is in flight.
-        // It keeps its client slot and deadline, and its answer, and everything that shows it,
-        // waits for the commit.
-        if (!input.previewStep && !input.scope.timelineId.startsWith("branch:")) {
-          const visiting = isVisitorCommand(input.command.type);
-          let played = false;
-          /** The act's answer; `undefined` when time an earlier one took is still to be lived through. */
-          const act = () =>
-            this.admit(
-              entry,
-              input.scope,
-              async (activation, _entry, release) => {
-                // An act ahead of this one in the lane has left its time since this one was admitted.
-                if (visiting && this.played !== undefined) return undefined;
-                this.placeActsInFlight += 1;
-                try {
-                  const generation = await this.claimAlarmGeneration(input.scope);
-                  await this.retainAlarm(input.scope, generation);
-                  const journal = this.placeJournal(input.scope, generation);
-                  if (visiting && !this.playedKnown) {
-                    const before = await this.withOwner((owner) =>
-                      owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
-                    );
-                    if (before.played) {
-                      this.livePlayed(input.scope);
-                      return undefined;
-                    }
-                    this.playedKnown = true;
-                  }
-                  // Where time moves with play, the next act waits until this one's time is known.
-                  const stepped = visiting && this.movesWithPlay ? () => undefined : release;
-                  const place: OwnedPlace = {
-                    journal,
-                    stepped,
-                    meter: (client) => activation.counted(client),
-                  };
-                  const result = await this.withOwner(
-                    (owner) => this.submitPaced(owner, input, context, generation, place),
-                    input,
-                  );
+        return this.acts.run(context.personaId ?? context.principalId, input.command, async () => {
+          const entry = requestEntry("command", input.scope, context, input);
+          // A live place's client act goes into a batch: once the act is stepped into the place's
+          // memory its entry lets the next start, so the next act steps while the write is in flight.
+          // It keeps its client slot and deadline, and its answer, and everything that shows it,
+          // waits for the commit.
+          if (!input.previewStep && !input.scope.timelineId.startsWith("branch:")) {
+            const visiting = isVisitorCommand(input.command.type);
+            let played = false;
+            /** The act's answer; `undefined` when time an earlier one took is still to be lived through. */
+            const act = () =>
+              this.admit(
+                entry,
+                input.scope,
+                async (activation, _entry, release) => {
+                  // An act ahead of this one in the lane has left its time since this one was admitted.
+                  if (visiting && this.played !== undefined) return undefined;
+                  this.placeActsInFlight += 1;
                   try {
-                    const plan = await this.withOwner((owner) =>
-                      this.pacedPlan(owner, input.scope, generation, { journal }),
-                    );
-                    this.hydrated([result]);
-                    // An act that takes no time may still have run due work before it, whose rules now
-                    // fire. Answered sooner, its player's next act would name a revision they move past.
-                    if (visiting && plan.played) {
-                      played = true;
-                      this.livePlayed(input.scope);
-                      return result;
+                    const generation = await this.claimAlarmGeneration(input.scope);
+                    await this.retainAlarm(input.scope, generation);
+                    const journal = this.placeJournal(input.scope, generation);
+                    if (visiting && !this.playedKnown) {
+                      const before = await this.withOwner((owner) =>
+                        owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
+                      );
+                      if (before.played) {
+                        this.livePlayed(input.scope);
+                        return undefined;
+                      }
+                      this.playedKnown = true;
                     }
-                    // A later act (a ResumeWorld, say) may have set its recovery alarm and not yet be in
-                    // the memory this plan read: while one is in flight, this act keeps a recovery wake.
-                    await this.reconcile(
-                      input.scope,
-                      generation,
-                      plan,
-                      false,
-                      () => this.placeActsInFlight > 1,
+                    // Where time moves with play, the next act waits until this one's time is known.
+                    const stepped = visiting && this.movesWithPlay ? () => undefined : release;
+                    const place: OwnedPlace = {
+                      journal,
+                      stepped,
+                      meter: (client) => activation.counted(client),
+                    };
+                    const result = await this.withOwner(
+                      (owner) => this.submitPaced(owner, input, context, generation, place),
+                      input,
                     );
-                  } catch (error) {
-                    // The act is committed, and the place handed over since: the clock is the new
-                    // owner's, and the answer still this one's.
-                    if (!(await this.handedOn())) throw error;
+                    try {
+                      const plan = await this.withOwner((owner) =>
+                        this.pacedPlan(owner, input.scope, generation, { journal }),
+                      );
+                      this.hydrated([result]);
+                      // An act that takes no time may still have run due work before it, whose rules now
+                      // fire. Answered sooner, its player's next act would name a revision they move past.
+                      if (visiting && plan.played) {
+                        played = true;
+                        this.livePlayed(input.scope);
+                        return result;
+                      }
+                      // A later act (a ResumeWorld, say) may have set its recovery alarm and not yet be in
+                      // the memory this plan read: while one is in flight, this act keeps a recovery wake.
+                      await this.reconcile(
+                        input.scope,
+                        generation,
+                        plan,
+                        false,
+                        () => this.placeActsInFlight > 1,
+                      );
+                    } catch (error) {
+                      // The act is committed, and the place handed over since: the clock is the new
+                      // owner's, and the answer still this one's.
+                      if (!(await this.handedOn())) throw error;
+                    }
+                    return result;
+                  } finally {
+                    this.placeActsInFlight -= 1;
                   }
-                  return result;
-                } finally {
-                  this.placeActsInFlight -= 1;
-                }
-              },
-              true,
+                },
+                true,
+              );
+            let answered: Awaited<ReturnType<typeof act>>;
+            do {
+              // What an earlier act of theirs left to live through comes before the next.
+              if (visiting) await this.lived();
+              answered = await act();
+            } while (answered === undefined);
+            if (played) await this.lived();
+            const { value } = answered;
+            if (input.command.type !== VISITOR_WAIT || value.status !== "committed")
+              return answered;
+            // Read from the record, so the same wait asked again answers the same after any later act.
+            const waited = await this.withOwner((owner) =>
+              owner.waited(input.scope, answered.commandId),
             );
-          let answered: Awaited<ReturnType<typeof act>>;
-          do {
-            // What an earlier act of theirs left to live through comes before the next.
-            if (visiting) await this.lived();
-            answered = await act();
-          } while (answered === undefined);
-          if (played) await this.lived();
-          const { value } = answered;
-          if (input.command.type !== VISITOR_WAIT || value.status !== "committed") return answered;
-          // Read from the record, so the same wait asked again answers the same after any later act.
-          const waited = await this.withOwner((owner) =>
-            owner.waited(input.scope, answered.commandId),
-          );
-          return waited ? { ...answered, value: { ...value, waited } } : answered;
-        }
-        // A preview or a branch's act: neither lives in the place's memory.
-        const result = await this.admit(entry, input.scope, async () => {
-          const generation = await this.claimAlarmGeneration(input.scope);
-          await this.retainAlarm(input.scope, generation);
-          const [result, plan] = await this.withOwner(async (owner) => {
-            const result = input.previewStep
-              ? await owner.submitPreview(
-                  input,
-                  context,
-                  previewArtifactStores(this.environment),
-                  ruleExecutionEnabled(this.environment),
-                  () => this.now(),
-                  generation,
-                )
-              : await this.submitPaced(owner, input, context, generation);
-            const plan = input.previewStep
-              ? await owner.clockAlarmPlan(input.scope, this.now(), generation)
-              : await this.pacedPlan(owner, input.scope, generation);
-            return [result, plan] as const;
-          }, input);
-          this.hydrated([result]);
-          await this.reconcile(input.scope, generation, plan);
+            return waited ? { ...answered, value: { ...value, waited } } : answered;
+          }
+          // A preview or a branch's act: neither lives in the place's memory.
+          const result = await this.admit(entry, input.scope, async () => {
+            const generation = await this.claimAlarmGeneration(input.scope);
+            await this.retainAlarm(input.scope, generation);
+            const [result, plan] = await this.withOwner(async (owner) => {
+              const result = input.previewStep
+                ? await owner.submitPreview(
+                    input,
+                    context,
+                    previewArtifactStores(this.environment),
+                    ruleExecutionEnabled(this.environment),
+                    () => this.now(),
+                    generation,
+                  )
+                : await this.submitPaced(owner, input, context, generation);
+              const plan = input.previewStep
+                ? await owner.clockAlarmPlan(input.scope, this.now(), generation)
+                : await this.pacedPlan(owner, input.scope, generation);
+              return [result, plan] as const;
+            }, input);
+            this.hydrated([result]);
+            await this.reconcile(input.scope, generation, plan);
+            return result;
+          });
+          if (input.previewStep) await this.settledRules();
           return result;
         });
-        if (input.previewStep) await this.settledRules();
-        return result;
       });
     });
   }
