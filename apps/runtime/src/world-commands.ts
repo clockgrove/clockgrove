@@ -3194,7 +3194,7 @@ export class PostgreSqlCommandOwner {
             ? { ...plan, policyVersion: earliest.policyVersion }
             : earliest,
         );
-    const owner = await this.reader.clockOwner(scope, ownerGeneration);
+    const owner = await this.reader.clockOwner(scope, ownerGeneration, undefined, undefined, true);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
     read?.(owner);
     return alarmPlanOf(owner, wallTime);

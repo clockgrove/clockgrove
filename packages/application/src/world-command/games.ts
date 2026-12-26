@@ -251,7 +251,7 @@ export function withGames(
     {
       time,
       ...(gameMoves && { moves: gameMoves }),
-      ...(wallTime && { wallTime }),
+      ...(wallTime && (act.clockPolicy ?? locked.clockPolicy)?.running !== false && { wallTime }),
       present: (who) => {
         const visitor = body(who);
         return visitor !== undefined && isPlaced(visitor) && !visitor.steppedOut;

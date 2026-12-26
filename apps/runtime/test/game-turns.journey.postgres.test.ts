@@ -69,7 +69,10 @@ it("closes an unattended round at its deadline and earns its length once", async
     FROM clockgrove.events WHERE world_id='${worldId}' AND payload#>>'{fact,action}'='game-turn'`);
   expect(await phases()).toBe("orders");
   await expect.poll(phases, { timeout: 15000, interval: 200 }).toBe("orders,talk");
-  expect(Date.now()).toBeGreaterThanOrEqual(Number(opened.deadline));
+  const closed =
+    await sql(`SELECT floor(extract(epoch FROM recorded_at)*1000) FROM clockgrove.events
+    WHERE world_id='${worldId}' AND payload#>>'{fact,turn,phase}'='talk'`);
+  expect(BigInt(closed)).toBeGreaterThanOrEqual(BigInt(opened.deadline));
   await expect.poll(now).toBe(String(before + 60000n));
   expect(await turn()).toMatchObject({ id: "talk" });
   expect(

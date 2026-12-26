@@ -131,14 +131,15 @@ export class PostgreSqlWorldOwnerReader {
 
   /**
    * One short transaction for alarm planning and an advance: the autonomous principal, then under
-   * it the clock row, fenced by `ownerGeneration`, and the next deadline through the due index. No
-   * state document or schedule queue is read. `undefined` without a ready clock principal.
+   * it the clock row, fenced by `ownerGeneration`, and the next deadline through the due index. Only
+   * alarm planning also reads the earliest wall deadline from the game header. `undefined` without a ready clock principal.
    */
   clockOwner(
     scope: RuntimeAuthorizationScope,
     ownerGeneration?: bigint,
     rules?: { readonly executionEnabled: boolean },
     correlationId?: RuntimeAuthorizationContext["correlationId"],
+    planningAlarm = false,
   ): Promise<ClockOwnerState | undefined> {
     return withClientTransaction(this.client, {}, async () => {
       if (correlationId !== undefined)
@@ -154,11 +155,7 @@ export class PostgreSqlWorldOwnerReader {
         `SELECT head.partition_id, head.space_id, stream.stream_id,
                 head.routing_epoch::text AS routing_epoch,
                 state.simulation_time::text AS simulation_time,
-                CASE WHEN timeline.kind <> 'branch' THEN (
-                  SELECT min((deadline #>> '{}')::bigint)::text FROM jsonb_path_query(state.document,
-                    'strict $[1][*] ? (@[0] == "header")[1][1][*] ? (@[0] == "state")[1][1][*] ? (@[0] == "games")[1][1][*] ? (@[0] == "open")[1][1][*][1][*] ? (@[0] == "turn")[1][1][*] ? (@[0] == "deadline")[1][1]'
-                  ) deadlines(deadline)
-                ) END AS game_deadline,
+                ${planningAlarm ? GAME_DEADLINE_SQL : ""}
                 state.revision::text AS revision,
                 greatest(state.clock_admitted_horizon, state.simulation_time)::text AS horizon,
                 state.clock_owner_generation::text AS generation,
@@ -208,7 +205,7 @@ export class PostgreSqlWorldOwnerReader {
       const nextDueAt = row.next_due_at;
       return {
         ...routeOf(row),
-        gameDeadline: typeof row.game_deadline === "string" ? BigInt(row.game_deadline) : null,
+        ...(typeof row.game_deadline === "string" && { gameDeadline: BigInt(row.game_deadline) }),
         authorization,
         ...(typeof row.unsettled_rule_head === "string"
           ? { unsettledRuleHead: BigInt(row.unsettled_rule_head) }
@@ -678,3 +675,15 @@ export class PostgreSqlWorldOwnerReader {
     });
   }
 }
+
+// Project just the earliest wall deadline from header.state.games.open[*].turn.
+// Other clock reads stay on the clock row and the indexed simulation schedule.
+const GAME_DEADLINE_SQL = `CASE WHEN timeline.kind <> 'branch' THEN (
+  SELECT min((deadline #>> '{}')::bigint)::text FROM jsonb_path_query(state.document,
+    'strict $[1][*] ? (@[0] == "header")[1][1][*]
+      ? (@[0] == "state")[1][1][*]
+      ? (@[0] == "games")[1][1][*]
+      ? (@[0] == "open")[1][1][*][1][*] ? (@[0] == "turn")[1][1][*]
+      ? (@[0] == "deadline")[1][1]'
+  ) deadlines(deadline)
+) END AS game_deadline,`;
