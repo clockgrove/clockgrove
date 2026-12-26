@@ -249,7 +249,9 @@ export function withGames(
   let earned = 0;
   const body = (who: GamePerson) => bodies.find((one) => samePerson(one, who));
   const choices =
-    (model || locked.characterAnswers) && basis
+    (model || locked.characterAnswers) &&
+    basis &&
+    policy.games.some((game) => game.turns?.characters)
       ? characterChoices(request.command.commandId, basis, model, locked.characterAnswers)
       : undefined;
   const settled = settleGames(

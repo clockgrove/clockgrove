@@ -60,8 +60,15 @@ it("waits for the player before the pilot agrees by fallback", async ({ onTestFi
   const opened = await game();
   expect(opened.turn).toMatchObject({ id: "orders", player: { you: true } });
   expect(await replies()).toBe("game-join");
+  await call("shared_carry", { token, act: "pickup", thingId: "beacon.hammer" });
+  expect((await game()).turn).toMatchObject({ id: "orders", acts: 1, player: { you: true } });
+  expect(await replies()).toBe("game-join");
   await call("shared_commons", { token, kind: "game-pass", gameId: opened.id });
   expect(await replies()).toBe("game-join,game-agree,game-pass,game-turn");
+  expect(
+    await sql(`SELECT count(*) FROM clockgrove.command_receipts
+    WHERE world_id='${worldId}' AND referee_answer ? 'gameCharacters'`),
+  ).toBe("1");
   const after = await game();
   expect(after.turn.id).toBe("talk");
   expect(after.players[1]).toMatchObject({ agrees: true, you: false });
