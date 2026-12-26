@@ -4,7 +4,7 @@ const toolId = "beacon.axe-01";
 const targetId = "beacon.chair";
 export const words: FamilyWords = {
   world: "lighthouse",
-  order: 55,
+  order: 56,
   facts: [
     { subject: toolId, fact: "mass", value: 1200 },
     { subject: toolId, fact: "material", value: "iron" },
