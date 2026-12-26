@@ -10,7 +10,7 @@ import { thingsScope } from "../scopes.js";
 import type { WorldActs } from "./acts.js";
 import { passAmountPath } from "./amount-rules.js";
 import { shopPrice } from "./prices.js";
-import { active, heldBy } from "./things.js";
+import { active, heldBy, samePose } from "./things.js";
 import { transferAvailablePath, transferBatchPath } from "./transfers.js";
 
 type Pay = ContainmentPayload<"shop.pay">;
@@ -34,7 +34,7 @@ function payment(
     !active(payee) ||
     payee.movement?.status === "active" ||
     payee.spaceId !== payer.spaceId ||
-    payee.locationId !== payer.locationId
+    payee.locationId !== payer.locationId || (payer.locationId===undefined && !samePose(payer,payee))
   )
     return "payload.payeeId";
 
@@ -56,7 +56,7 @@ function payment(
       const pile = find(id);
       if (
         !pile ||
-        !active(pile) ||
+        !active(pile) || pile.spaceId!==payer?.spaceId ||
         pile.useCondition?.consumed ||
         pile.needs ||
         state.ecology?.plants.some((row) => row.objectId === id)
@@ -73,7 +73,7 @@ function payment(
           id === fromObjectId &&
           !pile.containment?.containerId &&
           pile.spaceId === payee?.spaceId &&
-          pile.locationId === payee?.locationId
+          pile.locationId === payee?.locationId && (pile.locationId!==undefined || (payee && samePose(pile,payee)))
         )
       )
         return undefined;
