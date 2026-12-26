@@ -139,7 +139,7 @@ kind in their game's `question`. The rules use the first matching event in the h
 - A semantic world event takes `role` (`actor` or `target`) with `person` for a character or `thing` for another entity.
 
 Send `visitor.commons` with action `{kind:"game-account", gameId, answers:[{answer, citation}]}`.
-Supply the world id and the notebook entry's event id for each claim in order. Cite the event
+Supply the person, thing or place id and the notebook entry's event id for each claim in order. Cite the event
 itself or one of up to 32 recorded causes. The limits bound notebook reads and causal walks per act.
 
 Each player still playing confirms the same list. Changing it replaces the proposal. At least one

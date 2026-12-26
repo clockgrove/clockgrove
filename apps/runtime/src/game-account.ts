@@ -54,7 +54,9 @@ export async function readAccountEvidence(
   const head = stored.coveredHeadSequence;
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const ids = answers.map((one) => one.citation);
-  const positions = await eventPlaces(client, authorization, place, ids, 0n);
+  const positions = policy?.notebook
+    ? await eventPlaces(client, authorization, place, ids, 0n)
+    : [];
   const learned = new Set<string>();
   for (const [id, sequence] of positions) {
     if (learned.has(id) || sequence > head) continue;
