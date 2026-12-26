@@ -91,3 +91,36 @@ export function afterSearch(state:WorldState,last:Pursuit,map:CarryingMap|undefi
  const body=state.visitors?.find(body=>body.personaId===last.personaId && body.spaceId);
  return notice(state,map,actor,{cause:last.cause,personaId:last.personaId,spaceId:body?.spaceId??undefined,coverId:body?.coverId},pace,last,true,perception)!;
 }
+
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { goingAlong } from "../visitor/characters.js";
+import { routes } from "../visitor/routes.js";
+import { characterRooms } from "./character.js";
+import type { WorldContext, WorldKernelInput } from "./input.js";
+import { executeWorldKernel } from "./nested.js";
+
+/** A search knows only the last observed room. Check the actual way and load again at every stride. */
+export function searchMove(context:WorldContext,state:WorldState,schedules:WorldKernelInput["schedules"],last:Pursuit,mover:string|undefined){
+ const {input,command}=context;
+ const map=input.search?.map;
+ const actor=state.entities.find(thing=>thing.objectId===last.objectId);
+ if(!map || !isCharacter(actor) || actor.objectId===mover) return;
+ if(actor.spaceId===last.spaceId) return [];
+ const rooms=characterRooms(map,map.spaceDefinitions.flatMap(({id,frame})=>frame?[{id,frame}]:[]),state);
+ const ways=new Map(rooms.map(({id,exits})=>[id,{exits:exits.map(to=>({name:to,to}))}]));
+ const first=routes(ways,actor.spaceId,ways.size).get(last.spaceId)?.exit;
+ if(!first) return;
+ const toSpaceId=decodeOpaqueId(first,"SpaceId");
+ const along=goingAlong(map,{state,possessions:visitorsOf(state).held()},actor,toSpaceId);
+ if(!along) return;
+ const {continuation:_continuation,...base}=input;
+ const attribution={...input.attribution,effectiveActorId:actor.objectId};
+ const {authorityDecisionId:_decision,...intent}=attribution;
+ const nested=executeWorldKernel({
+ ...base,rooms,along,byCharacter:true,attribution,schedules,
+ simulationTime:state.simulationTime,
+ partition:{...input.partition,state,revision:state.revision},
+ input:{kind:"command",command:{...command,attribution:intent,simulationTime:state.simulationTime,expected:{partitionRevision:state.revision},type:"character.go",payload:{schemaVersion:1,toSpaceId,reason:"Following a trail."}}}
+ } as unknown as WorldKernelInput);
+ return nested.ok?nested.result.events:undefined;
+}

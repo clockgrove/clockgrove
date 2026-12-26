@@ -87,8 +87,7 @@ export async function runWorldCommand(
         })
       : undefined;
   const goes = behavior !== undefined && actsAmongPeople(command.type);
-  const spaces = goes ? await ports.behavior.spacesFor?.() : undefined;
-  const facts = goes ? await ports.behavior.visitorFactsFor?.() : undefined;
+
   const worldScope = {
     tenantId: command.target.tenantId,
     worldId: command.target.worldId,
@@ -101,6 +100,9 @@ export async function runWorldCommand(
       ? await ports.behavior.visitorPolicyFor?.()
       : undefined);
   const placementPolicy = visit === undefined && behavior !== undefined ? installed : undefined;
+  const hunts=placementPolicy?.entities.some(item=>item.pursuitMs);
+  const spaces = goes || hunts ? ports.visitors?.spaceDefinitions ?? await ports.behavior.spacesFor?.() : undefined;
+  const facts = goes || hunts ? ports.visitors?.facts ?? await ports.behavior.visitorFactsFor?.() : undefined;
   const games = visit || behavior || installed?.games?.length ? installed : undefined;
   // A control of the clock or the rules is an event of the world too, and may start a game or end
   // one. It reads no pack, so its step asks for the games of a world that has any.
@@ -298,6 +300,7 @@ export async function runWorldCommand(
             : undefined,
           placementPolicy,
           pickFor(locked),
+          hunts && spaces ? {...placementPolicy!,spaceDefinitions:spaces,...(facts&&{facts})}:undefined,
         );
         const append = settled(
           equipped ? withStanding(journalRequest, locked, step, behavior, equipped, began) : step,
