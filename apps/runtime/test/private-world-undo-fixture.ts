@@ -87,9 +87,9 @@ export function undoing(
       type: string,
       payload: object = {},
       status = "committed",
+      commandId: string = crypto.randomUUID(),
     ) {
       const { spaceId: _space, ...target } = scope as typeof world.scope;
-      const commandId = crypto.randomUUID();
       const [epoch = "", membership] = (
         await sql(`SELECT concat_ws(' ', min(routing_epoch), (SELECT min(membership_id) FROM clockgrove.world_memberships
             WHERE world_id = '${target.worldId}' AND persona_id = '${who.personaId}'))

@@ -54,6 +54,7 @@ import {
   RefereePrepared,
   readsPossessions,
   recordMetric,
+  standingIn,
   stateRowChanges,
   UtilityPrepared,
   undoActionOf,
@@ -66,6 +67,7 @@ import {
   decodeBeliefRevised,
   decodeEpisodeRecorded,
   isAuthoringCommandType,
+  type SpaceId,
 } from "@clockgrove/contracts";
 import { nextStepAt, passesOrder } from "./place-deadline.js";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
@@ -182,6 +184,24 @@ export const DECLARES_GAMES_SQL = `EXISTS (
    WHERE installed.tenant_id = $1 AND installed.world_id = $2 AND resource.resource_kind = 'policies'
      AND convert_from(resource.content, 'UTF8')::jsonb->>'type' = 'clockgrove.visitor-policy'
      AND convert_from(resource.content, 'UTF8')::jsonb?| ARRAY['games','holdings'])`;
+
+/** Where a visitor stands before an undo they ask for or agree to; `undefined` for one who is not here. */
+async function standsNow(
+  client: PostgreSqlClient,
+  key: Parameters<typeof readPendingSchedules>[1],
+  aggregate: unknown,
+  caller: PlaceCaller,
+): Promise<{ readonly anchor: SpaceId | null } | undefined> {
+  const { state } = decodeLockedPartitionState(
+    aggregate,
+    await readPendingSchedules(client, key),
+    await readContinuation(client, key),
+  ).document;
+  const body = visitorsOf(state).body(caller);
+  const anchor = body?.steppedOut?.returnTo ?? standingIn(body);
+  // The dead stand nowhere, and may take back what killed them.
+  return anchor === null && !body?.needs?.diedBy ? undefined : { anchor };
+}
 
 /**
  * Decodes the locked aggregate `begin_command` returned, with its schedule rows and continuation, and
@@ -596,7 +616,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           revision: BigInt(text(record(opened.aggregate, "partition state"), "revision")),
           clock: await readTimelineClockPolicy(this.client, key),
         };
-        const back = undo && left && (await takeBack(this.client, undo, left));
+        // Whoever asks or agrees does so from where they stand now, though the world it goes back to may
+        // not have them in it yet. One who is not here takes nothing back, and is refused as in any act.
+        const asker =
+          undo && caller && (await standsNow(this.client, key, opened.aggregate, caller));
+        const back = undo && left && asker && (await takeBack(this.client, undo, left));
         const aggregate = back?.aggregate ?? opened.aggregate;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
@@ -812,6 +836,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   ? { live: new LivePartition(locked.document) }
                   : {}),
                 ...visiting,
+                // One who came in after the point is not in the world it went back to, and agreed from here.
+                ...(back?.aggregate !== undefined && {
+                  visitorAnchor: visiting.visitorAnchor ?? asker?.anchor ?? null,
+                }),
                 ...admitted,
                 ...(physicalBranch ? { physicalBranch: true } : {}),
                 ...(changesetId !== undefined
@@ -845,6 +873,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               throw error;
             return error;
           }
+          // The journal went back in this transaction, so an undo that is not recorded must not stand.
+          if (back?.aggregate !== undefined && stepped.outcome !== "committed")
+            throw new Error("an undo was refused after the world went back");
           unshown = unshownCommit(request, stepped, locked);
           learnedFailure ??= stepped.learnedReadFailure;
           idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;

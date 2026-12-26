@@ -19,6 +19,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   type AccountEvidence,
+  type EngineKept,
   type GameTable,
   type HoldingFact,
   MAX_SCRIPTED_ENTRIES,
@@ -127,6 +128,7 @@ export type TakenBack =
       readonly players: readonly string[];
       /** What the acts taken back did to the world's games, as recorded. */
       readonly facts: readonly unknown[];
+      readonly engine: EngineKept;
     };
 
 /** The partition state `begin` locked for this command, decoded and verified. */

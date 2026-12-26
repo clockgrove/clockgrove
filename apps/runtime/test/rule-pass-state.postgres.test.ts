@@ -2,7 +2,8 @@
 // test-seconds: 10
 // test-claim: Each post-commit rule pass starts from the state the owner's last pass reached, so a
 //   day's passes read that day's events, not the history, and replays when another writer moved the
-//   cursor past that state. A pass over a world without rules keeps following the world.
+//   cursor past that state. A pass over a world without rules keeps following the world, and one goes on
+//   past whatever an undo took back.
 
 import {
   JOURNAL_EVENT_REGISTRY,
@@ -147,6 +148,15 @@ it.skipIf(parent)("starts each rule pass from the state the last one reached", a
     await passes(bare);
     expect(reached.state!.coveredSequence).toBe(bare);
     expect(reached.state!.state).toEqual(await replayed(bare, reached.state!.packHash));
+    // An undo may take back more than a pass reads at once: the cursor goes on past it.
+    const beyond = bare + 2_500n;
+    await owner.sql(`INSERT INTO clockgrove.undo_lines (tenant_id, world_id, timeline_id)
+        VALUES ('${scope.tenantId}', '${scope.worldId}', '${scope.timelineId}');
+      INSERT INTO clockgrove.taken_back (tenant_id, world_id, timeline_id, partition_id, after_sequence, through_sequence)
+        VALUES ('${scope.tenantId}', '${scope.worldId}', '${scope.timelineId}', '${partitionId}', ${bare}, ${beyond});
+      UPDATE clockgrove.timeline_partitions SET head_sequence = ${beyond} WHERE partition_id = '${partitionId}'`);
+    await passes(beyond);
+    expect(await cursor()).toBe(beyond);
     // Each day's passes read the day's events plus the same fixed rows, whatever the history.
     expect(new Set(pastOwnEvents).size).toBe(1);
     expect(afterOtherWriter).toBeGreaterThan(pastOwnEvents[0]!);

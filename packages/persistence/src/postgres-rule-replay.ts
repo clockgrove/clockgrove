@@ -23,7 +23,7 @@ import {
   decodeRuleFiringId,
   resolveEventType,
 } from "@clockgrove/contracts";
-import { decodeStretch, TAKEN_BACK_SQL } from "./postgres-journal-range.js";
+import { decodeStretches, PARTITION_STRETCHES } from "./postgres-journal-range.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 // What a visitor senses or holds unseen is their own evidence: `evidenceCrosses` says which is given.
@@ -91,24 +91,24 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
     if (from < 1n || (range.to !== undefined && range.to < from))
       throw new RangeError("invalid physical replay range");
     return withClientTransaction(this.client, { authorization: this.authorization }, async () => {
+      // One statement, so that the stretches are of the same moment as the events.
       const result = await this.client.query(
-        `SELECT * FROM clockgrove.${PROJECTIONS[this.reads]}($1,$2,$3,$4,$5,$6)`,
+        `SELECT NULL AS head, NULL AS entry, ${PARTITION_STRETCHES} AS gone
+         UNION ALL
+         SELECT read.head, read.entry, NULL
+           FROM clockgrove.${PROJECTIONS[this.reads]}($1,$4,$2,$3,$5,$6) AS read`,
         [
           scope.tenantId,
-          this.worldId,
           scope.timelineId,
           scope.partitionId,
+          this.worldId,
           String(from),
           range.to === undefined ? null : String(range.to),
         ],
       );
-      const gone = await this.client.query(TAKEN_BACK_SQL, [
-        scope.tenantId,
-        scope.timelineId,
-        scope.partitionId,
-      ]);
-      const takenBack = gone.rows.map(decodeStretch);
-      const rows = result.rows as Array<{ head: string; entry: unknown }>;
+      const read = result.rows as Array<{ head: string; entry: unknown; gone: unknown }>;
+      const takenBack = decodeStretches(read.find(({ gone }) => gone !== null)?.gone);
+      const rows = read.filter(({ gone }) => gone === null);
       const head = BigInt(rows[0]?.head ?? "0");
       const last = range.to === undefined || range.to > head ? head : range.to;
       let expected = nextInPlay(from, takenBack);

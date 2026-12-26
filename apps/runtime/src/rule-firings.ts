@@ -382,11 +382,12 @@ export async function recordCommittedRuleFirings(
     const first = command[0] ?? page[0];
     const run = page.findIndex((event) => event.commandId !== first?.commandId);
     command.push(...(run === -1 ? page : page.slice(0, run)));
-    if (run !== -1 || page.length === 0) break;
+    // An empty page is a range that an undo took back: the next command is past it.
+    if (run !== -1) break;
   }
   const head = command[0];
   const commandId = emptyChunk?.nextCommandId ?? head?.commandId;
-  const through = command.at(-1)?.partitionSequence ?? covered;
+  const through = command.at(-1)?.partitionSequence ?? (emptyChunk ? covered : to);
   if (commandId === undefined) {
     if (through === covered) return { continue: false };
     const moved = await store.record(authorization, scope, cursor, through, carry, []);

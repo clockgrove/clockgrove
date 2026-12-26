@@ -81,6 +81,8 @@ export interface GameDeclaration {
 const personKey = ({ principalId, worldMembershipId, personaId }: GamePerson): string =>
   JSON.stringify([personaId, worldMembershipId, principalId]);
 
+const keptKey = (one: KeptGamePoints) => JSON.stringify([one.game, personKey(one), one.points]);
+
 export interface GameSeat extends GamePerson {}
 
 export interface GamePlayer extends GameSeat {
@@ -142,8 +144,17 @@ export interface GamesState {
   readonly tables: readonly GameTable[];
   /** A table still running was dropped from `tables`: one that is not there may be in the journal. */
   readonly forgotten?: true;
+  /** Points an undo kept whose game it took back: their player has them again in the next one they play. */
+  readonly kept?: readonly KeptGamePoints[];
   /** The game whose ending stopped this world. */
   readonly over?: string;
+}
+
+/** Points of a declared game that stay with their player though the game went back. */
+export interface KeptGamePoints extends GamePerson {
+  readonly game: string;
+  readonly points: string;
+  readonly worth: number;
 }
 
 // biome-ignore lint/suspicious/noEmptyInterface: filled by option files.
@@ -258,6 +269,14 @@ const gamesSchema = z.strictObject({
   ),
   tables: distinct(tableSchema, GAME_TABLES_KEPT, ({ key }) => key),
   forgotten: z.literal(true).optional(),
+  kept: distinct(
+    z.strictObject({ ...personFields, game: id, points: id, worth: points }),
+    // Each player's points of each game this world's packs ever declared.
+    Number.MAX_SAFE_INTEGER,
+    keptKey,
+  )
+    .min(1)
+    .optional(),
   over: id.optional(),
 });
 
@@ -361,6 +380,25 @@ function player(person: GameSeat, time: bigint): GamePlayer {
   };
 }
 
+/** The players who come into a game of `game`, with what an undo kept for them, and what it still keeps. */
+function takeKept(games: GamesState, game: string, players: readonly GamePlayer[]) {
+  const due = (one: KeptGamePoints) =>
+    one.game === game && players.some((player) => samePerson(player, one));
+  const { kept = [], ...rest } = games;
+  const left = kept.filter((one) => !due(one));
+  return {
+    rest: { ...rest, ...(left.length > 0 && { kept: left }) },
+    players: players.map((player) => {
+      const theirs = kept.filter((one) => due(one) && samePerson(player, one));
+      return {
+        ...player,
+        score: theirs.reduce((sum, { worth }) => sum + worth, player.score),
+        awarded: [...player.awarded, ...theirs.map(({ points }) => points)],
+      };
+    }),
+  };
+}
+
 function refuse(field: string, message: string): never {
   throw new DomainValidationError(`fact.${field}`, message);
 }
@@ -375,8 +413,13 @@ export function applyGameFact(
     if (games.open.some(({ gameId }) => gameId === fact.gameId)) refuse("gameId", "already open");
     if (!validSeats(fact)) refuse("players", "invalid starting seats");
     const before = games.started.find(({ game }) => game === fact.game)?.count ?? 0;
+    const { rest, players } = takeKept(
+      games,
+      fact.game,
+      fact.players.map((seat) => player(seat, time)),
+    );
     return {
-      ...games,
+      ...rest,
       started: [
         ...games.started.filter(({ game }) => game !== fact.game),
         { game: fact.game, count: before + 1 },
@@ -389,7 +432,7 @@ export function applyGameFact(
           ...(fact.begins && { since: time }),
           ...(fact.from !== undefined && { from: BigInt(fact.from) }),
           ...gameStarted(fact),
-          players: fact.players.map((seat) => player(seat, time)),
+          players,
           invited: [],
         },
       ],
@@ -416,10 +459,11 @@ export function applyGameFact(
       ...(stops && { over: fact.gameId }),
     };
   }
-  const changed = (next: Partial<OpenGame>): GamesState => ({
-    ...games,
-    open: games.open.map((one) => (one === open ? { ...open, ...next } : one)),
+  const changedIn = (held: GamesState, next: Partial<OpenGame>): GamesState => ({
+    ...held,
+    open: held.open.map((one) => (one === open ? { ...open, ...next } : one)),
   });
+  const changed = (next: Partial<OpenGame>) => changedIn(games, next);
   if (fact.action === "game-join") {
     if (open.players.some((one) => samePerson(one, fact)))
       refuse("personaId", "already in the game");
@@ -432,8 +476,9 @@ export function applyGameFact(
         !open.invited.some((one) => samePerson(one, fact) && one.sideId === fact.sideId))
     )
       return refuse("sideId", "no invited seat");
-    return changed({
-      players: [...open.players, player(fact, time)],
+    const { rest, players } = takeKept(games, open.game, [player(fact, time)]);
+    return changedIn(rest, {
+      players: [...open.players, ...players],
       invited: open.invited.filter(
         (one) =>
           !samePerson(one, fact) &&
@@ -507,10 +552,16 @@ export function applyGameFact(
 }
 
 /** Points an undo leaves with their player, recorded with it. */
-export interface KeptPoints extends GamePerson {
+export interface KeptPoints extends KeptGamePoints {
+  /** The game they were given in, which the undo may have taken back. */
   readonly gameId: string;
-  readonly points: string;
-  readonly worth: number;
+}
+
+/** What the engine had spent and sent since the act, which no undo gets back. */
+export interface EngineKept {
+  readonly modelCalls: number;
+  /** What characters had sent or done outside the world. */
+  readonly sent: number;
 }
 
 /** What the journal keeps of an undo: how many acts, whose, and what stays. */
@@ -519,13 +570,15 @@ export interface UndoneFact {
   readonly acts: number;
   readonly players: readonly string[];
   readonly kept: readonly KeptPoints[];
+  readonly engine: EngineKept;
 }
 
 const undoneSchema = z.strictObject({
   action: z.literal("undone"),
   acts: count,
   players: z.array(id),
-  kept: z.array(z.strictObject({ ...person, points: id, worth: points })),
+  kept: z.array(z.strictObject({ ...person, game: id, points: id, worth: points })),
+  engine: z.strictObject({ modelCalls: count, sent: count }),
 });
 
 /** The fact a recorded value is, or `undefined` when it is not an undo's. */
@@ -534,42 +587,61 @@ export function undoneFactOf(value: unknown): UndoneFact | undefined {
   return parsed.success ? parsed.data : undefined;
 }
 
-/** The points of `facts`, taken back, that the pack keeps through an undo and `restored` has a place for. */
+/** The points of `facts`, taken back, that the pack keeps through an undo and `restored` does not hold. */
 export function keptThroughUndo(
   declared: readonly GameDeclaration[] | undefined,
   restored: GamesState | undefined,
   facts: readonly unknown[],
 ): readonly KeptPoints[] {
   const kept = new Map<string, KeptPoints>();
+  const games = new Map(restored?.open.map(({ gameId, game }) => [gameId, game]));
   for (const value of facts) {
     const fact = gameFactOf(value);
-    const found =
+    if (fact?.action === "game-start") games.set(fact.gameId, fact.game);
+    const game = fact && games.get(fact.gameId);
+    const found: readonly KeptPoints[] =
       fact?.action === "game-points"
-        ? [{ ...personOf(fact), gameId: fact.gameId, points: fact.points, worth: fact.worth }]
+        ? game === undefined
+          ? []
+          : [
+              {
+                ...personOf(fact),
+                gameId: fact.gameId,
+                game,
+                points: fact.points,
+                worth: fact.worth,
+              },
+            ]
         : (undoneFactOf(value)?.kept ?? []);
     for (const one of found) {
-      const open = restored?.open.find(({ gameId }) => gameId === one.gameId);
-      const player = open?.players.find((other) => samePerson(other, one));
       const point = declared
-        ?.find((game) => game.id === open?.game)
-        ?.score?.points.find((each) => each.id === one.points);
-      if (
-        point?.undo === "kept" &&
-        player?.status === "playing" &&
-        !player.awarded.includes(one.points)
-      )
-        kept.set(JSON.stringify([one.gameId, personKey(one), one.points]), one);
+        ?.find(({ id }) => id === one.game)
+        ?.score?.points.find(({ id }) => id === one.points);
+      if (point?.undo !== "kept") continue;
+      const player = playingIn(restored, one);
+      if (player) {
+        if (!player.awarded.includes(one.points)) kept.set(`${one.gameId}/${keptKey(one)}`, one);
+      } else if (!restored?.kept?.some((other) => keptKey(other) === keptKey(one)))
+        kept.set(keptKey(one), one);
     }
   }
   return [...kept.values()];
 }
 
-/** The state with the points an undo kept. */
+/** The player who still plays the game that `kept` points were given in. */
+const playingIn = (games: GamesState | undefined, kept: KeptPoints) =>
+  games?.open
+    .find(({ gameId }) => gameId === kept.gameId)
+    ?.players.find((one) => samePerson(one, kept) && one.status === "playing");
+
+/** The state with the points an undo kept: in the game they were given in, or for the next one. */
 export function applyKeptPoints(state: WorldState, kept: readonly KeptPoints[]): WorldState {
   if (!kept.length) return state;
-  const games = kept.reduce<GamesState | undefined>(
-    (held, one) => applyGameFact(held, { action: "game-points", ...one }, state.simulationTime),
-    state.games,
-  );
-  return { ...state, ...(games && { games }) };
+  const games = kept.reduce<GamesState>((held, { game, ...one }) => {
+    if (playingIn(held, { game, ...one }))
+      return applyGameFact(held, { action: "game-points", ...one }, state.simulationTime);
+    const { gameId: _gone, ...points } = one;
+    return { ...held, kept: [...(held.kept ?? []), { ...points, game }] };
+  }, state.games ?? NO_GAMES);
+  return { ...state, games };
 }

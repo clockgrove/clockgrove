@@ -10,6 +10,7 @@ import {
   JournalRangeReader,
   JournalReadIntegrityError,
   loadPartitionSnapshot,
+  nextInPlay,
   plainValue,
   type RuntimeAuthorizationContext,
   replayBirth,
@@ -166,6 +167,18 @@ export async function* sceneHistory(
   for (let from = through + 1n; from <= head; from += ROWS) {
     const range = { from, to: from + ROWS > head ? head : from + ROWS - 1n };
     const rows = await source.readPartitionRows(scope, range);
+    // An undo took back what the reader was shown last: what follows is no change of what they hold, so
+    // they start again from the world as it is.
+    if (
+      from === through + 1n &&
+      request.cursor !== undefined &&
+      request.presence === undefined &&
+      request.after === undefined &&
+      nextInPlay(after, rows.takenBack) !== after
+    ) {
+      yield null;
+      return;
+    }
     // What visitors found, lit and hold unseen is private evidence, but the state every reader is shown
     // a part of holds it: it is folded here. Only what became of a piece is yielded, to a reader who
     // tells each visitor no more than their part of it.

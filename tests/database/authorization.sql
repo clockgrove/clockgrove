@@ -120,7 +120,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'undo_images', 'none'),
   ('clockgrove', 'undo_requests', 'none'),
   ('clockgrove', 'taken_back', 'participant_read'),
-  ('clockgrove', 'taken_back_rows', 'operator_read'),
+  ('clockgrove', 'taken_back_rows', 'none'),
   ('clockgrove', 'cognitive_events', 'journal_append'),
   ('clockgrove', 'cognitive_event_types', 'none'),
   ('clockgrove', 'event_type_uses', 'none'),
@@ -413,7 +413,7 @@ BEGIN
           foreign_rows, table_name;
       END IF;
       expected_rows := CASE WHEN table_name IN (
-        'clockgrove.taken_back', 'clockgrove.taken_back_rows', 'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.cognitive_search',
+        'clockgrove.taken_back', 'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.cognitive_search',
         'clockgrove.compiled_policy_artifacts', 'clockgrove.actor_policy_bindings', 'clockgrove.actor_policy_retirements',
         'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.consolidation_wake_inputs', 'clockgrove.partition_cognition',
         'clockgrove.graph_nodes', 'clockgrove.graph_edges', 'clockgrove.graph_evidence',
