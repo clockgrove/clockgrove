@@ -726,3 +726,95 @@ it("binds cave guards and fixed decisions to the visitor map and distinct item r
     );
   }
 });
+
+it("declares player starts by choice, join order or a declared world stream", async () => {
+  const first = {
+    id: "one",
+    place: hall.id,
+    held: ["rope"],
+    amounts: [{ thing: "purse", quantity: 3 }],
+    knowHow: ["knot"],
+    beliefs: ["The boat returns at dusk."],
+    holding: { id: "keeper", name: "Keeper", description: "Keep the key safe." },
+  };
+  const late = { reserved: [{ id: "three", beliefs: ["The boat is gone."] }] };
+  const starts = {
+    allocation: { by: "seeded", stream: "weather" },
+    initial: [first, { id: "two" }],
+    late,
+  };
+  const game = {
+    id: "cross",
+    name: "Cross",
+    about: "Reach the hall.",
+    players: { min: 2, max: 3 },
+    start: { on: "players" },
+    endings: [
+      {
+        id: "home",
+        name: "Home",
+        how: "Enter the hall.",
+        says: "Home.",
+        when: { is: "player-in", space: hall.id },
+        result: "win",
+      },
+    ],
+  };
+  const read = (change: object) =>
+    parseVisitorPolicy({
+      ...policy,
+      spaces: [hall, { ...hall, id: "closed", denyEntry: "Locked." }],
+      entities: ["purse", "rope"].map((id) => ({ id, name: id, description: id })),
+      knowHow: [{ id: "knot", name: "tie a knot", opens: [{ use: "open", targetId: "rope" }] }],
+      games: [{ ...game, starts: { ...starts, ...change } }],
+    }).games?.[0]?.starts;
+  expect(read({})).toStrictEqual(starts);
+  for (const by of ["choice", "order"]) {
+    const change = { allocation: { by }, late: { refuse: "The boat has left." } };
+    expect(read(change)).toStrictEqual({ ...starts, ...change });
+  }
+  for (const [change, path] of [
+    [{ allocation: { by: "order", stream: "weather" } }, "allocation.stream"],
+    [{ initial: [first] }, "initial"],
+    [{ late: { reserved: [{ id: "three", place: "closed" }] } }, "late.reserved[0].place"],
+    [{ late: { reserved: [{ id: "three" }, { id: "four" }] } }, "late.reserved"],
+    [{ initial: [first, { id: "two", held: ["purse"] }] }, "initial[1].held[0]"],
+    [{ initial: [first, { id: "two", place: "outside" }] }, "initial[1].place"],
+    [
+      { initial: [{ id: "one", amounts: [{ thing: "purse", quantity: 0 }] }, { id: "two" }] },
+      "initial[0].amounts[0].quantity",
+    ],
+    [
+      { late: { reserved: [{ id: "three", knowHow: ["missing"] }] } },
+      "late.reserved[0].knowHow[0]",
+    ],
+    [{ late: { refuse: " " } }, "late.refuse"],
+  ] as const) {
+    expect(() => read(change)).toThrow(
+      expect.objectContaining({ path: `visitorPolicy.games[0].starts.${path}` }),
+    );
+  }
+  expect(() => read({ late: { reserved: [{ id: "one" }] } })).toThrow("distinct entries");
+  const pack = (stream: string) =>
+    source({
+      ...policy,
+      games: [
+        {
+          ...game,
+          starts: {
+            ...starts,
+            allocation: { by: "seeded", stream },
+            initial: [{ id: "one", place: hall.id }, { id: "two" }],
+          },
+        },
+      ],
+    });
+  expect((await validateWorldPack(await pack("weather"), ports)).ok).toBe(true);
+  expect(await validateWorldPack(await pack("missing"), ports)).toMatchObject({
+    ok: false,
+    error: {
+      code: "INVALID_POLICY",
+      path: "manifest.policies[0].games[0].starts.allocation.stream",
+    },
+  });
+});

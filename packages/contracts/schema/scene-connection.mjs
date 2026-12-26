@@ -99,6 +99,9 @@ export const connectionSchemas = {
       detailLevel: z.literal("full"),
       actorId: opaqueId.optional(),
       targetId: opaqueId.optional(),
+      waterLevels: z
+        .array(z.strictObject({ level: nonNegativeInteger, description: text }))
+        .optional(),
       speech: z
         .strictObject({
           kind: z.enum(["say", "emote", "whisper"]),
