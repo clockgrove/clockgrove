@@ -12,6 +12,7 @@ import {
   decideGame,
   type GameAction,
   perceiveVisitorSpeech,
+  visitorsOf,
   witnessedSpeech,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
@@ -109,6 +110,12 @@ export const gamesFamily: VisitorFamily<"games"> = {
   reads: () => ({}),
   run(act, { commons }) {
     const { policy, state } = act;
+    // A scoped place may omit co-players, and the active roster excludes the dead.
+    const visitors = act.locked.live?.visitors ?? visitorsOf(state);
+    const account =
+      commons.kind === "game-account"
+        ? state.games?.open.find((game) => game.gameId === commons.gameId)
+        : undefined;
     const decision = decideGame(
       policy.games,
       state.games,
@@ -120,7 +127,7 @@ export const gamesFamily: VisitorFamily<"games"> = {
             // Whoever acts is back in play by it. The dead have no say either.
             away: [
               ...(act.locked.players ?? []).filter(({ steppedOut }) => steppedOut),
-              ...(state.visitors ?? []).filter(({ needs }) => needs?.diedBy),
+              ...(account?.players ?? []).filter((player) => visitors.body(player)?.needs?.diedBy),
             ].filter((one) => visitorKey(one) !== visitorKey(act)),
           }
         : undefined,

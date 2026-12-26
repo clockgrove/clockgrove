@@ -1,7 +1,13 @@
 // package-export: *
 
 import type { EventId } from "@clockgrove/contracts";
-import { sha256Hex, type VisitorIdentity, visitorKey, type WorldState } from "@clockgrove/domain";
+import {
+  sha256Hex,
+  type VisitorIdentity,
+  visitorKey,
+  type WorldState,
+  withoutLiftsOf,
+} from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
 import { heldAtBody, sensesOf, visitorsOf, withBody } from "./bodies.js";
 import { visitorBodySenses } from "./body-senses.js";
@@ -81,9 +87,16 @@ export function applyPlayerCare(
       }),
     );
     if (consent.warning !== warning) return { ok: false, code: "confirm-fatal", warning } as const;
+    const { standing: _, ...rest } = body;
+    const released = withoutLiftsOf(state, {
+      person: { kind: "persona", personaId: body.personaId },
+      others: visitors
+        .using(body.personaId)
+        .filter((other) => other !== body && !other.needs?.diedBy),
+    });
     return {
       ok: true,
-      state: withBody(state, { ...body, needs: { ...needs, diedBy: cause } }),
+      state: withBody(released, { ...rest, needs: { ...needs, diedBy: cause } }),
     } as const;
   }
   if (needs.injury?.lasting) return { ok: false, code: "lasting-injury" } as const;
