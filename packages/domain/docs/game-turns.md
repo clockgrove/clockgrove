@@ -11,7 +11,7 @@ The world alarm wakes for the earliest open deadline, even when time follows pla
   "leaveOnExit": true,
   "phases": [
     { "id": "trade", "rule": "free", "end": { "act": "drop" } },
-    { "id": "choose", "rule": "ordered", "end": { "count": 1 } },
+    { "id": "choose", "rule": "ordered", "first": 2, "end": { "count": 1 }, "deadlineMs": 172800000, "onTimeout": "pass" },
     { "id": "orders", "rule": "together", "lengthMs": 60000, "waitFor": "everyone", "advance": false }
   ]
 }
@@ -49,6 +49,21 @@ inside the round. An act must fit. Only closure can earn the whole interval.
 Phases cycle. Journal facts replace current progress at each change.
 
 [word-budget]: # (145)
+
+## Ordered seats
+
+`first` counts from one in joining order, up to the minimum player count.
+It defaults to one. Play wraps around to earlier seats, skipping players who gave up.
+Each seat has its own optional positive `deadlineMs` in wall milliseconds.
+Only a handoff or a new phase starts a fresh timer. At expiry `onTimeout`
+passes this seat (`pass`, the default) or ends this phase for everyone (`advance`).
+Without a timer the game can wait indefinitely.
+
+Players read `turn.player` and, for timed turns, `turn.deadline` (Unix milliseconds as text).
+The new player gets a personal game entry in perceptions and, where enabled, the notebook.
+An ordered wait keeps the game and world alive even when everyone steps out.
+
+[word-budget]: # (135)
 
 ## Character seats
 

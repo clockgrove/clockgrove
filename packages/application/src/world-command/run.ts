@@ -307,6 +307,10 @@ export async function runWorldCommand(
         const { place } = headOf(locked);
         if (placeMessage?.kind === "clock")
           return settled(followClock(journalRequest, placeMessage, locked));
+        // Removing someone already away changes only membership. Keep the caller's
+        // decision and receipt without inventing a second departure in the world.
+        if (command.type === "visitor.leave" && locked.departing === null)
+          return appendControl(journalRequest, locked, command.type, null);
         if (request.clockCommand !== undefined) {
           // How fast a place's own time runs is its owner's to set; the world's clock is the first's.
           if (place && !place.first && request.clockCommand.type !== SET_PLACE_SPEED)

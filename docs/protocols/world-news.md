@@ -31,8 +31,8 @@ A world offers a kind only where its rules let that happen while the player is a
 | `resident` | Someone who lives there said or did something where you are. | Its pack's perception policy names actors. | 24 h |
 | `claim` | A place you claimed is about to lapse. | Its pack says when an untended [claim](../../packages/domain/docs/claims.md) lapses. | 24 h |
 
-Turns and skips are not in the shared runtime yet, so no world offers those two today. Each rule, when it
-lands, sets its field in `worldNewsRules` and adds where `news-signals.ts` reads its news.
+An ordered phase offers turn news. Only the incoming player's personal turn entry can trigger it.
+Skips are not offered yet.
 
 ## Where it is kept
 

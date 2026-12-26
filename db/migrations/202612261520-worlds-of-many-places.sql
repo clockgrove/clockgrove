@@ -26,7 +26,16 @@ BEGIN
   SELECT * INTO kept FROM clockgrove_birth.kept_worlds k
    WHERE k.tenant_id = t AND k.world_id = coalesce(invited.world_id, asked) FOR UPDATE;
   IF NOT FOUND THEN RETURN; END IF;
+  -- Recheck the invitation after waiting for any concurrent replacement or removal.
+  IF words IS NOT NULL AND NOT EXISTS (
+    SELECT FROM clockgrove_birth.world_invitations i
+     WHERE i.tenant_id = t AND i.world_id = kept.world_id AND i.digest = words
+  ) THEN RETURN; END IF;
   IF invited.kind = 'play' THEN
+    -- Only a fresh invitation to play lifts a removal. Other bans remain in force.
+    DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
+      AND m.principal_id = person AND clockgrove.membership_in_force(m, true)
+      AND m.banned_at IS NOT NULL AND 'player-removed' = ANY (m.roles);
     DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
       AND m.principal_id = person AND NOT ('runtime:world-command' = ANY (m.grants))
       AND clockgrove.membership_in_force(m);

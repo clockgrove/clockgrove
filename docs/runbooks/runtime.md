@@ -1884,7 +1884,7 @@ server-to-client requests.
 | `world_directory`, `world_status`, `entity_inspect`, `command_receipt`, `run_receipt`, `run_search`, `model_call_search`, `world_journal`, `event_why` | the existing read authorization of each API |
 | `runtime_state` | `runtime:world-inspect` and `operator_evidence`, with the inspector's redaction and RLS |
 | `runtime_action` | `runtime:world-operate`, with the actions API's audit and limits |
-| `world_start`, `world_enter`, `world_invite` | `runtime:world-command` ([private worlds](../protocols/private-worlds.md)) |
+| `world_start`, `world_enter`, `world_invite`, `play_remove` | `runtime:world-command` ([private worlds](../protocols/private-worlds.md)) |
 | `media_status`, `media_collect`, `media_send` | `runtime:world-observe` and a persona ([media desk](../protocols/media-desk.md#routes)) |
 | `command_submit` | the canonical command envelope ([world commands](../protocols/runtime-world-commands.md)) and its grants |
 | `changeset_prepare`, `changeset_apply` | always refused `changesets_unavailable_until_wave_7` |

@@ -311,6 +311,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     private readonly clockPolicyVersion?: bigint,
     private readonly ownerGeneration?: bigint,
     private readonly metrics: RuntimeMetrics = NO_METRICS,
+    private readonly removePlayer?: string,
   ) {}
 
   async recordUtilityAnswer(request: JournalExecuteRequest, answer: unknown) {
@@ -411,6 +412,29 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           correlationId:
             request.authorization.correlationId ?? request.command.context.correlationId,
         });
+        // Take the keeper and membership locks before consulting any receipt. A failed
+        // departure rolls back the leave, its receipt and the invitation change together.
+        const removal = async (departing: string | null) => {
+          if (request.command.type !== "visitor.leave" || !request.route)
+            throw new AuthorizationRefusedError("leave required");
+          const { worldId, timelineId } = request.command.target;
+          const result = await this.client.query(
+            "SELECT clockgrove.remove_player($1,$2,$3,$4,$5,$6) AS player",
+            [
+              request.authorization.tenantId,
+              worldId,
+              timelineId,
+              // Both are members of the room the request named.
+              request.authorizedSpaceId ?? request.route.spaceId,
+              this.removePlayer,
+              departing,
+            ],
+          );
+          const player = (result.rows[0] as { player: string | null }).player;
+          if (!player) throw new AuthorizationRefusedError("removal refused");
+          return player;
+        };
+        const removing = this.removePlayer ? await removal(null) : undefined;
         if (previewStep) await assertPreviewRunActive(this.client, request, previewStep);
         // begin_command takes the receipt, head and state row locks; its round trip is the wait.
         const lockStarted = Date.now();
@@ -732,6 +756,18 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               }),
             };
           }
+          if (removing) {
+            const departing = visiting.players?.find(
+              (p) => p.principalId === removing && p.personaId === this.removePlayer,
+            );
+            // A voluntary leave ends presence only. An absent member still holds
+            // a right to return, but there is no second transition to record.
+            visiting = {
+              ...visiting,
+              departing: departing ?? null,
+              visitorAnchor: departing?.steppedOut?.returnTo ?? departing?.spaceId ?? null,
+            };
+          }
           const stepStarted = Date.now();
           let saved = opened.referee ? record(opened.referee, "referee decision") : undefined;
           let warningActHash: string | undefined;
@@ -944,6 +980,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               JSON.stringify(encodeCanonicalNode(append.clockPolicy)),
             ],
           );
+        }
+        if (removing) {
+          if (append.outcome !== "committed") throw new AuthorizationRefusedError("leave refused");
+          await removal(removing);
         }
         return decodeResult(appended.rows[0]);
       });

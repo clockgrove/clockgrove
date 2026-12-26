@@ -470,6 +470,14 @@ it("lets whoever may act in a room that is not its place's first do so there alo
     expect(
       await ask("visitors/events", { ...events, scope: { version: 1, ...scopeOf(room(1)) } }),
     ).toMatchObject([200, {}]);
+    // Whoever started the world puts another out by the room they both came in by.
+    await sql(`INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
+        SELECT tenant_id, world_id, principal_id, false FROM clockgrove.world_memberships WHERE persona_id = 'second-room-persona';
+      INSERT INTO clockgrove.tenant_principals SELECT tenant_id, 'other' FROM clockgrove.tenants;
+      INSERT INTO clockgrove.world_memberships SELECT (jsonb_populate_record(m, '{"principal_id": "other",
+        "membership_id": "other", "persona_id": "other"}')).* FROM clockgrove.world_memberships m WHERE persona_id = 'second-room-persona'`);
+    const removed = await ask("private-worlds/remove", { personId: "other" });
+    expect(removed).toMatchObject([200, { removed: true }]);
   });
 }, 60_000);
 
