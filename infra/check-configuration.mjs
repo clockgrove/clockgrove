@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { parseSource } from "../scripts/boundary-run.mjs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,7 +28,7 @@ export async function readJson(root, relative) {
 
 // Parse only literal data; never evaluate or import the native Cloudflare module.
 export function deploymentSurface(source) {
-  const file = ts.createSourceFile("cloudflare-entry.ts", source, ts.ScriptTarget.Latest, true);
+  const file = parseSource("apps/runtime/src/cloudflare-entry.ts", source);
   function literal(node) {
     if (ts.isAsExpression(node)) return literal(node.expression);
     if (ts.isStringLiteral(node)) return node.text;
