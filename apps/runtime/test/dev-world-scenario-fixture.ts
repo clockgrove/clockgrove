@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,6 +6,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { type WorldAccess, WorldClient } from "../../../packages/client/src/index.js";
+import { spawnDevWorld } from "./spawn-dev-world.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 export const KEEPER = "fixture.keeper";
@@ -24,23 +24,16 @@ export async function withScenario<T>(
   const temporary = await mkdtemp(path.join(tmpdir(), `dev-world-${scenario}-`));
   const alias = path.join(temporary, "reference");
   if (aliasReference) await symlink(path.join(root, "worlds/fixture/reference"), alias, "dir");
-  const child = spawn(
-    process.execPath,
+  const child = spawnDevWorld(
+    temporary,
     [
-      "scripts/dev-world.mjs",
-      "--port",
-      "0",
       "--seed",
       "scenario-tests",
       "--scenario",
       scenario,
       ...(aliasReference ? ["--pack", alias] : []),
     ],
-    {
-      cwd: root,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, TMPDIR: temporary, CLOCKGROVE_TEST_LOCAL_WORKER: workerScript },
-    },
+    workerScript,
   );
   let stderr = "";
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));

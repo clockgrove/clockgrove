@@ -5,23 +5,18 @@
 // test-reason: Real-stack product text-parity journey provisions PostgreSQL and the production
 //   Worker through dev:world.
 
-import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished } from "vitest";
 import { runTextClient } from "../../../packages/client/text/text-client.js";
+import { spawnDevWorld } from "./spawn-dev-world.js";
 
 it("reads Home directory and status as a player against dev:world and continues after a refusal", async () => {
   const temporary = await mkdtemp(path.join(tmpdir(), "text-home-"));
-  const child = spawn(process.execPath, ["scripts/dev-world.mjs", "--port", "0"], {
-    cwd: fileURLToPath(new URL("../../../", import.meta.url)),
-    stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, TMPDIR: temporary },
-  });
+  const child = spawnDevWorld(temporary, []);
   onTestFinished(() => cleanup());
   let stderr = "";
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
