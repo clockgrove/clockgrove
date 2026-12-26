@@ -20,7 +20,9 @@ kept to go back through (decision: twice the fifty a player is promised).
 Undo is recorded as `visitor.commons` with the fact `undone` (`acts`, `players`, `kept`), then
 `ClockPolicyChanged` with the reason `Undo`: a clock that runs goes on from the restored moment, and one that
 [moves with play](time-with-play.md) waits there. An undo takes no time,
-and whoever was still busy with an act it took back is free again. A place that had to slow down stays slow. The
+and whoever was still busy with an act it took back is free again. What they had
+[waiting](runtime-world-commands.md#a-players-time-in-a-running-town) behind it is never done: a look's `acts` lists
+it as refused, `taken-back`. A player who died may take back what killed them. A place that had to slow down stays slow. The
 revision and the journal's sequence only grow, so a cursor, a cache or a connected scene that asks for
 what is newer stays right. A scene resumed across an undo gets a snapshot.
 
@@ -101,7 +103,8 @@ record move whole to `taken_back_rows`.
 
 **Follows by being derived or cut.** `snapshots` and `snapshot_cognition` that hold taken-back events are
 deleted, `retrieval_cache` is emptied, the thread in `channel_bindings` of a closed conversation is
-freed for the next one, and an `event_dispatches` row still waiting is settled.
+freed for the next one, and an `event_dispatches` row still waiting is settled. So are the `waiting_acts`
+of each player whose act was taken back.
 `timeline_partitions` and `streams` hold the head, which only grows; `member_feed_cursors` is a place in
 it. A place's memory of its state is dropped when the line moves on.
 

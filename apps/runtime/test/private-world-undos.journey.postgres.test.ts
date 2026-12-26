@@ -1,7 +1,7 @@
 // test-tier: 1
 // test-seconds: 60
 // test-claim: In a private Tallowmere, fifty acts taken back one at a time leave the next look as quick as before; what the pack
-//  keeps stays and the player is told; a player still busy with an act taken back is free again; and a world whose time runs on its own and anyone may enter refuses.
+//  keeps stays and the player is told; a player still busy with an act taken back is free again, and what waited behind it is never done; and a world whose time runs on its own and anyone may enter refuses.
 // test-reason: The work of a look is counted by the database under the whole engine.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -135,14 +135,24 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
         const invited = await start();
         await say(invited, "Hello?");
         expect(await undo(invited)).toMatchObject({ status: "committed" });
-        // Their next act waits until they are done with the last one, and no longer once it is taken back.
+        // What waits behind an act taken back is never done, and the player is free at once.
         await say(invited, "I will be in the yard.");
         const busy = await go(invited, "yard");
-        const next = command(invited.scope, invited, "visitor.move", { exit: "tea house" });
-        await new Promise((done) => setTimeout(done, 1000));
+        const back = await go(invited, "square");
+        const later = await go(invited, "tea house");
+        expect([back.ahead, later.ahead]).toEqual([0, 1]);
         expect(await undo(invited)).toMatchObject({ placeId: "tallowmere.square" });
-        const at = `SELECT max(simulation_time) FROM clockgrove.events WHERE command_id = '${await next}'`;
+        const dropped = ({ id }: { id: string }) => ({ id, status: "refused", code: "taken-back" });
+        expect((await look(invited)).acts).toMatchObject([dropped(back), dropped(later)]);
+        const next = await command(invited.scope, invited, "visitor.move", { exit: "yard" });
+        const at = `SELECT max(simulation_time) FROM clockgrove.events WHERE command_id = '${next}'`;
         expect(Number(await sql(at))).toBeLessThan(Number(busy.nextFreeAt));
+        // Nobody stands in the new line before their next one, and nothing came of the old.
+        expect(await go(invited, "square")).toMatchObject({ status: "waiting", ahead: 0 });
+        expect(
+          await sql(`SELECT count(*) FROM clockgrove.command_receipts
+            WHERE command_id IN ('${back.id}', '${later.id}') AND status <> 'pending'`),
+        ).toBe("0");
       });
     },
     { settings: ["shared_preload_libraries=pg_stat_statements"] },

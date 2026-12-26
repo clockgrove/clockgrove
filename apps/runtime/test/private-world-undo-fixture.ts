@@ -27,7 +27,11 @@ export async function packWith(
   source: string,
   directory: string,
   policies: Edits,
-  { archetypes = {}, randomStreams = [] }: { archetypes?: Edits; randomStreams?: string[] } = {},
+  {
+    archetypes = {},
+    randomStreams = [],
+    facts,
+  }: { archetypes?: Edits; randomStreams?: string[]; facts?: object[] } = {},
 ) {
   const pack = path.join(directory, "pack");
   await cp(source, pack, { recursive: true });
@@ -39,6 +43,7 @@ export async function packWith(
     return sha256Hex(bytes);
   };
   const manifest = await read("manifest.json");
+  if (facts) manifest.facts = facts;
   for (const name of randomStreams)
     manifest.randomStreams.push({ ...manifest.randomStreams[0], name, seed: name });
   for (const [list, edits] of Object.entries({ policies, archetypes }))
@@ -114,7 +119,7 @@ export function undoing(
       );
       const body = await response.text();
       expect([response.ok, body]).toEqual([
-        status === "committed",
+        status === "committed" || status === "waiting",
         expect.stringContaining(status),
       ]);
       return commandId;

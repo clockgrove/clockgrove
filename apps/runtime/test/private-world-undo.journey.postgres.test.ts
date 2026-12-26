@@ -1,9 +1,10 @@
 // test-tier: 1
-// test-seconds: 80
+// test-seconds: 100
 // test-claim: A player takes back their last act in a private Wickerfold: every store is as it was and as in a world that
 //  never saw the act, play goes on alike, the record keeps what was taken back, and a friend who acted since must agree.
 //  An offer, a standing act, a hidden piece, a closed subject, a pursuit, an account and a clash all go back.
 //  An answer still coming to words taken back is never said, and leaves no memory.
+//  A player who died comes back, with the offer, the lift, the standing act and the pursuit that ended with them.
 //  Where time moves with play, a wait is taken back with the time it passed.
 // test-reason: Undo spans the guest's tool, the place's owner, the journal and every store the database keeps of a world.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -99,12 +100,21 @@ const group = (objectId: string) => ({
 });
 
 /** Wickerfold with a subject Bettany lies about, hidden pieces, a question, a clash and a watchful Bettany. */
-const everything = (directory: string) =>
+const everything = (
+  directory: string,
+  change: {
+    behavior?: (policy: any) => void;
+    visitors?: (policy: any) => void;
+    clock?: (policy: any) => void;
+    facts?: object[];
+  } = {},
+) =>
   packWith(
     wickerfold,
     directory,
     {
       behavior: ({ policy }) => {
+        change.behavior?.(policy);
         policy.stances = STANCES;
         policy.amounts = {
           schemaVersion: 1,
@@ -127,6 +137,7 @@ const everything = (directory: string) =>
           ],
         };
       },
+      ...(change.clock && { clock: change.clock }),
       visitors: (policy) => {
         policy.notebook = true;
         policy.games = [VISITS];
@@ -139,6 +150,7 @@ const everything = (directory: string) =>
           if (["wick.flask", "wick.whistle"].includes(entity.id))
             Object.assign(entity, { targetUses: ["strike"], visitorUses: ["strike"] });
         }
+        change.visitors?.(policy);
       },
     },
     {
@@ -155,8 +167,39 @@ const everything = (directory: string) =>
         ]),
       ),
       randomStreams: ["clash"],
+      ...(change.facts && { facts: change.facts }),
     },
   );
+
+/** Reads every row of every store an undo restores, once the world has nothing left to do. */
+async function restoredRows(sql: (query: string) => Promise<string>) {
+  const stores = await sql("SELECT string_agg(store, ' ') FROM clockgrove.undo_stores()");
+  return async ({ scope: { worldId, timelineId } }: Mine) => {
+    const all = stores.split(" ").map((store) => {
+      const of =
+        store === "media_writings"
+          ? `world_id = '${worldId}'`
+          : store === "actor_process_segments"
+            ? `process_id IN (SELECT process_id FROM clockgrove.actor_processes WHERE timeline_id = '${timelineId}')`
+            : `timeline_id = '${timelineId}'`;
+      return `SELECT '${store} ' || (to_jsonb(x) - '{${MOVES_ON[store] ?? ""}}'::text[])::text FROM clockgrove.${store} x WHERE ${of}`;
+    });
+    // What passes and what is said is perceived after it is done; many other acts nobody perceives.
+    const idle = `SELECT NOT EXISTS (SELECT FROM clockgrove.consolidation_jobs
+      WHERE timeline_id = '${timelineId}' AND state IN ('requested', 'manifested', 'decided'))
+      AND NOT EXISTS (SELECT FROM clockgrove.perception_cursors c JOIN clockgrove.events e
+          USING (tenant_id, timeline_id, partition_id)
+        WHERE c.timeline_id = '${timelineId}' AND e.partition_sequence > c.covered_sequence
+          AND (e.event_type = 'VisitorSpeech' OR e.command_id LIKE '%trusted:advance:%'))`;
+    for (let was = ""; ; ) {
+      const now = await sql(all.join(" UNION ALL "));
+      if (now === was && (await sql(idle)) === "t")
+        return now.replace(REVISION, "").split("\n").sort();
+      was = now;
+      await new Promise((done) => setTimeout(done, 500));
+    }
+  };
+}
 
 it("goes back to just before the act", async ({ onTestFinished }) => {
   const directory = await mkdtemp(path.join(tmpdir(), "undo-"));
@@ -172,28 +215,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
     await serve("provision", async (world, call) => {
       const sql = truthOf(fixture);
       const { act, command, owner, undo, say, look, start, hours } = undoing(world, call, sql);
-      const stores = await sql("SELECT string_agg(store, ' ') FROM clockgrove.undo_stores()");
-      /** Every row of every store an undo restores, once the world has nothing left to do. */
-      const held = async ({ scope: { worldId, timelineId } }: Mine) => {
-        const all = stores.split(" ").map((store) => {
-          const of =
-            store === "media_writings"
-              ? `world_id = '${worldId}'`
-              : store === "actor_process_segments"
-                ? `process_id IN (SELECT process_id FROM clockgrove.actor_processes WHERE timeline_id = '${timelineId}')`
-                : `timeline_id = '${timelineId}'`;
-          return `SELECT '${store} ' || (to_jsonb(x) - '{${MOVES_ON[store] ?? ""}}'::text[])::text FROM clockgrove.${store} x WHERE ${of}`;
-        });
-        const idle = `SELECT NOT EXISTS (SELECT FROM clockgrove.consolidation_jobs
-          WHERE timeline_id = '${timelineId}' AND state IN ('requested', 'manifested', 'decided'))`;
-        for (let was = ""; ; ) {
-          const now = await sql(all.join(" UNION ALL "));
-          if (now === was && (await sql(idle)) === "t")
-            return now.replace(REVISION, "").split("\n").sort();
-          was = now;
-          await new Promise((done) => setTimeout(done, 500));
-        }
-      };
+      const held = await restoredRows(sql);
       const unnamed = (rows: string[]) => rows.map((row) => row.replace(MINTED, "#")).sort();
       const [mine, fresh, ours, busy] = await Promise.all([start(), start(), start(), start()]);
       const water = (of: Mine) => act(of, "plot-water", { plotId: STILE, quantity: 1 });
@@ -342,6 +364,97 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         expect(await talk("What of the bed?")).toBe(LIE);
       };
       await Promise.all([lastAct(), friends(), everyKind()]);
+    });
+  });
+}, 300_000);
+
+it("brings back a player who died, and all that ended with them", async ({ onTestFinished }) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "undo-death-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const fact = (name: string, value: unknown) => ({
+    ...{ subject: "wick.whistle", fact: name, status: "confirmed", value },
+  });
+  const pack = await everything(directory, {
+    // Hours without water, and nothing is left of anyone's health.
+    behavior: (policy) => {
+      policy.decisionIntervalMs = 600_000n;
+      Object.assign(policy.wellbeing, {
+        ...{ thirstPerInterval: 100, urgentThirst: 50, healthLossPerInterval: 10_000 },
+      });
+    },
+    clock: (policy) => {
+      policy.decisionIntervalMs = 600_000n;
+    },
+    visitors: (policy) => {
+      delete policy.games;
+      const when = { kind: "moved", spaceId: "wick.village" };
+      const points = [{ id: "here", when }];
+      Object.assign(policy, {
+        ...{ playerNeeds: {}, carrying: true },
+        game: { points, win: { points: ["here"] }, harm: true },
+      });
+    },
+    facts: [fact("mass", 20_000), fact("people", 2), fact("size", "two-person")],
+  });
+  const workerScript = bundleLocalWorker(directory);
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const serve = serving(fixture, workerScript, pack, path.join(directory, "games"));
+    await serve("provision", async (world, call) => {
+      const sql = truthOf(fixture);
+      const { act, command, undo, say, look, start, hours } = undoing(world, call, sql);
+      const held = await restoredRows(sql);
+      const mine = await start();
+      const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+      const { scope, token } = mine;
+      await act(mine, "plot-claim", { plotId: STILE });
+      await hours(mine, 3);
+      const offer = { give: "water", giveQuantity: 1, want: "food", wantQuantity: 1 };
+      expect(await act(mine, "trade-offer", { to: "wick.bettany", ...offer })).toMatchObject({
+        status: "committed",
+      });
+      await act(mine, "lift", { objectId: "wick.whistle", personId: friend.personaId });
+      await call("shared_stand", { token, instruction: { kind: "wait", perception: "arrival" } });
+      await command(scope, mine, "visitor.sense", {
+        action: { kind: "hide", target: "wick.satchel" },
+      });
+      const state = () =>
+        sql(`SELECT document::text || clockgrove.read_partition_rows(tenant_id, timeline_id, partition_id)::text
+          FROM clockgrove.partition_states WHERE timeline_id = '${scope.timelineId}'`);
+      const ended = ["visitor-offer-", "bearers", "instruction", "searching"];
+      const has = async () => {
+        const now = await state();
+        return [...ended, "diedBy"].map((one) => now.includes(one));
+      };
+      const die = async () => {
+        const action = { kind: "fatal", agree: ["harm", "fatal"] };
+        const care = [scope, mine, "visitor.care"] as const;
+        const confirmCommandId = await command(...care, { action }, "confirmation-required");
+        await command(...care, { action, confirmCommandId });
+      };
+      const alive = [...ended.map(() => true), false];
+      const dead = alive.map((one) => !one);
+      expect(await has()).toEqual(alive);
+      const before = await held(mine);
+
+      await die();
+      expect(await has()).toEqual(dead);
+      expect(await say(mine, "Hello?")).toMatchObject({ reason: "This body has died." });
+      expect(await undo(mine)).toMatchObject({ status: "committed", undone: { acts: 1 } });
+      const after = await held(mine);
+      expect(after.filter((row) => !before.includes(row))).toEqual([]);
+      expect(before.filter((row) => !after.includes(row))).toEqual([]);
+
+      // Dead, they still ask a friend who has acted since, and come back at their yes.
+      await die();
+      await say(friend, "Oh no.");
+      expect(await undo(mine)).toMatchObject({
+        code: "agreement-needed",
+        waiting: [friend.personaId],
+      });
+      const { undoId } = (await look(friend)).undo;
+      expect(await act(friend, "undo-agree", { undoId })).toMatchObject({ undone: { acts: 2 } });
+      expect(await has()).toEqual(alive);
+      expect(await say(mine, "Hello!")).toMatchObject({ status: "committed" });
     });
   });
 }, 300_000);

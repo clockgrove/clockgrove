@@ -2171,6 +2171,15 @@ BEGIN
   END LOOP;
   DELETE FROM clockgrove.retrieval_cache c WHERE (c.tenant_id, c.world_id, c.timeline_id) = (t, line.world_id, tl);
 
+  -- What a player sent to be done after an act now taken back is never done, and is off their list if it was.
+  UPDATE clockgrove.waiting_acts w SET request = NULL, settled_at = statement_timestamp(),
+      refusal = '{"code": "taken-back", "reason": "It was taken back before its time came. Nothing happened."}'
+   WHERE (w.tenant_id, w.world_id, w.timeline_id) = (t, line.world_id, tl) AND w.settled_at IS NULL AND w.principal_id IN (
+     SELECT p.principal_id FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND p.point_id >= point.point_id);
+  DELETE FROM clockgrove.waiting_acts w USING clockgrove.undo_points p
+   WHERE (w.tenant_id, w.world_id, w.timeline_id) = (t, line.world_id, tl) AND w.refusal IS NULL AND w.settled_at IS NOT NULL
+     AND (p.tenant_id, p.timeline_id, p.command_id) = (t, tl, w.command_id) AND p.point_id >= point.point_id;
+
   DELETE FROM clockgrove.undo_requests r WHERE (r.tenant_id, r.timeline_id) = (t, tl);
   DELETE FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND p.point_id >= point.point_id;
   DELETE FROM clockgrove.undo_images i WHERE (i.tenant_id, i.timeline_id) = (t, tl)
