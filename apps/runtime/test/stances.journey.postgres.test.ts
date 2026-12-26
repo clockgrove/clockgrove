@@ -1,7 +1,7 @@
 // test-tier: 1
 // test-seconds: 45
 // test-claim: With a model on or off, a grower answers a guest on a declared subject with its author's line and
-//  no model; a falsehood closes the subject for everyone in the guest's game, and in a private world
+//  no model-written reply; a falsehood closes the subject for everyone in the guest's game, and in a private world
 //  for all in it, but for nobody else, until one of them brings the truth; what it keeps back reaches
 //  no prompt till then, and the journal replays.
 // test-reason: The answer crosses /mcp, the resident's turn, the place's owner, the journal and recall.
@@ -113,7 +113,23 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
   const directory = await mkdtemp(path.join(tmpdir(), "stances-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const prompts: string[] = [];
+  const readings: string[] = [];
+  const dug = "Your spade cut that furrow";
+  const found = "It was already tilled when you arrived";
   const model = await growersModel((_asked, prompt) => {
+    if (prompt.includes("Identify subjects and claims")) {
+      readings.push(prompt);
+      const pick = (choice: number, quote: string) => ({
+        subjects: [0],
+        claims: [{ choice, quote, kind: "assertion" }],
+      });
+      if (prompt.includes(dug)) return pick(0, dug);
+      if (prompt.includes(found)) return pick(1, found);
+      if (prompt.includes("I say")) return pick(999, "you found it dug");
+      if (prompt.includes("No matter")) return { error: "invalid response" };
+      if (prompt.includes("well?")) return { subjects: [], claims: [] };
+      return { subjects: [0], claims: [] };
+    }
     prompts.push(prompt);
     return { reply: [{ text: "Good day." }], command: null };
   }, onTestFinished);
@@ -165,7 +181,16 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       expect(await talk(ann, "I say you found it dug.")).toBe(DONE);
       expect(await talk(bo, "What of the bed?")).toBe(DONE);
       expect(await talk(cy, "What of the bed?")).toBe(LIE);
-      expect(model.turns).toBe(0);
+      expect(readings).toHaveLength(4);
+      expect(model.turns - readings.length).toBe(0);
+      for (const prompt of readings) {
+        for (const hidden of [NEWS, "bed-dug", "bed-found", "believes", "stance", LIE, TELL, DONE])
+          expect(prompt).not.toContain(hidden);
+        for (const choice of ["She dug it.", "She found it so."]) expect(prompt).toContain(choice);
+      }
+      expect(await talk(cy, dug + "?")).toBe(LIE);
+      expect(await talk(cy, "It is not true that " + dug + ".")).toBe(LIE);
+      expect(await talk(cy, found + ".")).toBe(DONE);
 
       // Anything else is ordinary talk, and what she keeps back is in no prompt.
       const remember = "What have you heard of the well?";
@@ -174,6 +199,7 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       expect(prompts[0]).not.toContain(NEWS);
 
       // The friend brings the truth, which opens it for both and ends the stance.
+      expect(await talk(bo, dug + ".")).toBe(TELL);
       expect(await talk(bo, "No matter: you dug it.")).toBe(TELL);
       expect(await talk(ann, "And the bed?")).toBe(TELL);
       expect(await talk(cy, "And the bed?")).toBe(TELL);
@@ -186,7 +212,7 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       for (const { token } of [mine, friend]) await call("shared_join", { token });
       expect(await talk(mine, "You found it dug.")).toBe(DONE);
       expect(await talk(friend, "What of the bed?")).toBe(DONE);
-      expect(model.turns).toBe(2);
+      expect(model.turns - readings.length).toBe(2);
 
       // The journal holds what she said beside what she believes, and replays; `why` tells neither.
       const { credential } = world.owner;
@@ -199,14 +225,18 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       const session = (await owner("conversations/create", { version: 1, actorId: BETTANY })) as {
         readonly sessionId: string;
       };
-      const member = await owner("talk", {
+      const message = {
         version: 1,
         sessionId: session.sessionId,
         messageId: "activation:person",
         text: "And the bed?",
-      });
+      };
+      const member = await owner("talk", message);
+      const calls = readings.length;
+      expect(await owner("talk", message)).toMatchObject({ reply: { text: TELL } });
+      expect(readings).toHaveLength(calls);
       expect(member).toMatchObject({ reply: { text: TELL } });
-      expect(model.turns).toBe(2);
+      expect(model.turns - readings.length).toBe(2);
       const { journalHead } = await owner("journal", { schemaVersion: 1 });
       const { replay } = await owner("journal", { schemaVersion: 1, replayTo: journalHead });
       expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
@@ -215,10 +245,27 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       const recorded = await sql(`SELECT payload::text ${first}`);
       for (const held of [LIE, "bed-found", "She dug it.", "declared"])
         expect(recorded).toContain(held);
+      const events = await sql(`SELECT string_agg(payload::text,' ') FROM clockgrove.events
+        WHERE event_type='social.answered' AND world_id='${scope.worldId}'`);
+      for (const value of ["wording", "anthropic/claude-opus-5.5", "heard-false", "heard-true"])
+        expect(events).toContain(value);
+      for (const privateWords of [dug, found, "No matter"])
+        expect(events).not.toContain(privateWords);
+      expect(
+        await sql(`SELECT count(*) FROM clockgrove.events WHERE event_type='social.answered'
+        AND world_id='${scope.worldId}' AND payload::text LIKE '%anthropic/claude-opus-5.5%'
+        AND payload::text LIKE '%heard-true%' AND payload::text LIKE '%ends%'`),
+      ).toBe("1");
       const commandId = await sql(`SELECT command_id ${first}`);
       const why = JSON.stringify(await owner("why", { version: 1, commandId }));
       expect(why).toContain('"committed"');
       expect(why).not.toContain("bed-");
+      await sql(`INSERT INTO clockgrove.usage_budgets
+        (tenant_id,world_id,timeline_id,space_id,scope,category,quantity,period,max_quantity,principal_id)
+        SELECT tenant_id,world_id,timeline_id,space_id,'world','model_call','calls','total',0,principal_id
+        FROM clockgrove.usage_events WHERE world_id='${scope.worldId}' AND resource='stance.hearing' LIMIT 1`);
+      expect(await talk(cy, "You found it dug.")).toBe(DONE);
+      expect(readings).toHaveLength(calls);
     });
   });
 
