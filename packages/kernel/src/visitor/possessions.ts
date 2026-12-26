@@ -110,6 +110,8 @@ export interface Visitor {
   readonly shared?: readonly ObjectId[];
   /** How many of their hands are kept on ways they steady, which carry nothing else. */
   readonly steadying?: number;
+  /** A loose carrier crossing under its own propulsion rules, outside hand inventory. */
+  readonly carrierId?: ObjectId;
   /** What others carry through a way at once with this visitor: the way bears it too. */
   readonly alongside?: readonly ObjectId[];
   /**

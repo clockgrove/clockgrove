@@ -25,6 +25,8 @@ Use public handles for objects. All operands are strings.
 | deposit | objectId (a cave's treasure, at home; `drop` there only sets a thing down) |
 | unfasten, fasten | target (an exit here or a thing's handle), optional word (at most 64 characters) |
 | force | target, optional toolId (a carried tool; one that pries doubles the push) |
+| board, disembark | objectId of a [carrier](../../../packages/simulator/docs/carriers.md) |
+| pull, row, ride, drive, tip | objectId of the carrier, exit here |
 | brace | objectId (a carried thing), exit (here) |
 | teach | knowHow (an id the player holds), to (a person id or character id here) |
 | learn | knowHow, from (a character id here) |

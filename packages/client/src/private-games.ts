@@ -47,6 +47,13 @@ const actions = [
   "unfasten",
   "fasten",
   "force",
+  "board",
+  "disembark",
+  "pull",
+  "row",
+  "ride",
+  "drive",
+  "tip",
   "brace",
   "teach",
   "learn",
@@ -100,6 +107,8 @@ function normalizedAction(value: unknown, path: string) {
   switch (kind) {
     case "move":
       return fields({ kind: choice(kind), exit: string })(value, path);
+    case "board":
+    case "disembark":
     case "pickup":
     case "drop":
     // In a game someone joined, from the entry: call back a thing another visitor holds.
@@ -145,6 +154,11 @@ function normalizedAction(value: unknown, path: string) {
     case "force":
       return fields({ kind: choice(kind), target: text }, { toolId: string })(value, path);
     // Set a carried thing against an exit here.
+    case "pull":
+    case "row":
+    case "ride":
+    case "drive":
+    case "tip":
     case "brace":
       return fields({ kind: choice(kind), objectId: string, exit: text })(value, path);
     // Know-how by its id, to or from a person here.

@@ -34,6 +34,10 @@ export const THING_STATE_FACTS = [
   "amount",
   "capacity",
   "people",
+  "propulsion",
+  "seats",
+  "riderMass",
+  "runsOn",
 ] as const;
 /**
  * What a thing does when it is used on a character: the kind of food it is, how much hunger it takes
@@ -141,6 +145,10 @@ function phrase(value: unknown): string | undefined {
 /** The value checked for `fact`, or undefined when it is not a valid value. */
 export function factValue(fact: PlainFactName, value: unknown): PlainFactValue | undefined {
   switch (fact) {
+    case "propulsion":
+      return has(["pull", "row", "ride", "drive"] as const, value) ? value : undefined;
+    case "seats":
+    case "riderMass":
     case "mass":
     case "bears":
       return typeof value === "number" && Number.isSafeInteger(value) && value > 0
@@ -196,9 +204,10 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return has(FACT_SERVICES, value) ? value : undefined;
     case "led":
       return has(FACT_LED, value) ? value : undefined;
+    case "runsOn":
     case "eats":
     case "reads": {
-      if (!Array.isArray(value)) return undefined;
+      if (!Array.isArray(value) || (fact === "runsOn" && !value.length)) return undefined;
       const phrases = value.map(phrase);
       if (!phrases.every((each) => each !== undefined)) return undefined;
       return new Set(phrases).size === phrases.length ? phrases.sort(compareText) : undefined;
@@ -262,6 +271,18 @@ export function parseFacts(manifest: Record<string, unknown>): PlainFactRecord[]
     entries.find((entry) => entry.subject === subject && entry.fact === fact)?.value;
   entries.forEach((entry, index) => {
     const loc = `manifest.facts[${index}].value`;
+    if (["propulsion", "seats", "runsOn", "riderMass"].includes(entry.fact)) {
+      for (const required of [
+        "propulsion",
+        "seats",
+        "runsOn",
+        "riderMass",
+        "mass",
+        "bears",
+      ] as const)
+        if (factOf(entry.subject, required) === undefined)
+          fail("MALFORMED_SOURCE", loc, `a carrier needs ${required}`);
+    }
     if (entry.fact === "holds" && factOf(entry.subject, "capacity") === undefined)
       fail("MALFORMED_SOURCE", loc, "a thing that holds something needs a capacity");
     if (entry.fact === "script" && factOf(entry.subject, "writing") === undefined)

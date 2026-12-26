@@ -141,6 +141,7 @@ import {
   type LiveThing,
 } from "./breakage.js";
 import { bytesEqual } from "./canonical-decode.js";
+import { type Aboard, journeyDenial, passengers, stillAboard } from "./carriers.js";
 import { bindCave } from "./cave.js";
 import { called, capitalized, yours } from "./cave-commands.js";
 import { type CaveMemberSession, caveSessions } from "./cave-game.js";
@@ -256,6 +257,12 @@ export type SkillTry = {
 export type GameAction = PlainGameAction | SkillTry;
 
 export type PlainGameAction =
+  | { readonly kind: "board" | "disembark"; readonly objectId: ObjectId }
+  | {
+      readonly kind: "pull" | "ride" | "drive" | "row" | "tip";
+      readonly objectId: ObjectId;
+      readonly exit: string;
+    }
   | SenseAction
   | { readonly kind: "move"; readonly exit: string }
   | {
@@ -605,6 +612,7 @@ export interface PrivateGameFeedEntry {
 }
 
 type CharacterFact =
+  | { readonly kind: "boarded" | "disembarked"; readonly objectId: string }
   | { readonly kind: "talked"; readonly characterId: string }
   | { readonly kind: "said" }
   | { readonly kind: "whispered" }
@@ -898,6 +906,7 @@ export interface SoundExplanation {
 
 /** One position of a game's shared world, with each visitor's place in it. */
 interface Turn extends MobilityState {
+  readonly aboard?: Aboard;
   readonly senses: VisitorSenses;
   /** Each hearing of the turn, by the visitor who heard it. */
   readonly heard: readonly {
@@ -1861,6 +1870,8 @@ function matches(
 }
 
 const characterFacts = new Set([
+  "boarded",
+  "disembarked",
   "talked",
   "said",
   "whispered",
@@ -3328,6 +3339,9 @@ export function createPrivateGameWorld(
     const turn: Turn = settle(
       {
         ...top,
+        ...(top.aboard && {
+          aboard: new Map([...top.aboard].filter(([guest]) => guest !== guestId)),
+        }),
         places,
         possessions,
         helping: settleHelp(withoutGuest(helping, guestId), places, possessions, (id) =>
@@ -4188,6 +4202,13 @@ export function createPrivateGameWorld(
       at: Standing,
     ) {
       const fail = (code: string, reason: string) => ({ ok: false, code, reason }) as const;
+      if (
+        help === "lift" &&
+        policy.carrying &&
+        operand.objectId &&
+        factOf(operand.objectId, "propulsion")?.value
+      )
+        return fail("too-much", "Move the carrier by its propulsion instead.");
       const name = capitalized(nameOf(personFor(helper)));
       const shared = sharedOf(at.helping, asker);
       const theirs =
@@ -5191,6 +5212,7 @@ export function createPrivateGameWorld(
         possessions: before.possessions,
         latches: before.latches,
         braces: before.braces,
+        aboard: before.aboard,
         found: undefined,
         helping: before.helping ?? NO_HELP,
         moves: new Map<string, SpaceId>(),
@@ -5541,14 +5563,105 @@ export function createPrivateGameWorld(
       };
       let latches = before.latches;
       let braces = before.braces;
+      let aboard = before.aboard;
+      const findCarrier = (handle: ObjectId) => {
+        const resolved = resolve(handle);
+        if (!resolved.ok) return resolved;
+        const id = resolved.objectId;
+        const root = state.entities.find((e) => e.objectId === id);
+        if (
+          !policy.carrying ||
+          !root ||
+          root.containment?.kind !== "object" ||
+          root.containment.containerId ||
+          !liesHere(before, id) ||
+          !inView()?.has(id) ||
+          book.wrecks.has(id) ||
+          root.useCondition?.broken ||
+          !factOf(id, "propulsion")?.value
+        )
+          return unchanged("target-unreachable", "There is no usable carrier in reach.");
+        if (activeBraces(before).some((brace) => brace.objectId === id))
+          return unchanged("barred", "The carrier is braced against a way.");
+        return resolved;
+      };
       const unchanged = (code: string, reason: string) => ({ ok: false, code, reason }) as const;
       switch (kind) {
+        case "disembark": {
+          const target = resolve(input.objectId);
+          if (!target.ok) return target;
+          if (aboard?.get(guestId) !== target.objectId)
+            return unchanged("not-held", "You are not aboard that carrier.");
+          const next = new Map(aboard);
+          next.delete(guestId);
+          aboard = next;
+          action = { kind, objectId: input.objectId };
+          event = { kind: "disembarked", objectId: target.objectId };
+          break;
+        }
+        case "board":
+        case "tip": {
+          const target = findCarrier(input.objectId);
+          if (!target.ok) return target;
+          const { objectId } = target;
+          if (input.kind === "board") {
+            if (aboard?.has(guestId) || visitor.shared.length)
+              return unchanged("busy", "Leave your ride or let go first.");
+            if (passengers(aboard, objectId).length >= Number(factOf(objectId, "seats")?.value))
+              return unchanged("too-much", "There is no room aboard.");
+            aboard = new Map(aboard).set(guestId, objectId);
+            action = { kind: "board", objectId: input.objectId };
+            event = { kind: "boarded", objectId };
+          } else {
+            const way = exitHere(before, input.exit);
+            if (way === "dark") return tooDark;
+            if (!way) return unchanged("unknown-exit", "There is no such way here.");
+            const denied = guarded(book, objectId) ?? guardedHere(objectId, before);
+            if (denied) return denied;
+            const held = tieAcross(before, objectId);
+            if (held) return holdRefusal(before, held);
+            aboard = new Map([...(aboard ?? [])].filter(([, id]) => id !== objectId));
+            braces = [...activeBraces(before), { objectId, spaceId, exit: input.exit }];
+            action = { kind: "tip", objectId: input.objectId, exit: input.exit };
+            event = { kind: "fastening", change: "braced" };
+            deed = { kind: "brace", objectId, exit: input.exit };
+          }
+          break;
+        }
+        case "pull":
+        case "row":
+        case "drive":
+        case "ride":
         case "move": {
-          action = { kind, exit: input.exit };
-          const route = decideVisitorAction(carrier, spaceId, action, {
-            ...visitor,
-            state,
-          });
+          let carrierId: ObjectId | undefined;
+          let riders: string[] = [];
+          if (input.kind !== "move") {
+            const target = findCarrier(input.objectId);
+            if (!target.ok) return target;
+            carrierId = target.objectId;
+            if (factOf(carrierId, "propulsion")?.value !== kind)
+              return unchanged("policy-denied", "The carrier does not move that way.");
+            if (kind === "pull" ? aboard?.has(guestId) : aboard?.get(guestId) !== carrierId)
+              return unchanged(
+                "busy",
+                kind === "pull" ? "Get off before pulling." : "Board the carrier first.",
+              );
+            const held = tieAcross(before, carrierId);
+            if (held) return holdRefusal(before, held);
+            const denial = guardedHere(carrierId, before);
+            if (denial) return denial;
+            riders = passengers(aboard, carrierId);
+            action = { kind: input.kind, objectId: input.objectId, exit: input.exit };
+          } else action = { kind: "move", exit: input.exit };
+          const route = decideVisitorAction(
+            carrier,
+            spaceId,
+            { kind: "move", exit: input.exit },
+            {
+              ...visitor,
+              state,
+            },
+          );
           if (!route.ok) return route;
           // Only a way the visitor can find shows what holds it.
           const door = doorAt(before, input.exit);
@@ -5560,7 +5673,11 @@ export function createPrivateGameWorld(
           const partner =
             lift && (lift.holder === guestId ? lift.partner : { guestId: lift.holder });
           // Whoever goes through the way cannot also be the one who stays to steady it.
-          const going = [guestId, ...(partner && "guestId" in partner ? [partner.guestId] : [])];
+          const going = [
+            guestId,
+            ...riders,
+            ...(partner && "guestId" in partner ? [partner.guestId] : []),
+          ];
           const needs =
             exit &&
             wayHelpDenial(exit, {
@@ -5574,6 +5691,20 @@ export function createPrivateGameWorld(
               code: "stays",
               reason: `${capitalized(nameOf(personFor(partner)))} will not leave this place. You could let go first.`,
             } as const;
+          if (carrierId) {
+            if (going.some((guest) => sharedOf(helping, guest).length))
+              return unchanged("busy", "Let go of shared loads before travelling.");
+            const denied = journeyDenial(
+              carrier,
+              before,
+              carrierId,
+              guestId,
+              riders,
+              route.spaceId,
+              exit?.way,
+            );
+            if (denied) return { ok: false, ...denied } as const;
+          }
           spaceId = route.spaceId;
           // The way bears both at once: each one's crossing counts what the other carries.
           const mateId =
@@ -5582,10 +5713,10 @@ export function createPrivateGameWorld(
               : undefined;
           const theirThings = mateId ? visitorInventory(possessions, mateId) : [];
           const mine = visitorInventory(possessions, personaId);
-          if (mine.length || visitor.shared.length) {
+          if (carrierId || mine.length || visitor.shared.length) {
             const crossed = crossing(
               before,
-              { ...visitor, alongside: theirThings },
+              { ...visitor, ...(carrierId && { carrierId }), alongside: theirThings },
               spaceId,
               input.exit,
               book,
@@ -5598,6 +5729,32 @@ export function createPrivateGameWorld(
               ...route.transition,
               personaId,
             });
+          // All replacements are local until every passenger and inventory has crossed.
+          for (const rider of riders) {
+            if (rider === guestId) continue;
+            const other = decodeOpaqueId(rider, "WorldPersonaId");
+            const crossed = crossing(
+              { state, possessions },
+              {
+                personaId: other,
+                senses,
+                spaceId: before.spaceId,
+                roles: ["visitor"],
+                presentPersonas: [],
+                shared: [],
+                steadying: steadying(helping, { guestId: rider }),
+              },
+              spaceId,
+              input.exit,
+              book,
+            );
+            if (!crossed.ok)
+              return { ...crossed, reason: "A passenger cannot cross that way." } as const;
+            ({ state, possessions } = crossed);
+            moves.set(rider, spaceId);
+            if (route.transition?.kind === "moved")
+              senses = replayVisitorSense(senses, { ...route.transition, personaId: other });
+          }
           let alongside: Alongside | undefined;
           if (lift && partner) {
             const mate = personFor(partner);
@@ -5707,6 +5864,13 @@ export function createPrivateGameWorld(
           const target = resolve(action.objectId);
           if (!target.ok) return target;
           const { objectId } = target;
+          if (
+            kind === "pickup" &&
+            policy.carrying &&
+            factOf(objectId, "propulsion")?.value &&
+            within(before, objectId)
+          )
+            return unchanged("too-much", "Move the carrier by its propulsion instead.");
           const containerId =
             kind === "pickup"
               ? state.entities.find((entity) => entity.objectId === objectId)?.containment
@@ -7430,6 +7594,7 @@ export function createPrivateGameWorld(
         changed,
         latches,
         braces,
+        aboard,
         learned,
       } as const;
     }
@@ -7581,6 +7746,7 @@ export function createPrivateGameWorld(
         changed,
         latches,
         braces,
+        aboard,
         learned,
       } = result;
       const tried = "skill" in result ? result : undefined;
@@ -7872,6 +8038,9 @@ export function createPrivateGameWorld(
             ...(latches && { latches }),
             ...(braces && { braces: activeBraces({ state, possessions, braces }) }),
             places: placed,
+            ...(aboard?.size && {
+              aboard: stillAboard(aboard, placed, { state, possessions }, book.wrecks),
+            }),
             ...(elements && { elements }),
             helping: helped,
             ...(stayed.size && { stayed }),
