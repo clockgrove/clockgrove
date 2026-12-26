@@ -11,7 +11,7 @@ import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { ControlRecord } from "../world-command/record.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { refused, type VisitorAct } from "./act.js";
-import { perceivingDeeds, type RecordedDeed } from "./deeds.js";
+import { perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_COMMONS } from "./events.js";
 import { handMoves, type Movement } from "./mobility.js";
 
@@ -41,18 +41,13 @@ export function recordFact(
 
 /**
  * Records a decided change of amounts: what is used up is let go first, then the change itself, then
- * whose hands things are in. `give` instead moves one of them as an ordinary gift. `deeds` is what the
- * change itself did to what is another's.
+ * whose hands things are in. `give` instead moves one of them as an ordinary gift. `acts` is what the
+ * change itself did.
  */
 export function recordAmounts(
   act: VisitorAct,
   decision: VisitorAmountDecision,
-  {
-    deeds = [],
-    ...record
-  }: Pick<ControlRecord, "receipt"> & {
-    readonly deeds?: readonly RecordedDeed[];
-  } = {},
+  { acts, ...record }: Pick<ControlRecord, "receipt"> & { readonly acts?: RecordedActs } = {},
   give?: (state: WorldState) => Movement | WorldCommandAppend,
 ): WorldCommandAppend {
   if (!decision.ok) return recordFact(act, decision);
@@ -72,7 +67,7 @@ export function recordAmounts(
       revision: revision.toString(),
       simulationTime: next.simulationTime.toString(),
       fact: decision.fact,
-      ...(deeds.length > 0 && { deeds }),
+      ...acts,
     },
     {
       ...record,
@@ -83,13 +78,13 @@ export function recordAmounts(
       ...(spent.size > 0 && { remaining: schedules.filter(({ id }) => !spent.has(id)) }),
     },
   );
-  return perceivingDeeds(act, append, movement?.next ?? next);
+  return perceivingActs(act, append, movement?.next ?? next);
 }
 
-/** A `visitor.commons` event as its visitor gets it: its deeds name owners they may not have found. */
+/** A `visitor.commons` event as its visitor gets it: what it did names owners they may not have found. */
 export function commonsReceipt(event: StoredEvent): StoredEvent {
-  const { deeds, ...payload } = event.payload as { readonly deeds?: unknown };
-  return deeds === undefined
+  const { deeds, did, besidePartOf, ...payload } = event.payload as RecordedActs;
+  return deeds === undefined && did === undefined && besidePartOf === undefined
     ? event
     : { ...event, payload, payloadHash: computePayloadHash(payload) };
 }

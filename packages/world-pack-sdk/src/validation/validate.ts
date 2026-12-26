@@ -22,6 +22,7 @@ import {
   createInitialComponentRegistry,
   decodeStructuralRelationshipCatalog,
   decodeSuccessorPolicy,
+  ownershipDisagreement,
   regionContains,
   resolveEffectiveObject,
   STRUCTURAL_RELATIONSHIPS_TYPE,
@@ -50,6 +51,7 @@ import {
   type CapabilityDefinition,
   CLOCK_POLICY_TYPE,
   type ClockPolicy,
+  type ClockTime,
   CRISIS_REFERRAL_POLICY_TYPE,
   type CueBinding,
   MATERIALITY_POLICY_TYPE,
@@ -600,15 +602,9 @@ function checkDisclosurePolicy(value: unknown, actorIds: ReadonlySet<string>, lo
   }
 }
 
-/** Every thing named must be the pack's, and every owner one of its characters. */
-function checkDeedPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
+function checkDeedPolicy(value: unknown, loc: string): void {
   try {
-    const { owners } = decodeDeedPolicy(value, loc);
-    Object.entries(owners).forEach(([objectId, ownerId], index) => {
-      for (const [member, id] of Object.entries({ objectId, ownerId }))
-        if (!actorIds.has(id))
-          fail("INVALID_POLICY", `${loc}.belongings[${index}].${member}`, "unknown object");
-    });
+    decodeDeedPolicy(value, loc);
   } catch (error) {
     if (!(error instanceof ContractDecodeError)) throw error;
     fail("INVALID_POLICY", error.path, error.message);
@@ -692,7 +688,7 @@ function parseClockPolicy(value: unknown, loc: string): ClockPolicy {
       "simulationMillisecondsPerWallMillisecond",
       "decisionIntervalMs",
     ],
-    [],
+    ["time"],
     loc,
     "MALFORMED_RESOURCE",
   );
@@ -709,7 +705,11 @@ function parseClockPolicy(value: unknown, loc: string): ClockPolicy {
   const interval = record.decisionIntervalMs;
   if (typeof interval !== "bigint" || interval < 1n || interval > MAX_SIM_TIME)
     bad("decisionIntervalMs", "expected a positive bigint interval");
+  const time = record.time;
+  if (time !== undefined && time !== "own" && time !== "play" && time !== "either")
+    bad("time", 'expected "own", "play" or "either"');
   return {
+    ...(time === undefined ? {} : { time: time as ClockTime }),
     epoch: epoch as bigint,
     wallEpoch: record.wallEpoch as string,
     simulationMillisecondsPerWallMillisecond: ratio as number,
@@ -1081,7 +1081,7 @@ export async function validateWorldPackSource(
     if (isRecord(decoded) && decoded.type === DEED_POLICY_TYPE) {
       if (deedPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one deed policy");
       deedPolicySeen = true;
-      checkDeedPolicy(decoded, actorIds, policy.loc);
+      checkDeedPolicy(decoded, policy.loc);
       return;
     }
     if (isRecord(decoded) && decoded.type === "clockgrove.graph-extraction-policy") {
@@ -1144,6 +1144,17 @@ export async function validateWorldPackSource(
       visitorPolicy = visitor;
       visitorPolicyLoc = policy.loc;
       visitorPolicyPath = policy.entry.path;
+      for (const kind of Object.keys(visitor.actLengths ?? {}))
+        if (ports.visitorActs?.includes(kind) === false)
+          fail(
+            "INVALID_POLICY",
+            `${policy.loc}.actLengths.${kind}`,
+            "no such kind of act, or one that never takes time",
+          );
+      visitor.rousing?.forEach(({ event }, i) => {
+        if (ports.eventCatalog?.includes(event) === false)
+          fail("INVALID_POLICY", `${policy.loc}.rousing[${i}].event`, "no such world event");
+      });
       const holdings = visitor.game?.holdings;
       if (holdings && !randomStreams.some((stream) => stream.name === holdings.stream))
         fail(
@@ -1252,6 +1263,12 @@ export async function validateWorldPackSource(
             );
         }
       }
+      const unknown = ownershipDisagreement(behavior, {
+        thing: (id) => actorIds.has(id),
+        space: (id) => spaces.some(({ entry }) => entry.id === id),
+      });
+      if (unknown !== undefined)
+        fail("INVALID_POLICY", `${policy.loc}#policy.ownership.${unknown}`, "unknown reference");
       behaviors.push(behavior);
       return;
     }

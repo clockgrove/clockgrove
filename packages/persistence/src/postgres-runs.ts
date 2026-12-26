@@ -681,6 +681,21 @@ export class PostgreSqlRunRecorder {
     );
   }
 
+  /** A run that takes over a turn whose command was decided records what the run before it did. */
+  async commandCarried(tenantId: string, fromRunId: string, runId: string): Promise<void> {
+    await this.client.query(
+      `INSERT INTO clockgrove.run_steps (
+         tenant_id, run_id, session_id, step, kind, status, outcome_code, tool, command_id, summary,
+         capability_evidence
+       ) SELECT tenant_id, $3, session_id,
+                (SELECT count(*) + 1 FROM clockgrove.run_steps WHERE tenant_id = $1 AND run_id = $3),
+                kind, status, outcome_code, tool, command_id, summary, capability_evidence
+           FROM clockgrove.run_steps
+          WHERE tenant_id = $1 AND run_id = $2 AND kind = 'world_command_proposal'`,
+      [tenantId, fromRunId, runId],
+    );
+  }
+
   /** The turn and its reply are committed in this transaction: the run completes with them. */
   async committed(
     tenantId: string,

@@ -59,6 +59,7 @@ function memoryWorld(
     refuseFrom,
     markerFails,
     answersWithinMs = Infinity,
+    ownerDbMs = 2,
   } = {},
 ) {
   const calls = { acts: 0, probes: 0, cleanUps: 0 };
@@ -69,7 +70,7 @@ function memoryWorld(
       return { packId, worldId: "worldid_disposable" };
     },
     placement: async () => ({
-      owner: { requestedHint: "wnam", colo: "SEA" },
+      owner: { requestedHint: "wnam", colo: "SEA", databaseRoundTripMs: ownerDbMs },
       database: { region: "aws-us-west-2" },
     }),
     probe: async () => {
@@ -96,8 +97,8 @@ function memoryWorld(
 
 const response = (status, body) => ({ ok: status === 200, status, json: async () => body });
 
-/** Recorded provider answers; `ownerDbMs` is the owner's median `lock_wait_ms`. */
-function providers({ ownerDbMs = 2, neonStatus = 200 } = {}) {
+/** Recorded provider answers. */
+function providers({ neonStatus = 200 } = {}) {
   const urls = [];
   const request = async (url) => {
     urls.push(url);
@@ -141,13 +142,6 @@ function providers({ ownerDbMs = 2, neonStatus = 200 } = {}) {
             points: "50",
             value: "50",
             count: "350",
-          },
-          {
-            name: "lock_wait_ms",
-            label: "world",
-            points: "50",
-            value: "100",
-            p50: String(ownerDbMs),
           },
           { name: "alarm_batch_ms", label: "drained", points: "4", value: "40", count: "4" },
           // Two alarms asked for a catch-up; one launch failed, so one Workflow ran.
@@ -325,11 +319,11 @@ describe("the owner's own placement (issue 1967)", () => {
     const observed = await qualifyPlacement(owner, (name) => ({
       qualificationPlacement: async () => {
         asked.push(name);
-        return { route: name, colo: "SEA" };
+        return { route: name, colo: "SEA", databaseRoundTripMs: 3 };
       },
     }));
     const route = await runtimeRouteName("space", scope);
-    expect(observed).toEqual({ route, colo: "SEA" });
+    expect(observed).toEqual({ route, colo: "SEA", databaseRoundTripMs: 3 });
     expect(asked).toEqual([route]);
     await expect(
       qualifyPlacement(owner, () => ({
@@ -363,7 +357,7 @@ describe("the busy-place measurement of a deployed world (issue 1967)", () => {
     expect(record.curve.at(-1).waitMs.p50).toBeGreaterThan(record.curve[0].waitMs.p50 * 50);
     expect(record.roundTrip).toMatchObject({ samples: 10, p50: 30 });
     expect(record.placement).toEqual({
-      owner: { requestedHint: "wnam", colo: "SEA" },
+      owner: { requestedHint: "wnam", colo: "SEA", databaseRoundTripMs: 2 },
       database: { region: "aws-us-west-2" },
       ownerDbRoundTripMs: 2,
       verdict: "near",
@@ -372,8 +366,8 @@ describe("the busy-place measurement of a deployed world (issue 1967)", () => {
 
   it("tells a badly placed owner apart from a slow one", async () => {
     const clock = virtualClock();
-    const { port } = memoryWorld(clock);
-    const meters = providers({ ownerDbMs: 70 }).meters;
+    const { port } = memoryWorld(clock, { ownerDbMs: 70 });
+    const { meters } = providers();
     const record = await measureBusyPlace({ world: port, meters, clock, limits, curve: [1] });
     expect(record.placement).toMatchObject({ ownerDbRoundTripMs: 70, verdict: "far" });
   });

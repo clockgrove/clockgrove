@@ -2,14 +2,17 @@
 // test-seconds: 60
 // test-claim: A player takes back their last act in a private Wickerfold: every store is as it was and as in a world that
 //  never saw the act, play goes on alike, the record keeps what was taken back, and a friend who acted since must agree.
+//  Where time moves with play, a wait is taken back with the time it passed.
 // test-reason: Undo spans the guest's tool, the place's owner, the journal and every store the database keeps of a world.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { guestWorlds } from "./guest-shared-world.js";
 import { type Mine, undoing } from "./private-world-undo-fixture.js";
 import { STILE, serving, wickerfold } from "./wickerfold-world.js";
 import { truthOf } from "./world-fixture.js";
@@ -150,3 +153,52 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
     });
   });
 }, 300_000);
+
+it("gives back the time a wait passed, where time moves with play", async ({ onTestFinished }) => {
+  const start = await guestWorlds(onTestFinished);
+  const { call, fixture } = await start("undo", true, undefined, { time: "play" });
+  // Anyone may come in, but time does not go on by itself here.
+  const { token, world } = (await call("start_world", { entry: "anyone" })).value;
+  /** What came of an act, asked again while the world still lives through its time. */
+  const outcome = async (tool: string, args: object) => {
+    let { outcome } = (await call(tool, { token, ...args })).value;
+    while (outcome.status === "pending")
+      ({ outcome } = (await call("shared_retry", { token, retry: outcome.retry })).value);
+    return outcome;
+  };
+  const clock = async () =>
+    JSON.parse(
+      await truthOf(fixture as never)(`SELECT json_build_array(simulation_time::text, clock_policy)
+        FROM clockgrove.partition_states WHERE world_id = '${world.worldId}'`),
+    ) as [string, unknown];
+  /** The clock without its version, which only grows, and when it was written. */
+  const stands = ([time, policy]: [string, unknown]) => {
+    const {
+      version: _,
+      wallAnchor: __,
+      ...rest
+    } = decodeCanonicalNode(policy) as object as {
+      readonly version: bigint;
+      readonly wallAnchor: bigint;
+    };
+    return { time, ...rest };
+  };
+  const gone = await outcome("shared_go", { exit: "north" });
+  expect(gone).toMatchObject({ status: "committed" });
+  const before = await clock();
+  const nap = { minutes: 5, key: "nap" };
+  const waited = await outcome("shared_sleep", nap);
+  expect(Number((await clock())[0]) - Number(before[0])).toBe(5 * 60_000);
+
+  expect(await outcome("shared_commons", { kind: "undo" })).toMatchObject({
+    status: "committed",
+    undone: { acts: 1 },
+  });
+  expect(stands(await clock())).toEqual(stands(before));
+  // The same wait sent again is answered from the record, and passes no time.
+  expect((await outcome("shared_sleep", nap)).simulationTime).toBe(waited.simulationTime);
+  expect(stands(await clock())).toEqual(stands(before));
+  // The next act goes on from there.
+  await outcome("shared_go", { exit: "south" });
+  expect(Number((await clock())[0]) - Number(before[0])).toBe(60_000);
+}, 120_000);

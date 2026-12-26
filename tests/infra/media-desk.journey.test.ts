@@ -374,11 +374,11 @@ describe("the desk runs beside the world's database, its bucket as near as R2 al
     expect(ignored).toContain("**/node_modules");
     expect(wrangler.vars.MEDIA_DESK_LOCATION_HINT).toBe("wnam");
     expect(wrangler.placement).toEqual({ region: "aws:us-west-2" });
-    // OpenTofu holds the same hint for the bucket.
-    expect(mainTf).toContain('media_desk_hint   = local.cloud ? { "aws-us-west-2" = "wnam" }');
-    expect(resource('resource "cloudflare_r2_bucket" "artifacts"')).toContain(
-      'location = each.key == "mediaDesk" ? local.media_desk_hint : null',
-    );
+    // OpenTofu makes every bucket with the same hint, and never replaces one made elsewhere.
+    expect(mainTf).toContain('storage_hint = local.cloud ? { "aws-us-west-2" = "wnam" }');
+    const buckets = resource('resource "cloudflare_r2_bucket" "artifacts"');
+    expect(buckets).toContain("location = local.storage_hint");
+    expect(buckets).toContain("ignore_changes = [location]");
     expect(mediaDeskPlan(config, world, "development")).toMatchObject({
       url: `https://${config.domains.runtime}/media-desk`,
       container: { region: "WNAM" },

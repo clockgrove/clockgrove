@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type AmountChange,
@@ -6,6 +8,7 @@ import {
   type AmountsPolicy,
   amountInWords,
   amountKind,
+  applyOwnershipPass,
   changeAmounts,
   countInWords,
   createWorldState,
@@ -16,6 +19,8 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { divideAmount } from "../world/amount-rules.js";
+import { canCount } from "./body-senses.js";
+import { visitorDark } from "./light.js";
 import {
   bodyOf,
   type CarryingMap,
@@ -31,6 +36,8 @@ import {
   type MobilityState,
   visitorInventory,
 } from "./possessions.js";
+import { type Here, visitorTargetDenial } from "./reach.js";
+import { visitorItem, visitorItemById } from "./things.js";
 
 /** How many of a kind there look to be, for the end of a thing's description. */
 export function describeAmount(
@@ -43,15 +50,30 @@ export function describeAmount(
   return made ? "" : ` ${amountInWords(kind, resource!.quantity)}`;
 }
 
-function heapItem(kind: AmountKind, entity: WorldEntity): VisitorMap["entities"][number] {
+/** What an act divided off or made, named by how many it is only to a visitor who `counts` them. */
+function heapItem(
+  kind: AmountKind,
+  entity: WorldEntity,
+  counts: boolean,
+): VisitorMap["entities"][number] {
   const { objectId, individual } = entity;
   const count = entity.resource!.quantity;
   const uses = kind.uses && { targetUses: kind.uses, visitorUses: kind.uses };
+  const named = individual !== undefined && individual.name !== kind.one;
+  if (!counts)
+    return {
+      id: objectId,
+      // One apart without a name of its own is called as any number of them are.
+      name: named ? individual.name : kind.many,
+      ...(named && { proper: true }),
+      description: kind.description ?? `Some ${kind.many}.`,
+      ...uses,
+    };
   if (individual !== undefined)
     return {
       id: objectId,
       name: individual.name,
-      ...(individual.name !== kind.one && { proper: true }),
+      ...(named && { proper: true }),
       description: [kind.description, `One ${kind.one}, apart from the others.`]
         .filter(Boolean)
         .join(" "),
@@ -66,30 +88,36 @@ function heapItem(kind: AmountKind, entity: WorldEntity): VisitorMap["entities"]
   };
 }
 
-const heapMaps = new WeakMap<readonly WorldEntity[], WeakMap<VisitorMap, VisitorMap>>();
+type SeenMaps = { lit?: VisitorMap; dark?: VisitorMap };
+const heapMaps = new WeakMap<readonly WorldEntity[], WeakMap<VisitorMap, SeenMaps>>();
 
 /**
  * The visitor map with the world's kinds that come in amounts, and what acts divided off or made
  * named in words beside the pack's own things, so a visitor sees, carries, hides, puts down and gives
- * it as they do any other thing.
+ * it as they do any other thing. Their names say how many there are only in the light, to a visitor
+ * whose body can count them: in the dark a name may be of a thing nobody there has touched.
  */
 export function withAmounts(
   policy: VisitorMap,
   amounts: AmountsPolicy | undefined,
   { entities }: Pick<WorldState, "entities">,
+  lit = true,
 ): VisitorMap {
   if (amounts === undefined) return policy;
   // One map per state and pack, so what is indexed of it is found again by the same act or look.
-  const maps = heapMaps.get(entities) ?? new WeakMap<VisitorMap, VisitorMap>();
+  const maps = heapMaps.get(entities) ?? new WeakMap<VisitorMap, SeenMaps>();
   heapMaps.set(entities, maps);
-  const known = maps.get(policy);
+  const seen = maps.get(policy) ?? {};
+  maps.set(policy, seen);
+  const light = lit ? "lit" : "dark";
+  const known = seen[light];
   if (known) return known;
   const heaps = entities.flatMap((entity) => {
     const kind = entity.made ? amountKind({ amounts }, entity.resource?.kind) : undefined;
-    return kind ? [heapItem(kind, entity)] : [];
+    return kind ? [heapItem(kind, entity, lit && canCount(policy, entity, lit))] : [];
   });
   const map = { ...policy, amounts, ...(heaps.length > 0 && { heaps }) };
-  maps.set(policy, map);
+  seen[light] = map;
   return map;
 }
 
@@ -142,29 +170,55 @@ export function heldAmounts(
     );
 }
 
-/** What a visitor knows to the unit: the amounts in their own hands. */
+/**
+ * The handle a visitor counts a held amount under, as looking closely at it would: none for one they
+ * cannot tell from its group or have not found, or that no sense of theirs counts.
+ */
+export function countedHandle(
+  policy: VisitorMap,
+  state: WorldState,
+  visitor: Here,
+  thing: WorldEntity,
+): ObjectId | undefined {
+  const { spaceId, senses } = visitor;
+  const item = visitorItemById(policy, thing.objectId);
+  if (!item || visitorTargetDenial(policy, state, spaceId, thing.objectId, visitor)) return;
+  const lit = !visitorDark(policy, spaceId, state, senses);
+  return canCount(policy, thing, lit) ? visitorItem(policy, visitor, item, lit)?.id : undefined;
+}
+
+/** Under which handle a visitor counts a thing they hold, if they can. */
+type Counts = (thing: WorldEntity) => ObjectId | undefined;
+const byItself: Counts = ({ objectId }) => objectId;
+
+/** What a visitor knows to the unit: the amounts in their own hands that they can count. */
 export function countedAmounts(
   policy: Pick<VisitorMap, "amounts">,
   current: MobilityState,
   personaId: WorldPersonaId,
+  counts: Counts = byItself,
 ): readonly { readonly id: ObjectId; readonly count: number; readonly unit: string }[] {
-  return heldAmounts(current, personaId).flatMap(({ objectId, resource }) => {
-    const kind = amountKind(policy, resource!.kind);
-    const count = resource!.quantity;
-    return kind ? [{ id: objectId, count, unit: count === 1 ? kind.one : kind.many }] : [];
+  return heldAmounts(current, personaId).flatMap((thing) => {
+    const kind = amountKind(policy, thing.resource!.kind);
+    const id = kind && counts(thing);
+    const count = thing.resource!.quantity;
+    return id ? [{ id, count, unit: count === 1 ? kind.one : kind.many }] : [];
   });
 }
 
-/** What a visitor has enough of in their hands to make once. */
+/** What a visitor has enough of in their hands to make once, by the amounts they can count. */
 export function makeableFrom(
   { amounts }: Pick<VisitorMap, "amounts">,
   current: MobilityState,
   personaId: WorldPersonaId,
+  counts: Counts = byItself,
 ): readonly { readonly id: string; readonly name: string }[] {
   const recipes = amounts?.recipes ?? [];
   if (recipes.length === 0) return [];
   const held = new Map<string, number>();
-  for (const { resource } of heldAmounts(current, personaId))
+  for (const { resource } of heldAmounts(current, personaId).filter(
+    (thing) => counts(thing) !== undefined,
+  ))
     held.set(resource!.kind, (held.get(resource!.kind) ?? 0) + resource!.quantity);
   return recipes
     .filter(({ uses }) => uses.every(({ kind, quantity }) => (held.get(kind) ?? 0) >= quantity))
@@ -188,8 +242,9 @@ export type VisitorAmountDecision =
 
 /** Applies a recorded change of amounts by a visitor; revision and time stay as they were. */
 export function applyVisitorAmountFact(state: WorldState, fact: VisitorAmountFact): WorldState {
-  const next = fact.changes.reduce((at, change) => changeAmounts(at, change), state);
-  const { tradeId } = fact;
+  const { tradeId, passes = [] } = fact;
+  const changed = fact.changes.reduce((at, change) => changeAmounts(at, change), state);
+  const next = passes.reduce(applyOwnershipPass, changed);
   if (tradeId === undefined) return createWorldState(next);
   if (!state.trades?.some((open) => open.tradeId === tradeId))
     throw new DomainValidationError("fact.tradeId", "unknown offer");

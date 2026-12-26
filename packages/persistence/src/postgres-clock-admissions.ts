@@ -7,6 +7,7 @@ import {
   type RuntimeAuthorizationScope,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
+import { OwnerSeatTakenError, readOwnerSeat } from "./postgres-owner-placements.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 import { readTimelineClockPolicy, record, text } from "./postgres-world-command.js";
@@ -45,12 +46,17 @@ export class PostgreSqlClockAdmissionReader {
    * - the generation is still the observed one: nobody claimed since, so this incarnation claims;
    * - otherwise a newer incarnation claimed after the observation and supersedes this one, at any
    *   retry delay: refused, never reclaimed.
+   *
+   * `held` names the route and the seat of the object that claims. Read under the partition's lock,
+   * which a hand-over holds as it gives the seat away (`PostgreSqlOwnerPlacements.handOver`), it
+   * refuses every incarnation of an object that was replaced, however late it wakes.
    */
   claimOwner(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
     ownerId: string,
     observedGeneration: bigint,
+    held?: Readonly<{ route: string; seat: string | null }>,
   ): Promise<bigint> {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
@@ -63,6 +69,10 @@ export class PostgreSqlClockAdmissionReader {
       if (result.rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
       const row = record(result.rows[0], "owner generation");
       const current = BigInt(text(row, "generation"));
+      if (held !== undefined) {
+        const seat = await readOwnerSeat(this.client, scope.tenantId, held.route);
+        if (seat !== held.seat) throw new OwnerSeatTakenError(held.route, seat);
+      }
       if (row.clock_owner_id === ownerId) return current;
       if (current !== observedGeneration)
         throw new JournalRevisionConflictError("owner-generation", observedGeneration, current);

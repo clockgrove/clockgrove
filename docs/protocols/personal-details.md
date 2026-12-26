@@ -113,7 +113,8 @@ one call against the world and player budgets until it settles, then adds its ca
 their tallies (an unknown quantity marks the tally unknown); a call admitted but not made releases
 its hold. No usage event is written; the call's cost also stays in the operator's feature call
 records. An admission that answers after the deadline never reaches the judge and is counted once,
-as unavailable. A refused or unreachable admission leaves the text unjudged: heard text is held as
+as unavailable. A command's admission comes with [what the act asks
+first](runtime-world-commands.md#what-an-act-asks-first). A refused or unreachable admission leaves the text unjudged: heard text is held as
 `personal-details-unavailable`, sender-only text goes ahead, and the refusal is counted as
 `personal_details_unadmitted` by cause. Models off, a branch or no text asks nothing. The exact
 checks run first regardless.

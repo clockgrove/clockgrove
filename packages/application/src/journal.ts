@@ -82,6 +82,16 @@ export interface JournalExecuteRequest<
   readonly dispatches: readonly JournalDispatchIntent[];
   readonly stableResult: TResult;
   readonly projectionDelta: unknown;
+  /** The words of a writing, which the commit keeps beside the journal: the command has only their id. */
+  readonly writing?: HeldWords;
+  /** As `WorldCommandRequest.byActor`. */
+  readonly byActor?: true;
+}
+
+/** Words kept apart from the journal, and the id a command and its event carry in their place. */
+export interface HeldWords {
+  readonly id: string;
+  readonly words: string;
 }
 
 /** An AuthorityDecision before the journal assigns its `decidedAt`. */

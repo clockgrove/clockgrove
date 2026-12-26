@@ -1,4 +1,5 @@
 import {
+  clockRunsOnItsOwn,
   type RuntimeAuthorizationContext,
   type TakenBack,
   type TimelineClockPolicy,
@@ -29,7 +30,7 @@ export async function takeBack(
 ): Promise<{ readonly takenBack: TakenBack; readonly aggregate?: unknown }> {
   const { rows } = await client.query("SELECT clockgrove.take_back($1::jsonb, $2) AS answer", [
     JSON.stringify(action),
-    before.clock.running,
+    clockRunsOnItsOwn(before.clock),
   ]);
   const { answer } = rows[0] as { readonly answer: Answer };
   const { refused, waiting, undoId, aggregate, acts, players, facts, wallTime } = answer;

@@ -243,7 +243,8 @@ async function run() {
         };
       };
 
-      // Where the world's owner runs, as it observes itself (the egress colo of its SpaceDO).
+      // Where the world's owner runs, as it observes itself (the egress colo of its SpaceDO), and how
+      // far it measures itself from the database.
       const ownerPlacement = async () => {
         const { token: bearer } = await mintTestOwnerToken(
           issuer,
@@ -262,8 +263,10 @@ async function run() {
           },
         );
         if (!response.ok) return { leftOut: `HTTP ${response.status}` };
-        const { colo, locationHint } = await response.json();
-        return /^[A-Z]{3}$/u.test(colo) ? { colo, locationHint } : { leftOut: "no colo observed" };
+        const { colo, locationHint, databaseRoundTripMs } = await response.json();
+        return /^[A-Z]{3}$/u.test(colo)
+          ? { colo, locationHint, databaseRoundTripMs }
+          : { leftOut: "no colo observed" };
       };
 
       let sequence = 0;

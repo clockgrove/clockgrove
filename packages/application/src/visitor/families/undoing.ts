@@ -7,9 +7,12 @@ import {
   type UndoneFact,
   undoneFactOf,
 } from "@clockgrove/domain";
-import { encodeCanonicalNode } from "../../canonical-node.js";
 import { computePayloadHash } from "../../journal-verification.js";
-import { CLOCK_POLICY_CHANGED, type TimelineClockPolicy } from "../../timeline-clock.js";
+import {
+  CLOCK_POLICY_CHANGED,
+  clockChange,
+  type TimelineClockPolicy,
+} from "../../timeline-clock.js";
 import type { WorldCommandAppend } from "../../world-command/types.js";
 import { refused, type VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
@@ -99,10 +102,12 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
       ...applyKeptPoints(state, kept),
       revision: back.revision + 1n,
     });
+    const restored = locked.clockPolicy!;
     const clockPolicy: TimelineClockPolicy = {
-      ...locked.clockPolicy!,
+      ...restored,
       version: back.clock.version + 1n,
-      simulationAnchor: state.simulationTime,
+      // Where time moves with play, the anchor is where the act before took the world, never the wall's.
+      simulationAnchor: restored.time === "play" ? restored.simulationAnchor : state.simulationTime,
       wallAnchor: back.wallTime,
     };
     const append = act.append(
@@ -120,11 +125,7 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
     );
     // Time goes on from the moment the world went back to.
     const [undone] = append.events;
-    const payload = {
-      reason: "Undo",
-      previousVersion: back.clock.version.toString(),
-      clockPolicy: encodeCanonicalNode(clockPolicy),
-    };
+    const payload = clockChange("Undo", back.clock, clockPolicy);
     return {
       ...append,
       events: [

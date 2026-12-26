@@ -1,0 +1,1 @@
+command world.environment.seed 1

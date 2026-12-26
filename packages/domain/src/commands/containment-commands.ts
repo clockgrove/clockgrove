@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { CommandEnvelope } from "@clockgrove/contracts";
 import { z } from "zod";
 import {
@@ -11,6 +13,7 @@ import {
 } from "../components/catalog/index.js";
 import { PLOT_USES } from "../plots.js";
 import { TRADE_PAYLOAD_SCHEMAS } from "../trades.js";
+import { holderSchema } from "../visitor-body.js";
 
 const objectId = z
   .string()
@@ -106,6 +109,18 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
     .readonly(),
   "object.retire": z
     .strictObject({ schemaVersion: version, objectId, disposition: z.literal("discard") })
+    .readonly(),
+  /** The world's owner puts back what use did to a thing; no character may. */
+  "object.restore": z.strictObject({ schemaVersion: version, objectId }).readonly(),
+  /** An owner lets someone do as they like with a thing, or no longer ([ownership](../../docs/ownership.md)). */
+  "object.allow": z
+    .strictObject({
+      schemaVersion: version,
+      actorId: objectId,
+      objectId,
+      to: holderSchema,
+      allowed: z.boolean(),
+    })
     .readonly(),
   "containment.put": z
     .strictObject({ schemaVersion: version, objectId, containerId: objectId })

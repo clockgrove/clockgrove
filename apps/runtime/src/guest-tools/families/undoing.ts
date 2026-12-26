@@ -22,15 +22,13 @@ export const undoingGuestFamily: GuestFamily<"undoing"> = {
     return { text, undone };
   },
   commons: {
+    order: 90,
     actions: {
-      undo: { order: 400, fields: [] },
-      "undo-agree": { order: 410, fields: ["undoId"] },
-      "undo-decline": { order: 420, fields: ["undoId"] },
+      undo: { fields: [] },
+      "undo-agree": { fields: ["undoId"] },
+      "undo-decline": { fields: ["undoId"] },
     },
-    schemas: {},
-    description: {
-      order: 90,
-      text: "; or, in a private world, take back your last act (`undo`): the world goes back to just before it, for everyone in it. If others have acted since, each of them must agree first (`undo-agree`) or may say no (`undo-decline`), naming the `undoId` that `shared_look` shows as `undo`",
-    },
+    description:
+      "; or, in a private world, take back your last act (`undo`): the world goes back to just before it, for everyone in it. If others have acted since, each of them must agree first (`undo-agree`) or may say no (`undo-decline`), naming the `undoId` that `shared_look` shows as `undo`",
   },
 };

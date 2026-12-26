@@ -25,7 +25,7 @@ GRANT SELECT, INSERT, DELETE ON clockgrove.media_desk_items TO clockgrove_runtim
 
 -- The words of the brought photo or recording a visitor.media event showed (issue 1930), for a caller
 -- in that event's space who may read public scenes and stood in the room where it was played: the
--- room of the caller's own latest transition before the play (a branch inherits its parent's up to
+-- room of the caller's own latest transition, or where what they bore with others took them since, before the play (a branch inherits its parent's up to
 -- the fork), else the space's own room, as the feed places a caller who never joined, or who left. The table's
 -- policy shows a row only to its sender, but everyone who perceives the thing learns its words.
 -- What players wrote on it by then comes first (issue 1932). NULL once they were erased.
@@ -39,20 +39,56 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
      AND clockgrove.runtime_can_access(t, 'public_scene')
      AND clockgrove.runtime_space_caller(t, w, tl, played.space_id)
      AND played.payload ->> 'spaceId' = coalesce((
-       SELECT CASE WHEN visit.payload ->> 'kind' = 'left' THEN NULL ELSE visit.payload ->> 'spaceId' END
-         FROM clockgrove.journal_events AS visit
-         JOIN clockgrove.world_memberships AS m
-           ON (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id, m.membership_id, m.persona_id)
-            = (t, w, coalesce(cut.parent_timeline_id, tl), played.space_id, visit.principal_id,
-               visit.attribution ->> 'worldMembershipId', visit.attribution ->> 'personaId')
-          AND clockgrove.membership_in_force(m)
-        WHERE (visit.tenant_id, visit.world_id, visit.partition_id, visit.space_id, visit.principal_id)
-            = (t, w, played.partition_id, played.space_id, clockgrove.runtime_principal_id())
-          AND visit.event_type = 'VisitorTransition' AND visit.privacy_class = 'public_scene'
-          AND visit.partition_sequence < played.partition_sequence
-          AND (visit.timeline_id = tl
-            OR (visit.timeline_id = cut.parent_timeline_id AND visit.partition_sequence <= cut.head_sequence))
-        ORDER BY visit.partition_sequence DESC LIMIT 1), played.space_id)
+       WITH RECURSIVE stood(persona_id, sequence, room) AS (
+         SELECT m.persona_id, placed.partition_sequence, placed.room
+           FROM clockgrove.world_memberships AS m
+          CROSS JOIN LATERAL (
+            SELECT visit.partition_sequence,
+                   CASE WHEN visit.payload ->> 'kind' = 'left' THEN NULL ELSE visit.payload ->> 'spaceId' END AS room
+              FROM clockgrove.journal_events AS visit
+             WHERE (visit.tenant_id, visit.world_id, visit.partition_id, visit.space_id, visit.principal_id)
+                 = (t, w, played.partition_id, played.space_id, m.principal_id)
+               AND visit.attribution ->> 'worldMembershipId' = m.membership_id
+               AND visit.attribution ->> 'personaId' = m.persona_id
+               AND visit.event_type = 'VisitorTransition' AND visit.privacy_class = 'public_scene'
+               AND visit.partition_sequence < played.partition_sequence
+               AND (visit.timeline_id = tl
+                 OR (visit.timeline_id = cut.parent_timeline_id AND visit.partition_sequence <= cut.head_sequence))
+             ORDER BY visit.partition_sequence DESC LIMIT 1) AS placed
+          WHERE (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id)
+              = (t, w, coalesce(cut.parent_timeline_id, tl), played.space_id, clockgrove.runtime_principal_id())
+            AND clockgrove.membership_in_force(m)
+         UNION ALL
+         -- Whoever bears a thing with others goes with it, though another of them led the way: but only
+         -- from the room it left, since someone else may use their persona there.
+         SELECT stood.persona_id, borne.partition_sequence, borne.room
+           FROM stood
+          CROSS JOIN LATERAL (
+            SELECT lift.partition_sequence, carried.room
+              FROM clockgrove.journal_events AS lift
+             CROSS JOIN LATERAL (
+               SELECT max(field #>> '{1,1}') FILTER (WHERE field ->> 0 = 'fromSpaceId') AS origin,
+                      max(field #>> '{1,1}') FILTER (WHERE field ->> 0 = 'spaceId') AS room
+                 FROM jsonb_array_elements(lift.payload #> '{kernelEvent,1}') AS member
+                CROSS JOIN LATERAL jsonb_array_elements(
+                  CASE WHEN member ->> 0 = 'payload' THEN member #> '{1,1}' END) AS field) AS carried
+             WHERE (lift.tenant_id, lift.world_id, lift.partition_id, lift.space_id)
+                 = (t, w, played.partition_id, played.space_id)
+               AND lift.event_type = 'lift.carried' AND lift.privacy_class = 'public_scene'
+               AND lift.partition_sequence > stood.sequence
+               AND lift.partition_sequence < played.partition_sequence
+               AND (lift.timeline_id = tl
+                 OR (lift.timeline_id = cut.parent_timeline_id AND lift.partition_sequence <= cut.head_sequence))
+               AND carried.origin = stood.room
+               AND EXISTS (SELECT FROM jsonb_array_elements(lift.payload #> '{kernelEvent,1}') AS member
+                 CROSS JOIN LATERAL jsonb_array_elements(
+                   CASE WHEN member ->> 0 = 'payload' THEN member #> '{1,1}' END) AS field
+                 CROSS JOIN LATERAL jsonb_array_elements(
+                   CASE WHEN field ->> 0 = 'bearers' THEN field #> '{1,1}' END) AS bearer
+                 CROSS JOIN LATERAL jsonb_array_elements(bearer -> 1) AS named
+                 WHERE named ->> 0 = 'personaId' AND named #>> '{1,1}' = stood.persona_id)
+             ORDER BY lift.partition_sequence LIMIT 1) AS borne)
+       SELECT stood.room FROM stood ORDER BY stood.sequence DESC LIMIT 1), played.space_id)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.brought_media_words(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.brought_media_words(text,text,text,text) TO clockgrove_runtime;

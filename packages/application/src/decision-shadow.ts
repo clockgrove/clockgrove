@@ -60,6 +60,8 @@ export type ShadowModelOutcome =
       confidence: number | null;
       /** Yes/no answers to the request's named `questions`, by name; absent without them. */
       answers?: Readonly<Record<string, boolean>>;
+      /** The labels chosen for the request's named `choices`, by name; absent without them. */
+      choices?: Readonly<Record<string, string>>;
       model: string;
       latencyMs: number;
       costMicrousd: number | null;
@@ -119,6 +121,13 @@ export interface ShadowDecider {
       instructions: string;
       /** Named yes/no questions asked in the same call, name to instructions (issue 271). */
       questions?: Readonly<Record<string, string>>;
+      /** Further named choices made in the same call; no name is also in `questions`. */
+      choices?: Readonly<
+        Record<
+          string,
+          { readonly options: Readonly<Record<string, string>>; readonly instructions: string }
+        >
+      >;
       /** The most output tokens the provider may answer with, enforced by the provider. */
       maxOutputTokens?: number;
       /**

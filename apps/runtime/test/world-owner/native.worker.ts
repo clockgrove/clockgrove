@@ -113,6 +113,7 @@ import { TrustedRuntimeRequestAuthenticator } from "../../src/trusted-compositio
 import type { RuntimeLocalState, RuntimeScope } from "../../src/types.js";
 import type { AdmissionAnswer } from "../../src/usage-admission.js";
 import { unwrapWorldCommandRpc } from "../../src/world-commands.js";
+import { scriptedJudge } from "../reply-judge.js";
 import {
   type NativeResearchEnvironment,
   nativeResearch,
@@ -507,7 +508,7 @@ const breakerAdapter: RouteAdapter = {
     const prompt = call.messages.at(-1)?.text ?? "";
     if (prompt.slice(prompt.lastIndexOf("Caretaker message:")).includes("fixture:breaker overload"))
       throw new ProviderFailure("unavailable", 529, true);
-    yield { kind: "text", text: '{"reply":"Scripted route recovered.","command":null}' };
+    yield { kind: "text", text: '{"reply":[{"text":"Good morning to you."}],"command":null}' };
     yield {
       kind: "finish",
       finishReason: "stop",
@@ -544,7 +545,50 @@ const breakerConfiguration = {
  * Turn crash injection (issue 18): the incarnation ends right after the named phase checkpoint,
  * once per turn and phase, as an eviction or crash there would.
  */
+/**
+ * A run that says so (`NATIVE_OWNER_DISTANCES`) has the distances a local one lacks: every first owner
+ * is 80 ms from the database, as staging's in Dallas were, and every later one as far as it is.
+ */
+function ownersHaveDistances(environment: object): boolean {
+  return "NATIVE_OWNER_DISTANCES" in environment;
+}
+const askedForDataCenter = new WeakSet<object>();
+/** The first time an owner asks, nobody answers. */
+async function testDataCenter(owner: { readonly seat: string | null }): Promise<string> {
+  if (!askedForDataCenter.has(owner)) {
+    askedForDataCenter.add(owner);
+    throw new Error("no data center for the test");
+  }
+  return owner.seat === null ? "DFW" : "SEA";
+}
+async function testRoundTrip(
+  { seat }: { readonly seat: string | null },
+  measured: () => Promise<number>,
+): Promise<number> {
+  return seat === null ? 80 : measured();
+}
+
 export class ActorAgentDO extends ProductionActorAgentDO {
+  /**
+   * An actor measures itself only once a wake it had scheduled has reached it, as one configured
+   * before the deploy that brought measuring would.
+   */
+  private wokenBySchedule = false;
+  override runScheduledActivations(
+    ...woken: Parameters<ProductionActorAgentDO["runScheduledActivations"]>
+  ) {
+    this.wokenBySchedule = true;
+    return super.runScheduledActivations(...woken);
+  }
+  protected override measuresItself() {
+    return this.wokenBySchedule && ownersHaveDistances(this.researchEnvironment);
+  }
+  protected override dataCenter() {
+    return testDataCenter(this.seat);
+  }
+  protected override roundTrip() {
+    return testRoundTrip(this.seat, () => super.roundTrip());
+  }
   private readonly researchEnvironment: NativeResearchEnvironment;
   private researchEnabled: boolean;
   private modelRoutesDisabled: boolean;
@@ -706,7 +750,10 @@ export class ActorAgentDO extends ProductionActorAgentDO {
                 }),
               }
             : null;
-        yield { kind: "text", text: JSON.stringify({ reply: "Private fallback answer", command }) };
+        yield {
+          kind: "text",
+          text: JSON.stringify({ reply: [{ text: "Good evening to you." }], command }),
+        };
         elapsed += 8;
         yield {
           kind: "finish",
@@ -741,7 +788,7 @@ export class ActorAgentDO extends ProductionActorAgentDO {
       adapters: {
         scripted: {
           async *stream() {
-            yield { kind: "text", text: '{"reply":"Unfinished model answer' };
+            yield { kind: "text", text: '{"reply":[{"text":"Unfinished model answer' };
             // Reaching this line proves the gateway consumed partial output before failure.
             await storage.put("test-stream-failure", { chunks: 1, failed: true, finished: false });
             throw new ProviderFailure("unavailable", null, true);
@@ -919,6 +966,16 @@ export class ActorAgentDO extends ProductionActorAgentDO {
     };
   }
 
+  /** With no gateway to ask, each sentence stands on the record it names, as the stand-ins mean it. */
+  protected override replyJudgeDecider(
+    ...args: Parameters<ProductionActorAgentDO["replyJudgeDecider"]>
+  ): ShadowDecider | undefined {
+    const { VERCEL_AI_GATEWAY_API_KEY: key, NATIVE_EMBEDDING_GATEWAY: embeddingsOnly } = this
+      .researchEnvironment as RuntimeEnvironment & { NATIVE_EMBEDDING_GATEWAY?: string };
+    return args[1] !== undefined || (key !== undefined && embeddingsOnly === undefined)
+      ? super.replyJudgeDecider(...args)
+      : scriptedJudge();
+  }
   protected override triageDecider(
     policy: WakeTriagePolicy,
     fiber: TurnFiber,
@@ -1269,6 +1326,15 @@ export class ActorAgentDO extends ProductionActorAgentDO {
 
 /** World inspection adds no production scheduling or mutation path. */
 export class WorldDO extends ProductionWorldDO {
+  protected override measuresItself() {
+    return ownersHaveDistances(this.environment);
+  }
+  protected override dataCenter() {
+    return testDataCenter(this.seat);
+  }
+  protected override roundTrip() {
+    return testRoundTrip(this.seat, () => super.roundTrip());
+  }
   constructor(...args: ConstructorParameters<typeof ProductionWorldDO>) {
     // Before `super`: the production constructor reads the clock (`startedAt`, issue 625).
     bootClock(args[1]);
@@ -1312,6 +1378,21 @@ interface NativeSceneState extends DurableObjectState {
   };
 }
 export class SpaceDO extends ProductionSpaceDO {
+  protected override measuresItself() {
+    return ownersHaveDistances(this.environment);
+  }
+  protected override dataCenter() {
+    return testDataCenter(this.seat);
+  }
+  protected override roundTrip() {
+    return testRoundTrip(this.seat, () => super.roundTrip());
+  }
+  /** Kills this owner once its seat is given and before it, or anyone, knows (issue 2072). */
+  protected override async handedOver() {
+    if (this.placeKill !== "hand-over") return;
+    this.state.abort("native kill after the hand-over");
+    throw new Error("native kill after the hand-over");
+  }
   private readonly nativeSceneState: NativeSceneState;
   async sceneStorageTest() {
     const local = await this.state.storage.get<RuntimeLocalState>("runtime-local-state");
@@ -1347,12 +1428,13 @@ export class SpaceDO extends ProductionSpaceDO {
   }
   /** Where the next place batch kills this owner: before its write, or after its commit and
    * before any of its answers leaves. */
-  private placeKill: "before-write" | "after-commit" | null = null;
+  private placeKill: "before-write" | "after-commit" | "hand-over" | null = null;
   /** Arms a kill at `stage` of the next place batch, or (`now`) kills this owner at once, as a
    * crash or eviction would (issue 1968). */
   async placeKillTest(stage: string | null) {
     if (stage === "now") this.state.abort("native kill during the place write");
-    this.placeKill = stage === "before-write" || stage === "after-commit" ? stage : null;
+    this.placeKill =
+      stage === "before-write" || stage === "after-commit" || stage === "hand-over" ? stage : null;
     return { stage: this.placeKill };
   }
   /** Holds a place batch open before its write, once `skip` more batches are written. */
@@ -1853,7 +1935,10 @@ const rerunRouteAdapter: RouteAdapter = {
   async *stream(call) {
     previewDispatches.push(call.system);
     previewMessages = call.messages;
-    yield { kind: "text", text: JSON.stringify({ reply: "Preview only", command: null }) };
+    yield {
+      kind: "text",
+      text: JSON.stringify({ reply: [{ text: "Good day to you." }], command: null }),
+    };
     yield {
       kind: "finish",
       finishReason: "stop",

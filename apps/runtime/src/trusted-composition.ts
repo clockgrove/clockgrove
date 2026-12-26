@@ -184,7 +184,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
 
   /**
    * Authorization: refuses with AuthorizationRefusedError, carrying its denial when recordable.
-   * `standing` is the caller's membership stamp the act's own transaction read (`callerStanding`):
+   * `standing` is the caller's membership stamp the act's own question read (`askForWorldAct`):
    * for a caller from `identifyAct`, facts resolved for the same scope and branch use under the same
    * stamp are reused, and any other stamp resolves afresh, mapping a remembered identity again.
    * Every check below runs either way.

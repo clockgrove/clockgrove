@@ -61,7 +61,16 @@ it("lets Wickerfold's AI growers clear, replant and refill through their own Tal
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const workerScript = bundleLocalWorker(directory);
   // Growers with no working day, so only what the test sends happens.
-  const pack = writeQuietWickerfold(path.join(directory, "pack"));
+  const merrows = { kind: "character", objectId: "wick.merrow" };
+  const pack = writeQuietWickerfold(path.join(directory, "pack"), {
+    commands: ["object.allow"],
+    policy: {
+      ownership: {
+        schemaVersion: 1,
+        belongings: [{ objectId: "wick.can-merrow", owner: merrows }],
+      },
+    },
+  });
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, workerScript, await pack, path.join(directory, "games"));
     await serve("provision", async (world, call) => {
@@ -118,6 +127,20 @@ it("lets Wickerfold's AI growers clear, replant and refill through their own Tal
         "draw committed",
       ]);
       expect(await laneWater()).toBe(lane - 1);
+
+      // The can is Merrow's, who alone says who else may do as they like with it.
+      const lend = {
+        objectId: "wick.can-merrow",
+        to: { kind: "character", objectId: "wick.corwin" },
+        allowed: true,
+      };
+      expect([
+        await talk("wick.corwin", "help-oneself", "object.allow", lend),
+        await talk("wick.merrow", "lend", "object.allow", lend),
+      ]).toEqual([
+        "help-oneself precondition_failed: World command refused: Only whoever owns a thing says who else may do as they like with it.",
+        "lend committed",
+      ]);
     });
   });
 });

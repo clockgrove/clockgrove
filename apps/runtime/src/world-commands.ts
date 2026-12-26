@@ -1,4 +1,4 @@
-import type { WorldKernel } from "@clockgrove/application";
+import type { HeldWords, StoredJournalOutcome, WorldKernel } from "@clockgrove/application";
 import {
   AuthorizationRefusedError,
   advanceDueWork,
@@ -10,11 +10,13 @@ import {
   CanonicalNodeError,
   type CatchUpWorkflowEnvelope,
   type CatchUpWorkflowOperation,
+  CLOCK_POLICY_CHANGED,
   type ClockCommand,
   callerDecisionInputs,
   canonicalBytes,
   catchUpWorkflowReference,
   clockEarnedSimulationTime,
+  clockRunsOnItsOwn,
   continueWorldCommand,
   decodeCanonicalNode,
   decodeClockCommand,
@@ -57,6 +59,7 @@ import {
   runtimeLogRecord,
   VISITOR_ANSWER,
   VISITOR_REFEREE,
+  VISITOR_WRITE,
   type VisitorSurroundings,
   type VisitorView,
   visitorCommandGrant,
@@ -112,10 +115,11 @@ import {
   worldContinuousAt,
 } from "@clockgrove/kernel";
 import {
+  askForWorldAct,
+  type BranchMember,
   type ClockOwnerState,
   databaseFailureClass,
   type HydratedWorldOwner,
-  heldWords,
   type PlaceActGroup,
   type PlaceActOptions,
   PlaceBatchStaleError,
@@ -136,6 +140,8 @@ import {
   PostgreSqlWorldOwnerReader,
   passedAtDesk,
   requireVisitor,
+  type WorldActAnswer,
+  type WorldActResource,
   withAtomicWorldCommands,
   withClientTransaction,
   worldMode,
@@ -147,8 +153,9 @@ import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
 import type { KeptLooks } from "./kept-looks.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
+import { OwnerMovedError } from "./owner-object.js";
 import { StoredRejectionError } from "./owners.js";
-import type { PersonalDetailsSpace } from "./personal-details.js";
+import type { PersonalDetailsSpace, PreparedJudgement } from "./personal-details.js";
 import {
   isPurchaseCommandId,
   mayHoldPurchaseGrant,
@@ -180,6 +187,7 @@ import {
   visitorPlaces,
   visitorPolicyOf,
 } from "./visitors.js";
+import { NEWS_BY_TIME } from "./world-news-kinds.js";
 
 export type { VisitorLook } from "./visitor-looks/family.js";
 
@@ -189,6 +197,8 @@ export interface WorldCommandInput {
   /** Set by the captured observation workflow; the public transport decoder excludes it. */
   readonly capturedWeather?: true;
   readonly requireVisitorIdentity?: true;
+  /** Set by the world owner for the proposal of the conversation's own actor, never the decoder. */
+  readonly byActor?: true;
   readonly effect?: SceneCueKind;
   /** Verified credential client; set only by the trusted MCP composition, never the HTTP decoder. */
   readonly mcpClientId?: string;
@@ -199,6 +209,11 @@ export interface WorldCommandInput {
   readonly visitorSpaceId?: SpaceId;
   /** The invitations such an act rewrites, refused in the same way once they have changed. */
   readonly visitorInvited?: ListedInvitations;
+  /**
+   * The checked words a writing or an attempt names by id, set only by the worker that checked them.
+   * They are no part of the command: the owner keeps a writing's as it commits, and reads an attempt's.
+   */
+  readonly held?: HeldWords;
   readonly clockCommand?: ClockCommand;
   readonly scope: RuntimeScope;
   readonly epochs: RuntimeEpochs;
@@ -303,6 +318,8 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     command.type === "trade.accept" ||
     command.type === "trade.decline" ||
     command.type === "trade.withdraw" ||
+    // Whoever owns a thing says who else may do as they like with it.
+    command.type === "object.allow" ||
     // Nor does a member make a grower offer its goods to a visitor: that is the grower's own work.
     (command.type === "trade.offer" &&
       typeof command.payload === "object" &&
@@ -346,6 +363,14 @@ export interface PreparedCommandFields extends BuiltCommandFields {
   readonly principalId?: import("@clockgrove/contracts").PrincipalId;
 }
 
+/** What screening an act's text needs of the database, asked with the act's own question. */
+export interface ActScreening {
+  /** The personal-details judge's call for it (`personalDetailsCall`). */
+  readonly judgeCall?: string;
+  /** It holds a sensitive-looking detail, which the pack may have written. */
+  readonly sensitive?: boolean;
+}
+
 /** What a `prepareBuilt` caller asks for beyond the server-chosen fields. */
 export interface PrepareBuiltOptions {
   readonly correlationId?: import("@clockgrove/contracts").CorrelationId;
@@ -359,6 +384,15 @@ export interface PrepareBuiltOptions {
   readonly priorPrincipal?: true;
   /** The caller's external identity: with it, `standing` carries the caller's stamp (issue 1970). */
   readonly externalIdentityId?: string;
+  readonly screening?: ActScreening;
+  /**
+   * A command this one needs committed (a refund's grant), matched to its receipt as a prior attempt
+   * is: `needed` says whether it was.
+   */
+  readonly needs?: {
+    readonly commandId: CommandId;
+    readonly build: (fields: PreparedCommandFields) => WorldCommandInput;
+  };
 }
 
 /** An attempt in words alone, which may become any act; one that names a thing is a strike. */
@@ -389,6 +423,10 @@ export function privateVisitorReceipt(result: WorldCommandResult): boolean {
   );
 }
 
+/** Whether a command changed the clock; a visitor's act does only where time moves with play. */
+export const movedTheClock = ({ events }: WorldCommandResult) =>
+  events.some(({ type }) => type === CLOCK_POLICY_CHANGED);
+
 export function authorizeVisitorReceipt(
   result: WorldCommandResult,
   context: TrustedExecutionContext,
@@ -415,6 +453,147 @@ export interface PreparedBuiltCommand {
   readonly mode?: WorldModeState;
   /** The caller's membership stamp, read with its tenant membership (issue 1970). */
   readonly standing?: string;
+  /** The act's own question found its live place, so its owner need not ask for it (issue 2051). */
+  readonly placed?: true;
+  /** On a branch whose rows for this place are there, who the caller is (`mayWriteBranch`). */
+  readonly branchMember?: BranchMember;
+  /** What was read and admitted for the judge of the act's text, when `screening` named its call. */
+  readonly judgement?: PreparedJudgement;
+  /** The sensitive-looking values the pack wrote, read when `screening` says the text holds one. */
+  readonly authored?: () => ReadonlySet<string>;
+  /** Whether the command `needs` names was committed; absent when none was named. */
+  readonly needed?: boolean;
+}
+
+/** A decided receipt as its exact retry is answered, with the persona it was decided for. */
+function replayedCommand(commandId: CommandId, stored: StoredJournalOutcome<WorldCommandValue>) {
+  const result: WorldCommandResult = {
+    commandId,
+    outcome: stored.status,
+    value: restoreWorldCommandValue(stored.result.value),
+    events: stored.result.events,
+  };
+  if (privateVisitorReceipt(result) && stored.attribution)
+    privateRecipients.set(result, stored.attribution);
+  return { result, personaId: stored.attribution?.personaId };
+}
+
+/** The question's part for the text's screening. */
+const screeningQuestion = ({ judgeCall, sensitive }: ActScreening = {}) => ({
+  ...(judgeCall === undefined ? {} : { judgeCall }),
+  // Every resource for a sensitive-looking detail; the judge reads the visitor policy alone.
+  ...(sensitive === true
+    ? { resourceKinds: [] }
+    : judgeCall === undefined
+      ? {}
+      : { resourceKinds: ["policies"] }),
+});
+
+/** The sensitive-looking values among an installed pack's resources. */
+function authoredValues(resources: readonly Pick<WorldActResource, "path" | "content">[]) {
+  // The authored strings, decoded as the pack reader decodes them, so an escape never joins a value.
+  return authoredSensitiveValues(
+    resources.map((resource) => {
+      try {
+        return decodeResource(resource.content, resource.path);
+      } catch {
+        return resource.content;
+      }
+    }),
+  );
+}
+
+/** The personal-details judge's view of a timeline of `kind` whose pack has these policies. */
+function judgedSpace(
+  kind: string | undefined,
+  policies: readonly Pick<WorldActResource, "path" | "content">[],
+): PersonalDetailsSpace {
+  if (kind !== "live" && kind !== "branch")
+    throw new Error("personal-details timeline unavailable");
+  if (policies.length === 0) throw new Error("personal-details policies unavailable");
+  const policy = visitorPolicyOf(
+    policies.map((resource) => decodeResource(resource.content, resource.path)),
+  );
+  return {
+    names: policy?.entities.map((entity) => entity.name) ?? [],
+    places: policy?.spaces.map((space) => space.name) ?? [],
+    open: policy?.sharedGuests === true,
+    branch: kind === "branch",
+  };
+}
+
+/** `admit_space_usage`'s row as the grant its caller goes on with. */
+function spaceAdmission(
+  scope: RuntimeScope,
+  source: SpaceUsageAdmissionSource,
+  answered: Readonly<Record<string, unknown>>,
+): SpaceAdmissionGrant {
+  const row = answered as {
+    readonly decision: "admitted" | "refused";
+    readonly cause: string | null;
+    readonly hook_id: string | null;
+    readonly hook_url: string | null;
+    readonly principal_id: string;
+    readonly persona_id: string | null;
+  };
+  return {
+    decision: row.decision,
+    cause: row.cause,
+    hook:
+      row.hook_id === null || row.hook_url === null
+        ? null
+        : { hookId: row.hook_id, url: row.hook_url },
+    admission: {
+      category: "model_call",
+      source,
+      resource: null,
+      worldId: scope.worldId,
+      timelineId: scope.timelineId,
+      spaceId: scope.spaceId,
+      principalId: row.principal_id,
+      personaId: row.persona_id,
+      actorId: null,
+      sessionId: null,
+      runId: null,
+    },
+  };
+}
+
+/**
+ * What an act without a stored answer goes on with. A live world's place is known this way; a
+ * branch's only once its first write made the branch's rows, and only to who may write there.
+ */
+function undecidedAct(
+  scope: RuntimeScope,
+  asked: Extract<WorldActAnswer<unknown>, { tenantMember: true }>,
+  { judgeCall, sensitive }: ActScreening = {},
+) {
+  const { ready, mode, standing, place, timelineKind, branchMember, admission, resources } = asked;
+  const branch = scope.timelineId.startsWith("branch:");
+  return {
+    tenantMember: true,
+    ready,
+    mode,
+    ...(standing === undefined ? {} : { standing }),
+    ...(place === undefined || branch ? {} : { placed: true as const }),
+    ...(place === undefined || !branch || branchMember === undefined ? {} : { branchMember }),
+    // Absent from a database not yet upgraded, whose judge and screening ask for themselves.
+    ...(judgeCall === undefined || timelineKind === undefined
+      ? {}
+      : {
+          judgement: {
+            call: judgeCall,
+            world: () =>
+              judgedSpace(timelineKind, resources?.filter(({ kind }) => kind === "policies") ?? []),
+            ...(admission === undefined
+              ? {}
+              : { admission: spaceAdmission(scope, "personal_details", admission) }),
+          },
+        }),
+    ...(sensitive !== true || resources === undefined
+      ? {}
+      : { authored: () => authoredValues(resources) }),
+  };
 }
 
 /** Reads the server-chosen fields back out of a receipt's canonical command bytes. */
@@ -576,12 +755,27 @@ type AlarmFacts = Pick<
   "policy" | "horizon" | "nextDueAt" | "continuation" | "simulationTime" | "previewStopped"
 >;
 
+export interface AlarmPlan {
+  readonly policyVersion: bigint;
+  readonly nextAlarmAt: number | null;
+  readonly previewStopped?: true;
+  /** Set where time moves with play. */
+  readonly played?: true;
+}
+
 /** When the native alarm fires next, from the clock facts and the wall time. */
-function alarmPlanOf(
-  owner: AlarmFacts,
-  wallTime: bigint,
-): { policyVersion: bigint; nextAlarmAt: number | null; previewStopped?: true } {
+function alarmPlanOf(owner: AlarmFacts, wallTime: bigint): AlarmPlan {
   const { policy, horizon, nextDueAt } = owner;
+  // Where time moves with play, only what the last act left to live through is ever due: all of it,
+  // also the stretch after its last deadline (`livePlayed`).
+  if (policy.time === "play")
+    return {
+      policyVersion: policy.version,
+      // A game's ending may have stopped it for good.
+      nextAlarmAt:
+        !policy.running || clockAdvanceComplete(owner, policy.simulationAnchor) ? null : now(),
+      played: true,
+    };
   if (!policy.running || (!owner.continuation && nextDueAt === null))
     return { policyVersion: policy.version, nextAlarmAt: null };
   // A running preview with pending work rechecks the recorded stop once per minute.
@@ -635,7 +829,8 @@ function sightOf(
   brought: PlaceGlance["brought"],
 ) {
   const standing = standingOf(installed, view, personaId);
-  const policy = seenMap(installed, { state, personaId, anchor: standing.anchor, brought });
+  const { anchor, observer } = standing;
+  const policy = seenMap(installed, { state, personaId, anchor, senses: observer.senses, brought });
   const { possessions, beside } = view;
   return { policy, ...standing, possessions, beside, brought };
 }
@@ -659,7 +854,7 @@ export class PostgreSqlCommandOwner {
     );
   }
   /**
-   * The visitors of a world where they handle things, with the pack's plain facts: what their loads
+   * The visitors of a world with the pack's plain facts: what looking closely tells, what their loads
    * are weighed by when it is `carrying`, and what a thing does used on a character.
    */
   private async factualVisitors(
@@ -667,9 +862,8 @@ export class PostgreSqlCommandOwner {
     scope: Parameters<PostgreSqlWorldOwnerReader["installedFacts"]>[1],
     resources: Parameters<typeof installedVisitors>[0],
   ) {
-    const installed = installedVisitors(resources);
-    if (!installed.policy.carrying && !installed.policy.mobility) return installed;
     const facts = await this.reader.installedFacts(authorization, scope, resources);
+    const installed = installedVisitors(resources, facts);
     if (!facts.length) return installed;
     indexVisitorMap({ ...installed.policy, facts });
     return { ...installed, facts };
@@ -682,7 +876,8 @@ export class PostgreSqlCommandOwner {
     const authorization = worldAuthorization(context);
     const state = await this.reader.hydrate(authorization, scope);
     const resources = await this.reader.installedResources(authorization, scope, "policies");
-    const installed = installedVisitors(resources);
+    const facts = await this.reader.installedFacts(authorization, scope, resources);
+    const installed = installedVisitors(resources, facts);
     if (installed.contentHash !== state.packContentHash)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     return {
@@ -807,9 +1002,11 @@ export class PostgreSqlCommandOwner {
     const authorization = worldAuthorization(context);
     const head = await this.reader.head(authorization, scope);
     if (head === undefined) return undefined;
-    const { installed, resources, named } = await kept.pack(head.packContentHash, () =>
-      this.reader.installedResources(authorization, scope, "policies"),
-    );
+    const { installed, resources, named } = await kept.pack(head.packContentHash, async () => {
+      const resources = await this.reader.installedResources(authorization, scope, "policies");
+      const facts = await this.reader.installedFacts(authorization, scope, resources);
+      return { resources, facts };
+    });
     const { partitionId } = head;
     const visitor = {
       ...scope,
@@ -824,6 +1021,13 @@ export class PostgreSqlCommandOwner {
       const standing = standingOf(installed.policy, visitorStanding(visitors, self), personaId);
       return {
         spaces: standing.anchor === null ? [] : [standing.anchor],
+        // Whoever is in the room, for what they lift together.
+        personas: [
+          personaId,
+          ...visitors
+            .all()
+            .flatMap((one) => (one.spaceId === standing.anchor ? [one.personaId] : [])),
+        ],
         referenced: [...named, ...glancedThings(standing)],
       };
     });
@@ -865,17 +1069,6 @@ export class PostgreSqlCommandOwner {
       residents,
       passed: await passedAtDesk(this.client, worldAuthorization(context), scope),
     };
-  }
-
-  /** The words of an attempt whose command names them only by an id. */
-  private async heldAttempt(
-    { scope, command }: WorldCommandInput,
-    authorization: RuntimeAuthorizationContext,
-  ): Promise<{ readonly held?: string }> {
-    const { held } = command.payload as { readonly held?: unknown };
-    if (typeof held !== "string") return {};
-    const words = await heldWords(this.client, authorization, scope, held);
-    return words === undefined ? {} : { held: words };
   }
 
   /** Keep the scene feed and the visitor's view on the same partition head. */
@@ -936,37 +1129,51 @@ export class PostgreSqlCommandOwner {
   }
 
   async stored(input: WorldCommandInput, principalId: import("@clockgrove/contracts").PrincipalId) {
-    return (await this.storedWithAttribution(input, principalId))?.result;
-  }
-  private async storedWithAttribution(
-    input: WorldCommandInput,
-    principalId: import("@clockgrove/contracts").PrincipalId,
-    correlationId = input.command.context.correlationId,
-  ) {
-    const principal = principalId;
+    const { commandId, context } = input.command;
     const stored = await new PostgreSqlJournal(this.client).storedOutcome<WorldCommandValue>(
       {
         tenantId: input.scope.tenantId,
-        principalId: principal,
-        correlationId,
+        principalId,
+        correlationId: context.correlationId,
         privacyCeiling: NO_PRIVACY_CEILING,
       },
-      input.command.commandId,
-      worldCommandBytes(input, principal),
+      commandId,
+      worldCommandBytes(input, principalId),
     );
-    if (stored === undefined) return undefined;
-    const result: WorldCommandResult = {
-      commandId: input.command.commandId,
-      outcome: stored.status,
-      value: restoreWorldCommandValue(stored.result.value),
-      events: stored.result.events,
-    };
-    if (privateVisitorReceipt(result) && stored.attribution)
-      privateRecipients.set(result, stored.attribution);
-    return { result, personaId: stored.attribution?.personaId };
+    return stored && replayedCommand(commandId, stored).result;
   }
   /**
-   * Prepares a command the server builds (an Influence intent, issue 811) in this one connection:
+   * What an act from outside asks before it is authorized (issue 2051), in one round trip: whether
+   * the caller is a tenant member and its stamp, the act's stored answer, or whether the world is
+   * ready, its mode and whether its place is known.
+   */
+  async prepare(
+    input: WorldCommandInput,
+    principalId: import("@clockgrove/contracts").PrincipalId,
+    externalIdentityId?: string,
+    screening?: ActScreening,
+  ): Promise<Omit<PreparedBuiltCommand, "input" | "storedPersonaId">> {
+    const { commandId, context } = input.command;
+    const asked = await askForWorldAct<WorldCommandValue>(this.client, {
+      scope: input.scope,
+      principalId,
+      correlationId: context.correlationId,
+      ...(externalIdentityId === undefined ? {} : { externalIdentityId }),
+      commandId,
+      commandBytes: worldCommandBytes(input, principalId),
+      ...screeningQuestion(screening),
+    });
+    if (!asked.tenantMember) return { tenantMember: false, ready: false };
+    const standing = asked.standing === undefined ? {} : { standing: asked.standing };
+    const outcome = asked.receipt?.outcome;
+    if (outcome !== undefined) {
+      const { result: stored } = replayedCommand(commandId, outcome);
+      return { tenantMember: true, ready: true, stored, ...standing };
+    }
+    return undecidedAct(input.scope, asked, screening);
+  }
+  /**
+   * Prepares a command the server builds (an Influence intent, issue 811) in one round trip:
    * membership, then either the prior attempt's server-chosen fields or the space's epochs, then
    * the stored receipt or readiness. A retry of the same intent rebuilds the same accepted bytes,
    * so it replays; different bytes under the same command ID are a reuse.
@@ -975,69 +1182,78 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     principalId: import("@clockgrove/contracts").PrincipalId,
     commandId: CommandId,
-    build: (fields: PreparedCommandFields) => WorldCommandInput,
+    buildCommand: (fields: PreparedCommandFields) => WorldCommandInput,
     options: PrepareBuiltOptions = {},
   ): Promise<PreparedBuiltCommand> {
-    const authorization = {
-      tenantId: scope.tenantId,
-      principalId,
-      ...(options.correlationId === undefined ? {} : { correlationId: options.correlationId }),
-      privacyCeiling: NO_PRIVACY_CEILING,
-    };
-    const { tenantMember, standing: stamp } = await this.reader.callerStanding(
-      authorization,
+    const { correlationId, externalIdentityId, needs, screening } = options;
+    const asked = await askForWorldAct<WorldCommandValue>(this.client, {
       scope,
-      options.externalIdentityId,
-    );
-    if (!tenantMember) return { tenantMember: false, ready: false };
-    const standing = stamp === undefined ? {} : { standing: stamp };
-    const prior = await new PostgreSqlJournal(this.client).storedCommandBytes(
-      authorization,
+      principalId,
+      ...(correlationId === undefined ? {} : { correlationId }),
+      ...(externalIdentityId === undefined ? {} : { externalIdentityId }),
       commandId,
-    );
-    if (prior !== undefined) {
-      const { principalId: sealedBy, ...fields } = builtFieldsOf(prior, commandId);
+      ...(needs === undefined ? {} : { neededCommandId: needs.commandId }),
+      ...screeningQuestion(screening),
+    });
+    if (!asked.tenantMember) return { tenantMember: false, ready: false };
+    /** The input a prior attempt was accepted as, when it is this same command. */
+    const rebuilt = (id: CommandId, prior: Uint8Array, build: typeof buildCommand) => {
+      const { principalId: sealedBy, ...fields } = builtFieldsOf(prior, id);
       const sealer = options.priorPrincipal === true ? (sealedBy ?? principalId) : principalId;
       const input = build(
         options.priorPrincipal === true ? { ...fields, principalId: sealer } : fields,
       );
       const bytes = worldCommandBytes(input, sealer);
       if (bytes.length !== prior.length || bytes.some((octet, index) => octet !== prior[index]))
-        throw new CommandIdempotencyInvariantError(commandId);
-      const stored = await this.storedWithAttribution(input, sealer, options.correlationId);
-      if (stored !== undefined) {
-        const { personaId, result } = stored;
+        throw new CommandIdempotencyInvariantError(id);
+      return input;
+    };
+    const committed = () => {
+      if (needs === undefined || asked.needed?.committed !== true) return false;
+      try {
+        rebuilt(needs.commandId, asked.needed.commandBytes, needs.build);
+        return true;
+      } catch (error) {
+        if (error instanceof CommandIdempotencyInvariantError) return false;
+        throw error;
+      }
+    };
+    const needed = needs === undefined ? {} : { needed: committed() };
+    if (asked.receipt !== undefined) {
+      const { commandBytes, outcome } = asked.receipt;
+      const input = rebuilt(commandId, commandBytes, buildCommand);
+      if (outcome !== undefined) {
+        const { personaId, result } = replayedCommand(commandId, outcome);
         return {
           tenantMember: true,
           ready: true,
           input,
           stored: result,
-          ...standing,
+          ...(asked.standing === undefined ? {} : { standing: asked.standing }),
           ...(personaId === undefined ? {} : { storedPersonaId: personaId }),
+          ...needed,
         };
       }
-      return {
-        tenantMember: true,
-        ready: await this.reader.isReady(authorization, scope),
-        input,
-        mode: await this.mode(scope, authorization),
-        ...standing,
-      };
+      return { ...undecidedAct(scope, asked, screening), input, ...needed };
     }
-    const route = await this.reader.route(authorization, scope);
-    const input = build({
-      epochs: { routingEpoch: route.routingEpoch, authorityEpoch: route.routingEpoch },
+    const authorization = {
+      tenantId: scope.tenantId,
+      principalId,
+      ...(correlationId === undefined ? {} : { correlationId }),
+      privacyCeiling: NO_PRIVACY_CEILING,
+    };
+    // A branch not yet written has no place of its own: the reader answers from what it forked.
+    const { routingEpoch } = asked.place ?? (await this.reader.route(authorization, scope));
+    const input = buildCommand({
+      epochs: { routingEpoch, authorityEpoch: routingEpoch },
       ...(options.revision === true
-        ? { expectedRevision: await this.reader.revision(authorization, scope) }
+        ? {
+            expectedRevision:
+              asked.place?.revision ?? (await this.reader.revision(authorization, scope)),
+          }
         : {}),
     });
-    return {
-      tenantMember: true,
-      ready: await this.reader.isReady(authorization, scope),
-      input,
-      mode: await this.mode(scope, authorization),
-      ...standing,
-    };
+    return { ...undecidedAct(scope, asked, screening), input, ...needed };
   }
   /** The space's mode (0085): a `read_only` or `paused` space takes no command but the clock's. */
   mode(scope: RuntimeScope, authorization?: RuntimeAuthorizationContext): Promise<WorldModeState> {
@@ -1191,6 +1407,7 @@ export class PostgreSqlCommandOwner {
           undefined,
           { ...place, turn: { receiptOnly: true } },
         ),
+      !isVisitorCommand(input.command.type),
     );
   }
 
@@ -1217,6 +1434,8 @@ export class PostgreSqlCommandOwner {
     act: (run: ClockRun | undefined, place: OwnedPlace | undefined) => Promise<T>,
     /** Looks for the act's first answer on committed rows; `PlaceTimeStaleError` when it has none. */
     answered?: (place: OwnedPlace) => Promise<T>,
+    /** Not a player's: where time moves with play, it runs between the steps of theirs. */
+    between = false,
   ): Promise<T> {
     /** Refuses the act for time, unless it was answered before. */
     const refuse = async (place: OwnedPlace): Promise<T> => {
@@ -1228,7 +1447,7 @@ export class PostgreSqlCommandOwner {
       throw new WorldCatchingUpError();
     };
     const apart = <R>(work: () => Promise<R>) => (place ? place.journal.exclusive(work) : work());
-    const budget = newCatchUpBudget(place?.journal.staleBatches);
+    const budget = { ...newCatchUpBudget(place?.journal.staleBatches), between };
     const group: PlaceActGroup = { speculative: false, dropped: false };
     let alone = false;
     let lost = 0;
@@ -1797,7 +2016,7 @@ export class PostgreSqlCommandOwner {
         ? {
             alias: this.model.words.alias,
             around: await this.surroundings(input.scope, context),
-            ...(await this.heldAttempt(input, authorization)),
+            ...(input.held && { held: input.held.words }),
           }
         : undefined;
     return executeWorldCommand(
@@ -1820,8 +2039,10 @@ export class PostgreSqlCommandOwner {
           : { clockCommand: input.clockCommand, trustedWallTime }),
         ...(run?.earned === undefined ? {} : { runAt: run.earned }),
         commandBytes: worldCommandBytes(input, context.principalId),
+        ...(input.byActor && { byActor: true }),
         ...(input.visitorSpaceId && { visitorSpaceId: input.visitorSpaceId }),
         ...(input.visitorInvited && { visitorInvited: input.visitorInvited }),
+        ...(input.held && command.type === VISITOR_WRITE && { writing: input.held }),
         route: {
           partitionId: canonical.partitionId,
           spaceId: input.scope.spaceId,
@@ -1925,11 +2146,12 @@ export class PostgreSqlCommandOwner {
     journal: PostgreSqlPlaceJournal,
     scope: RuntimeScope,
     wallTime: bigint,
+    between = false,
   ): ClockRun | undefined {
     const facts = journal.clockFacts(scope);
     if (facts === undefined) return undefined;
     const fences = { policyVersion: facts.policy.version, basis: facts.incarnation };
-    if (!facts.policy.running) return fences;
+    if (!facts.policy.running || (between && facts.policy.time === "play")) return fences;
     const earned = clockEarnedSimulationTime(facts.policy, wallTime);
     if (facts.continuation || dueBefore(facts, earned)) return undefined;
     return earned > facts.simulationTime ? { earned, ...fences } : fences;
@@ -1963,7 +2185,7 @@ export class PostgreSqlCommandOwner {
         if (held) continue;
         return undefined;
       }
-      const run = this.earnedInMemory(place.journal, scope, wallTime());
+      const run = this.earnedInMemory(place.journal, scope, wallTime(), budget.between);
       if (run !== undefined) return run;
       if (spent(budget)) {
         // A boundary nobody has checked the act's receipt for is never written for a refusal.
@@ -2155,6 +2377,7 @@ export class PostgreSqlCommandOwner {
     let owner = await this.reader.clockOwner(scope, ownerGeneration, undefined, correlationId);
     for (;;) {
       if (owner === undefined || owner.previewStopped || !owner.policy.running) return undefined;
+      if (budget.between && owner.policy.time === "play") return undefined;
       const earned = clockEarnedSimulationTime(owner.policy, wallTime);
       if (!owner.continuation && !dueBefore(owner, earned))
         return earned > owner.simulationTime
@@ -2197,6 +2420,8 @@ export class PostgreSqlCommandOwner {
   ) {
     let owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+    if (owner.policy.time === "play")
+      throw new AuthorizationRefusedError("time here moves only with what the player does");
     const sum = "throughMs" in target ? target.throughMs : owner.simulationTime + target.spanMs;
     const through = sum < SPATIAL_MAX_TIME ? sum : SPATIAL_MAX_TIME;
     const commands: WorldCommandResult[] = [];
@@ -2238,6 +2463,55 @@ export class PostgreSqlCommandOwner {
       through,
       paused: !owner.policy.running,
     };
+  }
+
+  /**
+   * Lives through the time a player's act took, where time moves with play: the due work a town's
+   * alarm would run, one deadline per transaction, then the last stretch to where the act took the
+   * clock. It stops after each step whose events a rule may answer, so the caller lets the rules
+   * settle first, as they do in a town between one deadline and the next.
+   */
+  async livePlayed(
+    scope: RuntimeScope,
+    ownerGeneration: bigint,
+    /** `given`: the partition head whose rules have had their second pass; time goes on past it. */
+    rules: { readonly executionEnabled: boolean; readonly given: bigint | undefined },
+    onStep: (commands: readonly WorldCommandResult[]) => void,
+  ): Promise<{ readonly owner: ClockOwnerState; readonly lived: boolean }> {
+    const read = async () => {
+      const owner = await this.reader.clockOwner(scope, ownerGeneration, rules);
+      if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+      return owner;
+    };
+    let owner = await read();
+    for (let steps = 0; steps < OVERDUE_DEADLINE_LIMIT; steps++) {
+      const { policy, simulationTime, unsettledRuleHead } = owner;
+      if (policy.time !== "play" || !policy.running) return { owner, lived: true };
+      const until = policy.simulationAnchor;
+      if (unsettledRuleHead !== undefined && unsettledRuleHead !== rules.given)
+        return { owner, lived: false };
+      if (clockAdvanceComplete(owner, until)) return { owner, lived: true };
+      const due = owner.continuation || (owner.nextDueAt !== null && owner.nextDueAt <= until);
+      const through = due ? nextThrough(owner) : until;
+      try {
+        const step = await this.dueWorkStep(owner, scope, ownerGeneration, through, !due);
+        onStep(step.commands);
+        if (step.status === "refused" || (step.status === "idle" && simulationTime >= until))
+          throw new WorldCatchingUpError();
+      } catch (error) {
+        // A resident acted meanwhile, or a wait ended: what is left is read again.
+        if (
+          !(
+            error instanceof JournalRevisionConflictError &&
+            (error.kind === "partition" || error.kind === "clock-policy")
+          )
+        )
+          throw error;
+        this.retried(scope);
+      }
+      owner = await read();
+    }
+    return { owner, lived: false };
   }
 
   /**
@@ -2446,28 +2720,48 @@ export class PostgreSqlCommandOwner {
     );
   }
 
+  /** When a player's wait ended and what roused them, from the clock changes on the record. */
+  async waited(scope: RuntimeScope, commandId: CommandId) {
+    const clock = await this.reader.waitedClock(
+      await this.clockAuthorization(scope),
+      scope,
+      commandId,
+    );
+    return (
+      clock && {
+        simulationTime: clock.simulationAnchor.toString(),
+        ...(clock.wait?.roused && {
+          roused: { eventId: clock.wait.roused.eventId, text: clock.wait.roused.text },
+        }),
+      }
+    );
+  }
+
   /** A native incarnation claims one fenced generation before it can run autonomous work. */
   async claimClockOwner(
     scope: RuntimeScope,
     ownerId: string,
     observedGeneration: bigint,
+    /** The claiming object's route and seat; an object that was replaced is refused. */
+    held?: Readonly<{ route: string; seat: string | null }>,
   ): Promise<bigint> {
     return new PostgreSqlClockAdmissionReader(this.client).claimOwner(
       await this.clockAuthorization(scope),
       scope,
       ownerId,
       observedGeneration,
+      held,
     );
   }
 
   /**
    * Sets a new private world's clock to its town's speed and starts it if the town's runs, as the
    * world's own system principal. A clock anyone has set since is left alone, so a repeated start
-   * changes nothing.
+   * changes nothing, and so is one whose time moves with play.
    */
   async followClock(scope: RuntimeScope, town: RuntimeScope): Promise<void> {
     const theirs = await this.reader.clockOwner(town);
-    if (theirs === undefined || !theirs.policy.running) return;
+    if (theirs === undefined || !clockRunsOnItsOwn(theirs.policy)) return;
     const { simulationMillisecondsPerWallMillisecond, catchUpCapMs } = theirs.policy;
     for (const [step, clockCommand] of (
       [
@@ -2557,11 +2851,15 @@ export class PostgreSqlCommandOwner {
     }
   }
 
-  /** Whether nobody has been in this private world lately; null for a town (`world_unattended`). */
+  /**
+   * Whether nobody has been in this private world lately, nor waits to be told what its time brings;
+   * null for a town (`world_unattended`, `world_awaits_news`).
+   */
   async unattended(scope: RuntimeScope): Promise<boolean | null> {
     return new PostgreSqlKeptWorldStore(this.client).unattended(
       await this.clockAuthorization(scope),
       scope.worldId,
+      NEWS_BY_TIME,
     );
   }
 
@@ -2663,7 +2961,7 @@ export class PostgreSqlCommandOwner {
     wallTime = BigInt(now()),
     ownerGeneration?: bigint,
     place?: PostgreSqlPlaceJournal,
-  ): Promise<{ policyVersion: bigint; nextAlarmAt: number | null; previewStopped?: true }> {
+  ): Promise<AlarmPlan> {
     // A place's memory holds what the clock row would say once written, and the earliest deadline
     // of the acts still waiting for their write: the alarm covers the place whether or not they commit.
     // While a clock control waits for its write, the plan covers the place under either policy, so
@@ -2781,6 +3079,7 @@ export class PostgreSqlCommandOwner {
         );
       facts = since;
     }
+    horizon = owedThrough(policy, horizon, wallTime);
     return !facts.continuation && (facts.nextDueAt === null || facts.nextDueAt > horizon)
       ? undefined
       : facts;
@@ -2818,7 +3117,7 @@ export class PostgreSqlCommandOwner {
     if (owner.previewStopped || !policy.running) return undefined;
     // Projection lag: zero when no earned work is pending.
     this.recordProjectionLag(scope, owner, wallTime);
-    const horizon =
+    const admitted =
       activation?.admit === false
         ? owner.horizon
         : (
@@ -2831,6 +3130,7 @@ export class PostgreSqlCommandOwner {
               wallTime,
             })
           ).horizon;
+    const horizon = owedThrough(policy, admitted, wallTime);
     // Admission moves only the horizon; due work re-reads pending work and re-checks under its locks.
     return !owner.continuation && (owner.nextDueAt === null || owner.nextDueAt > horizon)
       ? undefined
@@ -2923,19 +3223,18 @@ export class PostgreSqlCommandOwner {
         fresh();
       return installed;
     };
+    // Utility decisions have no conversation fiber. Check the space again after releasing the
+    // command locks, immediately before each billable call.
+    const admit = async (owner: PostgreSqlCommandOwner) => {
+      const { mode } = await owner.mode(scope, authorization);
+      return mode === "restricted" || mode === "paused"
+        ? ({ admitted: false, cause: `world_mode_${mode}` } as const)
+        : ({ admitted: true } as const);
+    };
+    const late = this.utility?.late?.(scope, (client) => admit(new PostgreSqlCommandOwner(client)));
     return {
-      ...(this.utility
-        ? {
-            utilityRun: this.utility(scope, async () => {
-              // Utility decisions have no conversation fiber. Check the space again after
-              // releasing the command locks, immediately before each billable call.
-              const { mode } = await this.mode(scope, authorization);
-              return mode === "restricted" || mode === "paused"
-                ? { admitted: false, cause: `world_mode_${mode}` }
-                : { admitted: true };
-            }),
-          }
-        : {}),
+      ...(this.utility ? { utilityRun: this.utility(scope, () => admit(this)) } : {}),
+      ...(late ? { lateUtilityRun: late } : {}),
       behavior: {
         behaviorFor: async () => (await read()).pack,
         visitorPolicyFor: async () => (await read()).visitorPolicy,
@@ -2951,7 +3250,7 @@ export class PostgreSqlCommandOwner {
       // A game's ending may stop a private world, never a town.
       mayStop: async () => {
         const kept = () =>
-          new PostgreSqlKeptWorldStore(this.client).unattended(authorization, scope.worldId);
+          new PostgreSqlKeptWorldStore(this.client).unattended(authorization, scope.worldId, []);
         return (await (place?.remember(`kept:${scope.worldId}`, kept) ?? kept())) !== null;
       },
     };
@@ -2968,16 +3267,7 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
   ): Promise<ReadonlySet<string>> {
     const installed = await this.reader.installedResources(authorization, scope);
-    // The authored strings, decoded as the pack reader decodes them, so an escape never joins a value.
-    return authoredSensitiveValues(
-      installed.resources.map((resource) => {
-        try {
-          return decodeResource(resource.content, resource.path);
-        } catch {
-          return resource.content;
-        }
-      }),
-    );
+    return authoredValues(installed.resources);
   }
   /**
    * The world's own names and places, never personal details, and whether its space is open to
@@ -2999,18 +3289,8 @@ export class PostgreSqlCommandOwner {
         return (result.rows[0] as { kind: string } | undefined)?.kind;
       },
     );
-    if (kind !== "live" && kind !== "branch")
-      throw new Error("personal-details timeline unavailable");
     const installed = await this.reader.installedResources(authorization, scope, "policies");
-    const policy = visitorPolicyOf(
-      installed.resources.map((resource) => decodeResource(resource.content, resource.path)),
-    );
-    return {
-      names: policy?.entities.map((entity) => entity.name) ?? [],
-      places: policy?.spaces.map((space) => space.name) ?? [],
-      open: policy?.sharedGuests === true,
-      branch: kind === "branch",
-    };
+    return judgedSpace(kind, installed.resources);
   }
   /**
    * Asks the space's mode and budgets, and finds its hook, before a call outside any turn: the
@@ -3028,36 +3308,9 @@ export class PostgreSqlCommandOwner {
         "SELECT * FROM clockgrove.admit_space_usage($1,$2,$3,$4,$5,$6)",
         [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, source, call],
       );
-      return result.rows[0] as {
-        decision: "admitted" | "refused";
-        cause: string | null;
-        hook_id: string | null;
-        hook_url: string | null;
-        principal_id: string;
-        persona_id: string | null;
-      };
+      return result.rows[0] as Readonly<Record<string, unknown>>;
     });
-    return {
-      decision: row.decision,
-      cause: row.cause,
-      hook:
-        row.hook_id === null || row.hook_url === null
-          ? null
-          : { hookId: row.hook_id, url: row.hook_url },
-      admission: {
-        category: "model_call",
-        source,
-        resource: null,
-        worldId: scope.worldId,
-        timelineId: scope.timelineId,
-        spaceId: scope.spaceId,
-        principalId: row.principal_id,
-        personaId: row.persona_id,
-        actorId: null,
-        sessionId: null,
-        runId: null,
-      },
-    };
+    return spaceAdmission(scope, source, row);
   }
   /** Releases an admitted call's hold and adds its usage to the space's budget tallies. */
   async settlePersonalDetailsUsage(
@@ -3151,9 +3404,36 @@ export function isBranchPhysicalCommand(type: string): boolean {
   );
 }
 
+/** What only the world's owner puts right. */
+const OWNERS_REPAIRS: readonly string[] = ["object.restore", "surface.repair"];
+
 /**
- * Clock controls need their own grant, and so does an owner's surface repair (issue 267): it zeroes
- * a zone and clears its marks, so it is the world owner's right, `runtime:world-repair`.
+ * Whether the caller may write on a branch whose rows for this place are there: what the world's owner
+ * asks before it hands such an act over (`physicalCommandRoute`, `materialize`), answered from the
+ * act's own question. False only sends the act that way, to be refused by the same rules.
+ */
+export function mayWriteBranch(
+  input: WorldCommandInput,
+  context: TrustedExecutionContext,
+  member: BranchMember,
+): boolean {
+  const grant = worldCommandGrant(input);
+  return (
+    input.mcpClientId === undefined &&
+    isBranchPhysicalCommand(input.command.type) &&
+    context.callerKind === "person" &&
+    context.privacyCeiling.allowedCategories.includes("public_scene") &&
+    context.grants.some((held) => held === grant) &&
+    member.membership === context.worldMembershipId &&
+    member.persona === context.personaId &&
+    member.grants.includes(grant)
+  );
+}
+
+/**
+ * Clock controls need their own grant, and so do an owner's surface repair (issue 267), which zeroes
+ * a zone and clears its marks, and putting a broken thing back: they are the world owner's right,
+ * `runtime:world-repair`.
  * `runtime:world-command` alone never allows either. A purchase needs `runtime:world-purchase`
  * (a world's owner's by default, delegable; never an actor's or a system identity's).
  */
@@ -3163,7 +3443,9 @@ export function worldCommandGrant(input: WorldCommandInput): string {
   if (PURCHASE_COMMAND_TYPES.includes(input.command.type)) return PURCHASE_GRANT;
   if (input.command.type === "object.move_within_space") return "runtime:world-move-object";
   if (isVisitorCommand(input.command.type)) return visitorCommandGrant(input.command.type);
-  return input.command.type === "surface.repair" ? "runtime:world-repair" : "runtime:world-command";
+  return OWNERS_REPAIRS.includes(input.command.type)
+    ? "runtime:world-repair"
+    : "runtime:world-command";
 }
 
 export function assertWorldCommandContext(
@@ -3192,7 +3474,10 @@ type Activation = Readonly<{
 }>;
 
 /** Whether the space reached the local target and drained all work due through it. */
-export function clockAdvanceComplete(owner: ClockOwnerState, through: bigint): boolean {
+export function clockAdvanceComplete(
+  owner: Pick<ClockOwnerState, "simulationTime" | "continuation" | "nextDueAt">,
+  through: bigint,
+): boolean {
   return (
     owner.simulationTime >= through &&
     !owner.continuation &&
@@ -3204,6 +3489,20 @@ export function clockAdvanceComplete(owner: ClockOwnerState, through: bigint): b
 function nextThrough(owner: Pick<ClockOwnerState, "nextDueAt" | "simulationTime">): bigint {
   const { nextDueAt, simulationTime } = owner;
   return nextDueAt === null || nextDueAt < simulationTime ? simulationTime : nextDueAt;
+}
+
+/**
+ * How far an alarm's work may go: what the clock admitted. A wait that something ended early leaves
+ * more admitted than its world still has to live through, so there it stops where the clock does.
+ */
+function owedThrough(
+  policy: ClockOwnerState["policy"],
+  admitted: bigint,
+  wallTime: bigint,
+): bigint {
+  if (policy.time !== "play") return admitted;
+  const earned = clockEarnedSimulationTime(policy, wallTime);
+  return earned < admitted ? earned : admitted;
 }
 
 /** Whether work is due at or before the time an act runs at: `earned`, or stored time when later. */
@@ -3280,6 +3579,11 @@ interface CatchUpBudget {
   /** The place's `staleBatches` as the act began, and whether it has begun afresh since (`movedOn`). */
   staleBatches: number;
   redecided: boolean;
+  /**
+   * The act is not a player's. Where time moves with play it runs at the stored time, between the
+   * steps the world is living through, and brings none of them forward.
+   */
+  readonly between?: boolean;
   /** The answer of the last due step the act stepped in memory, until a refusal has waited for it. */
   stepped?: Promise<unknown> | undefined;
 }
@@ -3565,6 +3869,8 @@ export async function worldCommandRpc<T>(
       }),
     };
   } catch (error) {
+    // Not an answer: whoever called is told where the route's owner is now, and asks there.
+    if (error instanceof OwnerMovedError) throw error;
     if (error instanceof JournalRevisionConflictError)
       return {
         ok: false,

@@ -1,3 +1,5 @@
+// package-export: *
+
 import {
   type Elsewhere,
   NOTHING_ELSEWHERE,

@@ -1,3 +1,5 @@
+// package-export: *
+
 import { AUDIENCE_INCLUSION_REASONS, type AudienceInclusionReason } from "@clockgrove/contracts";
 import {
   PERCEIVABLE_EVENT_TYPES,
@@ -649,6 +651,7 @@ function resolve(
   const telling =
     event.type === "social.told" ||
     event.type === "social.taught" ||
+    event.type === "order.told" ||
     event.type === "social.lead-offered";
   const add = (id: string, source: CandidateSource): void => {
     if (byId.get(id)?.active !== true || (telling && id !== event.targetId)) return;

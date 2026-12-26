@@ -13,8 +13,18 @@ export const THING_FACTS = [
 ] as const;
 export const BODY_FACTS = ["hands", "reach", "strength", "senses", "height", "mends"] as const;
 export const PLACE_FACTS = ["light", "weather", "ground", "grip", "passages", "footing"] as const;
-/** What a thing starts as and holds; the author declares these, a build never proposes them. */
-export const THING_STATE_FACTS = ["wetness", "heat", "holds", "amount", "capacity"] as const;
+/**
+ * What a thing starts as and holds, and how many `people` it takes to lift; the author declares these,
+ * a build never proposes them.
+ */
+export const THING_STATE_FACTS = [
+  "wetness",
+  "heat",
+  "holds",
+  "amount",
+  "capacity",
+  "people",
+] as const;
 /**
  * What a thing does when it is used on a character: the kind of food it is, how much hunger it takes
  * away, and whether it serves as a lead or a bandage. Declared by the author, never proposed.
@@ -22,14 +32,23 @@ export const THING_STATE_FACTS = ["wetness", "heat", "holds", "amount", "capacit
 export const THING_TENDING_FACTS = ["food", "feeds", "serves"] as const;
 /** The kinds of food a body eats, and whether it comes when led. */
 export const BODY_TENDING_FACTS = ["eats", "led"] as const;
+/**
+ * The words on a thing, and the script they are in when not everyone can read it. Declared by the
+ * author, never proposed.
+ */
+export const THING_WRITING_FACTS = ["writing", "script"] as const;
+/** The scripts a body knows how to read. */
+export const BODY_READING_FACTS = ["reads"] as const;
 /** What rains, shines or stands in a place; declared by the author, never proposed. */
 export const PLACE_STATE_FACTS = ["sky", "water"] as const;
 export type PlainFactName =
   | (typeof THING_FACTS)[number]
   | (typeof THING_STATE_FACTS)[number]
   | (typeof THING_TENDING_FACTS)[number]
+  | (typeof THING_WRITING_FACTS)[number]
   | (typeof BODY_FACTS)[number]
   | (typeof BODY_TENDING_FACTS)[number]
+  | (typeof BODY_READING_FACTS)[number]
   | (typeof PLACE_FACTS)[number]
   | (typeof PLACE_STATE_FACTS)[number];
 export const FACT_SIZES = ["palm", "hand", "armful", "two-person", "fixed"] as const;
@@ -120,19 +139,21 @@ export interface FactProposalPort {
 const has = <T extends string>(list: readonly T[], value: unknown): value is T =>
   typeof value === "string" && (list as readonly string[]).includes(value);
 
+const ofThing = [
+  ...THING_FACTS,
+  ...THING_STATE_FACTS,
+  ...THING_TENDING_FACTS,
+  ...THING_WRITING_FACTS,
+] as const;
+const ofBody = [...BODY_FACTS, ...BODY_TENDING_FACTS, ...BODY_READING_FACTS] as const;
+const ofPlace = [...PLACE_FACTS, ...PLACE_STATE_FACTS] as const;
+
 const isFactName = (value: unknown): value is PlainFactName =>
-  has(THING_FACTS, value) ||
-  has(THING_STATE_FACTS, value) ||
-  has(THING_TENDING_FACTS, value) ||
-  has(BODY_FACTS, value) ||
-  has(BODY_TENDING_FACTS, value) ||
-  has(PLACE_FACTS, value) ||
-  has(PLACE_STATE_FACTS, value);
+  has(ofThing, value) || has(ofBody, value) || has(ofPlace, value);
 
 export function factKind(fact: PlainFactName): "thing" | "body" | "place" {
-  if (has(THING_FACTS, fact) || has(THING_STATE_FACTS, fact) || has(THING_TENDING_FACTS, fact))
-    return "thing";
-  return has(BODY_FACTS, fact) || has(BODY_TENDING_FACTS, fact) ? "body" : "place";
+  if (has(ofThing, fact)) return "thing";
+  return has(ofBody, fact) ? "body" : "place";
 }
 
 function phrase(value: unknown): string | undefined {
@@ -155,6 +176,10 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return has(FACT_SIZES, value) ? value : undefined;
     case "hands":
       return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 16
+        ? value
+        : undefined;
+    case "people":
+      return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 16
         ? value
         : undefined;
     case "reach":
@@ -197,11 +222,12 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return has(FACT_SERVICES, value) ? value : undefined;
     case "led":
       return has(FACT_LED, value) ? value : undefined;
-    case "eats": {
+    case "eats":
+    case "reads": {
       if (!Array.isArray(value)) return undefined;
-      const foods = value.map(phrase);
-      if (!foods.every((food) => food !== undefined)) return undefined;
-      return new Set(foods).size === foods.length ? foods.sort(compareText) : undefined;
+      const phrases = value.map(phrase);
+      if (!phrases.every((each) => each !== undefined)) return undefined;
+      return new Set(phrases).size === phrases.length ? phrases.sort(compareText) : undefined;
     }
     case "senses": {
       if (!Array.isArray(value) || !value.every((sense) => has(FACT_SENSES, sense)))
@@ -264,6 +290,8 @@ export function parseFacts(manifest: Record<string, unknown>): PlainFactRecord[]
     const loc = `manifest.facts[${index}].value`;
     if (entry.fact === "holds" && factOf(entry.subject, "capacity") === undefined)
       fail("MALFORMED_SOURCE", loc, "a thing that holds something needs a capacity");
+    if (entry.fact === "script" && factOf(entry.subject, "writing") === undefined)
+      fail("MALFORMED_SOURCE", loc, "a script needs the writing that is in it");
     if (entry.fact !== "amount" || entry.value === undefined) return;
     if (factOf(entry.subject, "holds") === undefined)
       fail("MALFORMED_SOURCE", loc, "an amount needs what the thing holds");

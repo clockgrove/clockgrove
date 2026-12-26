@@ -1,0 +1,2 @@
+event plot.granted 1
+reducer plot.granted 1

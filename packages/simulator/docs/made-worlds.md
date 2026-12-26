@@ -10,6 +10,8 @@ node packages/simulator/cli/clockgrove.mjs pack make --pack <dir> --seed <n> --o
 node packages/simulator/cli/clockgrove.mjs pack make --pack <dir> --record <made-world.json> --out <dir>
 ```
 
+[word-budget]: # (82)
+
 ## Making
 
 The seed is a nonnegative whole number. Every choice comes from one kernel
@@ -34,6 +36,8 @@ The made pack is the generator pack without its generator policy. To it the make
 
 The same pack, generator and seed always make the same files, byte for byte.
 
+[word-budget]: # (222)
+
 ## Checks
 
 A made world passes the checks an authored world passes, in order:
@@ -50,6 +54,8 @@ its refusal under `skipped` and tries the next seed, up to `attempts` seeds in a
 the command exits 1 with `NO_SOUND_WORLD` and `result.skipped`, and writes nothing. A generator pack
 that also holds a visitor policy or facts refuses `INVALID_GENERATOR_PACK`. One without a generator
 refuses `MISSING_GENERATOR`.
+
+[word-budget]: # (132)
 
 ## Record
 
@@ -72,4 +78,4 @@ when the pack's generator, the pack or the remade world differs. A record withou
 at `record`. Usage errors exit 2: neither or both of `--seed` and `--record` (`MALFORMED_VALUE`), and
 an existing `--out` (`OUT_EXISTS`).
 
-[word-budget]: # (660)
+[word-budget]: # (224)

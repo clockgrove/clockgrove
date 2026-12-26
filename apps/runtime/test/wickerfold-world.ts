@@ -5,6 +5,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import { eventClient } from "./guest-shared-world.js";
 import { recordedResponse } from "./referee-scenarios.js";
+import { judgeResponse, type Verdicts } from "./reply-judge.js";
 
 export const wickerfold = path.resolve(import.meta.dirname, "../../../worlds/wickerfold");
 export const HOUR = 3_600_000;
@@ -13,17 +14,27 @@ export const HAWTHORN = "wick.plot-green-2";
 
 /**
  * A loopback model gateway for the growers' Talk turns: `answer` replies from this turn's prompt alone,
- * given what the guest asked and the whole scene with the grower's memories. `turns` counts its calls.
+ * given what the guest asked and the whole scene with the grower's memories, and `verdict` judges each
+ * sentence of the reply. `turns` counts the replies asked of it and `judged` the judge's calls.
  */
 export async function growersModel(
   answer: (asked: string, prompt: string) => object,
   finished: (stop: () => void) => void,
+  verdict?: Verdicts,
 ) {
-  const model = { turns: 0, origin: "" };
+  const model = { turns: 0, judged: 0, origin: "" };
   const gateway = createServer(async (request, response) => {
     let body = "";
     for await (const chunk of request) body += chunk;
-    // Only a grower's own words are stubbed; a judgement asked beside the turn goes unanswered.
+    // Only a grower's own words and the judge of them are stubbed; any other judgement asked beside
+    // the turn goes unanswered.
+    const judged =
+      request.url === "/v4/ai/decision-model" ? judgeResponse(body, verdict) : undefined;
+    if (judged !== undefined) {
+      model.judged += 1;
+      response.writeHead(200, { "content-type": "application/json" });
+      return void response.end(await judged.text());
+    }
     if (request.url !== "/v4/ai/language-model") return void response.writeHead(404).end();
     model.turns += 1;
     // The last message is this turn's; those between are the guest's own history with the grower.

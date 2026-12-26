@@ -135,7 +135,7 @@ LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
       'actor_beliefs', 'actor_relationships', 'consolidation_jobs', 'consolidation_wake_inputs',
       'actor_activation_policies', 'actor_activations', 'graph_nodes', 'graph_edges', 'graph_evidence', 'graph_claims',
       'graph_proposals', 'graph_proposal_decisions', 'perception_cursors', 'rule_firings', 'rule_pass_cursors',
-      'media_writings', 'member_news_signals', 'conversation_sessions']) WITH ORDINALITY AS named(store, place)
+      'media_writings', 'conversation_sessions']) WITH ORDINALITY AS named(store, place)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.undo_stores() FROM PUBLIC;
 
@@ -374,12 +374,6 @@ CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.media_writings REFERENCIN
   WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'writing_id');
 CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.media_writings REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
   WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'writing_id');
-CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.member_news_signals REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
-  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'principal_id', 'event_id');
-CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.member_news_signals REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
-  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'principal_id', 'event_id');
-CREATE TRIGGER undo_removed AFTER DELETE ON clockgrove.member_news_signals REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
-  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'world_id', 'timeline_id', 'principal_id', 'event_id');
 CREATE TRIGGER undo_added AFTER INSERT ON clockgrove.conversation_sessions REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
   WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.record_undo_images('tenant_id', 'session_id');
 CREATE TRIGGER undo_changed AFTER UPDATE ON clockgrove.conversation_sessions REFERENCING OLD TABLE AS changed FOR EACH STATEMENT

@@ -8,6 +8,8 @@ out of play. A town has no undo.
 The act is a `visitor.commons` command: `{ kind: "undo" }`, `{ kind: "undo-agree", undoId }` or
 `{ kind: "undo-decline", undoId }`. Guests send it with [`shared_commons`](mcp/guest-shared-play.md).
 
+[word-budget]: # (88)
+
 ## What goes back
 
 The point is the moment before the caller's last act. Everything the world did since goes back with
@@ -16,9 +18,12 @@ are no acts to take back, but whoever came or left since the point must agree. A
 kept to go back through (decision: twice the fifty a player is promised).
 
 Undo is recorded as `visitor.commons` with the fact `undone` (`acts`, `players`, `kept`), then
-`ClockPolicyChanged` with the reason `Undo`: a clock that runs goes on from the restored moment. The
+`ClockPolicyChanged` with the reason `Undo`: a clock that runs goes on from the restored moment, and one that
+[moves with play](time-with-play.md) waits there. An undo takes no time. The
 revision and the journal's sequence only grow, so a cursor, a cache or a connected scene that asks for
 what is newer stays right. A scene resumed across an undo gets a snapshot.
+
+[word-budget]: # (148)
 
 ## What undo keeps
 
@@ -27,6 +32,8 @@ who had them, such as hints counted against them. They are carried in the `undon
 gives them again, and the answer names them in `undone.kept` and its text. The engine keeps what was
 spent on models and sent outside the world.
 
+[word-budget]: # (58)
+
 ## With several players
 
 An undo reaches back over others' acts only when each player with an act after the point has agreed.
@@ -34,6 +41,8 @@ Until then the answer is `agreement-needed` with `undoId` and `waiting`, the per
 and everyone's look shows `undo: { undoId, askedBy, needsYou }`. A yes covers the acts there were when
 it was said: whoever acts after must say it again. No timer and no silence counts as a yes. The last
 yes takes the acts back. One no ends the question.
+
+[word-budget]: # (87)
 
 ## Refusals
 
@@ -45,12 +54,16 @@ yes takes the acts back. One no ends the question.
 | `agreement-needed`, `undo-declined`, `no-such-undo` | See above. |
 | `previewed` | A [preview](preview.md) was made of the world since the point. |
 
+[word-budget]: # (70)
+
 ## Reading what was taken back
 
 `clockgrove.events` is the journal in play; the table under it, `clockgrove.journal_events`, is the
 whole record. An act, a replay and a feed read the first. [Why](living-yard-observation.md) and the
 owner's journal page read the second, and mark what was taken back `takenBack: true`.
 `clockgrove.taken_back` holds the stretches; undos in a row share one, so reads stay as quick.
+
+[word-budget]: # (63)
 
 ## Every store of a world
 
@@ -75,7 +88,7 @@ record move whole to `taken_back_rows`.
   `actor_document_versions`, `actor_policy_bindings`, `actor_policy_retirements`.
 - What characters are busy with: `actor_processes`, `actor_process_segments`,
   `actor_activation_policies`, `actor_activations`.
-- Perceptions and feeds: `perception_cursors`, `member_news_signals`.
+- Perceptions and feeds: `perception_cursors`.
 - Rule firings: `rule_firings`, `rule_pass_cursors`. A firing's id names the line, so the same firing on
   the new one is another.
 - Conversations: `conversation_sessions`. One the undo reaches into is closed with its words kept, and
@@ -97,7 +110,7 @@ said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fiber
 **Stays: done outside the world.** Model calls and their cost: `model_calls`, `feature_model_calls`,
 `model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
 `usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
-`pilot_world_budgets`. Messages and effects sent: `channel_bindings`, `deliveries`, `delivery_consent`,
+`pilot_world_budgets`. Messages and effects sent: `member_news_signals`, `member_news_places` and `member_news_addresses` ([news](world-news.md) a player was told still counts), `channel_bindings`, `deliveries`, `delivery_consent`,
 `delivery_sink_receipts`, `model_delivery_heads`, `effect_intents`, `effect_attempts`, `effect_approvals`,
 `effect_resolutions`, `mcp_installations`, `mcp_bindings`, `mcp_read_admissions`,
 `mcp_read_retry_refusals`, `mcp_read_switches`, `mcp_read_turn_budgets`. Files and documents brought in:
@@ -113,7 +126,7 @@ deletion, so nothing erased comes back.
 `moderation_eval_label_settings`, `moderation_legal_holds`, `moderation_shadow`, `principal_sanctions`,
 `principal_sanction_journal`, `principal_sanction_statements`, `visitor_reviews`,
 `visitor_moderator_actions`, `visitor_moderation_settings`, `inspector_accesses`,
-`runtime_operator_actions`, `field_guide_operations`, `world_modes`, `clock_admissions`.
+`runtime_operator_actions`, `owner_placements`, `field_guide_operations`, `world_modes`, `clock_admissions`.
 
 **Stays: the world's birth and its previews.** `worlds`, `timelines`, `fork_manifests`, `changesets`,
 `compiled_policy_artifacts`, `authoring_workflows`, `preview_activity_receipts`,
@@ -121,4 +134,4 @@ deletion, so nothing erased comes back.
 `pack_installations`, `provisioning_cases`, `world_birth_states`, `birth_state_sections`,
 `birth_space_state`, `birth_schedules`, `birth_random_streams`, `birth_cognitive_seed_refs`.
 
-[word-budget]: # (1150)
+[word-budget]: # (463)

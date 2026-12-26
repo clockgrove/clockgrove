@@ -31,6 +31,7 @@ import type {
   WorldScheduleMutation,
 } from "./input.js";
 import { objectActs } from "./objects.js";
+import { ownershipActs } from "./ownership.js";
 import { isProcessCommandEvent } from "./processes.js";
 import { purchaseActs } from "./purchases.js";
 import { resourceActs } from "./resources.js";
@@ -56,6 +57,7 @@ function containmentActs(): NonNullable<typeof collected> {
     boundaryExchangeActs,
     containerActs,
     objectActs,
+    ownershipActs,
     purchaseActs,
     resourceActs,
     surfaceActs,

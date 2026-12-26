@@ -6,5 +6,8 @@ declare module "../family.js" {
   }
 }
 
-/** Going back is the journal's work: the kernel has no rule for it. */
-export const undoingFamily: VisitorFamily<"undoing"> = { id: "undoing" };
+/** Going back is the journal's work, and takes no time: the kernel has no other rule for it. */
+export const undoingFamily: VisitorFamily<"undoing"> = {
+  id: "undoing",
+  lengths: { undo: 0, "undo-agree": 0, "undo-decline": 0 },
+};

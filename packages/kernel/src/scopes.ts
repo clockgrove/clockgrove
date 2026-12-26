@@ -1,13 +1,15 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import {
   taskThings,
+  underWay,
   type WorldBehaviorPolicy,
+  type WorldOrder,
   type WorldState,
   workResident,
 } from "@clockgrove/domain";
 import type { PlaceSeeds } from "./live-world/world-rows.js";
 import { compareSchedules, type ScheduledItem } from "./scheduler.js";
-import type { WorldKernelInput } from "./world/input.js";
+import type { OrderFacts, WorldKernelInput } from "./world/input.js";
 
 /**
  * What each kind of world command reads, for its registration's `scope`
@@ -85,29 +87,51 @@ export const confrontationScope: Scope = (payload, input) => {
   return { things: strings([consequence?.playerTo, consequence?.residentTo]) };
 };
 
+/** Everyone and everything an order due by `through` may ask about, for the place its step reads. */
+const orderReads = (order: WorldOrder, facts: OrderFacts | undefined): readonly string[] => {
+  if (!underWay(order)) return [];
+  const { carrierId, task, carried, inside, runners } = order;
+  const named = task.objectId === undefined ? [] : [task.objectId];
+  // What burns may be brought to a dark place by then, from wherever it is now.
+  return [carrierId, ...named, ...carried, ...inside, ...runners, ...(facts?.burning ?? [])];
+};
+
 /**
  * Whoever has promised to go somewhere by `through`, with what they hold: they go at their time, and
- * what is in any of those goes too. At most the first `most`, in the order they go. A command that
- * does not pass a promise's deadline reads nothing of it.
+ * what is in any of those goes too. At most the first `most`, in the order they go; and so for whoever
+ * carries an order on by then, with what it asks about. A command that does not pass a promise's
+ * deadline or an order's next step reads nothing of it.
  */
-const goingBy = (input: WorldKernelInput, through: unknown, most?: number): readonly string[] =>
-  typeof through !== "bigint"
-    ? []
-    : (headerOf(input).promises ?? [])
-        .filter(({ task, deadline }) => task !== undefined && deadline <= through)
-        .sort(
-          (left, right) =>
-            Number(left.deadline > right.deadline) - Number(left.deadline < right.deadline),
-        )
-        .slice(0, most)
-        .flatMap(taskThings);
+const goingBy = (input: WorldKernelInput, through: unknown, most?: number): readonly string[] => {
+  if (typeof through !== "bigint") return [];
+  const { promises = [], orders = [] } = headerOf(input);
+  return [
+    ...orders.flatMap((order) =>
+      order.nextAt !== null && order.nextAt <= through ? orderReads(order, input.orderFacts) : [],
+    ),
+    ...promises
+      .filter(({ task, deadline }) => task !== undefined && deadline <= through)
+      .sort(
+        (left, right) =>
+          Number(left.deadline > right.deadline) - Number(left.deadline < right.deadline),
+      )
+      .slice(0, most)
+      .flatMap(taskThings),
+  ];
+};
 
 /**
  * What ends with the claims that lapse by `through`, at most the first `most` in the order they do: a
  * room that would clear is read whole, since one something lies in stays. A plot's crop, which may
- * start again, is among what time alone changes, and the rest of a claim is in the header.
+ * start again, is among what time alone changes, a claimed thing is read itself, and the rest of a
+ * claim is in the header.
  */
-const lapsingBy = (input: WorldKernelInput, through: unknown, most?: number): readonly string[] =>
+const lapsingBy = (
+  input: WorldKernelInput,
+  place: "space" | "thing",
+  through: unknown,
+  most?: number,
+): readonly string[] =>
   typeof through !== "bigint"
     ? []
     : (headerOf(input).claims ?? [])
@@ -117,8 +141,10 @@ const lapsingBy = (input: WorldKernelInput, through: unknown, most?: number): re
             Number(left.deadline > right.deadline) - Number(left.deadline < right.deadline),
         )
         .slice(0, most)
-        .flatMap(({ place, id, standing }) =>
-          place === "space" && standing === "clears" ? [id] : [],
+        .flatMap((claim) =>
+          claim.place === place && (place === "thing" || claim.standing === "clears")
+            ? [claim.id]
+            : [],
         );
 
 /**
@@ -133,8 +159,8 @@ export const movingScope: Scope = (payload, input) => {
       : simulationTime + input.pack.pack.policy.decisionIntervalMs;
   return {
     ...thingsScope("objectId", "portalId")(payload, input),
-    named: goingBy(input, through),
-    spaces: lapsingBy(input, through),
+    named: [...goingBy(input, through), ...lapsingBy(input, "thing", through)],
+    spaces: lapsingBy(input, "space", through),
     timed: true,
   };
 };
@@ -150,6 +176,16 @@ export const gestureScope: Scope = (payload, input) => ({
   referenced: [...sender(input), ...strings([payload.towardId])],
 });
 
+/** The personas in the world's lifts: whether each lift holds is asked of where they stand. */
+// package-export
+export const liftingPersonas = ({ lifts = [] }: Partial<Pick<WorldState, "lifts">>) => [
+  ...new Set(
+    lifts.flatMap(({ bearers, asked }) =>
+      [...bearers, ...asked].flatMap((one) => (one.kind === "persona" ? [one.personaId] : [])),
+    ),
+  ),
+];
+
 /**
  * A character going to another room: the room it leaves, and what goes along, wherever that is kept.
  * The walks this ends are settled as a walk is. Only its frame is read of the room it goes to.
@@ -157,8 +193,19 @@ export const gestureScope: Scope = (payload, input) => ({
 export const goingScope: Scope = (_payload, input) => ({
   things: sender(input),
   named: strings(Array.isArray(input.along) ? input.along : []),
+  personas: liftingPersonas(headerOf(input)),
   timed: true,
 });
+
+/** What a character does with others: its room, whoever is asked or taught, and all who lift. */
+export const togetherScope: Scope = (payload, input) => {
+  const asked = strings([payload.toId, payload.personId]);
+  return {
+    things: sender(input),
+    referenced: strings([...asked, payload.objectId]),
+    personas: [...asked, ...liftingPersonas(headerOf(input))],
+  };
+};
 
 /** What time alone changes, wherever it is, for a command that settles it now and passes no time. */
 export const timedScope: Scope = () => ({ timed: true });
@@ -199,8 +246,8 @@ export const dueChoiceScope: Scope = (payload, input) => {
   ).find(({ id }) => id === scheduleId);
   return {
     ...choiceOf(payload, input, strings([item?.payload?.objectId])),
-    named: goingBy(input, item?.dueAt),
-    spaces: lapsingBy(input, item?.dueAt),
+    named: [...goingBy(input, item?.dueAt), ...lapsingBy(input, "thing", item?.dueAt)],
+    spaces: lapsingBy(input, "space", item?.dueAt),
   };
 };
 
@@ -230,8 +277,8 @@ export const passingScope: Scope = (payload, input) => {
     .map((item) => item.payload?.objectId);
   return {
     things: due,
-    named: goingBy(input, target, maxEvents),
-    spaces: lapsingBy(input, target, maxEvents),
+    named: [...goingBy(input, target, maxEvents), ...lapsingBy(input, "thing", target, maxEvents)],
+    spaces: lapsingBy(input, "space", target, maxEvents),
     timed: true,
     ...soughtBy(input, due),
   };
@@ -369,6 +416,7 @@ export const acceptScope: Scope = (payload, input) => {
  * offer accepted. Any other act on an offer moves no goods, and whoever is let help on a plot is only
  * a name. A party, and the source a can is filled at, is read with what it carries.
  */
+// package-export
 export function visitorGoods(
   policy: WorldBehaviorPolicy,
   world: Pick<WorldState, "plots" | "trades">,
@@ -413,6 +461,7 @@ export function visitorGoods(
  * What stopping a walk reads beside the walker's room, for a visitor's act that stops one: what time
  * changes, and what every command's checks ask about.
  */
+// package-export
 export const visitorStops = (
   policy: WorldBehaviorPolicy,
   schedules: WorldKernelInput["schedules"],

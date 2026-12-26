@@ -1,6 +1,8 @@
 import {
+  type LateChoices,
   liveUtilityRun,
   type ShadowDecider,
+  type TurnFiber,
   type WorldCommandPorts,
 } from "@clockgrove/application";
 import type {
@@ -14,13 +16,16 @@ import {
   aliasesThroughGateway,
   type DecisionAdapter,
   decisionAlias,
+  decisionAliasThroughGateway,
   InMemoryModelBudget,
 } from "@clockgrove/model-gateway";
+import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { type ActorModelKeys, actorModelConfiguration } from "./actor-model.js";
 import { now } from "./clock.js";
 import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
-import { worldModelGateway } from "./model-gateway-choice.js";
+import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
+import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 import { type AdmissionAnswer, admittedShadowDecider } from "./usage-admission.js";
 
@@ -70,15 +75,18 @@ export function gatewayShadowDecider(
           options: request.options,
           instructions: request.instructions,
         },
-        ...(request.questions === undefined
+        ...(request.questions === undefined && request.choices === undefined
           ? {}
           : {
-              questions: Object.fromEntries(
-                Object.entries(request.questions).map(([name, instructions]) => [
-                  name,
-                  { type: "boolean" as const, instructions },
-                ]),
-              ),
+              questions: Object.fromEntries([
+                ...Object.entries(request.questions ?? {}).map(
+                  ([name, instructions]) =>
+                    [name, { type: "boolean" as const, instructions }] as const,
+                ),
+                ...Object.entries(request.choices ?? {}).map(
+                  ([name, choice]) => [name, { type: "choice" as const, ...choice }] as const,
+                ),
+              ]),
             }),
         ...(request.maxOutputTokens === undefined
           ? {}
@@ -111,14 +119,24 @@ export function gatewayShadowDecider(
         status: "completed",
         label: outcome.value.label,
         confidence: outcome.value.confidence,
-        ...(outcome.answers === undefined
+        ...(request.questions === undefined
           ? {}
           : {
               answers: Object.fromEntries(
-                Object.entries(outcome.answers).map(([name, answer]) => [
+                Object.keys(request.questions).map((name) => [
                   name,
-                  answer.label === "true",
+                  outcome.answers?.[name]?.label === "true",
                 ]),
+              ),
+            }),
+        ...(request.choices === undefined
+          ? {}
+          : {
+              choices: Object.fromEntries(
+                Object.keys(request.choices).flatMap((name) => {
+                  const label = outcome.answers?.[name]?.label;
+                  return label === undefined ? [] : [[name, label] as const];
+                }),
               ),
             }),
         ...accounting,
@@ -127,21 +145,80 @@ export function gatewayShadowDecider(
   };
 }
 
+/**
+ * A decider for one turn, on the world's gateway and attributed to the person the turn answers;
+ * undefined without the gateway's key. Each call is accounted under `feature`.
+ */
+export function turnDecider(
+  environment: ModelGatewayEnvironment & { readonly RUNTIME_SIGNING_SECRET?: string },
+  feature: "moderation-shadow" | "reply-judge",
+  policy: Omit<Parameters<typeof decisionAlias>[0], "alias" | "provider"> & {
+    readonly modelAlias: string;
+    readonly maxCostMicrousd: number;
+  },
+  fiber: TurnFiber,
+  connect: FeatureConnection,
+  adapter?: DecisionAdapter,
+  recordDecision?: DecisionRecorder,
+): ShadowDecider | undefined {
+  const choice = worldModelGateway(environment);
+  if (!adapter && !choice.key) return undefined;
+  const { modelAlias, ...bounds } = policy;
+  const alias = decisionAliasThroughGateway(
+    decisionAlias({ alias: modelAlias, ...bounds }),
+    choice.name,
+  );
+  const gateway = engineGateway(feature, {
+    aliases: [],
+    adapters: {},
+    decisionAliases: [alias],
+    decisionAdapters: {
+      [alias.route.provider]: adapter ?? new AiSdkDecisionAdapter(choice.credentials),
+    },
+    budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
+    accounting: featureAccounting(connect, fiber.scope, feature),
+    safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
+    now,
+  });
+  return gatewayShadowDecider(
+    gateway,
+    {
+      tenantId: fiber.scope.tenantId,
+      worldId: fiber.scope.worldId,
+      sessionId: fiber.sessionId,
+      ...(fiber.runId === null ? {} : { runId: fiber.runId }),
+      actorId: fiber.actorId,
+      principalId: fiber.principalId,
+      personaId: fiber.personaId,
+    },
+    recordDecision,
+  );
+}
+
 type UtilityScope = Parameters<typeof featureAccounting>[1];
-export type UtilityDriver = (
-  scope: UtilityScope,
-  admit: () => Promise<AdmissionAnswer>,
-) => NonNullable<WorldCommandPorts["utilityRun"]>;
+export interface UtilityDriver {
+  (
+    scope: UtilityScope,
+    admit: () => Promise<AdmissionAnswer>,
+  ): NonNullable<WorldCommandPorts["utilityRun"]>;
+  /** The run for a world whose time moves with play; `admit` gets a connection of its own. */
+  late?(
+    scope: UtilityScope,
+    admit: (client: PostgreSqlClient) => Promise<AdmissionAnswer>,
+  ): NonNullable<WorldCommandPorts["lateUtilityRun"]>;
+}
 
 /** A pack may name a configured Decisions route, never a provider or a credential. */
 export function utilityDriver(
   keys: ActorModelKeys,
   connect: FeatureConnection,
   adapter?: DecisionAdapter,
+  /** Holds the answers no step may wait for, where time moves with play. */
+  choices?: LateChoices,
 ): UtilityDriver | undefined {
   const choice = worldModelGateway(keys);
   if (!choice.key && !adapter) return undefined;
-  return (scope, admit) => (policy) => {
+  const driver: UtilityDriver = (scope, admit) => (policy) => {
     if (!policy.decisionPoints) return undefined;
     let configured: ReturnType<typeof actorModelConfiguration>;
     try {
@@ -187,4 +264,17 @@ export function utilityDriver(
       );
     });
   };
+  if (choices)
+    // The step's own connection is gone, or in another transaction, by the time a late call asks.
+    driver.late = (scope, admit) => (policy, step) => {
+      const ask = driver(scope, async () => {
+        let answer: AdmissionAnswer = { admitted: false, cause: "admission_unavailable" };
+        await connect(async (client) => {
+          answer = await admit(client);
+        });
+        return answer;
+      })(policy);
+      return ask && choices.pick(ask, step);
+    };
+  return driver;
 }

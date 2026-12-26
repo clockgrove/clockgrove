@@ -1,6 +1,5 @@
 import { AuthorizationRefusedError } from "@clockgrove/application";
 import {
-  CommandIdempotencyInvariantError,
   decodeOpaqueId,
   decodePurchaseRequest,
   decodeWorldOfferRequest,
@@ -14,7 +13,7 @@ import {
   purchaseReceipt,
   purchaseRequestCommandId,
 } from "../../purchases.js";
-import { type PreparedBuiltCommand, WorldOwnerUnavailableError } from "../../world-commands.js";
+import { type PreparedCommandFields, WorldOwnerUnavailableError } from "../../world-commands.js";
 import { runRead } from "../audited-reads.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
 import { jsonResponse, type RequestNote, readMetadata, worldResultStatus } from "../requests.js";
@@ -73,44 +72,35 @@ function purchase(
       if (prepareBuilt === undefined) throw new WorldOwnerUnavailableError();
       const metadata = readMetadata(identified.correlationHeader);
       const issuedAt = nowDate().toISOString();
-      const prepare = (action: PurchaseRequest["action"]) =>
-        prepareBuilt(
-          decoded.scope,
-          identified.principalId,
-          decodeOpaqueId(purchaseRequestCommandId(action, decoded.purchaseId), "CommandId"),
-          (fields) =>
-            purchaseCommand(decoded, action, fields.principalId ?? identified.principalId, {
-              epochs: fields.epochs,
-              expectedRevision: fields.expectedRevision ?? 0n,
-              context: fields.context ?? metadata,
-              issuedAt: fields.issuedAt ?? issuedAt,
-            }),
-          {
-            revision: true,
-            priorPrincipal: true,
-            correlationId: metadata.correlationId,
-            externalIdentityId: identified.identity.externalIdentityId,
-          },
-        );
-      let notGranted = false;
-      if (decoded.action === "refund") {
-        let granted: PreparedBuiltCommand | undefined;
-        try {
-          granted = await prepare("grant");
-        } catch (error) {
-          if (!(error instanceof CommandIdempotencyInvariantError)) throw error;
-        }
-        if (granted?.input === undefined && granted !== undefined)
-          throw new AuthorizationRefusedError("tenant membership required");
-        notGranted = granted?.stored?.outcome !== "committed";
-      }
-      const prepared = await prepare(decoded.action);
+      const named = (action: PurchaseRequest["action"]) =>
+        decodeOpaqueId(purchaseRequestCommandId(action, decoded.purchaseId), "CommandId");
+      const build = (action: PurchaseRequest["action"]) => (fields: PreparedCommandFields) =>
+        purchaseCommand(decoded, action, fields.principalId ?? identified.principalId, {
+          epochs: fields.epochs,
+          expectedRevision: fields.expectedRevision ?? 0n,
+          context: fields.context ?? metadata,
+          issuedAt: fields.issuedAt ?? issuedAt,
+        });
+      const refund = decoded.action === "refund";
+      const prepared = await prepareBuilt(
+        decoded.scope,
+        identified.principalId,
+        named(decoded.action),
+        build(decoded.action),
+        {
+          revision: true,
+          priorPrincipal: true,
+          correlationId: metadata.correlationId,
+          externalIdentityId: identified.identity.externalIdentityId,
+          ...(refund && { needs: { commandId: named("grant"), build: build("grant") } }),
+        },
+      );
       if (prepared.input === undefined)
         throw new AuthorizationRefusedError("tenant membership required");
       return {
         input: prepared.input,
         prepared,
-        ...(notGranted ? { refused: "purchase_not_granted" as const } : {}),
+        ...(refund && prepared.needed !== true ? { refused: "purchase_not_granted" as const } : {}),
       };
     },
     (result, replayed) => {

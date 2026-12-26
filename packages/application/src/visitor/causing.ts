@@ -1,9 +1,13 @@
-import type { WorldEvent, WorldState } from "@clockgrove/domain";
+import { replayWorldEvents, type WorldEvent, type WorldState } from "@clockgrove/domain";
 import { createDeterministicIdSource, type WorldSemanticEvent } from "@clockgrove/kernel";
 import { WORLD_COMMAND_ID_STREAM } from "../world-command/types.js";
 import type { VisitorAct } from "./act.js";
 
 type Told<Event> = Event extends WorldEvent ? Pick<Event, "type" | "payload"> : never;
+
+/** The state after events an act caused. */
+export const followed = (state: WorldState, events: readonly WorldSemanticEvent[]) =>
+  replayWorldEvents(state, events as readonly WorldEvent[]);
 
 /**
  * The world's own events that a visitor's act caused, such as a death or a meal: each in `state`'s

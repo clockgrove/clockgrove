@@ -8,13 +8,16 @@ import {
 import type { JournalPage } from "./journal-inspector.js";
 import { readVisitorEvents } from "./visitor-event-read.js";
 import { registerVisitorEvents } from "./visitor-events.js";
+import { newsWebhooks, registerNewsEvent } from "./visitor-news.js";
 import { type Subscriber, visitorWebhooks } from "./visitor-webhooks.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import { registerModelEvents } from "./world-mcp-event-sources.js";
 import { registerGameEvents } from "./world-mcp-game-events.js";
 import { readWorldMcpTool } from "./world-mcp-reads.js";
 import { registerRuntimeEvents } from "./world-mcp-runtime-events.js";
+import type { EventsCall } from "./world-mcp-server.js";
 import { type WebhookDelivery, WorldEvents } from "./world-mcp-subscriptions.js";
+import { NEWS_EVENT } from "./world-news-kinds.js";
 
 function fields<T>(...keys: (keyof T & string)[]) {
   return fromJsonSchema<T>({
@@ -77,8 +80,24 @@ export function worldMcpEvents(
   credential: string | (() => string),
   delivery?: WebhookDelivery,
   subscriber?: Subscriber,
-  visitorEvent = false,
+  call?: EventsCall,
 ): EventsExtension {
+  const newsInput = fields<Record<string, unknown>>(...scopeFields);
+  if (call?.name === NEWS_EVENT && typeof credential === "string" && subscriber) {
+    const extension = new EventsExtension(
+      newsWebhooks({
+        method: call.method,
+        runtime: (request) => application.fetch(request),
+        visitor: async () => ({ token: credential, scope: Object(call.arguments) }),
+        principal: subscriber.principalId,
+        sending: subscriber,
+        keys: application.newsKeys,
+      }),
+    );
+    registerNewsEvent(extension, newsInput);
+    return extension;
+  }
+  const visitorEvent = typeof call?.name === "string" && call.name.startsWith("visitor.");
   if (visitorEvent && typeof credential === "string") {
     const webhooks = subscriber && visitorWebhooks(application, credential, subscriber);
     const extension = new EventsExtension({
@@ -96,7 +115,10 @@ export function worldMcpEvents(
           send: async () => ({ error: "connection_refused" }),
         })
       : new WorldEvents(delivery);
-  if (typeof credential === "string") registerVisitors(extension, application, credential);
+  if (typeof credential === "string") {
+    registerVisitors(extension, application, credential);
+    if (subscriber) registerNewsEvent(extension, newsInput);
+  }
   const bearer = typeof credential === "string" ? () => credential : credential;
   extension.registerCheck("world.journal", {
     description:

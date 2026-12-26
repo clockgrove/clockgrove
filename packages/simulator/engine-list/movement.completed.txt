@@ -1,0 +1,2 @@
+event movement.completed 1
+reducer movement.completed 1

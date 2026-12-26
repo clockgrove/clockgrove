@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId } from "@clockgrove/contracts";
 import type { ResourceState } from "../components/catalog/index.js";
 import type { WorldEntity } from "../world.js";
@@ -15,6 +17,11 @@ export type ContainmentEventData =
         kind: ResourceState["kind"] | null;
         quantityRemoved: number;
       }>;
+    }>
+  | Readonly<{
+      /** What was broken, marked, opened or used up is as it was before. */
+      type: "object.restored";
+      payload: Readonly<{ objectId: ObjectId }>;
     }>
   | Readonly<{
       type: "containment.put" | "containment.removed";
@@ -58,6 +65,7 @@ export type ContainmentEventData =
 export const CONTAINMENT_EVENT_TYPES = Object.freeze([
   "object.created",
   "object.retired",
+  "object.restored",
   "containment.put",
   "containment.removed",
   "containment.transferred",

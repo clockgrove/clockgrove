@@ -142,6 +142,13 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
   }
   const type = "clockgrove.containment";
   manifest.components.push({ type, version: 1 });
+  if (perceptions && !recording) {
+    // A visitor works the keeper here, whose hands hold what is the keeper's: in the hall anyone may.
+    const path = "policies/behavior.json";
+    const behavior = read(path);
+    behavior.policy.ownership = { schemaVersion: 1, open: ["beacon.hall"] };
+    manifest.policies.find((item: Json) => item.path === path).sha256 = (await write(path, behavior)).sha256;
+  }
   if (perceptions) {
   const keeperPath = "archetypes/keeper.json";
   const keeper = read(keeperPath);
@@ -345,6 +352,42 @@ export async function buildHeldWorldSource(): Promise<FixtureSource> {
     const path = `rules/${id}.json`;
     source.resources[path] = bytes;
     source.manifest.rules.push({ id, version: 1, path, sha256: await sha256Hex(bytes) });
+  }
+  return source;
+}
+
+/**
+ * The perception variant whose glass is the keeper's and can be carried. The keeper calls out the name of
+ * each act its rule about it matches, and the pilot, next door, would say so of anything picked up.
+ */
+export async function buildActsWorldSource(): Promise<FixtureSource> {
+  const source = await buildVisitorWorldSource(true);
+  const { manifest, resources } = source;
+  const write = async (path: string, value: unknown) => {
+    resources[path] = encodeResource(value);
+    return { path, version: 1, sha256: await sha256Hex(resources[path]) };
+  };
+  const visitors = decodeResource(resources["policies/visitors.json"]!, "policies/visitors.json") as Json;
+  visitors.mobility.archetypes.push({ id: "beacon.glass-kind", mobility: "world" });
+  Object.assign(manifest.policies.find((item: Json) => item.path === "policies/visitors.json"), await write("policies/visitors.json", visitors));
+  const path = "policies/behavior.json";
+  const behavior = decodeResource(resources[path]!, path) as Json;
+  behavior.policy.ownership.belongings = [{ objectId: "beacon.glass", owner: { kind: "character", objectId: "beacon.master" } }];
+  Object.assign(manifest.policies.find((item: Json) => item.path === path), await write(path, behavior));
+  for (const { path } of manifest.rules) delete resources[path];
+  manifest.rules = [];
+  for (const [characterId, act, aboutId] of [
+    ["beacon.master", "gave", "beacon.master"],
+    ["beacon.master", "took", "beacon.master"],
+    ["beacon.master", "returned", "beacon.master"],
+    ["beacon.master", "picked-up", null],
+    ["beacon.master", "put-down", null],
+    ["beacon.master", "put-away", "beacon.chest"],
+    ["beacon.pilot", "picked-up", null],
+  ] as const) {
+    const rule = answer(characterId, "sight", "visitor.mobility", aboutId, "character.call", { text: act });
+    const id = `${characterId}-${act}`;
+    manifest.rules.push({ id, ...(await write(`rules/${id}.json`, { ...rule, id, trigger: { ...rule.trigger, act } })) });
   }
   return source;
 }

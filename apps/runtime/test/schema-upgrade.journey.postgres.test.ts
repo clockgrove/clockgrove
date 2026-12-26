@@ -17,6 +17,8 @@ import { restrictedRoleKeys } from "../../../scripts/database/deployment-roles.m
 import * as database from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as releases from "../../../scripts/database/verify-releases.mjs";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
 import {
   bundleLocalWorker,
   type LocalDatabaseFixture,
@@ -53,22 +55,6 @@ async function snapshot(world: LocalWorldReady, ids: string[]) {
     summary: await post(world, "away-summary"),
   };
 }
-
-/**
- * The current Worker asks what an undo took back (issue 2172), which the schema before that upgrade
- * cannot say: until the deploy, it is told nothing was. A start that has the upgrade needs neither.
- */
-const NOTHING_TAKEN_BACK = `DO $$ BEGIN IF to_regclass('clockgrove.undo_points') IS NULL THEN
-  CREATE VIEW clockgrove.journal_events WITH (security_invoker = true) AS SELECT * FROM clockgrove.events;
-  CREATE TABLE clockgrove.undo_lines (tenant_id text, timeline_id text, line bigint);
-  CREATE TABLE clockgrove.taken_back (tenant_id text, timeline_id text, partition_id text,
-    after_sequence bigint, through_sequence bigint);
-  GRANT SELECT ON clockgrove.journal_events, clockgrove.undo_lines, clockgrove.taken_back TO clockgrove_runtime;
-END IF; END $$`;
-const NO_STAND_INS = `DO $$ BEGIN IF to_regclass('clockgrove.undo_points') IS NULL THEN
-  DROP VIEW clockgrove.journal_events;
-  DROP TABLE clockgrove.undo_lines, clockgrove.taken_back;
-END IF; END $$`;
 
 it("preserves signed-in games, journal entries and the player's read cursor across a deploy upgrade", async ({
   onTestFinished,
@@ -163,9 +149,64 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
     await releases.installSchemaAt(tools, environment, releases.upgradeStarts()[0]);
     const query = async (sql: string) => (await database.psqlQuery(tools, environment, sql)).trim();
     const stamp = () => query("SELECT obj_description('clockgrove'::regnamespace, 'pg_namespace')");
-    await query(NOTHING_TAKEN_BACK);
-    const { ids, before } = await provision(fixture);
-    await query(NO_STAND_INS);
+    const held = (await query("SELECT name FROM clockgrove_release.named_upgrades")).split("\n");
+    const changes = (change: RegExp) =>
+      (upgrades as [string, string | Buffer][])
+        .filter(([name]) => !held.includes(name))
+        .flatMap(([, sql]) => [...String(sql).matchAll(change)]);
+    const tables = (change: RegExp) => changes(change).map(([, table]) => table!);
+    const added = tables(/^CREATE TABLE (clockgrove\w*\.\w+)/gmu);
+    const widened = tables(/^ALTER TABLE (clockgrove\w*\.\w+) ADD COLUMN/gmu);
+    const renamed = changes(/^ALTER TABLE (clockgrove\w*)\.(\w+) RENAME TO (\w+);/gmu);
+    // This Worker cannot play without a table that its own upgrade adds. The world is then played on
+    // this checkout's schema, and every row the older schema has a table for is copied into it.
+    const { ids, before } = await (added.length === 0
+      ? provision(fixture)
+      : database.withDisposableDatabase(async (played: LocalDatabaseFixture) => {
+          await database.applyMigrations(played.tools, played.environment);
+          const result = await provision(played);
+          // One with a new column and no rows has nothing to copy; with rows, the copy fails.
+          const empty: string[] = [];
+          for (const table of new Set(widened.filter((name) => !added.includes(name))))
+            if (
+              (
+                await database.psqlQuery(
+                  played.tools,
+                  played.environment,
+                  `SELECT count(*) FROM ${table}`,
+                )
+              ).trim() === "0"
+            )
+              empty.push(table);
+          const dump = await ownedSubprocess(
+            (played.tools as unknown as { pg_dump: string }).pg_dump,
+            [
+              "--data-only",
+              // An older schema fills its own lists, such as the event types.
+              "--column-inserts",
+              "--on-conflict-do-nothing",
+              "--exclude-schema=clockgrove_release",
+              ...[...added, ...empty].map((table) => `--exclude-table=${table}`),
+            ],
+            { env: played.environment },
+          );
+          expect(dump.status, dump.stderr).toBe(0);
+          // A table that has another name by now is copied into the one the older schema has.
+          const rows = renamed.reduce(
+            (sql, [, schema, before, after]) =>
+              sql.replaceAll(
+                `\nINSERT INTO ${schema}.${after} (`,
+                `\nINSERT INTO ${schema}.${before} (`,
+              ),
+            dump.stdout as string,
+          );
+          await database.psql(
+            tools,
+            environment,
+            `SET session_replication_role = replica;\n${rows}`,
+          );
+          return result;
+        }));
     const migrator = randomBytes(32).toString("hex");
     // The local cluster's admin created the roles that a hosted migrator administers.
     await database.psql(

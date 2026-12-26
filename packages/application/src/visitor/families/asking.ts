@@ -1,24 +1,31 @@
 import { decodeOpaqueId, type ObjectId, type WorldPersonaId } from "@clockgrove/contracts";
-import { createWorldState, isCharacter, type WorldPromise } from "@clockgrove/domain";
+import {
+  characterHolder,
+  createWorldState,
+  isCharacter,
+  type WorldPromise,
+} from "@clockgrove/domain";
 import {
   type AskedAct,
   commonsVisitorMap,
   decideAskedAct,
   decideVisitorAction,
   hidesVisitorItems,
+  knownTo,
   resolveVisitorTarget,
   visitorDark,
   visitorItem,
   visitorItemById,
 } from "@clockgrove/kernel";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
-import { causedEvents } from "../causing.js";
-import { deedOfUse, deedsOfMove, perceivingDeeds, perceivingUse } from "../deeds.js";
+import { causedEvents, followed } from "../causing.js";
+import { actsOfMove, deedOfUse, perceivingActs, perceivingUse } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
 import {
   frameOf,
+  giftPasses,
   installedMap,
   type MobilityPayload,
   mobilityWitnesses,
@@ -27,6 +34,7 @@ import {
 } from "../mobility.js";
 import { movableKinds, namedApart, offer, type VisitorOffer } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
+import { worked } from "../working.js";
 
 const VISITOR_ASK = "visitor.ask";
 
@@ -56,6 +64,10 @@ function decodeAsked(value: unknown): AskedAct | undefined {
         ? { kind, toolId: thing(toolId), targetId: thing(targetId), use }
         : undefined;
     }
+    case "teach":
+      return has("knowHow") && typeof value.knowHow === "string"
+        ? { kind, knowHow: value.knowHow }
+        : undefined;
     case "give":
       if (!has("objectId", "recipient") || !isRecord(recipient)) return undefined;
       if (Object.keys(recipient).length !== 2) return undefined;
@@ -86,7 +98,8 @@ function decodeAsked(value: unknown): AskedAct | undefined {
  */
 function findNamed(act: VisitorAct, character: ObjectId, asked: AskedAct) {
   const { policy, current, spaceId, senses } = act;
-  if (!hidesVisitorItems(policy) || asked.kind === "go") return { ok: true, asked } as const;
+  if (!hidesVisitorItems(policy) || asked.kind === "go" || asked.kind === "teach")
+    return { ok: true, asked } as const;
   let missing: { readonly ok: false; readonly code: string; readonly reason: string } | undefined;
   const lit = !visitorDark(policy, spaceId, current.state, senses);
   const find = (id: ObjectId, inHand = false): ObjectId => {
@@ -224,6 +237,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
         ...exits.flatMap(({ name: exit }) =>
           ask({ kind: "go", exit }, { exit }, { exit }, `go ${exit}`),
         ),
+        ...knownTo(policy, act.state, characterHolder(character.objectId)).flatMap(
+          ({ id: knowHow, name }) =>
+            ask({ kind: "teach", knowHow }, { knowHow }, { knowHow }, `teach you ${name}`),
+        ),
         ...lying.flatMap(({ id, name, objectId }) =>
           ask({ kind: "take", objectId }, { thingId: id }, { objectId: id }, `take ${name}`),
         ),
@@ -330,7 +347,20 @@ export const askingFamily: VisitorFamily<"asking"> = {
         },
       });
     }
+    if (decided.outcome === "taught") {
+      const lifecycle = causedEvents(act, state, decided.events);
+      return act.append(VISITOR_TRANSITION, null, {
+        lifecycle,
+        changed: followed(state, lifecycle),
+        remaining: act.locked.document.schedules,
+        receipt: {
+          answer: { characterId: asked.characterId, outcome: "done" },
+          learned: decided.events.map(({ payload: { knowHow } }) => knowHow),
+        },
+      });
+    }
     const next = createWorldState({ ...decided.state, revision: state.revision + 1n });
+    const person = characterHolder(characterId);
     const stamp = {
       asked: characterId,
       revision: next.revision.toString(),
@@ -338,8 +368,8 @@ export const askingFamily: VisitorFamily<"asking"> = {
     };
     const receipt = { answer: { characterId: asked.characterId, outcome: "done" } };
     if (decided.outcome === "used") {
-      const deed = deedOfUse(act, decided.transition, characterId);
-      const append = act.append(
+      const deed = deedOfUse({ ...act, after: next }, decided.transition, characterId);
+      const append = worked(act, person, decided.transition).append(
         VISITOR_USE,
         { ...(deed && { deed }), ...decided.transition, ...stamp },
         {
@@ -364,9 +394,12 @@ export const askingFamily: VisitorFamily<"asking"> = {
       named.asked.kind === "take"
         ? ({ kind: "pickup", objectId: named.asked.objectId } as const)
         : action;
-    const deeds = done.kind === "crossSpace" ? [] : deedsOfMove(act, held, done, characterId);
+    const giver = { kind: "character", objectId: characterId } as const;
+    const passes = giftPasses(state, act.behavior.policy, giver, action);
     const payload: MobilityPayload = {
-      ...(deeds.length > 0 && { deeds }),
+      ...(done.kind !== "crossSpace" &&
+        actsOfMove({ ...act, after: next }, held, done, characterId)),
+      ...(passes.length > 0 && { passes }),
       ...evidence,
       ...stamp,
       action,
@@ -384,7 +417,8 @@ export const askingFamily: VisitorFamily<"asking"> = {
       }),
       payload,
     });
-    const append = act.append(VISITOR_TRANSITION, null, {
+    const doing = named.asked.kind === "take" ? worked(act, person) : act;
+    const append = doing.append(VISITOR_TRANSITION, null, {
       ...settled,
       ...(action.kind === "crossSpace" &&
         endExchanges(act, settled.movement.next, {
@@ -394,6 +428,6 @@ export const askingFamily: VisitorFamily<"asking"> = {
       settlement: { ...settling(act), action: { kind: "ask", after: settled.movement.next } },
       receipt,
     });
-    return perceivingDeeds(act, append, settled.movement.next);
+    return perceivingActs(act, append, settled.movement.next);
   },
 };

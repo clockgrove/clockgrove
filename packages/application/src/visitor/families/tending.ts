@@ -88,7 +88,7 @@ export const tendingFamily: VisitorFamily<"tending"> = {
     // A meal changes the eater's needs as the world's own events tell it.
     const lifecycle = causedEvents(act, used, settled.events);
     const next = lifecycle.reduce(reduceWorldEvent, used);
-    const deed = deedOfTending(act, settled.transition);
+    const deed = deedOfTending({ ...act, after: used }, settled.transition);
     const payload = {
       ...(deed && { deed }),
       ...settled.transition,

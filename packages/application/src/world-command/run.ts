@@ -8,21 +8,24 @@ import {
   perceptionIdOf,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
-import { CanonicalNodeError, decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
+import { isTrustedId } from "../authority-decision.js";
+import { CanonicalNodeError, decodeCanonicalNode } from "../canonical-node.js";
 import { RULE_CONTROL_CHANGED } from "../event-registry.js";
 import type { JournalExecuteRequest } from "../journal.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
-import { encodeUtilityDecisions } from "../replay.js";
+import { decodeUtilityDecisions, encodeUtilityDecisions } from "../replay.js";
 import type { RuleControl } from "../rule-controls.js";
 import { BranchRefusedError } from "../timeline-branches.js";
 import {
   CLOCK_POLICY_CHANGED,
   type ClockCommand,
+  clockChange,
   decodeTimelineClockPolicy,
   transitionTimelineClockPolicy,
 } from "../timeline-clock.js";
-import { RefereePrepared, withBrought } from "../visitor/families.js";
+import { RefereePrepared, withBrought } from "../visitor/families.list.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
+import { actsAmongPeople } from "./changes.js";
 import {
   GamesUnreadError,
   TrustedCommandIdRefusedError,
@@ -36,6 +39,7 @@ import type {
   LearnedReadFailure,
   LockedPartitionState,
   StoredLearnedCognition,
+  UtilityPick,
   WorldCommandAppend,
   WorldCommandPorts,
   WorldCommandRequest,
@@ -62,6 +66,13 @@ export async function runWorldCommand(
     authorityDecision.outcome === "allow" && isVisitorCommand(command.type)
       ? admitVisitorAct(request, ports.visitors)
       : undefined;
+  // Whether residents perceive what the visitor does by this command. An act that carries another is
+  // perceived as that one is.
+  const {
+    family,
+    command: { type },
+  } = visit?.carried ?? { family: visit?.family, command };
+  const seen = family?.perceived === true || family?.perceived?.includes(type) === true;
   const kernel = ports.kernel ?? executeWorldKernel;
   const behavior =
     authorityDecision.outcome === "allow" &&
@@ -74,7 +85,7 @@ export async function runWorldCommand(
           timelineId: command.target.timelineId,
         })
       : undefined;
-  const goes = behavior !== undefined && command.type === "character.go";
+  const goes = behavior !== undefined && actsAmongPeople(command.type);
   const spaces = goes ? await ports.behavior.spacesFor?.() : undefined;
   const facts = goes ? await ports.behavior.visitorFactsFor?.() : undefined;
   const worldScope = {
@@ -97,9 +108,7 @@ export async function runWorldCommand(
       ? ports.behavior.visitorPolicyFor
       : undefined;
   const perceives =
-    behavior === undefined
-      ? games
-      : visit === undefined || visit.family.perceived || games?.games?.length;
+    behavior === undefined ? games : visit === undefined || seen || games?.games?.length;
   const perception = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
   const mayStop = gamesMayStop(games?.games) && (await ports.mayStop?.()) === true;
   const beliefs =
@@ -119,7 +128,9 @@ export async function runWorldCommand(
   // A decision reads its actor's learned cognition only in a world whose declared actors learn: one
   // that declares perception and does not opt out of learning. The playground declares no perception.
   const learners =
-    behavior === undefined || beliefs === undefined || (visit && !visit.family.perceived)
+    behavior === undefined ||
+    beliefs === undefined ||
+    (visit && (!seen || family?.unlearned?.includes(type)))
       ? []
       : (perception?.actors ?? []).filter((id) => learningOn(beliefs, id));
   const journalRequest: JournalExecuteRequest = {
@@ -135,6 +146,8 @@ export async function runWorldCommand(
         ? null
         : { status: "denied", reasonCode: authorityDecision.reasonCode },
     projectionDelta: null,
+    ...(request.writing && { writing: request.writing }),
+    ...(request.byActor && { byActor: true }),
   };
   const fields = command.payload;
   const recipientId = command.attribution.effectiveActorId;
@@ -166,14 +179,28 @@ export async function runWorldCommand(
           ...(lead ? { lead } : {}),
         }
       : undefined;
-  const pick =
-    ports.utilityRun && ports.journal.recordUtilityAnswer && behavior?.policy.utility
-      ? ports.utilityRun(behavior.policy.utility)
-      : undefined;
+  let pick: UtilityPick | undefined;
+  const pickFor = ({ clockPolicy }: LockedPartitionState) => {
+    const { journal } = ports;
+    const utility = behavior?.policy.utility;
+    if (!utility || !journal.recordUtilityAnswer) return pick;
+    if (clockPolicy?.time !== "play") pick ??= ports.utilityRun?.(utility);
+    else if (journal.recordedUtilityDecisions)
+      pick ??= ports.lateUtilityRun?.(utility, {
+        commandId: command.commandId,
+        recordedBy: async (commandId) => {
+          const recorded = await journal.recordedUtilityDecisions?.(journalRequest, commandId);
+          return recorded ? decodeUtilityDecisions(recorded) : undefined;
+        },
+      });
+    return pick;
+  };
+  let decided: unknown;
   const execute = () =>
     ports.journal.executeWorldCommand(
       journalRequest,
       (locked) => {
+        decided = locked.utilityAnswer;
         if (
           changesetId !== undefined &&
           (!locked.physicalBranch || !locked.branchAuthoringAuthorized)
@@ -209,6 +236,13 @@ export async function runWorldCommand(
         if (ruleControl !== undefined) {
           return settled(appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl));
         }
+        // The world's own due work lives through what an act took; no client may send a trusted ID.
+        if (
+          command.type === "world.advance" &&
+          locked.clockPolicy?.time === "play" &&
+          !isTrustedId(command.commandId)
+        )
+          return MOVES_WITH_PLAY;
         if (goneThing !== undefined)
           return settled(withdrawGone(journalRequest, locked, goneThing));
         if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");
@@ -224,7 +258,7 @@ export async function runWorldCommand(
           kernel,
           locked,
           request.runAt,
-          visit === undefined || visit.family.perceived ? perceived : undefined,
+          visit === undefined || seen ? perceived : undefined,
           folded.cognition,
           request.ruleFiringId && {
             id: request.ruleFiringId,
@@ -252,7 +286,7 @@ export async function runWorldCommand(
               }
             : undefined,
           placementPolicy,
-          pick,
+          pickFor(locked),
         );
         const append = settled(step);
         if (request.previewStep && append.continuation) {
@@ -300,6 +334,8 @@ export async function runWorldCommand(
     return runWorldCommand(request, ports, ruleControl, changesetId, goneThing, {
       policy: await ports.behavior.visitorPolicyFor?.(),
     });
+  if (decided !== undefined && result.outcome !== "rejected")
+    await pick?.recorded?.(decodeUtilityDecisions(decided));
   return {
     commandId: command.commandId,
     outcome: result.outcome === "rejected" ? "rejected" : "committed",
@@ -346,6 +382,22 @@ export function restoreWorldCommandValue(value: unknown): WorldCommandValue {
   }
 }
 
+/** Only what a player does moves such a world's time: a clock control or an advance is refused. */
+const MOVES_WITH_PLAY: WorldCommandAppend = {
+  outcome: "rejected",
+  events: [],
+  projectionDelta: null,
+  stableResult: {
+    status: "refused",
+    refusal: {
+      code: "precondition-failed",
+      path: "type",
+      check: "clock.moves-with-play",
+      reason: "Time here moves only with what the player does.",
+    },
+  },
+};
+
 function runClock(
   request: JournalExecuteRequest,
   control: ClockCommand,
@@ -354,6 +406,7 @@ function runClock(
 ): WorldCommandAppend {
   if (locked.clockPolicy === undefined)
     throw new PartitionStateIntegrityError("malformed-document");
+  if (locked.clockPolicy.time === "play") return MOVES_WITH_PLAY;
   const clockPolicy = transitionTimelineClockPolicy(
     locked.clockPolicy,
     control,
@@ -364,11 +417,7 @@ function runClock(
     request,
     locked,
     CLOCK_POLICY_CHANGED,
-    {
-      reason: request.command.type,
-      previousVersion: locked.clockPolicy.version.toString(),
-      clockPolicy: encodeCanonicalNode(clockPolicy),
-    },
+    clockChange(request.command.type, locked.clockPolicy, clockPolicy),
     { clockPolicy },
   );
 }

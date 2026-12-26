@@ -21,6 +21,7 @@ import {
 import type { VisitorFamily } from "../family.js";
 import type { VisitorSenses } from "../knowledge.js";
 import { bodyKind, type CarryingMap, visitorFact } from "../loads.js";
+import { consentDenial } from "../owning.js";
 import type { MobilityState } from "../possessions.js";
 import { visitorTargetDenial } from "../reach.js";
 import { visitorItemById } from "../things.js";
@@ -156,6 +157,7 @@ export function decideVisitorTending(
   // Food eaten and a bandage bound on are consumed, under whatever the pack asks of that; of an
   // amount, one is.
   const spent = () =>
+    consentDenial(policy, state, visitor, [toolId], { kind: "character", objectId: targetId }) ??
     visitorUseDenial(policy, state, senses, tool.useCondition, {
       targetId: toolId,
       spaceId,
@@ -186,6 +188,8 @@ export function decideVisitorTending(
     if (serves !== "lead") return refuse("tool-unsupported", "That will not serve as a lead.");
     // One amount can go into another, or be used up, and whoever was on it could not be let off.
     if (amount) return refuse("tool-unsupported", "One of many will not serve as a lead.");
+    const theirs = consentDenial(policy, state, visitor, [targetId]);
+    if (theirs) return theirs;
     if (was?.lead) return refuse("already-led", `${who} is on a lead already.`);
     if (state.entities.some(({ useCondition }) => useCondition?.lead === toolId))
       return refuse("unusable", "That lead is on another already.");
@@ -207,4 +211,7 @@ declare module "../family.js" {
   }
 }
 
-export const tendingFamily: VisitorFamily<"tending"> = { id: "tending" };
+export const tendingFamily: VisitorFamily<"tending"> = {
+  id: "tending",
+  lengths: { show: 0, feed: 10_000, lead: 10_000, unlead: 10_000, bind: 60_000 },
+};

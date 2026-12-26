@@ -10,7 +10,10 @@ import {
   createWorldState,
   goneTo,
   type Holder,
+  type OwnershipPass,
+  passedAlong,
   reduceWorldEvent,
+  type WorldBehaviorPolicy,
   type WorldState,
 } from "@clockgrove/domain";
 import {
@@ -34,7 +37,7 @@ import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
 import { causedEvents } from "./causing.js";
-import { deedsOfMove, perceivingDeeds, type RecordedDeed } from "./deeds.js";
+import { actsOfMove, perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_TRANSITION } from "./events.js";
 import type { InstalledVisitorPolicy } from "./family.js";
 
@@ -79,12 +82,12 @@ export function publicVisitorInventory(
 }
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
-export interface MobilityPayload {
+export interface MobilityPayload extends RecordedActs {
   readonly action: MobilityAction;
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
-  /** What it did to what is another's, when residents could perceive that. */
-  readonly deeds?: readonly RecordedDeed[];
+  /** What a gift passed on: the giver's own things, which are the receiver's now. */
+  readonly passes?: readonly OwnershipPass[];
   readonly witnesses: readonly ObjectId[];
   readonly spaceId: SpaceId;
   readonly personaId: WorldPersonaId;
@@ -119,7 +122,7 @@ export function installedMap(installed: InstalledVisitorPolicy): ReturnType<type
 
 /** Moves what the visitor holds: one thing at hand, or all of it into another space. */
 export function movePossessions(
-  { installed, state, senses, personaId, request }: VisitorAct,
+  { installed, state, senses, personaId, request, behavior }: VisitorAct,
   { holdings, anchor: spaceId }: Held,
   action: LocalAction | SpaceId,
   /** The exit a crossing takes, whose way a carrying world reads. */
@@ -156,6 +159,8 @@ export function movePossessions(
   const evidence = { kind: resolved.kind, objectIds: result.objectIds, versions: result.versions };
   if (!result.ok) return { ...result, evidence };
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });
+  const giver = { kind: "persona", personaId } as const;
+  const passes = giftPasses(state, behavior.policy, giver, resolved);
   return {
     ok: true as const,
     evidence,
@@ -169,6 +174,7 @@ export function movePossessions(
     ),
     payload: {
       action: resolved,
+      ...(passes.length > 0 && { passes }),
       witnesses: resolved.kind === "crossSpace" ? [] : mobilityWitnesses(state, spaceId),
       spaceId,
       personaId,
@@ -177,6 +183,18 @@ export function movePossessions(
       ...evidence,
     } satisfies MobilityPayload as MobilityPayload,
   };
+}
+
+/** What passes to whoever is given a thing; nothing when they only hold it for the giver. */
+export function giftPasses(
+  state: WorldState,
+  { ownership }: Pick<WorldBehaviorPolicy, "ownership">,
+  giver: Holder,
+  action: MobilityAction,
+): readonly OwnershipPass[] {
+  return action.kind === "give" && !action.hold
+    ? passedAlong(state, ownership, action.objectId, giver, action.recipient, "gift")
+    : [];
 }
 
 export function mobilityWitnesses(state: WorldState, spaceId: SpaceId) {
@@ -194,13 +212,15 @@ export function mobilityWitnesses(state: WorldState, spaceId: SpaceId) {
 /**
  * Puts down everything `personaId` holds where they stand, one ordinary drop for each, as they leave
  * the world. No binding is consulted, so leaving is never refused for what is held. Others may share
- * the persona, each in a place of their own: what they hold elsewhere stays with them.
+ * the persona, each in a place of their own: what they hold elsewhere stays with them. `acts` says
+ * what each did, for whoever sees it.
  */
 export function putDownPossessions(
   state: WorldState,
   possessions: readonly Possession[],
   personaId: WorldPersonaId,
   spaceId: SpaceId,
+  acts: (action: LocalAction) => RecordedActs,
 ) {
   const here = new Set(
     state.entities.filter((entity) => entity.spaceId === spaceId).map(({ objectId }) => objectId),
@@ -211,6 +231,7 @@ export function putDownPossessions(
     personaId,
     spaceId,
     held.map((objectId) => ({ kind: "drop", objectId })),
+    acts,
   );
 }
 
@@ -220,6 +241,7 @@ export function handMoves(
   personaId: WorldPersonaId,
   spaceId: SpaceId,
   actions: readonly Extract<MobilityAction, { kind: "pickup" | "drop" | "give" }>[],
+  acts?: (action: LocalAction) => RecordedActs,
 ) {
   if (actions.length === 0) return;
   const witnesses = mobilityWitnesses(state, spaceId);
@@ -229,6 +251,7 @@ export function handMoves(
       for (const entity of state.entities)
         if (entity.containment?.containerId === id) moving.add(entity.objectId);
     return {
+      ...acts?.(action),
       action,
       witnesses,
       spaceId,
@@ -282,13 +305,13 @@ export function refusedMovement(
 export function moveThing(act: VisitorAct, held: Held, action: LocalAction): WorldCommandAppend {
   const moved = movePossessions(act, held, action);
   if (!moved.ok) return refusedMovement(moved);
-  const deeds = deedsOfMove(act, held, action);
-  const movement = deeds.length ? { ...moved, payload: { ...moved.payload, deeds } } : moved;
+  const acts = actsOfMove({ ...act, after: moved.next }, held, action);
+  const movement = { ...moved, payload: { ...moved.payload, ...acts } };
   const append = act.append(VISITOR_TRANSITION, null, {
     movement,
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
   });
-  return perceivingDeeds(act, append, movement.next);
+  return perceivingActs(act, append, movement.next);
 }
 
 /** Apply only the recorded physical effects. Who holds the thing is one of the event's facts. */

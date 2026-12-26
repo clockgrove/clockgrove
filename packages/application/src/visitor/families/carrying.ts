@@ -1,14 +1,16 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
+import { personaHolder } from "@clockgrove/domain";
 import type { MobilityAction } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
-import { holderFacts } from "../bodies.js";
-import { recoverDeeds } from "../deeds.js";
+import { holderFacts, passingFacts } from "../bodies.js";
+import { recoverActs } from "../deeds.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { actorHolding, moveThing, replayMobility } from "../mobility.js";
 import { giftTakers, movableKinds, offer } from "../offers.js";
 import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
+import { tooTired, worked } from "../working.js";
 
 type CarryingAction = Extract<MobilityAction, { kind: "pickup" | "drop" | "give" }>;
 
@@ -91,7 +93,11 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
         : undefined;
     const found = findOperands(act, action.objectId, character);
     if (!found.ok) return refused(found);
-    return moveThing(act, held, {
+    const person = personaHolder(act.personaId);
+    const lifts = action.kind === "pickup";
+    const tired = lifts && tooTired(act, person);
+    if (tired) return tired;
+    return moveThing(lifts ? worked(act, person) : act, held, {
       ...action,
       objectId: found.first,
       ...(found.other && { recipient: { kind: "character", objectId: found.other } }),
@@ -99,7 +105,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
   },
   replay: { [VISITOR_MOBILITY]: replayMobility },
   // For every family that records a move.
-  recover: recoverDeeds,
+  recover: recoverActs,
   facts: {
     [VISITOR_MOBILITY](state, { payload }) {
       const action = decodeCarrying(actionOf(payload));
@@ -109,7 +115,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           : action.kind === "give"
             ? action.recipient
             : actorHolding(payload);
-      return holderFacts(state, action.objectId, holder);
+      return passingFacts(holderFacts(state, action.objectId, holder), payload);
     },
   },
 };

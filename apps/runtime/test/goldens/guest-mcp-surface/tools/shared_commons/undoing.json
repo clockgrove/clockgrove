@@ -1,0 +1,16 @@
+{
+  "order": 90,
+  "description": "; or, in a private world, take back your last act (`undo`): the world goes back to just before it, for everyone in it. If others have acted since, each of them must agree first (`undo-agree`) or may say no (`undo-decline`), naming the `undoId` that `shared_look` shows as `undo`",
+  "kinds": [
+    "undo",
+    "undo-agree",
+    "undo-decline"
+  ],
+  "needed": {
+    "undoId": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "optional": {}
+}

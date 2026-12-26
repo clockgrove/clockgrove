@@ -4,6 +4,8 @@ Anything can come in an amount: twenty logs, forty sheep, a purse of coin. An am
 with a count, `resource: {kind, quantity}`, so it costs the same whatever the count. `food` and
 `water` are built in and follow the same rules. The engine names no other kind.
 
+[word-budget]: # (52)
+
 ## Declaring kinds
 
 Optional `WorldBehaviorPolicy.amounts` is `{schemaVersion: 1, kinds, recipes?}`, at most 64 of each.
@@ -25,6 +27,8 @@ Optional `WorldBehaviorPolicy.amounts` is `{schemaVersion: 1, kinds, recipes?}`,
 A recipe is `{id, name, uses: [{kind, quantity}], makes: {kind, quantity}}`. `validateAmounts` refuses
 an unknown kind or archetype at its field. A world that holds a kind it does not declare is refused
 (`amounts.state-matches-policy@1`).
+
+[word-budget]: # (204)
 
 ## Acts
 
@@ -48,6 +52,8 @@ kind. These are new, each by whole units:
   `lifecycle.died` says how many as `lost: {kind, quantity}`.
 - `resource.quantity-conservation@1` balances every kind against the journaled events.
 
+[word-budget]: # (220)
+
 ## Rules over world time
 
 A [declared process](ecology.md#declared-process-inventory-causes) may take a turn of `amount.settle`:
@@ -56,6 +62,8 @@ is for each unit of `perObjectId` when it is given, such as a ration for each so
 {phases?, temperatures?}` leaves out turns at other times. A rule takes what there is, and
 `amount.settled.short` says how much was lacking. Only the process itself may send the command, at its
 own time, so a month settled at once equals one lived through.
+
+[word-budget]: # (87)
 
 ## Visitors
 
@@ -74,9 +82,12 @@ A use on a group records `lost: {kind, quantity}`, not a condition: `strike` and
 does, and `consume` one. The group is never marked or broken. Consuming the last records both, and it
 stays, empty, even if made.
 
+[word-budget]: # (150)
+
 ## What a look says
 
-`amountInWords` says one, two, a few (3 to 5), several (6 to 9), the nearest ten up to a hundred, and
-from 100 too many to count. Only the holder is told the number, as `counted`.
+`amountInWords` says one, two, a few (3 to 5), several (6 to 9), the nearest ten, and from 100 too
+many to count. Only the holder is told the number (`counted`), if they can
+[count](../../kernel/docs/examining.md#what-is-told) it.
 
-[word-budget]: # (754)
+[word-budget]: # (41)

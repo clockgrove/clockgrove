@@ -3,6 +3,8 @@
 All cognitive features use the provider-neutral `ModelGateway` port (`src/port.ts`).
 Only `src/ai-sdk.ts` imports provider SDKs.
 
+[word-budget]: # (17)
+
 ## Port
 
 ```ts
@@ -41,6 +43,8 @@ Provider faults resolve. Unknown aliases and missing adapters throw at call and 
 | `budget_exceeded` | Reservation or `admitFallback` denied. |
 | `cancelled` | Caller aborted. |
 
+[word-budget]: # (250)
+
 ## Aliases and routes
 
 An alias (`ModelAliasDefinition`, `src/aliases.ts`) pins:
@@ -78,6 +82,8 @@ Production bounds:
 A reply cut at the output cap completes with `finishReason` `length`; a structured one fails
 `invalid_output`.
 
+[word-budget]: # (257)
+
 ## Gateways
 
 `MODEL_GATEWAYS` (`src/gateways.ts`): `vercel` (provider `vercel-ai-gateway`, `VERCEL_AI_GATEWAY_API_KEY`)
@@ -92,6 +98,8 @@ gateway's own, and drops others (the `anthropic` fallback), so no call or key le
 Budgets, records, costs and replay are provider-neutral. A new gateway is one registry entry and an
 adapter branch. The `dev:world` spend host forwards only to Vercel; `openrouter` routes fail
 closed there.
+
+[word-budget]: # (117)
 
 ## Routing, fallback and breakers
 
@@ -133,6 +141,8 @@ aliases over 8 routes (`MAX_ALIAS_ROUTES`) and alias names or route ids over 256
 Runtime wake-triage and moderation gateways are built per turn, each with a fresh breaker reporting
 only that turn's transitions.
 
+[word-budget]: # (346)
+
 ## Budget
 
 The gateway first measures the input (`inputTokenBound`, exported): UTF-8 bytes of system text as sent,
@@ -152,6 +162,8 @@ attempts' summed cost settles it; if a route streams text, completes or refuses 
 (even textless), `costMicrousd` is `null` and the whole reservation stays spent. Nothing in a prompt can change a reservation or a breaker.
 `InMemoryModelBudget` is the in-memory ledger.
 
+[word-budget]: # (180)
+
 ## Accounting
 
 Every call writes one `ModelCallRecord` to the `ModelAccountingSink`:
@@ -170,6 +182,8 @@ Every call writes one `ModelCallRecord` to the `ModelAccountingSink`:
 `null` means unknown, not zero. A completed attempt costs `inputTokens × input price + outputTokens ×
 output price` at pinned prices.
 
+[word-budget]: # (124)
+
 ## Credentials
 
 A route names a credential reference, never a value. `AiSdkRouteAdapter` resolves it through its
@@ -180,12 +194,16 @@ The adapter replaces the SDK's error logger with a no-op, and a provider fault k
 HTTP status. A route with a missing credential records `credential_missing`, skipped without a network
 call.
 
+[word-budget]: # (89)
+
 ## Personal details
 
 `stream` and `generateObject` append `PERSONAL_DETAILS_RULE` to the system text they send
 (`withPersonalDetailsRule`, idempotent): no real person's personal details. `decide` (labels) gets
 none. `inputTokenBound` counts the rule; `requestSha256` covers the caller's request.
 See [personal details](../../../docs/protocols/personal-details.md).
+
+[word-budget]: # (37)
 
 ## Safety identifier
 
@@ -196,6 +214,8 @@ send `gateway.user`, `openai.safetyIdentifier` and `anthropic.metadata.userId`; 
 routes only the last; OpenRouter routes only `user`. Vercel embedding and transcription
 requests send it as `gateway.user`. A throwing
 resolver rejects the call. A provider block (`refused`) is never retried.
+
+[word-budget]: # (76)
 
 ## Visitor referee
 
@@ -213,6 +233,8 @@ Oversize: shrinks, then `undefined`. Alias: `privateRefereeAlias()`.
 `planVisitorRefereeCall(gateway,alias,request)` returns `undefined` on missing primary, alias mismatch
 or oversize. Before one `send(signal?)`, commit primary
 `ceilingMicrousd=max(1,ceil(cost(input+schema,maxReply)))`.
+
+[word-budget]: # (100)
 
 ## Decide
 
@@ -255,6 +277,8 @@ The [decision shadow](../../../docs/protocols/decision-shadow.md) tier, wake tri
 (`WAKE_TRIAGE_CONFIG`), moderation and prompt-injection judging each configure their own
 `decide` alias and model. See the [runtime runbook](../../../docs/runbooks/runtime.md#wake-triage-shadow-report).
 
+[word-budget]: # (423)
+
 ## Tests
 
 Offline `pnpm test` journeys run the SDK against local Anthropic Messages HTTP
@@ -266,6 +290,8 @@ timeouts, fallback, breakers, refusals, credential isolation.
 and a provider key (Turbo strips both from `pnpm test`).
 `test/production-route.journey.test.ts` prints one production call's receipt; pricing must match
 the gateway's charge within 10%. Runtime `test:live` sends the actor's request and each output schema.
+
+[word-budget]: # (74)
 
 ## Transcription
 
@@ -285,9 +311,11 @@ fails. Without a credential, the runtime supplies a named scripted demonstration
 transcript. Ingestion stores the word result in PostgreSQL before chunking, so replay never calls the
 provider.
 
+[word-budget]: # (126)
+
 ## Embedding route
 
 `memory.embedding` selects `google/gemini-embedding-001` with `VERCEL_AI_GATEWAY_API_KEY`, otherwise `scripted/word-count-sha256-v1` (lowercase word counts in SHA-256 buckets). Versions identify model, 1536 dimensions, truncation, L2 normalization and production inputs (labels and event sentences). Callers control cancellation. Gateway failure records `vector_unavailable` and retrieves lexically.
 Under `openrouter` it uses OpenRouter's `textEmbeddingModel` and `OPENROUTER_API_KEY`.
 
-[word-budget]: # (2265)
+[word-budget]: # (49)

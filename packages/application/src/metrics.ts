@@ -84,6 +84,8 @@ export const RUNTIME_METRIC_LABELS = {
   /** Each execution of the durable catch-up Workflow, recorded by the Workflow as it starts. */
   catch_up_starts: ["workflow"],
   catch_up_step_ms: ["continue", "complete", "superseded", "failed"],
+  /** The median round trip of one statement from an owner to PostgreSQL, by the owner's kind. */
+  owner_db_round_trip_ms: ["world", "space", "actor-agent", "private-game"],
   owner_initializations: ["rehydrated", "reconciled", "unchanged"],
   mailbox_wait_ms: OWNER_ENTRY_KINDS,
   mailbox_service_ms: OWNER_ENTRY_KINDS,

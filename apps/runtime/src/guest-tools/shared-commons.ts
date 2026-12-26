@@ -1,13 +1,25 @@
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
-import { guestFamilies, inOrder, namedParts } from "./listed-families.js";
+import type { GuestCommonsAction } from "./family.js";
+import { guestFamilies, inOrder } from "./listed-families.js";
 import { type Fields, kind, message, text, ticket } from "./schema.js";
 import { after, defineSharedTool, SharedRefusal } from "./shared-play.js";
 
-const actions = new Map(inOrder(namedParts((family) => family.commons?.actions)));
-const schemas = namedParts<JsonSchemaType>((family) => family.commons?.schemas);
-const descriptions = inOrder(
-  guestFamilies.flatMap(({ id, commons }) => (commons ? [[id, commons.description] as const] : [])),
-);
+const families = inOrder(
+  guestFamilies.flatMap(({ id, commons }) => (commons ? [[id, commons] as const] : [])),
+).map(([, commons]) => commons);
+const actions = new Map<string, GuestCommonsAction>();
+const schemas = new Map<string, JsonSchemaType>();
+for (const family of families)
+  for (const [name, action] of Object.entries(family.actions)) {
+    if (actions.has(name)) throw new Error(`Two guest families give ${name}`);
+    actions.set(name, action);
+    for (const field of [...action.fields, ...(action.optional ?? [])]) {
+      const schema = family.schemas?.[field] ?? text;
+      if (JSON.stringify(schemas.get(field) ?? schema) !== JSON.stringify(schema))
+        throw new Error(`Two guest families take a different ${field}`);
+      schemas.set(field, schema);
+    }
+  }
 
 const needed = [...actions.values()].flatMap(({ fields }) => fields);
 const optional = [...actions.values()].flatMap(({ optional = [] }) => optional);
@@ -18,13 +30,11 @@ type Args = Record<string, unknown> & { token?: string; kind?: string; ticket?: 
 defineSharedTool<Args>({
   name: "shared_commons",
   commands: ["visitor.commons"],
-  description: `Change the town's commons:${descriptions.map(([, { text }]) => text).join("")}.${after}`,
+  description: `Change the town's commons:${families.map(({ description }) => description).join("")}.${after}`,
   properties: {
     token: text,
     kind: kind(...actions.keys()),
-    ...Object.fromEntries(
-      fields.map((field): [string, JsonSchemaType] => [field, schemas.get(field) ?? text]),
-    ),
+    ...Object.fromEntries(fields.map((field) => [field, schemas.get(field)!])),
     ticket,
   },
   optional: [...fields, "ticket"],

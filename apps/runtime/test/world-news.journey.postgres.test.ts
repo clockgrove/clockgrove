@@ -31,16 +31,14 @@ it("keeps one agreement for each member and world beside the world, and decides 
   const friend = {
     kind: "friend",
     description: "Someone you share this world with did something.",
+    staleAfterHours: 24,
   };
   const none = { on: false, kinds: [], timeZone: null, quietHours: null, limit: 14, handle: null };
   expect(await news(ada)).toEqual({ ...none, used: 0, offered: [friend] });
   // Each kind is offered where the rule it comes from applies.
-  expect(offeredWorldNews({ others: true, turns: true, skips: true, lapses: true })).toEqual([
-    "turn",
-    "skip",
-    "friend",
-    "claim",
-  ]);
+  expect(
+    offeredWorldNews({ others: true, turns: true, skips: true, lapses: true, residents: true }),
+  ).toEqual(["turn", "skip", "friend", "resident", "claim"]);
   expect(offeredWorldNews({ lapses: true })).toEqual(["claim"]);
 
   const refused = async (change: Body) => {
@@ -69,6 +67,7 @@ it("keeps one agreement for each member and world beside the world, and decides 
     const offset = Date.parse(time) - Date.now();
     installRuntimeClock(offsetClock(() => offset));
   };
+  let happened = new Date("2027-01-10T08:00:00Z");
   const signal = async (principalId: string, eventId: string, kind: WorldNewsKind = "friend") => {
     const { tenantId } = world.scope;
     const authorization = {
@@ -76,9 +75,32 @@ it("keeps one agreement for each member and world beside the world, and decides 
       principalId,
       privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
     } as unknown as RuntimeAuthorizationContext;
-    const told = await signalWorldNews(runtime, authorization, world.scope as never, kind, eventId);
+    const told = await signalWorldNews(
+      runtime,
+      authorization,
+      world.scope as never,
+      kind,
+      eventId,
+      happened,
+    );
     return [told.status, told.reason, told.disposition, told.handle];
   };
+  // With nothing registered for her in the place, nothing would be sent, so nothing is used up.
+  at("2027-01-10T08:15:00Z");
+  expect((await signal(adaId, "nowhere"))[0]).toBe("delayed");
+  expect(await news(ada)).toEqual(kept);
+  const { tenantId, worldId, timelineId, spaceId } = world.scope;
+  await sql(
+    `INSERT INTO clockgrove.member_news_places (tenant_id, world_id, timeline_id, principal_id, space_id, looked_through)
+       VALUES ('${tenantId}', '${worldId}', '${timelineId}', '${adaId}', '${spaceId}', 0)`,
+  );
+  // Turning news off lets go of what waits, so she may then allow less.
+  for (const event of ["let go", "this too"])
+    expect((await signal(adaId, event))[0]).toBe("delayed");
+  expect(await news(ada)).toMatchObject({ used: 2 });
+  expect(await news(ada, { on: false })).toMatchObject({ used: 0 });
+  expect(await news(ada, { limit: 1 })).toMatchObject({ limit: 1 });
+  expect(await news(ada, agreed)).toEqual(kept);
   at("2027-01-10T08:14:00Z");
   expect(await signal(adaId, "one")).toEqual(["approved", "allowed", "recorded", HANDLE]);
   expect(await signal(adaId, "one")).toEqual(["approved", "allowed", "deduplicated", HANDLE]);
@@ -91,6 +113,10 @@ it("keeps one agreement for each member and world beside the world, and decides 
   expect(await news(ada, agreed)).toEqual({ ...kept, used: 2 });
   at("2027-01-10T17:15:00Z");
   expect(await signal(adaId, "two")).toEqual(["approved", "allowed", "recorded", HANDLE]);
+
+  // News of the day before is not told, though nothing else stands against it.
+  happened = new Date("2027-01-09T17:15:00Z");
+  expect((await signal(adaId, "old"))[1]).toBe("stale");
 
   // Ada plays on. Her zone and handle are in her own agreement and nowhere else.
   await call("shared_say", { token: ada, text: "Good night." });

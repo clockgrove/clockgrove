@@ -8,6 +8,7 @@ import {
   visitorKey,
   type WorldEntity,
   type WorldState,
+  withoutLiftsOf,
 } from "@clockgrove/domain";
 import { isBroughtArchetype } from "../brought.js";
 import {
@@ -22,6 +23,7 @@ import type { Possession } from "./possessions.js";
  * A world's visitors, what is held and what burns, read from its state. A live world answers from its
  * indexes (`LiveWorld.visitors`), any other state by a walk (`visitorsOf`).
  */
+// package-export
 export interface WorldVisitors {
   readonly body: (visitor: VisitorIdentity) => VisitorBody | undefined;
   /** Every body that uses a persona, in key order. */
@@ -30,6 +32,8 @@ export interface WorldVisitors {
   readonly standing: (spaceId: string) => readonly VisitorBody[];
   /** Every body, those of visitors who left the world among them, in key order. */
   readonly all: () => readonly VisitorBody[];
+  /** Whether two different players have ever been here: until then no one's consent is asked. */
+  readonly shared: () => boolean;
   /** Everything held, in ID order. */
   readonly held: () => readonly Possession[];
   /** What the personas and characters `holders` name hold, in ID order. */
@@ -51,6 +55,7 @@ export const possessionOf = ({ objectId, heldBy }: WorldEntity): Possession[] =>
 const known = new WeakMap<WorldState, WorldVisitors>();
 
 /** The visitors of a state no live world holds. The first question walks its things. */
+// package-export
 export function visitorsOf(state: WorldState): WorldVisitors {
   let visitors = known.get(state);
   if (visitors === undefined) known.set(state, (visitors = walk(state)));
@@ -66,6 +71,7 @@ function walk({ visitors: bodies = [], entities }: WorldState): WorldVisitors {
     using: (personaId) => bodies.filter((body) => body.personaId === personaId),
     standing: (spaceId) => bodies.filter((body) => body.spaceId === spaceId),
     all: () => bodies,
+    shared: () => bodies.some(({ principalId }) => principalId !== bodies[0]!.principalId),
     held: () => held,
     heldBy: (holders) => {
       const wanted = new Set(holders);
@@ -80,6 +86,7 @@ function walk({ visitors: bodies = [], entities }: WorldState): WorldVisitors {
 }
 
 /** What a visitor's rules know of the world: what burns, and what this visitor alone found and used. */
+// package-export
 export function sensesOf(
   visitors: Pick<WorldVisitors, "body" | "burning">,
   visitor: VisitorIdentity | undefined,
@@ -101,6 +108,7 @@ export function sensesOf(
 }
 
 /** The rooms a visitor has been in, in the order first entered, each with the exits they took there. */
+// package-export
 export function visitorRoute(
   body: Pick<VisitorBody, "crossings" | "spaceId"> | undefined,
 ): ReadonlyMap<string, ReadonlySet<string>> {
@@ -145,6 +153,7 @@ function bodyIn(state: WorldState, visitor: VisitorIdentity): VisitorBody {
  * The state once a visitor joined, went through an exit or left the world, as `placedBy` records. One
  * who left has no place, and still knows what they found and the ways they went when they come back.
  */
+// package-export
 export function placeBody(
   state: WorldState,
   visitor: VisitorIdentity,
@@ -155,9 +164,10 @@ export function placeBody(
   const body = state.visitors?.find((other) => visitorKey(other) === key);
   if (standingIn(body) !== placeBefore(transition))
     throw new DomainValidationError("state.visitors", "the visitor was elsewhere");
-  const last = (state.visitors ?? [])
-    .filter((other) => other.personaId === visitor.personaId && other !== body)
-    .reduce((turn, other) => Math.max(turn, other.turn), 0);
+  const others = (state.visitors ?? []).filter(
+    (other) => other.personaId === visitor.personaId && other !== body,
+  );
+  const last = others.reduce((turn, other) => Math.max(turn, other.turn), 0);
   const { turn = 0, discoveries = [], crossings = [] } = body ?? {};
   const way = transition.kind === "moved" && {
     fromSpaceId: transition.fromSpaceId,
@@ -170,8 +180,14 @@ export function placeBody(
       (one) =>
         one.fromSpaceId === way.fromSpaceId && one.spaceId === way.spaceId && one.exit === way.exit,
     );
-  return withBody(state, {
+  // Whoever goes through a way alone, or leaves the world, lifts nothing any more.
+  const person: Holder = { kind: "persona", personaId: visitor.personaId };
+  // Whoever comes to a persona others have used knows what it knows, and is as tired.
+  const { knowHow, tiredUntil } = body ?? others[0] ?? {};
+  return withBody(withoutLiftsOf(state, { person, others }), {
     ...identityOf(visitor),
+    ...(knowHow && { knowHow }),
+    ...(tiredUntil !== undefined && { tiredUntil }),
     spaceId: placeAfter(transition),
     placedBy,
     turn: turn > last ? turn : last + 1,
@@ -181,6 +197,7 @@ export function placeBody(
 }
 
 /** The state once a visitor found a hidden thing: theirs to know, and no fact of the thing. */
+// package-export
 export function recordDiscovery(
   state: WorldState,
   visitor: VisitorIdentity,
@@ -205,6 +222,7 @@ function withThing(
 }
 
 /** The state once a thing was lit or put out. */
+// package-export
 export function recordFlame(state: WorldState, objectId: ObjectId, burning: boolean): WorldState {
   return withThing(state, objectId, ({ burning: _, ...thing }) =>
     burning ? { ...thing, burning } : thing,
@@ -212,6 +230,7 @@ export function recordFlame(state: WorldState, objectId: ObjectId, burning: bool
 }
 
 /** The state once a thing came into someone's hands, or, for `null`, left them. */
+// package-export
 export function recordHolder(
   state: WorldState,
   objectId: ObjectId,
@@ -226,6 +245,7 @@ export function recordHolder(
  * The state as releases before issue 2170 held it, with nothing of its visitors: what those releases
  * hashed, so a hash they recorded is checked against it.
  */
+// package-export
 export function withoutVisitorFacts({ visitors: _, ...state }: WorldState): WorldState {
   return {
     ...state,
@@ -234,6 +254,7 @@ export function withoutVisitorFacts({ visitors: _, ...state }: WorldState): Worl
 }
 
 /** Whether a visitor has a place now: one who left the world has none until they join again. */
+// package-export
 export function isPlaced<T extends { readonly spaceId: SpaceId | null }>(
   visitor: T,
 ): visitor is T & { readonly spaceId: SpaceId } {
@@ -241,4 +262,5 @@ export function isPlaced<T extends { readonly spaceId: SpaceId | null }>(
 }
 
 /** Where a visitor stands, or `null` before they join and once they left the world. */
+// package-export
 export const standingIn = (body: VisitorBody | undefined): SpaceId | null => body?.spaceId ?? null;

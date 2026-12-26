@@ -1,3 +1,5 @@
+// package-export: *
+
 import { sha256Hex } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
 

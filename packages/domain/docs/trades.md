@@ -47,6 +47,7 @@ that is not walking.
 | `trade.holder@1` | a holder is not the trader's, has the wrong kind, or cannot take a batch |
 | `trade.quantity@1` | a side lacks the quantity or its receiver the headroom |
 | `trade.reach@1` | the two actors are in different spaces |
+| `ownership.consent@1` | a side is [another's](ownership.md#consent), who has not said its trader may |
 
 ## Visitor offers
 
@@ -95,7 +96,7 @@ replays a `VisitorTradeFact` without policy.
 | `unknown-party` | `to` is neither a grower nor a visitor holding a plot there, or the grower carries nothing of that kind |
 | `offers-full` | 64 offers are open, or 8 of them are this visitor's (`MAX_VISITOR_OFFERS`) |
 | `unknown-offer` | no open visitor offer has that id |
-| `not-yours` | the visitor may not withdraw or answer that offer |
+| `not-yours` | the visitor may not withdraw or answer that offer, or what a side gives is another's, who has not said they may |
 | `out-of-reach` | the two plots are in different places |
 | `unknown-kind` | the world has no such kind |
 | `too-much` | someone could not carry what they would receive |

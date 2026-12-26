@@ -16,6 +16,7 @@ import {
   type StoredEvent,
   snapshotCompatibility,
   VISITOR_COMMONS,
+  VISITOR_EXAMINED,
   VISITOR_MEDIA,
   VISITOR_REFEREE,
   VISITOR_SENSE,
@@ -179,6 +180,7 @@ const isShown = ({ type, payload }: StoredEvent) =>
   type === VISITOR_TRANSITION ||
   type === VISITOR_SPEECH ||
   type === VISITOR_SOUND ||
+  type === VISITOR_EXAMINED ||
   type === VISITOR_MEDIA ||
   type === VISITOR_USE ||
   (type === VISITOR_COMMONS && gameEndingOf(payload) !== undefined) ||

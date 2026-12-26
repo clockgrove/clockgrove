@@ -1,3 +1,5 @@
+// package-export: *
+
 import {
   type BeliefRevisedPayload,
   type DeedPolicy,
@@ -91,6 +93,8 @@ export function regardFor(input: RegardInput): Regard {
     const doer = deed?.doer;
     if (
       doer?.personId !== personId ||
+      // What its owner let them do is no wrong.
+      deed?.allowed ||
       proposition.object !== holderId ||
       !isDeedKind(proposition.relation) ||
       belief.status === "contradicted" ||

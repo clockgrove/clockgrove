@@ -11,7 +11,7 @@
     }
   },
   "scripts": {
-    "check": "tsc --noEmit --project tsconfig.json",
+    "check": "node ../../scripts/feature-lists.mjs && tsc --noEmit --project tsconfig.json",
     "start": "node --import ../../packages/simulator/cli/typescript-hooks.mjs src/main.ts",
     "test": "vitest run --config vitest.config.ts"
   },

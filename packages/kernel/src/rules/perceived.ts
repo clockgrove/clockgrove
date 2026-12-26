@@ -1,10 +1,22 @@
-import type { CognitiveEventDraft, PerceptionRecordedPayload } from "@clockgrove/contracts";
-import type { RulePerceptionTrigger, WorldEvent } from "@clockgrove/domain";
+import type {
+  CognitiveEventDraft,
+  DeedKind,
+  PerceptionRecordedPayload,
+} from "@clockgrove/contracts";
+import type { PerceivedAct, RulePerceptionTrigger, WorldEvent } from "@clockgrove/domain";
 import { namesNobody } from "../cognition/deeds.js";
 import type { RuleTransitionEvent } from "./evaluate.js";
 
 /** The type of the transition event that stands for one character's perception of one event. */
 export const PERCEIVED_EVENT_TYPE = "perception.recorded";
+
+/** One act an event did: which, and the things and whoever's they are that it was done to. */
+export interface ActDone {
+  readonly act: PerceivedAct | DeedKind;
+  readonly about: readonly string[];
+  /** It went along inside what the event moved, which only a clear sight tells. */
+  readonly inside?: true;
+}
 
 /** A character's perception as the rule evaluator reads it; `eventId` is the perception's ID. */
 export interface PerceivedRuleEvent extends RuleTransitionEvent {
@@ -17,6 +29,8 @@ export interface PerceivedRuleEvent extends RuleTransitionEvent {
     sense: string;
     eventType: string;
     about: readonly string[];
+    /** The acts its sense told apart, when the event says which it did. */
+    acts?: readonly Omit<ActDone, "inside">[];
   }>;
 }
 
@@ -60,20 +74,27 @@ export function kernelEventAbout(
  * What a character's rules may answer among `perceptions`: only what it took in, so nothing it missed
  * for want of attention. What it took in whole is about the actor and target its record names and
  * everything `about` lets it know of the event besides; of a reduced perception it knows only the source it
- * recognized, as the record keeps it.
+ * recognized, as the record keeps it. Of the `acts` an event did only sight tells which they were, and a
+ * reduced one not what they were done to.
  */
 export function perceivedRuleEvents(
   perceptions: readonly CognitiveEventDraft[],
   about: (sourceEventId: string, as: PerceivedAs) => readonly string[],
+  acts: (sourceEventId: string) => readonly ActDone[] = () => [],
 ): PerceivedRuleEvent[] {
   return perceptions.flatMap((draft) => {
     if (draft.type !== "PerceptionRecorded") return [];
     const perception = draft.payload as unknown as PerceptionRecordedPayload;
     if (perception.detailLevel === "none") return [];
-    const { actorId, targetId, recognizedId } = perception.perceived ?? {};
-    const known = [actorId, targetId, recognizedId].flatMap((id) => id ?? []);
+    const { actorId, actorIds, targetId, recognizedId } = perception.perceived ?? {};
+    const known = [actorId, ...(actorIds ?? []), targetId, recognizedId].flatMap((id) => id ?? []);
     const as = { characterId: draft.actorId, sense: perception.modality, actorId, targetId };
-    const beside = perception.detailLevel === "full" ? about(perception.sourceEventId, as) : [];
+    const full = perception.detailLevel === "full";
+    const beside = full ? about(perception.sourceEventId, as) : [];
+    const told = (perception.modality === "sight" ? acts(perception.sourceEventId) : []).flatMap(
+      ({ act, about: done, inside }) =>
+        full ? { act, about: done } : inside ? [] : { act, about: [] },
+    );
     return [
       {
         type: PERCEIVED_EVENT_TYPE,
@@ -86,6 +107,7 @@ export function perceivedRuleEvents(
           sense: perception.modality,
           eventType: perception.sourceEventType,
           about: [...new Set([...known, ...beside])],
+          ...(told.length > 0 && { acts: told }),
         },
       },
     ];
@@ -95,11 +117,13 @@ export function perceivedRuleEvents(
 /** Whether a transition event is a perception the trigger waits for. */
 export function perceives(trigger: RulePerceptionTrigger, event: RuleTransitionEvent): boolean {
   if (event.type !== PERCEIVED_EVENT_TYPE) return false;
-  const { characterId, sense, eventType, about } = (event as PerceivedRuleEvent).payload;
+  const { characterId, sense, eventType, about, acts = [] } = (event as PerceivedRuleEvent).payload;
+  const { act, aboutId } = trigger;
+  const names = (known: readonly string[]) => aboutId === null || known.includes(aboutId);
   return (
     characterId === trigger.characterId &&
     sense === trigger.sense &&
     eventType === trigger.eventType &&
-    (trigger.aboutId === null || about.includes(trigger.aboutId))
+    (act === undefined ? names(about) : acts.some((done) => done.act === act && names(done.about)))
   );
 }

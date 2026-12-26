@@ -4,6 +4,8 @@
 `readonly { type: string; version: number }[]`; the simulator passes the kernel's
 `worldRegistryIdentity().commands`. Without it, intents, capabilities and seeds refuse (`UNKNOWN_COMMAND` or `INVALID_RULE`).
 
+[word-budget]: # (36)
+
 ## Spaces
 
 A resource listed in `manifest.spaces`: `{ id, version, frame, regions, anchorGraph, parent? }`.
@@ -29,6 +31,8 @@ a region of another pack space.
 - A cycle is `PARENT_CYCLE` at its first space or region in that order.
 - The domain checks a parent's `worldId` and `timelineId` at genesis.
 
+[word-budget]: # (187)
+
 ## Rules
 
 A resource listed in `manifest.rules`: a domain `RuleDefinition`, checked by
@@ -44,6 +48,8 @@ pack. `UNKNOWN_EVENT_VERSION` at `<resource path>#rule.trigger.eventVersion` fla
 on a world event type at a version other than its one version, such as `routine.selected@1`. Such a
 rule never fires. `MATERIAL_UNSORTED`: [facts](facts.md#element-classes).
 
+[word-budget]: # (100)
+
 ## Capabilities
 
 Inline in `manifest.capabilities`: `{ id, version, kind, commands: [{ type, version, actorField? }] }`.
@@ -53,6 +59,8 @@ Inline in `manifest.capabilities`: `{ id, version, kind, commands: [{ type, vers
 - Every command must be in the catalog (`UNKNOWN_COMMAND`).
 - A repeated id and version is `DUPLICATE_IDENTITY`.
 - At most `limits.capabilities` (256) capabilities.
+
+[word-budget]: # (50)
 
 ## Seed commands
 
@@ -68,6 +76,8 @@ Inline in `manifest.seedCommands`, in execution order, at most `limits.seedComma
   `manifest.seedCommands[i].payload`.
 
 Order is kept and hashed. Nothing runs here.
+
+[word-budget]: # (84)
 
 ## Actors
 
@@ -91,6 +101,8 @@ sorted by id and version. Actors include `capabilities`, `placement` and `lifecy
 absent). A consumer resolves effective objects from it without re-decoding resources. It is in no
 hash document.
 
+[word-budget]: # (186)
+
 ## Commands through a capability binding
 
 `checkCapabilityCommand(validated,{actorId,capability:{id,version},type,version,payload?})` is pure.
@@ -105,6 +117,8 @@ It decides whether a command submitted through an actor's binding is accepted:
 
 It returns `{ok:true,value:{actorId,id,version,kind}}` or `{ok:false,error}`. It does
 not authorize the submitter. The scenario runner uses it for `via` steps.
+
+[word-budget]: # (89)
 
 ## Actor command policy
 
@@ -128,6 +142,8 @@ Values match `[A-Za-z0-9][A-Za-z0-9._:-]{0,255}`. The SDK accepts any declared c
 The world validates payloads. `resource.offer` and `resource.transfer` fit this shape.
 `boundary.exchange` requires five fields.
 
+[word-budget]: # (166)
+
 ## Memory disclosure policy
 
 A pack may declare one policy resource with type `clockgrove.disclosure-policy`, `schemaVersion: 1`
@@ -139,6 +155,8 @@ rule determines the exclusion. An empty list allows every memory already admitte
 The policy has at most 256 actor entries, 16 rules per actor and 16 object IDs per rule. Rule IDs
 are unique per actor and match `[a-z0-9][a-z0-9._-]{0,63}`. Actors and selector values cannot
 repeat. A malformed field or undeclared reference is refused at its field path.
+
+[word-budget]: # (121)
 
 ## Behaviour policy
 
@@ -160,6 +178,8 @@ Exposed as `ValidatedWorldPack.behaviorPolicy` (`null` when absent). Bigints use
 
 Genesis requires food holders for yielding plants.
 
+[word-budget]: # (116)
+
 ### Declared world processes
 
 `processes` lists up to 64 ordered off-screen processes: `{id, principalId, firstAtMs,
@@ -173,6 +193,8 @@ periodMs, command: {type: "resource.transfer" | "amount.settle", payload}}`.
 
 Genesis seeds `{processId, nextAt}` at the first cadence instant on or after the world epoch.
 Each attempt and its refusal or transfer are journaled under the declared principal ([kernel ecology](../../kernel/docs/ecology.md)).
+
+[word-budget]: # (118)
 
 ### Surface authoring
 
@@ -208,6 +230,8 @@ declaration is `INVALID_POLICY` at its path. Genesis seeds each zone at its `ini
 full declaration is in [domain surfaces](../../domain/docs/surfaces.md); commands and healing are in
 [kernel surfaces](../../kernel/docs/surfaces.md).
 
+[word-budget]: # (204)
+
 ### Closed-world authoring
 
 Declare all initial inventory in genesis actor resource components. Later food and water increases
@@ -221,6 +245,8 @@ declared finite boundary imports ([domain ecology](../../domain/docs/ecology.md)
 - Rules that could mint material are refused at validation.
 - A household that fills a bowl names a finite donor in its process `resource.transfer`. When the
   donor runs out, the transfer is refused and journaled; nothing refills it.
+
+[word-budget]: # (108)
 
 ### Boundary exchange authoring
 
@@ -242,6 +268,8 @@ positive quantity. It journals the trip atomically. Omit the list for a tight wo
 [domain ecology](../../domain/docs/ecology.md#declared-boundary-exchanges) and
 [kernel containment](../../kernel/docs/containment.md#finite-boundary-trips).
 
+[word-budget]: # (101)
+
 ### Routine utility
 
 In `policy.utility` (`clockgrove.routine-utility`), `"scaleExpectationByNeed": true` changes only
@@ -250,9 +278,11 @@ the [expectation term](../../kernel/docs/utility-decisions.md) from `expectation
 thirst for water and `min(10000,wetness+rainIntensity)` for shelter. Zero need removes the bonus.
 10000 preserves it.
 
+[word-budget]: # (39)
+
 ### Routine repertoire
 
 See [routine declarations](../../domain/docs/utility.md#routine-repertoire), including
 `utility.familySafety`: stages, reunion distance, refuge and rain threshold.
 
-[word-budget]: # (1720)
+[word-budget]: # (15)

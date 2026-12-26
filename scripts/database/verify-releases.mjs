@@ -165,7 +165,11 @@ async function definition(tools, environment) {
     `
     SELECT to_jsonb(r) - 'oid' FROM pg_roles r ORDER BY rolname;
     SELECT roleid::regrole::text, member::regrole::text, grantor::regrole::text, admin_option, inherit_option, set_option
-      FROM pg_auth_members ORDER BY 1,2,3;`,
+      FROM pg_auth_members ORDER BY 1,2,3;
+    -- The event types a schema file and its upgrade each enter: rows, so no part of the dump.
+    SELECT 'event type', event_type, use FROM clockgrove.event_type_uses ORDER BY 2,3;
+    SELECT 'cognitive event type', event_type, schema_version, subject
+      FROM clockgrove.cognitive_event_types ORDER BY 2;`,
   );
   return roles + dump.stdout;
 }

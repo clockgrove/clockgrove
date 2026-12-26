@@ -2,13 +2,22 @@
 import {
   ACTOR_MEMORY_CANDIDATE_LIMIT,
   type ActorDisclosure,
+  type BeliefGround,
   type BeliefRevisedPayload,
+  beliefHow,
   beliefWords,
   type DisclosureMemoryKind,
   type EpisodeRecordedPayload,
+  guessGround,
+  howKnownAnswer,
+  type KnownFrom,
+  knownWords,
   MEMORY_WITHHOLDING_NOTICE,
   memorySearchText,
+  type PerceptionRecordedPayload,
+  perceivedHow,
   type RelationshipRevisedPayload,
+  type ReplySource,
   scriptedMemoryAnswer,
   withholdingRule,
 } from "@clockgrove/contracts";
@@ -24,6 +33,99 @@ const MET_WITH: Readonly<Record<Exclude<RegardResponse, "welcome">, (from: strin
   refuse: (from) => `I will not help you, ${from}.`,
   avoid: (from) => `Stay away from me, ${from}.`,
 };
+
+/**
+ * How the asked actors know each thing they remember, read as it is recorded: an episode from the
+ * perception it formed from, and a belief from the evidence of its newest revision, which upkeep's
+ * own revisions are not (`docs/protocols/answer-grounding.md`).
+ */
+export class RecordedSources {
+  readonly #perceptions = new Map<string, PerceptionRecordedPayload>();
+  readonly #grounds = new Map<string, BeliefGround>();
+  /** The revisions evidence made of each belief, oldest first. */
+  readonly #beliefs = new Map<string, BeliefRevisedPayload[]>();
+
+  constructor(readonly actors: ReadonlySet<string>) {}
+
+  perceived(perception: PerceptionRecordedPayload): void {
+    if (this.actors.has(perception.provenance.ownerActorId))
+      this.#perceptions.set(perception.perceptionId, perception);
+  }
+
+  remembered(episode: EpisodeRecordedPayload): void {
+    if (!this.actors.has(episode.provenance.ownerActorId)) return;
+    const perception = this.#perceptions.get(episode.perceptionIds[0] ?? "");
+    this.#grounds.set(episode.episodeId, { episode, ...(perception && { perception }) });
+  }
+
+  believed(belief: BeliefRevisedPayload): void {
+    const { ownerActorId, acquisition } = belief.provenance;
+    if (!this.actors.has(ownerActorId) || acquisition === "consolidation") return;
+    const revisions = this.#beliefs.get(belief.beliefId);
+    if (revisions === undefined) this.#beliefs.set(belief.beliefId, [belief]);
+    else revisions.push(belief);
+  }
+
+  /** How it knows a belief, less the grounds of a guess that its disclosure policy withholds. */
+  #beliefHow(id: string, revision: number, disclosure?: ActorDisclosure): KnownFrom | undefined {
+    const belief = this.#evidence(id, revision);
+    if (belief === undefined) return undefined;
+    const from = (belief.guess?.from ?? []).flatMap((named) => {
+      const ground = this.#evidence(named.beliefId, named.revision);
+      return ground === undefined ||
+        (disclosure !== undefined &&
+          withholdingRule(disclosure, "belief", memorySearchText("belief", ground)) !== undefined)
+        ? []
+        : [guessGround(ground, beliefHow(ground, this.#grounds.get(ground.episodeId)))];
+    });
+    return beliefHow(belief, this.#grounds.get(belief.episodeId), from);
+  }
+
+  /** The newest revision that evidence made of a belief, up to `revision`. */
+  #evidence(id: string, revision: number): BeliefRevisedPayload | undefined {
+    return this.#beliefs.get(id)?.findLast((belief) => belief.revision <= revision);
+  }
+
+  /** The perceptions of one kernel call have formed whatever they form. */
+  settled(): void {
+    this.#perceptions.clear();
+  }
+
+  of(
+    { kind, id, revision }: ScenarioMemoryCitation,
+    disclosure?: ActorDisclosure,
+  ): KnownFrom | undefined {
+    if (kind === "belief") return this.#beliefHow(id, revision, disclosure);
+    const ground = this.#grounds.get(id);
+    const how =
+      ground?.perception &&
+      perceivedHow({
+        ownerId: ground.episode.provenance.ownerActorId,
+        sourceEventType: ground.episode.sourceEventType,
+        perception: ground.perception,
+      });
+    return how && { how };
+  }
+}
+
+/** The answer to "How do you know?": the sources of what the actor last told whoever asks. */
+export function howKnownScenarioAnswer(
+  step: AskStep,
+  said: readonly ReplySource[],
+): ScenarioAnswer {
+  return {
+    mode: "cognitive",
+    step: step.key,
+    actor: step.actor,
+    question: step.question,
+    answer: howKnownAnswer(said),
+    cited: said.flatMap(({ record: { kind, id, revision } }) =>
+      kind === "belief" || kind === "episode" ? [{ kind, id, revision }] : [],
+    ),
+    withheld: [],
+    sources: said,
+  };
+}
 
 interface Candidate extends ScenarioMemoryCitation {
   readonly text: string;
@@ -215,6 +317,7 @@ export class MemoryQuestion {
 
   answer(
     beliefs: Iterable<BeliefRevisedPayload>,
+    recorded: RecordedSources,
     disclosure?: ActorDisclosure,
     context?: { readonly communicationStyle?: string | undefined },
     regard?: Regard,
@@ -247,7 +350,12 @@ export class MemoryQuestion {
         disclosure?.retrievalScopes === undefined || disclosure.retrievalScopes.includes("session");
       remaining = budget - (history ? Math.floor(budget * 0.25) : 0) - used;
     }
-    const texts: string[] = [];
+    const nameOf = (id: string) => (id === this.step.from ? "you" : id);
+    const sourceOf = (claim: string, record: ScenarioMemoryCitation): ReplySource | undefined => {
+      const known = recorded.of(record, disclosure);
+      return known && { claim, words: knownWords(known, nameOf), ...known, record };
+    };
+    const sources: ReplySource[] = [];
     const cited: ScenarioMemoryCitation[] = [];
     const withheld: (ScenarioMemoryCitation & { readonly policyRule: string })[] = [];
     for (const { kind, id, revision, text } of candidates) {
@@ -257,11 +365,14 @@ export class MemoryQuestion {
         const cost = tokens(text);
         if (cost > remaining) continue;
         remaining -= cost;
-        texts.push(text);
+        const source = sourceOf(text, { kind, id, revision });
+        // It says nothing its records do not say how it knows.
+        if (source === undefined) continue;
+        sources.push(source);
         cited.push({ kind, id, revision });
       } else withheld.push({ kind, id, revision, policyRule });
     }
-    const answer = scriptedMemoryAnswer(texts, withheld.length);
+    const answer = scriptedMemoryAnswer(sources, withheld.length);
     const base = {
       mode: "cognitive",
       step: this.step.key,
@@ -270,36 +381,50 @@ export class MemoryQuestion {
     } as const;
     const { from } = this.step;
     if (regard === undefined || from === undefined || regard.response === "welcome")
-      return { ...base, answer, cited, withheld };
+      return { ...base, answer, cited, withheld, ...(sources.length > 0 && { sources }) };
     // It says what it holds against them, less what its disclosure keeps back. Only one who still
     // means to talk goes on to answer.
     const reasons: ScenarioMemoryCitation[] = [];
     const kept: (ScenarioMemoryCitation & { readonly policyRule: string })[] = [];
-    const said: string[] = [];
+    const said: ReplySource[] = [];
     for (const wrong of regard.wrongs) {
       const cite = { kind: "belief", id: wrong.beliefId, revision: wrong.revision } as const;
       const policyRule =
         disclosure && withholdingRule(disclosure, "belief", memorySearchText("belief", wrong));
       if (policyRule === undefined) {
+        const source = sourceOf(beliefWords(wrong), cite);
+        if (source === undefined) continue;
         reasons.push(cite);
-        said.push(beliefWords(wrong));
+        said.push(source);
       } else kept.push({ ...cite, policyRule });
     }
     const met = [
       MET_WITH[regard.response](from),
-      said.length > 0 ? `I believe: ${said.join("; ")}.` : MEMORY_WITHHOLDING_NOTICE,
+      ...(said.length > 0
+        ? [`I believe: ${said.map(({ claim, words }) => `${claim} (${words})`).join("; ")}.`]
+        : kept.length > 0
+          ? [MEMORY_WITHHOLDING_NOTICE]
+          : []),
     ];
     if (regard.response !== "question")
-      return { ...base, answer: met.join(" "), cited: reasons, withheld: kept };
+      return {
+        ...base,
+        answer: met.join(" "),
+        cited: reasons,
+        withheld: kept,
+        ...(said.length > 0 && { sources: said }),
+      };
     const further = <T extends ScenarioMemoryCitation>(first: readonly T[], rest: readonly T[]) => [
       ...first,
       ...rest.filter(({ id }) => !first.some((one) => one.id === id)),
     ];
+    const all = [...said, ...sources];
     return {
       ...base,
       answer: [...met, answer].join(" "),
       cited: further(reasons, cited),
       withheld: further(kept, withheld),
+      ...(all.length > 0 && { sources: all }),
     };
   }
 }

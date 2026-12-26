@@ -30,6 +30,23 @@ export async function runtimeRouteName(
   }
 }
 
+const SEATED = /^(.+)~([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/u;
+
+/**
+ * The name of the Durable Object in a route's seat (issue 2072). An object stays where it was first
+ * created, so an owner is moved by giving its route to a new object. The first one has the route
+ * name itself; each later one adds its seat, a UUID that is never used again.
+ */
+export function ownerObjectName(route: string, seat: string | null): string {
+  return seat === null ? route : `${route}~${seat}`;
+}
+
+/** The route an object may own, and its seat, from the object's name. */
+export function ownerObjectRoute(name: string): { route: string; seat: string | null } {
+  const [, route, seat] = SEATED.exec(name) ?? [];
+  return route === undefined || seat === undefined ? { route: name, seat: null } : { route, seat };
+}
+
 /**
  * Pure, versioned route-name derivation. Length-prefixing prevents tuple
  * ambiguity; only opaque IDs enter the digest. Call sites use `runtimeRouteName`.

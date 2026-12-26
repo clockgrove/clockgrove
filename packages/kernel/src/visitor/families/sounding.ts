@@ -123,4 +123,7 @@ declare module "../family.js" {
   }
 }
 
-export const soundingFamily: VisitorFamily<"sounding"> = { id: "sounding" };
+export const soundingFamily: VisitorFamily<"sounding"> = {
+  id: "sounding",
+  lengths: { sound: 0 },
+};

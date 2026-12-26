@@ -1,6 +1,6 @@
 {
   "name": "shared_ask",
-  "description": "Ask a character here to do something: go through `exit`, take or drop `thingId`, give it to `toId` (your own personaId for yourself), or use `thingId` on `targetId`. They decide by their own rules: outcome.answer says done or later, and a refused outcome is their no, with its reason. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+  "description": "Ask a character here to do something: go through `exit`, take or drop `thingId`, give it to `toId` (your own personaId for yourself), use `thingId` on `targetId`, or teach you `knowHow`. They decide by their own rules: outcome.answer says done or later, and a refused outcome is their no, with its reason. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -19,7 +19,8 @@
           "take",
           "drop",
           "give",
-          "use"
+          "use",
+          "teach"
         ]
       },
       "exit": {
@@ -46,6 +47,10 @@
           "open",
           "consume"
         ]
+      },
+      "knowHow": {
+        "type": "string",
+        "minLength": 1
       },
       "key": {
         "type": "string",

@@ -896,10 +896,12 @@ export { northStarMinimumChoices } from "../local/showcase.js";
 export function packDirectory(name: string): string {
   return name === "fixture+visitors" ||
     name === "fixture+characters" ||
+    name === "fixture+orders" ||
     name === "fixture+perceptions" ||
     name === "fixture+recordings" ||
     name === "fixture+bell" ||
     name === "fixture+held" ||
+    name === "fixture+acts" ||
     name === "fixture+irreversible"
     ? "fixture"
     : (PACK_VARIANTS[name]?.base ?? name);
@@ -1041,21 +1043,27 @@ export async function testWorld(name = "fixture") {
         )
       : name === "fixture+characters"
         ? await (await import("./characters-fixture.js")).charactersSource()
-        : name === "lamp-hall"
-          ? await lampSource()
-          : name === "fixture+bell"
-            ? await (
-                await import("../../../packages/simulator/test/fixtures/visitor-world.js")
-              ).buildBellWorldSource()
-            : name === "fixture+held"
+        : name === "fixture+orders"
+          ? await (await import("./orders-fixture.js")).ordersSource()
+          : name === "lamp-hall"
+            ? await lampSource()
+            : name === "fixture+bell"
               ? await (
                   await import("../../../packages/simulator/test/fixtures/visitor-world.js")
-                ).buildHeldWorldSource()
-              : variant !== undefined
-                ? await variantSource(variant)
-                : (sdkSource(
-                    await readPackDirectory(resolve(REPO_ROOT, "worlds", name)),
-                  ) as PackSource),
+                ).buildBellWorldSource()
+              : name === "fixture+held"
+                ? await (
+                    await import("../../../packages/simulator/test/fixtures/visitor-world.js")
+                  ).buildHeldWorldSource()
+                : name === "fixture+acts"
+                  ? await (
+                      await import("../../../packages/simulator/test/fixtures/visitor-world.js")
+                    ).buildActsWorldSource()
+                  : variant !== undefined
+                    ? await variantSource(variant)
+                    : (sdkSource(
+                        await readPackDirectory(resolve(REPO_ROOT, "worlds", name)),
+                      ) as PackSource),
   );
   if (world.behavior === null) throw new Error(`worlds/${name} has no behavior policy`);
   return { ...world, behavior: world.behavior };

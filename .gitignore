@@ -9,6 +9,13 @@ __pycache__/
 /packages/*/*.tsbuildinfo
 /dist/
 /packages/*/dist/
+# The lists of what each feature declares (scripts/feature-lists.mjs).
+/packages/domain/src/sections.generated.ts
+/packages/kernel/src/visitor/declarations.generated.ts
+/packages/world-pack-sdk/src/declarations.generated.ts
+# Made from the source files by scripts/source-lists.mjs.
+/packages/*/src/**/*.list.ts*
+/apps/*/src/**/*.list.ts*
 /worlds/**/goldens/*.actual.json
 /.scenario-outputs/
 .env

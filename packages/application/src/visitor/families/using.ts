@@ -1,5 +1,5 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import { createWorldState, type WorldState } from "@clockgrove/domain";
+import { createWorldState, personaHolder, type WorldState } from "@clockgrove/domain";
 import {
   decideVisitorUse,
   type RecordedUse,
@@ -17,6 +17,7 @@ import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
+import { tooTired, worked } from "../working.js";
 
 /** Tears up or breaks a photo, recording or film in hand: recorded as a use, `tear`, that no tool made. */
 export const VISITOR_TEAR = "visitor.tear";
@@ -61,7 +62,7 @@ function recordUse(
   facts: Omit<VisitorUsePayload, "deed" | "revision" | "simulationTime">,
 ): WorldCommandAppend {
   const next = createWorldState({ ...after, revision: act.state.revision + 1n });
-  const deed = deedOfUse(act, facts);
+  const deed = deedOfUse({ ...act, after: next }, facts);
   const payload: VisitorUsePayload = {
     ...(deed && { deed }),
     ...facts,
@@ -166,9 +167,12 @@ export const usingFamily: VisitorFamily<"using"> = {
     const settled = decideVisitorUse(policy, current, act, action, act.eventId);
     if (!settled.ok) return refused(settled);
     const { personaId: _persona, ...facts } = settled.transition;
+    const person = personaHolder(act.personaId);
+    const tired = facts.use !== "consume" && tooTired(act, person);
+    if (tired) return tired;
     const warned = confirm.warning(facts.targetId, facts.condition, { use: objectUse.use });
     if (warned) return warned;
-    return recordUse(act, settled.state, {
+    return recordUse(worked(act, person, facts), settled.state, {
       ...(confirmCommandId !== undefined && { confirmed: true }),
       ...facts,
     });

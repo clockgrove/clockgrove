@@ -1,5 +1,5 @@
 import { decodeOpaqueId, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import { borneBy, personaHolder, type WorldState } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
   decideVisitorAction,
@@ -7,7 +7,9 @@ import {
   visitorInventory,
 } from "@clockgrove/kernel";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
+import { carryTogether } from "../bearing.js";
 import { transitionFacts } from "../bodies.js";
+import { actsOfMove, perceivingActs } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { InstalledVisitorPolicy, VisitorFamily } from "../family.js";
@@ -65,6 +67,9 @@ export const movingFamily: VisitorFamily<"moving"> = {
   id: "moving",
   commands: [VISITOR_JOIN, VISITOR_LEAVE, VISITOR_MOVE],
   events: [VISITOR_TRANSITION, VISITOR_MOBILITY],
+  // What several carry out together is seen from both rooms, and nothing is learned of a walk.
+  perceived: [VISITOR_LEAVE, VISITOR_MOVE],
+  unlearned: [VISITOR_MOVE],
   recordedDenials: ["entry-denied", "too-dark"],
   decode({ type, payload, installed, personaId }) {
     if (type === VISITOR_JOIN && holdsOnly(payload))
@@ -134,14 +139,21 @@ export const movingFamily: VisitorFamily<"moving"> = {
     if (transition?.kind === "left") {
       if (!locked.holdings) throw new TypeError("visitor inventory unavailable");
       const { possessions } = locked.holdings;
-      const putDown = putDownPossessions(state, possessions, personaId, spaceId);
-      return act.append(VISITOR_TRANSITION, witnessedVisit(transition, state), {
+      const held = { ok: true, holdings: locked.holdings, anchor: spaceId } as const;
+      const putDown = putDownPossessions(state, possessions, personaId, spaceId, (action) =>
+        // What was held was in the open already, so putting it down changes no light.
+        actsOfMove({ ...act, after: state }, held, action),
+      );
+      const append = act.append(VISITOR_TRANSITION, witnessedVisit(transition, state), {
         visitorSpaceId: undefined,
         ...(putDown && { putDown, changed: putDown.next }),
         ...endExchanges(act, putDown?.next ?? state, { leaves: true }),
       });
+      return perceivingActs(act, append, putDown?.next ?? state);
     }
     const moved = transition?.kind === "moved" ? transition : undefined;
+    if (moved && borneBy(state, personaHolder(personaId), moved.fromSpaceId))
+      return carryTogether(act, moved);
     let settled: ReturnType<typeof settlingWhoLeft> | undefined;
     if (moved && visitorInventory(locked.holdings?.possessions ?? [], personaId).length > 0) {
       const held = heldBy(act);
