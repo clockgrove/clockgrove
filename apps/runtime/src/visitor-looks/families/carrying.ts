@@ -16,7 +16,7 @@ export const carryingLookFamily: LookFamily<"carrying"> = {
     {
       order: 70,
       show: ({ view, state, sight: { policy, possessions, observer } }) => ({
-        ...(policy.mobility && {
+        ...((policy.mobility || policy.games?.some((game) => game.starts)) && {
           inventory: publicVisitorInventory(policy, { state, possessions }, view.spaceId, observer),
         }),
       }),

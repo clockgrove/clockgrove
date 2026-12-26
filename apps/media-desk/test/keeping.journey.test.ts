@@ -14,6 +14,7 @@ import {
 } from "@clockgrove/grovestore";
 import { decodeJwt, importJWK, jwtVerify } from "jose";
 import { describe, expect, it, vi } from "vitest";
+import { noKnownImageMatcher } from "../src/adapters/none.js";
 import { memoryAnswers } from "../src/answers.js";
 import { createDesk } from "../src/desk.js";
 import { groveKeeper, groveLedger, groveUsedTokens, LedgerFenced } from "../src/keep.js";
@@ -152,6 +153,40 @@ async function stores(
 }
 
 describe("a passed item is kept in the owner's store and erased from it", () => {
+  it("keeps an unmatched photo after the remaining checks and serves only a signed read", async () => {
+    const place = await stores();
+    const set = await startDesk("clear", {
+      matcher: noKnownImageMatcher,
+      allowUnmatchedPhotos: true,
+      keeper: place.keeper,
+      ledger: groveLedger(place.books.store),
+    });
+    try {
+      const { status, body } = await set.send("photo", "invited", fixture("heic-iphone7.heic"));
+      expect(status).toBe(200);
+      expect(body).toMatchObject({
+        status: "passed",
+        kind: "photo",
+        keep: "file",
+        receipt: expect.any(String),
+      });
+      expect(set.calls).toEqual(["classifier", "describer", "decider"]);
+      expect(set.desk.counts().spentMicrousd).toBe(2530);
+      const item = String(body.item);
+      expect(await set.desk.file("not-a-token")).toBeUndefined();
+      const file = await set.desk.file(await set.worldRequest("file", item));
+      if (typeof file !== "object") throw new Error("expected a kept photo");
+      const bytes = new Uint8Array(await new Response(file.bytes).arrayBuffer());
+      expect([...bytes.slice(0, 3)]).toEqual([255, 216, 255]);
+      expect(createHash("sha256").update(bytes).digest("hex")).toBe(
+        (await openFiles(place.kept.store).latest(`items/${item}`))?.hash,
+      );
+    } finally {
+      await set.close();
+      await set.desk.close();
+    }
+  });
+
   it("keeps a passed recording, sends it only on its world's word and erases every copy", async () => {
     const place = await stores();
     const set = await recordedDeps("clear", {
