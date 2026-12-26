@@ -131,6 +131,9 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
   expect(text.content).toEqual(
     expect.arrayContaining([played.content[0], played.content[1], played.content[3]]),
   );
+  const pictures = await call("look", { ...ada, presents: "pictures" });
+  expect(pictures.content.map((c) => c.type)).toEqual(["text", "text", "image", "text", "text"]);
+  expect(pictures.content[3]?.text).toContain("Clip transcript: You are in");
   const { invitation } = (await call("invite", ada)).structuredContent;
   const bo = (await call("join_game", { invitation, name: "Bo" })).structuredContent;
   expect((await call("look", { ...both, token: bo.token })).content).toHaveLength(1);
@@ -182,4 +185,12 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
   expect((await call("look", both)).content.map((c) => c.type)).toEqual(["text", "text", "audio"]);
   await call("turn_media", { ...ada, sound: false });
   expect((await call("look", both)).content).toHaveLength(1);
+  const joined = { gameId, token: bo.token };
+  expect((await call("turn_media", { ...joined, pictures: true })).structuredContent).toEqual({
+    pictures: true,
+    sound: false,
+  });
+  expect((await call("leave_game", joined)).isError).toBeFalsy();
+  expect((await call("look", { ...joined, presents: "both" })).isError).toBe(true);
+  expect((await call("turn_media", { ...joined, pictures: true })).isError).toBe(true);
 });

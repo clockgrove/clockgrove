@@ -3,7 +3,6 @@ import type { observation } from "../first-moves.js";
 import { guestActions } from "./private-play.js";
 import { defineGuestTool } from "./registry.js";
 import { appOnly, game, object, presents } from "./schema.js";
-
 import { turnContent } from "./turn-content.js";
 
 defineGuestTool({

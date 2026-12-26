@@ -46,7 +46,7 @@ function status({ outcome }: GameAnswer, { finished }: GameStanding) {
 /** The key an action ID is kept under: each visitor's action IDs are their own. */
 const actionKey = (viewer: string, actionId: string) => JSON.stringify([viewer, actionId]);
 
-/** What one visitor of a game keeps for themselves: their refusals and assists switch. */
+/** One player’s switches for this game. App capabilities belong to the request. */
 export interface TurnPreferences {
   pictures: boolean;
   sound: boolean;
@@ -899,7 +899,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     /**
      * Runs one request of `owner`, a member of game `id` (or the world owner's inspection when
      * `inspector`, which sees the starter's view and writes nothing). `run` gets the caller's own
-     * view; its `next` saves the shared journal and only the caller's own refusals and assists.
+     * view; its `next` saves the shared journal and only the caller's own refusals and preferences.
      */
     play(
       id: string,

@@ -2,10 +2,14 @@ import { Buffer } from "node:buffer";
 import { MAX_SHOWN_BYTES, MEDIA_REFUSAL_SENTENCES } from "@clockgrove/contracts";
 import type { DeskAccess, readMediaSettings } from "./media-desk.js";
 import type { TurnPreferences } from "./private-game-store.js";
+import { readCapped } from "./read-capped.js";
 
 // One budget-read interval for the whole answer, including both renders. A stalled
 // transport must not hold the words even if it ignores cancellation.
 const TURN_WAIT_MS = 2_000;
+// Bound the desk envelope before decoding it, allowing the same space as an
+// inline file after base64 encoding. The words must survive an oversized reply.
+const MAX_ENCODED = (MAX_SHOWN_BYTES * 4) / 3;
 type Kind = "picture" | "ambient_sound";
 type Settings = Awaited<ReturnType<typeof readMediaSettings>>;
 const words = (text: string) => ({ type: "text" as const, text });
@@ -33,7 +37,9 @@ async function make(
     return [
       missing(kind, response.status === 402 ? MEDIA_REFUSAL_SENTENCES.budget_spent : undefined),
     ];
-  const body = (await response.json()) as Record<string, unknown>;
+  const bytes = await readCapped(response, MAX_ENCODED);
+  if (!bytes) return [missing(kind)];
+  const body = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
   const description = picture
     ? body.alt
     : Array.isArray(body.transcript)
@@ -48,8 +54,7 @@ async function make(
       : !picture && body.type === "audio/mpeg"
         ? body.audio
         : undefined;
-  if (typeof data !== "string" || !data || data.length > (MAX_SHOWN_BYTES * 4) / 3)
-    return [text, missing(kind)];
+  if (typeof data !== "string" || !data || data.length > MAX_ENCODED) return [text, missing(kind)];
   return [
     text,
     { type: picture ? "image" : "audio", mimeType: picture ? "image/svg+xml" : "audio/mpeg", data },
