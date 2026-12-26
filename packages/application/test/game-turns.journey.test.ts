@@ -105,7 +105,7 @@ it("gates only the table, rotates seats, cycles phases and leaves on exit", asyn
   });
   expect((await world.act("bo", "visitor.say", { text: piece })).code).toBeUndefined();
   expect((await world.act("bo", "visitor.examine", { target: piece })).code).toBeUndefined();
-  expect((await move("bo", "pickup", "beacon.glass")).code).toBeUndefined();
+  expect((await move("bo", "pickup", "beacon.axe-01")).code).toBeUndefined();
   await move("ada", "pickup");
   await move("ada", "pickup");
   expect(view().turn).toMatchObject({ acts: 1, player: { you: true } });
