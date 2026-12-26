@@ -698,7 +698,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           undo &&
           left &&
           asker &&
-          (await takeBack(this.client, key, undo, { ...left, places: others, ...asker }));
+          (await takeBack(this.client, place, undo, { ...left, places: others, ...asker }));
         const aggregate = back?.aggregate ?? opened.aggregate;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);

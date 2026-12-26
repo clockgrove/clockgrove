@@ -35,7 +35,7 @@ interface Answer {
  */
 export async function takeBack(
   client: PostgreSqlClient,
-  scope: Pick<WorldPartitionScope, "tenantId" | "timelineId" | "partitionId">,
+  scope: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId" | "partitionId">,
   action: NonNullable<ReturnType<typeof undoActionOf>>,
   { closures = [], ...before }: Pick<Undone, "revision" | "clock" | "places" | "closures">,
 ): Promise<{ readonly takenBack: TakenBack; readonly aggregate?: unknown }> {
@@ -71,10 +71,13 @@ export async function takeBack(
   return { takenBack: { ...before, ...taken, reached }, aggregate };
 }
 
-/** The subjects closed to players by characters who are in another place or on the way to one. */
+/**
+ * The subjects closed to players by characters who are in another place or on the way to or from one. A message
+ * is consumed only once it is answered, so who is on the way is found without reading old crossings.
+ */
 async function subjectsClosedElsewhere(
   client: PostgreSqlClient,
-  { tenantId, timelineId, partitionId }: Parameters<typeof takeBack>[1],
+  { tenantId, worldId, timelineId, partitionId }: Parameters<typeof takeBack>[1],
 ): Promise<StancesState["closed"]> {
   const { rows } = await client.query(
     `SELECT jsonb_path_query(state.document,
@@ -84,13 +87,18 @@ async function subjectsClosedElsewhere(
      UNION ALL
      SELECT jsonb_path_query(left_for.payload -> 'kernelEvent',
          'strict $[1][*] ? (@[0] == "payload")[1][1][*] ? (@[0] == "cargo")[1][1][*] ? (@[0] == "stances")[1]')
-       FROM clockgrove.events AS left_for
-      WHERE (left_for.tenant_id, left_for.timeline_id, left_for.event_type) = ($1, $2, 'place.departed')
-        AND NOT EXISTS (SELECT FROM clockgrove.events AS came LEFT JOIN clockgrove.events AS back
-               ON (back.tenant_id, back.causation_id, back.event_type) = (came.tenant_id, came.event_id, 'place.returned')
-             WHERE (came.tenant_id, came.causation_id) = (left_for.tenant_id, left_for.event_id)
-               AND (came.event_type = 'place.arrived' OR back.event_id IS NOT NULL))`,
-    [tenantId, timelineId, partitionId],
+       FROM clockgrove.event_dispatches AS message
+       JOIN clockgrove.events AS told USING (tenant_id, event_id)
+       JOIN clockgrove.events AS sent ON (sent.tenant_id, sent.command_id) = (told.tenant_id, told.command_id)
+        AND sent.event_type IN ('place.departed', 'place.refused')
+       JOIN clockgrove.events AS left_for ON left_for.tenant_id = sent.tenant_id
+        AND left_for.event_id = CASE sent.event_type WHEN 'place.refused' THEN sent.causation_id ELSE sent.event_id END
+      WHERE (message.tenant_id, message.world_id, message.timeline_id) = ($1, $4, $2)
+        AND message.channel = 'world-reactions' AND message.consumed_at IS NULL
+        AND NOT EXISTS (SELECT FROM clockgrove.events AS answer
+             WHERE (answer.tenant_id, answer.causation_id) = (sent.tenant_id, sent.event_id)
+               AND answer.event_type IN ('place.arrived', 'place.refused', 'place.returned'))`,
+    [tenantId, timelineId, partitionId, worldId],
   );
   return (rows as { node: CanonicalNode }[]).flatMap(
     ({ node }) => (decodeCanonicalNode(node) as StancesState).closed,
