@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import sharp from "sharp";
 import { expect, it, onTestFinished } from "vitest";
 import {
   lighthouseSource,
@@ -120,8 +121,17 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
   expect(played.content.map((c) => c.type)).toEqual(["text", "text", "image", "text", "audio"]);
   expect(played.content[1]?.text).toContain("Picture description: You are in");
   expect(played.content[1]?.text).toContain("You carry: Hammer");
-  expect(played.content[2]?.mimeType).toBe("image/svg+xml");
-  expect(Buffer.from(played.content[2]!.data!, "base64").toString()).toContain("<svg");
+  expect(played.content[2]?.mimeType).toBe("image/png");
+  const drawing = world.draw.mock.results.at(-1)?.value;
+  if (!drawing || typeof drawing === "string") throw Error("expected a desk drawing");
+  expect(played.content[1]?.text).toBe(`Picture description: ${drawing.alt}`);
+  const image = sharp(Buffer.from(played.content[2]!.data!, "base64"));
+  const original = sharp(Buffer.from(drawing.svg));
+  const { width, height } = await original.metadata();
+  expect(await image.metadata()).toMatchObject({ format: "png", width, height });
+  expect(width).toBeGreaterThanOrEqual(320);
+  expect((await image.stats()).channels[0]!.min).toBeLessThan(255);
+  expect((await image.raw().toBuffer()).equals(await original.raw().toBuffer())).toBe(true);
   expect(played.content[3]?.text).toContain("Clip transcript: You are in");
   expect(played.content[4]?.mimeType).toBe("audio/mpeg");
   expect(Buffer.from(played.content[4]!.data!, "base64").length).toBeGreaterThan(1000);
