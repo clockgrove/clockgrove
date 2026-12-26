@@ -1389,6 +1389,14 @@ export async function validateWorldPackSource(
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");
   const games = visitorPolicy?.games;
   games?.forEach((game, i) => {
+    game.turns?.characters?.forEach(({ actorId }, j) => {
+      if (!actorIds.has(actorId))
+        fail(
+          "INVALID_POLICY",
+          `${visitorPolicyLoc}.games[${i}].turns.characters[${j}].actorId`,
+          "expected an actor declared by the pack",
+        );
+    });
     game.turns?.phases.forEach((phase, j) => {
       if (phase.rule !== "together" || !phase.advance) return;
       if (games.length !== 1 || game.start.on !== "world" || clockPolicy.time !== "play")

@@ -16,6 +16,18 @@ import {
 } from "../game-option.js";
 import type { GameDeclaration, OpenGame } from "../games.js";
 
+const replies = ["game-pass", "game-agree"] as const;
+type Reply = (typeof replies)[number];
+interface Character {
+  readonly actorId: string;
+  readonly fallback: Reply;
+  readonly model?: {
+    readonly alias: string;
+    readonly maxCostMicrousd: number;
+    readonly options: readonly Reply[];
+  };
+}
+
 type TurnEnd = { readonly count: number } | { readonly act: string };
 type Phase = { readonly id: string } & (
   | { readonly rule: "free"; readonly end?: TurnEnd }
@@ -59,6 +71,7 @@ declare module "../games.js" {
   }
   interface GameDeclaration {
     readonly turns?: {
+      readonly characters?: readonly Character[];
       readonly acts: readonly string[];
       readonly pieces: readonly string[];
       readonly leaveOnExit: boolean;
@@ -203,7 +216,12 @@ export const option: GameOption = {
       const { raw, at, record, each, distinct, told, thing, pieces, fail } = input;
       if (raw.turns === undefined) return {};
       const path = `${at}.turns`;
-      const row = record(raw.turns, path, ["acts", "pieces", "leaveOnExit", "phases"]);
+      const row = record(
+        raw.turns,
+        path,
+        ["acts", "pieces", "leaveOnExit", "phases"],
+        ["characters"],
+      );
       if (typeof row.leaveOnExit !== "boolean")
         return fail(CODE, `${path}.leaveOnExit`, "expected a boolean");
       if (row.leaveOnExit && raw.space === undefined)
@@ -220,7 +238,43 @@ export const option: GameOption = {
         return id;
       });
       const phases = readPhases(input, row.phases, acts);
-      return { turns: { acts, pieces: owned, leaveOnExit: row.leaveOnExit, phases } };
+      const turns = { acts, pieces: owned, leaveOnExit: row.leaveOnExit, phases };
+      if (row.characters === undefined) return { turns };
+      const seats = path + ".characters";
+      if (raw.sides !== undefined || game.players.max < 2)
+        fail(CODE, seats, "expected a game without sides with room for another player");
+      const allowed = replies.filter((kind) => kind === "game-pass" || acts.includes(kind));
+      const characters = each(
+        row.characters,
+        seats,
+        game.players.max - 1,
+        (value, at): Character => {
+          const seat = record(value, at, ["actorId", "fallback"], ["model"]);
+          const actorId = thing(seat.actorId, at + ".actorId");
+          const fallback = input.oneOf(seat.fallback, at + ".fallback", allowed);
+          if (seat.model === undefined) return { actorId, fallback };
+          const key = at + ".model";
+          const model = record(seat.model, key, ["alias", "maxCostMicrousd", "options"]);
+          const options = each(model.options, key + ".options", allowed.length, (option, field) =>
+            input.oneOf(option, field, allowed),
+          );
+          distinct(options, key + ".options");
+          return {
+            actorId,
+            fallback,
+            model: {
+              alias: told(model.alias, key + ".alias"),
+              maxCostMicrousd: input.whole(model.maxCostMicrousd, key + ".maxCostMicrousd", 1),
+              options,
+            },
+          };
+        },
+      );
+      distinct(
+        characters.map(({ actorId }) => actorId),
+        seats,
+      );
+      return { turns: { ...turns, characters } };
     };
   },
 };

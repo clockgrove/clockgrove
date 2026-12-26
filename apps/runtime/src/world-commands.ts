@@ -3547,6 +3547,9 @@ export class PostgreSqlCommandOwner {
     return {
       ...(this.utility ? { utilityRun: this.utility(scope, () => admit(this)) } : {}),
       ...(late ? { lateUtilityRun: late } : {}),
+      ...(this.utility?.character && {
+        characterModel: this.utility.character(scope, () => admit(this)),
+      }),
       behavior: {
         behaviorFor: async () => (await read()).pack,
         visitorPolicyFor: async () => (await read()).visitorPolicy,
