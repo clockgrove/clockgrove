@@ -34,13 +34,19 @@ it("replays a guided printworks brief, rejects a broken puzzle and checks the re
   const guide = await readFile(join(skill, "references/text.md"), "utf8");
   for (const instruction of [
     "Wait for their explicit yes before writing look.json",
-    "Wait for their explicit yes before setting the media budget",
-    "budget-estimate.mjs",
-    "Never publish or spend without separate approval for each.",
+    "](paid.md)",
     "Run this after every change, including repairs",
     "clockgrove pack from-text --brief draft.json --out text-pack",
   ])
     expect(guide).toContain(instruction);
+
+  const paid = await readFile(join(skill, "references/paid.md"), "utf8");
+  for (const instruction of [
+    "Wait for their explicit yes before setting the media budget",
+    "budget-estimate.mjs",
+    "Never publish or spend without separate approval for each.",
+  ])
+    expect(paid).toContain(instruction);
 
   const { calls } = JSON.parse(
     await readFile(join(import.meta.dirname, "fixtures/text-world.json"), "utf8"),

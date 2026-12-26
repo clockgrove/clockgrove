@@ -26,6 +26,15 @@ denial records a rejected receipt with a reason and leaves the anchor untouched.
 Replay to an earlier sequence gives the visitors of that moment. It checks payload hashes and
 continuity without consulting today's exit map.
 
+## Elapsed needs
+
+A [player needs declaration](../../packages/world-pack-sdk/docs/player-needs.md) marks the join
+event. A command in that world first settles earned time through the normal boundary step.
+Each kernel event that advances time records the resulting vitals in visitor key order for
+placed, living bodies with needs. Replay uses those values even if the pack changes. Clothing,
+injury and treatment stay on the body. Open advances resume from the settled body state.
+Command receipts, inspection and shared summary inputs omit these replay vitals. A body that left accrues nothing until it rejoins.
+
 ## Leaving
 
 A joined visitor sends `visitor.leave` with `{schemaVersion: 1}` to leave the world from any place.
