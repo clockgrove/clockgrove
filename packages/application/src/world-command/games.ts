@@ -102,8 +102,8 @@ export function withoutGames<
       if (!isRecord(change) || change.reason !== visitorCommand) return [];
       if (change.clockPolicy === undefined) return [event];
       const policy = decodeCanonicalNode(change.clockPolicy);
-      if (!isRecord(policy) || !("shared" in policy)) return [event];
-      const { shared: _shared, ...visible } = policy;
+      if (!isRecord(policy) || (!("shared" in policy) && !("skip" in policy))) return [event];
+      const { shared: _shared, skip: _skip, ...visible } = policy;
       const payload = { ...change, clockPolicy: encodeCanonicalNode(visible) };
       return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
     }
@@ -203,6 +203,7 @@ export function withGames(
   mayStop: boolean,
   perception: WorldCommandPerceptions | undefined,
   began: SimTimeMs,
+  wallTime?: () => bigint,
 ): WorldCommandAppend {
   // The state an act left, and a claim made of it, are handed over for its games alone.
   const { after, tried, ...act } = append;
@@ -242,14 +243,19 @@ export function withGames(
     const holder = thing(id)?.heldBy;
     return holder?.kind === "persona" && holder.personaId === personaId;
   };
+  const { principalId, worldMembershipId, personaId } = request.command.attribution;
   const settled = settleGames(
     policy.games,
     (live ? live.head : after!.state).games,
     { time, thing, visitors, holds, ...(tried && { tried: tried.fact }) },
     {
       from,
-      ...(takesGameTurn(request.command.type) &&
-        request.command.attribution.personaId && { acted: visitorOf(request.command.attribution) }),
+      ...(principalId &&
+        worldMembershipId &&
+        personaId && {
+          actor: personOf({ principalId, worldMembershipId, personaId }),
+        }),
+      takesTurn: takesGameTurn(request.command.type),
       ...(arrived !== undefined && {
         arrived: {
           person: arrived,
@@ -269,7 +275,7 @@ export function withGames(
 
   const { command, route } = request;
   if (route === undefined) throw new TypeError("a world command always has a route");
-  const { principalId } = command.attribution;
+
   const added: JournalEventDraft[] = [];
   const add = (type: string, payload: object, policyVersions: Record<string, string> = {}) =>
     added.push({
@@ -313,6 +319,7 @@ export function withGames(
           { type: "PauseWorld", schemaVersion: 1 },
           time,
           running.wallAnchor,
+          wallTime?.(),
         )
       : undefined;
   if (clockPolicy)
@@ -336,6 +343,7 @@ export function withGames(
   const commit = live?.amend(header);
   const next =
     commit?.state ?? encodePartitionState({ ...after!, state: { ...after!.state, ...header } });
+  const { shared: _busy, skip: _private, ...visibleClock } = clockPolicy ?? {};
   const ended = settled.facts.some(({ action }) => action === "game-ended");
   const result = act.stableResult as Readonly<Record<string, unknown>>;
   // `eventCount` stays the act's own: its receipt never says that a game elsewhere went on or ended.
@@ -351,7 +359,7 @@ export function withGames(
       simulationTime: next.simulationTime.toString(),
       stateHash: next.stateHash,
       // A clock control answers with the policy it leaves.
-      ...(clockPolicy && act.clockPolicy && { clockPolicy: encodeCanonicalNode(clockPolicy) }),
+      ...(clockPolicy && act.clockPolicy && { clockPolicy: encodeCanonicalNode(visibleClock) }),
     },
     projectionDelta: {
       fromRevision: locked.revision.toString(),

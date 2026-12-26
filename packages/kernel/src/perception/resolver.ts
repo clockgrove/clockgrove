@@ -596,6 +596,7 @@ function resolve(
   const anchor = options.anchor;
   // A visitor's sound is made where the anchor stands, and may be heard only from other rooms.
   const visitorSound = event.type === "visitor.sound";
+  const ambient = event.type === "elements.changed";
   const anchors: readonly NonNullable<ResolveAudienceOptions["anchor"]>[] = [
     ...(anchor ? [anchor] : []),
     ...(options.listener ? [options.listener] : []),
@@ -607,7 +608,7 @@ function resolve(
     const reference =
       state.observers.find((entry) => entry.spaceId === spaceId) ??
       byId.get(event.actorId ?? event.targetId ?? "") ??
-      (visitorSound ? state.observers[0] : undefined);
+      (visitorSound || ambient ? state.observers[0] : undefined);
     if (!reference) return stop("invalid-input", "anchor.spaceId");
     const pose =
       placed.pose === undefined
@@ -632,7 +633,7 @@ function resolve(
   if (event.actorId !== null) known(event.actorId, "event.actorId");
   if (event.targetId !== null) known(event.targetId, "event.targetId");
   if (event.subjectId !== undefined) known(event.subjectId, "event.subjectId");
-  if (!knownSpaces.has(event.spaceId) && !visitorSound)
+  if (!knownSpaces.has(event.spaceId) && !visitorSound && !ambient)
     stop("precondition-failed", "event.spaceId", PERCEPTION_CHECKS.space);
   for (const [index, observerId] of policy.subscribers.entries())
     known(observerId, `policy.subscribers[${index}].observerId`);
@@ -707,7 +708,8 @@ function resolve(
     }
   }
   // Subscribing to a world's events brings no visitor's sound from out of earshot.
-  if (!visitorSound) for (const id of policy.subscribers) add(id, "explicit-subscriber");
+  if (!visitorSound && !ambient)
+    for (const id of policy.subscribers) add(id, "explicit-subscriber");
 
   const neighbors = options.soundNeighbors;
   const waysTo = (spaceId: string): number =>
@@ -795,10 +797,12 @@ function resolve(
     const primary = named[0]!;
     const observer = byId.get(id)!;
     const participant = named.includes("direct-target") || named.includes("event-actor");
-    const distanceFree = named.some(
-      (source) =>
-        source !== "space-contents" && source !== "nearby-peer" && source !== "ancestor-space",
-    );
+    const distanceFree =
+      !ambient &&
+      named.some(
+        (source) =>
+          source !== "space-contents" && source !== "nearby-peer" && source !== "ancestor-space",
+      );
     const remote =
       neighbors !== undefined &&
       !telling &&
@@ -831,7 +835,7 @@ function resolve(
           ? !audible ||
             !neighbors.has(observer.spaceId) ||
             effectiveRange < waysTo(observer.spaceId)
-          : (localStatement && observer.spaceId !== event.spaceId) ||
+          : ((localStatement || ambient) && observer.spaceId !== event.spaceId) ||
             ((telling || localStatement || !distanceFree) &&
               !withinRange(subject.pose, observer.pose, effectiveRange))
       ) {
@@ -936,6 +940,47 @@ function resolve(
     },
     reasons,
   };
+}
+
+/** Ambient sources grant no participant or subscription privilege. Water is at the room origin. */
+export function resolveElementAudience(
+  state: WorldState,
+  policy: Readonly<Record<string, unknown>>,
+  spaceId: string,
+  subjectId: string | undefined,
+  modality: "sight" | "smell" | "sound",
+  options: Pick<ResolveAudienceOptions, "listener" | "soundNeighbors">,
+): readonly AudienceReason[] {
+  const origin = subjectId ?? "scene:water-origin";
+  try {
+    return resolve(
+      {
+        type: "elements.changed",
+        eventId: "elements.changed",
+        sourceRevision: state.revision,
+        actorId: null,
+        targetId: null,
+        subjectId: origin,
+        spaceId,
+        modality,
+        regionIds: [],
+      },
+      perceptionStateAtEvent(state),
+      policy,
+      {
+        ...options,
+        ...(subjectId === undefined && { anchor: { observerId: origin, spaceId } }),
+      },
+    ).reasons.filter(
+      (reason) =>
+        reason.observerKind === "actor" &&
+        reason.observerId !== origin &&
+        reason.outcome === "included",
+    );
+  } catch (error) {
+    if (isRefusalSignal(error)) return [];
+    throw error;
+  }
 }
 
 /** Visitor anchors speak from the same room origin used when they listen. */

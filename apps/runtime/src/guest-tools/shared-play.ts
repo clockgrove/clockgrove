@@ -319,7 +319,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         status = 503;
         body = { error: "runtime_unreachable" };
       }
-      if (status < 500) break;
+      // Too much is happening in the place for new acts: nothing ran, and it says when to ask again.
+      if (status < 500 || message(body)?.error === "place_overloaded") break;
       // The world is living through the time since anyone was last there, or the time this act took.
       if (message(body)?.error === "world_catching_up") {
         if (nowDate().getTime() >= deadline) break;
@@ -362,10 +363,24 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       );
       return said.status === "refused"
         ? said
-        : { status: "committed", placeId: value.visitorSpaceId, ...said };
+        : {
+            status: "committed",
+            placeId: value.visitorSpaceId,
+            ...(value.nextFreeAt !== undefined && { nextFreeAt: value.nextFreeAt }),
+            ...said,
+          };
     }
     const declined = commandRefusal(body);
     if (declined) return declined;
+    if (message(body)?.error === "place_overloaded" && !uncertain) {
+      const seconds = message(body)?.retryAfterSeconds;
+      return {
+        status: "refused",
+        code: "place_overloaded",
+        retryAfterSeconds: seconds,
+        reason: `So much is happening here that nothing new can be done just now. Nothing happened; try again in ${seconds} seconds.`,
+      };
+    }
     if (status >= 500 && !personalDetailsHold(body) && holdsSensitiveText(bytes))
       return { ...unkept, code: message(body)?.error ?? `http-${status}` };
     if (status >= 500 && !personalDetailsHold(body))

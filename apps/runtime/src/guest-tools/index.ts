@@ -15,6 +15,7 @@ import "./game-media.js";
 import "./gazette.js";
 import "./shared-join.js";
 import "./shared-look.js";
+import "./shared-notebook.js";
 import "./shared-examine.js";
 import "./shared-go.js";
 import "./shared-carry.js";

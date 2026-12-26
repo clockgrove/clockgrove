@@ -1,4 +1,9 @@
-import { createWorldState, DomainValidationError, type WorldState } from "@clockgrove/domain";
+import {
+  createWorldState,
+  DomainValidationError,
+  parseVisitorElementFact,
+  type WorldState,
+} from "@clockgrove/domain";
 import { spentDwells, type VisitorAmountDecision } from "@clockgrove/kernel";
 import type { StoredEvent } from "../journal-reader.js";
 import { computePayloadHash } from "../journal-verification.js";
@@ -19,11 +24,12 @@ export function recordFact(
   decision:
     | { readonly ok: false; readonly code: string; readonly reason: string }
     | { readonly ok: true; readonly state: WorldState; readonly fact: object },
+  perceive = false,
 ): WorldCommandAppend {
   // The journal records a commons refusal as a policy denial; the caller gets its own code.
   if (!decision.ok) return { ...refused(decision), visitorDenial: "policy-denied" };
   const next = createWorldState({ ...decision.state, revision: act.state.revision + 1n });
-  return act.append(
+  const append = act.append(
     VISITOR_COMMONS,
     {
       revision: next.revision.toString(),
@@ -32,6 +38,7 @@ export function recordFact(
     },
     { changed: next },
   );
+  return perceive ? act.perceiveEvents(next, append) : append;
 }
 
 /**
@@ -79,6 +86,12 @@ export function recordAmounts(
 /** A `visitor.commons` event as its visitor gets it: what it did names owners they may not have found. */
 export function commonsReceipt(event: StoredEvent): StoredEvent {
   const { deeds, did, besidePartOf, ...payload } = event.payload as RecordedActs;
+  // A resolved contact names the setter and pack ids behind public handles.
+  const contact = parseVisitorElementFact((payload as { fact?: unknown }).fact);
+  if (contact) {
+    const shown = { ...payload, fact: { kind: contact.kind, act: { kind: contact.act.kind } } };
+    return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
+  }
   return deeds === undefined && did === undefined && besidePartOf === undefined
     ? event
     : { ...event, payload, payloadHash: computePayloadHash(payload) };

@@ -202,6 +202,8 @@ export interface WorldCommandAppend {
   readonly takesNoTime?: true;
   readonly outcome: "committed" | "rejected";
   readonly visitorDenial?: string;
+  /** Event IDs retained in the journal but omitted from the triggering command's receipt. */
+  readonly privateResponses?: readonly string[];
   readonly referee?: RefereeEvidence;
   readonly mobility?: AuthorityDecisionInputs["mobility"];
   readonly events: readonly JournalEventDraft[];
@@ -378,6 +380,8 @@ export interface WorldCommandPorts {
   readonly behavior: WorldBehaviorSource;
   /** Whether a game's ending may stop this world; asked only of a pack with such an ending. */
   readonly mayStop?: () => Promise<boolean>;
+  /** The server's time, for how long a place ran slow before its game's ending stopped it. */
+  readonly wallTime?: () => bigint;
   /** When present and the world declares perception, a committed command computes its perceptions. */
   readonly perception?: WorldPerceptionSource;
   /** The pure kernel; `executeWorldKernel` unless a test supplies a counting double. */
@@ -443,6 +447,8 @@ export type WorldCommandValue =
       status: "committed";
       /** The kernel revision after the command: the partition revision the client sees. */
       revision: string;
+      /** End of the player's current act on an independently running clock, in simulation ms. */
+      nextFreeAt?: string;
       simulationTime: string;
       complete: boolean;
       eventCount: number;

@@ -15,6 +15,7 @@ import {
   withClaims,
 } from "./claims.js";
 import { entitiesInside, findEntity, withEntities } from "./entity-list.js";
+import { type GamePerson, onGameSide, sideHolding } from "./games.js";
 import { type Holder, holderSchema } from "./visitor-body.js";
 import type { WorldBehaviorPolicy, WorldEntity, WorldState } from "./world.js";
 
@@ -149,9 +150,12 @@ function belongingsOf(policy: OwnershipPolicy | undefined): ReadonlyMap<string, 
   return known;
 }
 
+/** Side title is derived from open games. It never becomes a permanent ownership record. */
+export type EffectiveOwner = Owner | NonNullable<ReturnType<typeof sideHolding>>;
+
 /** Whose a thing is, and what says so. */
 export interface ThingOwner {
-  readonly owner: Owner | null;
+  readonly owner: EffectiveOwner | null;
   /** `kept` when nothing says but that a character has it on it, or is it. */
   readonly by: OwnershipCause | "kept";
   /** The thing that is so owned: this one, or what it is inside. */
@@ -161,7 +165,7 @@ export interface ThingOwner {
 }
 
 /** The world as whose a thing is is read from it: its things, and who lives with whom. */
-export type OwnedWorld = Pick<WorldState, "entities" | "lifecycle">;
+export type OwnedWorld = Pick<WorldState, "entities" | "lifecycle" | "games">;
 
 /**
  * Whose a thing is: as its own record says, else as the pack says of it or of the amount it was
@@ -169,7 +173,7 @@ export type OwnedWorld = Pick<WorldState, "entities" | "lifecycle">;
  * that character's, as the character is its own. Undefined when nothing says.
  */
 export function ownerOf(
-  { entities }: OwnedWorld,
+  { entities, games }: OwnedWorld,
   policy: OwnershipPolicy | undefined,
   thingId: string,
 ): ThingOwner | undefined {
@@ -179,6 +183,15 @@ export function ownerOf(
   while (thing !== undefined && !passed.has(thing.objectId)) {
     const on = thing.objectId;
     passed.add(on);
+    if (games) {
+      const side =
+        sideHolding(games, "entity", on) ??
+        (thing.partOf ? sideHolding(games, "entity", thing.partOf) : undefined) ??
+        (thing.damage?.piece
+          ? sideHolding(games, "entity", thing.damage.piece.origin ?? thing.damage.piece.from)
+          : undefined);
+      if (side) return { owner: side, by: "pack", on };
+    }
     if (thing.ownership !== undefined) return { ...thing.ownership, on };
     for (const id of [on, thing.partOf]) {
       const owner = id === undefined ? undefined : belongings.get(id);
@@ -186,7 +199,12 @@ export function ownerOf(
     }
     if (hasCharacter(thing)) return { owner: { kind: "character", objectId: on }, by: "kept", on };
     const { heldBy } = thing;
-    if (heldBy?.kind === "character") return { owner: heldBy, by: "kept", on: heldBy.objectId };
+    if (heldBy?.kind === "character")
+      return {
+        owner: sideHolding(games, "entity", heldBy.objectId) ?? heldBy,
+        by: "kept",
+        on: heldBy.objectId,
+      };
     const holder: string | undefined = thing.containment?.containerId;
     thing = holder === undefined ? undefined : findEntity(entities, holder);
   }
@@ -194,24 +212,29 @@ export function ownerOf(
 }
 
 /** The id a deed or a list knows an owner by. */
-export const ownerId = (owner: Owner): string =>
-  owner.kind === "persona"
-    ? owner.personaId
-    : owner.kind === "character"
-      ? owner.objectId
-      : owner.householdId;
+export const ownerId = (owner: EffectiveOwner): string =>
+  owner.kind === "side"
+    ? JSON.stringify([owner.gameId, owner.sideId])
+    : owner.kind === "persona"
+      ? owner.personaId
+      : owner.kind === "character"
+        ? owner.objectId
+        : owner.householdId;
 
-export const sameOwner = (one: Owner | null, other: Owner | null): boolean =>
+export const sameOwner = (one: EffectiveOwner | null, other: EffectiveOwner | null): boolean =>
   one === other ||
   (one !== null && other !== null && one.kind === other.kind && ownerId(one) === ownerId(other));
 
 /** Whether what is `owner`'s is `who`'s too: their own, or their household's. */
 export function owns(
-  { lifecycle }: Pick<WorldState, "lifecycle">,
+  { lifecycle, games }: Pick<WorldState, "lifecycle" | "games">,
   policy: OwnershipPolicy | undefined,
-  owner: Owner,
+  owner: EffectiveOwner,
   who: Holder,
+  actor?: Partial<GamePerson>,
 ): boolean {
+  if (owner.kind === "side")
+    return who.kind === "persona" && onGameSide(games, owner, who.personaId, actor);
   if (owner.kind !== "household") return owner.kind === who.kind && ownerId(owner) === ownerId(who);
   if (who.kind !== "character") return false;
   const { householdId } = owner;
@@ -240,12 +263,14 @@ export function withheldFrom(
   policy: OwnershipPolicy | undefined,
   thingId: string,
   who: Holder | null,
-): (ThingOwner & { readonly owner: Owner }) | undefined {
+  actor?: Partial<GamePerson>,
+): (ThingOwner & { readonly owner: EffectiveOwner }) | undefined {
   const found = ownerOf(state, policy, thingId);
   if (found === undefined || found.owner === null) return undefined;
   const { owner, on } = found;
   if (found.by === "kept" && on === thingId) return undefined;
-  if (who !== null && (owns(state, policy, owner, who) || isAllowed(found, who))) return undefined;
+  if (who !== null && (owns(state, policy, owner, who, actor) || isAllowed(found, who)))
+    return undefined;
   const thing = findEntity(state.entities, thingId)!;
   if (!hasCharacter(thing) && policy?.open?.includes(thing.spaceId)) return undefined;
   return { ...found, owner };
@@ -260,9 +285,10 @@ export function withheldFromDoers(
   policy: OwnershipPolicy | undefined,
   thingId: string,
   doers: readonly Holder[],
+  actor?: Partial<GamePerson>,
 ): ReturnType<typeof withheldFrom> {
-  const [theirs] = doers.flatMap((who) => withheldFrom(state, policy, thingId, who) ?? []);
-  return theirs && !doers.some((who) => owns(state, policy, theirs.owner, who))
+  const [theirs] = doers.flatMap((who) => withheldFrom(state, policy, thingId, who, actor) ?? []);
+  return theirs && !doers.some((who) => owns(state, policy, theirs.owner, who, actor))
     ? theirs
     : undefined;
 }
@@ -301,6 +327,8 @@ export function passTo(
 ): OwnershipPass {
   const term = owner?.kind === "persona" ? claimTerm(policy?.claims, "claim") : undefined;
   const from = ownerOf(state, policy, objectId)?.owner ?? null;
+  if (from?.kind === "side")
+    throw new DomainValidationError("event.from", "a side title cannot be transferred");
   return { objectId, from, owner, by, ...(term && { term }) };
 }
 
@@ -499,6 +527,7 @@ export function passedAlong(
       found?.on === id &&
       found.by !== "kept" &&
       found.owner !== null &&
+      found.owner.kind !== "side" &&
       owns(state, policy, found.owner, from) &&
       !sameOwner(found.owner, to);
     return own ? [passTo(state, policy, id as ObjectId, to, by)] : [];

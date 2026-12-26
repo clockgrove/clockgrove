@@ -54,6 +54,11 @@ A watcher stands at the pack's entry place and perceives what anyone standing th
 do no act and talk to nobody, are not seen, and take no player's place. An owner who watches keeps
 their views. An invitation to play makes either a player.
 
+A play invitation asks `skipQuestion` at entry. Where time moves with play, ask the player whether
+others may skip ahead without them. Pass their boolean `allowSkip` with `visitor.join` (guest
+`enter_world`). Omission leaves their choice alone, initially no permission. They can
+[change it](time-with-play.md#waiting) at any time.
+
 How many may play is the pack's [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitors.md), the
 same in any of its worlds.
 
@@ -62,7 +67,7 @@ Each member may ask for [news](world-news.md) of the world while they are away.
 ## Its clock
 
 Where the pack or the starter says so, [time moves with play](time-with-play.md). Otherwise a new
-world takes the town's clock speed, and runs if the town's does. When nobody has entered or
+world takes the town's clock speed and slowest speed, and runs if the town's does. When nobody has entered or
 acted for an hour its alarm rests, unless a member waits to be told of
 [news](world-news.md#telling-a-storyteller-that-has-gone) its time can bring. Entering, reading it as a visitor, connecting to the scene or acting
 wakes it, and it catches up as any world does after a gap: with the events and state it would have had
@@ -81,3 +86,17 @@ These are set for the town and hold in every world started from it:
 - A town that is [paused or restricted](usage.md#world-modes) is so in its private worlds. One of them
   may also have a mode alone; then what either mode refuses is refused.
 - Moderation terms are copied when a world starts and whenever the town's change.
+
+## Before arrival
+
+When the installed pack has an [opening run](kept-worlds.md), the owner's journal window
+containing `WorldGenesisCreated` includes `opening` beside the events. Each source has the
+same world-specific event ID that characters remember, a time, kernel call and event type.
+Rule effects include the recorded firing's command, rule and trigger. These sources have
+no player journal sequence.
+
+Use that birth command or an opening event ID with Why. The receipt is the private birth's.
+The additional history requires `runtime:world-inspect` and `operator_evidence` alongside
+ordinary scene access. The causal inspector also accepts the source event ID. Character research gets only public Why for the birth, even when the speaker can inspect the opening.
+Flashback, visitor perceptions and guest reads begin at arrival. A visitor can ask a witness in Talk
+under that character's ordinary recall and disclosure policy.

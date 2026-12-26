@@ -1,5 +1,7 @@
 // package-export: *
 
+import { z } from "zod";
+
 export const FACT_WETNESS = ["dry", "damp", "soaked"] as const;
 export const FACT_HEATS = ["frozen", "cold", "warm", "hot", "burning", "charred"] as const;
 export const FACT_POURABLES = ["water", "oil", "grain"] as const;
@@ -74,3 +76,51 @@ export type ElementChange =
       /** A liquid soaks in; grain lies where it fell. */
       readonly soaked: boolean;
     };
+
+/** Compiled at genesis. Only the changing readings travel in interval events. */
+export interface WorldElements extends Elements {
+  readonly integratedAt: bigint;
+  readonly intervalMs: bigint;
+  readonly fire: boolean;
+  readonly fuels: readonly {
+    readonly id: string;
+    readonly material?: ElementClass;
+    readonly capacity?: number;
+    readonly sealed: readonly ("wetness" | "heat" | "contents")[];
+    readonly unburnable: boolean;
+    readonly declared: boolean;
+  }[];
+  readonly covered: readonly string[];
+  readonly water: readonly (readonly [string, string])[];
+}
+
+/** The resolved contact, including the source of heat at the time, never supplied by the player. */
+const operand = z.string().min(1);
+const elementFact = z.strictObject({
+  kind: z.literal("elements"),
+  actor: z.string().startsWith("persona:"),
+  act: z.discriminatedUnion("kind", [
+    z.strictObject({
+      kind: z.literal("pour"),
+      objectId: operand,
+      into: operand.exactOptional(),
+      spaceId: operand,
+    }),
+    z.strictObject({
+      kind: z.literal("hold"),
+      objectId: operand,
+      targetId: operand,
+      lit: z.boolean(),
+    }),
+  ]),
+});
+export type VisitorElementFact = z.infer<typeof elementFact>;
+export function parseVisitorElementFact(value: unknown): VisitorElementFact | undefined {
+  return elementFact.safeParse(value).data;
+}
+
+/** The one possible new flame in a recorded contact. Its resulting heat decides. */
+export function heldToHeat(payload: unknown): string | undefined {
+  const fact = parseVisitorElementFact((payload as { fact?: unknown } | null)?.fact);
+  return fact?.act.kind === "hold" ? fact.act.targetId : undefined;
+}

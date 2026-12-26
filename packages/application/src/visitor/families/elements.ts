@@ -1,0 +1,97 @@
+import { heldToHeat, parseVisitorElementFact } from "@clockgrove/domain";
+import {
+  applyVisitorElementFact,
+  decideVisitorElement,
+  perceiveElements,
+  type VisitorElementAction,
+} from "@clockgrove/kernel";
+import { VISITOR_COMMONS } from "../events.js";
+import { recordFact, replayFact } from "../facts.js";
+import type { VisitorFamily } from "../family.js";
+import { offer, type VisitorOffer } from "../offers.js";
+import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
+import { atRecordedTime } from "../recorded.js";
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    elements: { readonly element: VisitorElementAction };
+  }
+}
+
+export const elementsFamily: VisitorFamily<"elements"> = {
+  id: "elements",
+  commands: [VISITOR_COMMONS],
+  events: [VISITOR_COMMONS],
+  perceived: true,
+  decode({ payload }) {
+    const { action } = payload;
+    if (!holdsOnly(payload, "action") || !isRecord(action)) return;
+    const element = decodeAction<VisitorElementAction>(
+      {
+        pour: "into" in action ? ["objectId", "into"] : ["objectId"],
+        hold: ["objectId", "targetId"],
+      },
+      action,
+      (_, value) => typeof value === "string" && value.length > 0,
+    );
+    return element && joined({ element });
+  },
+  reads: () => ({}),
+  offers({ state, things, act }) {
+    const { elements } = state;
+    if (!elements) return [];
+    const offers: VisitorOffer[] = [];
+    const add = (action: VisitorElementAction, says: string) =>
+      offers.push(offer(action, says, VISITOR_COMMONS, { action }));
+    for (const source of things) {
+      if (!source.held || act.policy.secretElements?.has(source.objectId)) continue;
+      const reading = elements.things[source.objectId];
+      const objectId = source.id;
+      const pour = reading?.amount;
+      const hot = reading?.heat === "burning" || act.senses.burning.includes(source.objectId);
+      if (!pour && !hot) continue;
+      if (pour) add({ kind: "pour", objectId }, `pour the ${source.name} onto the ground`);
+      for (const target of things) {
+        if (target === source) continue;
+        if (pour)
+          add(
+            { kind: "pour", objectId, into: target.id },
+            `pour the ${source.name} onto the ${target.name}`,
+          );
+        if (
+          hot &&
+          elements.things[target.objectId] &&
+          !act.policy.secretElements?.has(target.objectId)
+        )
+          add(
+            { kind: "hold", objectId, targetId: target.id },
+            `hold the ${source.name} to the ${target.name}`,
+          );
+      }
+    }
+    return offers;
+  },
+  run(act, { element }) {
+    const decision = decideVisitorElement(
+      act.behavior.policy,
+      act.policy,
+      act.current,
+      act,
+      element,
+    );
+    return recordFact(act, decision, element.kind === "hold");
+  },
+  recover(event) {
+    const contact = heldToHeat(event.payload);
+    if (!contact) return;
+    const { type, eventId, commandId } = event;
+    return atRecordedTime(event, (state, policy) => {
+      const observed = perceiveElements(state, { type, eventId, commandId, contact }, policy);
+      return [...observed.perceptions, ...observed.episodes];
+    });
+  },
+  replay: {
+    [VISITOR_COMMONS]: (state, payload) =>
+      replayFact(state, payload, parseVisitorElementFact, applyVisitorElementFact),
+  },
+};

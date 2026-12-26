@@ -7,6 +7,7 @@ import {
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
+  bracesAfter,
   createWorldState,
   goneTo,
   type Holder,
@@ -83,6 +84,7 @@ export function publicVisitorInventory(
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
 export interface MobilityPayload extends RecordedActs {
+  readonly bracedAt?: string;
   readonly action: MobilityAction;
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
@@ -122,7 +124,7 @@ export function installedMap(installed: InstalledVisitorPolicy): ReturnType<type
 
 /** Moves what the visitor holds: one thing at hand, or all of it into another space. */
 export function movePossessions(
-  { installed, state, senses, personaId, request, behavior }: VisitorAct,
+  { installed, state, senses, personaId, request, behavior, standingRoles }: VisitorAct,
   { holdings, anchor: spaceId }: Held,
   action: LocalAction | SpaceId,
   /** The exit a crossing takes, whose way a carrying world reads. */
@@ -153,7 +155,13 @@ export function movePossessions(
   const result = decideVisitorMobility(
     policy,
     { state, possessions: holdings.possessions },
-    { spaceId, personaId, senses, roles: inputs.roles, presentPersonas: holdings.presentPersonas },
+    {
+      spaceId,
+      personaId,
+      senses,
+      roles: standingRoles ?? inputs.roles,
+      presentPersonas: holdings.presentPersonas,
+    },
     resolved,
   );
   const evidence = { kind: resolved.kind, objectIds: result.objectIds, versions: result.versions };
@@ -302,11 +310,19 @@ export function refusedMovement(
 }
 
 /** Moves one thing within the visitor's room and records it. */
-export function moveThing(act: VisitorAct, held: Held, action: LocalAction): WorldCommandAppend {
+export function moveThing(
+  act: VisitorAct,
+  held: Held,
+  action: LocalAction,
+  bracedAt?: string,
+): WorldCommandAppend {
   const moved = movePossessions(act, held, action);
   if (!moved.ok) return refusedMovement(moved);
   const acts = actsOfMove({ ...act, after: moved.next }, held, action);
-  const movement = { ...moved, payload: { ...moved.payload, ...acts } };
+  const movement = {
+    ...moved,
+    payload: { ...moved.payload, ...acts, ...(bracedAt !== undefined && { bracedAt }) },
+  };
   const append = act.append(VISITOR_TRANSITION, null, {
     movement,
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
@@ -345,8 +361,7 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
   });
   if (moved.size) throw new PartitionStateIntegrityError("malformed-document");
   return createWorldState({
-    ...state,
-    entities,
+    ...bracesAfter(state, { ...state, entities }),
     revision: state.revision + 1n,
     simulationTime: BigInt(event.simulationTime) as WorldState["simulationTime"],
   });

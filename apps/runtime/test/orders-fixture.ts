@@ -5,7 +5,7 @@ import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtur
 
 type Doc = Record<string, unknown>;
 
-/** The lighthouse with its keeper and its pilot both in the hall, who go where they are sent. */
+/** The lighthouse with its keeper and its pilot both in the hall, who go where they are sent, and players with a notebook. */
 export async function ordersSource() {
   const source = await buildVisitorWorldSource();
   const { manifest, resources } = source;
@@ -18,6 +18,15 @@ export async function ordersSource() {
   const manner = { heeds: ["go", "take"] };
   await rewrite("policies/visitors.json", (policy) => ({
     ...policy,
+    notebook: true,
+    knowHow: [
+      {
+        id: "knots",
+        name: "tying knots",
+        opens: [{ use: "pry", targetId: "beacon.chest" }],
+        readIn: ["beacon.desk"],
+      },
+    ],
     entities: (policy.entities as { id: string }[]).map((entity) =>
       ["beacon.master", "beacon.pilot"].includes(entity.id) ? { ...entity, manner } : entity,
     ),

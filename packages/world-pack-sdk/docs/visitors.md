@@ -142,6 +142,11 @@ nonblank, and extra fields are refused. Guests read the edition through the `gaz
 tool on the world's `/mcp` ([gazette protocol](../../../docs/protocols/gazette.md)).
 Without the field, the edition uses a plain default built from the world's name.
 
+## Notebook
+
+Set `notebook: true` to give each player a [notebook](../../../docs/protocols/notebook.md) that the world fills in
+with what they perceived and who told them what. Omitted or false, players have none.
+
 ## Act lengths and what rouses a player
 
 These matter in a world whose time moves with play
@@ -165,6 +170,21 @@ day. A kind it leaves out keeps the engine's length. `rousing` lists up to 64 ma
 ends a player's wait early, and what they are told. `when` narrows a mark to events whose payload
 holds those values. An act or an event the engine doesn't have is refused, and so is a length for talk,
 [orders](../../kernel/docs/orders.md), sounds, showing, listening, touching, looking closely or a game's acts, which never take time.
+
+### Stepping out
+
+`steppedOutBody` selects what happens to a player’s body while they are away.
+
+- `"live"` (default) keeps the body in play with its current instructions.
+- `"out"` removes the body from its room and ends its instructions. It cannot act, perceive
+  or be targeted. It lets go of lifts and drops things in place unless another body using
+  the same persona still holds them there. It returns to that room empty-handed.
+- `"follow"` follows the other player named at departure through ordinary exits, subject to
+  the follower’s own permissions. If no other player in the room is named, the body stays
+  live. Rousing events leave automatic following in force. Returning ends this order and
+  keeps the room reached.
+
+Stepping out never gives permission to skip time.
 
 ## Darkness and discovery
 
@@ -461,10 +481,16 @@ An optional `games` list declares up to 16 [games](../../domain/docs/games.md). 
 - `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
 - `score` is `{name, points?, carry?}`. Each of `points` is `{id, worth, when}` and is earned once per
   player. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
-- `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?}`. `how` tells
+- `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?, carryover?}`. `how` tells
   players beforehand what would end it, and `says` is what is heard. `result` and `others` are `win`, `loss` or
   `neither`, for the players `when` holds for and for the rest. `who` is `any` (the default) or `all`.
   `world` is `goes-on` (the default) or `stops`, which only a private world obeys.
+- `carryover` on a named ending declares an optional inscription for later private worlds in the
+  same town from the same pack build. For example, `{kind: "writing", space: "gate", maxLength: 80, keep: 3}`
+  designates the listed visitor space `gate` for the three most recent writings from this ending.
+  All four fields are required. Only `writing` is supported. Set `maxLength` to 1–280 Unicode code
+  points and `keep` to 1–5, within the [writing limits](../../../docs/protocols/media-desk.md).
+  The declaration alone publishes nothing. A game can contribute one player's voluntary writing.
 - `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.
 - `givingUp` and `agreeing` are optional `{name, says, result?, others?, world?}` for the endings every game has.
 
@@ -703,6 +729,8 @@ rules, these fields are refused. The game can also say when rain falls, `rain:
 positive, `lasts` at most `every`). Rain takes the prints soft ground keeps.
 
 ### Fastenings
+
+A living world lists `fastenings` directly on the visitor policy. The same fields and rules below apply except that a living lock takes no `word`. Private games also use this list unless they specify their own list under `game`. See [living fastenings](../../kernel/docs/fastenings.md).
 
 An ordinary game can list `fastenings`: what holds a door, a passage, a
 container's lid, or a thing to another thing. The simulator's

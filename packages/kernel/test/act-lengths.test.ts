@@ -25,7 +25,7 @@ describe("an act's length", () => {
   it("is nothing for talk, orders, close looks and a game's acts, and the pack's where it says so", () => {
     const free = VISITOR_ACT_KINDS.filter((kind) => visitorActLength({}, kind) === 0);
     expect(free).toEqual(
-      "answer ask decline detain emote examine game-agree game-give-up game-invite game-join game-start hear join keep leave listen order own-keep own-release plot-release question release reply say show sound touch whisper withdraw"
+      "answer ask decline detain emote examine game-agree game-give-up game-invite game-join game-start hear join keep leave listen order own-keep own-release plot-release question release reply say show sound stand touch whisper withdraw"
         .split(" ")
         .sort(),
     );

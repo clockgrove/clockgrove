@@ -7,7 +7,9 @@ import {
   clockChange,
   createTimelineClockPolicy,
   decodeTimelineClockPolicy,
+  encodeCanonicalNode,
   playedClockPolicy,
+  transitionTimelineClockPolicy,
 } from "../src/index.js";
 import { afterTimedAct } from "../src/world-command/play-time.js";
 
@@ -40,6 +42,17 @@ it("recovers overlapping minutes from each recorded policy", () => {
     7n * minute,
   );
   expect(playedClockPolicy(extended, 10n * minute, "sleep")).not.toHaveProperty("shared");
+  // An owner's control closes the interval and keeps the slowest speed they chose.
+  const owned = { ...extended, slowestSpeedPercent: 50 };
+  expect(decodeTimelineClockPolicy(decodeCanonicalNode(encodeCanonicalNode(owned)))).toEqual(owned);
+  const paused = transitionTimelineClockPolicy(
+    owned,
+    { type: "PauseWorld", schemaVersion: 1 },
+    6n * minute,
+    1n,
+  );
+  expect(paused).toMatchObject({ running: false, slowestSpeedPercent: 50 });
+  expect(paused).not.toHaveProperty("shared");
   expect(elapsed("ab".repeat(6))).toBe(6n * minute);
   expect(elapsed("abcd".repeat(6))).toBe(6n * minute);
   expect(elapsed("a".repeat(60) + "b".repeat(60))).toBe(119n * minute);

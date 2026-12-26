@@ -19,12 +19,20 @@ export interface VisitorReceipt {
   readonly visitorSpaceId: SpaceId;
   readonly revision: string;
   readonly simulationTime: string;
+  readonly nextFreeAt?: string;
   readonly complete: boolean;
+  readonly waitingFor?: readonly string[];
+  readonly allowSkip?: boolean;
+  readonly waited?: Readonly<{
+    simulationTime: string;
+    roused?: Readonly<{ eventId: string; text: string }>;
+  }>;
   readonly eventCount: number;
   readonly stateHash: string;
   /** What a character asked to act answered; a no is a refusal with code `declined`. */
   readonly answer?: VisitorAnswer;
   /** What looking closely at a thing told. */
+  readonly fastening?: "fastened" | "open" | "held" | "forced";
   readonly examined?: VisitorExamined;
 }
 
@@ -94,6 +102,20 @@ function decimal(value: unknown, path: string): string {
   return text;
 }
 
+function decodeWaited(value: unknown): NonNullable<VisitorReceipt["waited"]> {
+  const waited = record(value, "waited");
+  const simulationTime = decimal(waited.simulationTime, "waited.simulationTime");
+  if (waited.roused === undefined) return { simulationTime };
+  const roused = record(waited.roused, "waited.roused");
+  return {
+    simulationTime,
+    roused: {
+      eventId: decodeOpaqueId(roused.eventId, "EventId"),
+      text: string(roused.text, "waited.roused.text"),
+    },
+  };
+}
+
 function decodeAnswer(value: unknown): VisitorAnswer {
   const answer = record(value, "answer");
   const ordered = ORDER_ANSWERS.find((outcome) => outcome === answer.outcome);
@@ -160,15 +182,31 @@ export function decodeVisitorCommandResult(
     (httpStatus === undefined || httpStatus === 200) &&
     typeof value.complete === "boolean"
   ) {
+    if (value.allowSkip !== undefined && typeof value.allowSkip !== "boolean")
+      throw new ContractDecodeError("allowSkip", "expected a boolean");
     return {
       status: "committed",
+      ...(value.allowSkip !== undefined && { allowSkip: value.allowSkip }),
+      ...(value.waitingFor !== undefined && {
+        waitingFor: array(value.waitingFor, "waitingFor", (id) =>
+          decodeOpaqueId(id, "WorldPersonaId"),
+        ),
+      }),
+      ...(value.waited !== undefined && { waited: decodeWaited(value.waited) }),
       commandId,
       visitorSpaceId: decodeOpaqueId(value.visitorSpaceId, "SpaceId"),
       revision: decimal(value.revision, "revision"),
       simulationTime: decimal(value.simulationTime, "simulationTime"),
+      ...(value.nextFreeAt !== undefined && {
+        nextFreeAt: decimal(value.nextFreeAt, "nextFreeAt"),
+      }),
       complete: value.complete,
       eventCount: nonNegativeInteger(value.eventCount, "eventCount"),
       stateHash: string(value.stateHash, "stateHash"),
+      ...((value.fastening === "fastened" ||
+        value.fastening === "open" ||
+        value.fastening === "held" ||
+        value.fastening === "forced") && { fastening: value.fastening }),
       ...(value.answer !== undefined && { answer: decodeAnswer(value.answer) }),
       ...(value.examined !== undefined && { examined: decodeExamined(value.examined) }),
     };
@@ -213,7 +251,12 @@ export type AskedAction =
   | { kind: "use"; toolId: string; targetId: string; use: ObjectUse };
 
 export type VisitorAction =
-  | { kind: "join" }
+  | { kind: "fasten" | "unfasten"; target: string }
+  | { kind: "force"; target: string; toolId?: string }
+  | { kind: "brace"; objectId: string; exit: string }
+  | { kind: "join"; allowSkip?: boolean }
+  | { kind: "wait"; allowSkip: boolean }
+  | { kind: "wait"; minutes?: number; until?: string }
   | { kind: "move"; exit: string }
   /** Looks closely at a thing, by the id or name a look gives it. */
   | { kind: "examine"; target: string }
@@ -251,6 +294,10 @@ export type VisitorAction =
 
 /** The acts that name the partition revision they were decided on. */
 const REVISED: ReadonlySet<VisitorAction["kind"]> = new Set([
+  "fasten",
+  "unfasten",
+  "force",
+  "brace",
   "move",
   "use",
   "mobility",
