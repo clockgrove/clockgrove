@@ -202,6 +202,7 @@ export function withGames(
   mayStop: boolean,
   perception: WorldCommandPerceptions | undefined,
   began: SimTimeMs,
+  wallTime?: () => bigint,
 ): WorldCommandAppend {
   // The state an act left, and a claim made of it, are handed over for its games alone.
   const { after, tried, ...act } = append;
@@ -241,12 +242,18 @@ export function withGames(
     const holder = thing(id)?.heldBy;
     return holder?.kind === "persona" && holder.personaId === personaId;
   };
+  const { principalId, worldMembershipId, personaId } = request.command.attribution;
   const settled = settleGames(
     policy.games,
     (live ? live.head : after!.state).games,
     { time, thing, visitors, holds, ...(tried && { tried: tried.fact }) },
     {
       from,
+      ...(principalId &&
+        worldMembershipId &&
+        personaId && {
+          actor: personOf({ principalId, worldMembershipId, personaId }),
+        }),
       ...(arrived !== undefined && {
         arrived: {
           person: arrived,
@@ -266,7 +273,7 @@ export function withGames(
 
   const { command, route } = request;
   if (route === undefined) throw new TypeError("a world command always has a route");
-  const { principalId } = command.attribution;
+
   const added: JournalEventDraft[] = [];
   const add = (type: string, payload: object, policyVersions: Record<string, string> = {}) =>
     added.push({
@@ -310,6 +317,7 @@ export function withGames(
           { type: "PauseWorld", schemaVersion: 1 },
           time,
           running.wallAnchor,
+          wallTime?.(),
         )
       : undefined;
   if (clockPolicy)

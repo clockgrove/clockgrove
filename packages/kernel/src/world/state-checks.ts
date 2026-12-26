@@ -15,6 +15,7 @@ import {
   wellbeingDisagreement,
   worldProcessDisagreement,
 } from "@clockgrove/domain";
+import { PIECE_ARCHETYPE } from "../breakage.js";
 import { isBroughtArchetype } from "../brought.js";
 import { canonicalSerialize } from "../canonical.js";
 import type { RegistrationResult } from "../execute/refusal.js";
@@ -307,7 +308,8 @@ export function registerWorldChecks(
         const index = state.entities.findIndex(
           (entity) =>
             !input.pack.pack.archetypes.includes(entity.archetypeId) &&
-            !isBroughtArchetype(entity.archetypeId),
+            !isBroughtArchetype(entity.archetypeId) &&
+            !(entity.archetypeId === PIECE_ARCHETYPE && entity.damage?.piece),
         );
         return index < 0 ? undefined : `state.entities[${index}].archetypeId`;
       },

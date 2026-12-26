@@ -35,7 +35,7 @@ export function* actions(
 ): Generator<GameAction> {
   const room = policy.spaces.find(({ id }) => id === snapshot.spaceId)!;
   for (const { name } of room.exits) yield { kind: "move", exit: name };
-  const fastenings = policy.game?.fastenings ?? [];
+  const fastenings = policy.game?.fastenings ?? policy.fastenings ?? [];
   // Each way past a fastening: its key or by hand, its word, force bare-handed and with each
   // carried prying tool; and fastening it again, by the same. The game refuses those that do not apply.
   function* past(target: string, at: Parameters<typeof fasteningOn>[2]): Generator<GameAction> {
@@ -333,7 +333,7 @@ export function explore(
 
   const normal = sensesKey(policy).all;
   const declared = new Set(policy.entities.map(({ id }) => id));
-  const fastenings = policy.game?.fastenings ?? [];
+  const fastenings = policy.game?.fastenings ?? policy.fastenings ?? [];
   function facts({ spaceId, state, possessions, latches = {}, braces = [] }: Snapshot) {
     const held = new Set(possessions.map(({ objectId }) => objectId as string));
     return [

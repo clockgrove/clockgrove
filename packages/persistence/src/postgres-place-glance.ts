@@ -4,6 +4,7 @@ import {
   type LockedPartitionState,
   type PlaceSeeds,
   type RuntimeAuthorizationScope,
+  type TimelineClockPolicy,
   type VisitorLooker,
   type VisitorView,
   visitorView,
@@ -23,6 +24,8 @@ export interface PlaceGlance {
   /** The visitor who looks, at that head. */
   readonly view: VisitorView;
   readonly brought: Brought;
+  /** The clock policy the place runs by, its own pace with it. */
+  readonly clockPolicy: TimelineClockPolicy | undefined;
 }
 
 /** The things a look reads, by where its visitor is and what burns when it is taken. */
@@ -45,7 +48,10 @@ export interface GlancedPlace {
 
 export function glanceAt(
   live: Pick<LivePartition, "glance" | "visitors">,
-  at: Pick<PlaceGlance, "headSequence" | "revision" | "packContentHash" | "brought">,
+  at: Pick<
+    PlaceGlance,
+    "headSequence" | "revision" | "packContentHash" | "clockPolicy" | "brought"
+  >,
   visitor: VisitorLooker,
   seeds: LookSeeds,
 ): PlaceGlance | undefined {
@@ -73,7 +79,7 @@ export class LookedPlace implements GlancedPlace {
     scope: RuntimeAuthorizationScope,
     private readonly read: Pick<
       HydratedWorldOwner,
-      "coveredHeadSequence" | "revision" | "packContentHash" | "document"
+      "coveredHeadSequence" | "revision" | "packContentHash" | "document" | "clockPolicy"
     >,
     private readonly brought: Brought,
   ) {
@@ -87,9 +93,15 @@ export class LookedPlace implements GlancedPlace {
     seeds: LookSeeds,
   ): PlaceGlance | undefined {
     if (keyOf(scope) !== this.#key) return undefined;
-    const { coveredHeadSequence, revision, packContentHash } = this.read;
+    const { coveredHeadSequence, revision, packContentHash, clockPolicy } = this.read;
     const { brought } = this;
-    const at = { headSequence: coveredHeadSequence, revision, packContentHash, brought };
+    const at = {
+      headSequence: coveredHeadSequence,
+      revision,
+      packContentHash,
+      clockPolicy,
+      brought,
+    };
     return glanceAt(this.#state, at, visitor, seeds);
   }
 

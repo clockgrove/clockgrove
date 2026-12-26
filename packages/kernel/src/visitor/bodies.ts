@@ -3,6 +3,7 @@ import {
   createWorldState,
   DomainValidationError,
   type Holder,
+  sha256Hex,
   type VisitorBody,
   type VisitorIdentity,
   visitorKey,
@@ -11,12 +12,15 @@ import {
   withoutLiftsOf,
 } from "@clockgrove/domain";
 import { isBroughtArchetype } from "../brought.js";
+import { canonicalBytes } from "../canonical.js";
 import {
+  emptyVisitorSenses,
   placeAfter,
   placeBefore,
   type VisitorSenses,
   type VisitorTransition,
 } from "./knowledge.js";
+import type { VisitorMap } from "./map.js";
 import type { Possession } from "./possessions.js";
 
 /**
@@ -95,6 +99,7 @@ export function sensesOf(
   visitor: VisitorIdentity | undefined,
 ): VisitorSenses {
   const body = visitor && visitors.body(visitor);
+  if (body?.steppedOut?.mode === "out") return emptyVisitorSenses;
   return {
     burning: visitors.burning(),
     discoveries: (body?.discoveries ?? []).map((objectId) => ({
@@ -193,10 +198,88 @@ export function placeBody(
     ...(tiredUntil !== undefined && { tiredUntil }),
     spaceId: placeAfter(transition),
     placedBy,
+    ...(body?.steppedOut && transition.kind === "moved" && { steppedOut: body.steppedOut }),
     ...(body?.standing && transition.kind !== "left" && { standing: body.standing }),
     turn: turn > last ? turn : last + 1,
     discoveries,
     crossings: gone ? crossings : [...crossings, way],
+  });
+}
+
+/** Keep a follow order bound to one player without publishing their membership. */
+// package-export
+export function followBinding(visitor: VisitorIdentity): string {
+  return `sha256:${sha256Hex(canonicalBytes(visitorKey(visitor)))}`;
+}
+
+/** Apply a recorded departure without changing the event that proves membership. */
+// package-export
+export function stepOutBody(
+  state: WorldState,
+  visitor: VisitorIdentity,
+  cause: EventId,
+  policy: Pick<VisitorMap, "steppedOutBody">,
+  leader?: VisitorIdentity,
+): WorldState {
+  const body = bodyIn(state, visitor);
+  if (!body.spaceId || body.steppedOut)
+    throw new DomainValidationError("state.visitors", "visitor cannot step out");
+  const mode = policy.steppedOutBody ?? "live";
+  const steppedOut = { mode, cause };
+  if (mode === "live") return withBody(state, { ...body, steppedOut });
+  if (mode === "follow") {
+    if (
+      !leader ||
+      visitorKey(leader) === visitorKey(body) ||
+      visitorsOf(state).body(leader)?.spaceId !== body.spaceId
+    )
+      return withBody(state, { ...body, steppedOut: { mode: "live", cause } });
+    return withBody(state, {
+      ...body,
+      steppedOut,
+      standing: {
+        cause,
+        instruction: { kind: "follow", personaId: leader.personaId },
+        leader: followBinding(leader),
+      },
+    });
+  }
+  const { standing: _, ...rest } = body;
+  const others = visitorsOf(state)
+    .using(body.personaId)
+    .filter((other) => other !== body);
+  const person: Holder = { kind: "persona", personaId: body.personaId };
+  const released = withoutLiftsOf(state, { person, others });
+  // Holdings belong to a persona. A second body in the same room can still hold them.
+  const entities = released.entities.map((thing) => {
+    if (
+      thing.heldBy?.kind !== "persona" ||
+      thing.heldBy.personaId !== body.personaId ||
+      others.some((other) => other.spaceId === thing.spaceId)
+    )
+      return thing;
+    const { heldBy: _, ...dropped } = thing;
+    return dropped;
+  });
+  return withBody(
+    { ...released, entities },
+    {
+      ...rest,
+      spaceId: null,
+      steppedOut: { ...steppedOut, returnTo: body.spaceId },
+    },
+  );
+}
+
+/** Restore the saved room or stay where play took the body. Never reclaim dropped things. */
+// package-export
+export function returnBody(state: WorldState, visitor: VisitorIdentity): WorldState {
+  const { steppedOut, standing, ...body } = bodyIn(state, visitor);
+  if (!steppedOut) return state;
+  return withBody(state, {
+    ...body,
+    spaceId: steppedOut.returnTo ?? body.spaceId,
+    ...(standing && standing.cause !== steppedOut.cause && { standing }),
   });
 }
 
@@ -252,6 +335,12 @@ export function recordHolder(
   objectId: ObjectId,
   holder: Holder | null,
 ): WorldState {
+  const facts = state.fastenings;
+  if (facts?.braces.some((b) => b.objectId === objectId))
+    state = {
+      ...state,
+      fastenings: { ...facts, braces: facts.braces.filter((b) => b.objectId !== objectId) },
+    };
   return withThing(state, objectId, ({ heldBy: _, ...thing }) =>
     holder === null ? thing : { ...thing, heldBy: holder },
   );
