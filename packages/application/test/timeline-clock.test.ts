@@ -74,6 +74,16 @@ describe("the clock of a world of many places", () => {
     expect(followedClockPolicy(resumed, first, 100n)).not.toHaveProperty("pace");
   });
 
+  it("leaves whoever a place's players keep busy to that place", () => {
+    const busy = (personaId: string) => ({
+      shared: { start: 100n, busy: [{ personaId, until: 700n }] },
+    });
+    const here = { ...resumed, ...busy("miller") } as typeof resumed;
+    const world = { ...paused, ...busy("ferryman") } as typeof resumed;
+    expect(followedClockPolicy(here, world, 100n).shared).toEqual(here.shared);
+    expect(followedClockPolicy(resumed, world, 100n)).not.toHaveProperty("shared");
+  });
+
   it("tells every other place of the world's clock, and none of a place's own time", () => {
     const places = ["quay", "beach", "loft"].map((id) => ({ placeId: id, spaces: [id] }));
     const told = (spaceId: string, reason: string) =>

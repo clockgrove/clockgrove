@@ -20,10 +20,13 @@ import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldProvisioningStore,
 } from "@clockgrove/persistence";
+import { previewSeedProjection, seedGenesis } from "@clockgrove/simulator";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { recordOpening } from "../../../packages/simulator/src/opening-run.js";
 import { loadPack, WORLDS_ROOT } from "../../../packages/simulator/test/conformance/pack-source.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { deliverPlaceMessages, readPlaceMessages } from "../src/place-messages.js";
+import { seedProvisioningBirth } from "../src/provisioning-birth.js";
 import type { RuntimeScope } from "../src/types.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import {
@@ -31,6 +34,7 @@ import {
   commandRequest,
   type PackSource,
   type ProvisionedPartition,
+  packArtifact,
   packWorld,
   type truthOf,
 } from "./world-fixture.js";
@@ -54,12 +58,15 @@ export async function placesSource({
   declared = true,
   perceive = false,
   change = (own) => own,
+  openingMs,
 }: {
   readonly places: number;
   readonly declared?: boolean;
   readonly perceive?: boolean;
   /** Declares other places than one to each room. */
   readonly change?: (places: readonly PlaceDeclaration[]) => readonly PlaceDeclaration[];
+  /** How long the world runs before anyone arrives. */
+  readonly openingMs?: bigint;
 }): Promise<PackSource> {
   const { source } = await loadPack(`${WORLDS_ROOT}/fixture`);
   const { manifest, resources } = source;
@@ -150,6 +157,7 @@ export async function placesSource({
   Object.assign(manifest, {
     id: "clockgrove.places-world",
     version: "1.0.0",
+    ...(openingMs !== undefined && { openingRun: { durationMs: openingMs } }),
     spaces: await all(indexes, (index) =>
       write(room(index), `spaces/${room(index)}.json`, space(room(index))),
     ),
@@ -203,6 +211,24 @@ export async function placesWorld(options: Parameters<typeof placesSource>[0]) {
   });
   if (world.behavior === null) throw new Error("the pack has a behavior policy");
   return { ...world, behavior: world.behavior };
+}
+
+/** The pack as a world with its opening recorded, as a build of it records one. */
+export async function withOpening(source: PackSource) {
+  const ports = { sha256: sha256Hex };
+  const manifest = source.manifest as { expectedSeedProjectionHash: string };
+  const preview = await previewSeedProjection(source, ports);
+  if (!preview.ok) throw new Error(preview.error.message);
+  manifest.expectedSeedProjectionHash = preview.value.actual;
+  const { artifact } = await packArtifact(source);
+  const seeded = await seedGenesis({ artifact, source }, ports);
+  if (!seeded.ok) throw new Error(seeded.error.message);
+  const opening = await recordOpening(source, seeded.value, ports);
+  if (!opening.ok) throw new Error(`${opening.error.code}: ${opening.error.message}`);
+  const opened = { ...source, openingBytes: opening.value };
+  const born = await seedProvisioningBirth(artifact, opened);
+  if (!born.ok) throw new Error(born.refusal.message);
+  return { source: opened, artifact, birth: born.birth };
 }
 
 /** The places of a provisioned world, each run by an owner of its own over one connection. */

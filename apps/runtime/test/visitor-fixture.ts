@@ -37,6 +37,7 @@ type VisitorVariant =
   | "dark"
   | "carried-hum"
   | "dark-carrying"
+  | "dark-notebook"
   | "media"
   | "pebble-day"
   | "pebble-dark"
@@ -104,7 +105,8 @@ export async function comeInAmounts(
 /** Share the installed policy between direct journal and native Worker journeys. */
 export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
   const carrying = asked === "dark-carrying";
-  const variant = carrying ? "dark" : asked;
+  const noted = asked === "dark-notebook";
+  const variant = carrying || noted ? "dark" : asked;
   const source = await buildVisitorWorldSource(
     variant === "sight" || variant === "sound" || variant === "planted",
   );
@@ -227,6 +229,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
     const bytes = encodeResource({
       ...visitors,
       ...(carrying && { carrying }),
+      ...(noted && { notebook: true }),
       ...((dark || variant === "pebble-dark") && {
         spaces: visitors.spaces.map((space) =>
           space.id === "beacon.hall"

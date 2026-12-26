@@ -20,6 +20,7 @@ import type { HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
 import { cancelSchedule, upsertSchedule } from "../scheduler.js";
 import { liftingPersonas, type Scope } from "../scopes.js";
+import { fasteningCondition } from "../visitor/fastenings.js";
 import { waterAt, worldContinuousAt } from "./continuous.js";
 import { thingsInWorld } from "./executing.js";
 import type { WorldCommandRegistry, WorldContext, WorldHandlerExtra } from "./input.js";
@@ -111,6 +112,19 @@ export function departTo(
   if (!goesAsOne(state, moving)) return refuse("payload.toSpaceId");
   const held = heldInPlace(policy, state, moving);
   if (held !== undefined) return refuse("payload.objectId", `place.held-by-${held}`);
+  const fastenings = (input.passages?.fastenings ?? []).flatMap(({ on, ...item }) =>
+    "entityId" in on ? [{ ...item, on }] : [],
+  );
+  // What is tied to a thing that stays, stays with it.
+  if (
+    fastenings.some(
+      (item) =>
+        item.to !== undefined &&
+        moving.has(item.on.entityId) !== moving.has(item.to) &&
+        fasteningCondition(state.fastenings ?? {}, item) === "fastened",
+    )
+  )
+    return refuse("payload.objectId", "place.held-by-fastening");
   const traveller = findThing(state, objectId)!;
   const changes = settleLeaving(
     context,
@@ -150,6 +164,7 @@ export function departTo(
         context.workingState(),
         moving,
         theirs.map(({ payload, dueAt }) => ({ objectId: payload.objectId, dueAt })),
+        fastenings.filter(({ on }) => moving.has(on.entityId)).map(({ id }) => id),
       ),
     },
   });

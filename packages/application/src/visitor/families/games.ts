@@ -1,5 +1,11 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { applyGameFact, type GameFact, gameFactOf, personOf } from "@clockgrove/domain";
+import {
+  applyGameFact,
+  type GameFact,
+  gameActFields,
+  gameFactOf,
+  personOf,
+} from "@clockgrove/domain";
 import {
   decideGame,
   type GameAction,
@@ -21,6 +27,7 @@ declare module "../family.js" {
 }
 
 const GAME_ACTION_FIELDS: Readonly<Record<GameAction["kind"], readonly string[]>> = {
+  ...gameActFields,
   "game-start": ["game"],
   "game-invite": ["gameId", "personaId"],
   "game-join": ["gameId"],
@@ -50,7 +57,13 @@ export const gamesFamily: VisitorFamily<"games"> = {
   decode({ payload }) {
     if (!holdsOnly(payload, "action")) return undefined;
     const commons = decodeAction<GameAction>(
-      GAME_ACTION_FIELDS,
+      isRecord(payload.action) && "sideId" in payload.action
+        ? {
+            ...GAME_ACTION_FIELDS,
+            "game-start": ["game", "sideId"],
+            "game-invite": ["gameId", "personaId", "sideId"],
+          }
+        : GAME_ACTION_FIELDS,
       payload.action,
       (_field, value) => typeof value === "string",
     );

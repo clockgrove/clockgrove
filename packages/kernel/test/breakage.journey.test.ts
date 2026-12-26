@@ -5,17 +5,21 @@
 
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  applyGameFact,
   changeAmounts,
   createWorldState,
   findEntity,
+  ownerOf,
   tendedClaims,
   WORLD_MAX_THINGS,
   type WorldState,
+  withheldFrom,
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { perceptionPolicyOf } from "../src/cognition/perceptions.js";
 import { type DamageAct, decideDamage, perceiveDamage } from "../src/visitor/damage.js";
 import { withDamage } from "../src/visitor/damage-matter.js";
+import { decideVisitorOwning } from "../src/visitor/families/owning.js";
 import { visitorFact } from "../src/visitor/loads.js";
 import type { InstalledMap, MobilityState } from "../src/visitor/possessions.js";
 import { checkWorldInvariants, executeWorldKernel } from "../src/world.js";
@@ -473,4 +477,71 @@ it("keeps a declared food holder through breakage and repair attempts", async ()
   expect(
     decide(live, { kind: "mend", targetId: chair, materialId: post, toolId: hammer }, "mend"),
   ).toMatchObject({ ok: false, code: "ecology-bound" });
+});
+
+it("keeps a personal claim tendable and side title effective on broken pieces", async () => {
+  const {
+    partition: { state },
+  } = await spatialFixture([
+    mover(hammer, [0n, 0n], loose),
+    mover(post, [1n, 0n], {
+      ...loose,
+      damage: { cause: "crack", step: "cracked" },
+      ownership: { owner, by: "claim", since: 0n as WorldState["simulationTime"] },
+    }),
+  ]);
+  const games = applyGameFact(
+    undefined,
+    {
+      action: "game-start",
+      gameId: "g",
+      game: "game",
+      begins: true,
+      sides: [
+        { id: "a", name: "A", capacity: 1, holds: { things: [post] }, onAbandon: { kind: "hold" } },
+      ],
+      players: [{ principalId: "p", worldMembershipId: "m", personaId, sideId: "a" }],
+    },
+    state.simulationTime,
+  );
+  const lapse = { afterMs: 1000, warnMs: 100, tending: ["keep"] } as const;
+  const claims = tendedClaims(
+    undefined,
+    {
+      place: "thing",
+      id: post,
+      tendedBy: owner.personaId,
+      tendedAt: state.simulationTime,
+      act: "claim",
+    },
+    { afterMs: lapse.afterMs, warnMs: lapse.warnMs, standing: "stays" },
+  );
+  const live = {
+    state: createWorldState({ ...state, games, claims }),
+    possessions: [{ objectId: hammer, holder }],
+  };
+  const keep = (who: WorldPersonaId) =>
+    decideVisitorOwning(
+      { schemaVersion: 1, claims: { standing: "stays", lapse } },
+      policy,
+      live,
+      { ...visitor, personaId: who },
+      { kind: "own-keep", objectId: post },
+    );
+  expect(keep(owner.personaId)).toMatchObject({ ok: true, fact: { action: "own-keep" } });
+  expect(keep(personaId)).toMatchObject({ ok: false, code: "not-yours" });
+  const broken = decide(live, hit(post), "broken");
+  if (!broken.ok) throw new Error(broken.reason);
+  const after = createWorldState(broken.state);
+  const pieces = after.entities.filter((one) => one.damage?.piece);
+  expect(pieces.length).toBeGreaterThan(1);
+  for (const { objectId } of pieces) {
+    expect(withheldFrom(after, undefined, objectId, owner)?.owner).toEqual({
+      kind: "side",
+      gameId: "g",
+      sideId: "a",
+    });
+    expect(withheldFrom(after, undefined, objectId, holder)).toBeUndefined();
+    expect(ownerOf({ entities: after.entities }, undefined, objectId)?.owner).toEqual(owner);
+  }
 });

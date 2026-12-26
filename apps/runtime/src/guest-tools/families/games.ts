@@ -1,3 +1,4 @@
+import { gameActFields } from "@clockgrove/domain";
 import type { GuestFamily } from "../family.js";
 
 declare module "../family.js" {
@@ -11,13 +12,16 @@ export const gamesGuestFamily: GuestFamily<"games"> = {
   commons: {
     order: 50,
     actions: {
-      "game-start": { fields: ["game"] },
-      "game-invite": { fields: ["gameId", "personaId"] },
+      ...Object.fromEntries(
+        Object.entries(gameActFields).map(([kind, fields]) => [kind, { fields }]),
+      ),
+      "game-start": { fields: ["game"], optional: ["sideId"] },
+      "game-invite": { fields: ["gameId", "personaId"], optional: ["sideId"] },
       "game-join": { fields: ["gameId"] },
       "game-give-up": { fields: ["gameId"] },
       "game-agree": { fields: ["gameId"] },
     },
     description:
-      "; or play a game (`shared_games` lists them): start one (`game`), invite someone here to it (`gameId`, `personaId`), join one you were invited to, give it up, or agree to stop, which ends it once everyone playing has agreed",
+      "; or play a game (`shared_games` lists them): start one (`game`), invite someone here to it (`gameId`, `personaId`), choose a side for either with optional `sideId`, join one you were invited to, give it up, or agree to stop, which ends it once everyone playing has agreed",
   },
 };

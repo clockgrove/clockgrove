@@ -19,6 +19,7 @@ export interface VisitorReceipt {
   readonly visitorSpaceId: SpaceId;
   readonly revision: string;
   readonly simulationTime: string;
+  readonly nextFreeAt?: string;
   readonly complete: boolean;
   readonly waitingFor?: readonly string[];
   readonly allowSkip?: boolean;
@@ -31,6 +32,7 @@ export interface VisitorReceipt {
   /** What a character asked to act answered; a no is a refusal with code `declined`. */
   readonly answer?: VisitorAnswer;
   /** What looking closely at a thing told. */
+  readonly fastening?: "fastened" | "open" | "held" | "forced";
   readonly examined?: VisitorExamined;
 }
 
@@ -195,9 +197,16 @@ export function decodeVisitorCommandResult(
       visitorSpaceId: decodeOpaqueId(value.visitorSpaceId, "SpaceId"),
       revision: decimal(value.revision, "revision"),
       simulationTime: decimal(value.simulationTime, "simulationTime"),
+      ...(value.nextFreeAt !== undefined && {
+        nextFreeAt: decimal(value.nextFreeAt, "nextFreeAt"),
+      }),
       complete: value.complete,
       eventCount: nonNegativeInteger(value.eventCount, "eventCount"),
       stateHash: string(value.stateHash, "stateHash"),
+      ...((value.fastening === "fastened" ||
+        value.fastening === "open" ||
+        value.fastening === "held" ||
+        value.fastening === "forced") && { fastening: value.fastening }),
       ...(value.answer !== undefined && { answer: decodeAnswer(value.answer) }),
       ...(value.examined !== undefined && { examined: decodeExamined(value.examined) }),
     };
@@ -242,6 +251,9 @@ export type AskedAction =
   | { kind: "use"; toolId: string; targetId: string; use: ObjectUse };
 
 export type VisitorAction =
+  | { kind: "fasten" | "unfasten"; target: string }
+  | { kind: "force"; target: string; toolId?: string }
+  | { kind: "brace"; objectId: string; exit: string }
   | { kind: "join"; allowSkip?: boolean }
   | { kind: "wait"; allowSkip: boolean }
   | { kind: "wait"; minutes?: number; until?: string }
@@ -282,6 +294,10 @@ export type VisitorAction =
 
 /** The acts that name the partition revision they were decided on. */
 const REVISED: ReadonlySet<VisitorAction["kind"]> = new Set([
+  "fasten",
+  "unfasten",
+  "force",
+  "brace",
   "move",
   "use",
   "mobility",

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 11.5
+// test-seconds: 24
 // test-claim: Composes exact human approvals with real actor waits, single dispatch, revocation and
 //   operator safe retries
 // test-reason: Measured 11.5 s locally, over or within reach of tier 0's 15 s on CI's slower
@@ -26,9 +26,9 @@ import { TurnFibers } from "../src/actor-agent.js";
 import { composeResearch, type ResearchConfiguration } from "../src/research.js";
 import { connect, type DatabaseFixture } from "./world-fixture.js";
 
-it("composes exact human approvals with real actor waits, single dispatch, revocation and operator safe retries", () =>
+it.concurrent("composes exact human approvals with real actor waits, single dispatch, revocation and operator safe retries", () =>
   declaredWrite("timeline-a"));
-it("records a declared external write on a preview with stable retries and no approval or dispatch", () =>
+it.concurrent("records a declared external write on a preview with stable retries and no approval or dispatch", () =>
   declaredWrite("branch-a"));
 
 async function declaredWrite(timelineId: "timeline-a" | "branch-a") {

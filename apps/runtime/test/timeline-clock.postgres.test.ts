@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 10.6
+// test-seconds: 17.2
 // test-claim: Clock controls commit, fence stale work and reconstruct the policy from the Journal
 // test-reason: Measured 15.9 s locally, over or within reach of tier 0's 15 s on CI's slower
 //   runners, so it runs after each merge to main.
@@ -425,7 +425,6 @@ describe("journal-backed native timeline clock", () => {
       await withNativeWorldOwner(async (owner) => {
         const { world, sql } = owner;
         const wall0 = BigInt(Date.now());
-        await owner.reset();
         await configureAutonomousOwner(owner, wall0, 4, false);
         const control = (id: string, type: string, payload: unknown) =>
           owner.submit({ ...advanceCommand(world, id, 0n, null), type, payload });

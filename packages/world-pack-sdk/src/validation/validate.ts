@@ -1303,6 +1303,34 @@ export async function validateWorldPackSource(
   const behaviorPolicy = behaviors[0]
     ? deepFreeze(withResourcePerception(behaviors[0], perceptionPolicy))
     : null;
+  if (visitorPolicy?.playerNeeds && !behaviorPolicy?.wellbeing)
+    fail("INVALID_POLICY", `${visitorPolicyLoc}.playerNeeds`, "player needs require wellbeing");
+  if (visitorPolicy?.waters) {
+    const path = visitorPolicyLoc + ".waters";
+    if (!behaviorPolicy) fail("INVALID_POLICY", path, "water levels require a behavior policy");
+    const standing = new Set(
+      facts.filter(({ fact }) => fact === "water").map(({ subject }) => subject),
+    );
+    visitorPolicy.waters.forEach(({ spaceId }, i) => {
+      if (standing.has(spaceId))
+        fail("INVALID_POLICY", `${path}[${i}].spaceId`, "this place already has a water fact");
+    });
+  }
+  const placeOf = (spaceId: string) =>
+    behaviorPolicy?.places?.find((place) => place.spaces.includes(spaceId));
+  // Each place keeps its own record, so a door between two would be shut in one and open in the other.
+  visitorPolicy?.fastenings?.forEach(({ on }, i) => {
+    if (!("spaceId" in on)) return;
+    const { to } = visitorPolicy!.spaces
+      .find(({ id }) => id === on.spaceId)!
+      .exits.find(({ name }) => name === on.exit)!;
+    if (placeOf(on.spaceId) !== placeOf(to))
+      fail(
+        "INVALID_POLICY",
+        `${visitorPolicyLoc}.fastenings[${i}].on`,
+        "a way between two places cannot be fastened",
+      );
+  });
   const [clockPolicy] = clocks;
   if (clockPolicy === undefined)
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");

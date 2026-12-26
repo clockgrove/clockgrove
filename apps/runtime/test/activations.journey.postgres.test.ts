@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 22.3
+// test-seconds: 20
 // test-claim: Causal and heartbeat wakes coalesce, no-ops are suppressed, budgets defer and an
 //   alarm turn recovers
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
@@ -44,7 +44,7 @@ it.skipIf(isNativeWorldOwnerChild())(
   180_000,
 );
 
-it.skipIf(!isNativeWorldOwnerChild())(
+it.skipIf(!isNativeWorldOwnerChild()).concurrent(
   "coalesces causal and heartbeat wakes, suppresses no-ops, defers budgets and recovers an alarm turn",
   async () => {
     await withNativeWorldOwner(async (owner) => {
@@ -745,7 +745,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
   90_000,
 );
 
-it.skipIf(!isNativeWorldOwnerChild())(
+it.skipIf(!isNativeWorldOwnerChild()).concurrent(
   "answers 403 to a policy-only configure from a member without the operator grant",
   async () => {
     await withNativeWorldOwner(async (owner) => {

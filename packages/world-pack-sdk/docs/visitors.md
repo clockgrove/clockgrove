@@ -100,9 +100,9 @@ Set `sharedGuests: true` to let [guests](../../../docs/world-and-play.md#player)
 `/mcp` ([guest shared play](../../../docs/protocols/mcp/guest-shared-play.md)). Omitted or false,
 guests play only private games.
 
-A guest's token grants no media. Optional `guestMedia` lists the kinds the world's owner grants every
-guest of the shared space, each at most once and within `allowedMedia`, which it never widens. They
-spend from the owner's media budget. Absent, guests get words alone.
+Optional `guestMedia` grants guests distinct kinds within `allowedMedia`, charged to the owner's budget.
+It applies to [private games](../../../docs/protocols/private-games/media.md) even without `sharedGuests`.
+Without `guestMedia`, guests get words alone.
 
 ```json
 "guestMedia": ["ambient_sound", "voice"]
@@ -141,6 +141,11 @@ and gives it a masthead line (`masthead`, at most 200 characters). Both must be
 nonblank, and extra fields are refused. Guests read the edition through the `gazette`
 tool on the world's `/mcp` ([gazette protocol](../../../docs/protocols/gazette.md)).
 Without the field, the edition uses a plain default built from the world's name.
+
+## Notebook
+
+Set `notebook: true` to give each player a [notebook](../../../docs/protocols/notebook.md) that the world fills in
+with what they perceived and who told them what. Omitted or false, players have none.
 
 ## Act lengths and what rouses a player
 
@@ -473,10 +478,16 @@ An optional `games` list declares up to 16 [games](../../domain/docs/games.md). 
 - `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
 - `score` is `{name, points?, carry?}`. Each of `points` is `{id, worth, when}` and is earned once per
   player. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
-- `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?}`. `how` tells
+- `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?, carryover?}`. `how` tells
   players beforehand what would end it, and `says` is what is heard. `result` and `others` are `win`, `loss` or
   `neither`, for the players `when` holds for and for the rest. `who` is `any` (the default) or `all`.
   `world` is `goes-on` (the default) or `stops`, which only a private world obeys.
+- `carryover` on a named ending declares an optional inscription for later private worlds in the
+  same town from the same pack build. For example, `{kind: "writing", space: "gate", maxLength: 80, keep: 3}`
+  designates the listed visitor space `gate` for the three most recent writings from this ending.
+  All four fields are required. Only `writing` is supported. Set `maxLength` to 1–280 Unicode code
+  points and `keep` to 1–5, within the [writing limits](../../../docs/protocols/media-desk.md).
+  The declaration alone publishes nothing. A game can contribute one player's voluntary writing.
 - `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.
 - `givingUp` and `agreeing` are optional `{name, says, result?, others?, world?}` for the endings every game has.
 
@@ -500,7 +511,7 @@ A condition, at most 128 in a game, is one of:
 
 Each of `tests` is `{id, act, does, good, fair, poor}`, as in a single-player game's
 [tests of skill](#tests-of-skill), and each result is `{happens, words}`: that is all
-[a claim](../../domain/docs/games.md#tests-of-skill) can cause, with the points that name it as `tried`.
+[a claim](../../domain/docs/game-tests.md) can cause, with the points that name it as `tried`.
 
 - `act` is one of `moved`, `pickup`, `drop`, `put`, `use` and `sensed`, with the fields listed below, and no two
   tests cover the same act.
@@ -715,6 +726,8 @@ rules, these fields are refused. The game can also say when rain falls, `rain:
 positive, `lasts` at most `every`). Rain takes the prints soft ground keeps.
 
 ### Fastenings
+
+A living world lists `fastenings` directly on the visitor policy. The same fields and rules below apply except that a living lock takes no `word`. Private games also use this list unless they specify their own list under `game`. See [living fastenings](../../kernel/docs/fastenings.md).
 
 An ordinary game can list `fastenings`: what holds a door, a passage, a
 container's lid, or a thing to another thing. The simulator's

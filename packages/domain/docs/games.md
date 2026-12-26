@@ -21,59 +21,11 @@ players end or read their next game.
 A player is a person: a principal, their membership and their persona, since several people may use one
 persona. What a persona holds in hand counts for each of them.
 
-Everything is a `visitor.commons` event whose `fact` has one of these actions, and `applyGameFact`
-replays it without the pack: `game-start`, `game-invite`, `game-join`, `game-give-up`, `game-agree`,
-`game-try`, `game-points`, `game-ended`. An ending holds each player's result (`win`, `loss` or `neither`) and score,
+Each game change is a `visitor.commons` event whose `fact` has an action, and `applyGameFact`
+replays it without the pack. An ending holds each player's result (`win`, `loss` or `neither`) and score,
 and the words it is told in, so a later pack never rewrites it.
 
-[word-budget]: # (169)
-
-## When they are decided
-
-After every committed act, and every control of the clock or the rules, the conditions are asked of the state it left, in the pack's order: starts, then points, then endings. What follows is written with the
-act or not at all. The first ending that holds ends the game. Time alone is noticed when the clock next
-moves, so an ending on elapsed time falls at that act, not between two.
-
-- A game that starts with the world starts with its first act, and whoever arrives joins. Play begins once
-  it has its fewest players, but its `elapsed` time runs from the world's start.
-- One that starts on an event takes in the visitors there, whoever caused it first. An event names a
-  `thing` only in the payload fields `src/events/event-things.ts` lists for its type, never in words. An event of an act done in several parts counts at its last.
-- One that players start needs an invitation to join, given by a player to someone in the world. It begins
-  once it has its fewest players.
-- Giving up leaves the others playing while enough are left; otherwise the game ends `gave-up`. Before play
-  begins, whoever gives up only makes room for another, unless nobody else is left.
-- Once everyone still playing has agreed to stop, it ends `agreed`.
-- A game whose players have all left the world makes way for a new one when no more may run at once. It
-  ends `abandoned`, and counts toward no carried score.
-
-A carried score belongs to one game and one set of players. It is complete after so many games or at so
-many points, and the next game between them starts another.
-
-[word-budget]: # (293)
-
-## Tests of skill
-
-A client may settle how well its player did something, never what is so. A game can declare
-[tests of skill](../../world-pack-sdk/docs/visitors.md#tests-of-skill-in-a-game), and one that declares none
-takes no claims. Only a game that players start may, so everyone in it began it or was invited.
-
-`visitor.try {gameId, result, type, action, confirmCommandId?}` carries one ordinary command: `type` is
-`visitor.move`, `visitor.use`, `visitor.mobility` or `visitor.sense`, and `action` that command's own payload
-fields. `result` is `good`, `fair` or `poor`. One rule (`packages/kernel/src/visitor/families/trying.ts`)
-settles it in every world:
-
-1. The world's rules decide the act as if it were sent alone. What they refuse stays refused, and what they warn
-   of is warned of first, whatever is claimed.
-2. The claim picks the result the pack declared for that act. One that `happens` is the act, with everything
-   it causes. One that does not changes nothing, and nobody perceives it.
-3. The journal keeps a `game-try` fact after the act's own events: the player, `test`, `result`, `happens` and
-   `source: "client"`. The claim is that client's word, attributed to it.
-4. The game it names is settled before any other, so no other game's ending changes what it comes to.
-
-The receipt's `skill` is `{test, result, happens, words}`. The same act sent plainly is no claim: it happens as ever.
-A preview branch takes none.
-
-[word-budget]: # (223)
+[word-budget]: # (161)
 
 ## An ending in the world
 
@@ -99,7 +51,21 @@ for, giving up with the number of players it needs (`fewerThan`), and agreeing. 
 
 Players act with `visitor.commons`: `game-start {game}`, `game-invite {gameId, personaId}`, and `game-join`,
 `game-give-up` and `game-agree` with `{gameId}`. Refusals: `unknown-game`, `not-allowed`, `already-playing`,
-`game-running`, `not-invited`, `game-full`, `not-playing`, `absent`. A claim's own are `no-skill-test`,
-`unknown-skill-result` and `not-begun`.
+`game-running`, `not-invited`, `game-full`, `not-playing`, `absent`.
 
-[word-budget]: # (106)
+[word-budget]: # (98)
+
+## Finding an option
+
+Each file in [game-options](../src/game-options) has a matching `game-<filename>.md` here.
+Search that directory for the pack key. The build discovers each exported `option` and sorts
+files by name where no `// game-order: before <filename>` or `// game-order: after <filename>`
+constraint applies. Use names without extensions. Missing targets and cycles stop the build.
+
+Extend the interfaces beside the option. Its reader checks each game with policy-local state.
+After the common identity checks, `finish` supplies late checks and defaults. Saved fields
+extend the strict open game, seat or player schemas in place. An act uses the existing
+commons path after membership checks. Its fact schema and reducer also serve journal replay.
+See `scripts/check-feature-merges.mjs` for a complete example.
+
+[word-budget]: # (118)

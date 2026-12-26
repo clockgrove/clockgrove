@@ -1303,13 +1303,31 @@ BEGIN
     PERFORM set_config('app.privacy_ceiling', p_writes#>>ARRAY['callers', v_caller#>>'{}', 'ownerCeiling'], true),
             set_config('app.world_step', v_world, true),
             set_config('app.world_step_timeline', v_timeline, true);
+    -- A capture is written as its difference from an earlier one, which must be here as it was then.
+    IF EXISTS (
+      SELECT 1 FROM json_to_recordset(p_captures) AS item(by integer, prior_command_id text,
+             prior_draft_index integer, prior_hash text, links integer)
+       WHERE item.by = (v_caller#>>'{}')::integer AND item.prior_hash IS NOT NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM clockgrove.decision_utility_inputs AS prior
+            WHERE prior.tenant_id = v_tenant AND prior.command_id = item.prior_command_id
+              AND prior.draft_index = item.prior_draft_index AND prior.timeline_id = v_timeline
+              AND prior.partition_id = v_partition AND prior.input_hash = item.prior_hash
+              AND prior.links = item.links - 1)
+    ) THEN
+      RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
+        DETAIL = jsonb_build_object('revision', v_state.revision::text)::text;
+    END IF;
     INSERT INTO clockgrove.decision_utility_inputs
       (tenant_id, timeline_id, partition_id, command_id, draft_index, principal_id,
-       authority_decision_id, document, input_hash)
+       authority_decision_id, document, input_hash, prior_command_id, prior_draft_index,
+       links)
     SELECT v_tenant, v_timeline, v_partition, item.command_id, item.draft_index,
-           clockgrove.runtime_principal_id(), item.decision_id, item.document, item.hash
+           clockgrove.runtime_principal_id(), item.decision_id, item.document, item.hash,
+           item.prior_command_id, item.prior_draft_index, item.links
       FROM json_to_recordset(p_captures) AS item(by integer, command_id text,
-           decision_id text, draft_index integer, document json, hash text)
+           decision_id text, draft_index integer, document json, hash text,
+           prior_command_id text, prior_draft_index integer, links integer)
      WHERE item.by = (v_caller#>>'{}')::integer;
     INSERT INTO clockgrove.decision_cognition_reads
       (tenant_id, timeline_id, partition_id, command_id, draft_index, object_id, simulation_time,
@@ -2245,6 +2263,8 @@ ALTER TABLE ONLY clockgrove.streams
 ALTER TABLE ONLY clockgrove.streams
     ADD CONSTRAINT streams_tenant_id_world_id_timeline_id_partition_id_space_i_key UNIQUE (tenant_id, world_id, timeline_id, partition_id, space_id, stream_id);
 
+CREATE INDEX command_receipts_answered_idx ON clockgrove.command_receipts USING btree (tenant_id, committed_at) WHERE ((status = 'rejected'::text) AND ((result -> 'projectionDelta'::text) ? 'answered'::text));
+
 CREATE INDEX event_dispatches_pending_idx ON clockgrove.event_dispatches USING btree (channel, status, next_attempt_at);
 
 CREATE INDEX event_dispatches_unconsumed_world_reactions ON clockgrove.event_dispatches USING btree (tenant_id, world_id, timeline_id, space_id, created_at) WHERE ((channel = 'world-reactions'::text) AND (consumed_at IS NULL));
@@ -2258,6 +2278,8 @@ CREATE INDEX events_birth_receipt_lookup ON clockgrove.events USING btree (tenan
 CREATE INDEX events_causation_idx ON clockgrove.events USING btree (tenant_id, causation_id) WHERE (causation_id IS NOT NULL);
 
 CREATE INDEX events_presence_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(attribution->>'personaId'),partition_sequence DESC) WHERE event_type='VisitorTransition';
+
+CREATE INDEX events_sources_said_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, principal_id, partition_sequence) WHERE ((event_type = 'VisitorSpeech'::text) AND (payload ? 'sources'::text));
 
 CREATE INDEX events_mobility_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(payload#>>'{action,objectId}'),partition_sequence DESC) WHERE event_type='visitor.mobility';
 

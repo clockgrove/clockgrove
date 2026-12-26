@@ -58,14 +58,16 @@ cognition is never broadcast.
 |---|---|
 | `perceptionId` | The subject |
 | `provenance` | As above |
-| `sourceEventId` | The perceived journal event; equals the `id` of an `event` source |
-| `sourceEventType` | That event's type |
-| `sourceRevision` | The world revision the event produced; equals that source's `revision` |
-| `reasonCode` | The audience resolver's reason, such as `space-contents`, `direct-target` or `inattentive` |
+| `sourceEventId` | Journal event ID matching a provenance event source |
+| `sourceEventType` | Its type |
+| `sourceRevision` | Resulting world revision matching that source |
+| `reasonCode` | Audience reason, e.g. `space-contents`, `direct-target`, `inattentive` |
 | `detailLevel` | `full`, `reduced` or `none` |
 | `modality` | `sight`, `sound`, `smell`, `touch`, `social`, `system` or `interpreted` |
-| `resolverVersion` | The resolver version, such as `clockgrove-audience-resolver@3` |
-| `perceived` | Present unless `detailLevel` is `none`: `simulationTime`, `spaceId` and `regionIds`. `full` adds the event's `actorId` and `targetId`; a bystander's omits one in another space. At `reduced`, `recognizedId` names the source of a sound the actor knows. |
+| `resolverVersion` | E.g. `clockgrove-audience-resolver@3` |
+| `perceived` | Unless `none`, includes `simulationTime`, `spaceId` and `regionIds`. Full adds `actorId` and `targetId` where known. Bystanders omit distant participants. Reduced may identify familiar sounds by `recognizedId`. |
+
+Full [material perceptions](../../packages/kernel/docs/elements.md#what-reaches-a-witness) may include `perceived.elementCues` listing firelight, smoke, crackling, floodwater or splashing.
 
 `decodePerceptionRecorded` refuses malformed bodies as `cognitive-provenance-missing`.
 Sound through one open exit carries reduced detail, the listener's space and no source regions
@@ -453,3 +455,16 @@ Logs, metrics and analytics name cognitive events by opaque IDs and safe categor
 and counts. Raw perception, memory, belief or source text is never logged.
 
 [word-budget]: # (30)
+
+## Before private arrival
+
+A private start projects the installed opening's drafts into each recorded actor's
+stream under the world's system principal and birth decision. The shared event
+named by `opening:<worldId>:<eventId>` lives in the pack's opening record. Its
+private name determines perception and episode identities. Beliefs and relationships
+use the new world and timeline for their revision chains. Rebuild starts with the
+same evidence before folding later physical events. The perception and rule cursors
+start at the birth head with rule cooldowns and depth preserved. The visitor gains
+no perception of the run.
+
+[word-budget]: # (96)

@@ -159,6 +159,37 @@ it("sends a character that walks on into another place out of this one", async (
     { type: "place.refused", payload: { check: "place.already-here" } },
   ]);
 
+  // How an act left a lid goes with the thing and leaves nothing behind; what is tied down stays.
+  const latched = createWorldState({
+    ...here,
+    fastenings: { latches: { "beam-lid": "open", hatch: "broken" }, braces: [] },
+  });
+  const lid = { id: "beam-lid", kind: "lock", on: { entityId: "beam" }, withstands: 5 } as const;
+  const passages = (...fastenings: object[]) =>
+    ({ otherRooms: [yard], passages: { spaces: [], fastenings } }) as never;
+  const beam = { objectId: "beam", toSpaceId: "yard", reason: "To the yard." };
+  const sent = done(step(latched, "place.depart", beam, passages({ ...lid, fastened: true })));
+  expect(sent.state.fastenings).toEqual({ latches: { hatch: "broken" }, braces: [] });
+  const cargo = sent.events.at(-1)!.payload as unknown as PlaceDeparture;
+  const carried = done(
+    step(
+      there,
+      "place.arrive",
+      { departureEventId },
+      { crossing: { ...crossing, departure: cargo } },
+    ),
+  );
+  expect(carried.state.fastenings).toEqual({ latches: { "beam-lid": "open" }, braces: [] });
+  const tie = { ...lid, id: "rope", kind: "chain", to: "stayer" };
+  expect(step(latched, "place.depart", beam, passages({ ...tie, fastened: true }))).toMatchObject({
+    ok: false,
+    error: { check: "place.held-by-fastening" },
+  });
+
+  // A place left with neither fuel nor water still takes in what comes to it; a whole world does not.
+  const { place: _place, ...whole } = there;
+  expect(() => createWorldState(whole)).toThrow("invalid material state");
+
   // Nobody takes away what others are holding up.
   const bearers = [GOER, "stayer" as ObjectId].map(characterHolder);
   const lifting = createWorldState({

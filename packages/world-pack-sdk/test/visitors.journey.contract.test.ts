@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import {
+  decodeResource,
   describePerception,
   encodeResource,
   NAMED_RANDOM_ALGORITHM,
@@ -27,7 +28,7 @@ const policy = {
   entities: [],
 };
 
-async function source(value: unknown, withLarder = false) {
+async function source(value: unknown, withLarder = false, withBehavior = false) {
   const resources: Record<string, Uint8Array> = {};
   async function resource(id: string, path: string, version = 1, bytes?: Uint8Array) {
     const data =
@@ -67,6 +68,7 @@ async function source(value: unknown, withLarder = false) {
       policies: [
         await resource("unit.visitors", "visitors.json", 1, encodeResource(value)),
         await resource("unit.clock", "policies/clock.json"),
+        ...(withBehavior ? [await resource("unit.behavior", "policies/behavior.json")] : []),
       ],
       cognitiveSeeds: [],
       randomStreams: [
@@ -88,6 +90,149 @@ async function source(value: unknown, withLarder = false) {
     dependencyArtifacts: [],
   };
 }
+
+it("validates living waters against the clock, place, fastening and stair", async () => {
+  const body = {
+    spaceId: hall.id,
+    levels: ["Dry floor.", "Water laps at the stair.", "The stair is under water."],
+    level: 1,
+    deepAt: 2,
+    every: 3,
+    driver: "rain",
+  };
+  const wet = { ...policy, waters: [body] };
+  const pack = await source(wet, false, true);
+  expect((await validateWorldPack(pack, ports)).ok).toBe(true);
+  expect(await validateWorldPack(await source(wet), ports)).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[0].waters" },
+  });
+  const facts = [{ subject: hall.id, fact: "water", status: "sealed", value: "deep" }];
+  expect(
+    await validateWorldPack({ ...pack, manifest: { ...pack.manifest, facts } }, ports),
+  ).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[0].waters[0].spaceId" },
+  });
+  const mill = {
+    ...policy,
+    spaces: [
+      { ...hall, exits: [{ name: "up", to: "loft" }] },
+      { id: "loft", name: "Loft", description: "A dry loft.", exits: [] },
+    ],
+    fastenings: [
+      { id: "sluice", kind: "latch", on: { spaceId: hall.id, exit: "up" }, withstands: 5 },
+    ],
+  };
+  const stair = { exit: "up", above: 1 };
+  for (const driver of ["rise", "fall", "rain", { fasteningId: "sluice" }]) {
+    const waters = [{ ...body, driver, closes: [stair] }];
+    expect(parseVisitorPolicy({ ...mill, waters }).waters).toStrictEqual(waters);
+  }
+  for (const [change, field] of [
+    [{ spaceId: "missing" }, "spaceId"],
+    [{ levels: ["Dry."] }, "levels"],
+    [{ level: 3 }, "level"],
+    [{ deepAt: 0 }, "deepAt"],
+    [{ every: 1.5 }, "every"],
+    [{ every: 0 }, "every"],
+    [{ driver: { fasteningId: "missing" } }, "driver.fasteningId"],
+    [{ closes: [{ ...stair, above: 2 }] }, "closes[0].above"],
+    [{ closes: [{ ...stair, exit: "down" }] }, "closes[0].exit"],
+    [{ closes: [stair, stair] }, "closes[1].exit"],
+  ] as const) {
+    expect(() => parseVisitorPolicy({ ...mill, waters: [{ ...body, ...change }] })).toThrow(
+      expect.objectContaining({ code: "INVALID_POLICY", path: `visitorPolicy.waters[0].${field}` }),
+    );
+  }
+  expect(() => parseVisitorPolicy({ ...mill, waters: [body, body] })).toThrow(
+    expect.objectContaining({ code: "INVALID_POLICY", path: "visitorPolicy.waters[1].spaceId" }),
+  );
+});
+
+it("refuses a fastened way between two places of a divided world", async () => {
+  const pack = await source(
+    {
+      ...policy,
+      spaces: [
+        { ...hall, exits: [{ name: "up", to: "beacon.loft" }] },
+        { id: "beacon.loft", name: "Loft", description: "A dry loft.", exits: [] },
+      ],
+      fastenings: [
+        { id: "hatch", kind: "latch", on: { spaceId: hall.id, exit: "up" }, withstands: 5 },
+      ],
+    },
+    false,
+    true,
+  );
+  const path = "policies/behavior.json";
+  const behavior = decodeResource(pack.resources[path]!, path) as { policy: object };
+  const loft = encodeResource({
+    ...(decodeResource(pack.resources["spaces/hall.json"]!, "hall") as object),
+    id: "beacon.loft",
+  });
+  const spaces = [
+    ...pack.manifest.spaces,
+    { id: "beacon.loft", version: 1, path: "spaces/loft.json", sha256: await ports.sha256(loft) },
+  ];
+  const validate = async (places: readonly (readonly string[])[]) => {
+    const bytes = encodeResource({
+      ...behavior,
+      policy: {
+        ...behavior.policy,
+        places: places.map((spaces) => ({ placeId: spaces.join("+"), spaces })),
+      },
+    });
+    const sha256 = await ports.sha256(bytes);
+    const policies = pack.manifest.policies.map((item) =>
+      item.path === path ? { ...item, sha256 } : item,
+    );
+    return validateWorldPack(
+      {
+        ...pack,
+        manifest: { ...pack.manifest, spaces, policies },
+        resources: { ...pack.resources, "spaces/loft.json": loft, [path]: bytes },
+      },
+      ports,
+    );
+  };
+  const refusal = { code: "INVALID_POLICY", path: "manifest.policies[0].fastenings[0].on" };
+  expect(await validate([[hall.id], ["beacon.loft"]])).toMatchObject({ ok: false, error: refusal });
+  expect(await validate([[hall.id, "beacon.loft"]])).not.toMatchObject({ error: refusal });
+});
+
+it("leaves player needs absent even with resident wellbeing", async () => {
+  expect(parseVisitorPolicy(policy)).toStrictEqual(policy);
+  expect((await validateWorldPack(await source(policy, false, true), ports)).ok).toBe(true);
+});
+
+it("validates player needs against resident rules, clothing and know-how", async () => {
+  const id = "beacon.larder";
+  const valid = {
+    ...policy,
+    entities: [{ id, name: "Coat", description: "A wool coat." }],
+    knowHow: [{ id: "care", name: "first aid", opens: [{ use: "open", targetId: id }] }],
+    playerNeeds: { clothing: [id], diagnosis: "care" },
+  };
+  expect(parseVisitorPolicy(valid)).toStrictEqual(valid);
+  expect((await validateWorldPack(await source(valid, true, true), ports)).ok).toBe(true);
+  expect(
+    await validateWorldPack(await source({ ...policy, playerNeeds: {} }), ports),
+  ).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[0].playerNeeds" },
+  });
+  for (const [playerNeeds, suffix, code] of [
+    [false, "", "INVALID_POLICY"],
+    [{ clothing: ["unknown"] }, ".clothing[0]", "INVALID_POLICY"],
+    [{ clothing: [id, id] }, ".clothing[1]", "INVALID_POLICY"],
+    [{ diagnosis: "unknown" }, ".diagnosis", "INVALID_POLICY"],
+    [{ consent: true }, ".consent", "UNKNOWN_FIELD"],
+  ] as const)
+    expect(() => parseVisitorPolicy({ ...valid, playerNeeds })).toThrow(
+      expect.objectContaining({ code, path: `visitorPolicy.playerNeeds${suffix}` }),
+    );
+});
 
 it("accepts a speech hint and refuses ambiguous, oversized or factual narrator fields", async () => {
   const voice = { id: "quiet", style: "Measured.", speechVoice: "alto" };

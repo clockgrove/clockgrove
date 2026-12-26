@@ -64,7 +64,27 @@ export function initialWorldElements(
   intervalMs: bigint,
 ): WorldElements | undefined {
   const rules = elementRules(source);
-  if (!rules) return;
+  if (!rules) {
+    // A flooded room can be heard even when the pack tracks no individual things.
+    const water = new Map(
+      (source.facts ?? []).flatMap(({ subject, fact, value }) =>
+        fact === "water" && (value === "shallow" || value === "deep")
+          ? [[subject, value] as const]
+          : [],
+      ),
+    );
+    if (!water.size) return;
+    return {
+      integratedAt,
+      intervalMs,
+      fire: source.game?.fire === true,
+      water: [...water],
+      covered: [],
+      fuels: [],
+      things: {},
+      spilled: [],
+    };
+  }
   return {
     ...rules.start,
     integratedAt,
@@ -106,6 +126,25 @@ export function elementScene(
   policy: WorldBehaviorPolicy,
   actor?: Holder,
 ): ElementWorld {
+  const shared = sharedWorld(state);
+  const spared = (id: string, by?: string) => {
+    if (!shared) return false;
+    const who: Holder | null = by?.startsWith("persona:")
+      ? { kind: "persona", personaId: by.slice("persona:".length) as WorldPersonaId }
+      : by?.startsWith("character:")
+        ? { kind: "character", objectId: by.slice("character:".length) as ObjectId }
+        : null;
+    return withheldFrom(state, policy.ownership, id, who) !== undefined;
+  };
+  return materialScene(state, actor ? holderKey(actor) : "", spared);
+}
+
+/** Replay already has the resolved act and its authorization. */
+export function materialScene(
+  state: WorldState,
+  actor: string,
+  spared: (id: string, by?: string) => boolean,
+): ElementWorld {
   const entities = entitiesById(state.entities);
   const where = new Map<string, Where>();
   for (const { id } of state.elements?.fuels ?? []) {
@@ -119,20 +158,10 @@ export function elementScene(
       ...(outer.heldBy && { holder: holderKey(outer.heldBy) }),
     });
   }
-  const shared = sharedWorld(state);
-  const spared = (id: string, by?: string) => {
-    if (!shared) return false;
-    const who: Holder | null = by?.startsWith("persona:")
-      ? { kind: "persona", personaId: by.slice("persona:".length) as WorldPersonaId }
-      : by?.startsWith("character:")
-        ? { kind: "character", objectId: by.slice("character:".length) as ObjectId }
-        : null;
-    return withheldFrom(state, policy.ownership, id, who) !== undefined;
-  };
   return {
     where,
     was: where,
-    actor: actor ? holderKey(actor) : "",
+    actor,
     broken: new Set(),
     pieces: new Map(),
     mass: (id) => entities.get(id)?.physics?.mass,

@@ -65,7 +65,12 @@ export function decideVisitorOwning(
   if (thing === undefined || isCharacter(thing))
     return refuse("target-unreachable", "Choose a thing here.");
   const me = { kind: "persona", personaId } as const;
-  const found = ownerOf(state, ownership, objectId);
+  // Tending renews the personal claim without granting use of the side's property.
+  const found = ownerOf(
+    action.kind === "own-keep" ? { entities: state.entities } : state,
+    ownership,
+    objectId,
+  );
   const mine = found?.on === objectId && sameOwner(found.owner, me);
   const name = thingName(policy, objectId);
   const decided = (fact: OwningFact) =>

@@ -387,6 +387,8 @@ export interface PlaceSeeds {
    * the covers a walking actor may pass under. Every actor, and so every life, is read anyway.
    */
   readonly timed?: true;
+  /** A visitor can notice exposed flames outside their own room. */
+  readonly flames?: true;
   /** Component ids: the things that hold them are read as `things` are. */
   readonly components?: readonly string[];
   /** Asset binding ids: the things they bind are read as `referenced` are. */
@@ -1494,8 +1496,16 @@ export class LiveWorld implements LiveRows<WorldState> {
     // portal (the sides of a guarded anchor graph), wherever they are.
     for (const id of this.#indexes.keys("actor", "actor")) want(id);
     for (const id of this.#indexes.keys("portal", "portal")) want(id);
+    const elements = (header.state as Partial<WorldState>).elements;
+    if (seeds.flames && !seeds.timed) {
+      if (elements?.fire)
+        for (const { id } of elements.fuels) if (elements.things[id]?.heat === "burning") want(id);
+    }
     if (seeds.timed === true) {
-      for (const fuel of (header.state as Partial<WorldState>).elements?.fuels ?? []) want(fuel.id);
+      for (const fuel of elements?.fuels ?? []) want(fuel.id);
+      // A lamp can reveal floodwater even when no actor is due to decide there.
+      if (elements?.water.length)
+        for (const id of this.#indexes.keys("burning", "burning")) want(id);
       const walked = new Set<string>();
       for (const { movement, spaceId } of things.values())
         if (isRecord(movement) && movement.status === "active" && typeof spaceId === "string")

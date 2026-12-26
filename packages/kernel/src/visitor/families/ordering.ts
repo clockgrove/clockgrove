@@ -40,6 +40,7 @@ import {
   staysInRoom,
 } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
+import { passageHeld } from "../fastenings.js";
 import { seenHidden } from "../knowledge.js";
 import { bearingDenial } from "../lifts.js";
 import { bodyKind, bodyOf, thingName, wayDenial } from "../loads.js";
@@ -125,6 +126,7 @@ function takesExit(
   exit: Exit,
 ): boolean {
   // Nobody is there to give a carrier a leg up or a steady hand.
+  if (passageHeld(policy, state, from, exit.name)) return false;
   if (exit.way?.high || exit.way?.steady || climbDenial(policy, body, exit)) return false;
   const ways = { from: from as SpaceId, to: exit.to as SpaceId };
   const kind = bodyOf(policy, bodyKind(body));

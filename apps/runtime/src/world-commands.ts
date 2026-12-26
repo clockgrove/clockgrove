@@ -436,7 +436,7 @@ export function privateVisitorReceipt(result: WorldCommandResult): boolean {
   );
 }
 
-/** Whether a command changed the clock; a visitor's act does only where time moves with play. */
+/** A visitor may change the clock to record availability or to advance play. */
 export const movedTheClock = ({ events }: WorldCommandResult) =>
   events.some(({ type }) => type === CLOCK_POLICY_CHANGED);
 
@@ -1051,6 +1051,7 @@ export class PostgreSqlCommandOwner {
             .flatMap((one) => (one.spaceId === standing.anchor ? [one.personaId] : [])),
         ],
         referenced: [...named, ...glancedThings(standing)],
+        flames: true,
       };
     });
     if (

@@ -38,6 +38,7 @@ export interface VisitorCrossing {
  * may show it.
  */
 export interface VisitorBody extends VisitorIdentity {
+  readonly needs?: PlayerNeeds;
   /** What they know and how tired they are: `PersonFacts`, shared by all who use the persona. */
   readonly knowHow?: readonly string[];
   readonly tiredUntil?: SimTimeMs;
@@ -64,6 +65,11 @@ export interface VisitorBody extends VisitorIdentity {
 const id = z.string().min(1);
 
 export const standingInstruction = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("lift"),
+    personaId: id.max(512),
+    objectId: id.max(512).refine((value) => value.trim() === value),
+  }),
   z.strictObject({ kind: z.literal("follow"), personaId: id.max(512) }),
   z.strictObject({ kind: z.literal("task"), task: z.enum(["listen", "touch"]) }),
   z.strictObject({
@@ -94,6 +100,32 @@ export const knowHowSchema = z
   .refine((ids) => ids.every((one, at) => at === 0 || ids[at - 1]! < one));
 export const tiredUntilSchema = z.bigint().min(0n);
 
+const points = z.int().min(0).max(10000);
+const remainder = z.bigint().nonnegative();
+const playerNeedsSchema = z
+  .strictObject({
+    hunger: points,
+    hungerRemainder: remainder,
+    thirst: points,
+    thirstRemainder: remainder,
+    wetness: points,
+    wetnessRemainder: remainder,
+    health: points,
+    healthRemainder: remainder,
+    integratedAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME),
+    worn: z
+      .array(id)
+      .refine((ids) => ids.every((one, i) => !i || ids[i - 1]! < one))
+      .readonly(),
+    injury: z.strictObject({ cause: id, lasting: z.boolean() }).optional(),
+    illness: id.optional(),
+    treatedBy: id.optional(),
+    diedBy: id.optional(),
+  })
+  .refine((n) => !n.diedBy || n.health === 0);
+
+export type PlayerNeeds = Readonly<z.infer<typeof playerNeedsSchema>>;
+
 const visitorBodySchema = z.strictObject({
   principalId: id,
   worldMembershipId: id,
@@ -113,6 +145,7 @@ const visitorBodySchema = z.strictObject({
   crossings: z.array(z.strictObject({ fromSpaceId: id, spaceId: id, exit: id })),
   knowHow: knowHowSchema.optional(),
   tiredUntil: tiredUntilSchema.optional(),
+  needs: playerNeedsSchema.optional(),
 });
 
 /** The key of a visitor's row, exact for any three ids. */

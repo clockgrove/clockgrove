@@ -14,22 +14,37 @@ import {
   type JournalExecuteResult,
   JournalRangeReader,
   placeMessages,
+  provisionWorld,
   readingOrder,
+  startWorld,
+  storedPackBirth,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlJournalRangeSource,
+  PostgreSqlKeptWorldStore,
   PostgreSqlPersistenceTransactionPort,
+  PostgreSqlWorldProvisioningStore,
 } from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it, vi } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as database from "../../../scripts/database/lib.mjs";
 import { submitOwnedWorldCommand } from "../src/cloudflare-entry.js";
 import { recordCommittedPerceptions } from "../src/perceptions.js";
 import { runtimeRouteName } from "../src/routing.js";
-import { coin, placeOwners, placesWorld, room, satchel, traveller } from "./places-fixture.js";
+import {
+  coin,
+  placeOwners,
+  placesSource,
+  placesWorld,
+  room,
+  satchel,
+  traveller,
+  withOpening,
+} from "./places-fixture.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import {
   type DatabaseFixture,
@@ -168,6 +183,55 @@ it("runs a pack that declares no places as one, and each declared place on its o
     await pack(played, 1);
     const now = JSON.parse(await played.sql(states));
     expect(now).toEqual({ ...born, [room(1)]: born[room(1)] + 2 });
+  });
+}, 60_000);
+
+it("starts a private world of many places from one opening, each with its own rule state", async () => {
+  const openingMs = 2_000n;
+  const seeded = await placesSource({ places: 2, openingMs });
+  const { source, artifact, birth } = await withOpening(seeded);
+  await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    await database.applyMigrations(fixture.tools, fixture.environment);
+    const { tenantId, worldId, timelineId } = birth.world;
+    const authorization = {
+      tenantId: decodeOpaqueId(tenantId, "TenantId"),
+      principalId: decodeOpaqueId("installer", "PrincipalId"),
+      privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["public_scene"] }),
+    };
+    const sql = truthOf(fixture);
+    await sql(`INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ('${tenantId}', 'town');
+      INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('${tenantId}', 'installer');
+      INSERT INTO clockgrove_birth.world_start_rules (tenant_id, worlds_per_person) VALUES ('${tenantId}', 1)`);
+    await withClient(fixture.environment, async (client) => {
+      await provisionWorld(
+        { authorization, caseId: "install", artifact, source },
+        {
+          store: new PostgreSqlWorldProvisioningStore(client),
+          genesis: { seed: async () => ({ ok: true, birth }) },
+          decodeResource,
+        },
+      );
+      const kept = new PostgreSqlKeptWorldStore(client);
+      const pack = storedPackBirth(
+        await kept.readTown(authorization, { worldId, timelineId }),
+        decodeResource,
+      );
+      const born = await startWorld(
+        { authorization, caseId: "kept", pack, keeper: { personId: "player", guest: false } },
+        kept,
+      );
+      const rows = JSON.parse(
+        await sql(`SELECT json_agg(json_build_array(state.space_id, state.simulation_time::text,
+              cursor.covered_sequence = head.head_sequence, cursor.carry ? 'cooldowns')
+              ORDER BY state.space_id)
+            FROM clockgrove.partition_states state
+            JOIN clockgrove.timeline_partitions head USING (tenant_id, world_id, timeline_id, partition_id)
+            JOIN clockgrove.rule_pass_cursors cursor USING (tenant_id, world_id, timeline_id, partition_id)
+           WHERE state.world_id = '${born.worldId}'`),
+      );
+      const arrived = `${birth.state.simulationTime + openingMs}`;
+      expect(rows).toEqual([room(0), room(1)].map((id) => [id, arrived, true, true]));
+    });
   });
 }, 60_000);
 

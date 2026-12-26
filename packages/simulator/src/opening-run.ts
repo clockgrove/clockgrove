@@ -1,6 +1,8 @@
 import type { CognitiveEventDraft } from "@clockgrove/contracts";
 import { canonicalBytes } from "@clockgrove/kernel";
 import {
+  behaviorPackOf,
+  divisionDisagreement,
   type SeedGenesisValue,
   type SeedResult,
   type SimulatorPorts,
@@ -83,6 +85,19 @@ export async function recordOpening(
         "OPENING_INCOMPLETE",
         "manifest.openingRun",
         "opening did not reach its target with matching replay",
+      );
+    // A world of many places is divided as the opening leaves it, which must be possible too.
+    const undivided = divisionDisagreement(
+      pack,
+      behaviorPackOf(pack, bundle.artifact),
+      run.finalState,
+      resume!.schedules as readonly unknown[],
+    );
+    if (undivided !== undefined)
+      refuse(
+        "OPENING_INCOMPLETE",
+        "manifest.openingRun",
+        `the opening leaves a world its places cannot divide: ${undivided}`,
       );
     const record = {
       kind: "clockgrove.opening-run",

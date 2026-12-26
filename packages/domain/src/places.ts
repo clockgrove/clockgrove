@@ -257,7 +257,14 @@ export function splitIntoPlaces(
   for (const { frameId, parentFrameId } of state.spatialFrames)
     if (parentFrameId !== undefined && frame(frameId) !== frame(parentFrameId))
       fail(`state.spatialFrames[${frameId}].parentFrameId`, "spans two places");
-  if (state.commons || state.games || state.exchanges || state.orders || state.visitors)
+  if (
+    state.commons ||
+    state.games ||
+    state.exchanges ||
+    state.orders ||
+    state.visitors ||
+    state.fastenings
+  )
     fail("state", "a world is divided before anyone has played in it");
 
   return places.map((declaration, index) => {
@@ -365,9 +372,13 @@ export interface PlaceCargo {
   /** What the pack says of what they are made of, and how wet, hot or full each is. */
   readonly elements?: readonly PlaceCargoElement[];
   readonly assetBindings?: readonly AuthoredAssetBinding[];
+  /** How the lids and ties on them stand, by fastening, where an act has changed one. */
+  readonly latches?: Latches;
   /** When each living actor was next to decide. */
   readonly decisions?: readonly { readonly objectId: ObjectId; readonly dueAt: SimTimeMs }[];
 }
+
+type Latches = NonNullable<WorldState["fastenings"]>["latches"];
 
 export interface PlaceCargoElement {
   readonly fuel: WorldElements["fuels"][number];
@@ -473,6 +484,8 @@ export function cargoOf(
   state: WorldState,
   moving: ReadonlySet<string>,
   decisions: NonNullable<PlaceCargo["decisions"]>,
+  /** The fastenings the pack puts on one of them. */
+  fastenings: readonly string[] = [],
 ): PlaceCargo {
   const { ecology, elements, wellbeing, lifecycle, surfaces, assetBindings } = state;
   const theirs = <T extends { readonly objectId: string }>(items: readonly T[] | undefined) =>
@@ -491,6 +504,9 @@ export function cargoOf(
     assetBindings: assetBindings?.filter(({ subjectId }) => moving.has(subjectId)) ?? [],
     decisions: theirs(decisions),
   };
+  const latches = Object.entries(state.fastenings?.latches ?? {}).filter(([id]) =>
+    fastenings.includes(id),
+  );
   return {
     entities: [...moving].sort(compare).map((id) => {
       const entity = findEntity(state.entities, id);
@@ -500,6 +516,7 @@ export function cargoOf(
     ...(Object.fromEntries(
       Object.entries(records).filter(([, items]) => items.length > 0),
     ) as Partial<PlaceCargo>),
+    ...(latches.length > 0 && { latches: Object.fromEntries(latches) }),
   };
 }
 
@@ -654,6 +671,12 @@ function withCargo(
         `${at}.assetBindings`,
       ),
     }),
+    ...(cargo.latches && {
+      fastenings: {
+        braces: state.fastenings?.braces ?? [],
+        latches: { ...state.fastenings?.latches, ...cargo.latches },
+      },
+    }),
   };
 }
 
@@ -703,6 +726,17 @@ function withoutCargo(state: WorldState, cargo: PlaceCargo): WorldState {
     ...(assetBindings?.some(({ subjectId }) => gone.has(subjectId)) && {
       assetBindings: assetBindings.filter(({ subjectId }) => !gone.has(subjectId)),
     }),
+    ...(cargo.latches &&
+      state.fastenings && {
+        fastenings: {
+          ...state.fastenings,
+          latches: Object.fromEntries(
+            Object.entries(state.fastenings.latches).filter(
+              ([id]) => !Object.hasOwn(cargo.latches!, id),
+            ),
+          ),
+        },
+      }),
   };
   for (const { objectId } of cargo.entities) next = withoutExchangesOf(next, objectId);
   return next;

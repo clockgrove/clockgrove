@@ -25,12 +25,13 @@ The pack's `clockgrove.world-behavior-policy` may list `places`:
 - With it, every space is in exactly one place, and the first place begins with the space whose ID is least.
 - Nothing may span two places at the start: a container and what is in it, a shelter, a portal, a
   structural relationship, a process, plot, exchange, encounter, surface or built structure. The build
-  names what does.
+  names what does. Nor may a pack fasten a way between two places, whose two sides would then disagree.
 - Each place must pass the world's checks by itself. The limits on things and actors hold for each
   place; the seeded world as a whole must still be within one place's limits.
 
 At birth each place becomes the partition of its first space, with its own stream, state, pending
-work and random streams. A place's owner is named from tenant, world, timeline and that space
+work and random streams. After an [opening](kept-worlds.md), run as one world, the places divide it as it ended;
+the build refuses an opening that ends with something spanning two. A place's owner is named from tenant, world, timeline and that space
 ([route names](runtime-world-commands.md#route-names-and-epochs)), so a request reaches it directly.
 
 [word-budget]: # (169)
@@ -39,7 +40,7 @@ work and random streams. A place's owner is named from tenant, world, timeline a
 
 A character leaves by `character.go` into a room of another place, or an operator sends a thing with
 `place.depart` (`objectId`, `toSpaceId`, `reason`; grant `runtime:world-move-object`). What it carries
-and whoever it leads go too, each still as warm, wet or tired as it was. First its walk and talks end,
+and whoever it leads go too, each still as warm, wet or tired as it was, its lid open or shut as it stood. First its walk and talks end,
 it lets go of what it lifts with others, and its needs, water and growth are settled.
 
 | Event | Recorded by | Cause | Then |
@@ -55,7 +56,7 @@ receipt and records nothing. No owner holds a lock, a connection or its lane whi
 A place refuses with `place.no-room`, `place.already-here`, `place.things-full`, `place.actors-full`
 or the check an arrival fails. A departure is refused with `place.held-by-…` while the place's own business names
 who would leave: a plot, claim, trade, promise, order, process, encounter, portal, surface, relationship,
-built structure or something several people hold up. No order sends anyone to another place.
+fastened tie, built structure or something several people hold up. No order sends anyone to another place.
 A player does not cross yet, nor does what a player has handed over: a way out into another place is refused with
 `other-place`. Players enter by the place that holds the entry space.
 
@@ -73,7 +74,7 @@ place's order, with the first place's event as its cause. A clock change takes h
 world time. A game that ends stops the clock in every place, wherever it was played: the first place is
 told and hands it on. Weather that a pack schedules is worked out by each place itself.
 
-How fast a place's own time runs while it cannot keep up
+How long an act keeps a player busy is their place's alone. How fast a place's own time runs while it cannot keep up
 ([pace](runtime-world-commands.md#a-place-that-cant-keep-up)) is that place's alone: it is never passed on, and a clock
 change from the first place leaves it. Where [time moves with play](time-with-play.md), an act moves the
 time of its own place only; a place someone comes to first lives through the time up to their departure.

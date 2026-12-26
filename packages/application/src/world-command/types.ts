@@ -450,6 +450,8 @@ export type WorldCommandValue =
       status: "committed";
       /** The kernel revision after the command: the partition revision the client sees. */
       revision: string;
+      /** End of the player's current act on an independently running clock, in simulation ms. */
+      nextFreeAt?: string;
       simulationTime: string;
       complete: boolean;
       eventCount: number;
