@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 6.2
+// test-seconds: 11.3
 // test-claim: A one millisecond admission cap retains unused admission and finishes its
 //   continuation after cap reduction and loss
 // test-reason: Measured 8.8 s locally, over or within reach of tier 0's 15 s on CI's slower
@@ -37,7 +37,6 @@ describe("native one millisecond admission cap", () => {
     "retains unused admission and finishes an immutable continuation after cap reduction and runtime loss",
     async () => {
       await withNativeWorldOwner(async (owner) => {
-        await owner.reset();
         await new AutonomousScenarioDriver(owner, "frequent-alarms", Promise.resolve()).start();
         await configureAutonomousOwner(owner, 1_000_000_001n, 1, false);
         expect(

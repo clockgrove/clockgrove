@@ -1701,16 +1701,17 @@ line says `"clock": { "running": false, "advance": "<origin>/v1/runtime/clock/ad
 `POST {origin}/v1/runtime/clock/advance` takes the owner credential (`runtime:world-clock`) and
 `{ "tenantId", "worldId", "timelineId", "spaceId" }` with exactly one of:
 
-- `spanMs`: positive integer of simulated ms past the space's current time (repeating it moves twice);
+- `spanMs`: positive simulated ms past the space's current time (repeating it moves twice);
 - `throughMs`: absolute simulation time to reach (safe to repeat; at target it answers
   `"commands": 0`).
 
-Each advance runs due work one deadline per transaction, then settles the space at the target.
+Each advance runs due work one deadline per transaction, settles the space at the target, then
+takes the snapshots now due.
 Each step reaches scene subscribers as it commits. Advance each ready-line `spaces` entry you watch.
 
 - **200** `{ "simulationTime", "revision", "commands", "complete" }`. A request runs at most 32
   clock commands (`LOCAL_ADVANCE_MAX_COMMANDS`). Paused replies include the revision after rule
-  effects settle within the same 30 s deadline. Rule commands do not count toward the 32.
+  effects settle within the same 30 s deadline. Rule commands do not count.
   `"complete": false` means advance again.
 - **Refusals:** `400 invalid_clock_advance`; 401; `403 authorization_refused` (the player);
   `404 space_not_found`; mailbox or rule catch-up 503s with `retry-after`. A timed-out advance may

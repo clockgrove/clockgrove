@@ -1,5 +1,5 @@
 import type { SpaceId } from "@clockgrove/contracts";
-import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
+import type { VisitorIdentity, WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import type { VisitorMap, VisitorSenses } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import type { VisitorPlace } from "../visitor/family.js";
@@ -15,6 +15,9 @@ import type { Visit } from "./visit.js";
 export type VisitCheck = (input: {
   readonly visit: Visit;
   readonly request: JournalExecuteRequest;
+  readonly timed: { readonly type: string; readonly payload: unknown };
+  readonly workTurn: bigint | undefined;
+  readonly standing: boolean;
   readonly locked: LockedPartitionState;
   readonly state: WorldState;
 }) => { readonly code: string; readonly reason: string } | undefined;
@@ -49,5 +52,6 @@ export type VisitPolicy = (
     readonly senses: VisitorSenses;
     readonly spaceId: SpaceId;
     readonly shared: boolean;
+    readonly actor: VisitorIdentity;
   },
 ) => VisitorMap;

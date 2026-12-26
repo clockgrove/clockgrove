@@ -1,8 +1,9 @@
+import type { SharedCanonicalNodes } from "@clockgrove/contracts";
 import type { DecisionTrace, LearnedCognition, ScriptedCognitionState } from "@clockgrove/domain";
 import {
   type CapturedUtilityDecision,
   canonicalDocument,
-  canonicalDocumentText,
+  canonicalTextBytes,
   sha256Hex,
 } from "@clockgrove/kernel";
 
@@ -109,8 +110,9 @@ export function routineCognitionReads(
 
 /** Ordered by the independent receipt's routine drafts. Never a record of actual cognition reads. */
 export interface EncodedUtilityInput {
-  /** The JSON text of its canonical node. */
-  readonly document: string;
+  /** Its canonical node. The captures of one step share the nodes of what they have in common. */
+  readonly document: CanonicalNode;
+  /** Lowercase hex SHA-256 of the canonical bytes of the whole capture. */
   readonly hash: string;
 }
 
@@ -120,9 +122,14 @@ export function encodeUtilityInputs(
 ): readonly EncodedUtilityInput[] {
   if (captures.length !== draftCount)
     throw new TypeError("utility captures must match the committed routine drafts");
-  // One step's decisions are made on much the same place: the text of what they share is remembered.
+  // One step's decisions are made on much the same place: what they share is encoded once.
+  const shared: SharedCanonicalNodes = new WeakMap();
   return captures.map((capture) => {
-    const { text, bytes } = canonicalDocumentText(capture);
-    return { document: text, hash: sha256Hex(bytes) };
+    const { node, bytes } = canonicalDocument(capture, shared);
+    return { document: node, hash: sha256Hex(bytes) };
   });
 }
+
+/** Whether `document` is the node of the capture recorded under `hash`. */
+export const isCapturedAs = (document: CanonicalNode, hash: string): boolean =>
+  sha256Hex(canonicalTextBytes(JSON.stringify(document))) === hash;

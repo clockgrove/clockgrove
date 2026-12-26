@@ -1,5 +1,7 @@
 // package-export: *
 
+import { z } from "zod";
+
 export const FACT_WETNESS = ["dry", "damp", "soaked"] as const;
 export const FACT_HEATS = ["frozen", "cold", "warm", "hot", "burning", "charred"] as const;
 export const FACT_POURABLES = ["water", "oil", "grain"] as const;
@@ -90,4 +92,29 @@ export interface WorldElements extends Elements {
   }[];
   readonly covered: readonly string[];
   readonly water: readonly (readonly [string, string])[];
+}
+
+/** The resolved contact, including the source of heat at the time, never supplied by the player. */
+const operand = z.string().min(1);
+const elementFact = z.strictObject({
+  kind: z.literal("elements"),
+  actor: z.string().startsWith("persona:"),
+  act: z.discriminatedUnion("kind", [
+    z.strictObject({
+      kind: z.literal("pour"),
+      objectId: operand,
+      into: operand.exactOptional(),
+      spaceId: operand,
+    }),
+    z.strictObject({
+      kind: z.literal("hold"),
+      objectId: operand,
+      targetId: operand,
+      lit: z.boolean(),
+    }),
+  ]),
+});
+export type VisitorElementFact = z.infer<typeof elementFact>;
+export function parseVisitorElementFact(value: unknown): VisitorElementFact | undefined {
+  return elementFact.safeParse(value).data;
 }

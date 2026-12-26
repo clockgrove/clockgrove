@@ -1,6 +1,7 @@
 import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   borneBy,
+  bracesAfter,
   characterHolder,
   type Holder,
   isBorne,
@@ -8,6 +9,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { withFastenings } from "./fastenings.js";
 import {
   bodyOf,
   type CarryingRefusal,
@@ -67,6 +69,7 @@ function begin(
   visitor: Visitor,
   action: MobilityAction,
 ) {
+  policy = withFastenings(policy, current.state);
   const { state, possessions } = current;
   const { spaceId, personaId, senses } = visitor;
   const shared = visitor.shared ?? sharedBy(state, doerOf(visitor));
@@ -189,6 +192,8 @@ function begin(
     }
     return;
   }
+  if (policy.fastenings && action.kind !== "crossSpace" && tiedAcross(action.objectId))
+    return refuse("fastened", "That is fastened to something else.");
   const theirs = consentDenial(policy, state, visitor, ...harmed());
   if (theirs) return refuse(theirs.code, theirs.reason);
   /** What the act takes or locks away, and whoever or whatever it goes to: not what is on them already. */
@@ -310,7 +315,12 @@ function begin(
   }
 
   function accept(entities: readonly WorldEntity[], next: readonly Possession[]) {
-    return { ok: true, ...evidence, state: { ...state, entities }, possessions: next } as const;
+    return {
+      ok: true,
+      ...evidence,
+      state: bracesAfter(state, { ...state, entities }),
+      possessions: next,
+    } as const;
   }
   /** The answer with the acting thing's containment and holder changed and all else as it was. */
   function settled(
@@ -391,7 +401,7 @@ type Refused<Code extends string> = {
 
 export type PossessionAnswer =
   | Accepted
-  | Refused<"invalid-crossing">
+  | Refused<"invalid-crossing" | "fastened">
   | Refused<CarryingRefusal["code"]>
   | Refused<"wrong-placement">
   | Refused<"not-held">

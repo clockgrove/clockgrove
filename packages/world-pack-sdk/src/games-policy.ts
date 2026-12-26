@@ -332,7 +332,7 @@ export function parseGames(
       item,
       at,
       ["id", "name", "about", "players", "start", "endings"],
-      ["atOnce", "space", "score", "sides", "tests", "givingUp", "agreeing"],
+      ["atOnce", "space", "score", "sides", "abandonAfterMs", "tests", "givingUp", "agreeing"],
     );
     const name = told(raw.name, `${at}.name`);
     const people = record(raw.players, `${at}.players`, ["min", "max"], ["roles"]);
@@ -370,6 +370,8 @@ export function parseGames(
 
     const sides =
       raw.sides === undefined ? undefined : each(raw.sides, `${at}.sides`, max, readSide);
+    if (raw.abandonAfterMs !== undefined && !sides)
+      fail(CODE, `${at}.abandonAfterMs`, "expected a game with sides");
     if (sides) {
       if (start.on !== "players")
         fail(CODE, `${at}.sides`, "expected a game that players start and invite others to");
@@ -481,6 +483,9 @@ export function parseGames(
       ...(raw.space !== undefined && { space: space(raw.space, `${at}.space`) }),
       ...(score && { score }),
       ...(sides && { sides }),
+      ...(raw.abandonAfterMs !== undefined && {
+        abandonAfterMs: whole(raw.abandonAfterMs, `${at}.abandonAfterMs`, 1),
+      }),
       ...(tests && { tests }),
       endings,
       givingUp: outcome(raw, "givingUp", at, {

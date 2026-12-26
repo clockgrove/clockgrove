@@ -13,7 +13,11 @@ import {
   replayUtilityCounterfactual,
   sha256Hex,
 } from "@clockgrove/kernel";
-import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
+import {
+  type PostgreSqlClient,
+  readUtilityInput,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 
 /** Compare the exact private input and the independent, hash-checked receipt draft before projecting results. */
 export function compareUtilityDraft(
@@ -37,7 +41,7 @@ export function compareUtilityDraft(
   const unavailable = { status: "unavailable", reason: "source-or-preview-unavailable" } as const;
   return withClientTransaction(client, { authorization }, async () => {
     const source = await client.query(
-      `SELECT d.document,d.input_hash,r.result FROM clockgrove.decision_utility_inputs d
+      `SELECT d.partition_id,d.input_hash,r.result FROM clockgrove.decision_utility_inputs d
       JOIN clockgrove.timeline_partitions p USING(tenant_id,timeline_id,partition_id)
       JOIN clockgrove.command_receipts r USING(tenant_id,command_id)
       WHERE (d.tenant_id,p.world_id,d.timeline_id,p.space_id,d.command_id,d.draft_index)=($1,$2,$3,$4,$7,$8)
@@ -45,15 +49,21 @@ export function compareUtilityDraft(
       keys,
     );
     const row = source.rows[0] as
-      | { document: unknown; input_hash: string; result: unknown }
+      | { partition_id: string; input_hash: string; result: unknown }
       | undefined;
     if (!row) return unavailable;
+    const document = await readUtilityInput(client, {
+      tenantId: scope.tenantId,
+      timelineId: scope.timelineId,
+      partitionId: row.partition_id,
+      commandId,
+      draftIndex,
+    });
+    if (document === undefined) return { status: "baseline_mismatch" } as const;
     let capture: CapturedUtilityDecision;
     let trace: DecisionTrace;
     try {
-      capture = decodeCanonicalNode(row.document) as CapturedUtilityDecision;
-      if (sha256Hex(canonicalBytes(capture)) !== row.input_hash)
-        return { status: "baseline_mismatch" } as const;
+      capture = decodeCanonicalNode(document) as CapturedUtilityDecision;
       const retained = retainedTraces(commandId, row.result);
       if (retained.status !== "available") return unavailable;
       const drafts = decodeCanonicalNode(retained.drafts) as {

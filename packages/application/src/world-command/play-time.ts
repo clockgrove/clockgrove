@@ -1,5 +1,5 @@
 import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
-import { visitorKey } from "@clockgrove/domain";
+import { SPATIAL_MAX_TIME, visitorKey } from "@clockgrove/domain";
 import {
   firstRousing,
   VISITOR_ACT_KINDS,
@@ -64,11 +64,95 @@ function withClock(
 /** The kind of a visitor's act, as its length is declared (`VisitorFamily.lengths`). */
 export function visitorActKind(type: string, payload: unknown): string {
   const { action, use } = isRecord(payload) ? payload : {};
+  if (
+    type === "visitor.try" &&
+    isRecord(payload) &&
+    typeof payload.type === "string" &&
+    payload.type !== "visitor.try"
+  )
+    return visitorActKind(payload.type, action);
   const named = type.slice("visitor.".length);
   // A use with a length of its own, such as feeding; then the command's, since an asked act is talk.
   for (const kind of [use, named])
     if (typeof kind === "string" && VISITOR_ACT_KINDS.includes(kind)) return kind;
   return isRecord(action) && typeof action.kind === "string" ? action.kind : named;
+}
+
+/** The transaction has made no change. Re-enter at earned time, outside the owner's mailbox. */
+export class VisitorBusyError extends Error {
+  constructor(
+    readonly policy: TimelineClockPolicy,
+    readonly until: bigint,
+  ) {
+    super("visitor is still busy");
+  }
+}
+
+// These are the in-place jobs in the resident work policy (systems/utility/work).
+const jobs = new Set([
+  "plot-water",
+  "plot-harvest",
+  "plot-clear",
+  "plot-plant",
+  "plot-fill",
+  "trade-offer",
+  "trade-accept",
+  "trade-decline",
+  "trade-withdraw",
+]);
+
+function ownDuration(policy: VisitorMap, kind: string, workTurn?: bigint) {
+  if (kind === "read") return 0n;
+  return workTurn !== undefined && jobs.has(kind)
+    ? workTurn
+    : BigInt(visitorActLength(policy, kind));
+}
+
+/** A queued act must be judged against the scene at its start, even if it would fail now. */
+export function checkTurn(
+  clock: TimelineClockPolicy | undefined,
+  now: SimTimeMs,
+  persona: string,
+  policy: VisitorMap,
+  act: { type: string; payload: unknown },
+  workTurn?: bigint,
+) {
+  if (!clock?.shared || clock.time === "play") return;
+  const end = clock.shared.busy.find((item) => item.personaId === persona)?.until;
+  if (
+    end !== undefined &&
+    end > now &&
+    ownDuration(policy, visitorActKind(act.type, act.payload), workTurn)
+  )
+    throw new VisitorBusyError(clock, end);
+}
+
+function ownTime(
+  request: JournalExecuteRequest,
+  clock: TimelineClockPolicy,
+  now: SimTimeMs,
+  participants: readonly string[],
+  duration: bigint,
+  append: WorldCommandAppend,
+) {
+  const busy = (clock.shared?.busy ?? []).filter(({ until }) => until > now);
+  let free: bigint = now;
+  for (const { personaId, until } of busy)
+    if (participants.includes(personaId) && until > free) free = until;
+  if (duration && free > now) throw new VisitorBusyError(clock, free);
+  if (!clock.running) return append;
+  const end = free + duration > SPATIAL_MAX_TIME ? SPATIAL_MAX_TIME : free + duration;
+  const answer = {
+    ...append,
+    stableResult: { ...(append.stableResult as object), nextFreeAt: end.toString() },
+  };
+  if (!duration || end === now) return answer;
+  for (const personaId of new Set(participants)) busy.push({ personaId, until: end });
+  return withClock(request, answer, now, clock, {
+    ...clock,
+    version: clock.version + 1n,
+    shared: { start: now, busy },
+  });
 }
 
 /**
@@ -84,16 +168,23 @@ export function takingTime(
   /** The act whose length it takes: the command itself, or the one it carries. */
   act: { readonly type: string; readonly payload: unknown },
   append: WorldCommandAppend,
+  workTurn?: bigint,
 ): WorldCommandAppend {
   if (
-    clockPolicy?.time !== "play" ||
-    !clockPolicy.running ||
+    !clockPolicy ||
+    (!clockPolicy.running && !clockPolicy.shared) ||
     append.outcome !== "committed" ||
     append.clockPolicy !== undefined
   )
     return append;
   const { inputs } = request.authorityDecision;
   const personaId = inputs.personaId!;
+  const participants = [personaId, ...(append.jointPersonas ?? [])];
+  if (clockPolicy.time !== "play") {
+    const kind = visitorActKind(act.type, act.payload);
+    const duration = append.takesNoTime ? 0n : ownDuration(policy, kind, workTurn);
+    return ownTime(request, clockPolicy, now, participants, duration, append);
+  }
   const player = {
     principalId: request.authorization.principalId,
     worldMembershipId: inputs.worldMembershipId!,
@@ -122,7 +213,6 @@ export function takingTime(
     ? 0
     : visitorActLength(policy, visitorActKind(act.type, act.payload));
 
-  const participants = [personaId, ...(append.jointPersonas ?? [])];
   const spent =
     length === 0 ? clockPolicy : afterTimedAct(clockPolicy, now, BigInt(length), participants);
   const changed = cancelWaits(spent, player);

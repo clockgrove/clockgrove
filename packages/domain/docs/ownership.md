@@ -95,3 +95,15 @@ A witness who can sense a taking or harm learns of it as a [deed](../../kernel/d
 owner; one who cannot, learns nothing. A taking the owner allowed is seen as one, marked `allowed`.
 
 [word-budget]: # (100)
+
+## Side property
+
+An open [game](games.md#playing-on-sides) gives a side title to its declared things and
+people before individual records or pack belongings apply. Its members use them through
+their personas under the same consent rules. For the acting visitor, both principal and
+membership must match the player using that persona. A member cannot give away the side's title.
+Members may build from held places. Individual claims are barred. The title lasts through a vacancy unless the side dissolves. When it ends,
+ordinary ownership applies again. Personal owners can still tend claims with `keep` and
+`own-keep`. Broken pieces retain ordinary ownership and trace side title to the original holding.
+
+[word-budget]: # (110)

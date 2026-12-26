@@ -74,6 +74,7 @@ import {
   type UnshownCommit,
   VISITOR_TRANSITION,
   VISITOR_WAIT,
+  VisitorBusyError,
   type WakeTriagePolicy,
   type WorldCommandResult,
   WorldGenesisDefectError,
@@ -142,6 +143,7 @@ import {
   type WorldPackLimits,
 } from "@clockgrove/world-pack-sdk";
 import { Agent, type FiberRecoveryContext } from "agents";
+import { ActQueue } from "./act-queue.js";
 import {
   ActivationGateBlockedError,
   type ActorAgentRecovery,
@@ -1839,6 +1841,8 @@ export class SpaceDO extends OwnerAdapter {
       try {
         return await owner.submit(input, context, () => this.now(), generation, place);
       } catch (error) {
+        // This attempt will return at its turn. It has no refusal to settle.
+        if (error instanceof VisitorBusyError) throw error;
         if (!(error instanceof WorldCatchingUpError)) {
           // Refused acts, too, go before the clock's work, so each of them looks at the pace.
           await this.keepPace(owner, scope, generation, place).catch(() => false);
@@ -2899,6 +2903,7 @@ export class SpaceDO extends OwnerAdapter {
   private playedKnown = false;
   /** Whether this world's time moves with play, which its birth settled; known once `playedKnown` is. */
   private movesWithPlay = false;
+  private readonly acts = new ActQueue(() => this.now());
 
   /**
    * Lives through the time a player's act took, after whatever an earlier act left. It runs on by
@@ -3009,10 +3014,7 @@ export class SpaceDO extends OwnerAdapter {
         ),
         traceId,
       };
-      return worldCommandRpc(this.logger, ids, async () => {
-        // Authorization precedes enqueue (§8): a refused request never occupies the lane.
-        await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
-        if (!input.previewStep) await this.assertTakesActs(input);
+      const submit = async () => {
         const entry = requestEntry("command", input.scope, context, input);
         // A live place's client act goes into a batch: once the act is stepped into the place's
         // memory its entry lets the next start, so the next act steps while the write is in flight.
@@ -3129,6 +3131,12 @@ export class SpaceDO extends OwnerAdapter {
         });
         if (input.previewStep) await this.settledRules();
         return result;
+      };
+      return worldCommandRpc(this.logger, ids, async () => {
+        // Authorization precedes enqueue (§8): a refused request never occupies the lane.
+        await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
+        if (!input.previewStep) await this.assertTakesActs(input);
+        return this.acts.run(context.personaId ?? context.principalId, input.command, submit);
       });
     });
   }

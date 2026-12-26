@@ -105,7 +105,9 @@ export function runVisit(
 ): WorldCommandAppend {
   const { admitted, installed, referee } = visit;
   const { family } = admitted;
-  const input = { visit, request, locked, state };
+  const timed = admitted.carried?.command ?? request.command;
+  const workTurn = behavior.policy.utility?.work?.turnMs;
+  const input = { visit, request, locked, state, timed, workTurn, standing: !!standing };
   for (const check of checks) {
     const denial = check(input);
     if (denial) return { ...refused(denial), visitorDenial: "policy-denied" };
@@ -117,7 +119,12 @@ export function runVisit(
   const { inputs } = request.authorityDecision;
   const { commandId } = request.command;
   const actAt = (spaceId: SpaceId): VisitorAct => {
-    const context = { behavior: behavior.policy, state, senses, spaceId, shared };
+    const actor = {
+      principalId: standing?.visitor.principalId ?? request.authorization.principalId,
+      personaId: standing?.visitor.personaId ?? inputs.personaId!,
+      worldMembershipId: standing?.visitor.worldMembershipId ?? inputs.worldMembershipId!,
+    };
+    const context = { behavior: behavior.policy, state, senses, spaceId, shared, actor };
     let policy = installed.policy;
     for (const apply of policies) policy = apply(policy, context);
     return {
@@ -130,9 +137,7 @@ export function runVisit(
       current: { state, possessions: locked.holdings?.possessions ?? [] },
       senses,
       spaceId,
-      principalId: standing?.visitor.principalId ?? request.authorization.principalId,
-      personaId: standing?.visitor.personaId ?? inputs.personaId!,
-      worldMembershipId: standing?.visitor.worldMembershipId ?? inputs.worldMembershipId!,
+      ...actor,
       ...(standing && { standingRoles: standing.roles }),
       commandId,
       attribution,
@@ -174,8 +179,9 @@ export function runVisit(
     installed.policy,
     state.simulationTime,
     // An act that carries another takes as long as that one.
-    carried?.command ?? request.command,
+    timed,
     family.run(sent, decided),
+    workTurn,
   );
 }
 
