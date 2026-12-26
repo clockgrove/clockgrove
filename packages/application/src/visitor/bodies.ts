@@ -6,12 +6,16 @@ import {
   type SpaceId,
 } from "@clockgrove/contracts";
 import {
+  applyHoldingFact,
   applyOwnershipPass,
+  createWorldState,
   DomainValidationError,
+  decodeHoldingFact,
   type Holder,
   type OwnershipPass,
   type VisitorIdentity,
   type WorldState,
+  withPrivateHoldings,
 } from "@clockgrove/domain";
 import {
   emptyVisitorSenses,
@@ -73,6 +77,17 @@ export const senseFacts = (state: WorldState, event: VisitorFactEvent) =>
       ? recordDiscovery(state, visitorOf(event.attribution), fact.objectId)
       : recordFlame(state, fact.objectId, fact.burning);
   });
+
+/** `visitor.holding`: a hand was dealt or given back, or a piece of one moved. */
+export const holdingFacts = (state: WorldState, payload: unknown) =>
+  recorded(() =>
+    createWorldState(
+      withPrivateHoldings(
+        state,
+        applyHoldingFact(state.privateHoldings, decodeHoldingFact(payload)),
+      ),
+    ),
+  );
 
 /** A thing came into `holder`'s hands or, for `null`, left whoever had it. */
 export const holderFacts = (state: WorldState, objectId: ObjectId, holder: Holder | null) =>

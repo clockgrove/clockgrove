@@ -9,6 +9,7 @@ import {
   type RuntimeAuthorizationContext,
   type SequenceRange,
   VISITOR_FACT_TYPES,
+  VISITOR_HOLDING,
   VISITOR_PERCEIVED_TYPES,
   VISITOR_REPLAYED_TYPES,
   VISITOR_SENSE,
@@ -23,16 +24,20 @@ import {
 } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
-// What a visitor senses is their own evidence: `senseCrosses` says which of it is given.
+// What a visitor senses or holds unseen is their own evidence: `evidenceCrosses` says which is given.
 const physicalTypes = new Set(
   [...WORLD_KERNEL_EVENT_TYPES, ...VISITOR_REPLAYED_TYPES, ...VISITOR_FACT_TYPES].filter(
-    (type) => type !== VISITOR_SENSE,
+    (type) => type !== VISITOR_SENSE && type !== VISITOR_HOLDING,
   ),
 );
 const perceivedTypes = new Set([...physicalTypes, ...VISITOR_PERCEIVED_TYPES]);
 
-/** Lighting a thing is a fact of the thing. What a visitor found is theirs alone: only recovery reads it. */
-const senseCrosses = (type: string, payload: unknown, recovery: boolean) => {
+/**
+ * Lighting a thing is a fact of the thing. What a visitor found or holds unseen is theirs alone: only
+ * recovery reads it.
+ */
+const evidenceCrosses = (type: string, payload: unknown, recovery: boolean) => {
+  if (type === VISITOR_HOLDING) return recovery;
   if (type !== VISITOR_SENSE) return false;
   const kind = (payload as { kind?: unknown } | null)?.kind;
   return kind === "light-changed" || (recovery && kind === "discovered");
@@ -54,7 +59,8 @@ const PROJECTIONS = {
  * `rules` leaves visitor media, sounds, close looks and room speech as positions. `perceptions`, for
  * rule evaluation in a world whose characters' rules may answer what they perceive, also carries them
  * as the public_scene content characters perceive; a whisper to a persona stays a position. `recovery`
- * adds what visitors found, as the state it rebuilds is compared by hash: no rule evaluation reads it.
+ * adds what visitors found and hold unseen, as the state it rebuilds is compared by hash: no rule
+ * evaluation reads it.
  */
 export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
   constructor(
@@ -118,9 +124,9 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           events.push(position);
           continue;
         }
-        const sense = senseCrosses(p.type, p.physical.payload, this.reads === "recovery");
+        const evidence = evidenceCrosses(p.type, p.physical.payload, this.reads === "recovery");
         if (
-          !(sense || (this.reads === "rules" ? physicalTypes : perceivedTypes).has(p.type)) ||
+          !(evidence || (this.reads === "rules" ? physicalTypes : perceivedTypes).has(p.type)) ||
           (p.type === VISITOR_SPEECH && personaWhisper(p.physical.payload))
         )
           throw new JournalReadIntegrityError(
@@ -146,7 +152,7 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
           event.timelineId !== scope.timelineId ||
           event.partitionId !== scope.partitionId ||
           event.partitionSequence !== position.partitionSequence ||
-          event.privacyClass !== (sense ? "operator_evidence" : "public_scene") ||
+          event.privacyClass !== (evidence ? "operator_evidence" : "public_scene") ||
           event.commandId !== p.physical.commandId ||
           event.schemaVersion !== p.physical.schemaVersion ||
           event.payloadHash !== p.physical.payloadHash ||

@@ -323,7 +323,8 @@ CREATE FUNCTION clockgrove.actor_memory_recall(row_tenant_id text, row_session_i
                           OR (e.payload ->> 'kind' = 'whisper' AND e.payload ->> 'recipientActorId' = c.actor_id
                               AND NOT e.payload ? 'recipientUnheard')
                         THEN e.payload -> 'text' END)
-              WHEN e.event_type = 'visitor.commons' THEN jsonb_build_object('text', e.payload #> '{fact,says}')
+              WHEN e.event_type = 'visitor.commons' THEN jsonb_build_object('text', e.payload #> '{fact,says}',
+                'action', e.payload #> '{fact,action}')
               -- Words a carrier was sent to say, for whom they were alone (#2196).
               WHEN e.event_type = 'order.told' THEN jsonb_build_object(
                 'speakerActorId', clockgrove.order_told_field(e.payload, 'objectId'),

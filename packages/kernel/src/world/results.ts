@@ -124,3 +124,10 @@ export const withoutCaptured = (result: WorldKernelResult): unknown => ({
     ? {}
     : { utilityInputs: result.utilityInputs.map(({ state: _state, ...captured }) => captured) }),
 });
+
+/** A state without what its players hold unseen, for a record that is not theirs. */
+export function withoutHoldings(state: WorldState): WorldState {
+  if (state.privateHoldings === undefined) return state;
+  const { privateHoldings: _held, ...rest } = state;
+  return rest;
+}

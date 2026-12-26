@@ -79,7 +79,7 @@ export const elementsFamily: VisitorFamily<"elements"> = {
       act,
       element,
     );
-    return recordFact(act, decision, element.kind === "hold");
+    return recordFact(act, decision, { perceive: element.kind === "hold" });
   },
   recover(event) {
     const contact = heldToHeat(event.payload);

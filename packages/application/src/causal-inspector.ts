@@ -32,8 +32,7 @@ import type {
   RuntimeAuthorizationContext,
 } from "./persistence.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
-import { VISITOR_HEARING, VISITOR_USE } from "./visitor/events.js";
-import { VISITOR_REFEREE } from "./visitor/families.list.js";
+import { VISITOR_HEARING, VISITOR_HOLDING, VISITOR_SENSE } from "./visitor/events.js";
 import { visitorReceipt } from "./visitor/registered.js";
 import type { WorldPartitionScope } from "./world-command.js";
 
@@ -221,15 +220,17 @@ export class InspectionIntegrityError extends Error {
   }
 }
 
-// Visitor receipts omit sensory evidence (03_journal.sql). Its IDs still occupy the
-// subsequent command indices, so a missing public lifecycle event cannot pass as private.
+// Receipts omit private evidence (03_journal.sql). Its IDs still occupy the command's indices, so a
+// missing public event cannot pass as private: the receipt lists every public one it has.
+const EVIDENCE: ReadonlySet<unknown> = new Set([VISITOR_HEARING, VISITOR_HOLDING, VISITOR_SENSE]);
+
 function matchesVisitorProjection(
   receipt: CommandReceipt,
   events: readonly StoredEvent[],
 ): boolean {
   const { committedEventIds: ids, result } = receipt;
   if (
-    (events[0]?.type !== VISITOR_REFEREE && events[0]?.type !== VISITOR_USE) ||
+    !events.length ||
     events.length >= ids.length ||
     !result ||
     typeof result !== "object" ||
@@ -237,27 +238,28 @@ function matchesVisitorProjection(
     !Array.isArray(result.events)
   )
     return false;
-  const stored: unknown[] = result.events;
-  if (stored.length !== events.length && stored.length !== ids.length) return false;
-  return ids.every((id, index) => {
-    const event = stored[index];
-    if (index >= stored.length) return id === `${receipt.commandId}:event:${index}`;
-    if (
-      !event ||
-      typeof event !== "object" ||
-      !("eventId" in event) ||
-      event.eventId !== id ||
-      !("privacyClass" in event) ||
-      !("type" in event)
-    )
-      return false;
-    const visible = events[index];
-    return visible
-      ? visible.eventId === id &&
-          visible.type === event.type &&
-          event.privacyClass === "public_scene"
-      : event.type === VISITOR_HEARING && event.privacyClass === "operator_evidence";
+  const stored: Partial<Record<"eventId" | "privacyClass" | "type", unknown>>[] = result.events;
+  const whole = stored.length === ids.length;
+  if (!whole && stored.length !== events.length) return false;
+  let seen = 0;
+  const matched = ids.every((id, index) => {
+    const visible = events[seen];
+    const event = stored[whole ? index : seen];
+    if (visible?.eventId === id) {
+      seen += 1;
+      return (
+        event?.eventId === id &&
+        event.type === visible.type &&
+        event.privacyClass === "public_scene"
+      );
+    }
+    return whole
+      ? event?.eventId === id &&
+          EVIDENCE.has(event.type) &&
+          event.privacyClass === "operator_evidence"
+      : id === `${receipt.commandId}:event:${index}`;
   });
+  return matched && seen === events.length;
 }
 
 /**

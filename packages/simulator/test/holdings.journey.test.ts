@@ -23,21 +23,13 @@ import {
   createSimulatorPackPorts,
   seedGenesis,
 } from "../src/index.js";
+import { PLANTED, pieces, playtest } from "./fixtures/holdings-playtest.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "./fixtures/visitor-world.js";
 import { editVisitorPolicy } from "./fixtures/winnability.js";
 
 const ports = { sha256: sha256Hex };
 const packPorts = createSimulatorPackPorts(ports);
-const PLANTED = "PLANTED-HOLDING-9Z";
-const pieces = [
-  { id: "planted", name: PLANTED, description: "PLANTED-DESCRIPTION-9Z" },
-  { id: "moth", name: "Moth" },
-  { id: "lamp", name: "Lamp", description: "A small brass lamp card." },
-  { id: "tide", name: "Tide" },
-  { id: "gull", name: "Gull" },
-  { id: "rope", name: "Rope" },
-];
 const pilot = {
   id: "beacon.pilot",
   placeId: "beacon.gallery",
@@ -106,7 +98,14 @@ it("deals each visitor their own pieces and tells the others only how many", asy
   expect(new Set(hands.flat()).size).toBe(6);
   const lamp = ada.read().holding!.pieces.find(({ id }) => id === "lamp");
   if (lamp)
-    expect(lamp).toEqual({ id: "lamp", name: "Lamp", description: "A small brass lamp card." });
+    expect(lamp).toEqual({
+      id: "lamp",
+      name: "Lamp",
+      description: "A small brass lamp card.",
+      private: true,
+    });
+  for (const game of [ada, bo, cal])
+    for (const piece of game.read().holding!.pieces) expect(piece.private).toBe(true);
   expect(ada.read().holding!.others).toEqual([
     { id: "visitor-person-2", name: "Bo", count: 2 },
     { id: "visitor-person-3", name: "Cal", count: 2 },
@@ -155,7 +154,7 @@ it("refuses an act the pack's needs rule on, telling only the one refused", asyn
 });
 
 it("shows, passes and plays one piece, and the others learn only that piece", async () => {
-  const ready = await table({ pieces, deal: 2, outside: "count" });
+  const ready = await table(playtest.holdings);
   const [ada, bo, cal] = seat(ready.world, ready.issuer);
   const [first, second] = ada.read().holding!.pieces;
   const bo2 = { id: "visitor-person-2", name: "Bo", kind: "visitor" } as const;
@@ -163,37 +162,32 @@ it("shows, passes and plays one piece, and the others learn only that piece", as
   const since = [bo, cal].map((game) => game.perceptions().length);
   const news = (game: Game, index: number) => feed(game).slice(since[index]);
 
-  expect(ada.act({ kind: "show", pieceId: first!.id, personId: bo2.id }).refusal).toBeUndefined();
+  const ids = [first!.id, second!.id] as const;
+  const [show, pass, play] = playtest.acts(ids, bo2.id);
+  expect(ada.act(show).refusal).toBeUndefined();
   expect(hand(ada)).toEqual([first!.id, second!.id]);
-  expect(ada.act({ kind: "pass", pieceId: second!.id, personId: bo2.id }).refusal).toBeUndefined();
+  expect(ada.act(pass).refusal).toBeUndefined();
   expect(hand(ada)).toEqual([first!.id]);
   expect(hand(bo)).toContain(second!.id);
   expect(cal.read().holding!.others).toEqual([
     { id: "visitor-person-1", name: "Ada", count: 1 },
     { id: "visitor-person-2", name: "Bo", count: 3 },
   ]);
-  expect(ada.act({ kind: "play", pieceId: first!.id }).refusal).toBeUndefined();
+  expect(ada.act(play).refusal).toBeUndefined();
   expect(hand(ada)).toEqual([]);
 
   const act = (text: string) => ({ kind: "act", person: ada1, text });
-  expect(news(bo, 0)).toEqual([
-    act(`Ada showed you the ${first!.name}.`),
-    act(`Ada passed you the ${second!.name}.`),
-    act(`Ada played the ${first!.name}.`),
-  ]);
-  expect(news(cal, 1)).toEqual([
-    act("Ada showed Bo something hidden."),
-    act("Ada passed Bo something hidden."),
-    act(`Ada played the ${first!.name}.`),
-  ]);
+  const told = playtest.told([first!.name, second!.name], "Ada", "Bo");
+  expect(news(bo, 0)).toEqual([...told.bo, told.all].map(act));
+  expect(news(cal, 1)).toEqual([...told.cal, told.all].map(act));
   // Cal learned the played piece and nothing else of Ada's or Bo's.
   const kept = [second!, ...bo.read().holding!.pieces].filter(({ id }) => id !== first!.id);
-  const told = JSON.stringify([cal.read(), cal.history(), cal.perceptions(), cal.scene()]);
-  for (const piece of kept) expect(told).not.toContain(piece.name);
+  const answered = JSON.stringify([cal.read(), cal.history(), cal.perceptions(), cal.scene()]);
+  for (const piece of kept) expect(answered).not.toContain(piece.name);
 
   // A piece the visitor does not hold, another's included, is refused alike.
-  const refusal = { code: "not-held", reason: "You hold no such piece." };
-  expect(ada.act({ kind: "play", pieceId: first!.id }).refusal).toEqual(refusal);
+  const { refusal } = playtest;
+  expect(ada.act(play).refusal).toEqual(refusal);
   expect(ada.act({ kind: "play", pieceId: hand(bo)[0]! }).refusal).toEqual(refusal);
   expect(ada.act({ kind: "show", pieceId: "nothing", personId: bo2.id }).refusal).toEqual(refusal);
 });
