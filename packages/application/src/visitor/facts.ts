@@ -1,6 +1,7 @@
 import {
   createWorldState,
   DomainValidationError,
+  parseStallFact,
   parseVisitorElementFact,
   type WorldState,
 } from "@clockgrove/domain";
@@ -93,6 +94,12 @@ export function recordAmounts(
 /** A `visitor.commons` event as its visitor gets it: what it did names owners they may not have found. */
 export function commonsReceipt(event: StoredEvent): StoredEvent {
   const { deeds, did, besidePartOf, ...payload } = event.payload as RecordedActs;
+  // Only the journal needs the seller identity and the private pile ids.
+  const stall = parseStallFact((payload as { fact?: unknown }).fact);
+  if (stall) {
+    const shown = { ...payload, fact: { action: stall.action } };
+    return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
+  }
   // A resolved contact names the setter and pack ids behind public handles.
   const contact = parseVisitorElementFact((payload as { fact?: unknown }).fact);
   if (contact) {

@@ -1,0 +1,32 @@
+{
+  "order": 35,
+  "description": "; or post your own loose stock and money till at a unit price, withdraw your stall, or buy one unit from a stall listed in the look at its posted price with a held purse and matching receiving pile",
+  "kinds": [
+    "stall-post",
+    "stall-buy",
+    "stall-withdraw"
+  ],
+  "needed": {
+    "stockId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tillId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "unitPrice": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "purseId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "receiveId": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "optional": {}
+}
