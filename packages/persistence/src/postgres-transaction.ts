@@ -282,7 +282,13 @@ class PostgreSqlAuthorizedTransaction implements AuthorizedPersistenceTransactio
               bool_or(EXISTS (SELECT FROM clockgrove.taken_back AS gone
                 WHERE gone.tenant_id = event.tenant_id AND gone.timeline_id = event.timeline_id
                   AND gone.partition_id = event.partition_id AND gone.through_sequence >= event.partition_sequence
-                  AND gone.after_sequence < event.partition_sequence)) AS taken_back
+                  AND gone.after_sequence < event.partition_sequence)) AS taken_back,
+              (SELECT array_agg(DISTINCT answer.command_id) FROM clockgrove.journal_events AS sent
+                 JOIN clockgrove.journal_events AS answer
+                   ON answer.tenant_id = sent.tenant_id AND answer.causation_id = sent.event_id
+                WHERE sent.tenant_id = $1 AND sent.command_id = $2
+                  AND sent.event_type IN ('place.departed', 'place.refused')
+                  AND answer.event_type IN ('place.arrived', 'place.refused', 'place.returned')) AS answers
          FROM clockgrove.journal_events AS event WHERE tenant_id = $1 AND command_id = $2
         GROUP BY timeline_id, partition_id, space_id`,
       [tenantId, commandId],
@@ -348,6 +354,9 @@ class PostgreSqlAuthorizedTransaction implements AuthorizedPersistenceTransactio
               ...(span.taken_back === true && { takenBack: true as const }),
             },
           }),
+      answers: ((span?.answers ?? []) as readonly unknown[]).map((id) =>
+        decodeOpaqueId(id, "CommandId"),
+      ),
       schedules: schedules.rows.map(decodeScheduleLinkRow),
       dispatches: dispatches.rows.map(decodeDispatchLinkRow),
       chunkChildren: chunks.rows.map((row) =>

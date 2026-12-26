@@ -130,10 +130,27 @@ export type TakenBack =
       readonly players: readonly string[];
       /** What the acts taken back did to the world's games, as recorded. */
       readonly facts: readonly unknown[];
-      /** Active closures in the locked world before restoration. */
+      /** Subjects closed in any place before, but for those that are again elsewhere since it went back. */
       readonly closures?: StancesState["closed"];
       readonly engine: EngineKept;
+      /** The world's other places, each as it was before the undo. */
+      readonly places: readonly PlaceLeft[];
+      /** How far any place had got by the moment the world went back to: all of it goes on from there. */
+      readonly reached: bigint;
     };
+
+/** A place an undo took back along with its caller's. */
+export interface PlaceLeft {
+  readonly route: WorldRoute;
+  readonly revision: bigint;
+  readonly clock: TimelineClockPolicy;
+}
+
+/** What another place records of a command in the command's own transaction. */
+export interface PlaceRecord {
+  readonly request: JournalExecuteRequest;
+  readonly step: WorldCommandStep;
+}
 
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
@@ -309,6 +326,8 @@ export interface WorldCommandAppend {
    * the world's system principal; absent when they project none.
    */
   readonly graph?: WorldGraphBatch;
+  /** What an undo has every other place of the world record; all of it commits with this, or nothing. */
+  readonly elsewhere?: readonly PlaceRecord[];
   /** The things the committed events are about (`eventSubject`), as they stood before the act. */
   readonly startingThings?: ReadonlyMap<string, WorldEntity>;
 }

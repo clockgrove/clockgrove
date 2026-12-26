@@ -24,6 +24,7 @@ import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtur
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations } from "../../../scripts/database/lib.mjs";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { roundsGame } from "./rounds-game.js";
 import {
   advanceCommand,
   commandRequest,
@@ -73,6 +74,8 @@ type VisitorVariant =
   | "clash"
   | "amounts"
   | "places"
+  | "places-games"
+  | "places-rounds"
   | "bearing";
 
 /** The dark variant's carrying world: a hammer too heavy to lift, an axe too big for the chest and the way north. */
@@ -237,7 +240,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
     await comeInAmounts(source, { "axe-01": ["log", 20], hammer: ["coin", 12] });
     source.manifest.expectedSeedProjectionHash =
       "fc7b2bb7c4dfe00792be39bb7b1e21ee478078edf229c688ce22452b318ae9c7";
-  } else if (variant === "places") {
+  } else if (variant?.startsWith("places")) {
     // The tower is a place of its own; the hall and the gallery are one.
     const path = "policies/behavior.json";
     const read = decodeResource(source.resources[path]!, path) as { policy: object };
@@ -247,10 +250,53 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
       { placeId: "beacon.below", spaces: spaces.filter((id) => !above.includes(id)) },
       { placeId: "beacon.above", spaces: above },
     ];
-    const bytes = encodeResource({ ...read, policy: { ...read.policy, places } });
+    const says = (id: string) => ({ id, says: id, heard: [id] });
+    const facts = [{ id: "lit", claims: [{ ...says("lit"), true: true }, says("dark")] }];
+    const stances = {
+      schemaVersion: 1,
+      subjects: [{ id: "lamp", undo: "kept", asked: ["the lamp"], facts }],
+      characters: [{ actorId: "beacon.pilot", believes: ["lit"], subjects: [] }],
+    };
+    const bytes = encodeResource({ ...read, policy: { ...read.policy, places, stances } });
     source.resources[path] = bytes;
     source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
       await sha256Hex(bytes);
+    if (variant !== "places") {
+      const upstairs = { is: "player-in", space: "beacon.gallery" };
+      const game = { about: "Come in.", players: { min: 1, max: 2 } };
+      const ending = { id: "over", name: "Over", how: "Wait.", says: "It is over.", result: "win" };
+      const visitorsPath = "policies/visitors.json";
+      const visitors = encodeResource({
+        ...parseVisitorPolicy(decodeResource(source.resources[visitorsPath]!, visitorsPath)),
+        games:
+          variant === "places-rounds"
+            ? [roundsGame("beacon.hammer")]
+            : [
+                {
+                  ...game,
+                  id: "visit",
+                  name: "Visit",
+                  start: { on: "event", type: "VisitorTransition" },
+                  score: {
+                    name: "Hints",
+                    points: [{ id: "looked", worth: 1, when: upstairs, undo: "kept" }],
+                  },
+                  endings: [{ ...ending, when: { is: "elapsed", ms: 1_000_000_000 } }],
+                },
+                {
+                  ...game,
+                  id: "world",
+                  name: "World",
+                  start: { on: "world" },
+                  endings: [{ ...ending, when: upstairs, world: "stops" }],
+                },
+              ],
+      });
+      source.resources[visitorsPath] = visitors;
+      source.manifest.policies.find(
+        (entry: { path: string }) => entry.path === visitorsPath,
+      ).sha256 = await sha256Hex(visitors);
+    }
   } else if (variant === "two-players" || variant === "falling-light") {
     if (variant === "falling-light")
       source.manifest.expectedSeedProjectionHash =
@@ -591,6 +637,7 @@ export async function visitorFixture(
             },
           }),
           ...(referee && { referee }),
+          ...(variant === "places-games" && { mayStop: async () => true }),
           ...(perceives && {
             perception: new PostgreSqlCommandOwner(client).behaviorPorts(
               provisioned.authorization,

@@ -188,8 +188,7 @@ REVOKE ALL ON FUNCTION clockgrove.undo_stores() FROM PUBLIC;
 
 -- Every writer of a world that can go back locks its line before anything else: shared, or whole for an
 -- act that asks about undo, whose bytes are `said`. Nobody goes from the one to the other, or two undos
--- would wait for each other. Answers the line, and nothing for a world without one. An undo that a
--- divided world refuses waits for nobody.
+-- would wait for each other. Answers the line, and nothing for a world without one.
 CREATE FUNCTION clockgrove.lock_undo_line(t text, tl text, said bytea) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 DECLARE
@@ -199,13 +198,29 @@ BEGIN
     OR NOT EXISTS (SELECT FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (t, tl)) THEN RETURN NULL; END IF;
   IF convert_from(said, 'UTF8') NOT LIKE '%["action",["record",[["kind",["string","undo%' THEN
     PERFORM pg_advisory_xact_lock_shared(key);
-  ELSIF NOT clockgrove.undo_is_divided(t, tl) THEN
+  ELSE
     PERFORM pg_advisory_xact_lock(key);
   END IF;
   RETURN (SELECT l.line FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (t, tl));
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.lock_undo_line(text,text,bytea) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.lock_undo_line(text,text,bytea) TO clockgrove_runtime;
+
+-- Whether a command, by an event of it in play, told another place something whose answer there was
+-- taken back and not given since: it is on its way again.
+CREATE FUNCTION clockgrove.lost_its_answer(t text, event text) RETURNS boolean
+LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
+  SELECT EXISTS (SELECT FROM clockgrove.events one
+      JOIN clockgrove.events sent ON (sent.tenant_id, sent.command_id) = (one.tenant_id, one.command_id)
+       AND sent.event_type IN ('place.departed', 'place.refused', 'ClockPolicyChanged', 'weather.changed')
+      JOIN clockgrove.journal_events answer ON (answer.tenant_id, answer.causation_id) = (sent.tenant_id, sent.event_id)
+       AND answer.partition_id <> sent.partition_id
+     WHERE (one.tenant_id, one.event_id) = (t, event)
+       AND NOT EXISTS (SELECT FROM clockgrove.events given WHERE (given.tenant_id, given.causation_id, given.partition_id)
+         = (sent.tenant_id, sent.event_id, answer.partition_id)))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.lost_its_answer(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.lost_its_answer(text,text) TO clockgrove_runtime;
 
 -- Keeps what each changed row held, for a world that can go back. A town has no line, and pays the
 -- one look for it. The shared lock holds an undo until this transaction has ended.
@@ -773,20 +788,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $
 $$;
 REVOKE ALL ON FUNCTION clockgrove.undo_is_everyones(text,text) FROM PUBLIC;
 
--- Whether the world is divided into places, which nothing takes back together: each runs on its own state.
-CREATE FUNCTION clockgrove.undo_is_divided(t text, tl text) RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT count(*) > 1 FROM clockgrove.partition_states s WHERE (s.tenant_id, s.timeline_id) = (t, tl)
-$$;
-REVOKE ALL ON FUNCTION clockgrove.undo_is_divided(text,text) FROM PUBLIC;
-
 -- Whether the caller has an act to take back in this world now: `take_back` then does it, or asks whoever
 -- has acted since. It answers a member about themselves alone, and is false for anyone else.
 CREATE FUNCTION clockgrove.may_undo(w text, tl text, running boolean) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
   SELECT EXISTS (SELECT FROM clockgrove.world_memberships m WHERE (m.tenant_id, m.world_id, m.timeline_id, m.principal_id)
       = (clockgrove.runtime_tenant_id(), w, tl, clockgrove.runtime_principal_id()) AND clockgrove.membership_in_force(m))
-     AND NOT clockgrove.undo_is_divided(clockgrove.runtime_tenant_id(), tl)
      AND NOT (running AND clockgrove.undo_is_everyones(clockgrove.runtime_tenant_id(), tl))
      AND coalesce((SELECT NOT EXISTS (SELECT FROM clockgrove.fork_manifests f
            WHERE (f.tenant_id, f.parent_timeline_id) = (p.tenant_id, p.timeline_id) AND f.created_at >= p.acted_at)
@@ -868,11 +875,6 @@ BEGIN
   IF t IS NULL OR who IS NULL OR opened ->> 'tenantId' IS DISTINCT FROM t THEN
     RAISE EXCEPTION 'no journal command is open for this request' USING ERRCODE = '22023';
   END IF;
-  -- Refused before the lock below, which waits for every place that is writing: no place waits for another.
-  IF clockgrove.undo_is_divided(t, tl) THEN
-    RETURN jsonb_build_object('refused', CASE WHEN EXISTS (SELECT FROM clockgrove.undo_lines l
-      WHERE (l.tenant_id, l.timeline_id) = (t, tl)) THEN 'many-places' ELSE 'not-private' END);
-  END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('undo/' || t || '/' || tl, 2172));
   SELECT * INTO line FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (t, tl);
   IF NOT FOUND THEN RETURN '{"refused": "not-private"}'; END IF;
@@ -894,6 +896,18 @@ BEGIN
       DELETE FROM clockgrove.undo_requests r WHERE (r.tenant_id, r.timeline_id) = (t, tl);
       RETURN '{"refused": "undo-declined"}';
     END IF;
+  END IF;
+  -- What follows knows players in the asker's place alone: where they stand after, the points they keep, and
+  -- the acts that wait in the memory of the place's owner. So it stops at a player of any other place.
+  IF EXISTS (SELECT FROM clockgrove.undo_images i WHERE (i.tenant_id, i.timeline_id, i.store) = (t, tl, 'partition_state_rows')
+        AND i.row_key ->> 'collection' = 'visitor' AND i.row_key ->> 'partition_id' <> part
+        AND (i.xid = point.xid OR NOT pg_visible_in_snapshot(i.xid, point.seen)))
+    OR EXISTS (SELECT FROM clockgrove.events e WHERE (e.tenant_id, e.timeline_id, e.event_type) = (t, tl, 'visitor.commons')
+        AND e.partition_id <> part AND e.payload #>> '{fact,action}' IN ('game-points', 'undone') AND e.transaction_id >= pg_snapshot_xmin(point.seen)
+        AND (e.transaction_id = point.xid OR NOT pg_visible_in_snapshot(e.transaction_id, point.seen)))
+    OR EXISTS (SELECT FROM clockgrove.waiting_acts w JOIN clockgrove.partition_states s USING (tenant_id, timeline_id, space_id)
+        WHERE (w.tenant_id, w.timeline_id) = (t, tl) AND s.partition_id <> part AND w.settled_at IS NULL AND w.asked_at >= point.acted_at) THEN
+    RETURN '{"refused": "other-place"}';
   END IF;
   -- A yes covers what had been done when it was said: whoever has acted since must say it again.
   asked.agreed := asked.agreed || jsonb_build_object(who, latest);
@@ -931,9 +945,12 @@ BEGIN
        AND e.transaction_id >= pg_snapshot_xmin(point.seen)
        AND (e.transaction_id = point.xid OR NOT pg_visible_in_snapshot(e.transaction_id, point.seen))
      GROUP BY e.partition_id, h.head_sequence LOOP
-    facts := facts || (SELECT coalesce(jsonb_agg(e.payload -> 'fact' ORDER BY e.partition_sequence), '[]') FROM clockgrove.events e
-      WHERE (e.tenant_id, e.timeline_id, e.partition_id) = (t, tl, held.partition_id) AND e.partition_sequence > held.after
-        AND e.event_type = 'visitor.commons' AND e.payload #>> '{fact,action}' IN ('game-start', 'game-points', 'undone'));
+    -- Each place numbers its games by itself, and only the asker's has players' points.
+    IF held.partition_id = part THEN
+      facts := (SELECT coalesce(jsonb_agg(e.payload -> 'fact' ORDER BY e.partition_sequence), '[]') FROM clockgrove.events e
+        WHERE (e.tenant_id, e.timeline_id, e.partition_id) = (t, tl, part) AND e.partition_sequence > held.after
+          AND e.event_type = 'visitor.commons' AND e.payload #>> '{fact,action}' IN ('game-start', 'game-points', 'undone'));
+    END IF;
     WITH joined AS (DELETE FROM clockgrove.taken_back b WHERE (b.tenant_id, b.timeline_id, b.partition_id) = (t, tl, held.partition_id)
       AND b.through_sequence >= held.after RETURNING b.after_sequence)
     INSERT INTO clockgrove.taken_back SELECT t, line.world_id, tl, held.partition_id,
@@ -946,6 +963,18 @@ BEGIN
        AND (e.tenant_id, e.timeline_id, e.partition_id) = (t, tl, held.partition_id) AND e.partition_sequence > held.after
        AND d.status IN ('pending', 'leased');
   END LOOP;
+
+  -- What another place answered since, though it was sent before, is on its way again.
+  UPDATE clockgrove.event_dispatches d SET status = 'pending', lease_owner = NULL, settled_at = NULL,
+      next_attempt_at = statement_timestamp(), consumed_at = NULL, consumed_principal_id = NULL
+   WHERE d.tenant_id = t AND d.dispatch_id IN (SELECT sent.command_id || ':dispatch:world-reactions'
+       FROM clockgrove.journal_events e JOIN clockgrove.taken_back gone USING (tenant_id, timeline_id, partition_id)
+       JOIN clockgrove.events sent ON (sent.tenant_id, sent.event_id) = (e.tenant_id, e.causation_id)
+      WHERE e.tenant_id = t AND e.world_id = line.world_id AND e.timeline_id = tl AND sent.partition_id <> e.partition_id
+        AND e.transaction_id >= pg_snapshot_xmin(point.seen)
+        AND (e.transaction_id = point.xid OR NOT pg_visible_in_snapshot(e.transaction_id, point.seen))
+        AND e.partition_sequence > gone.after_sequence AND e.partition_sequence <= gone.through_sequence)
+     AND clockgrove.lost_its_answer(d.tenant_id, d.event_id);
 
   -- A turn still being answered has not touched its conversation yet, which is reached into all the same.
   answering := ARRAY(SELECT DISTINCT f.session_id

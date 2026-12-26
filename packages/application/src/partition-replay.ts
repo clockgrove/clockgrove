@@ -13,6 +13,7 @@ import { plainValue, worldStateHash, worldStateHashMatches } from "./partition-s
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { CommittedPartitionState, PartitionSnapshotPorts, SnapshotRef } from "./snapshots.js";
 import { isSnapshotCompatible, loadPartitionSnapshot, snapshotCompatibility } from "./snapshots.js";
+import { CLOCK_POLICY_CHANGED } from "./timeline-clock.js";
 import { changesWorld, replayVisitorEvent } from "./visitor/registered.js";
 import type { DecodeResource } from "./world-birth.js";
 import {
@@ -177,8 +178,10 @@ export async function replayPartition(
       }
       eventsApplied += kernelEvents.length;
       if (visitor) {
-        state = replayVisitorEvent(state, visitor);
-        eventsApplied++;
+        const before = state;
+        state = replayVisitorEvent(before, visitor);
+        // A change of the clock is one of the world only where it is another place's record of an undo.
+        if (visitor.type !== CLOCK_POLICY_CHANGED || state !== before) eventsApplied++;
       }
       first = cursor + 1;
     }

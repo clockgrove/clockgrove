@@ -206,6 +206,7 @@ export function encodeRequest<TResult>(
       dispatches: request.dispatches,
       stableResult: request.stableResult,
       projectionDelta: request.projectionDelta,
+      ...(request.undoLine === undefined ? {} : { undoLine: request.undoLine }),
     },
     (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value),
   );
@@ -339,6 +340,8 @@ function mappedDatabaseError(error: object, request: JournalExecuteRequest): unk
       return new JournalAuthorityDecisionMismatchError(
         request.authorityDecision.authorityDecisionId,
       );
+    case "CG009":
+      return conflict("undo-line", detail);
     // An existing or repeated event ID (CG010), or 23505: `append_command` checks event IDs before
     // it inserts, so a unique violation means another transaction committed the same event ID in
     // between. 23505 is not specific to events: the decision row (its ID derives from the command ID)

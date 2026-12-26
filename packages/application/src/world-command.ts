@@ -68,8 +68,8 @@ export { executeGameDeadline } from "./world-command/game-deadline.js";
 export { withoutGames } from "./world-command/games.js";
 export { type HeldChoice, LateChoices } from "./world-command/late-choices.js";
 export {
+  type AnsweredOn,
   answersAnotherPlace,
-  crossingAnswer,
   isForOtherPlaces,
   PLACE_MESSAGE_EVENTS,
   type PlaceMessage,

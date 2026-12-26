@@ -469,6 +469,7 @@ DECLARE
   v_decision_id text := p_request#>>'{authorityDecision,authorityDecisionId}';
   v_outcome text := p_request#>>'{authorityDecision,outcome}';
   v_aggregate boolean := coalesce((p_request->>'aggregate')::boolean, false);
+  v_line bigint;
   v_visitor boolean := v_aggregate AND p_request @> '{"visitor": true}'::jsonb;
   v_timeline_kind text;
   v_timeline_world text;
@@ -550,7 +551,12 @@ BEGIN
   END IF;
 
   -- The world's lock comes before every other, so that an undo and its writers never wait in a circle.
-  PERFORM clockgrove.lock_undo_line(v_tenant, v_timeline, p_command_bytes);
+  -- What answers another place's event holds only on the line it was read on.
+  v_line := clockgrove.lock_undo_line(v_tenant, v_timeline, p_command_bytes);
+  IF p_request ? 'undoLine' AND (p_request->>'undoLine')::bigint IS DISTINCT FROM v_line THEN
+    RAISE EXCEPTION 'the world was taken back since' USING ERRCODE = 'CG009',
+      DETAIL = format('%s:%s', p_request->>'undoLine', v_line);
+  END IF;
   -- Create/wait for and lock the receipt; compare exact bytes. A decided command returns its stored
   -- outcome without recording another decision.
   INSERT INTO clockgrove.command_receipts (
@@ -1619,9 +1625,12 @@ BEGIN
   IF TG_OP = 'INSERT' AND NEW.consumed_at IS NOT NULL THEN
     RAISE EXCEPTION 'consumption requires canonical verification' USING ERRCODE = '42501';
   END IF;
+  -- Only an undo sends again, and only what another place's answer was taken back to.
   IF TG_OP = 'UPDATE' AND OLD.consumed_at IS NOT NULL AND
      (NEW.consumed_at IS DISTINCT FROM OLD.consumed_at OR
-      NEW.consumed_principal_id IS DISTINCT FROM OLD.consumed_principal_id) THEN
+      NEW.consumed_principal_id IS DISTINCT FROM OLD.consumed_principal_id) AND
+     NOT (NEW.consumed_at IS NULL AND clockgrove.taking_back()
+       AND clockgrove.lost_its_answer(OLD.tenant_id, OLD.event_id)) THEN
     RAISE EXCEPTION 'consumption disposition is immutable' USING ERRCODE = '42501';
   END IF;
   RETURN NEW;

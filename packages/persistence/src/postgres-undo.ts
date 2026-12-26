@@ -1,13 +1,20 @@
 import {
+  type CanonicalNode,
   ConversationRefusedError,
   clockRunsOnItsOwn,
+  decodeCanonicalNode,
   type RuntimeAuthorizationContext,
   type TakenBack,
   type TimelineClockPolicy,
   type undoActionOf,
+  type WorldPartitionScope,
 } from "@clockgrove/application";
-import type { EngineKept } from "@clockgrove/domain";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import type { EngineKept, StancesState } from "@clockgrove/domain";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import { clockPolicyOf, record, text } from "./postgres-world-command.js";
+
+type Undone = Extract<TakenBack, { readonly acts: number }>;
 
 interface Answer {
   readonly refused?: string;
@@ -28,9 +35,13 @@ interface Answer {
  */
 export async function takeBack(
   client: PostgreSqlClient,
+  scope: Pick<WorldPartitionScope, "tenantId" | "timelineId" | "partitionId">,
   action: NonNullable<ReturnType<typeof undoActionOf>>,
-  before: { readonly revision: bigint; readonly clock: TimelineClockPolicy },
+  { closures = [], ...before }: Pick<Undone, "revision" | "clock" | "places" | "closures">,
 ): Promise<{ readonly takenBack: TakenBack; readonly aggregate?: unknown }> {
+  const closedElsewhere = async () =>
+    before.places.length > 0 ? await subjectsClosedElsewhere(client, scope) : [];
+  const closed = [...closures, ...(await closedElsewhere())];
   const { rows } = await client.query("SELECT clockgrove.take_back($1::jsonb, $2) AS answer", [
     JSON.stringify(action),
     clockRunsOnItsOwn(before.clock),
@@ -43,10 +54,77 @@ export async function takeBack(
     };
   if (acts === undefined || !players || !facts || !engine || wallTime === undefined || !aggregate)
     throw new TypeError("PostgreSQL returned a malformed undo");
-  return {
-    takenBack: { ...before, wallTime: BigInt(wallTime), acts, players, facts, engine },
-    aggregate,
-  };
+  // The world's clock is one, so it goes on from where the place that had got furthest stood.
+  let reached = BigInt(text(record(aggregate, "partition state"), "simulationTime"));
+  if (before.places.length > 0) {
+    const furthest = await client.query(
+      `SELECT max(simulation_time)::text AS reached FROM clockgrove.partition_states
+        WHERE tenant_id = $1 AND timeline_id = $2`,
+      [scope.tenantId, scope.timelineId],
+    );
+    reached = BigInt(text(record(furthest.rows[0], "time reached"), "reached"));
+  }
+  // One that the world went back to with its character, in another place or on the way, is there already.
+  const there = new Set((await closedElsewhere()).map(({ id }) => id));
+  const lost = closed.filter(({ id }) => !there.has(id));
+  const taken = { acts, players, facts, engine, wallTime: BigInt(wallTime), closures: lost };
+  return { takenBack: { ...before, ...taken, reached }, aggregate };
+}
+
+/** The subjects closed to players by characters who are in another place or on the way to one. */
+async function subjectsClosedElsewhere(
+  client: PostgreSqlClient,
+  { tenantId, timelineId, partitionId }: Parameters<typeof takeBack>[1],
+): Promise<StancesState["closed"]> {
+  const { rows } = await client.query(
+    `SELECT jsonb_path_query(state.document,
+         'strict $[1][*] ? (@[0] == "header")[1][1][*] ? (@[0] == "state")[1][1][*] ? (@[0] == "stances")[1]') AS node
+       FROM clockgrove.partition_states AS state
+      WHERE (state.tenant_id, state.timeline_id) = ($1, $2) AND state.partition_id <> $3
+     UNION ALL
+     SELECT jsonb_path_query(left_for.payload -> 'kernelEvent',
+         'strict $[1][*] ? (@[0] == "payload")[1][1][*] ? (@[0] == "cargo")[1][1][*] ? (@[0] == "stances")[1]')
+       FROM clockgrove.events AS left_for
+      WHERE (left_for.tenant_id, left_for.timeline_id, left_for.event_type) = ($1, $2, 'place.departed')
+        AND NOT EXISTS (SELECT FROM clockgrove.events AS came LEFT JOIN clockgrove.events AS back
+               ON (back.tenant_id, back.causation_id, back.event_type) = (came.tenant_id, came.event_id, 'place.returned')
+             WHERE (came.tenant_id, came.causation_id) = (left_for.tenant_id, left_for.event_id)
+               AND (came.event_type = 'place.arrived' OR back.event_id IS NOT NULL))`,
+    [tenantId, timelineId, partitionId],
+  );
+  return (rows as { node: CanonicalNode }[]).flatMap(
+    ({ node }) => (decodeCanonicalNode(node) as StancesState).closed,
+  );
+}
+
+/** Every other place of a world, as it is before an undo that nobody else writes beside. */
+export async function otherPlaces(
+  client: PostgreSqlClient,
+  { tenantId, worldId, timelineId, partitionId }: WorldPartitionScope,
+): Promise<Undone["places"]> {
+  const { rows } = await client.query(
+    `SELECT state.partition_id, state.space_id, stream.stream_id, state.revision::text AS revision,
+            state.clock_policy, state.fork_clock_policy, birth.clock_policy AS genesis_clock_policy,
+            state.simulation_time::text AS simulation_time
+       FROM clockgrove.partition_states AS state
+       JOIN clockgrove.streams AS stream USING (tenant_id, world_id, timeline_id, partition_id, space_id)
+       LEFT JOIN clockgrove_birth.world_birth_states AS birth USING (tenant_id, world_id, timeline_id)
+      WHERE (state.tenant_id, state.world_id, state.timeline_id) = ($1, $2, $3) AND state.partition_id <> $4
+      ORDER BY state.partition_id`,
+    [tenantId, worldId, timelineId, partitionId],
+  );
+  return rows.map((value) => {
+    const row = record(value, "place");
+    return {
+      route: {
+        partitionId: decodeOpaqueId(text(row, "partition_id"), "PartitionId"),
+        spaceId: decodeOpaqueId(text(row, "space_id"), "SpaceId"),
+        streamId: decodeOpaqueId(text(row, "stream_id"), "StreamId"),
+      },
+      revision: BigInt(text(row, "revision")),
+      clock: clockPolicyOf(row),
+    };
+  });
 }
 
 /** Whether the words a guest's Talk began with were taken back, by the id of the Talk or of a part of it. */

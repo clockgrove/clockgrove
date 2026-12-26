@@ -101,6 +101,8 @@ export interface CommandLinkRows {
   /** The space the command was routed to; absent on receipts stored before it was recorded. */
   readonly routedSpaceId?: SpaceId;
   readonly eventSpan?: CommandEventSpan;
+  /** The commands with which other places answered who it sent there or back, an undone one too. */
+  readonly answers: readonly CommandId[];
   readonly schedules: readonly InspectedSchedule[];
   readonly dispatches: readonly InspectedDispatch[];
   /** Continuation chunks whose immediate cause is the command, in commit order. */

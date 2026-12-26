@@ -21,6 +21,7 @@ import {
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlConversationStore,
+  PostgreSqlWorldCommandJournal,
   WebCryptoKeyring,
   withClientTransaction,
 } from "@clockgrove/persistence";
@@ -510,6 +511,7 @@ it("locks the world before anything of it, for an undo as for what it waits for"
     const by = (write: (client: PostgreSqlClient) => Promise<unknown>) => () =>
       withClient(fixture.environment, write);
     const undo = { action: { kind: "undo" } };
+    const query = vi.fn<PostgreSqlClient["query"]>();
     const place = {
       ...target,
       ...provisioned.partition.route,
@@ -547,7 +549,14 @@ it("locks the world before anything of it, for an undo as for what it waits for"
       ],
       ["", by((client) => conversations(client).title(participant, scope, "talk", "At the gate"))],
       ["", by((client) => conversations(client).archive(participant, scope, "talk", true))],
-      ["_shared", () => submit("undo", undo, null, undefined, "visitor.commons")],
+      [
+        "_shared",
+        by((client) => {
+          query.mockImplementation((text, values) => client.query(text, values));
+          const journal = new PostgreSqlWorldCommandJournal({ query });
+          return submit("undo", undo, null, undefined, "visitor.commons", undefined, journal);
+        }),
+      ],
     ] as [string, () => Promise<unknown>][]) {
       const acted = await withClient(fixture.environment, (other) =>
         withClientTransaction(other, {}, async () => {
@@ -570,5 +579,7 @@ it("locks the world before anything of it, for an undo as for what it waits for"
       );
       await acted[0];
     }
+    // As many as before worlds had places: a world of one asks after no other.
+    expect(query).toHaveBeenCalledTimes(20);
   });
 }, 60_000);
