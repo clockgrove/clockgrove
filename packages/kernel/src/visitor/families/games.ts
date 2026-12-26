@@ -23,6 +23,7 @@ import {
   MAX_GAME_INVITED,
   type OpenGame,
   personOf,
+  roundClosed,
   samePerson,
   type WorldEntity,
 } from "@clockgrove/domain";
@@ -33,7 +34,7 @@ import {
   settleTurn,
   turnView,
 } from "../game-turns.js";
-import { lastRound } from "../sealed-rounds.js";
+import { closeLateRound, lastRound } from "../sealed-rounds.js";
 
 export type { GameMove } from "../game-turns.js";
 
@@ -297,7 +298,9 @@ export function decideGame(
   const open = games?.open.find((game) => game.gameId === gameId);
   const game = declared?.find(({ id }) => id === open?.game);
   const over = "round" in action && games?.ended.find((one) => one.gameId === gameId);
-  if (over) return no("round-closed", `That game has ended. ${over.says}`);
+  // How a game ended is for whoever was in it (`gamesView`).
+  if (over && over.players.some((one) => samePerson(one, person)))
+    return no("round-closed", `That game has ended. ${over.says}`);
   if (!open || !game) return no("unknown-game", "There is no such game being played.");
   const full = open.players.length >= game.players.max;
   if (action.kind === "game-join") {
@@ -426,7 +429,7 @@ export function settleGames(
     );
     const last = facts[index];
     if (last?.action === "game-turn") {
-      const { beginsTurn: _notice, news: _news, ...progress } = last;
+      const { beginsTurn: _notice, news: _news, to: _to, ...progress } = last;
       facts[index] = progress;
     }
     const table =
@@ -544,6 +547,7 @@ export function settleGames(
           begins: beginsWithOneMore(game, current()),
         });
       }
+    closeLateRound(current(), world.wallTime, record);
     if (game.turns?.leaveOnExit && game.space && world.departed)
       for (const player of stillPlaying(current()))
         if (
@@ -553,6 +557,8 @@ export function settleGames(
         )
           record({ action: "game-give-up", gameId, ...personOf(player) });
     for (const option of gameOptions) option.settle?.(game, current(), world.time, actor, record);
+    // What a closed round holds is settled first, though its players have left or agreed to stop since.
+    if (roundClosed(current())) continue;
     const { since, players } = current();
     // One that started with the world waits for whoever comes.
     if (!players.length) {

@@ -33,32 +33,58 @@ const waiting = (
       }
     : {};
 
-/** A sealed round as it opens. `idle` says that nobody gave anything in the one before it. */
+const seatOf = (who: GamePerson): GameTurn["seats"][number] => ({
+  ...personOf(who),
+  acts: 0,
+  spentMs: 0,
+  done: false,
+});
+
+/** A sealed round as it opens. */
 export function openRound(
+  game: GameDeclaration,
+  open: OpenGame,
   phase: SealedPhase,
-  before: GameTurn | undefined,
   wallTime: WallTime,
-  idle = false,
 ) {
   return {
     turn: {
       phase: phase.id,
-      seats: [],
-      round: (before?.round ?? 0) + 1,
+      seats: orderers(game, open, phase).map(seatOf),
+      round: (open.turn?.round ?? 0) + 1,
       waits: true as const,
-      ...(idle ? { idle: true as const } : waiting(phase, wallTime)),
+      ...waiting(phase, wallTime),
     },
     news: "opened" as const,
   };
 }
 
-const hasGiven = (open: OpenGame, who: GamePerson) =>
-  open.turn?.seats.some((seat) => samePerson(seat, who)) === true;
+const isLate = ({ deadline }: GameTurn, wallTime: bigint) =>
+  deadline !== undefined && wallTime >= BigInt(deadline);
+
+/** Closes a round whose time is up, before anyone who leaves with the same act is let out of it. */
+export function closeLateRound(
+  open: OpenGame,
+  wallTime: WallTime,
+  record: (fact: GameFact) => void,
+): void {
+  const { turn } = open;
+  const by = open.players.find(({ status }) => status === "playing");
+  if (!by || !turn?.waits || turn.closed || !wallTime || !isLate(turn, wallTime())) return;
+  const { remindAt: _remind, ...rest } = turn;
+  record({
+    action: "game-turn",
+    gameId: open.gameId,
+    ...personOf(by),
+    turn: { ...rest, closed: "time" },
+  });
+}
 
 /**
- * What follows for a sealed round from an act or a tick: it opens, its reminder falls due, or it
- * closes. The world's own `world.game-deadline` alone settles a closed one (`game-closed`), after
- * which `settleTurn` goes on to the next phase.
+ * What follows for a sealed round from an act or a tick: it opens, asks someone more, its reminder
+ * falls due, or everyone has given theirs and it closes (`closeLateRound` closes it on time). The
+ * world's own `world.game-deadline` alone settles a closed one (`game-closed`), after which
+ * `settleTurn` goes on to the next phase.
  */
 export function settleRound(
   game: GameDeclaration,
@@ -69,33 +95,36 @@ export function settleRound(
   record: (fact: GameFact) => void,
 ): void {
   const { turn } = open;
-  const turned = (next: { readonly turn: GameTurn; readonly news?: "opened" | "reminder" }) =>
-    record({ action: "game-turn", gameId: open.gameId, ...personOf(by), ...next });
+  const turned = (
+    next: Pick<Extract<GameFact, { readonly action: "game-turn" }>, "turn" | "news" | "to">,
+  ) => record({ action: "game-turn", gameId: open.gameId, ...personOf(by), ...next });
   if (!turn?.waits) {
-    turned(openRound(phase, turn, wallTime));
+    turned(openRound(game, open, phase, wallTime));
     return;
   }
   if (turn.closed) return;
+  // Someone who joined, or who leads now that another has left: the round is their turn too.
+  const to = orderers(game, open, phase)
+    .filter((who) => !turn.seats.some((seat) => samePerson(seat, who)))
+    .map(personOf);
+  const seats = [...turn.seats, ...to.map(seatOf)];
   const { remindAt, ...rest } = turn;
-  const owing = orderers(game, open, phase).filter((who) => !hasGiven(open, who));
-  if (!owing.length) {
+  if (seats.every(({ done }) => done)) {
     // The deadline is now, so the world's alarm settles it as soon as this act is kept.
     turned({ turn: { ...rest, closed: "everyone", deadline: String(wallTime?.() ?? 0n) } });
     return;
   }
-  if (turn.deadline === undefined) {
-    const begun = !turn.idle || turn.seats.length > 0 ? waiting(phase, wallTime) : {};
-    if (begun.deadline) {
-      const { idle: _idle, ...going } = turn;
-      turned({ turn: { ...going, ...begun } });
-    }
+  if (wallTime && remindAt !== undefined && wallTime() >= BigInt(remindAt)) {
+    turned({ turn: { ...rest, seats }, news: "reminder" });
     return;
   }
-  if (wallTime && wallTime() >= BigInt(turn.deadline))
-    turned({ turn: { ...rest, closed: "time" } });
-  else if (wallTime && remindAt !== undefined && wallTime() >= BigInt(remindAt))
-    turned({ turn: rest, news: "reminder" });
-  return;
+  // Its time begins once the world runs and somebody is there to give anything.
+  const begun = turn.deadline === undefined ? waiting(phase, wallTime) : {};
+  if (to.length || begun.deadline)
+    turned({
+      turn: { ...turn, seats, ...begun },
+      ...(to.length && { news: "asked" as const, to }),
+    });
 }
 
 /** Whether the world's own command settles this round now. */
@@ -104,23 +133,22 @@ export function roundDue(game: GameDeclaration, open: OpenGame, wallTime: bigint
   const { turn } = open;
   const phase = game.turns?.phases.find(({ id }) => id === turn?.phase);
   if (phase?.rule !== "sealed" || !turn?.waits || !turn.round) return undefined;
-  const late = turn.deadline !== undefined && wallTime >= BigInt(turn.deadline);
-  const by = turn.closed ?? (late ? ("time" as const) : undefined);
+  const by = turn.closed ?? (isLate(turn, wallTime) ? ("time" as const) : undefined);
   return by && { phase, round: turn.round, by };
 }
 
 /**
  * A lot for each player, from the game, the round, the step and everything given in it. Nobody can
- * work one out before the round closes, and the same orders always draw the same.
+ * work one out before the round closes, and the same orders always draw the same. `given` is in the
+ * order its players joined.
  */
 // package-export
 export function roundLot(open: OpenGame, given: readonly SealedGiven[], step: number) {
-  const seated = open.players.flatMap((who) => given.filter((one) => samePerson(one, who)));
   const seed = [
     open.gameId,
     open.turn?.round,
     step,
-    seated.map(({ principalId, worldMembershipId, personaId, orders, choice }) => [
+    given.map(({ principalId, worldMembershipId, personaId, orders, choice }) => [
       principalId,
       worldMembershipId,
       personaId,
@@ -213,8 +241,11 @@ export function settleChoice(
       count: chose.filter(({ choice }) => choice === option.id).length,
     }));
     const most = Math.max(...votes.map(({ count }) => count));
+    // Among options that tie, the first is the one chosen by whoever joined first of their voters.
+    const firstVote = (option: string) => chose.findIndex(({ choice }) => choice === option);
     const claims = votes
       .filter(({ count }) => count === most)
+      .sort((one, two) => firstVote(one.id) - firstVote(two.id))
       .map((one) => ({ ...one, things: new Set(["vote"]) }));
     const lost = clashed(claims, conflicts, (one) => lot.ofOption(one.id));
     const won = claims.find((one) => !lost.has(one));
@@ -238,14 +269,9 @@ export function settleChoice(
 }
 
 /** A sealed round as one player reads it: how many have given theirs, never who, and their own. */
-export function sealedView(
-  game: GameDeclaration,
-  open: OpenGame,
-  phase: SealedPhase,
-  viewer: GamePerson,
-) {
+export function sealedView(open: OpenGame, phase: SealedPhase, viewer: GamePerson) {
   const { turn } = open;
-  const asked = orderers(game, open, phase);
+  const seats = turn?.seats ?? [];
   const is = (one: GamePerson) => samePerson(one, viewer);
   const yours = open.sealed?.find(is);
   return {
@@ -253,10 +279,10 @@ export function sealedView(
     round: turn?.round ?? 1,
     ...(turn?.deadline && { deadline: turn.deadline }),
     ...(turn?.closed && { closed: turn.closed }),
-    asked: asked.some(is),
-    done: hasGiven(open, viewer),
-    given: asked.filter((who) => hasGiven(open, who)).length,
-    of: asked.length,
+    asked: seats.some(is),
+    done: seats.some((seat) => seat.done && is(seat)),
+    given: seats.filter(({ done }) => done).length,
+    of: seats.length,
     ...(yours && {
       yours: {
         private: true as const,

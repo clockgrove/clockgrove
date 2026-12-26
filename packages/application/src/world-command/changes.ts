@@ -280,7 +280,7 @@ export function visitorsJudged(
     .filter(({ spaceId }) => spaceId !== null);
 }
 
-/** The players in play whose sealed orders the world's own command may settle, each by their own rights. */
+/** Those in play whose sealed orders the world's own command may settle, each by their own rights. */
 export function roundPlayers(
   { type }: Pick<JournalExecuteRequest["command"], "type">,
   { games, visitors = [] }: Pick<WorldState, "games" | "visitors">,
@@ -290,7 +290,7 @@ export function roundPlayers(
   return visitors.filter(
     (body) =>
       body.spaceId !== null &&
-      waiting.some(({ players }) => players.some((one) => samePerson(one, body))),
+      waiting.some(({ turn }) => turn!.seats.some((one) => samePerson(one, body))),
   );
 }
 

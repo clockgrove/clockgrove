@@ -95,7 +95,7 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
       return town.sql("SELECT clockgrove.expire_idle_worlds(10)");
     };
     const before = await events();
-    expect(await news()).toBe("opened");
+    expect(await news()).toBe("opened,asked");
     await town.clock.advance(9 * DAY);
     await town.stop();
     await town.start();
@@ -108,9 +108,9 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     expect(await games()).toMatchObject({ turn: { round: 1, given: 1, of: 2, done: true } });
 
     await town.clock.advance(DAY + 60_000);
-    await expect.poll(news, { timeout: 30_000 }).toBe("opened,reminder");
+    await expect.poll(news, { timeout: 30_000 }).toBe("opened,asked,reminder");
     await town.clock.advance(2 * DAY);
-    await expect.poll(news, { timeout: 30_000 }).toBe("opened,reminder,opened");
+    await expect.poll(news, { timeout: 30_000 }).toBe("opened,asked,reminder,opened");
     expect(await games()).toMatchObject({
       turn: { round: 2, given: 0, done: false },
       lastRound: { private: true, round: 1, closed: "time", outcomes: [{ result: "done" }] },

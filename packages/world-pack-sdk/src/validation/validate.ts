@@ -33,6 +33,7 @@ import {
   SUCCESSOR_POLICY_TYPE,
   stancesDisagreement,
   type TraitDefinition,
+  UNTIMED_ORDERS,
   type WorldBehaviorPolicy,
   withResourcePerception,
 } from "@clockgrove/domain";
@@ -1398,6 +1399,18 @@ export async function validateWorldPackSource(
         );
     });
     game.turns?.phases.forEach((phase, j) => {
+      if (phase.rule === "sealed" && ports.visitorActs) {
+        const uses = visitorPolicy!.entities.flatMap(({ toolUses = [] }) => toolUses);
+        const known = new Set<string>([...UNTIMED_ORDERS, ...ports.visitorActs, ...uses]);
+        phase.orders?.kinds.forEach((kind, k) => {
+          if (!known.has(kind))
+            fail(
+              "INVALID_POLICY",
+              `${visitorPolicyLoc}.games[${i}].turns.phases[${j}].orders.kinds[${k}]`,
+              "no such kind of act",
+            );
+        });
+      }
       if (!("advance" in phase) || !phase.advance) return;
       if (games.length !== 1 || game.start.on !== "world" || clockPolicy.time !== "play")
         fail(

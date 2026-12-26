@@ -8,6 +8,8 @@ import { visitorActKind } from "./play-time.js";
 
 /** The commands whose acts can be ordered. None carries words of a player's own (`readSealed`). */
 const ORDERED: ReadonlySet<string> = new Set([
+  "visitor.brace",
+  "visitor.care",
   "visitor.commons",
   "visitor.fasten",
   "visitor.force",
@@ -59,10 +61,13 @@ const known = (
 
 /**
  * What only the command's owner can refuse of orders for a sealed round: one whose time is up though
- * nothing has settled it yet, and acts the phase does not take or that need more time than it has.
+ * nothing has settled it yet, giving the game up in that moment, which would take back what was
+ * given, and acts the phase does not take or that need more time than it has.
  */
 export function roundGate(act: VisitorAct, action: unknown, wallTime: (() => bigint) | undefined) {
-  if (!isRecord(action) || typeof action.round !== "number") return undefined;
+  if (!isRecord(action)) return undefined;
+  const leaves = action.kind === "game-give-up";
+  if (!leaves && typeof action.round !== "number") return undefined;
   const open = act.state.games?.open.find(({ gameId }) => gameId === action.gameId);
   const game = act.policy.games?.find(({ id }) => id === open?.game);
   if (!open?.players.some((one) => one.status === "playing" && samePerson(one, act)) || !game)
@@ -72,7 +77,14 @@ export function roundGate(act: VisitorAct, action: unknown, wallTime: (() => big
     open.turn?.deadline !== undefined &&
     wallTime !== undefined &&
     wallTime() >= BigInt(open.turn.deadline);
-  const no = roundRefusal(game, open, act, action.round, expired);
+  if (leaves)
+    return expired && open.turn?.waits && !open.turn.closed
+      ? {
+          code: "round-closed",
+          reason: `Round ${open.turn.round} closed because its time was up, and is being settled. Give the game up once it is.`,
+        }
+      : undefined;
+  const no = roundRefusal(game, open, act, action.round as number, expired);
   if (no) return no;
   const phase = game.turns?.phases.find(({ id }) => id === open.turn?.phase);
   if (action.kind !== "game-orders" || phase?.rule !== "sealed" || !phase.orders) return undefined;

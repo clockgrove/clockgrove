@@ -42,7 +42,7 @@ export function turnView(
 ) {
   const phase = gamePhase(game, open);
   if (!phase || open.since === undefined) return null;
-  if (phase.rule === "sealed") return sealedView(game, open, phase, viewer);
+  if (phase.rule === "sealed") return sealedView(open, phase, viewer);
   const next = phase.rule === "ordered" && nextPlayer(open, phase.first);
   const own = open.turn?.seats.find((one) => samePerson(one, viewer));
   return {
@@ -175,8 +175,7 @@ export function settleTurn(
     const { phases } = game.turns;
     phase = phases[(phases.indexOf(initial) + 1) % phases.length]!;
     if (phase.rule === "sealed") {
-      const idle = settled && !seats.length;
-      const opened = openRound(phase, open.turn, wallTime, idle);
+      const opened = openRound(game, open, phase, wallTime);
       record({ action: "game-turn", gameId: open.gameId, ...personOf(by), ...opened });
       return earned;
     }

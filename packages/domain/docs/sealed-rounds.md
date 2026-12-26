@@ -21,10 +21,12 @@ Code: `src/game-options/sealed.ts` (rules, state and acts), `packages/kernel/src
 
 - `from`: `everyone`, or `leader`, whoever has played longest on each side.
 - `orders`: at most `most` (up to 8) a player, of these `kinds` of the game's `acts`, in the order they
-  settle. Acts that carry a player's own words cannot be ordered. A player's orders must fit in `lengthMs`.
-- Or `choose`: `{by: "vote" | "pick", options: [{id, name}]}` or `{by: "bid", most}`.
-- `conflicts`: who has their way when two cannot: `none`, the `first` to have joined, a `lot`, or, for
-  picks, `all`.
+  settle. A kind that no act has, or that carries a player's own words, is refused. A player's orders must
+  fit in `lengthMs`.
+- Or `choose`: `{by: "vote" | "pick", options: [{id, name}]}`, each name at most 448 characters, or
+  `{by: "bid", most}`.
+- `conflicts`: who has their way when two cannot: `none`, the `first` to have joined (of tied votes, the
+  one whose first voter joined first), a `lot`, or, for picks, `all`.
 - `missing`: whoever gave nothing keeps their seat (`hold`) or gives the game up (`leave`).
 - `deadlineMs`, wall time from opening. `remindMs` after opening, whoever still owes orders is reminded once.
 
@@ -38,8 +40,9 @@ Code: `src/game-options/sealed.ts` (rules, state and acts), `packages/kernel/src
 round that has closed are refused `round-closed`, with what became of the player's own.
 
 The round closes once everyone it waits for has given theirs, or at its deadline. Being away shortens
-nothing. After a round in which nobody gave anything the next has no deadline until somebody does. A paused
-world settles nothing until it resumes. A waiting round writes nothing, and its world
+nothing. Whoever joins, or leads once another has left, is asked too. Leaving takes back what was
+given, until the close: then it settles all the same, before the game can end. A paused world settles
+nothing until it resumes. A waiting round writes nothing, and its world
 [does not expire](../../../docs/protocols/kept-worlds.md#expiry).
 
 [word-budget]: # (125)
@@ -49,7 +52,7 @@ world settles nothing until it resumes. A waiting round writes nothing, and its 
 The world's own `world.game-deadline` command settles a closed round in one commit. First everyone's first
 order, then everyone's second. Within one of these steps, kinds go in their declared order, and players in
 the order they joined. Each order is tried alone on the state the step began with: two that change
-one thing conflict. Those that remain are done as their players' own acts, under every rule an act obeys,
+one thing, lock, place, offer or another's body conflict. Those that remain are done as their players' own acts, under every rule an act obeys,
 and one that no longer can be done is refused. When orders arrived never counts. A lot is a hash of the
 game, round, step and everything given, so the same orders on the same state settle alike.
 
@@ -66,7 +69,7 @@ player's own answers show them under `yours` with `private: true`.
 
 Afterwards players perceive that the round closed and what was chosen, and whatever their characters
 could perceive of the acts. Each alone is told what became of their own orders, also in `lastRound`.
-Each of these cites the closing as its cause. An opening or reminder is an entry of category `turn` in the
+Each of these cites the closing as its cause. An opening, a first asking or a reminder is an entry of category `turn` in the
 account of whoever owes orders, marked private and told even while they are stepped out, and [news](../../../docs/protocols/world-news.md) of kind `turn`.
 
 [word-budget]: # (122)

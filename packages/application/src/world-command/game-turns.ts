@@ -14,6 +14,8 @@ export function playingGame(
   timed: { type: string; payload: unknown },
   run: () => WorldCommandAppend,
   wallTime?: () => bigint,
+  /** The game whose sealed round the act settles: every other game still judges it. */
+  settling?: string,
 ): WorldCommandAppend {
   const games = act.state.games?.open;
   if (!games?.length || !act.policy.games?.some((game) => game.turns)) return run();
@@ -31,6 +33,7 @@ export function playingGame(
 
   const check = (result?: WorldCommandAppend) => {
     for (const open of games) {
+      if (open.gameId === settling) continue;
       const game = act.policy.games?.find((one) => one.id === open.game);
       if (!game?.turns || moves.some((one) => one.gameId === open.gameId)) continue;
       const { pieces, acts } = game.turns;

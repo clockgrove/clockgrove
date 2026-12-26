@@ -212,7 +212,7 @@ import {
   visitorPlaces,
   visitorPolicyOf,
 } from "./visitors.js";
-import { NEWS_BY_TIME } from "./world-news-kinds.js";
+import { NEWS_BY_TIME, NEWS_BY_TIME_IN_ROUNDS, roundsWait } from "./world-news-kinds.js";
 
 export type { VisitorLook } from "./visitor-looks/family.js";
 
@@ -3210,10 +3210,16 @@ export class PostgreSqlCommandOwner {
    * null for a town (`world_unattended`, `world_awaits_news`).
    */
   async unattended(scope: RuntimeScope): Promise<boolean | null> {
-    return new PostgreSqlKeptWorldStore(this.client).unattended(
-      await this.clockAuthorization(scope),
-      scope.worldId,
-      NEWS_BY_TIME,
+    const authorization = await this.clockAuthorization(scope);
+    const rests = (news: readonly string[]) =>
+      new PostgreSqlKeptWorldStore(this.client).unattended(authorization, scope.worldId, news);
+    const unattended = await rests(NEWS_BY_TIME);
+    // Someone waits for a turn alone: nothing but the games' own deadlines brings one in a round.
+    if (unattended !== false || !(await rests(NEWS_BY_TIME_IN_ROUNDS))) return unattended;
+    const { visitorPolicy } = await this.readInstalled(authorization, scope);
+    return roundsWait(
+      visitorPolicy?.games ?? [],
+      await this.reader.openGames(authorization, scope),
     );
   }
 

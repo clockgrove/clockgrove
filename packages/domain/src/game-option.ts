@@ -141,6 +141,8 @@ export interface OptionDecision {
 
 export interface OptionFact {
   schema: z.ZodObject<{ action: z.ZodLiteral<string> } & z.ZodRawShape>;
+  /** The person it names may have left the game since. */
+  whoever?: true;
   apply(ctx: GameChange): GamesState;
   /** Only these extra fields can appear on the acting visitor's own receipt. */
   receipt?(fact: GameFact): Readonly<Record<string, string | boolean | number>>;
@@ -148,7 +150,6 @@ export interface OptionFact {
 export interface GameChange {
   games: GamesState;
   open: OpenGame;
-  playing: GamePlayer;
   fact: GameFact;
   time: bigint;
   changed(next: Partial<OpenGame>): GamesState;

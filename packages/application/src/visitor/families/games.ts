@@ -74,11 +74,11 @@ export function gameEndingOf(
 }
 
 /** What a recorded `visitor.commons` event tells the players of a sealed round, if it is one's. */
-export function roundNewsOf(
-  payload: unknown,
-):
+export function roundNewsOf(payload: unknown):
   | Extract<GameFact, { readonly action: "game-closed" }>
-  | (Extract<GameFact, { readonly action: "game-turn" }> & { readonly news: string })
+  | (Extract<GameFact, { readonly action: "game-turn" }> & {
+      readonly news: "opened" | "reminder" | "asked";
+    })
   | undefined {
   const fact = isRecord(payload) ? gameFactOf(payload.fact) : undefined;
   if (fact?.action === "game-closed") return fact;

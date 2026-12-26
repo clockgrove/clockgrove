@@ -75,8 +75,8 @@ export function actFor(
       readonly payload: Readonly<Record<string, unknown>>;
     };
     readonly cause: string;
-    /** The act settles a sealed round, whose turns do not judge it again. */
-    readonly settling?: true;
+    /** The game whose sealed round the act settles, and whose turns do not judge it again. */
+    readonly settling?: string;
   },
 ): WorldCommandAppend {
   const attributed = attributedTo(request, body, cause);

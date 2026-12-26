@@ -7,7 +7,6 @@ import {
   type GameFact,
   type GamePerson,
   type OpenGame,
-  orderers,
   personaHolder,
   personOf,
   type RoundOutcome,
@@ -41,13 +40,48 @@ type Round = NonNullable<ReturnType<typeof Due>>;
 const written = (value: unknown) =>
   JSON.stringify(value, (_key, held) => (typeof held === "bigint" ? `${held}n` : held));
 
-/** The things that were there before an act and that it changed. */
-function changedThings(before: WorldState, after: WorldState): ReadonlySet<string> {
-  const left = new Map(after.entities.map((thing) => [String(thing.objectId), thing]));
+type Rows = readonly (readonly [id: string, row: unknown])[];
+/**
+ * What two orders cannot both have, part by part of the state, each row by what names it. A vote or a
+ * place in a lift is shared, so neither is here. In a `kept` part, a new row is named by the act that
+ * makes it, so only one that was there before can be contested. A lift is contested as it is `begun`.
+ */
+const CONTESTED: readonly {
+  readonly which?: "kept" | "begun";
+  readonly rows: (state: WorldState, who: GamePerson) => Rows;
+}[] = [
+  { which: "kept", rows: ({ entities }) => entities.map((one) => [one.objectId, one]) },
+  { rows: ({ fastenings }) => Object.entries(fastenings?.latches ?? {}) },
+  { rows: ({ plots = [] }) => plots.map((one) => [one.plotId, one]) },
+  { rows: ({ commons }) => (commons?.owners ?? []).map((one) => [one.spaceId, one]) },
+  { rows: ({ commons }) => (commons?.rooms ?? []).map((one) => [one.spaceId, one]) },
+  { which: "kept", rows: ({ trades = [] }) => trades.map((one) => [one.tradeId, one]) },
+  { which: "kept", rows: ({ stalls = [] }) => stalls.map((one) => [one.personaId, one]) },
+  { which: "kept", rows: ({ structure = [] }) => structure.map((one) => [one.id, one]) },
+  { which: "kept", rows: ({ elements }) => Object.entries(elements?.things ?? {}) },
+  { which: "kept", rows: ({ elements }) => (elements?.ties ?? []).map((one) => [one.id, one]) },
+  { which: "begun", rows: ({ lifts = [] }) => lifts.map((one) => [one.objectId, true]) },
+  {
+    // What is done to somebody else's body: everyone's own acts change their own.
+    which: "kept",
+    rows: ({ visitors = [] }, who) =>
+      visitors.flatMap((body) =>
+        samePerson(body, who) ? [] : [[keyOf(body), [body.needs, body.knowHow]] as const],
+      ),
+  },
+];
+
+/** What an act of `who` changed that another's order may have been for too. */
+function changedThings(before: WorldState, after: WorldState, who: GamePerson) {
   return new Set(
-    before.entities.flatMap((thing) => {
-      const now = left.get(String(thing.objectId));
-      return now === thing || written(now) === written(thing) ? [] : [String(thing.objectId)];
+    CONTESTED.flatMap(({ which, rows }, part) => {
+      const was = new Map(rows(before, who));
+      const is = new Map(rows(after, who));
+      const ids = which === "kept" ? [...was.keys()] : [...new Set([...was.keys(), ...is.keys()])];
+      return ids
+        .filter((id) => which !== "begun" || !was.has(id))
+        .filter((id) => was.get(id) !== is.get(id) && written(was.get(id)) !== written(is.get(id)))
+        .map((id) => `${part}:${id}`);
     }),
   );
 }
@@ -84,14 +118,16 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
   };
 
   const settle = (open: OpenGame, { phase, round, by }: Round) => {
-    const game = installed.policy.games!.find(({ id }) => id === open.game)!;
-    const asked = orderers(game, open, phase);
+    // Everyone it closed with, in the order they joined, whether or not they still play.
+    const asked = open.turn!.seats.map(personOf);
+    const plays = (who: GamePerson) =>
+      open.players.some((one) => one.status === "playing" && samePerson(one, who));
     const given = asked.flatMap((who) => open.sealed?.filter((one) => samePerson(one, who)) ?? []);
     const outcomes = new Map(asked.map((who) => [keyOf(who), [] as RoundOutcome[]]));
-    const tell = (who: SealedGiven | OpenGame["players"][number], outcome: RoundOutcome) =>
+    const tell = (who: GamePerson, outcome: RoundOutcome) =>
       outcomes.get(keyOf(who))?.push(outcome);
     const choice = phase.choose && settleChoice(phase, round, given, roundLot(open, given, 0));
-    const first = open.players.find(({ status }) => status === "playing")!;
+    const first = open.players.find(({ status }) => status === "playing") ?? asked[0]!;
     const cause = note({
       action: "game-closed",
       gameId: open.gameId,
@@ -118,7 +154,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
         roles,
         act: order,
         cause,
-        settling: true,
+        settling: open.gameId,
       });
       return done.outcome === "committed" && done.after
         ? { done, after: done.after }
@@ -138,7 +174,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
       if (claims.length > 1)
         for (const claim of claims) {
           const tried = attempt(claim.who, claim.order);
-          if (tried.after) claim.things = changedThings(after.state, tried.after.state);
+          if (tried.after) claim.things = changedThings(after.state, tried.after.state, claim.who);
         }
       const lot = roundLot(open, given, at + 1);
       const lost = clashed(claims, phase.conflicts, ({ who }) => lot.of(who));
@@ -168,7 +204,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
         }
     }
 
-    const missing = asked.filter((who) => !given.some((one) => samePerson(one, who)));
+    const missing = asked.filter((who) => plays(who) && !given.some((one) => samePerson(one, who)));
     for (const who of asked) {
       const mine = outcomes.get(keyOf(who))!;
       const leaves = missing.includes(who) && phase.missing === "leave";

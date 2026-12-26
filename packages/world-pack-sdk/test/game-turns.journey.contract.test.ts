@@ -111,6 +111,10 @@ it("reads who gives sealed orders, how many, what they contain, how long they wa
     [{ ...sealed, choose: vote.choose }, "turns.phases[0]"],
     [orders({ most: 9 }), "turns.phases[0].orders.most"],
     [orders({ kinds: ["light"] }), "turns.phases[0].orders.kinds[0]"],
+    [
+      { ...choosing, choose: { by: "vote", options: [{ id: "north", name: "N".repeat(449) }] } },
+      "turns.phases[0].choose.options[0].name",
+    ],
     [orders({ kinds: ["say"] }), "turns.phases[0].orders.kinds[0]"],
     [orders({ kinds: ["game-agree"] }), "turns.phases[0].orders.kinds[0]"],
     [{ ...sealed, conflicts: "all" }, "turns.phases[0].conflicts"],
@@ -129,6 +133,7 @@ it("reads who gives sealed orders, how many, what they contain, how long they wa
 const ports: WorldPackPorts = {
   canonicalBytes: encodeResource,
   commandCatalog: [{ type: "world.weather.set", version: 2 }],
+  visitorActs: ["drop"],
   async sha256(bytes) {
     return createHash("sha256").update(bytes).digest("hex");
   },
@@ -179,4 +184,12 @@ it("reserves round advancement for the sole game starting with a play world", as
         path: expect.stringMatching(/\.games\[0\]\.turns\.phases\[2\]\.advance$/),
       },
     });
+  // A kind of order no act has would leave a round nobody can give anything for.
+  const orders = { ...sealed.orders, kinds: ["take", "hit"] };
+  const acts = [...turns.acts, "hit"];
+  const phases = [{ ...sealed, orders }];
+  expect(await validate("play", [{ ...game, turns: { ...turns, acts, phases } }])).toMatchObject({
+    ok: false,
+    error: { path: expect.stringMatching(/\.phases\[0\]\.orders\.kinds\[1\]$/) },
+  });
 });

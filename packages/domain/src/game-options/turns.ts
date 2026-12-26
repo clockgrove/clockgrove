@@ -16,7 +16,7 @@ import {
   samePerson,
 } from "../game-option.js";
 import type { GameDeclaration, OpenGame } from "../games.js";
-import { readSealed, type SealedRules } from "./sealed.js";
+import { readSealed, roundClosed, type SealedRules } from "./sealed.js";
 
 const replies = ["game-pass", "game-agree"] as const;
 type Reply = (typeof replies)[number];
@@ -67,6 +67,7 @@ const wall = z.string().regex(/^[0-9]+$/u);
 const turn = z.strictObject({
   phase: id,
   holder: z.strictObject(personFields).optional(),
+  /** In a sealed round, everyone it asks, in the order they joined, each done once they gave theirs. */
   seats: z.array(progress).max(MAX_GAME_PLAYERS),
   deadline: wall.optional(),
   /** The number of the game's latest sealed round. */
@@ -75,8 +76,6 @@ const turn = z.strictObject({
   waits: z.literal(true).optional(),
   /** Why it closed. */
   closed: z.enum(["everyone", "time"]).optional(),
-  /** Nobody gave anything in the round before, so its time starts with its first orders. */
-  idle: z.literal(true).optional(),
   /** When whoever still owes orders is reminded, until they have been. */
   remindAt: wall.optional(),
 });
@@ -97,8 +96,9 @@ declare module "../games.js" {
       readonly action: "game-turn";
       readonly beginsTurn?: true;
       readonly turn: z.infer<typeof turn>;
-      /** What the players' accounts say of it: a sealed round opened, or its reminder is due. */
-      readonly news?: "opened" | "reminder";
+      /** What accounts say of a sealed round: it opened, its reminder is due, or it now asks `to` too. */
+      readonly news?: "opened" | "reminder" | "asked";
+      readonly to?: readonly GamePerson[];
     };
   }
   interface GameDeclaration {
@@ -249,10 +249,13 @@ export function turnRefusal(
 export const option: GameOption = {
   keys: ["turns"],
   open: { turn: turn.optional() },
-  leaving(open, who) {
-    return open.turn
-      ? { turn: { ...open.turn, seats: open.turn.seats.filter((one) => !samePerson(one, who)) } }
-      : {};
+  leaving(open, who, remaining) {
+    if (!open.turn || roundClosed(open)) return {};
+    const seats = open.turn.seats.filter((one) => !samePerson(one, who));
+    const { deadline: _deadline, remindAt: _remind, ...untimed } = open.turn;
+    // A round nobody is left to give anything for keeps no time until somebody joins.
+    const deserted = untimed.waits && !remaining.some(({ status }) => status === "playing");
+    return { turn: { ...(deserted ? untimed : open.turn), seats } };
   },
   acts: [
     {
@@ -278,7 +281,8 @@ export const option: GameOption = {
         ...person,
         beginsTurn: z.literal(true).optional(),
         turn,
-        news: z.enum(["opened", "reminder"]).optional(),
+        news: z.enum(["opened", "reminder", "asked"]).optional(),
+        to: z.array(z.strictObject(personFields)).min(1).max(MAX_GAME_PLAYERS).optional(),
       }),
       apply({ fact, changed }) {
         if (fact.action !== "game-turn") throw new TypeError("expected a game turn");

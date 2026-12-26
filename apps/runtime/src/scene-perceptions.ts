@@ -48,7 +48,6 @@ import {
   gamePhase,
   type Holder,
   heldToHeat,
-  orderers,
   personaHolder,
   samePerson,
   sealedFactOf,
@@ -398,6 +397,12 @@ export const ROUND_ALONE = "round-alone";
 /** The scene protocol's limit on a caption, in UTF-16 units. */
 const CAPTION_LIMIT = 4096;
 
+/** A round's words, or as many as a caption has room for: the game's own view tells them all. */
+const clipped = (text: string): string =>
+  text.length <= CAPTION_LIMIT
+    ? text
+    : `${text.slice(0, CAPTION_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
+
 /** What a holder is told of a deal: each piece by name, or as many as a caption has room for. */
 function dealtCaption(names: readonly string[]): string {
   for (let named = names.length; ; named--) {
@@ -482,7 +487,7 @@ function describeRound(
   if (event.type === VISITOR_HOLDING) {
     const fact = sealedFactOf(event.payload);
     return fact?.action === "round-told" && samePerson(fact.told, reader)
-      ? { category: ROUND_ALONE, text: toldText(fact.told) }
+      ? { category: ROUND_ALONE, text: clipped(toldText(fact.told)) }
       : undefined;
   }
   const fact = roundNewsOf(event.payload);
@@ -505,19 +510,21 @@ function describeRound(
     });
     const came = !chosen ? "" : told.length ? ` ${told.join("; ")}.` : " Nothing was chosen.";
     const why = by === "time" ? "its time was up" : "everyone's orders were in";
-    return { category: ROUND, text: `Round ${round} of ${game.name} closed: ${why}.${came}` };
+    const text = clipped(`Round ${round} of ${game.name} closed: ${why}.${came}`);
+    return { category: ROUND, text };
   }
-  const { turn, news } = fact;
-  const given = open.turn?.seats.some((seat) => samePerson(seat, reader));
-  if (given || !orderers(game, open, phase).some((one) => samePerson(one, reader)))
-    return undefined;
+  const { turn, news, to } = fact;
+  const seat = turn.seats.find((one) => samePerson(one, reader));
+  if (!seat || seat.done || (to && !to.some((one) => samePerson(one, reader)))) return undefined;
   const until = turn.deadline
     ? ` It closes at ${new Date(Number(turn.deadline)).toISOString().slice(0, 16).replace("T", " ")} UTC.`
     : "";
-  const says =
-    news === "opened"
-      ? `Round ${turn.round} of ${game.name} is open and waits for your orders.`
-      : `Round ${turn.round} of ${game.name} still waits for your orders.`;
+  const waits = {
+    opened: "is open and waits",
+    asked: "now waits",
+    reminder: "still waits",
+  }[news];
+  const says = `Round ${turn.round} of ${game.name} ${waits} for your orders.`;
   return { category: ROUND_TURN, text: `${says}${until}` };
 }
 

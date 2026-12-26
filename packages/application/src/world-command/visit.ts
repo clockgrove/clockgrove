@@ -138,8 +138,8 @@ export function runVisit(
     visitor: VisitorIdentity;
     offset: number;
     roles: readonly string[];
-    /** It settles a sealed round, whose turns do not judge it again. */
-    settling?: true;
+    /** The game whose sealed round it settles, and whose turns do not judge it again. */
+    settling?: string;
   },
 ): WorldCommandAppend {
   const { admitted, installed, referee, accountEvidence } = visit;
@@ -294,7 +294,7 @@ export function runVisit(
     : act;
   const run = () => {
     const judged = () => family.run(sent, decided);
-    const append = standing?.settling ? judged() : playingGame(sent, timed, judged, visit.wallTime);
+    const append = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);
     return ended && append.outcome === "committed" ? perceived(append) : append;
   };
   // A response happens during the triggering step, without advancing the clock again.

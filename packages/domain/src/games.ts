@@ -441,8 +441,11 @@ export function applyGameFact(
       ...(fact.begins && { since: time }),
     });
   }
-  const playing = open.players.find((one) => samePerson(one, fact) && one.status === "playing");
-  if (!playing) return refuse("personaId", "not playing the game");
+  const handler = factsByAction.get(fact.action);
+  const playing =
+    open.players.find((one) => samePerson(one, fact) && one.status === "playing") ??
+    // No such fact changes a player's own seat (`became`, `leave`).
+    (handler?.whoever ? player(fact, time) : refuse("personaId", "not playing the game"));
   const became = (next: Partial<GamePlayer>) =>
     changed({
       players: open.players.map((one) => (one === playing ? { ...playing, ...next } : one)),
@@ -498,9 +501,8 @@ export function applyGameFact(
       });
 
     default: {
-      const handler = factsByAction.get(fact.action);
       if (!handler) return refuse("action", "unknown game fact");
-      return handler.apply({ games, open, playing, fact, time, changed, became, leave });
+      return handler.apply({ games, open, fact, time, changed, became, leave });
     }
   }
 }

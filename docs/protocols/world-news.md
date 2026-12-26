@@ -87,5 +87,6 @@ addresses in it:
 A repeated or lost signal does no harm: the storyteller reads the member's account as it always does
 (`play_act` with `wait`, or [Visitor Events](mcp/visitor-events.md)), from its own position.
 
-`resident` and `claim` can come with time alone. While someone with an address agreed to one of
-them and has signals left, a private world [does not rest](private-worlds.md#its-clock).
+`turn`, `resident` and `claim` can come with time alone. While someone with an address agreed to one of
+them and has signals left, a private world [does not rest](private-worlds.md#its-clock). For `turn` alone
+it does while each game with ordered turns waits on a sealed round, whose deadline and reminder wake it.

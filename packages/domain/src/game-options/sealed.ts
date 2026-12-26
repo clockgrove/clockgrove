@@ -24,6 +24,11 @@ export const MAX_ROUND_ORDERS = 8;
 export const MAX_ORDER_LENGTH = 1024;
 /** The longest reason kept with an outcome. */
 const MAX_WHY_LENGTH = 512;
+/** The longest name of an option: the sentence that says what became of it is kept as a reason. */
+const MAX_OPTION_NAME = MAX_WHY_LENGTH - 64;
+/** Kinds of act a player can order that take no time in any world, and `take`, which names a pickup. */
+// package-export
+export const UNTIMED_ORDERS: readonly string[] = ["take", "show", "pass", "play-piece"];
 
 /**
  * Acts nobody can order. Their words are checked when they are said, or they come, go and wait, which
@@ -148,6 +153,11 @@ export function sealedFactOf(payload: unknown): SealedFact | undefined {
   return parsed.data;
 }
 
+/** Whether the game's round has closed and still waits to be settled. */
+// package-export
+export const roundClosed = ({ turn }: Pick<OpenGame, "turn">): boolean =>
+  turn?.waits === true && turn.closed !== undefined;
+
 const others = <T extends GamePerson>(all: readonly T[] | undefined, one: GamePerson) =>
   (all ?? []).filter((other) => !samePerson(other, one));
 
@@ -159,7 +169,13 @@ export function applySealedFact(games: GamesState | undefined, fact: SealedFact)
   const next: Partial<OpenGame> =
     fact.action === "sealed-orders"
       ? { sealed: [...others(open.sealed, fact.given), fact.given] }
-      : { told: [...others(open.told, fact.told), fact.told] };
+      : {
+          told: [
+            ...others(open.told, fact.told),
+            // Whoever left a side has no place in the game any more: their account alone tells them.
+            ...(open.players.some((one) => samePerson(one, fact.told)) ? [fact.told] : []),
+          ],
+        };
   return {
     ...games,
     open: games.open.map((one) => (one === open ? { ...open, ...next } : one)),
@@ -252,7 +268,10 @@ export function outcomeText({ kind, result, why }: RoundOutcome): string {
 export const toldText = ({ round, by, outcomes }: RoundTold): string =>
   [`Round ${round} closed because ${CLOSED_BY[by]}.`, ...outcomes.map(outcomeText)].join(" ");
 
-/** Whoever may give orders in a phase, in the order they joined the game. */
+/**
+ * Whoever may give orders in a phase, in the order they joined the game. An open round keeps them as
+ * its seats, and a closed one those it closed with.
+ */
 // package-export
 export function orderers(game: GameDeclaration, open: OpenGame, { from }: SealedRules) {
   const characters = game.turns?.characters ?? [];
@@ -299,7 +318,7 @@ export function roundRefusal(
       `Round ${asked} closed because ${CLOSED_BY[closed ?? "time"]}, and is being settled. What you gave before stands.`,
     );
   if (phase?.rule !== "sealed") return no("round-not-open", "No round is open now.");
-  if (!orderers(game, open, phase).some((one) => samePerson(one, who)))
+  if (!open.turn?.seats.some((one) => samePerson(one, who)))
     return no("not-ordering", "Your side's longest player gives the orders for this round.");
   return undefined;
 }
@@ -316,7 +335,8 @@ export const option: GameOption = {
   },
   leaving(open, who) {
     return {
-      ...(open.sealed && { sealed: others(open.sealed, who) }),
+      // What a closed round holds settles, whoever has left since.
+      ...(open.sealed && !roundClosed(open) && { sealed: others(open.sealed, who) }),
       ...(open.told && { told: others(open.told, who) }),
     };
   },
@@ -402,8 +422,9 @@ export const option: GameOption = {
         fact.action === "game-orders" ? { round: fact.round, given: fact.given } : {},
       apply({ fact, open, changed }) {
         if (fact.action !== "game-orders" || !open.turn) throw new TypeError("expected orders");
-        const seat = { ...personOf(fact), acts: 0, spentMs: 0, done: true };
-        const seats = [...others(open.turn.seats, fact), ...(fact.given ? [seat] : [])];
+        const seats = open.turn.seats.map((seat) =>
+          samePerson(seat, fact) ? { ...seat, done: fact.given } : seat,
+        );
         return changed({
           turn: { ...open.turn, seats },
           ...(!fact.given && open.sealed && { sealed: others(open.sealed, fact) }),
@@ -418,12 +439,17 @@ export const option: GameOption = {
         by: closing,
         chosen: chosen.optional(),
       }),
-      apply({ fact, open, changed }) {
+      whoever: true,
+      apply({ fact, open, time, changed }) {
         if (fact.action !== "game-closed" || !open.turn) throw new TypeError("expected a closing");
         const { chosen } = fact;
-        const { waits: _waits, remindAt: _remind, ...turn } = open.turn;
+        const { waits: _waits, remindAt: _remind, deadline: _deadline, ...turn } = open.turn;
         return changed({
           turn: { ...turn, closed: fact.by },
+          // The round waited for its players: that time is not time they were gone (`abandonAfterMs`).
+          players: open.players.map((one) =>
+            one.activeAt === undefined ? one : { ...one, activeAt: time },
+          ),
           ...(open.sealed && { sealed: [] }),
           ...(chosen && {
             chosen: [...(open.chosen ?? []).filter((one) => one.phase !== chosen.phase), chosen],
@@ -491,7 +517,10 @@ export function readSealed(
       const raw = record(row.choose, at, ["by", "options"]);
       const options = each(raw.options, `${at}.options`, MAX_GAME_ENDINGS, (value, where) => {
         const one = record(value, where, ["id", "name"]);
-        return { id: told(one.id, `${where}.id`), name: told(one.name, `${where}.name`) };
+        const name = told(one.name, `${where}.name`);
+        if (name.length > MAX_OPTION_NAME)
+          fail(CODE, `${where}.name`, `expected at most ${MAX_OPTION_NAME} characters`);
+        return { id: told(one.id, `${where}.id`), name };
       });
       distinct(
         options.map(({ id }) => id),

@@ -1,3 +1,5 @@
+import type { GameDeclaration, OpenGame } from "@clockgrove/domain";
+
 export const WORLD_NEWS_ROUTE = "/v1/runtime/visitors/news";
 /** Where a storyteller's registration for a visitor is kept. */
 export const WORLD_NEWS_ADDRESS_ROUTE = `${WORLD_NEWS_ROUTE}/address`;
@@ -23,10 +25,7 @@ export interface WorldNewsRules {
 
 interface NewsKindRule {
   readonly where: keyof WorldNewsRules;
-  /**
-   * Time alone can bring it, so a private world stays awake for it. A turn needs none of that: its
-   * own deadline or reminder wakes the world.
-   */
+  /** Time alone can bring it, so a private world wakes for it (a turn: see `roundsWait`). */
   readonly byTime?: true;
   /** How long after it happened it is still worth telling; a later signal is dropped. */
   readonly staleAfterHours: number;
@@ -41,6 +40,7 @@ interface NewsKindRule {
 export const WORLD_NEWS_KINDS = {
   turn: {
     where: "turns",
+    byTime: true,
     staleAfterHours: 72,
     description: "It is your turn in a game you are in.",
   },
@@ -73,6 +73,24 @@ export type WorldNewsKind = keyof typeof WORLD_NEWS_KINDS;
 export const NEWS_BY_TIME = (Object.keys(WORLD_NEWS_KINDS) as WorldNewsKind[]).filter(
   (kind) => "byTime" in WORLD_NEWS_KINDS[kind],
 );
+
+/** The kinds that time alone can bring while every game with turns waits on a sealed round. */
+export const NEWS_BY_TIME_IN_ROUNDS = NEWS_BY_TIME.filter((kind) => kind !== "turn");
+
+/**
+ * Whether time alone brings nobody a turn: each game with ordered turns is played, and waits on a
+ * sealed round everywhere it is. A round's own deadline and reminder wake the world.
+ */
+export const roundsWait = (
+  declared: readonly GameDeclaration[],
+  open: readonly Pick<OpenGame, "game" | "turn">[],
+): boolean =>
+  declared
+    .filter(({ turns }) => turns?.phases.some(({ rule }) => rule === "ordered"))
+    .every(({ id }) => {
+      const played = open.filter(({ game }) => game === id);
+      return played.length > 0 && played.every(({ turn }) => turn?.waits === true);
+    });
 
 /** The longest any kind stays fresh, in hours. */
 export const LONGEST_FRESH_HOURS = Math.max(
