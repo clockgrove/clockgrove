@@ -336,6 +336,7 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     command.type === "social.demonstrate" ||
     command.type === "actor.policy-propose" ||
     // A grower answers an offer and withdraws its own only through its own proposal.
+    command.type === "shop.pay" ||
     command.type === "trade.accept" ||
     command.type === "trade.decline" ||
     command.type === "trade.withdraw" ||

@@ -1,0 +1,68 @@
+import type {ObjectId} from "@clockgrove/contracts";
+import {withheldFrom,type ContainmentPayload,type WorldState,type WorldEvent,type WorldBehaviorPolicy} from "@clockgrove/domain";
+import {thingsScope} from "../scopes.js";
+import type {WorldActs} from "./acts.js";
+import {passAmountPath} from "./amount-rules.js";
+import {shopPrice} from "./prices.js";
+import {active,heldBy} from "./things.js";
+import {transferAvailablePath,transferBatchPath} from "./transfers.js";
+
+type Pay=ContainmentPayload<"shop.pay">;
+type Paid=Extract<WorldEvent,{type:"shop.paid"}>["payload"];
+
+function payment(policy:WorldBehaviorPolicy,state:WorldState,p:Pay,actor:string):Paid|string {
+ const shops=policy.shops;
+ if(!shops || actor!==p.actorId) return "attribution.effectiveActorId";
+ const find=(id:string)=>state.entities.find(row=>row.objectId===id);
+ const payer=find(p.actorId);
+ const payee=find(p.payeeId);
+ if(!payer || !active(payer) || payer.movement?.status==="active") return "payload.actorId";
+ if(!payee || payee===payer || !active(payee) || payee.movement?.status==="active" || payee.spaceId!==payer.spaceId || payee.locationId!==payer.locationId) return "payload.payeeId";
+
+ function leg(fromObjectId:string,toObjectId:string,kind:Paid["money"]["kind"],quantity:number,from:ObjectId,to:ObjectId,placed=false): Paid["money"]|undefined {
+ const move={schemaVersion:1 as const,fromObjectId,toObjectId,kind,quantity};
+ if(!Number.isSafeInteger(quantity)) return undefined;
+ for(const [id,owner] of [[fromObjectId,from],[toObjectId,to]] as const){
+ const pile=find(id);
+ if(!pile || !active(pile) || pile.useCondition?.consumed || pile.needs || state.ecology?.plants.some(row=>row.objectId===id))return undefined;
+ const who={kind:"character" as const,objectId:owner};
+ if(withheldFrom(state,policy.ownership,id,who))return undefined;
+ if(pile.heldBy){
+ if(pile.heldBy.kind!=="character" || pile.heldBy.objectId!==owner)return undefined;
+ }else if(!heldBy(state,id,owner) && !(placed && id===fromObjectId && !pile.containment?.containerId && pile.spaceId===payee?.spaceId && pile.locationId===payee?.locationId))return undefined;
+ }
+ if(transferAvailablePath(state,move) || transferBatchPath(state,move) || passAmountPath(policy,state,{from:fromObjectId,to:toObjectId,quantity},{from:"from",to:"to",quantity:"quantity"}))return undefined;
+ return {fromObjectId:fromObjectId as ObjectId,toObjectId:toObjectId as ObjectId,kind,quantity};
+ }
+ const actorId=payer.objectId,payeeId=payee.objectId;
+ const total=p.purpose==="sale"?p.quantity*p.unitPrice:p.quantity;
+ const money=leg(p.purseId,p.tillId,shops.money,total,actorId,payeeId);
+ if(!money)return "payload.purseId";
+ const paid={actorId,payeeId,money};
+ if(p.purpose!=="sale") return {...paid,purpose:p.purpose};
+ const quote=shopPrice(policy,state,p.stockId);
+ if(!quote || quote.actorId!==payeeId || quote.unitPrice!==p.unitPrice)return "payload.unitPrice";
+ const kind=find(p.stockId)?.resource?.kind;
+ if(!kind || kind===shops.money)return "payload.stockId";
+ const goods=leg(p.stockId,p.receiveId,kind,p.quantity,payeeId,actorId,true);
+ return goods ? {...paid,purpose:"sale",goods,unitPrice:p.unitPrice}:"payload.stockId";
+}
+
+export const paymentActs:WorldActs={
+ acts:{"shop.pay":{
+ scope:(payload,input)=>{
+ const pricing=input.pack.pack.policy.shops?.listings.find(row=>row.stockId===payload.stockId)?.pricing;
+ return thingsScope("actorId","payeeId","purseId","tillId","stockId","receiveId","inputId")({...payload,inputId:pricing?.inputId},input);
+ },
+ emits:["shop.paid"],bringsDecisionsForward:true,
+ run:({state,input,payload,emit})=>{
+ const paid=payment(input.pack.pack.policy,state,payload as Pay,input.attribution.effectiveActorId);
+ if(typeof paid==="string")throw new RangeError("payment was not checked");
+ emit({type:"shop.paid",payload:paid});
+ }
+ }},
+ checks:[{order:350,register:({registerPre})=>registerPre("shop.payment",({state,input,payload})=>{
+ const paid=payment(input.pack.pack.policy,state,payload as Pay,input.attribution.effectiveActorId);
+ return typeof paid==="string"?paid:undefined;
+ },["shop.pay"])}]
+};

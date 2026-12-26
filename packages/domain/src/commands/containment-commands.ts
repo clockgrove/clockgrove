@@ -258,6 +258,10 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
   ...TRADE_PAYLOAD_SCHEMAS,
   "purchase.grant": purchasePayload,
   "purchase.refund": purchasePayload,
+  "shop.pay": z.discriminatedUnion("purpose",[
+    z.strictObject({schemaVersion:version,actorId:objectId,payeeId:objectId,purseId:objectId,tillId:objectId,purpose:z.enum(["wages","rent"]),quantity:positive}),
+    z.strictObject({schemaVersion:version,actorId:objectId,payeeId:objectId,purseId:objectId,tillId:objectId,purpose:z.literal("sale"),stockId:objectId,receiveId:objectId,quantity:positive,unitPrice:positive}),
+  ]).readonly(),
   "resource.transfer": transfer.readonly(),
   "object.give": transfer.extend({ spaceId: objectId, quantity: z.literal(1) }).readonly(),
 });
