@@ -44,7 +44,13 @@ the world doesn't check.
 character who says only "A visitor told me" gives no `from`, though the journal could tell. When the claim and its source
 were said in different lines, the source is given only to a player who heard them all.
 
-A dark place is `Darkness`, or the name the player has seen it by.
+A character asked "How do you know?" may answer with its source alone. The world then looks for the claim's line
+where the character last gave that source to that player or, the first time, in the last 16 lines it said to them within
+4,000 events. Asked for the first time later than that, the entry has the character's words and no `sources`.
+
+A dark place is `Darkness`, or the name the player has seen it by. That name is looked for in their last 16 visits there
+before the stretch of the record the page reads. After 16 visits in the dark it may be `Darkness` again. No entry is lost by
+that, and `about` with the place's id still finds them all.
 
 ## What gets in
 

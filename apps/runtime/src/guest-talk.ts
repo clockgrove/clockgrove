@@ -23,6 +23,7 @@ import {
   ALOUD_THREAD,
   type PostgreSqlClient,
   PostgreSqlWorldOwnerReader,
+  type ResidentLines,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { visitorPolicyOf } from "./visitors.js";
@@ -196,13 +197,16 @@ export function sourcesSaid(
 }
 
 /**
- * Of a speaker's own lines, newest first, the ones that together said `claim`, as events; undefined
+ * The lines that said `claim`, as events: those the speaker's latest source for it already names, so that
+ * asking again never loses them, or else the ones among its last lines that together said it; undefined
  * when none did.
  */
 export function linesClaiming(
   claim: string,
-  lines: readonly { readonly eventId: string; readonly text: string }[],
+  { lines, sourced }: ResidentLines,
 ): readonly string[] | undefined {
+  const named = sourced.get(claim);
+  if (named) return named;
   const claimed = spaced(claim);
   for (let newest = 0; newest < lines.length; newest++)
     for (let count = 1; count <= MAX_LINES && newest + count <= lines.length; count++) {

@@ -2261,6 +2261,8 @@ CREATE INDEX events_causation_idx ON clockgrove.events USING btree (tenant_id, c
 
 CREATE INDEX events_presence_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(attribution->>'personaId'),partition_sequence DESC) WHERE event_type='VisitorTransition';
 
+CREATE INDEX events_sources_said_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, principal_id, partition_sequence) WHERE ((event_type = 'VisitorSpeech'::text) AND (payload ? 'sources'::text));
+
 CREATE INDEX events_mobility_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(payload#>>'{action,objectId}'),partition_sequence DESC) WHERE event_type='visitor.mobility';
 
 -- Each visitor command reads the partition's brought things (issue 1930).

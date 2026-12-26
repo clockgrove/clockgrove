@@ -4665,9 +4665,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readPlainLine(client, worldAuthorization(context), scope, actorId),
           ),
-        saidBefore: (context, said, actorId) =>
+        saidBefore: (context, said, actorId, claims) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
-            residentLinesBefore(client, worldAuthorization(context), said, actorId),
+            residentLinesBefore(client, worldAuthorization(context), said, actorId, claims),
           ),
         authoredSensitiveValues: (scope, context) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>

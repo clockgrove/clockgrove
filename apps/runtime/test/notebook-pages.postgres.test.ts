@@ -1,15 +1,18 @@
 // test-tier: 0
-// test-seconds: 10
+// test-seconds: 15
 // test-claim: A player's notebook read page by page has each entry once: a dark place keeps the name they saw
 //   it by in an earlier window, more declines at one event than a page holds are all reached with what came before
-//   them, and a page whose record is too long to replay says so and still leads on to the rest
+//   them, also when only a later page can replay that, and a page whose record is too long to replay says so and
+//   still leads on to the rest; a character asked again how they know still names the line that made the claim,
+//   past the lines looked through for its words
 
 import { decodeOpaqueId, type NotebookPage } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
+import { PostgreSqlWorldOwnerReader, residentLinesBefore } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { linesClaiming } from "../src/guest-talk.js";
 import { notebookPlace, readNotebook } from "../src/notebook.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
@@ -61,7 +64,7 @@ it("reads every entry once across windows, declines and a record too long to rep
     const pages = async () => {
       const found = [await read()];
       for (let { earlier } = found[0]!; earlier; { earlier } = found.at(-1)!) {
-        expect(found.length).toBeLessThan(10);
+        expect(found.length).toBeLessThan(20);
         found.push(await read(earlier));
       }
       return found;
@@ -98,6 +101,9 @@ it("reads every entry once across windows, declines and a record too long to rep
     expect(before).toContain(told("We can see."));
 
     // More declines than two pages hold, with no event between them.
+    await pass(39_995n - (await head()));
+    await say("listen", "Listen to the keeper.");
+    expect(await head()).toBe(39_996n);
     await sql(`WITH allowed AS (INSERT INTO clockgrove.authority_decisions
       SELECT (jsonb_populate_record(d, jsonb_build_object('command_id', 'no-' || n,
         'authority_decision_id', 'authority:no-' || n))).*
@@ -111,10 +117,16 @@ it("reads every entry once across windows, declines and a record too long to rep
           'after', '${await head()}', 'simulationTime', '0')))))).*
         FROM clockgrove.command_receipts r, generate_series(1, 230) n WHERE r.command_id='join'`);
     const declines = Array.from({ length: 230 }, (_, n) => `Told by Keeper: “No ${n + 1}.”`);
-    const all = [...before, ...declines];
+    const all = [...before, told("Listen to the keeper."), ...declines];
     const split = await pages();
     expect(split.slice(0, 2).map(({ entries }) => entries.length)).toEqual([100, 100]);
     expect(split.toReversed().flatMap(texts)).toEqual(all);
+
+    // The latest page can't replay the line they stand at, and the page before it can: none is lost by that.
+    await pass(10n);
+    const late = await pages();
+    expect(late.map(({ partial }) => partial).slice(0, 2)).toEqual([true, undefined]);
+    expect(late.toReversed().flatMap(texts)).toEqual(all);
 
     // Past what one page may replay, only what needs no replay is told, and the page says so.
     await pass(41_000n);
@@ -123,5 +135,42 @@ it("reads every entry once across windows, declines and a record too long to rep
     expect(far[0]).toMatchObject({ entries: [], partial: true });
     expect(far.at(-1)!.partial).toBeUndefined();
     expect(far.toReversed().flatMap(texts)).toEqual(all);
+  });
+}, 60_000);
+
+it("names the line a claim was made in however often its speaker is asked how they know", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { submit, sql, authorization, identity } = await visitorFixture(fixture, "dark-notebook");
+    const claim = "The lamp was lit at noon.";
+    const actorId = "beacon.master";
+    const say = async (key: string, payload: object, type = "visitor.answer") => {
+      await submit(key, payload, null, identity, type);
+      const event = await sql(`SELECT jsonb_build_object('eventId', event_id, 'tenantId', tenant_id,
+          'worldId', world_id, 'timelineId', timeline_id, 'partitionId', partition_id,
+          'partitionSequence', partition_sequence::text)
+        FROM clockgrove.events WHERE event_type='VisitorSpeech'
+        ORDER BY partition_sequence DESC LIMIT 1`);
+      return JSON.parse(event);
+    };
+    /** The lines the world would name if they asked now. */
+    const named = async (key: string) => {
+      const asked = await say(key, { text: "How do you know?" }, "visitor.say");
+      return withClient(fixture.environment, async (client) =>
+        linesClaiming(
+          claim,
+          await residentLinesBefore(client, authorization, asked, actorId, [claim]),
+        ),
+      );
+    };
+    await submit("join");
+    expect(await named("early")).toBeUndefined();
+    const { eventId } = await say("claim", { actorId, text: claim });
+    expect(await named("first")).toEqual([eventId]);
+    const words = "I've always known it";
+    const source = { claim, words, way: "told", saidIn: [eventId] };
+    // More answers than the lines that are looked through for the claim's own words.
+    for (let time = 1; time <= 17; time++)
+      await say(`answer-${time}`, { actorId, text: `${words}.`, sources: [source] });
+    expect(await named("again")).toEqual([eventId]);
   });
 }, 60_000);

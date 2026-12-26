@@ -107,7 +107,18 @@ const LINES = 16;
 /** Decision: as far back as they are looked for, a flashback's own `catchUpEvents`. */
 const LINES_WITHIN = 4_000n;
 
-/** What `actorId` said aloud answering the caller, before the caller's own line `said`, newest first. */
+/** What a character said to one player before a line of theirs. */
+export interface ResidentLines {
+  /** Its last lines, newest first. */
+  readonly lines: readonly { readonly eventId: string; readonly text: string }[];
+  /** For each claim whose source it has given them, however long ago: the lines its latest such line names. */
+  readonly sourced: ReadonlyMap<string, readonly string[]>;
+}
+
+/**
+ * What `actorId` said aloud answering the caller, before the caller's own line `said`, and which lines it
+ * already named as having said each of `claims`.
+ */
 export function residentLinesBefore(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
@@ -116,26 +127,41 @@ export function residentLinesBefore(
     "tenantId" | "worldId" | "timelineId" | "partitionId" | "partitionSequence"
   >,
   actorId: string,
-): Promise<readonly { readonly eventId: string; readonly text: string }[]> {
+  claims: readonly string[],
+): Promise<ResidentLines> {
   return withClientTransaction(client, { authorization }, async () => {
     const before = BigInt(said.partitionSequence);
+    const from = [said.tenantId, said.worldId, said.timelineId, said.partitionId, actorId];
     const { rows } = await client.query(
       `SELECT event_id AS "eventId", payload->>'text' AS text FROM clockgrove.events
         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
           AND event_type='VisitorSpeech' AND principal_id=clockgrove.runtime_principal_id()
           AND payload->>'speakerActorId'=$5 AND partition_sequence<$6 AND partition_sequence>=$7
         ORDER BY partition_sequence DESC LIMIT ${LINES}`,
-      [
-        said.tenantId,
-        said.worldId,
-        said.timelineId,
-        said.partitionId,
-        actorId,
-        before.toString(),
-        (before - LINES_WITHIN).toString(),
-      ],
+      [...from, before.toString(), (before - LINES_WITHIN).toString()],
     );
-    return rows as { eventId: string; text: string }[];
+    // A source with no other line named was given in the line that made its claim.
+    const sourced = await client.query(
+      `SELECT DISTINCT ON (source->>'claim') source->>'claim' AS claim,
+              coalesce(source->'saidIn', jsonb_build_array(event_id)) AS "saidIn"
+         FROM clockgrove.events CROSS JOIN LATERAL jsonb_array_elements(payload->'sources') source
+        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
+          AND event_type='VisitorSpeech' AND payload ? 'sources'
+          AND principal_id=clockgrove.runtime_principal_id()
+          AND payload->>'speakerActorId'=$5 AND partition_sequence<$6
+          AND source->>'claim'=ANY($7::text[])
+        ORDER BY source->>'claim', partition_sequence DESC`,
+      [...from, before.toString(), claims],
+    );
+    return {
+      lines: rows as { eventId: string; text: string }[],
+      sourced: new Map(
+        (sourced.rows as { claim: string; saidIn: string[] }[]).map(({ claim, saidIn }) => [
+          claim,
+          saidIn,
+        ]),
+      ),
+    };
   });
 }
 

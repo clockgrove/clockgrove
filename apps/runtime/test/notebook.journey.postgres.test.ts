@@ -4,7 +4,7 @@
 //  its teller and the source the teller gave, a friend's by that friend; it reads as data and in words, by
 //  person, place or thing, through the guest tool and the SDK; it has nothing said before they came, while
 //  they were gone or in another's ear, and names no whisperer a character kept back,
-//  nor what a source is for to one who did not hear that said; it reads the same
+//  nor what a source is for to one who did not hear that said, however often it is asked; it reads the same
 //  after a restart, and what is out of play is not in it.
 // test-reason: It needs a served world with characters who answer from memory, two players, a restart of
 //  the world on its database and that database's own row rules; no lower tier has them together.
@@ -145,7 +145,12 @@ it("keeps what a player perceived and was told, and by whom", {
         await context.json(),
         whisper as VisitorAction,
       );
-      expect((await post("/v1/runtime/commands", body, friend.token)).status).toBe(200);
+      // The world may be busy with its own work and say so; the same command again is the same act.
+      await expect
+        .poll(async () => (await post("/v1/runtime/commands", body, friend.token)).status, {
+          timeout: 30_000,
+        })
+        .toBe(200);
       const remembers = (actor: string, words: string) =>
         expect
           .poll(
@@ -242,7 +247,14 @@ it("keeps what a player perceived and was told, and by whom", {
       const latest = async (by?: string) => (await read({ about: bettany.id }, by)).entries.at(-1);
       const answer = told({ ...bettany, kind: "inhabitant" }, `${words}.`);
       expect(await latest(late)).toEqual(answer);
-      expect(await latest()).toEqual({ ...answer, sources: [{ claim: line, words, way: "told" }] });
+      const sourced = { ...answer, sources: [{ claim: line, words, way: "told" }] };
+      expect(await latest()).toEqual(sourced);
+      // Asked again, she names the same line each time.
+      for (const _ of ["second", "third"]) {
+        expect(await ask("How do you know?")).toBe(`${words}.`);
+        expect(await latest()).toEqual(sourced);
+      }
+      expect(await latest(late)).toEqual(answer);
       return { token, page: await read(), first: before };
     });
 

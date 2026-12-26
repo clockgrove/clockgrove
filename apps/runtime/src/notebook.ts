@@ -69,24 +69,30 @@ export interface NotebookQuery {
   readonly before?: NotebookPlace;
 }
 
-/** A place between a notebook's entries, as `earlier` gives it: `42`, or `42.7` within one event's entries. */
+/** A place between a notebook's entries, as `earlier` gives it: `42`, or `42.7` within what stands at one event. */
 export interface NotebookPlace {
   /** Entries of the events before this one are before it. */
   readonly sequence: bigint;
-  /** Of the last such event's entries, only so many are: when they are too many for one page. */
-  readonly entries?: number;
+  /**
+   * Of what the player's own acts told them at the last such event, only so many entries are: when they are
+   * too many for one page. What a replay shows there is not counted, as it may show it to one page only.
+   */
+  readonly answers?: number;
 }
 
 /** The place `earlier` gave, or undefined when it can't have given it. */
 export function notebookPlace(earlier: string): NotebookPlace | undefined {
-  const [, sequence, entries] = /^(\d{1,18})(?:\.(\d{1,9}))?$/u.exec(earlier) ?? [];
+  const [, sequence, answers] = /^(\d{1,18})(?:\.(\d{1,9}))?$/u.exec(earlier) ?? [];
   if (sequence === undefined) return undefined;
-  return { sequence: BigInt(sequence), ...(entries && { entries: Number(entries) }) };
+  return { sequence: BigInt(sequence), ...(answers && { answers: Number(answers) }) };
 }
 
 interface Written {
   readonly sequence: bigint;
-  /** How many entries of the same event come before it, whatever was asked about. */
+  /**
+   * Of an entry told by the player's own act: how many such stand before it at the same event, whatever was
+   * asked about. They are read from receipts, so every page counts them alike.
+   */
   readonly nth?: number;
   readonly entry: NotebookEntry;
   /** The sources given in it, before it is known whether the player heard all of each. */
@@ -528,28 +534,29 @@ export async function readNotebook(
     known.begin();
     const shown = await show(after, through, replay);
     const own = await visitorAnswers(client, caller, place, after, through, after === start);
+    const counts = new Map<bigint, number>();
     const answers = own.flatMap((answer) =>
-      answered(known, answer).map((entry): Written => ({ sequence: answer.sequence, entry })),
+      answered(known, answer).map((entry): Written => {
+        const { sequence } = answer;
+        const nth = counts.get(sequence) ?? 0;
+        counts.set(sequence, nth + 1);
+        return { sequence, nth, entry };
+      }),
     );
     const heard = await wholeSources(shown, after);
     const written = await placesSeen([...heard, ...answers], after);
     const seen = written.flatMap(({ entry }) => entry.about).find(({ id }) => id === about);
     const concerns = about === undefined ? () => true : known.concerns(about, seen);
-    const counts = new Map<bigint, number>();
     return {
       gap: shown.gap,
       written: [...written]
         .sort((a, b) => (a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0))
-        .map((one) => {
-          const nth = counts.get(one.sequence) ?? 0;
-          counts.set(one.sequence, nth + 1);
-          return { ...one, nth };
-        })
         .filter(
           ({ sequence, nth, entry }) =>
-            (before?.entries === undefined ||
+            (before?.answers === undefined ||
               sequence !== before.sequence - 1n ||
-              nth < before.entries) &&
+              nth === undefined ||
+              nth < before.answers) &&
             concerns(entry),
         ),
     };
@@ -576,8 +583,12 @@ export async function readNotebook(
   let split: number | undefined;
   if (cut !== undefined) {
     const whole = written.filter(({ sequence }) => sequence > cut);
-    written = whole.length > 0 ? whole : written.slice(-ENTRIES);
-    if (whole.length === 0) split = written[0]!.nth;
+    if (whole.length > 0) written = whole;
+    else {
+      // Only a player's own acts tell so much at one event. What else it showed stays on the earlier page.
+      written = written.slice(-ENTRIES).filter(({ nth }) => nth !== undefined);
+      split = written[0]!.nth;
+    }
     through = cut;
   }
   const earlier = `${through + 1n}${split === undefined ? "" : `.${split}`}`;
