@@ -11,16 +11,7 @@ import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js
 import { buildVisitorWorldSource } from "../../simulator/test/fixtures/visitor-world.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
-import { canMerge } from "../src/play-clocks.js";
 import { installToolchain } from "./installed-runtime.js";
-
-it("keeps an unfamiliar state section distinct and names it", () => {
-  const reasons = new Set<string>();
-  const state = { revision: 1n, futureSection: { nextAt: 100n } };
-  expect(canMerge({ revision: 1n }, reasons)).toBe(true);
-  expect(canMerge(state, reasons)).toBe(false);
-  expect([...reasons]).toEqual(["futureSection"]);
-});
 
 it("checks and replays the lighthouse through both engines, including losses, cutoffs and alternating play", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "living-pack-"));

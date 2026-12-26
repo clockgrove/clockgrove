@@ -1,4 +1,4 @@
-import type { GameCondition, WorldBehaviorPolicy, WorldState } from "../../domain/src/index.js";
+import type { GameCondition, WorldBehaviorPolicy } from "../../domain/src/index.js";
 import type { VisitorPolicy } from "../../world-pack-sdk/src/index.js";
 
 // Only these declarations and state parts have been audited for comparison without
@@ -90,61 +90,4 @@ export function playClocks(policy: VisitorPolicy, behavior: WorldBehaviorPolicy)
       checkCondition(point.when, `score for ${game.id}/${point.id}`, reasons);
   }
   return reasons;
-}
-
-// Needs and pending decisions are keyed by relative time. Game start times
-// remain in the key and can affect play only through a timed game declaration.
-export function canMerge(state: Partial<WorldState>, reasons: Set<string>) {
-  unknownParts(reasons, state, [
-    "schemaVersion",
-    "tenantId",
-    "worldId",
-    "timelineId",
-    "partitionId",
-    "revision",
-    "simulationTime",
-    "weather",
-    "spatialFrames",
-    "spatialRegions",
-    "entities",
-    "visitors",
-    "games",
-  ]);
-  for (const region of state.spatialRegions ?? [])
-    if (region.dwell) reasons.add(`dwell in ${region.regionId}`);
-  for (const entity of state.entities ?? [])
-    unknownParts(reasons, entity, [
-      "authoredComponentIds",
-      "objectId",
-      "spaceId",
-      "archetypeId",
-      "pose",
-      "blockingRadius",
-      "containment",
-      "resource",
-      "lifecycle",
-      "needs",
-      "personality",
-      "physics",
-      "shelter",
-      "weatherProtection",
-      "locationId",
-      "selectedAction",
-      "conversationMode",
-      "scriptedConversationLines",
-      "heldBy",
-    ]);
-  for (const visitor of state.visitors ?? [])
-    unknownParts(reasons, visitor, [
-      "principalId",
-      "personaId",
-      "worldMembershipId",
-      "spaceId",
-      "placedBy",
-      "turn",
-      "discoveries",
-      "crossings",
-      "knowHow",
-    ]);
-  return reasons.size === 0;
 }

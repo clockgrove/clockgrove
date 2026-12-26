@@ -1,8 +1,8 @@
-import { canonicalSerialize, ceilingOf } from "../../kernel/src/index.js";
+import { canMergePlayState, canonicalSerialize, ceilingOf } from "../../kernel/src/index.js";
 import { type CommandSpec, type Options, optionValue } from "../../simulator/cli/args.js";
 import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelope.js";
 import { readingOption } from "../../simulator/cli/reading.js";
-import { canMerge, playClocks } from "./play-clocks.js";
+import { playClocks } from "./play-clocks.js";
 import { type Position, person, playWorld } from "./play-world.js";
 
 type Step = { player: number } & (
@@ -212,7 +212,7 @@ async function check(options: Options): Promise<Outcome> {
   function admit(position: Position, parent?: Branch, step?: Step) {
     for (const schedule of position.document.schedules)
       if (schedule.kind !== "world.decision") clocks.add(schedule.kind);
-    const key = canMerge(position.document.state, clocks)
+    const key = canMergePlayState(position.document.state, clocks)
       ? canonicalSerialize(positionParts(position))
       : undefined;
     let branch = key === undefined ? undefined : seen.get(key);
