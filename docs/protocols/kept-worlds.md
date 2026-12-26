@@ -13,7 +13,9 @@ gives that pack. Each world has IDs of its own, derived from the tenant and case
 The replacement set includes genesis IDs and generated schedule IDs still present at arrival.
 The same case answers with the same world. Another person or pack is refused.
 
-A birth takes 13 round trips, whatever the pack's size and whether or not it has private cognition.
+Without an opening, birth takes 13 round trips regardless of pack size or scripted cognition.
+An opening also writes rule and perception cursors and projects the recorded drafts through
+the private actor journal writer in the same transaction. Its cost scales with the evidence.
 The first birth of a pack version takes two more, to store the pack's resources, birth state and
 birth graph (`clockgrove_birth.pack_births`). Every world of that version shares them.
 `node scripts/measure-births.mjs [births] [pack]` measures time and bytes.
@@ -21,8 +23,8 @@ birth graph (`clockgrove_birth.pack_births`). Every world of that version shares
 For a pack declaring an opening run, install the checked directory with its private
 `opening-run.json`. Changing the seed requires a new build. Installation verifies the
 record against the seeded bundle and retains its canonical text in the immutable pack
-artifact alongside the declarations. The town still seeds at genesis. Only the town birth
-reader loads this history for private starts. The authoring catalog excludes it.
+artifact alongside the declarations. The town still seeds at genesis. The town birth reader loads this history for private starts.
+The world system principal also reads it for cognitive rebuild. The authoring catalog excludes it.
 
 For a private start, verify the stored seed projection first. With an opening, use its
 final physical state, remaining schedule queue and random streams for both the live

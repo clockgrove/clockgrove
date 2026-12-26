@@ -110,6 +110,7 @@ import { isProtectiveFamilyRefuge, rainProtectionOf } from "../systems/utility/s
 import type { WorkCommand } from "../systems/utility/work.js";
 import { createWellbeingSystem } from "../systems/wellbeing/index.js";
 import type { DecisionDraft, ScheduledKernelInput } from "../transition.js";
+import { destinationHeld } from "../visitor/fastenings.js";
 import { beliefActAt } from "./belief-acts.js";
 import { FIRST_DUE_CHECK, PASSED_TIME_CHECK, PASSED_TIME_VERSION } from "./checks.js";
 import { claimLapse } from "./claims.js";
@@ -447,6 +448,15 @@ export function runWorld(
       const goes =
         task !== undefined &&
         (mover === undefined || !moving.has(mover)) &&
+        !(
+          input.passages &&
+          destinationHeld(
+            input.passages,
+            current(),
+            entities.find((e) => e.objectId === promise.promisorId)?.spaceId,
+            task.spaceId,
+          )
+        ) &&
         taskDone(current(), promise) !== undefined;
       const leaving = goes
         ? livingActorsOf(current()).filter(({ objectId }) => moving.has(objectId))
@@ -484,7 +494,7 @@ export function runWorld(
   function fireOrders(at: SimTimeMs): boolean {
     for (let due = nextOrder(current(), at); due !== undefined; due = nextOrder(current(), at)) {
       const now = { ...current(), simulationTime: at };
-      const next = orderStep(now, due, input.orderFacts, policy, mover);
+      const next = orderStep(now, due, input.orderFacts, policy, mover, input.passages);
       const { type, payload: step } = next;
       const words = orderWords(due, next);
       const leaving =

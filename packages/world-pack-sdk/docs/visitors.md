@@ -142,6 +142,11 @@ nonblank, and extra fields are refused. Guests read the edition through the `gaz
 tool on the world's `/mcp` ([gazette protocol](../../../docs/protocols/gazette.md)).
 Without the field, the edition uses a plain default built from the world's name.
 
+## Notebook
+
+Set `notebook: true` to give each player a [notebook](../../../docs/protocols/notebook.md) that the world fills in
+with what they perceived and who told them what. Omitted or false, players have none.
+
 ## Act lengths and what rouses a player
 
 These matter in a world whose time moves with play
@@ -741,6 +746,8 @@ rules, these fields are refused. The game can also say when rain falls, `rain:
 positive, `lasts` at most `every`). Rain takes the prints soft ground keeps.
 
 ### Fastenings
+
+A living world lists `fastenings` directly on the visitor policy. The same fields and rules below apply except that a living lock takes no `word`. Private games also use this list unless they specify their own list under `game`. See [living fastenings](../../kernel/docs/fastenings.md).
 
 An ordinary game can list `fastenings`: what holds a door, a passage, a
 container's lid, or a thing to another thing. The simulator's

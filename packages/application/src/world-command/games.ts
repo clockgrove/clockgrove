@@ -245,6 +245,7 @@ export function withGames(
   const { holdings } = policy;
   const found = live ? live.head : after!.state;
   let dealt: Dealt | undefined;
+  const { principalId, worldMembershipId, personaId } = request.command.attribution;
   const settled = settleGames(
     policy.games,
     found.games,
@@ -273,6 +274,11 @@ export function withGames(
     },
     {
       from,
+      ...(principalId &&
+        worldMembershipId &&
+        personaId && {
+          actor: personOf({ principalId, worldMembershipId, personaId }),
+        }),
       ...(arrived !== undefined && {
         arrived: {
           person: arrived,

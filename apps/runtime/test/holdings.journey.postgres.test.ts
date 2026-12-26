@@ -121,6 +121,7 @@ async function holdingsPack(directory: string) {
     holdings: HOLDINGS,
     games: GAMES,
     gazette,
+    notebook: true,
   }));
   // A short day, which its growers' working hours would not fit.
   await change("wick.behavior", "behavior", (behavior) => {
@@ -224,6 +225,18 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       expect(heard.cal.map(({ text, private: alone }) => [text, alone])).toEqual(
         [...news.cal, news.all].map((text) => [text, undefined]),
       );
+      // Their notebooks keep the same, by whom, with the same mark.
+      const noted = async (who: Guest) =>
+        (await ask(who, "shared_notebook", { about: ada.personaId })).entries
+          .filter(({ text }: Item) => /showed|passed|played/u.test(text ?? ""))
+          .map(({ text, private: alone }: Item) => [text, alone]);
+      expect(await noted(bo)).toEqual(heard.bo.map(({ text, private: alone }) => [text, alone]));
+      expect(await noted(cal)).toEqual(heard.cal.map(({ text }) => [text, undefined]));
+      expect(await noted(ada)).toEqual([]);
+      const dealt = (await ask(cal, "shared_notebook")).entries.filter(({ text }: Item) =>
+        text?.startsWith("You are dealt"),
+      );
+      expect(dealt).toMatchObject([{ kind: "perceived", private: true }]);
       expect((await holding(bo)).pieces).toContainEqual(second);
       expect((await holding(cal)).others).toEqual(others([[bo, 3]]));
       const { code, reason } = playtest.refusal;
@@ -276,7 +289,13 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       const found = (value: unknown) =>
         [...new Set(JSON.stringify(value).match(SECRET) ?? [])].sort();
       for (const who of [ada, bo, cal]) {
-        for (const tool of ["shared_look", "shared_wait", "shared_games", "shared_who_left"])
+        for (const tool of [
+          "shared_look",
+          "shared_wait",
+          "shared_games",
+          "shared_who_left",
+          "shared_notebook",
+        ])
           await ask(who, tool);
         const text = "Who holds what?";
         const talk = await ask(who, "shared_talk", { personId: "wick.bettany", text });

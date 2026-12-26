@@ -89,7 +89,15 @@ export function installedVisitors(
     const declared = visitorPolicyOf([decodeResource(resource.content, resource.path)]);
     if (declared) {
       const bodySenses = facts ? visitorBodySenses({ facts }) : FACT_SENSES;
+      const secretElements = new Set(
+        facts?.flatMap(({ subject, fact, secret }) =>
+          secret && ["material", "capacity", "amount", "holds", "heat", "wetness"].includes(fact)
+            ? [subject]
+            : [],
+        ),
+      );
       const policy = {
+        ...(secretElements.size && { secretElements }),
         ...declared,
         ...declaredThings(installed),
         ...(bodySenses.length < FACT_SENSES.length && { bodySenses }),

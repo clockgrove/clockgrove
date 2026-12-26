@@ -43,7 +43,9 @@ export function fragments(
 ) {
   const matter = substance(policy, thing)!;
   const depth = thing.damage?.piece?.depth ?? 0;
-  const inherited = ownerOf(state, policy.ownership, thing.objectId);
+  // A previous piece disappears when broken. Keep the original holding reachable.
+  const origin = thing.damage?.piece?.origin ?? thing.damage?.piece?.from ?? thing.partOf;
+  const inherited = ownerOf({ entities: state.entities }, policy.ownership, thing.objectId);
   const secret = facts.filter(
     (f) =>
       thing.damage?.piece?.secret.includes(f) ||
@@ -57,15 +59,25 @@ export function fragments(
       pose: thing.pose,
       containment: { kind: "object", capacity: 1 },
       physics: { mass, material, shape: "box", movable: true, breakable: !piece.heap },
-      damage: { cause, piece: { ...piece, from: thing.objectId, depth: depth + 1, secret } },
-      ...(inherited && {
-        ownership: {
-          owner: inherited.owner,
-          by: "made",
-          since: state.simulationTime,
-          ...(inherited.allows && { allows: inherited.allows }),
+      damage: {
+        cause,
+        piece: {
+          ...piece,
+          from: thing.objectId,
+          ...(origin && { origin }),
+          depth: depth + 1,
+          secret,
         },
-      }),
+      },
+      ...(inherited &&
+        inherited.owner?.kind !== "side" && {
+          ownership: {
+            owner: inherited.owner,
+            by: "made",
+            since: state.simulationTime,
+            ...(inherited.allows && { allows: inherited.allows }),
+          },
+        }),
       ...(index === 0 && thing.resource && { resource: thing.resource }),
     }),
   );

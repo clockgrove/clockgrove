@@ -498,6 +498,29 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
     });
   }
 
+  /** The private root replay baseline is available only to the world's cognition pass. */
+  async readOpening({
+    authorization,
+    worldId,
+    timelineId,
+  }: BirthScope): Promise<string | undefined> {
+    if (
+      authorization.principalId !== `system:world:${worldId}` ||
+      !authorization.privacyCeiling.allowedCategories.includes("private_cognition")
+    )
+      return undefined;
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT artifact.authoring_declarations->>'openingRun' AS opening
+           FROM clockgrove_birth.world_birth_states AS born
+           JOIN clockgrove_birth.pack_artifacts AS artifact USING (tenant_id,pack_id,pack_version)
+          WHERE born.tenant_id=$1 AND born.world_id=$2 AND born.timeline_id=$3 AND born.birth_key IS NOT NULL`,
+        [authorization.tenantId, worldId, timelineId],
+      );
+      return (result.rows[0] as { opening: string | null } | undefined)?.opening ?? undefined;
+    });
+  }
+
   async readBirth(input: BirthScope): Promise<StoredBirth> {
     const { authorization, worldId, timelineId } = input;
     const scope = [authorization.tenantId, worldId, timelineId, BIRTH_VERSION];
