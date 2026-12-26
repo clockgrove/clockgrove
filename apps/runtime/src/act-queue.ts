@@ -29,7 +29,7 @@ export class ActQueue {
       return result;
     }
     const kind = visitorActKind(command.type, command.payload);
-    if (!TIMED_ACT_KINDS.includes(kind)) return this.atTurn(submit);
+    if (kind === "read" || !TIMED_ACT_KINDS.includes(kind)) return this.atTurn(submit);
     const lane = this.players.get(player) ?? { tail: Promise.resolve(), pending: 0 };
     if (lane.pending >= MAX_PENDING)
       throw new OwnerMailboxError("owner_mailbox_full", SPACE_MAILBOX_BOUNDS.retryAfterSeconds);
@@ -51,14 +51,17 @@ export class ActQueue {
         if (!(error instanceof VisitorBusyError)) throw error;
         // A speed change can move this estimate. Always earn and check the time again.
         const delay = wallMsUntil(error.policy, error.until, this.now());
-        if (delay > 0n)
+        if (!error.policy.running || delay > 0n)
           await new Promise<void>((resolve) => {
             const wake = () => {
               clearTimeout(timer);
               this.wake.delete(wake);
               resolve();
             };
-            const timer = setTimeout(wake, Math.min(Number(delay), 2 ** 31 - 1));
+            // Timers take a signed 32-bit millisecond count. A paused clock needs a control to restart.
+            const timer = error.policy.running
+              ? setTimeout(wake, Math.min(Number(delay), 2 ** 31 - 1))
+              : undefined;
             this.wake.add(wake);
           });
       }

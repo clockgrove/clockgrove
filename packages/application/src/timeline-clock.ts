@@ -384,7 +384,7 @@ export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
       ? {
           shared: decodeSharedTime(
             value.shared,
-            value.time === "play" ? value.simulationAnchor : undefined,
+            "time" in value ? value.simulationAnchor : undefined,
           ),
         }
       : {}),

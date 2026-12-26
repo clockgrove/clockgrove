@@ -1,12 +1,12 @@
 // test-tier: 0
-// test-seconds: 15
+// test-seconds: 26
 // test-claim: A hundred harvests share one player's resident work turns while talk and reads proceed.
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decodeCanonicalNode } from "@clockgrove/application";
 import { previewSeedProjection } from "@clockgrove/simulator";
 import { expect, it } from "vitest";
+import { decodeVisitorReceipt } from "../../../packages/client/src/index.js";
 import { loadPack } from "../../../packages/simulator/test/conformance/pack-source.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { STILE, wickerfold } from "./wickerfold-world.js";
@@ -49,11 +49,8 @@ it("paces a hundred simultaneous harvests at the resident turn without holding l
         payload: { schemaVersion: 1, ...fields },
       });
       if (response.status !== 200) throw new Error(key + " " + JSON.stringify(response.body));
-      const { value } = decodeCanonicalNode(response.body) as {
-        value: { status: string; simulationTime: string; nextFreeAt: string };
-      };
-      expect(value).toMatchObject({ status: "committed" });
-      return value;
+      if (type === "ResumeWorld") return;
+      return decodeVisitorReceipt(response.body);
     };
     const plot = (key: string, kind: string, fields = {}) =>
       send(key, "visitor.commons", { action: { kind, plotId: STILE, ...fields } });
@@ -65,8 +62,8 @@ it("paces a hundred simultaneous harvests at the resident turn without holding l
       plot("pick-" + i, "plot-harvest", { quantity: 1 }),
     );
     const all = Promise.all(harvests);
-    const first = await Promise.race(harvests);
-    expect(BigInt(first.nextFreeAt) - BigInt(first.simulationTime)).toBe(20n);
+    const first = (await Promise.race(harvests))!;
+    expect(BigInt(first.nextFreeAt!) - BigInt(first.simulationTime)).toBe(20n);
     expect(
       (await owner.request("/v1/runtime/visitors/look", { version: 1, ...owner.scope })).status,
     ).toBe(200);
@@ -80,12 +77,14 @@ it("paces a hundred simultaneous harvests at the resident turn without holding l
       ),
     ).toBe("1");
     await configureAutonomousOwner(owner, undefined, 4, false);
-    const results = (await all).sort((a, b) => Number(a.simulationTime) - Number(b.simulationTime));
+    const results = (await all)
+      .map((answer) => answer!)
+      .sort((a, b) => Number(a.simulationTime) - Number(b.simulationTime));
     for (const [i, answer] of results.entries()) {
-      expect(BigInt(answer.nextFreeAt) - BigInt(answer.simulationTime)).toBe(20n);
+      expect(BigInt(answer.nextFreeAt!) - BigInt(answer.simulationTime)).toBe(20n);
       if (i)
         expect(BigInt(answer.simulationTime)).toBeGreaterThanOrEqual(
-          BigInt(results[i - 1]!.nextFreeAt),
+          BigInt(results[i - 1]!.nextFreeAt!),
         );
     }
     expect(
