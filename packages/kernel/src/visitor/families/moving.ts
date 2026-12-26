@@ -7,6 +7,7 @@ import { passageHeld } from "../fastenings.js";
 import { bodyKind, bodyOf, wayDenial } from "../loads.js";
 import type { PossessionAct } from "../possession-acts.js";
 import type { MobilityAction } from "../possessions.js";
+import { supportedExit } from "../spans.js";
 
 /**
  * What a visitor carries goes with them into the next room, as do the animals they lead and all
@@ -63,7 +64,7 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
       inventory,
       visitor.alongside ?? [],
       action.spaceId,
-      exit.way,
+      supportedExit(policy, state, spaceId, exit).way,
     );
     if (travel) return refuse(travel.code, travel.reason);
     const denied = wayDenial(

@@ -234,27 +234,75 @@ it("lets a pursuer go after others once another player takes whom it found out o
   expect(world.trail()).toMatchObject({ personaId: PLAYERS.ada, status: "found" });
 });
 
-it("lets the players in play settle an account without one who stepped out", async () => {
-  const told = {
-    ...{ id: "told", name: "Told", how: "Give the account.", says: "The account holds." },
-    ...{ result: "win", when: { is: "account-held" } },
-  };
-  const about = { id: "visits", name: "Visits", about: "Tell what happened.", question: QUESTION };
-  const rules = { start: { on: "players" }, players: { min: 1, max: 2 }, endings: [told] };
-  const world = await living((policy) => ({ ...policy, games: [{ ...about, ...rules }] }));
-  const play = (who: Player, action: object) => world.act(who, "visitor.commons", { action });
-  for (const who of ["ada", "bo"] as const) await world.join(who);
-  await play("ada", { kind: "game-start", game: "visits" });
-  const { gameId } = world.state().games!.open[0]!;
-  await play("ada", { kind: "game-invite", gameId, personaId: PLAYERS.bo });
-  await play("bo", { kind: "game-join", gameId });
-  const answers = [{ answer: "bo", citation: "seen" }];
-  await play("ada", { kind: "game-account", gameId, answers });
-  expect(world.state().games!.open[0]).toMatchObject({ pending: { confirmations: [{}] } });
-  world.stepOut();
-  await play("ada", { kind: "game-account", gameId, answers });
-  expect(world.state().games).toMatchObject({ open: [], ended: [{ ending: "told" }] });
+const mortal = (policy: Pick<Policy, "game">) => ({
+  playerNeeds: {},
+  game: { ...policy.game, harm: true },
 });
+
+async function die(world: Awaited<ReturnType<typeof living>>, who: Player) {
+  world.critical(who);
+  const action = { kind: "fatal", agree: ["harm", "fatal"] };
+  const warning = await world.act(who, "visitor.care", { action });
+  await world.act(who, "visitor.care", { action, confirmCommandId: warning.commandId });
+  expect(world.body(who)?.needs?.diedBy).toBeDefined();
+}
+
+it.each(["standing", "pending", "raised"])(
+  "releases a %s lift when a player dies",
+  async (phase) => {
+    const world = await living((policy) => ({ ...lifting(policy), ...mortal(policy) }), CARRIED);
+    await world.join("ada");
+    await world.join("bo");
+    if (phase === "standing") {
+      const instruction = { kind: "lift", personaId: PLAYERS.ada, objectId: "beacon.chest" };
+      await world.act("bo", "visitor.stand", { instruction });
+      expect(world.body("bo")?.standing).toMatchObject({ instruction });
+      await die(world, "bo");
+      expect(world.body("bo")?.standing).toBeUndefined();
+    } else {
+      await world.play(LIFT_PLAYTEST.ask);
+      if (phase === "raised") await world.play(LIFT_PLAYTEST.accept);
+      expect(world.lifts()?.[0]?.bearers).toHaveLength(phase === "raised" ? 2 : 1);
+      await die(world, phase === "raised" ? "bo" : "ada");
+    }
+    expect(world.lifts()).toBeUndefined();
+  },
+);
+
+it.each(["stepped out", "died"])(
+  "lets the players in play settle an account without one who %s",
+  async (departure) => {
+    const told = {
+      ...{ id: "told", name: "Told", how: "Give the account.", says: "The account holds." },
+      ...{ result: "win", when: { is: "account-held" } },
+    };
+    const about = {
+      id: "visits",
+      name: "Visits",
+      about: "Tell what happened.",
+      question: QUESTION,
+    };
+    const rules = { start: { on: "players" }, players: { min: 1, max: 2 }, endings: [told] };
+    const world = await living((policy) => ({
+      ...policy,
+      ...(departure === "died" && mortal(policy)),
+      games: [{ ...about, ...rules }],
+    }));
+    const play = (who: Player, action: object) => world.act(who, "visitor.commons", { action });
+    for (const who of ["ada", "bo"] as const) await world.join(who);
+    await play("ada", { kind: "game-start", game: "visits" });
+    const { gameId } = world.state().games!.open[0]!;
+    await play("ada", { kind: "game-invite", gameId, personaId: PLAYERS.bo });
+    await play("bo", { kind: "game-join", gameId });
+    const answers = [{ answer: "bo", citation: "seen" }];
+    await play("ada", { kind: "game-account", gameId, answers });
+    expect(world.state().games!.open[0]).toMatchObject({ pending: { confirmations: [{}] } });
+    if (departure === "died") await die(world, "bo");
+    else world.stepOut();
+    await play("ada", { kind: "game-account", gameId, answers });
+    expect(world.state().games).toMatchObject({ open: [], ended: [{ ending: "told" }] });
+  },
+);
 
 it("ends an offer once whoever would hand its goods over steps out of play", async () => {
   const edit = (policy: Policy) => ({ ...policy, steppedOutBody: "out" });

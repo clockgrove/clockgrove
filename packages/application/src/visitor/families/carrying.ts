@@ -143,7 +143,16 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           latches,
           braces: [
             ...braces,
-            { objectId: action.objectId, spaceId: payload.spaceId, exit: payload.bracedAt },
+            {
+              objectId: action.objectId,
+              spaceId: payload.spaceId,
+              exit: payload.bracedAt,
+              ...(isRecord(payload.support) &&
+                typeof payload.support.spanMm === "number" &&
+                typeof payload.support.bears === "number" && {
+                  support: { spanMm: payload.support.spanMm, bears: payload.support.bears },
+                }),
+            },
           ],
         },
       };

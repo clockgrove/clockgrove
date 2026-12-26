@@ -3,9 +3,9 @@
 // test-claim: Two hosted visitors replay private discoveries and distinct hearing evidence for the
 //   same light changes.
 
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { decodeCanonicalNode } from "@clockgrove/application";
 import {
   CONNECTION_TICKET_ROUTE,
@@ -18,10 +18,10 @@ import {
   type SceneClientControl,
   type SceneSpaceDescription,
 } from "@clockgrove/contracts";
-import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { decodeWorldLook, worldTurnRecord } from "../../../packages/client/src/index.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+import { writePack } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { visitorSource } from "./visitor-fixture.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
@@ -52,12 +52,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
       }
       source.manifest.expectedSeedProjectionHash =
         "f5980efde0e7c8a50814953de66abca4a4ea65cdbe516c4d7c7ec1227f8a2857";
-      await writeFile(join(pack, "manifest.json"), encodeResource(source.manifest));
-      for (const [path, bytes] of Object.entries(source.resources)) {
-        const file = join(pack, "resources", path);
-        await mkdir(dirname(file), { recursive: true });
-        await writeFile(file, bytes);
-      }
+      await writePack(pack, source);
       await runNativeWorldOwnerProcess("apps/runtime/test/darkness.journey.postgres.test.ts", pack);
     } finally {
       await rm(pack, { recursive: true, force: true });

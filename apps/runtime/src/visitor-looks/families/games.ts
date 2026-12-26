@@ -1,6 +1,7 @@
 import { forgottenTables, gamesView, lookAsVisitor } from "@clockgrove/kernel";
 import { readGameTable, withClientTransaction } from "@clockgrove/persistence";
 import { withGameWritings } from "../../game-carryover.js";
+import { withGameKnowledge } from "../../game-knowledge.js";
 import type { LookFamily } from "../family.js";
 
 declare module "../family.js" {
@@ -38,7 +39,8 @@ export const gamesLookFamily: LookFamily<"games"> = {
     },
   ],
   reads: {
-    async visitorGames({ client, authorization, installed, state, visitor, person }) {
+    async visitorGames(read) {
+      const { client, authorization, installed, state, visitor, person } = read;
       const { games } = installed.policy;
       const player = { ...visitor, principalId: authorization.principalId };
       const tables = new Map<string, NonNullable<Awaited<ReturnType<typeof readGameTable>>>>();
@@ -50,13 +52,14 @@ export const gamesLookFamily: LookFamily<"games"> = {
             if (table) tables.set(key, table);
           }
         });
-      return gamesView(
+      const view = gamesView(
         games,
         state.games,
         player,
         (id) => person(id).name,
         (key) => tables.get(key),
       );
+      return withGameKnowledge(read, view);
     },
   },
 };

@@ -76,6 +76,7 @@ export function pursuitEvents(
         coverId: body?.coverId,
         heard,
         removed: removedBy(source, next),
+        died: body?.needs?.diedBy !== undefined,
         cause: source.eventId,
       },
       perception?.policy,

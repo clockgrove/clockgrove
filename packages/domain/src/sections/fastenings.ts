@@ -7,7 +7,21 @@ const facts = z
   .strictObject({
     latches: z.record(name, z.enum(["fastened", "open", "broken"])).readonly(),
     braces: z
-      .array(z.strictObject({ objectId: name, spaceId: name, exit: name }).readonly())
+      .array(
+        z
+          .strictObject({
+            objectId: name,
+            spaceId: name,
+            exit: name,
+            support: z
+              .strictObject({
+                spanMm: z.number().int().positive(),
+                bears: z.number().int().positive(),
+              })
+              .optional(),
+          })
+          .readonly(),
+      )
       .refine((items) => new Set(items.map((item) => item.objectId)).size === items.length)
       .readonly(),
   })

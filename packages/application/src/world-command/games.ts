@@ -137,7 +137,7 @@ function visitorsAfter(
   const visitors = after
     .all()
     .filter(isPlaced)
-    .filter((body) => allowed.has(visitorKey(body)))
+    .filter((body) => allowed.has(visitorKey(body)) && !body.needs?.diedBy)
     .map(({ principalId, worldMembershipId, personaId, spaceId }) => ({
       principalId,
       worldMembershipId,

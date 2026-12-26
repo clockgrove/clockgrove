@@ -1,21 +1,112 @@
-import { decodeOpaqueId } from "@clockgrove/contracts";
-import { FACT_SIZES, ownerOf, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
+import {
+  amountKind,
+  FACT_SIZES,
+  ownerOf,
+  type WorldEntity,
+  type WorldState,
+  wornBy,
+} from "@clockgrove/domain";
 import { authoredStep, conditionValue, PIECE_ARCHETYPE, piecesOf } from "../breakage.js";
-import { type CarryingFact, type CarryingMap, visitorFact, visitorFactRecord } from "./loads.js";
+import {
+  amountMass,
+  type CarryingFact,
+  type CarryingMap,
+  isAmount,
+  visitorFact,
+  visitorFactRecord,
+} from "./loads.js";
 import { visitorItemById } from "./things.js";
 
-export function massOf(policy: CarryingMap, thing: WorldEntity) {
-  const grams =
-    thing.damage?.mass ?? visitorFact(policy, thing.objectId, "mass") ?? thing.physics?.mass;
+/** A thing's own mass without what it holds; of an amount, the mass of one unit. */
+function massOf(policy: CarryingMap, thing: WorldEntity) {
+  const { damage, objectId, physics, resource } = thing;
+  const unit = isAmount(policy, thing) && amountKind(policy, resource!.kind)?.mass;
+  const grams = damage?.mass ?? (unit || (visitorFact(policy, objectId, "mass") ?? physics?.mass));
   return typeof grams === "number" && Number.isSafeInteger(grams) && grams > 0 ? grams : 0;
 }
 
-export function substance(policy: CarryingMap, thing: WorldEntity) {
-  const { objectId: id, damage, physics, useCondition } = thing;
+/** What a thing's stores of a declared kind weigh, when it is not those units itself. */
+export function storedMass(policy: CarryingMap, thing: WorldEntity) {
+  return isAmount(policy, thing) ? 0 : amountMass(policy, thing);
+}
+
+/** A thing's mass as a load: every unit of an amount, or its own mass and its stores'. */
+export function loadOf(policy: CarryingMap, thing: WorldEntity) {
   const mass = massOf(policy, thing);
+  return isAmount(policy, thing)
+    ? mass * thing.resource!.quantity
+    : mass + storedMass(policy, thing);
+}
+
+/** Whether a thing is more than one unit, of which a blow meets one. */
+export const isGroup = (policy: CarryingMap, thing: WorldEntity) =>
+  isAmount(policy, thing) && thing.resource!.quantity > 1;
+
+/** One unit out of a group, lying loose beside it; what it is worn by stays the group's. */
+export function oneOf(policy: CarryingMap, group: WorldEntity, objectId: ObjectId): WorldEntity {
+  const { archetypeId, ownership, partOf, pose, resource, spaceId } = group;
+  const { mass, material } = substance(policy, group)!;
+  const damage = wornBy(group);
+  return {
+    objectId,
+    archetypeId,
+    spaceId,
+    pose,
+    containment: { kind: "object", capacity: 1 },
+    resource: { kind: resource!.kind, quantity: 1 },
+    made: true,
+    partOf: partOf ?? group.objectId,
+    physics: { shape: "box", movable: true, breakable: true, ...group.physics, mass, material },
+    ...(damage && { damage }),
+    ...(ownership && { ownership }),
+  };
+}
+
+/** The group once `oneOf` it is gone. */
+export const fewer = (group: WorldEntity): WorldEntity => ({
+  ...group,
+  resource: { ...group.resource!, quantity: group.resource!.quantity - 1 },
+});
+
+/** The made thing that all its pieces are again once `mended` together. */
+export function madeWhole(policy: CarryingMap, piece: WorldEntity, cause: string): WorldEntity {
+  const { objectId, archetypeId, individual, partOf, physics, mass, resource } =
+    piece.damage!.piece!.whole!;
+  const { containment, heldBy, ownership, pose, spaceId } = piece;
+  const thing: WorldEntity = {
+    objectId: decodeOpaqueId(objectId, "ObjectId"),
+    archetypeId,
+    spaceId,
+    pose,
+    resource,
+    made: true,
+    ...(individual && { individual }),
+    ...(physics && { physics }),
+    ...(partOf && { partOf: decodeOpaqueId(partOf, "ObjectId") }),
+    ...(containment && { containment }),
+    ...(heldBy && { heldBy }),
+    ...(ownership && { ownership }),
+  };
+  const damage = { cause, step: "whole", mended: true } as const;
+  // Its weight is told apart only where an earlier mend had changed it.
+  return { ...thing, damage: { ...damage, ...(loadOf(policy, thing) !== mass && { mass }) } };
+}
+
+/** A thing's matter: one unit's, or with `all` that of every unit together. */
+export function substance(policy: CarryingMap, thing: WorldEntity, all = false) {
+  const { objectId: id, damage, individual, made, physics, resource, useCondition } = thing;
+  const amount = isAmount(policy, thing);
+  const mass = massOf(policy, thing) * (all && amount ? resource!.quantity : 1);
   const material = visitorFact(policy, id, "material") ?? physics?.material;
   if (!mass || typeof material !== "string") return;
-  const name = damage?.piece?.name ?? visitorItemById(policy, id)?.name ?? "thing";
+  const group = isGroup(policy, thing);
+  const kind = (group || (amount && made)) && amountKind(policy, resource!.kind);
+  const name =
+    damage?.piece?.name ??
+    individual?.name ??
+    ((kind && (all && group ? kind.many : kind.one)) || visitorItemById(policy, id)?.name) ??
+    "thing";
   const size = damage?.piece?.size ?? FACT_SIZES.find((s) => s === visitorFact(policy, id, "size"));
   const step =
     damage?.step ??
@@ -34,22 +125,39 @@ export function sealed(policy: CarryingMap, id: string, fact: string) {
 
 const facts = ["size", "mass", "material", "condition"] as const;
 
+/** The pieces `thing` breaks into; `holder` is the group it was one of, or itself. */
 export function fragments(
   policy: CarryingMap,
   state: WorldState,
   thing: WorldEntity,
+  holder: WorldEntity,
   cause: string,
   taken: ReadonlySet<string>,
 ) {
-  const matter = substance(policy, thing)!;
+  const matter = substance(policy, thing, true)!;
+  const { archetypeId, individual, made, objectId, partOf, physics, resource } = thing;
+  const amount = isAmount(policy, thing);
+  const whole =
+    thing.damage?.piece?.whole ??
+    (amount && made
+      ? {
+          objectId,
+          archetypeId,
+          resource: { kind: resource!.kind, quantity: resource!.quantity },
+          mass: matter.mass,
+          ...(partOf && { partOf }),
+          ...(individual && { individual }),
+          ...(physics && { physics }),
+        }
+      : undefined);
   const depth = thing.damage?.piece?.depth ?? 0;
   // A previous piece disappears when broken. Keep the original holding reachable.
   const origin = thing.damage?.piece?.origin ?? thing.damage?.piece?.from ?? thing.partOf;
-  const inherited = ownerOf({ entities: state.entities }, policy.ownership, thing.objectId);
+  const inherited = ownerOf({ entities: state.entities }, policy.ownership, holder.objectId);
   const secret = facts.filter(
     (f) =>
       thing.damage?.piece?.secret.includes(f) ||
-      visitorFactRecord(policy, thing.objectId, f)?.secret,
+      visitorFactRecord(policy, holder.objectId, f)?.secret,
   );
   return piecesOf(matter, depth, taken).map(
     ({ id, mass, material, ...piece }, index): WorldEntity => ({
@@ -67,6 +175,7 @@ export function fragments(
           ...(origin && { origin }),
           depth: depth + 1,
           secret,
+          ...(whole && { whole }),
         },
       },
       ...(inherited &&
@@ -78,7 +187,8 @@ export function fragments(
             ...(inherited.allows && { allows: inherited.allows }),
           },
         }),
-      ...(index === 0 && thing.resource && { resource: thing.resource }),
+      // What it held stays; what it was is gone.
+      ...(index === 0 && resource && !amount && { resource }),
     }),
   );
 }
@@ -104,7 +214,7 @@ export function withDamage<Map extends CarryingMap>(
           ? step || piece
             ? conditionValue(step ?? "whole", !!mended)
             : undefined
-          : piece || (fact === "mass" && damage.mass !== undefined)
+          : piece || (fact === "mass" && damage.mass !== undefined && !isAmount(policy, thing))
             ? matter[fact]
             : undefined;
       if (value === undefined) continue;

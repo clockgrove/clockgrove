@@ -1,4 +1,4 @@
-import type { WorldCommandResult } from "@clockgrove/application";
+import { uncommittedReason, type WorldCommandResult } from "@clockgrove/application";
 import {
   type CommandEnvelope,
   decodeOpaqueId,
@@ -171,10 +171,7 @@ export function resourceReceipt(
         }
       : {
           status: "rejected" as const,
-          reason:
-            value.status === "denied"
-              ? value.reasonCode
-              : `${value.refusal.code} at ${value.refusal.path}`,
+          reason: uncommittedReason(value),
         }),
   };
   return intent.kind === "gift"

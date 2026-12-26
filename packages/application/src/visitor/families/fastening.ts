@@ -77,7 +77,9 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     if (type === "visitor.brace" && world.structure) return undefined;
     const spaces =
       anchor && type === "visitor.force"
-        ? ([...visitorSoundReach(policy, world.commons, anchor, FORCING_RANGE).keys()] as SpaceId[])
+        ? ([
+            ...visitorSoundReach(policy, world.commons, anchor, FORCING_RANGE, world).keys(),
+          ] as SpaceId[])
         : [];
     // A far brace can belong to someone in a room outside sound range on a one-way map.
     const named = new Set(textsIn(payload));
@@ -160,6 +162,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
         held,
         { kind: "drop", objectId: decision.brace.objectId },
         decision.brace.exit,
+        decision.brace.support,
       );
     const payload: Recorded = {
       ...decision.change,

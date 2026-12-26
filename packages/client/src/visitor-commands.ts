@@ -92,8 +92,27 @@ export interface PersonalDetailsChallenge {
   readonly correction: string;
 }
 
+/**
+ * The act waits for an earlier one of the visitor's to end. It keeps its place and is done once,
+ * though nobody asks again; the same command again says how it stands, and so do a look's `acts`.
+ */
+export interface VisitorWaiting {
+  readonly status: "waiting";
+  readonly commandId: CommandId;
+  /** The kind of act that waits. */
+  readonly act: string;
+  /** What still keeps them busy, and until when in simulation ms. */
+  readonly doing?: Readonly<{ act: string | null; until: string; someoneElse?: true }>;
+  /** How many of their acts are done before it. */
+  readonly ahead: number;
+  readonly startsAt: string;
+  /** How soon that is, as things stand; absent while the world's clock is stopped. */
+  readonly startsInMs?: number;
+}
+
 export type VisitorCommandResult =
   | VisitorReceipt
+  | VisitorWaiting
   | Readonly<
       VisitorPlayReport & {
         status: "refused";
@@ -174,6 +193,27 @@ export function decodeVisitorRefusal(value: unknown): VisitorRefusal {
   return { code, reason: string(refusal.reason, "reason") };
 }
 
+function decodeWaiting(commandId: CommandId, value: Record<string, unknown>): VisitorWaiting {
+  const doing = value.doing === undefined ? undefined : record(value.doing, "doing");
+  return {
+    status: "waiting",
+    commandId,
+    act: string(value.act, "act"),
+    ...(doing && {
+      doing: {
+        act: doing.act === null ? null : string(doing.act, "doing.act"),
+        until: decimal(doing.until, "doing.until"),
+        ...(doing.someoneElse === true && { someoneElse: true }),
+      },
+    }),
+    ahead: nonNegativeInteger(value.ahead, "ahead"),
+    startsAt: decimal(value.startsAt, "startsAt"),
+    ...(value.startsInMs !== undefined && {
+      startsInMs: nonNegativeInteger(value.startsInMs, "startsInMs"),
+    }),
+  };
+}
+
 type VisitorPlayReport = Pick<VisitorReceipt, "others" | "clockChanges">;
 
 function playReport(value: Readonly<Record<string, unknown>>): VisitorPlayReport {
@@ -199,6 +239,55 @@ function playReport(value: Readonly<Record<string, unknown>>): VisitorPlayReport
   };
 }
 
+/** What a committed act told its visitor, which a look's `acts` tell again of one that waited. */
+export type VisitorOutcome = Pick<
+  VisitorReceipt,
+  | "visitorSpaceId"
+  | "simulationTime"
+  | "nextFreeAt"
+  | "waitingFor"
+  | "allowSkip"
+  | "waited"
+  | "others"
+  | "clockChanges"
+  | "steppedOutBy"
+  | "answer"
+  | "fallen"
+  | "fastening"
+  | "examined"
+>;
+
+export function decodeOutcome(input: unknown): VisitorOutcome {
+  const value = record(input, "value");
+  if (value.allowSkip !== undefined && typeof value.allowSkip !== "boolean")
+    throw new ContractDecodeError("allowSkip", "expected a boolean");
+  return {
+    visitorSpaceId: decodeOpaqueId(value.visitorSpaceId, "SpaceId"),
+    simulationTime: decimal(value.simulationTime, "simulationTime"),
+    ...(value.nextFreeAt !== undefined && {
+      nextFreeAt: decimal(value.nextFreeAt, "nextFreeAt"),
+    }),
+    ...(value.allowSkip !== undefined && { allowSkip: value.allowSkip }),
+    ...(value.waitingFor !== undefined && {
+      waitingFor: array(value.waitingFor, "waitingFor", (id) =>
+        decodeOpaqueId(id, "WorldPersonaId"),
+      ),
+    }),
+    ...(value.waited !== undefined && { waited: decodeWaited(value.waited) }),
+    ...playReport(value),
+    ...(value.steppedOutBy !== undefined && {
+      steppedOutBy: decodeOpaqueId(value.steppedOutBy, "WorldPersonaId"),
+    }),
+    ...(value.fallen === true && { fallen: true }),
+    ...((value.fastening === "fastened" ||
+      value.fastening === "open" ||
+      value.fastening === "held" ||
+      value.fastening === "forced") && { fastening: value.fastening }),
+    ...(value.answer !== undefined && { answer: decodeAnswer(value.answer) }),
+    ...(value.examined !== undefined && { examined: decodeExamined(value.examined) }),
+  };
+}
+
 /** Decode a canonical command response, optionally binding it to the submitted request. */
 export function decodeVisitorCommandResult(
   body: unknown,
@@ -216,8 +305,6 @@ export function decodeVisitorCommandResult(
     (httpStatus === undefined || httpStatus === 200) &&
     typeof value.complete === "boolean"
   ) {
-    if (value.allowSkip !== undefined && typeof value.allowSkip !== "boolean")
-      throw new ContractDecodeError("allowSkip", "expected a boolean");
     // The act of whoever comes back into play follows the record of their return.
     const act = Array.isArray(result.events)
       ? result.events.find(({ type }) => type === "visitor.commons")
@@ -227,36 +314,20 @@ export function decodeVisitorCommandResult(
       status: "committed",
       ...(fact?.action === "game-account" &&
         typeof fact.held === "boolean" && { accountHeld: fact.held }),
-      ...(value.allowSkip !== undefined && { allowSkip: value.allowSkip }),
-      ...playReport(value),
-      ...(value.steppedOutBy !== undefined && {
-        steppedOutBy: decodeOpaqueId(value.steppedOutBy, "WorldPersonaId"),
-      }),
-      ...(value.waitingFor !== undefined && {
-        waitingFor: array(value.waitingFor, "waitingFor", (id) =>
-          decodeOpaqueId(id, "WorldPersonaId"),
-        ),
-      }),
-      ...(value.waited !== undefined && { waited: decodeWaited(value.waited) }),
       commandId,
-      visitorSpaceId: decodeOpaqueId(value.visitorSpaceId, "SpaceId"),
       revision: decimal(value.revision, "revision"),
-      simulationTime: decimal(value.simulationTime, "simulationTime"),
-      ...(value.nextFreeAt !== undefined && {
-        nextFreeAt: decimal(value.nextFreeAt, "nextFreeAt"),
-      }),
       complete: value.complete,
       eventCount: nonNegativeInteger(value.eventCount, "eventCount"),
       stateHash: string(value.stateHash, "stateHash"),
-      ...(value.fallen === true && { fallen: true }),
-      ...((value.fastening === "fastened" ||
-        value.fastening === "open" ||
-        value.fastening === "held" ||
-        value.fastening === "forced") && { fastening: value.fastening }),
-      ...(value.answer !== undefined && { answer: decodeAnswer(value.answer) }),
-      ...(value.examined !== undefined && { examined: decodeExamined(value.examined) }),
+      ...decodeOutcome(value),
     };
   }
+  if (
+    result.outcome === "waiting" &&
+    value.status === "waiting" &&
+    (httpStatus === undefined || httpStatus === 202)
+  )
+    return decodeWaiting(commandId, value);
   if (result.outcome === "rejected") {
     if (value.status === "refused" && (httpStatus === undefined || httpStatus === 409))
       return {

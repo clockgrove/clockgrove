@@ -59,7 +59,7 @@ export function beliefActAt(
       if (thing.containment?.containerId !== actor.objectId) return "missing";
       return placeIsHere && accepts(place, thing) ? "put" : "refused";
     }
-    if (!placeIsHere || !isAt(thing, place)) return "missing";
+    if (!placeIsHere || !beliefPlaceMatches(thing, place)) return "missing";
     if (kind === "look-for") return "found";
     return movable(state, thing) &&
       !harmsAnother(state, policy, thingId, actor.objectId) &&
@@ -80,7 +80,8 @@ export function beliefActAt(
 }
 
 /** In the place, or, when nothing contains it, standing in it or where it stands. */
-function isAt(thing: WorldEntity, place: WorldEntity): boolean {
+// package-export
+export function beliefPlaceMatches(thing: WorldEntity, place: WorldEntity): boolean {
   if (thing.spaceId !== place.spaceId) return false;
   const container = thing.containment?.containerId;
   if (container !== undefined) return container === place.objectId;

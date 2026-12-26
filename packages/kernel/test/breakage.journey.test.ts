@@ -212,10 +212,7 @@ it("breaks only at the blow, mends with a piece and settles an authorised fall i
     "cup.piece-3",
     "cup.heap",
   ]);
-  expect(findEntity(live.state.entities, "cup.piece-1")?.resource).toEqual({
-    kind: "cup",
-    quantity: 1,
-  });
+  expect(findEntity(live.state.entities, "cup.piece-1")?.resource).toBeUndefined();
   apply(hit(post), "crack");
   expect(decide(live, hit(post), "break-post")).toMatchObject({ ok: false, code: "not-yours" });
   expect(

@@ -8,7 +8,6 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
-import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { readGameTable, withClientTransaction } from "@clockgrove/persistence";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -24,11 +23,13 @@ import { localWorldSource } from "../local/world-pack.js";
 import { guestScope, poster } from "./guest-shared-world.js";
 import {
   type Call,
+  controlClock,
   growersModel,
   HAWTHORN,
   HOUR,
   STILE,
   serving,
+  settled,
   wickerfold,
 } from "./wickerfold-world.js";
 import { truthOf, withClient } from "./world-fixture.js";
@@ -200,7 +201,8 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
   const join = async () => (await call("shared_join")).value;
   const act = async (who: Guest, kind: string, args: object = {}) => {
     const { outcome } = (await call("shared_commons", { token: who.token, kind, ...args })).value;
-    return outcome.code ?? outcome.status;
+    const { code, status } = await settled(call, who.token, outcome);
+    return code ?? status;
   };
   const games = async (who: Guest) => (await call("shared_games", { token: who.token })).value;
   const go = async (who: Guest, exit: string) =>
@@ -429,7 +431,7 @@ it.concurrent(
     timeout: 300_000,
   },
   ({ expect, onTestFinished }) =>
-    town(onTestFinished, async ({ world, post, call, join, games, climbed, played }) => {
+    town(onTestFinished, async ({ world, call, join, games, climbed, played }) => {
       const early = await join();
       const inTown = await climbed(early);
       const apart = (await call("start_world", {})).value;
@@ -437,26 +439,7 @@ it.concurrent(
       expect(await climbed(apart)).toEqual(inTown);
       const scope = await guestScope(world.origin, early.token);
       // Its owner starts the town's clock, which a private world then follows.
-      const commandId = crypto.randomUUID();
-      const { spaceId: _space, ...target } = scope as typeof world.scope;
-      const command = {
-        schemaVersion: 1,
-        commandId,
-        type: "ResumeWorld",
-        target: { version: 1, ...target, kind: "world", id: target.worldId },
-        expected: {},
-        issuedAt: new Date().toISOString(),
-        context: { version: 1, correlationId: commandId, requestId: commandId },
-        attribution: { effectiveActorId: world.owner.principalId, causalRootActionId: commandId },
-        payload: { schemaVersion: 1 },
-      };
-      const [routingEpoch, authorityEpoch] = ["1", "1"];
-      const resume = { schemaVersion: 1, ...scope, routingEpoch, authorityEpoch };
-      const resumed = await post(
-        "/v1/runtime/commands",
-        { ...resume, command: encodeCanonicalNode(command) },
-        world.owner.credential,
-      );
+      const resumed = await controlClock(world, scope, "ResumeWorld");
       expect([resumed.status, await resumed.text()]).toEqual([200, expect.any(String)]);
       // The clock's own event starts a game for whoever is there.
       expect((await games(early)).playing).toMatchObject([

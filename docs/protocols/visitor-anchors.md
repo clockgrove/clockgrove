@@ -35,6 +35,24 @@ placed, living bodies with needs. Replay uses those values even if the pack chan
 injury and treatment stay on the body. Open advances resume from the settled body state.
 Command receipts, inspection and shared summary inputs omit these replay vitals. A body that left accrues nothing until it rejoins.
 
+## Caring for a body
+
+With player needs enabled, send `visitor.care` with `schemaVersion: 1` and an `action` object.
+Its `kind` selects the following fields. A pack can set `actLengths.care`.
+
+- `condition` returns your own needs, warmth, fatigue and fatal risk in the receipt.
+- `wear` and `remove` take the held garment's `objectId`.
+- `observe` and `treat` take a `personaId` identifying one body here. Observation returns visible
+  signs in `signs`. Only someone with the declared diagnostic knowledge sees their causes.
+- `injure`, `lasting` and `fatal` affect only your body. They require the game's harm rule and
+  `agree: ["harm"]`, adding `"lasting"` or `"fatal"` for that consequence. At zero health,
+  `fatal` first returns `confirmation-required`. Repeat with a fresh command ID and the warning's
+  command ID in `payload.confirmCommandId`. An intervening event invalidates the warning.
+  Dead bodies cannot act or rejoin. A death ends the offers they were party to and any pursuit of
+  them, and nobody waits for their agreement.
+
+A body whose player [stepped out](mcp/guest-shared-play.md) follows the world's `steppedOutBody` rule.
+
 ## Leaving
 
 A joined visitor sends `visitor.leave` with `{schemaVersion: 1}` to leave the world from any place.
@@ -274,7 +292,8 @@ Requests without this flag retain server-supplied attribution.
 
 Check `VisitorCommandResult.status`. A `"committed"` result is a `VisitorReceipt`
 with `visitorSpaceId`. A `"refused"` result carries `refusal.code` and
-`refusal.reason`. A `world_mode_refused` reason can be `null`. For `"failed"`, inspect `refused` because the client could
+`refusal.reason`. A `world_mode_refused` reason can be `null`. A `"waiting"` one is a `VisitorWaiting`: the act
+[waits for an earlier one](runtime-world-commands.md#a-players-time-in-a-running-town), and `acts` in `readVisitorLook` says how it turned out. For `"failed"`, inspect `refused` because the client could
 not decode a decision. `decodeVisitorCommandResult` and `decodeVisitorReceipt`
 accept canonical response bodies. `decodeVisitorRefusal` accepts a
 `{ code, reason }` object.

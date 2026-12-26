@@ -20,6 +20,7 @@ import {
   visitorInventory,
 } from "../possessions.js";
 import { type Here, resolveVisitorTarget, visitorInView } from "../reach.js";
+import { gapAt } from "../spans.js";
 import { visitorItemById } from "../things.js";
 import { decideVisitorAction } from "../ways.js";
 
@@ -146,7 +147,19 @@ export function decideFastening(
     }
     if (!carries(found.objectId))
       return no("not-held", "You can set only something you carry against a door.");
-    return { ok: true, brace: { objectId: found.objectId, spaceId, exit: target } } as const;
+    const spanMm = visitorFact(policy, id, "spanMm");
+    const bears = visitorFact(policy, id, "bears");
+    const support =
+      typeof spanMm === "number" &&
+      typeof bears === "number" &&
+      !visitorFact(policy, id, "propulsion") &&
+      gapAt(policy, spaceId, target)
+        ? { spanMm, bears }
+        : undefined;
+    return {
+      ok: true,
+      brace: { objectId: found.objectId, spaceId, exit: target, support },
+    } as const;
   }
   const found = door ? undefined : resolveVisitorTarget(policy, current, visitor, target);
   if (found && !found.ok) return found;
@@ -172,7 +185,25 @@ export function decideFastening(
       ...hold.far.map((b) => b.objectId),
     ]);
     if (denied) return denied;
-    const result = forceFastening(hold, policy.facts ?? [], pry);
+    // A pry tool can lift floor covers from above as well as push them from below.
+    const covers =
+      pry && door
+        ? policy.spaces
+            .find((room) => room.id === spaceId)
+            ?.exits.find((exit) => exit.name === target)?.way?.covers
+        : undefined;
+    const lifted = hold.own.filter((b) => covers?.includes(b.objectId));
+    const result = forceFastening(
+      lifted.length
+        ? {
+            ...hold,
+            own: hold.own.filter((b) => !lifted.includes(b)),
+            far: [...hold.far, ...lifted],
+          }
+        : hold,
+      policy.facts ?? [],
+      pry,
+    );
     const change: FasteningChange = result.ok
       ? {
           ...(result.fasteningId && { latch: { id: result.fasteningId, condition: "broken" } }),

@@ -3,7 +3,7 @@ import { after, defineSharedTool } from "./shared-play.js";
 
 defineSharedTool({
   name: "shared_wait",
-  description: `Wait, doing nothing.${after}`,
+  description: `Wait, doing nothing. The look's \`acts\` say how your acts that waited turned out.${after}`,
   properties: { token: text, placeId: text },
   run: async ({ scopeOf, observed, lookAt, perceptions }, { token, placeId }) => {
     const scope = await scopeOf(token!);

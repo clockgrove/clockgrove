@@ -21,7 +21,7 @@ import {
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { handsMap } from "../mobility.js";
+import { handsMap, settlingGone } from "../mobility.js";
 import { offer } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 import { tooTired, worked } from "../working.js";
@@ -81,8 +81,12 @@ export const damageFamily: VisitorFamily<"damage"> = {
           const offers = [
             offer(hit, `hit ${target.name} with ${tool.name}`, VISITOR_USE, { action: hit }),
           ];
+          const piece = target.entity.damage?.piece;
           if (
-            ["marked", "cracked"].includes(String(visitorFact(map, target.objectId, "condition")))
+            ["marked", "cracked"].includes(
+              String(visitorFact(map, target.objectId, "condition")),
+            ) ||
+            (piece?.whole && !piece.heap)
           ) {
             const mend = { kind: "mend", ...ids };
             offers.push(
@@ -158,7 +162,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
       ...(confirmCommandId && { confirmed: true }),
     };
     const append = worked(act, person).append(VISITOR_USE, payload, {
-      changed: next,
+      ...settlingGone(act, next),
       notices: damageNotices(map, act.state, next, result.changes, act.senses),
       settlement: { ...settling(act), action: { kind: "use", after: next } },
     });
@@ -172,10 +176,14 @@ export const damageFamily: VisitorFamily<"damage"> = {
       if (!damage) return;
       if (revision !== String(state.revision + 1n) || BigInt(simulationTime) < state.simulationTime)
         throw new PartitionStateIntegrityError("revision-mismatch");
-      return createWorldState({
-        ...applyDamage(state, state, damage),
-        revision: state.revision + 1n,
+      // At its recorded time: a walk it ends stopped where it was then.
+      const at = {
+        ...state,
         simulationTime: BigInt(simulationTime) as typeof state.simulationTime,
+      };
+      return createWorldState({
+        ...applyDamage(at, at, damage),
+        revision: state.revision + 1n,
       });
     },
   },

@@ -152,3 +152,29 @@ export async function openJournalDatabase(connections: number): Promise<JournalD
     },
   };
 }
+
+/** SQL for an actor's open session, enabled wake, pending activation and unfinished job in `place` (quoted IDs). */
+export const actorWork = (place: string, partition: string, actor: string, job: number) => `
+  INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
+    SELECT t,'${actor}',p,'listener' FROM (VALUES (${place})) AS v(t,w,l,s,p);
+  INSERT INTO clockgrove.conversation_sessions
+    (tenant_id,world_id,timeline_id,space_id,partition_id,session_id,actor_id,voice_mode)
+    SELECT t,w,l,s,${partition},'${actor}','${actor}','cognitive' FROM (VALUES (${place})) AS v(t,w,l,s,p);
+  INSERT INTO clockgrove.actor_activation_policies
+    (tenant_id,world_id,timeline_id,space_id,principal_id,actor_id,configurations)
+    VALUES (${place},'${actor}','[{"enabled":true}]');
+  INSERT INTO clockgrove.actor_activations (tenant_id,world_id,timeline_id,space_id,principal_id,actor_id,
+    causal_root,activation_id,configuration_id,reason,evidence,session_id,message_id,input,status,outcome)
+    VALUES (${place},'${actor}','root','${actor}','wake','{"kind":"operator","commandId":"before-death"}',
+      'operator request','${actor}','message','Consider the world','pending','admitted');
+  INSERT INTO clockgrove.consolidation_jobs (tenant_id,world_id,timeline_id,space_id,principal_id,actor_id,
+    consolidation_id,slot,simulation_time,policy_version,state,reserved_microusd)
+    VALUES (${place},'${actor}','consolidation:${String(job).padStart(64, "0")}',1,1,'1','requested',0)`;
+
+/** SQL for how that work stands: session, wake, activation and job. */
+export const actorWorkState = (actor: string) => `
+  SELECT s.state, p.configurations #>> '{0,enabled}', a.status, a.outcome, j.state, j.reason
+    FROM clockgrove.conversation_sessions s JOIN clockgrove.actor_activation_policies p USING (tenant_id,actor_id)
+    JOIN clockgrove.actor_activations a USING (tenant_id,actor_id)
+    JOIN clockgrove.consolidation_jobs j USING (tenant_id,actor_id) WHERE s.actor_id='${actor}'`;
+export const ENDED_WORK = "locked|false|completed|actor_dead|failed|actor_dead";

@@ -57,6 +57,7 @@ export {
   type VisitorAnswer,
   type VisitorCommandResult,
   type VisitorExamined,
+  type VisitorOutcome,
   type VisitorReceipt,
   type VisitorRefusal,
   visitorRequest,

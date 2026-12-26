@@ -10,6 +10,7 @@ import {
   bracesAfter,
   canBraceAt,
   createWorldState,
+  findEntity,
   fitPart,
   goneTo,
   type Holder,
@@ -30,6 +31,7 @@ import {
   neededUntilNow,
   type Possession,
   settleSupports,
+  spentDwells,
   VISITOR_BODY_KIND,
   type VisitorMap,
   type VisitorObserver,
@@ -42,7 +44,7 @@ import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
 import { holderFacts } from "./bodies.js";
-import { causedEvents } from "./causing.js";
+import { causedEvents, followed } from "./causing.js";
 import { applyDamage, type DamageNotice, damageNotices, recordedDamage } from "./damage.js";
 import { actsOfMove, perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_TRANSITION } from "./events.js";
@@ -93,6 +95,7 @@ export interface MobilityPayload extends RecordedActs {
   readonly prior?: readonly unknown[];
   readonly damage?: readonly unknown[];
   readonly bracedAt?: string;
+  readonly support?: { readonly spanMm: number; readonly bears: number };
   /** Automatic releases (such as leaving the world) do not install loose stock. */
   readonly fitPart?: true;
   readonly action: MobilityAction;
@@ -340,6 +343,36 @@ export function settlingWhoLeft(act: VisitorAct, movement: Movement) {
   };
 }
 
+/**
+ * What an act that broke something in `next` records besides: the needs of whoever it uncovered, up
+ * to now by the cover they had, and the schedules without the dwells of what has gone. `earlier` are
+ * the events the act caused before, which may have settled some of them.
+ */
+export function settlingGone(
+  act: VisitorAct,
+  next: WorldState,
+  earlier: ReturnType<typeof causedEvents> = [],
+) {
+  const { behavior, state } = act;
+  const settled = new Set<string>(
+    earlier.flatMap((event) => (event.type === "needs.changed" ? [event.payload.objectId] : [])),
+  );
+  const uncovered = new Set(
+    state.entities.flatMap(({ locationId, objectId }) =>
+      locationId && !settled.has(objectId) && !findEntity(next.entities, objectId)?.locationId
+        ? [objectId]
+        : [],
+    ),
+  );
+  const caused = causedEvents(act, next, neededUntilNow(state, behavior.policy, uncovered));
+  const lifecycle = [...earlier, ...caused];
+  const { schedules } = act.locked.document;
+  const spent = new Set(spentDwells(schedules, state, next).map(({ id }) => id));
+  if (!lifecycle.length && !spent.size) return { changed: next };
+  const remaining = schedules.filter(({ id }) => !spent.has(id));
+  return { changed: followed(next, caused), lifecycle, remaining };
+}
+
 /** The world's refusal of a movement, with the evidence the journal keeps of it. */
 export function refusedMovement(
   movement: Extract<ReturnType<typeof movePossessions>, { ok: false }>,
@@ -353,6 +386,7 @@ export function moveThing(
   held: Held,
   action: LocalAction,
   bracedAt?: string,
+  support?: MobilityPayload["support"],
 ): WorldCommandAppend {
   const moved = movePossessions(act, held, action);
   if (!moved.ok) return refusedMovement(moved);
@@ -371,16 +405,19 @@ export function moveThing(
     moved.notices?.some(
       ({ change }) => change.objectId === action.objectId && change.to === "fallen",
     );
+  const gone = moved.payload.damage && settlingGone(act, moved.next);
   const movement = {
     ...moved,
+    ...(gone && { next: gone.changed }),
     payload: {
       ...moved.payload,
       ...acts,
-      ...(braced && { bracedAt }),
+      ...(braced && { bracedAt, ...(support && { support }) }),
     },
   };
   const append = act.append(VISITOR_TRANSITION, null, {
     movement,
+    ...(gone?.lifecycle && { lifecycle: gone.lifecycle, remaining: gone.remaining }),
     ...(moved.notices && { notices: moved.notices }),
     ...(fell && { receipt: { fallen: true } }),
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
@@ -420,7 +457,8 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
     };
   });
   if (moved.size) throw new PartitionStateIntegrityError("malformed-document");
-  const movedThings = bracesAfter(state, { ...state, entities });
+  const simulationTime = BigInt(event.simulationTime) as WorldState["simulationTime"];
+  const movedThings = bracesAfter(state, { ...state, entities, simulationTime });
   const movedState =
     !event.fitPart || action.kind === "crossSpace"
       ? movedThings
@@ -428,7 +466,6 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
   return createWorldState({
     ...(event.damage ? applyDamage(state, movedState, event.damage) : movedState),
     revision: state.revision + 1n,
-    simulationTime: BigInt(event.simulationTime) as WorldState["simulationTime"],
   });
 }
 /** The first fall carries the physical delta once, after the act which caused it. */

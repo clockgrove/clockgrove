@@ -5,6 +5,8 @@ import { exposed } from "../visitor/light.js";
 import type { VisitorMap } from "../visitor/map.js";
 import type { FactSense } from "../visitor/plain-facts.js";
 import { openRooms } from "../visitor/routes.js";
+import { openings } from "../visitor/spans.js";
+import { currentSenses } from "./passages.js";
 import { type DetailLevel, resolveElementAudience } from "./resolver.js";
 
 type Sense = "sight" | "smell" | "sound";
@@ -73,9 +75,10 @@ export function elementImpressions(
     }
   }
   // Packs without a resolver use the same one open way as the turn game's fire cues.
-  const rooms = !policy && listener?.map ? openRooms(listener.map) : undefined;
+  const rooms = !policy && listener?.map ? openRooms(openings(listener.map, state)) : undefined;
+  const senses = policy && currentSenses(policy, state);
   const lit = new Set<string>();
-  if (!listener && policy?.darkRooms && (elements.water.length || elements.waters?.length))
+  if (!listener && senses?.darkRooms && (elements.water.length || elements.waters?.length))
     for (const entity of state.entities)
       if (entity.burning && exposed(entity)) lit.add(entity.spaceId);
   function sense(
@@ -86,10 +89,10 @@ export function elementImpressions(
   ) {
     if (signals === fire) lit.add(spaceId);
     const dark =
-      policy?.darkRooms &&
-      Object.hasOwn(policy.darkRooms, spaceId) &&
-      !policy.darkRooms[spaceId]!.some((id) => lit.has(id));
-    const exits = policy?.soundExits;
+      senses?.darkRooms &&
+      Object.hasOwn(senses.darkRooms, spaceId) &&
+      !senses.darkRooms[spaceId]!.some((id) => lit.has(id));
+    const exits = senses?.soundExits;
     const soundNeighbors = new Set(exits && Object.hasOwn(exits, spaceId) ? exits[spaceId] : []);
     for (const [modality, cue] of signals) {
       if (reading?.level === 0 && modality === "sound") continue;

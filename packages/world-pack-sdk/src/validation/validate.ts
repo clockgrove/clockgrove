@@ -17,14 +17,17 @@ import {
 } from "@clockgrove/contracts";
 import {
   type ArchetypeDefinition,
+  amountKind,
   CompositionError,
   createDefinitionRegistry,
   createInitialComponentRegistry,
   decodeStructuralRelationshipCatalog,
   decodeSuccessorPolicy,
+  isBuiltInKind,
   ownershipDisagreement,
   regionContains,
   resolveEffectiveObject,
+  resourceSchema,
   STRUCTURAL_RELATIONSHIPS_TYPE,
   type StructuralRelationshipCatalog,
   SUCCESSOR_POLICY_TYPE,
@@ -1374,6 +1377,18 @@ export async function validateWorldPackSource(
   const [clockPolicy] = clocks;
   if (clockPolicy === undefined)
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");
+  const games = visitorPolicy?.games;
+  games?.forEach((game, i) => {
+    game.turns?.phases.forEach((phase, j) => {
+      if (phase.rule !== "together" || !phase.advance) return;
+      if (games.length !== 1 || game.start.on !== "world" || clockPolicy.time !== "play")
+        fail(
+          "INVALID_POLICY",
+          `${visitorPolicyLoc}.games[${i}].turns.phases[${j}].advance`,
+          "advancing a round requires a sole game starting with a world whose time moves with play",
+        );
+    });
+  });
   const openingRun = parseOpeningRun(manifest, clockPolicy.epoch);
   for (const seed of cognitive)
     if (!isRecord(decode(seed)))
@@ -1541,20 +1556,29 @@ export async function validateWorldPackSource(
     };
   });
 
-  if (structural) {
+  if (structural || behaviorPolicy?.shops) {
     const placed = new Set(
       actorDefinitions
         .filter((actor) => actor.placement !== null)
         .map((actor) => actor.located.entry.id),
     );
-    for (const [index, edge] of structural.catalog.relationships.entries())
-      for (const side of ["fromId", "toId"] as const)
-        if (!placed.has(edge[side]))
+    for (const [index, listing] of behaviorPolicy?.shops?.listings.entries() ?? [])
+      for (const field of ["actorId", "stockId"] as const)
+        if (!placed.has(listing[field]))
           fail(
             "INVALID_POLICY",
-            `${structural.loc}.relationships[${index}].${side}`,
-            "structural relationship endpoint must be a placed actor",
+            `policy.shops.listings.${index}.${field}`,
+            "expected a placed actor",
           );
+    if (structural)
+      for (const [index, edge] of structural.catalog.relationships.entries())
+        for (const side of ["fromId", "toId"] as const)
+          if (!placed.has(edge[side]))
+            fail(
+              "INVALID_POLICY",
+              `${structural.loc}.relationships[${index}].${side}`,
+              "structural relationship endpoint must be a placed actor",
+            );
   }
   for (const { components: map, located } of [...traitDefinitions, ...archetypeDefinitions])
     for (const type of Object.keys(map).sort(compareText))
@@ -1638,7 +1662,7 @@ export async function validateWorldPackSource(
       ...(archetypeTraits.get(JSON.stringify([archetype.id, archetype.version])) ?? []),
       ...traitRefs,
     ];
-    relocate(loc, () =>
+    return relocate(loc, () =>
       resolveEffectiveObject({
         components: componentRegistry,
         definitions: registry,
@@ -1676,14 +1700,31 @@ export async function validateWorldPackSource(
       [],
       [],
     );
-  for (const item of actorDefinitions)
-    probe(
+  const stock = new Set(behaviorPolicy?.shops?.listings.map((entry) => entry.stockId));
+  for (const item of actorDefinitions) {
+    const resolved = probe(
       item.located.loc,
       item.located.entry.id,
       item.archetypeRef,
       item.traitRefs,
       item.overrides,
     );
+    if (behaviorPolicy?.shops && stock.has(item.located.entry.id)) {
+      const resource = resourceSchema.safeParse(
+        resolved.state.components["clockgrove.resource"]?.state,
+      );
+      if (
+        !resource.success ||
+        resource.data.kind === behaviorPolicy.shops.money ||
+        (!isBuiltInKind(resource.data.kind) && !amountKind(behaviorPolicy, resource.data.kind))
+      )
+        fail(
+          "INVALID_POLICY",
+          item.located.loc,
+          "shop stock must be a resource distinct from money",
+        );
+    }
+  }
 
   const entries = (list: Located<ResourceEntry>[]) =>
     list.map(({ entry }) => ({ ...entry })).sort(byIdentity);

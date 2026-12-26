@@ -54,6 +54,7 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       look: typeof clock.look;
       setPlaceSpeed: typeof clock.pace;
       reader: typeof clock.reader;
+      waitingActs(): Promise<{ read(): Promise<{ waiting: []; refused: [] }> }>;
     }) => Promise<unknown>,
   ) =>
     operation({
@@ -69,6 +70,7 @@ vi.mock("../src/cloudflare-entry.js", () => ({
       look: clock.look,
       setPlaceSpeed: clock.pace,
       reader: clock.reader,
+      waitingActs: async () => ({ read: async () => ({ waiting: [], refused: [] }) }),
     }),
   runtimeConnection: () => (work: (client: unknown) => unknown) => work({}),
   ruleExecutionEnabled: () => true,

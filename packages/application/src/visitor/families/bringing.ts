@@ -95,10 +95,10 @@ export function replayWithdrawn(state: WorldState, payload: unknown): WorldState
     throw new PartitionStateIntegrityError("revision-mismatch");
   if (!state.entities.some((entity) => entity.objectId === event.objectId))
     throw new PartitionStateIntegrityError("malformed-document");
+  const simulationTime = BigInt(event.simulationTime) as WorldState["simulationTime"];
   return createWorldState({
-    ...without(state, event.objectId),
+    ...without({ ...state, simulationTime }, event.objectId),
     revision: state.revision + 1n,
-    simulationTime: BigInt(event.simulationTime) as WorldState["simulationTime"],
   });
 }
 
