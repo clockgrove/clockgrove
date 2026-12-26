@@ -95,7 +95,7 @@ export function readPlaceEvents(
             WHERE event.tenant_id = $1 AND event.timeline_id = $2 AND event.partition_id = $3
               AND event.event_type IN ('ClockPolicyChanged', 'weather.changed')
               AND (event.event_type = 'weather.changed'
-                OR event.payload->>'reason' IN ('PauseWorld', 'ResumeWorld', 'SetClockPolicy'))
+                OR event.payload->>'reason' IN ('PauseWorld', 'ResumeWorld', 'SetClockPolicy', 'place.clock'))
               AND event.partition_sequence <= $4::bigint
             ORDER BY event.partition_sequence DESC LIMIT ${WORLD_INPUTS_READ}) AS recent
           WHERE (SELECT count(*) FROM clockgrove.events AS answer

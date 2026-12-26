@@ -42,13 +42,21 @@ export interface RecordedPlaceEvent {
   readonly rootActionId: AttributionEnvelope["causalRootActionId"];
 }
 
-/** Whether an event of `PLACE_MESSAGE_EVENTS` is for others: of the clock's, only the world's are. */
+/** The type of the command that records a changed clock in each other place. */
+export const PLACE_CLOCK = "place.clock";
+
+/**
+ * Whether an event of `PLACE_MESSAGE_EVENTS` is for others: of the clock's, only the world's are, and
+ * what the first place hands on of them.
+ */
 export const isForOtherPlaces = ({
   type,
   payload,
-}: Pick<RecordedPlaceEvent, "type" | "payload">): boolean =>
-  type !== CLOCK_POLICY_CHANGED ||
-  isWorldClockControl((payload as { readonly reason: unknown }).reason);
+}: Pick<RecordedPlaceEvent, "type" | "payload">): boolean => {
+  if (type !== CLOCK_POLICY_CHANGED) return true;
+  const { reason } = payload as { readonly reason: unknown };
+  return reason === PLACE_CLOCK || isWorldClockControl(reason);
+};
 
 /** One event for one place, which answers it once. */
 export type PlaceMessage = Readonly<{
@@ -68,9 +76,6 @@ export type PlaceMessage = Readonly<{
     | Readonly<{ kind: "clock"; clockPolicy: TimelineClockPolicy }>
     | Readonly<{ kind: "weather"; rainIntensity: number }>
   );
-
-/** The type of the command that records a changed clock in each other place. */
-export const PLACE_CLOCK = "place.clock";
 
 const kernelEventOf = <T>({ payload }: Pick<RecordedPlaceEvent, "payload">): T =>
   decodeCanonicalNode((payload as { readonly kernelEvent: unknown }).kernelEvent) as T;
@@ -147,16 +152,20 @@ export function placeMessages(
       },
     ];
   }
-  const others = places.filter((place) => place !== from).map(to);
+  const others = places.slice(1).map(to);
+  const first = places[0];
   if (event.type === CLOCK_POLICY_CHANGED) {
-    // The first place's controls, or the end of a game, which stops the world wherever it was played.
-    if (!isForOtherPlaces(event)) return [];
+    if (first === undefined || !isForOtherPlaces(event)) return [];
     const clockPolicy = decodeTimelineClockPolicy(
       decodeCanonicalNode((event.payload as { readonly clockPolicy: unknown }).clockPolicy),
     );
-    return others.map((other) => ({ ...other, kind: "clock", clockPolicy }));
+    // The end of a game stops the world wherever it was played. The first place hears of it and hands
+    // it on like its own controls, so every place takes the clock's changes in that one order.
+    if (from === first) return others.map((other) => ({ ...other, kind: "clock", clockPolicy }));
+    const { reason } = event.payload as { readonly reason: unknown };
+    return reason === PLACE_CLOCK ? [] : [{ ...to(first), kind: "clock", clockPolicy }];
   }
-  if (event.type === "weather.changed" && from === places[0]) {
+  if (event.type === "weather.changed" && from === first) {
     const { payload } = kernelEventOf<{ payload: { rainIntensity: number } }>(event);
     return others.map((other) => ({
       ...other,

@@ -454,7 +454,10 @@ function runClock(
   );
 }
 
-/** Records the world's clock as another place changed it. This place keeps its own speed. */
+/**
+ * Records the world's clock as another place changed it. This place keeps its own speed, and the
+ * first place hands the change on.
+ */
 function followClock(
   request: JournalExecuteRequest,
   { clockPolicy: world, eventId }: Extract<PlaceMessage, { kind: "clock" }>,
@@ -468,6 +471,10 @@ function followClock(
     locked,
     CLOCK_POLICY_CHANGED,
     clockChange(request.command.type, locked.clockPolicy, clockPolicy),
-    { clockPolicy, causationId: decodeOpaqueId(eventId, "CausationId") },
+    {
+      clockPolicy,
+      causationId: decodeOpaqueId(eventId, "CausationId"),
+      announced: headOf(locked).place?.first === true,
+    },
   );
 }

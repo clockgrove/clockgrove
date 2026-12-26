@@ -8,10 +8,12 @@
 import { inspect } from "node:util";
 import {
   decodeCanonicalNode,
+  encodeCanonicalNode,
   inspectEvent,
   JOURNAL_EVENT_REGISTRY,
   type JournalExecuteResult,
   JournalRangeReader,
+  placeMessages,
   readingOrder,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
@@ -332,6 +334,44 @@ it("records the world's clock and weather in every place, once and in order", as
       await played.sql(`SELECT count(DISTINCT clock_policy) FROM clockgrove.partition_states
         WHERE partition_id <> '${played.partitionOf(1)}'`),
     ).toBe("1");
+
+    // A game that ends in the last place stops the world by way of the first, which tells the others.
+    await done(clock(0, "again", { type: "ResumeWorld" }));
+    await deliver();
+    const policies = async () => {
+      const read = [];
+      for (const index of [0, 1, 2])
+        read.push((await played.owner.reader.clockOwner(played.scopeOf(room(index))))!);
+      return read;
+    };
+    const before = await policies();
+    expect(before.map(({ policy }) => policy.running)).toEqual([true, true, true]);
+    const ended = (await events("ClockPolicyChanged")).filter(({ place }) => place === room(2));
+    const eventId = decodeOpaqueId(ended.at(-1)!.id, "EventId");
+    // Stands in for the event a game's end records in its own place.
+    const [stop] = placeMessages(played.world.behavior.policy.places!, {
+      eventId,
+      commandId: decodeOpaqueId("game-over", "CommandId"),
+      rootActionId: decodeOpaqueId("game-over", "ActionId"),
+      type: "ClockPolicyChanged",
+      spaceId: room(2),
+      simulationTime: before[2]!.simulationTime,
+      payload: {
+        reason: "PauseWorld",
+        clockPolicy: encodeCanonicalNode({ ...before[2]!.policy, running: false }),
+      },
+    });
+    await played.answer(played.scopeOf(room(0)), stop!);
+    await deliver();
+    expect((await policies()).map(({ policy }) => policy.running)).toEqual([false, false, false]);
+    const stops = (await events("ClockPolicyChanged")).filter(
+      ({ place }, index, all) => all[index + 1]?.place !== place,
+    );
+    expect(stops.map(({ place, cause }) => [place, cause])).toEqual([
+      [room(0), eventId],
+      [room(1), stops[0]!.id],
+      [room(2), stops[0]!.id],
+    ]);
   });
 }, 60_000);
 

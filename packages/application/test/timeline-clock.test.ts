@@ -90,11 +90,13 @@ describe("the clock of a world of many places", () => {
       ["clock", "beach"],
       ["clock", "loft"],
     ]);
-    // A game that ended in another place stops the world there too.
-    expect(told("beach", "PauseWorld")).toEqual([
-      ["clock", "quay"],
+    // A game that ended in another place stops the world too, through the first place's order.
+    expect(told("beach", "PauseWorld")).toEqual([["clock", "quay"]]);
+    expect(told("quay", "place.clock")).toEqual([
+      ["clock", "beach"],
       ["clock", "loft"],
     ]);
+    expect(told("beach", "place.clock")).toEqual([]);
     for (const reason of [SET_PLACE_SPEED, "visitor.wait"])
       expect(told("quay", reason)).toEqual([]);
   });

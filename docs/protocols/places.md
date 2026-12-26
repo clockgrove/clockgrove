@@ -70,8 +70,8 @@ is as far off on arrival as it was. A message whose deliveries all fail is kept 
 Pausing, resuming and turning the clock, and setting the weather, are given to the first place; another
 place refuses them with `place.world-input`. Each other place records the input once, in the first
 place's order, with the first place's event as its cause. A clock change takes hold there at the same
-world time. A game that ends stops the clock in every place, wherever it was played. Weather that a pack
-schedules is worked out by each place itself.
+world time. A game that ends stops the clock in every place, wherever it was played: the first place is
+told and hands it on. Weather that a pack schedules is worked out by each place itself.
 
 How fast a place's own time runs while it cannot keep up
 ([pace](runtime-world-commands.md#a-place-that-cant-keep-up)) is that place's alone: it is never passed on, and a clock
@@ -81,7 +81,7 @@ time of its own place only; a place someone comes to first lives through the tim
 Perception, telling and calling stay in the place. What is known elsewhere came with someone or
 something that crossed.
 
-[word-budget]: # (165)
+[word-budget]: # (174)
 
 ## Reading them back
 
