@@ -308,7 +308,7 @@ export function runKernel(
           passages: placementPolicy,
         }),
       ...orderFacts(state, locked, placementPolicy),
-      ...(searchMap && {search:{map:searchMap,perception:perception?.policy}}),
+      ...(searchMap && { search: { map: searchMap, perception: perception?.policy } }),
     }) as unknown as WorldKernelInput;
   // On a live world, `state` names its version and holds only its own fields until read whole.
   let state = world?.current ?? locked.document.state;

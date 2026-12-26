@@ -140,10 +140,10 @@ import type {
 } from "./input.js";
 import { MAX_TIME } from "./limits.js";
 import { executeWorldKernel } from "./nested.js";
-import { afterSearch, nextPursuit,searchMove } from "./pursuit.js";
 import { hearsWord, nextOrder, orderStep, orderWords, orderWork } from "./orders.js";
 import { withheldFromCharacter } from "./ownership.js";
 import { commandRefusal, processCommandId, processWorldIdentity } from "./processes.js";
+import { afterSearch, nextPursuit, searchMove } from "./pursuit.js";
 import { chooseRoutine, sameAction } from "./routine.js";
 import { decisionSchedule, decisionsOf, dispatchWorldDecision } from "./schedules.js";
 import { coverChanges, leavesStart, shelterAt, startLocation, walkLocationAt } from "./shelter.js";
@@ -491,18 +491,24 @@ export function runWorld(
     return true;
   }
   /** Every step of an order due at `at`, one that follows another at once too. */
-  function fireSearches(at:SimTimeMs):boolean{
-    for(let due=nextPursuit(current(),at);due;due=nextPursuit(current(),at)){
-      const now={...current(),simulationTime:at};
-      const moves=searchMove(context,now,schedules,due,mover);
-      if(context.eventCount()+(moves?.length??0)+1>payload.maxEvents){
-        if(!context.eventCount()) invalid("payload.maxEvents");
+  function fireSearches(at: SimTimeMs): boolean {
+    for (let due = nextPursuit(current(), at); due; due = nextPursuit(current(), at)) {
+      const now = { ...current(), simulationTime: at };
+      const moves = searchMove(context, now, schedules, due, mover);
+      if (context.eventCount() + (moves?.length ?? 0) + 1 > payload.maxEvents) {
+        if (!context.eventCount()) invalid("payload.maxEvents");
         return false;
       }
-      for(const move of moves??[]) emit(move);
-      const result=afterSearch({...current(),simulationTime:at},due,input.search?.map,!moves,input.search?.perception);
-      emit(event(result.type,at,result.payload));
-      if(moves?.length) shelterChanged=true;
+      for (const move of moves ?? []) emit(move);
+      const result = afterSearch(
+        { ...current(), simulationTime: at },
+        due,
+        input.search?.map,
+        !moves,
+        input.search?.perception,
+      );
+      emit(event(result.type, at, result.payload));
+      if (moves?.length) shelterChanged = true;
     }
     return true;
   }
@@ -2201,8 +2207,9 @@ export function runWorld(
         if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
           deadlineTime = deadline;
       let orderTime = nextOrder(current(), target)?.nextAt;
-      const searchTime=nextPursuit(current(),target)?.nextAt;
-      if(searchTime!=null && (orderTime===undefined || searchTime<orderTime)) orderTime=searchTime;
+      const searchTime = nextPursuit(current(), target)?.nextAt;
+      if (searchTime != null && (orderTime === undefined || searchTime < orderTime))
+        orderTime = searchTime;
       const surfaceDue =
         policy.surfaces === undefined || current().surfaces === undefined
           ? null

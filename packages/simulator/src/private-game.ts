@@ -244,7 +244,7 @@ import {
   type WordTurn,
 } from "./word.js";
 
-type SenseAction = Exclude<Parameters<typeof decideVisitorSense>[3], {kind:"hide"}>;
+type SenseAction = Exclude<Parameters<typeof decideVisitorSense>[3], { kind: "hide" }>;
 
 /** An act a test of skill can cover, as the player's app sends it with how the try went. */
 export type SkillTry = {

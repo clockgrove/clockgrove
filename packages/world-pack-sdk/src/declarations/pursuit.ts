@@ -31,7 +31,8 @@ export const pursuitDeclaration: VisitorDeclaration<"pursuit"> = {
     },
     cover: {
       read(value, at) {
-        if (value !== "in" && value !== "behind") fail("INVALID_POLICY", at, "expected in or behind");
+        if (value !== "in" && value !== "behind")
+          fail("INVALID_POLICY", at, "expected in or behind");
         return value;
       },
     },

@@ -1486,17 +1486,18 @@ export class LiveWorld implements LiveRows<WorldState> {
     // portal (the sides of a guarded anchor graph), wherever they are.
     for (const id of this.#indexes.keys("actor", "actor")) want(id);
     for (const id of this.#indexes.keys("portal", "portal")) want(id);
-    const pursued=new Set<string>();
+    const pursued = new Set<string>();
     if (seeds.timed === true) {
-      for(const trail of (header.state as Partial<WorldState>).pursuits??[]){
-        if(trail.nextAt===null) continue;
+      for (const trail of (header.state as Partial<WorldState>).pursuits ?? []) {
+        if (trail.nextAt === null) continue;
         want(trail.objectId);
         pursued.add(trail.personaId);
-        for(const body of this.visitors.using(trail.personaId)) if(body.coverId) want(body.coverId);
+        for (const body of this.visitors.using(trail.personaId))
+          if (body.coverId) want(body.coverId);
       }
-      if(pursued.size){
-        for(const {objectId} of this.visitors.held()) want(objectId);
-        for(const id of this.visitors.burning()) want(id);
+      if (pursued.size) {
+        for (const { objectId } of this.visitors.held()) want(objectId);
+        for (const id of this.visitors.burning()) want(id);
       }
       for (const fuel of (header.state as Partial<WorldState>).elements?.fuels ?? []) want(fuel.id);
       const walked = new Set<string>();
@@ -1539,7 +1540,7 @@ export class LiveWorld implements LiveRows<WorldState> {
         for (const key of this.#indexes.keys("dead", "dead"))
           rows.set(key, transaction.read(collection.table, key));
       else if (collection.of === "persona")
-        for (const persona of [...(seeds.personas ?? []),...pursued])
+        for (const persona of [...(seeds.personas ?? []), ...pursued])
           for (const key of this.#indexes.keys("persona", persona))
             rows.set(key, transaction.read(collection.table, key));
       else

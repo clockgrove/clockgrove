@@ -146,7 +146,10 @@ export interface WorldKernelInput
   readonly outOfReach?: OutOfReach;
   /** What the step reads beside the world for the orders under way; absent, there is nothing to say. */
   readonly orderFacts?: OrderFacts;
-  readonly search?:{ readonly map:InstalledMap; readonly perception?:import("../cognition/perceptions.js").WorldPerceptionPolicy|undefined };
+  readonly search?: {
+    readonly map: InstalledMap;
+    readonly perception?: import("../cognition/perceptions.js").WorldPerceptionPolicy | undefined;
+  };
 }
 
 /** What a caller keeps beside the world that a step of an order meets, as it is when the step runs. */

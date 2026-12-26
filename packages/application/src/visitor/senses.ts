@@ -233,7 +233,8 @@ export function decodeVisitorSense(event: VisitorFactEvent): Sense {
   const { kind, burning } = payload;
   const count = Object.keys(payload).length;
   if (personaId !== event.attribution?.personaId) return malformed();
-  if ((kind === "discovered" || kind === "hid") && count === 3) return { kind, personaId, objectId };
+  if ((kind === "discovered" || kind === "hid") && count === 3)
+    return { kind, personaId, objectId };
   if (kind === "light-changed" && count === 4 && typeof burning === "boolean")
     return { kind, personaId, objectId, burning };
   return malformed();
