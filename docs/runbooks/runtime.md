@@ -475,7 +475,9 @@ Results return `clockPolicy` in `WorldCommandResult.value`. Retry with the exact
 - **Client commands.** On a running clock the owner first runs overdue due work, one deadline per
   transaction, then runs the command at earned time. More than 8 steps (`OVERDUE_DEADLINE_LIMIT`), or a
   step that would pass `CATCH_UP_BUDGET_MS` (time spent plus the slowest step; the first always runs),
-  refuses with retryable 503 `world_catching_up` (`Retry-After: 1`). Inspection adds a non-canonical
+  slows the place to where its work has reached, and the command goes on there. After a gap
+  (`CATCH_UP_BEHIND_MS`), it is refused instead with retryable 503 `world_catching_up`
+  (`Retry-After: 1`). Inspection adds a non-canonical
   `earned` view.
 - **Slowed places.** A place that can't keep up
   [slows its time](../protocols/runtime-world-commands.md#a-place-that-cant-keep-up). The runtime-state
@@ -692,7 +694,7 @@ ranges, not bounds.
 | `CATCH_UP_BEHIND_MS` (`place-pace.ts`) | 60,000 | Decision: half the shortest storm sleep | due work a minute late starts a catch-up Workflow |
 | `PLACE_BEHIND_MS`, `STILL_BEHIND_MS` (`place-pace.ts`) | 2,000 | Decision: twice the 1 s recovery alarm; an alarm that came late slows nobody | 1,000 due steps a second |
 | `PACE_LOOK_MS` (`place-pace.ts`) | 5,000 | Decision: longer than slowing takes, so a place settles | a slowed place that keeps up again |
-| `OVERDUE_DEADLINE_LIMIT` (`world-commands.ts`) | 8 | Decision: keeps added latency to a few hundred ms | an 8-minute sleep (280 to 419 ms); a slower host can hit `CATCH_UP_BUDGET_MS` first |
+| `OVERDUE_DEADLINE_LIMIT` (`world-commands.ts`) | 8 | Decision: keeps added latency to a few hundred ms | an 8-minute sleep (280 to 419 ms), where the place slows and one more step runs; a slower host can hit `CATCH_UP_BUDGET_MS` first |
 | `SPACE_MAILBOX_BOUNDS.maxDepth` (`mailbox.ts`) | 32 | [Physical owner mailbox](#physical-owner-mailbox) | 48 clients |
 | `SPACE_MAILBOX_BOUNDS.requestDeadlineMs` | 30000 | As above | not reached (1.4 to 1.7 s oldest wait) |
 | `SPACE_MAILBOX_BOUNDS.retryAfterSeconds` | 1 | As above | a hint: about 24 entries freed a second |
