@@ -34,6 +34,10 @@ declare module "../family.js" {
 const changesByLook = new WeakMap<GuestLook, unknown>();
 export const sensingGuestFamily: GuestFamily<"sensing"> = {
   id: "sensing",
+  answered({ value }) {
+    const found = list(value.found).map(({ id, name }) => ({ id, name }));
+    return found.length ? { found } : undefined;
+  },
   look: {
     remember(look, seen) {
       if (seen.soundChanges) changesByLook.set(look, seen.soundChanges);

@@ -6,6 +6,7 @@ import {
   type HeardSound,
   hasVisitorLights,
   heardStandingSounds,
+  hidesVisitorItems,
   standingSoundHeard,
   usesVisitorSenses,
   type VisitorSenses,
@@ -81,8 +82,10 @@ function heardIn(
 
 export const sensingLookFamily: LookFamily<"sensing"> = {
   id: "sensing",
-  acts: ({ installed: { policy } }) =>
-    hasVisitorLights(policy) ? actsOf("light", "extinguish") : [],
+  acts: ({ installed: { policy } }) => [
+    ...(hasVisitorLights(policy) ? actsOf("light", "extinguish") : []),
+    ...(hidesVisitorItems(policy) ? actsOf("touch") : []),
+  ],
   glanced: ({ observer }) => observer.senses.burning,
   reads: { visitorTurn: (read) => readVisitorTurn(read) },
   looks: [

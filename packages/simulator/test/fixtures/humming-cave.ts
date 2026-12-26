@@ -1,11 +1,16 @@
 import { engineMap } from "./engine-map.js";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
-import { type FixtureSource, type Json, sha256Hex } from "./lamp-hall.js";
+import { buildLampHallSource, type FixtureSource, type Json, sha256Hex } from "./lamp-hall.js";
 import { editVisitorPolicy, writePack } from "./winnability.js";
 
 async function update(source: FixtureSource, list: string, path: string, value: Json) {
   source.resources[path] = encodeResource(value);
-  const entry = { id: value.id, path, sha256: await sha256Hex(source.resources[path]!), version: 1 };
+  const entry = {
+    id: value.id,
+    path,
+    sha256: await sha256Hex(source.resources[path]!),
+    version: 1,
+  };
   const entries: Json[] = source.manifest[list];
   const index = entries.findIndex((existing) => existing.path === path);
   if (index < 0) entries.push(entry);
@@ -18,7 +23,7 @@ async function update(source: FixtureSource, list: string, path: string, value: 
  * hidden in the seep, found by touch only in the dark. Putting it on the hut's shelf wins, so a win
  * needs the light to pass the mouth, the found stone, and bringing it to the entry.
  */
-export async function hummingCaveSource() {
+export async function shelfMap() {
   const source = await engineMap();
   const containment = "clockgrove.containment";
   const component = (capacity: number) => ({
@@ -117,16 +122,52 @@ export async function hummingCaveSource() {
         },
       ],
     },
-    game: {
-      visitors: { maximum: 2 },
-      points: [
-        {
-          id: "home",
-          when: { kind: "put", objectId: "cave.stone", containerId: "cave.shelf" },
-        },
-      ],
-      win: { points: ["home"] },
-    },
+  }));
+}
+
+export async function hummingCaveSource() {
+  const source = await shelfMap();
+  const clock = "policies/clock.json";
+  const policy = decodeResource(source.resources[clock]!, clock) as Json;
+  source.resources[clock] = encodeResource({ ...policy, time: "play" });
+  source.manifest.policies.find((entry: Json) => entry.path === clock).sha256 = await sha256Hex(
+    source.resources[clock],
+  );
+  const baseline = await buildLampHallSource();
+  const behavior = "policies/behavior.json";
+  source.resources[behavior] = baseline.resources[behavior]!;
+  source.manifest.policies.push(
+    baseline.manifest.policies.find((entry: Json) => entry.path === behavior),
+  );
+  const home = { is: "thing-inside", thing: "cave.stone", container: "cave.shelf" };
+  return editVisitorPolicy(source, (policy) => ({
+    ...policy,
+    livingOnly: true,
+    sharedGuests: true,
+    maximumPlayers: 2,
+    games: [
+      {
+        id: "humming",
+        name: "Humming Cave",
+        space: "cave.hut",
+        start: { on: "world" },
+        about: "Bring the humming stone home to the shelf.",
+        players: { min: 1, max: 2 },
+        score: { name: "Treasures", points: [{ id: "home", worth: 1, when: home }] },
+        endings: [
+          {
+            id: "home",
+            name: "Home",
+            how: "Put the stone on the shelf.",
+            says: "The stone hums on the shelf.",
+            who: "any",
+            result: "win",
+            others: "win",
+            when: home,
+          },
+        ],
+      },
+    ],
   }));
 }
 

@@ -70,11 +70,12 @@ three failures: pass its `retry` alone within five minutes, or a talk's words ag
 A repeated `key` returns its first answer; the same key with another act is refused. All rulings by an AI say so
 (`outcome.ruling`).
 
-For several acts in one message, send each in order with a `key` of its own, and stop at the first that is neither
-`committed` nor `waiting`: one that waits keeps its place, and the next waits behind it. Say which acts were done and which were not. If a call gave no answer, send that act again with
-its own `key`; without one, look first, since it may have been done.
+Send several acts in order with distinct keys. Stop unless each is `committed` or `waiting`.
+Later acts queue behind waiting ones. Report which acts completed. Retry an unanswered act
+with its original key. Without a key, look first to avoid repeating it.
 
-Acts by `kind` include `light` and `extinguish` (pass the light’s ID as `target`), `go`, `say`, `emote`, `whisper`, `attempt`, `wait`;
+Acts by `kind` include `touch` (feel for things here, with new names and handles in `outcome.found`),
+`put` (place a held `objectId` in `containerId`), `light` and `extinguish` (pass the light’s ID as `target`), `go`, `say`, `emote`, `whisper`, `attempt`, `wait`;
 [`talk`](../guest-talk.md); [`examine`](../../../packages/kernel/docs/examining.md);
 [`carry`, `use` and `ask`](../../../packages/kernel/docs/characters.md);
 [`order`](../../../packages/kernel/docs/orders.md), which sends a character somewhere;

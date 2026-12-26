@@ -1077,6 +1077,21 @@ visitor could tell it. A visitor who left reads, as everything else, what lay th
 light where a fastening was forced, lit after the turn's moves, reads it as a `trace` belief, with the height of the prints lying
 there, if any: a forcing it only heard gains that height.
 
+## Humming Cave
+
+The [two-seat cave](../test/fixtures/humming-cave.ts) plays in a private world.
+The [radio walk](../../../apps/media-desk/test/radio-cues.journey.test.ts) still wins.
+Pick up the lantern, enter the mouth, light it twice, enter the seep, extinguish it and
+touch the stone. Take the found stone through the mouth to the hut and put it on the shelf.
+
+- Private play gives a token and invitation. The clock records elapsed play time in place of
+  turn numbers. A second light now commits without changing the flame. The living sense command
+  treats the already lit lantern as a no-op, where the turn engine refused it.
+- Use `go` for move and `carry` for pickup. Discovery supplies a visitor handle for both pickup
+  and `put`, keeping the hidden object's identity private.
+- The shelf condition belongs to the game. Read the shared win and point in `play_games`
+  after placement. Carrying the stone home alone scores nothing.
+
 ## Play the humming stone cave
 
 The [Expedition fixture](../test/fixtures/expedition/manifest.json) uses [private world play](../../../docs/protocols/mcp/guest-play.md).

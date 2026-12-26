@@ -8,7 +8,7 @@ import {
 import { expect, it } from "vitest";
 import { createPrivateGameWorld, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
 import type { GameAction, GameAnswer, PlayableGameSession } from "../src/private-game.js";
-import { hummingCaveSource } from "./fixtures/humming-cave.js";
+import { shelfMap } from "./fixtures/humming-cave.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 import { editVisitorPolicy } from "./fixtures/winnability.js";
 
@@ -16,7 +16,7 @@ type Policy = ReturnType<typeof parseVisitorPolicy>;
 
 /** The humming cave for three visitors: a lantern in the daylit hut, the stone hidden in the dark seep. */
 async function humming(edit?: (policy: Policy) => Policy) {
-  const source = await hummingCaveSource();
+  const source = await shelfMap();
   // These journeys drop and hand over the stone: lift the rule that keeps the cave's search small
   // by letting the stone be put down only by leaving with it.
   await editVisitorPolicy(source, (policy) => {
@@ -49,7 +49,7 @@ async function humming(edit?: (policy: Policy) => Policy) {
       state: seeded.value.bundle.state,
       policy: {
         ...policy,
-        game: { ...policy.game!, visitors: { maximum: 3 } },
+        game: { visitors: { maximum: 3 } },
         spaceDefinitions: validated.value.spaces,
       },
     },
