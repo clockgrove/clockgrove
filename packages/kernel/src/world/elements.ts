@@ -1,5 +1,6 @@
 // package-export: *
 
+import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type Elements,
   type Holder,
@@ -18,6 +19,9 @@ import {
   stepElements,
   type Where,
 } from "../elements.js";
+
+import { sharedWorld } from "./ownership.js";
+import { active, containmentPath, entitiesById } from "./things.js";
 
 /** Reach and consent are checked by the acting family. An act consumes no exposure interval. */
 export function actOnElements(
@@ -52,9 +56,6 @@ export function advanceElements(
     ...(chill && { chill }),
   });
 }
-
-import { sharedWorld } from "./ownership.js";
-import { active, containmentPath, entitiesById } from "./things.js";
 
 /** Compile pack data once. The sky contributes shelter only, never a weather cycle. */
 export function initialWorldElements(
@@ -120,21 +121,9 @@ export function elementScene(
   const spared = (id: string, by?: string) => {
     if (!shared) return false;
     const who: Holder | null = by?.startsWith("persona:")
-      ? {
-          kind: "persona",
-          personaId: by.slice("persona:".length) as Extract<
-            Holder,
-            { kind: "persona" }
-          >["personaId"],
-        }
+      ? { kind: "persona", personaId: by.slice("persona:".length) as WorldPersonaId }
       : by?.startsWith("character:")
-        ? {
-            kind: "character",
-            objectId: by.slice("character:".length) as Extract<
-              Holder,
-              { kind: "character" }
-            >["objectId"],
-          }
+        ? { kind: "character", objectId: by.slice("character:".length) as ObjectId }
         : null;
     return withheldFrom(state, policy.ownership, id, who) !== undefined;
   };

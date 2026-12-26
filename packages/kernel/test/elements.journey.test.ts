@@ -2,9 +2,15 @@
 // test-seconds: 1
 // test-claim: World weather wets, freezes and dries fuel. A hold lights it, time spreads fire and a pour quenches it without spending another interval.
 
-import { createWorldState, reduceWorldEvent, type WorldState } from "@clockgrove/domain";
+import {
+  applyOwnershipConsent,
+  createWorldState,
+  reduceWorldEvent,
+  type WorldState,
+} from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { type ElementWorld, elementRules } from "../src/elements.js";
+import { executeWorldKernel, LiveWorld } from "../src/index.js";
 import { actOnElements, advanceElements, initialWorldElements } from "../src/world/elements.js";
 import { environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
 
@@ -165,6 +171,17 @@ it("journals the same exposure across bounded pauses and weather boundaries", as
     schedules: [],
   };
   const full = runChain(start, "elements", 4000n);
+  const { input } = full.calls[0]!;
+  const live = LiveWorld.from(start.state);
+  const outcome = executeWorldKernel(
+    { ...input, partition: { ...input.partition, state: live.current } },
+    { live, mode: "production" },
+  );
+  if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+  expect(live.state).toEqual(full.world.state);
+  const replay = LiveWorld.from(start.state);
+  for (const event of outcome.result.events) replay.replay(event);
+  expect(replay.state).toEqual(full.world.state);
   const split = runChain(start, "split", 4000n, 8, 2);
   expect(split.incomplete).toBeGreaterThan(0);
   expect(split.world.state).toEqual(full.world.state);
@@ -237,15 +254,30 @@ it("checks the current owner's permission again before spread and burnout", asyn
   });
   const blocked = runChain(world(false), "without", 1000n);
   expect(blocked.world.state.elements?.things.stick?.heat).toBe("cold");
+  // No carrier or setter. An authored flame cannot even warm someone else's fuel.
+  const alone = world(false);
+  const loose = alone.state.entities.map(({ heldBy: _, ...thing }) => thing);
+  const anonymous = runChain(
+    { ...alone, state: createWorldState({ ...alone.state, entities: loose }) },
+    "anonymous",
+    1000n,
+  );
+  expect(anonymous.world.state.elements?.things.stick?.heat).toBe("cold");
   const lit = runChain(world(true), "with", 1000n).world;
   expect(lit.state.elements?.things.stick).toMatchObject({
     heat: "burning",
     by: "persona:one",
     burnt: 0,
   });
+  const stick = lit.state.entities.find((e) => e.objectId === "stick")!;
   const revoked = {
     ...lit,
-    state: createWorldState({ ...lit.state, entities: world(false).state.entities }),
+    state: applyOwnershipConsent(lit.state, {
+      objectId: stick.objectId,
+      owner: stick.ownership!.owner!,
+      to: stick.heldBy!,
+      allowed: false,
+    }),
   };
   expect(runChain(revoked, "revoked", 3000n).world.state.elements?.things.stick?.burnt).toBe(0);
   expect(runChain(lit, "burn", 3000n).world.state.elements?.things.stick?.ash).toBe(true);
