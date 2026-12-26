@@ -5,6 +5,8 @@
 import { cp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  decodeCanonicalNode,
+  preparePackBirth,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   provisionWorld,
@@ -14,6 +16,7 @@ import {
   storedPackBirth,
 } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import { dwellScheduleId } from "@clockgrove/kernel";
 import {
   PostgreSqlJournalRangeSource,
   PostgreSqlKeptWorldStore,
@@ -136,6 +139,38 @@ it("starts two private worlds after one strike and replays each from arrival", a
         }
       });
     });
+  } finally {
+    await scratch.dispose();
+  }
+});
+
+it("keeps the cat's pending dwell keyed by object and region at arrival", async () => {
+  const scratch = await temporaryDirectory();
+  try {
+    const pack = scratch.path;
+    const original = join(REPO_ROOT, "worlds/tallowmere");
+    await cp(join(original, "resources"), join(pack, "resources"), { recursive: true });
+    const manifest = JSON.parse(await readFile(join(original, "manifest.json"), "utf8"));
+    manifest.openingRun = { durationMs: { $bigint: "6000" } };
+    await writeFile(join(pack, "manifest.json"), JSON.stringify(manifest));
+    const path = join(pack, "resources/spaces/square.json");
+    const square = JSON.parse(await readFile(path, "utf8"));
+    square.regions.push({
+      ...square.regions[0],
+      regionId: "near-trough",
+      shape: { ...square.regions[0].shape, min: [{ $bigint: "11" }, { $bigint: "0" }] },
+      dwell: { durationMs: { $bigint: "60000" } },
+    });
+    await writeFile(path, JSON.stringify(square));
+    const built = await packBuild(pack, join(pack, "artifact.json"));
+    expect(built.run.exitCode, JSON.stringify(built.envelope)).toBe(0);
+    const { birth } = await packWorld(pack);
+    const { shared } = preparePackBirth(birth, decodeResource);
+    const id = dwellScheduleId("tallowmere.cat", "near-trough");
+    expect(shared.birth.schedules.map(({ node }) => decodeCanonicalNode(node))).toContainEqual(
+      expect.objectContaining({ id, kind: "movement.region-dwell" }),
+    );
+    expect(shared.minted).not.toContain(id);
   } finally {
     await scratch.dispose();
   }
