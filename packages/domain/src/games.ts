@@ -579,7 +579,7 @@ export interface UndoneFact {
   readonly acts: number;
   readonly players: readonly string[];
   readonly kept: readonly KeptPoints[];
-  readonly closures?: StancesState["closed"];
+  readonly closures?: StancesState["closed"] | undefined;
   readonly engine: EngineKept;
 }
 

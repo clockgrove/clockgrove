@@ -13,8 +13,11 @@ import { packWith, undoing } from "./private-world-undo-fixture.js";
 import { type Call, serving, wickerfold } from "./wickerfold-world.js";
 import { truthOf } from "./world-fixture.js";
 
-const talk = async (call: Call, token: string, text: string) =>
-  (await call("shared_talk", { token, personId: "wick.bettany", text })).value.outcome.reply?.text;
+const talk = async (call: Call, token: string, text: string) => {
+  const { outcome } = (await call("shared_talk", { token, personId: "wick.bettany", text })).value;
+  expect(outcome).toHaveProperty("reply.text");
+  return outcome.reply.text;
+};
 
 it("keeps the subject closed through undo, resume and replay", async ({ onTestFinished }) => {
   const directory = await mkdtemp(path.join(tmpdir(), "kept-subject-"));
