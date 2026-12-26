@@ -222,10 +222,19 @@ export async function startPostgresCluster({
         },
       ))
     ) {
+      // A timed-out journey has closed the output pipe. Progress writes can kill pg_ctl mid-stop.
       await withoutSubprocessCancellation(() =>
         run(
           tools.pg_ctl,
-          ["--pgdata", dataDirectory, "--mode=immediate", "--wait", "--timeout=10", "stop"],
+          [
+            "--pgdata",
+            dataDirectory,
+            "--mode=immediate",
+            "--silent",
+            "--wait",
+            "--timeout=10",
+            "stop",
+          ],
           { timeoutMs: 12_000 },
         ),
       );

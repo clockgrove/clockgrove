@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { SceneProjectionClient, sceneSocket } from "../../../packages/client/src/index.js";
+import { spawnDevWorld } from "./spawn-dev-world.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -104,15 +105,7 @@ async function processesNaming(directory: string): Promise<string[]> {
 it.concurrent("runs pnpm dev:world for the plain-text client and an MCP installation, and leaves nothing behind", async () => {
   const temporary = await mkdtemp(path.join(tmpdir(), "dev-world-run-"));
   const GAME_PAGE = "http://localhost:5173";
-  const world = spawn(
-    process.execPath,
-    ["scripts/dev-world.mjs", "--port", "0", "--client-origin", GAME_PAGE],
-    {
-      cwd: root,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, TMPDIR: temporary },
-    },
-  );
+  const world = spawnDevWorld(temporary, ["--client-origin", GAME_PAGE]);
   let stdout = "";
   let stderr = "";
   world.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
@@ -303,15 +296,7 @@ it.concurrent("starts the same world for the same --seed and advances it the sam
   const advances = [];
   for (const seed of ["client-test", "client-test", "another"]) {
     const temporary = await mkdtemp(path.join(tmpdir(), "dev-world-seed-"));
-    const world = spawn(
-      process.execPath,
-      ["scripts/dev-world.mjs", "--port", "0", "--seed", seed],
-      {
-        cwd: root,
-        stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, TMPDIR: temporary },
-      },
-    );
+    const world = spawnDevWorld(temporary, ["--seed", seed]);
     let stdout = "";
     let stderr = "";
     world.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
