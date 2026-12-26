@@ -1,4 +1,4 @@
-import {engineMap} from "./engine-map.js";
+import { engineMap } from "./engine-map.js";
 import {
   buildWorldPack,
   decodeResource,
@@ -22,7 +22,7 @@ export async function loadExpedition(): Promise<{
   bind: (input?: VisitorPolicy) => World;
   expedition: ReturnType<World["expedition"]>;
 }> {
-  const source=await engineMap(true);
+  const source = await engineMap(true);
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
   const validated = await validateWorldPack(source, packPorts);

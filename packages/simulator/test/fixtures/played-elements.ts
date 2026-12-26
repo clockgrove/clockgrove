@@ -1,4 +1,4 @@
-import {engineMap} from "./engine-map.js";
+import { engineMap } from "./engine-map.js";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,
@@ -123,7 +123,7 @@ export async function caveSource(
 
 /** The humming stone expedition, furnished. */
 export async function expeditionSource(facts: readonly Fact[], { fire = false } = {}) {
-  const source=await engineMap(true);
+  const source = await engineMap(true);
   return furnished(source as unknown as FixtureSource, facts, fire);
 }
 

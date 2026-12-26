@@ -16,7 +16,7 @@ import {
 } from "../src/index.js";
 import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
 import { engineMap } from "./fixtures/engine-map.js";
-import { type FixtureSource, type Json, sha256Hex } from "./fixtures/lamp-hall.js";
+import { type Json, sha256Hex } from "./fixtures/lamp-hall.js";
 import { editVisitorPolicy, lighthouseSource } from "./fixtures/winnability.js";
 
 const pilot = {

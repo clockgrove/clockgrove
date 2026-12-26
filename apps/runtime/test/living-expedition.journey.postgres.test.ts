@@ -35,8 +35,7 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
         const { token, personaId, invitation } = start.value;
         const scope = await guestScope(world.origin, token);
         const who = { token, personaId };
-        const light = () =>
-          command(scope, who, "visitor.sense", { action: { kind: "light", target: lamp } });
+        const light = { kind: "light", target: lamp };
         const act = async (action: object) => {
           const reply = await call("play_act", { token, action });
           expect(reply, JSON.stringify([action, reply.value.outcome])).toMatchObject({
@@ -46,48 +45,41 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
           return reply.value.look;
         };
         const go = async (...exits: string[]) => {
-          for (const exit of exits)
-            expect((await act({ kind: "go", exit })).place.id).toBe("cave." + exit);
+          let look;
+          for (const exit of exits) {
+            look = await act({ kind: "go", exit });
+            expect(look.place.id).toBe("cave." + exit);
+          }
+          return look;
         };
-        const oil = async (count: number) => {
-          const { value } = await call("play_look", { token });
-          expect(value.look.counted).toContainEqual(expect.objectContaining({ id: lamp, count }));
+        const oil = (look: { counted: unknown }, count: number) => {
+          expect(look.counted).toContainEqual(expect.objectContaining({ id: lamp, count }));
         };
         const friend = refill ? undefined : (await call("play_join", { invitation })).value.token;
-        await act(take(lamp));
-        await oil(6);
+        oil(await act(take(lamp)), 6);
         if (refill) {
-          await light();
+          await act(light);
           await go("mouth", "seep");
           for (const left of [2, 1, 0]) {
-            await act({ kind: "sleep", minutes: 1 });
-            await oil(left);
+            oil(await act({ kind: "sleep", minutes: 1 }), left);
           }
-          await command(
-            scope,
-            who,
-            "visitor.sense",
-            { action: { kind: "light", target: lamp } },
-            "state-condition",
-          );
+          expect((await call("play_act", { token, action: light })).value.outcome).toMatchObject({
+            status: "refused",
+            code: "state-condition",
+          });
           await go("stairs", "ledge", "gallery");
           const dark = await call("play_act", { token, action: take("cave.stone") });
           expect(dark.value.outcome).toMatchObject({ status: "refused", code: "state-condition" });
           await go("ledge", "stairs", "seep");
-          await command(scope, who, "visitor.commons", {
-            action: { kind: "amount-join", objectId: "cave.oil", withObjectId: lamp },
-          });
-          await oil(6);
-          await light();
+          oil(await act({ kind: "amount-join", objectId: "cave.oil", withObjectId: lamp }), 6);
+          await act(light);
           await go("stairs", "ledge");
         } else {
-          await go("mouth", "seep", "stairs", "ledge");
-          await oil(6);
-          await light();
+          oil(await go("mouth", "seep", "stairs", "ledge"), 6);
+          await act(light);
         }
         await go("gallery");
-        await act(take("cave.stone"));
-        await oil(refill ? 1 : 3);
+        oil(await act(take("cave.stone")), refill ? 1 : 3);
         await go("ledge", "stairs", "seep", "mouth", "hut");
         const win = { result: "win", score: 1 };
         expect((await call("play_games", { token: friend ?? token })).value.ended).toMatchObject([

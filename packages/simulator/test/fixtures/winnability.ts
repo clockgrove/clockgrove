@@ -1,4 +1,4 @@
-import {engineMap} from "./engine-map.js";
+import { engineMap } from "./engine-map.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { decodeResource, encodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
@@ -60,7 +60,7 @@ export async function writeSharedCave(
     alike,
   }: { found?: string[]; deny?: string; group?: string; alike?: boolean } = {},
 ) {
-  const source=await engineMap();
+  const source = await engineMap();
   // A thing a visitor carries is an object in the world's containment.
   const archetypePath = "archetypes/portable.json";
   const containment = "clockgrove.containment";

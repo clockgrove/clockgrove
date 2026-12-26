@@ -1,4 +1,4 @@
-import {engineMap} from "./engine-map.js";
+import { engineMap } from "./engine-map.js";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { type FixtureSource, type Json, sha256Hex } from "./lamp-hall.js";
 import { editVisitorPolicy, writePack } from "./winnability.js";
@@ -19,7 +19,7 @@ async function update(source: FixtureSource, list: string, path: string, value: 
  * needs the light to pass the mouth, the found stone, and bringing it to the entry.
  */
 export async function hummingCaveSource() {
-  const source=await engineMap();
+  const source = await engineMap();
   const containment = "clockgrove.containment";
   const component = (capacity: number) => ({
     [containment]: { type: containment, version: 1, state: { kind: "object", capacity } },
