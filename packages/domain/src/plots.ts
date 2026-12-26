@@ -170,6 +170,8 @@ type VisitorPlotAct =
       standing: PlotStanding;
       /** The growth integration a restart settles first; null when settled or when it stays. */
       growth: GrowthIntegration | null;
+      /** `endPlotClaim`. */
+      offersStand?: true;
     }>
   | Readonly<{
       action: "plot-allow";
@@ -485,15 +487,20 @@ export function plotsHeldBy(
 }
 
 /**
- * The sections of `state` after the claim on a plot ends: nobody holds it or helps on it, every
- * open offer of a visitor's that needs its can or basket is gone, and under `restarts` its settled plant loses its food and grows
- * again from its first stage. The can, basket and seed store keep what they hold.
+ * The sections of `state` after the claim on a plot ends: nobody holds it or helps on it, and under
+ * `restarts` its settled plant loses its food and grows again from its first stage. The can, basket
+ * and seed store keep what they hold.
+ *
+ * With `offersStand`, its visitor's open offers outlast it, and each it leaves without its goods ends by
+ * its own `trade.lapsed`. A journal from before offers lapsed does not say so: there the end of the claim
+ * took every offer of theirs in which food or water went either way.
  */
 export function endPlotClaim(
   state: WorldState,
   plotId: string,
   plantId: string,
   standing: PlotStanding,
+  offersStand: boolean,
 ): WorldState {
   const cursor = state.plots?.find((entry) => entry.plotId === plotId);
   if (cursor === undefined) throw new EnvironmentValidationError("plotId", "unknown plot");
@@ -516,16 +523,18 @@ export function endPlotClaim(
           }
         : entry,
     ),
-    ...(state.trades === undefined || holderPersonaId === undefined
+    ...(offersStand || state.trades === undefined || holderPersonaId === undefined
       ? {}
       : {
-          // Food and water, whichever way they go, are the plot's; a declared kind is in their hands.
           trades: state.trades.filter(
             (offer) =>
               !(
                 ("personaId" in offer && offer.personaId === holderPersonaId) ||
                 ("toPersonaId" in offer && offer.toPersonaId === holderPersonaId)
-              ) || !(isBuiltInKind(offer.give.kind) || isBuiltInKind(offer.want.kind)),
+              ) ||
+              ![offer.give, offer.want].some(
+                (side) => "kind" in side && isBuiltInKind((side as { readonly kind: string }).kind),
+              ),
           ),
         }),
   };

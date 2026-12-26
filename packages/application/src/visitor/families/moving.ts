@@ -53,8 +53,9 @@ function mapFor(
 /** Whether the world has no place for one more. People who share a persona are each a player. */
 function worldFull({ policy, locked, principalId, worldMembershipId, personaId }: VisitorAct) {
   if (policy.maximumPlayers === undefined) return false;
-  if (!locked.visitorListeners) throw new TypeError("placed visitors unavailable");
-  const others = locked.visitorListeners.filter(
+  const players = locked.players ?? locked.visitorListeners;
+  if (!players) throw new TypeError("placed visitors unavailable");
+  const others = players.filter(
     (visitor) =>
       visitor.principalId !== principalId ||
       visitor.worldMembershipId !== worldMembershipId ||

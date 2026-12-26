@@ -5,7 +5,7 @@ It replaces the player's previous instruction. Leaving clears it.
 
 | Kind | Fields | When it acts |
 | --- | --- | --- |
-| follow | personaId | Take the same exit when that player goes from here. Name one other player present. |
+| follow | personaId | Take the same exit when that player goes from here, alone or bearing something with others. Name one other player present. |
 | lift | personaId, objectId | Agree to lift one thing with a named player when they ask. |
 | task | task | Repeat listen or touch once per step that advances simulation time. |
 | until | time | End at the first step reaching this absolute simulation millisecond, given in decimal text. |
@@ -16,6 +16,6 @@ For a two-person lift, name a different persona here and use the same object han
 
 The first rousing event takes precedence except for automatic follow during absence. The body retains the reason and ending event or command until replacement. Each response cites the instruction event as its cause. The transaction checks current membership and ordinary visitor rules again. A refusal ends the instruction.
 
-The same step handles both clocks. Responses run in visitor key order and take place during that step. They spend no further clock time and cannot trigger another round. Replay folds recorded facts without running the instructions again.
+The same step handles both clocks. Responses run in visitor key order and take place during that step. Each does all that the act does by hand: its reactions are sent, its schedule changes kept and residents perceive it. Responses spend no further clock time and cannot trigger another round. Replay folds recorded facts without running the instructions again.
 
 [word-budget]: # (310)

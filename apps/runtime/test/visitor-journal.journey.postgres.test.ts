@@ -178,6 +178,65 @@ it("recovers audible away speech at and after a snapshot despite an earlier repl
   });
 });
 
+async function sceneReader(
+  fixture: DatabaseFixture,
+  world: Awaited<ReturnType<typeof visitorFixture>>,
+) {
+  const { identity } = world;
+  const { scope, context } = await observeAsReader(world);
+  return (cursor?: string) =>
+    withClient(fixture.environment, (client) =>
+      readScenePerceptions(
+        client,
+        new PostgreSqlWorldOwnerReader(client),
+        context,
+        {
+          principalId: identity.principalId,
+          acknowledgedRevision: null,
+          connectionVersion: 1,
+          audience: {
+            ...scope,
+            privacyClass: "public_scene",
+            interest: { selection: null, conversation: false, operator: false },
+          },
+        },
+        { describe: false, cues: [], ...(cursor ? { cursor } : {}) },
+      ),
+    );
+}
+
+it("sees the last light fall out of the gallery on replay", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const world = await visitorFixture(fixture, "falling-light");
+    const { submit, identity } = world;
+    const alice = await addAlice(world);
+    const objectId = "beacon.hammer";
+    await submit("join");
+    await submit("alice-join", undefined, null, alice);
+    await submit(
+      "ignite",
+      { action: { kind: "light", target: objectId } },
+      null,
+      identity,
+      "visitor.sense",
+    );
+    await submit("take", { kind: "pickup", objectId }, 0n);
+    expect((await submit("walk", "north", 1n)).value).toMatchObject({
+      visitorSpaceId: "beacon.gallery",
+    });
+    await submit("drop", { kind: "drop", objectId }, 2n);
+    const read = await sceneReader(fixture, world);
+    const { cursor } = await read();
+    const fall = await submit("lift", { kind: "pickup", objectId: "beacon.chair" }, 3n, alice);
+    expect(fall.events.at(-1)?.payload).toMatchObject({
+      notice: { origin: "beacon.gallery", originLit: true },
+    });
+    expect((await read(cursor)).frames).toContainEqual(
+      expect.objectContaining({ modality: "sight", description: "Something falls." }),
+    );
+  });
+});
+
 it.each([
   ["sight", "emote"],
   ["sound", "say"],
@@ -186,26 +245,7 @@ it.each([
     const world = await visitorFixture(fixture, modality);
     const { submit, identity } = world;
     await submit("join");
-    const { scope, context } = await observeAsReader(world);
-    const read = (cursor?: string) =>
-      withClient(fixture.environment, (client) =>
-        readScenePerceptions(
-          client,
-          new PostgreSqlWorldOwnerReader(client),
-          context,
-          {
-            principalId: identity.principalId,
-            acknowledgedRevision: null,
-            connectionVersion: 1,
-            audience: {
-              ...scope,
-              privacyClass: "public_scene",
-              interest: { selection: null, conversation: false, operator: false },
-            },
-          },
-          { describe: false, cues: [], ...(cursor ? { cursor } : {}) },
-        ),
-      );
+    const read = await sceneReader(fixture, world);
     const { cursor } = await read();
     await submit("say", { text: "Hello" }, null, identity, "visitor.say");
     await submit("emote", { text: "waves" }, null, identity, "visitor.emote");
