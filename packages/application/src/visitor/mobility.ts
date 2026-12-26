@@ -26,6 +26,7 @@ import {
   moveWithDamage,
   neededUntilNow,
   type Possession,
+  settleSupports,
   VISITOR_BODY_KIND,
   type VisitorMap,
   type VisitorObserver,
@@ -38,7 +39,7 @@ import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
 import { causedEvents } from "./causing.js";
-import { applyDamage, damageNotices, recordedDamage } from "./damage.js";
+import { applyDamage, type DamageNotice, damageNotices, recordedDamage } from "./damage.js";
 import { actsOfMove, perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_TRANSITION } from "./events.js";
 import type { InstalledVisitorPolicy } from "./family.js";
@@ -125,7 +126,17 @@ export function installedMap(installed: InstalledVisitorPolicy): ReturnType<type
 
 /** Moves what the visitor holds: one thing at hand, or all of it into another space. */
 export function movePossessions(
-  { installed, state, senses, personaId, request, behavior, standingRoles, eventId }: VisitorAct,
+  {
+    installed,
+    state,
+    senses,
+    personaId,
+    request,
+    behavior,
+    standingRoles,
+    eventId,
+    locked,
+  }: VisitorAct,
   { holdings, anchor: spaceId }: Held,
   action: LocalAction | SpaceId,
   /** The exit a crossing takes, whose way a carrying world reads. */
@@ -167,6 +178,7 @@ export function movePossessions(
     visitor,
     resolved,
     eventId,
+    () => locked.live?.document.state ?? state,
   );
   const evidence = { kind: resolved.kind, objectIds: result.objectIds, versions: result.versions };
   if (!result.ok) return { ...result, evidence };
@@ -374,4 +386,31 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
     revision: state.revision + 1n,
     simulationTime: BigInt(event.simulationTime) as WorldState["simulationTime"],
   });
+}
+/** The first fall carries the physical delta once, after the act which caused it. */
+export function afterSupportChange(
+  act: VisitorAct,
+  state: WorldState,
+  possessions = act.current.possessions,
+  cause = act.eventId,
+) {
+  const unchanged = { ok: true, state, notices: [] as DamageNotice[] } as const;
+  if (!state.structure?.length) return unchanged;
+  const map = handsMap(act.installed);
+  const result = settleSupports(
+    map,
+    act.current,
+    {
+      ...act,
+      roles: act.standingRoles ?? act.request.authorityDecision.inputs.roles,
+      presentPersonas: act.locked.holdings?.presentPersonas ?? [],
+    },
+    { state, possessions },
+    cause,
+  );
+  if (!result.ok) return result;
+  if (!result.changes.length) return unchanged;
+  const notices = damageNotices(map, act.state, result.state, result.changes);
+  notices[0] = { ...notices[0]!, cascade: recordedDamage(result.effects) };
+  return { ok: true, state: result.state, notices } as const;
 }

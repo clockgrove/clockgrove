@@ -54,6 +54,7 @@ export interface VisitorAct {
   readonly attribution: AttributionEnvelope;
   /** The id of the act's first event. */
   readonly eventId: EventId;
+  eventAt(index: number): EventId;
   readonly referee: WorldCommandPorts["referee"];
   readonly perception: ActPerception | undefined;
   /** The acts every family offers in a scene. */

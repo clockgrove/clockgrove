@@ -75,10 +75,9 @@ export const puttingFamily: VisitorFamily<"putting"> = {
     );
   },
 
-  // A break can allocate pieces, and a lost support can affect another room.
+  // A lost support can affect another room.
   reads({ payload }, { world }) {
-    const kind = actionOf(payload)?.kind;
-    return kind === "placeInContainer" || world.structure ? undefined : { named: textsIn(payload) };
+    return world.structure ? undefined : { named: textsIn(payload) };
   },
   run(act, { action }) {
     const held = heldBy(act);

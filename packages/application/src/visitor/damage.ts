@@ -11,6 +11,7 @@ import {
 
 export interface DamageNotice extends DamageLight {
   readonly change: DamageChange;
+  readonly cascade?: readonly unknown[];
   readonly prior: readonly unknown[];
 }
 

@@ -181,6 +181,7 @@ export function runVisit(
       commandId,
       attribution,
       eventId: controlEventId(request, standing?.offset),
+      eventAt: (index) => controlEventId(request, (standing?.offset ?? 0) + index),
       referee,
       perception,
       offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),

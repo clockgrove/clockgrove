@@ -25,6 +25,8 @@ import { offer } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
+export { beforeDamage, type DamageNotice } from "../damage.js";
+
 type Strike = Extract<DamageAct, { toolId: ObjectId }>;
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -163,7 +165,8 @@ export const damageFamily: VisitorFamily<"damage"> = {
   replay: {
     [VISITOR_USE](state, payload) {
       const { damage, notice, revision, simulationTime } = payload as Recorded;
-      if (notice) return state;
+      if (notice)
+        return notice.cascade ? createWorldState(applyDamage(state, state, notice.cascade)) : state;
       if (!damage) return;
       if (revision !== String(state.revision + 1n) || BigInt(simulationTime) < state.simulationTime)
         throw new PartitionStateIntegrityError("revision-mismatch");

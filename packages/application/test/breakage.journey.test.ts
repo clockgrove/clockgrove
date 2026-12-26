@@ -134,3 +134,55 @@ it("settles a support removed by an ordinary pickup", async () => {
   expect(world.thing("beacon.desk")?.damage?.fallen).toBe(lifted.events[0]!.eventId);
   expect(lifted.perceived.some(([, type]) => type === "visitor.use")).toBe(true);
 });
+
+it.each(["lift", "ask", "strike"])("settles a lost support in the initiating %s", async (kind) => {
+  const objectId = kind === "strike" ? "beacon.glass" : "beacon.chair";
+  const world = await living(
+    await chairSource(
+      {
+        visitors: { maximum: 2 },
+        structure: [
+          { id: objectId, part: "post", bears: 30000 },
+          { id: "beacon.desk", part: "panel", restsOn: [objectId], bears: 0 },
+        ],
+      },
+      [],
+      (item) => (item.id === "beacon.master" ? { ...item, manner: { heeds: ["take"] } } : item),
+      kind === "lift",
+    ),
+  );
+  await world.join("ada");
+  await world.join("bo");
+  if (kind === "lift")
+    expect(
+      (
+        await world.act("ada", "visitor.commons", {
+          action: { kind: "lift", objectId, personId: "visitor-person-2" },
+        })
+      ).refusal,
+    ).toBeUndefined();
+  const result =
+    kind === "lift"
+      ? await world.act("bo", "visitor.commons", {
+          action: { kind: "accept", objectId, personId: "visitor-person-1", help: "lift" },
+        })
+      : kind === "ask"
+        ? await world.act("ada", "visitor.ask", {
+            characterId: "beacon.master",
+            action: { kind: "take", objectId },
+          })
+        : await world.act("ada", "visitor.use", {
+            toolId: "beacon.hammer",
+            targetId: objectId,
+            use: "strike",
+          });
+  expect(result.refusal).toBeUndefined();
+  const cause = result.events.find(
+    (event) =>
+      event.type ===
+      (kind === "lift" ? "lift.raised" : kind === "ask" ? "visitor.mobility" : "visitor.use"),
+  )!.eventId;
+  expect(world.thing("beacon.desk")?.damage?.fallen).toBe(cause);
+  expect(result.events.at(-1)?.causationId).toBe(cause);
+  expect(result.perceived.some(([, type]) => type === "visitor.use")).toBe(true);
+});

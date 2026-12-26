@@ -56,6 +56,7 @@ import {
   createWorldSchedules,
   executeWorldKernel,
   initialWorldElements,
+  locateSupports,
   serializeNamedRandomState,
   simulationTimeMs,
   TIMED_ACT_KINDS,
@@ -659,7 +660,11 @@ function initialState(pack: ValidatedWorldPack, ids: WorldIds, facts: SourceFact
   });
   return withSections(
     pack,
-    { ...state, entities, ...(facts.structure && { structure: facts.structure }) },
+    locateSupports(state, {
+      ...state,
+      entities,
+      ...(facts.structure && { structure: facts.structure }),
+    }),
     facts,
   );
 }

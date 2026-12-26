@@ -16,7 +16,7 @@ import type { WorldCommandAppend } from "../world-command/types.js";
 import { heldBy, refused, settling, type VisitorAct } from "./act.js";
 import { causedEvents, followed } from "./causing.js";
 import { VISITOR_TRANSITION } from "./events.js";
-import { frameOf, installedMap } from "./mobility.js";
+import { afterSupportChange, frameOf, installedMap } from "./mobility.js";
 
 type Told = Parameters<typeof causedEvents>[2][number];
 
@@ -27,11 +27,19 @@ export function recordTold(
   record: ControlRecord = {},
 ): WorldCommandAppend {
   const lifecycle = causedEvents(act, act.state, events);
-  const changed = followed(act.state, lifecycle);
+  const after = followed(act.state, lifecycle);
+  const raised = lifecycle.findIndex((event) => event.type === "lift.raised");
+  const result =
+    raised < 0
+      ? undefined
+      : afterSupportChange(act, after, act.current.possessions, act.eventAt(raised));
+  if (result && !result.ok) return refused(result);
+  const changed = result?.state ?? after;
   return act.perceiveEvents(
     changed,
     act.append(VISITOR_TRANSITION, null, {
       lifecycle,
+      ...(result && { notices: result.notices }),
       changed,
       remaining: act.locked.document.schedules,
       ...record,

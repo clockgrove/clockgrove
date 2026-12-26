@@ -2083,6 +2083,36 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     // A successful use records resolved object IDs. Return the visitor's public operands.
     if (event.type === VISITOR_USE || event.type === VISITOR_REFEREE) {
       if (event.type === VISITOR_USE) {
+        // Physical observations may follow any act. Their source and prior pose are private.
+        if ("notice" in (event.payload as object)) {
+          const payload = {};
+          return {
+            ...event,
+            policyVersions: {},
+            payload,
+            payloadHash: computePayloadHash(payload),
+          };
+        }
+        if ("damage" in (event.payload as object)) {
+          const { action } = command.payload as {
+            action: { kind: string; toolId: string; targetId: string; materialId?: string };
+          };
+          const { kind, toolId, targetId, materialId } = action;
+          const payload = {
+            kind,
+            use: kind,
+            toolId,
+            targetId,
+            ...(materialId && { materialId }),
+            ...((event.payload as VisitorUsePayload).confirmed && { confirmed: true }),
+          };
+          return {
+            ...event,
+            policyVersions: {},
+            payload,
+            payloadHash: computePayloadHash(payload),
+          };
+        }
         if (command.type === VISITOR_TEAR) {
           const { deed: _deed, ...torn } = event.payload as VisitorUsePayload;
           const { target: targetId } = command.payload as { target: string };

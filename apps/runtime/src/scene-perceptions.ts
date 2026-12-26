@@ -1,5 +1,6 @@
 import {
   AuthorizationRefusedError,
+  beforeDamage,
   broughtNeedsLight,
   type CanonicalNode,
   CLOCK_POLICY_CHANGED,
@@ -1301,13 +1302,32 @@ export async function readScenePerceptions(
       if (!act || own) continue;
       const { eventId, commandId, partitionSequence } = event;
       const { targetId, spaceId: actedAt } = act;
-      const heard = resolveAnchoredPerception(
-        at,
-        { eventId, commandId, targetId, spaceId: actedAt },
-        policy,
-        anchor,
-        visitor,
+      const { notice } = act;
+      const prior = notice && beforeDamage(at, notice);
+      const sides =
+        notice && prior
+          ? [
+              { state: prior, room: notice.origin, lit: notice.originLit },
+              ...(notice.change.to === "fallen" && notice.origin !== actedAt
+                ? [{ state: at, room: actedAt, lit: notice.lit }]
+                : []),
+            ]
+          : [{ state: at, room: actedAt, lit: false }];
+      const sight = notice && !dark && (await sees());
+      const candidates = sides.flatMap(({ state, room, lit }) =>
+        (["sight", "sound"] as const).flatMap((modality) => {
+          if (modality === "sight" && !(sight && lit)) return [];
+          const result = resolveAnchoredPerception(
+            state,
+            { eventId, commandId, targetId, spaceId: room, modality },
+            policy,
+            anchor,
+            visitor,
+          );
+          return result ? [result] : [];
+        }),
       );
+      const heard = candidates.find((item) => item.detailLevel === "full") ?? candidates[0];
       const reasonCode = CANDIDATE_SOURCES.find((code) => code === heard?.reasonCode);
       if (!heard || !reasonCode) continue;
       const { modality, detailLevel, simulationTime, resolverVersion } = heard;
@@ -1323,9 +1343,13 @@ export async function readScenePerceptions(
         reasonCode,
         detailLevel,
         description:
-          detailLevel === "full"
-            ? captions.sound
-            : describePerception(visitors, { ...heard, type: event.type }),
+          modality === "sight" && notice
+            ? notice.change.to === "fallen"
+              ? "Something falls."
+              : "Something breaks."
+            : detailLevel === "full"
+              ? captions.sound
+              : describePerception(visitors, { ...heard, type: event.type }),
       });
       continue;
     }

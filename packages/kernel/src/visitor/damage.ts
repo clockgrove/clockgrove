@@ -74,7 +74,7 @@ function children(state: WorldState, id: string) {
   return [...all].map((key) => findEntity(state.entities, key)!);
 }
 
-function locateSupports(before: WorldState, state: WorldState) {
+export function locateSupports(before: WorldState, state: WorldState) {
   // Keep the standing place even after a post is carried away or replaced by pieces.
   if (state.structure?.some((part) => !part.standingAt)) {
     state = {
@@ -151,22 +151,35 @@ export function moveWithDamage(
   visitor: Visitor,
   act: MobilityAction,
   cause: EventId,
+  whole?: () => WorldState,
 ) {
   const movement = decideVisitorMobility(policy, current, visitor, act);
   const damage =
     movement.ok && act.kind !== "crossSpace" && act.kind !== "give"
-      ? settleDamage(policy, current, visitor, act, cause, movement)
+      ? settleDamage(policy, current, visitor, act, cause, movement, whole)
       : undefined;
   return { movement, damage };
+}
+
+/** Check a previously decided act before committing its removal of a support. */
+export function settleSupports(
+  policy: InstalledMap,
+  current: MobilityState,
+  visitor: Visitor,
+  after: MobilityState,
+  cause: EventId,
+) {
+  return settleDamage(policy, current, visitor, { kind: "settle", after }, cause);
 }
 
 function settleDamage(
   policy: InstalledMap,
   current: MobilityState,
   visitor: Visitor,
-  act: DamageAct,
+  act: DamageAct | { kind: "settle"; after: MobilityState },
   cause: EventId,
   movement?: Extract<ReturnType<typeof decideVisitorMobility>, { ok: true }>,
+  whole?: () => WorldState,
 ) {
   let { state, possessions } = current;
   const { personaId, spaceId } = visitor;
@@ -237,13 +250,17 @@ function settleDamage(
       replace({ ...thing, damage: { ...damage, cause, step: to } });
       return;
     }
+    const world = whole?.() ?? current.state;
     taken ??= new Set([
-      ...current.state.entities.map((t) => t.objectId),
+      ...world.entities.map((t) => t.objectId),
       ...policy.entities.map((t) => t.id),
       ...(state.structure ?? []).map((part) => part.id),
     ]);
     const parts = fragments(policy, state, thing, cause, taken);
-    if (thingsInWorld(state) + gestatingCount(state) - 1 + parts.length > WORLD_MAX_THINGS)
+    const count = whole
+      ? world.entities.length + state.entities.length - current.state.entities.length
+      : thingsInWorld(state);
+    if (count + gestatingCount(world) - 1 + parts.length > WORLD_MAX_THINGS)
       return refuse("world-full", "There is no room for the pieces.");
     for (const part of parts) taken.add(part.objectId);
     changes.push({ ...change, pieces: parts.map((p) => p.objectId) });
@@ -346,7 +363,9 @@ function settleDamage(
     return strain(worn, wearSteps(weight, uses), "wear");
   }
 
-  if ("toolId" in act) {
+  if (act.kind === "settle") {
+    ({ state, possessions } = act.after);
+  } else if ("toolId" in act) {
     const denied = use(act);
     if (denied) return denied;
   } else {

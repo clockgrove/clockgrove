@@ -141,6 +141,18 @@ export function appendControl(
       payload,
     });
   if (movement) journalMobility(movement.payload);
+  hands?.payloads.forEach(journalMobility);
+  const jointPersonas = new Set<string>();
+  for (const event of lifecycle) {
+    events.push(draftOf(request, event.attribution, event, offset + events.length, lifecycle));
+    if (
+      event.type === "lift.raised" ||
+      event.type === "lift.carried" ||
+      event.type === "lift.set-down"
+    )
+      for (const bearer of event.payload.bearers)
+        if (bearer.kind === "persona") jointPersonas.add(bearer.personaId);
+  }
   for (const notice of record.notices ?? []) {
     const payload = {
       notice,
@@ -158,18 +170,6 @@ export function appendControl(
       payloadHash: computePayloadHash(payload),
       payload,
     });
-  }
-  hands?.payloads.forEach(journalMobility);
-  const jointPersonas = new Set<string>();
-  for (const event of lifecycle) {
-    events.push(draftOf(request, event.attribution, event, offset + events.length, lifecycle));
-    if (
-      event.type === "lift.raised" ||
-      event.type === "lift.carried" ||
-      event.type === "lift.set-down"
-    )
-      for (const bearer of event.payload.bearers)
-        if (bearer.kind === "persona") jointPersonas.add(bearer.personaId);
   }
   // The public receipt must not reveal how many other visitors heard the act.
   const eventCount = events.length;
