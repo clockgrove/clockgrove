@@ -6,6 +6,7 @@ import { createWorldState, OFFER_STANDS_MS } from "@clockgrove/domain";
 import { placeBody, recordHolder, serializeNamedRandomState, visitorsOf } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { COMFORT_SPEC, wellbeingWorld } from "../../kernel/test/wellbeing.scenario.js";
+import { type CanonicalNode, decodeCanonicalNode } from "../src/canonical-node.js";
 import {
   decodePartitionState,
   executeWorldCommand,
@@ -222,6 +223,7 @@ function session(harm = true, offer = false) {
   return {
     run,
     body,
+    coatHolder: () => document.state.entities.find(({ objectId }) => objectId === "coat")?.heldBy,
     offers: () => document.state.trades?.map(({ tradeId }) => tradeId),
     advance: (targetTime: bigint) =>
       run("pat", { targetTime, maxInputs: 1000, maxEvents: 1000 }, undefined, "world.advance"),
@@ -300,11 +302,13 @@ it("requires lasting consent and a fresh personal fatal warning", async () => {
 });
 
 it("ends the offers of a player who dies", async () => {
-  const { run, offers } = session(true, true);
+  const { run, offers, coatHolder } = session(true, true);
   const accept = { action: { kind: "trade-accept", tradeId: "swap" } };
   // Both goods are in hand. The same exchange can settle while Pat is alive.
-  const control = await session(true, true).run("sam", accept, undefined, "visitor.commons");
+  const alive = session(true, true);
+  const control = await alive.run("sam", accept, undefined, "visitor.commons");
   expect(control.events[0]?.type).toBe("visitor.commons");
+  expect(alive.coatHolder()).toEqual({ kind: "persona", personaId: "sam" });
   expect(offers()).toEqual(["incoming", "swap"]);
   const fatal = { kind: "fatal", agree: ["harm", "fatal"] };
   const warned = await run("pat", fatal);
@@ -316,11 +320,15 @@ it("ends the offers of a player who dies", async () => {
     "trade.lapsed",
     "trade.lapsed",
   ]);
-  expect(died.events.slice(1).map(({ payload }) => payload)).toMatchObject([
-    { tradeId: "incoming" },
-    { tradeId: "swap" },
-  ]);
+  expect(
+    died.events
+      .slice(1)
+      .map(({ payload }) =>
+        decodeCanonicalNode((payload as { kernelEvent: CanonicalNode }).kernelEvent),
+      ),
+  ).toMatchObject([{ payload: { tradeId: "incoming" } }, { payload: { tradeId: "swap" } }]);
   const late = await run("sam", accept, undefined, "visitor.commons");
   expect(late.refusal?.code).toBe("unknown-offer");
+  expect(coatHolder()).toEqual({ kind: "persona", personaId: "pat" });
   expect(offers()).toEqual([]);
 });
