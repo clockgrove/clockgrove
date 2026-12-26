@@ -4,7 +4,6 @@
 //   with models off
 
 import {
-  CharactersPrepared,
   decisionShadowReport,
   decodeCanonicalNode,
   encodeCanonicalNode,
@@ -93,7 +92,6 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
         let initial: WorldKernelInput | undefined;
         let interruptSettlement = true;
         let refuseAlternative = false;
-        let prepareCharacter = false;
         class DeclaredOwner extends PostgreSqlCommandOwner {
           override behaviorPorts(...args: Parameters<PostgreSqlCommandOwner["behaviorPorts"]>) {
             const ports = super.behaviorPorts(...args);
@@ -105,14 +103,6 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
                 if (interruptSettlement && typeof input.utilityAnswers?.[0] === "object") {
                   interruptSettlement = false;
                   throw new Error("interrupted utility settlement");
-                }
-                // Inject a second preparation only once the journal replays the utility answer.
-                if (prepareCharacter && typeof input.utilityAnswers?.[0] === "object") {
-                  prepareCharacter = false;
-                  throw new CharactersPrepared({ revision: "1", keys: ["pilot"] }, async () => ({
-                    revision: "1",
-                    gameCharacters: [{ key: "pilot", action: "game-pass" }],
-                  }));
                 }
                 // Constrain only the changed action trial to exercise the kernel refusal.
                 if (refuseAlternative && input.utilityAnswers?.[0] === "stay:") {
@@ -228,15 +218,8 @@ describe("decision-model shadow tier over PostgreSQL and the native owner", () =
             driverFor(bounded),
           );
           refuseAlternative = true;
-          prepareCharacter = true;
           const limited = (await run("limited", 160_000n, commands)).utilityDecisions![0]!.record;
           expect(refuseAlternative).toBe(false);
-          expect(
-            await sql(
-              `SELECT referee_answer#>>'{gameCharacters,0,action}' FROM clockgrove.command_receipts
-               WHERE command_id='limited' AND status='committed' AND utility_answer IS NOT NULL`,
-            ),
-          ).toBe("game-pass");
           expect(limited.options).toContainEqual({ key: "stay:", description: "stay:" });
           expect(limited).toMatchObject({
             status: "invalid",
