@@ -2,10 +2,12 @@
 // Each fault the matrix lists under `faults` maps to cases, and each case is tested by a named test
 // that exists, deferred to a later wave, or proved by a hosted checklist item. `pnpm check` runs this, so deleting or renaming a
 // cited test fails the check instead of silently leaving its case unproven.
+
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
+import { parseSource } from "./boundary-run.mjs";
 
 const MATRIX = "scripts/ci/wave3-fault-matrix.json";
 const FIELDS = { tested: ["file", "test", "command"], deferred: ["wave"], hosted: ["item"] };
@@ -21,8 +23,8 @@ function commandOf(file, databaseFiles) {
  * A Vitest call (`it`, `it.skipIf(...)`, `it.each(...)`, `test`, each also `.concurrent`) whose name is
  * exactly `name`, outside comments: the source is re-printed by TypeScript without them, so a commented-out test is not one.
  */
-function declaresTest(source, name) {
-  const file = ts.createSourceFile("cited.ts", source, ts.ScriptTarget.Latest);
+function declaresTest(path, source, name) {
+  const file = parseSource(path, source, false);
   const code = ts.createPrinter({ removeComments: true }).printFile(file);
   const literal = JSON.stringify(name).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   return new RegExp(
@@ -57,7 +59,7 @@ export function faultMatrixProblems(matrix, rows, sources, databaseFiles) {
     if (entry.disposition !== "tested") continue;
     const source = sources.get(entry.file);
     if (source === undefined) problems.push(`${at}: ${entry.file} does not exist`);
-    else if (!declaresTest(source, entry.test))
+    else if (!declaresTest(entry.file, source, entry.test))
       problems.push(`${at}: ${entry.file} has no test named "${entry.test}"`);
     const command = commandOf(entry.file, databaseFiles);
     if (entry.command !== command)

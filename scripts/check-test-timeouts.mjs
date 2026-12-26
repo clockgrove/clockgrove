@@ -5,8 +5,10 @@
 // expect.poll's 1 s default failed the browser journey on a loaded runner the same way, so
 // every config sets expect.poll.timeout too, and no expect.poll call passes a shorter one.
 // `pnpm check` runs this through scripts/check-boundaries.mjs.
+
 import assert from "node:assert/strict";
 import ts from "typescript";
+import { parseSource } from "./boundary-run.mjs";
 import { sourceFiles } from "./check-browser-tests.mjs";
 
 const FLOOR = 30_000;
@@ -70,7 +72,7 @@ function fold(node, constants) {
 export function testTimeoutProblems(files) {
   const problems = [];
   for (const [file, source] of files) {
-    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+    const tree = parseSource(file, source);
     const report = (node, problem) =>
       problems.push(
         `${file}:${tree.getLineAndCharacterOfPosition(node.getStart()).line + 1}: ${problem}; ${RULE}`,

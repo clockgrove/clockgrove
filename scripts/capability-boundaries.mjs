@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { parseSource } from "./boundary-run.mjs";
 
 const inward = new Set([
   "@clockgrove/contracts",
@@ -9,7 +10,7 @@ const inward = new Set([
 
 /** Inspect all TS module references, including erased type-only references. */
 export function assertCapabilitySourceNeutral(source, location) {
-  const file = ts.createSourceFile(location, source, ts.ScriptTarget.Latest, true);
+  const file = parseSource(location, source);
   function visit(node) {
     let module;
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) module = node.moduleSpecifier;

@@ -3,9 +3,9 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { cruise } from "dependency-cruiser";
 import ts from "typescript";
 import { forbidden } from "../dependency-cruiser.config.mjs";
+import { scanDependencies as cruise, parseSource } from "./boundary-run.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dependencyFields = [
@@ -85,7 +85,7 @@ export function worldNameProblems(file, source, config) {
 
 export function worldImportProblems(file, source, config, worldPackages = new Set()) {
   const problems = [];
-  const ast = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const ast = parseSource(file, source);
   function visit(node) {
     if (ts.isStringLiteralLike(node)) {
       const value = node.text;

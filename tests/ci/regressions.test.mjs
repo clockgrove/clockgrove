@@ -133,6 +133,7 @@ it("npm build stages a new world pin for a deploy-only change and none for docs"
     for (const name of [
       "scripts/ci/npm-release.mjs",
       "scripts/ci/deploy-digest.mjs",
+      "scripts/boundary-run.mjs",
       "scripts/contract-drift.mjs",
       "scripts/feature-lists.mjs",
       "scripts/check-test-budget.mjs",

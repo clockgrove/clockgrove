@@ -1,0 +1,17 @@
+schema_version: "1.0"
+name: picture
+tags: [loading]
+runs: 1
+execution:
+  prompt: >-
+    Can we turn this picture of a courtyard into a place I can explore with the arrow keys?
+  max_turns: 3
+  timeout_seconds: 120
+  allowed_tools: [Skill]
+graders:
+  - name: make-a-world
+    type: tool_used
+    tool: Skill
+    input_match: make-a-world
+    arm: both
+    min: 1

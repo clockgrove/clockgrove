@@ -6,6 +6,7 @@
 // skill, a wave plan) is in no hash; a package that reads another package outside its dependencies
 // declares it as an input. Turbo's own hash is the negative control: changing a file a test reads
 // must change that test's hash, and changing a file no task reads must change none.
+
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
@@ -13,6 +14,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { parseSource } from "./boundary-run.mjs";
 
 const posix = path.posix;
 const PACKAGE_TREE = /^(packages|apps)\/[^/]+/u;
@@ -118,7 +120,7 @@ function literals(file, text) {
     visit(source, false);
     return found;
   }
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
+  const source = parseSource(file, text, false);
   const found = [];
   const visit = (node) => {
     if (
@@ -159,8 +161,8 @@ function candidates(file, literal) {
 }
 
 /** The include and exclude globs a package's vitest.config.ts names as string literals. */
-function vitestGlobs(text) {
-  const source = ts.createSourceFile("vitest.config.ts", text, ts.ScriptTarget.Latest, false);
+function vitestGlobs(file, text) {
+  const source = parseSource(file, text, false);
   const globs = { include: [], exclude: [] };
   const visit = (node) => {
     if (
@@ -212,7 +214,7 @@ async function survey(root) {
   for (const directory of packages.keys()) {
     const configFile = `${directory}/vitest.config.ts`;
     const globs = all.includes(configFile)
-      ? vitestGlobs(await readFile(path.join(root, configFile), "utf8"))
+      ? vitestGlobs(configFile, await readFile(path.join(root, configFile), "utf8"))
       : { include: [], exclude: [] };
     const resolve = (glob) => posix.normalize(posix.join(directory, glob));
     for (const file of all) {

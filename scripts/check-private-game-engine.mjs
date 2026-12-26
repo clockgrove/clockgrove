@@ -13,11 +13,13 @@
 //
 //   node scripts/check-private-game-engine.mjs [root]            checks (`pnpm check` runs it)
 //   node scripts/check-private-game-engine.mjs [root] --shrink   drops what is gone from the list
+
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { parseSource } from "./boundary-run.mjs";
 import { baseCommit, git } from "./check-test-budget.mjs";
 import { textsAt } from "./contract-drift.mjs";
 
@@ -79,7 +81,7 @@ const STORED = [
   [`${HOST}private-game-news.ts`, "NewsAgreement"],
 ];
 
-const treeOf = (file, text) => ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+const treeOf = (file, text) => parseSource(file, text);
 
 /** Where `file` imports `from`: a path, the simulator's index, or nothing for another package. */
 function targetOf(file, from) {
@@ -555,10 +557,8 @@ function declared(files, engine) {
 }
 
 /** The names a file gives its own types and functions. */
-const typesOf = (text) =>
-  ts
-    .createSourceFile("types.ts", text, ts.ScriptTarget.Latest, true)
-    .statements.flatMap((statement) => statement.name?.text ?? []);
+const typesOf = (file, text) =>
+  treeOf(file, text).statements.flatMap((statement) => statement.name?.text ?? []);
 
 /** Each column of the tables a file's SQL creates or alters, as SQLite itself reads it. */
 function columns(tree) {
@@ -679,8 +679,8 @@ export async function privateGameEngineProblems(root) {
   const recorded = before.has(LIST) ? JSON.parse(before.get(LIST)) : list;
   // A type that went is a deletion, unless the file declares a new one that may be it renamed.
   const renamed = gone.flatMap(([file, name]) => {
-    const old = new Set(before.has(file) ? typesOf(before.get(file)) : []);
-    const fresh = typesOf(files.get(file)).filter((type) => !old.has(type));
+    const old = new Set(before.has(file) ? typesOf(file, before.get(file)) : []);
+    const fresh = typesOf(file, files.get(file)).filter((type) => !old.has(type));
     return fresh.length ? [[file, name, fresh]] : [];
   });
   const problems = [

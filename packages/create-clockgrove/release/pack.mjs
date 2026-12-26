@@ -76,7 +76,11 @@ try {
     path.join(directory, "src/assetgrove-init.mjs"),
     path.join(stage, "bin/assetgrove-init.mjs"),
   );
-  await cp(path.join(directory, "plugin"), path.join(stage, "plugin"), { recursive: true });
+  const plugin = path.join(directory, "plugin");
+  await cp(plugin, path.join(stage, "plugin"), {
+    recursive: true,
+    filter: (source) => source !== path.join(plugin, "evals"),
+  });
   await copyFile(
     path.join(directory, "src/install-skill.mjs"),
     path.join(stage, "bin/install-skill.mjs"),

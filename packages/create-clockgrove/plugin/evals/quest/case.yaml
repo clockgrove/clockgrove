@@ -1,0 +1,17 @@
+schema_version: "1.0"
+name: quest
+tags: [loading]
+runs: 1
+execution:
+  prompt: >-
+    In my Clockgrove village, have the baker ask me to find a missing bell. Add that as the first quest.
+  max_turns: 3
+  timeout_seconds: 120
+  allowed_tools: [Skill]
+graders:
+  - name: make-a-world
+    type: tool_used
+    tool: Skill
+    input_match: make-a-world
+    arm: both
+    min: 1

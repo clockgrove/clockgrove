@@ -1,0 +1,18 @@
+schema_version: "1.0"
+name: poster
+tags: [loading]
+runs: 1
+execution:
+  prompt: >-
+    Design a launch poster for my Clockgrove village game using the same dusk palette as the screenshot.
+  max_turns: 3
+  timeout_seconds: 120
+  allowed_tools: [Skill]
+graders:
+  - name: make-a-world
+    type: tool_used
+    tool: Skill
+    input_match: make-a-world
+    arm: both
+    min: 0
+    max: 0

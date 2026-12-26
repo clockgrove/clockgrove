@@ -4,6 +4,7 @@ import { appendFile, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseSource } from "./boundary-run.mjs";
 
 const require = createRequire(import.meta.url);
 let compiler;
@@ -88,9 +89,16 @@ function syntaxObservation(source, location, match, rule) {
     return false;
   }
   const ts = compiler;
-  // Parent links only for rule 7, whose catalog check reads a node's parent. Building them for a
+  // Outside a shared run, parent links only for rule 7, whose catalog check reads a node's parent. Building them for a
   // whole bundled Worker to classify one rule 8 assignment took about 40% of its parse.
-  const file = ts.createSourceFile(location, source, ts.ScriptTarget.Latest, rule === 7);
+  // Git labels have no recognized extension and historically parse as TS.
+  const name = location.replace(/ \((?:committed tree|index)\)$/u, "");
+  const file = parseSource(
+    name,
+    source,
+    rule === 7,
+    name === location ? undefined : ts.ScriptKind.TS,
+  );
   if (file.parseDiagnostics.length) return false;
   const start = match.index + match[0].search(/\S/u);
   let containing = file;
