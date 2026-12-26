@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 11.5
+// test-seconds: 24
 // test-claim: Composes exact human approvals with real actor waits, single dispatch, revocation and
 //   operator safe retries
 // test-reason: Measured 11.5 s locally, over or within reach of tier 0's 15 s on CI's slower

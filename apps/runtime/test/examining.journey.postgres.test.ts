@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 58
+// test-seconds: 33.3
 // test-claim: Looking closely tells the same plain facts of a thing in a town and in a private world
 //  of its pack, by sense, know-how and state alone, and whoever sees the player sees them look.
 // test-reason: One answer crosses the pack's installed facts, two worlds' databases and the guest's tools.

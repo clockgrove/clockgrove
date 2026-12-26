@@ -452,7 +452,9 @@ export default {
     const response = await worker.fetch(request, env);
     // No cron takes the deployed snapshots here, so an advance that may leave thousands of events
     // takes those now due. Without one, each later read of the past replays the world from birth.
+    // A browser's preflight of the route is answered with no body.
     if (
+      request.method === "POST" &&
       pathname === LOCAL_CLOCK_ADVANCE_ROUTE &&
       response.ok &&
       ((await response.clone().json()) as LocalClockAdvance).complete

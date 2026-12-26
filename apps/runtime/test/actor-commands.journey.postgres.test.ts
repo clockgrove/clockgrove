@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 21
+// test-seconds: 29.5
 // test-claim: An actor can propose only the commands its world declares
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
 //   to main.

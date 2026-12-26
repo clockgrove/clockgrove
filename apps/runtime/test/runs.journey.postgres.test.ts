@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 5.7
+// test-seconds: 8.2
 // test-claim: Every Talk attempt gets one durable disposition an inspector can walk from turn to
 //   consequence
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

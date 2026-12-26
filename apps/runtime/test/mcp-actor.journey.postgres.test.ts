@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 5.2
+// test-seconds: 5.9
 // test-claim: Canonical MCP admission is refreshed before an actor uses it, and no remote tool
 //   executes
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

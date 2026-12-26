@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 6.3
+// test-seconds: 8
 // test-claim: Trusted-issuer tokens reach the public MCP application APIs only within current
 //   isolation
 // test-reason: Measured 9.8 s locally, over or within reach of tier 0's 15 s on CI's slower

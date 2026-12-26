@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 22.3
+// test-seconds: 20
 // test-claim: Causal and heartbeat wakes coalesce, no-ops are suppressed, budgets defer and an
 //   alarm turn recovers
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

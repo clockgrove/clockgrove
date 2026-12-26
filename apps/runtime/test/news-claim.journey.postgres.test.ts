@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 16
+// test-seconds: 18.4
 // test-claim: A guest away from a place they claimed gets one signal that its claim is about to lapse, in their morning, though nothing else happens there. A change of the clock's speed makes the warning neither older nor newer, and a lost signal is not sent again once the claim is over: the next claim due is told of once, under an id of its own.
 // test-reason: The claim is world state, its warning comes from the world's clock alone, and the cron's database query must still find the member.
 
