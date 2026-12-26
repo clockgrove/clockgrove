@@ -17,6 +17,7 @@ import {
 } from "@clockgrove/kernel";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, type VisitorAct, withPerceptions } from "./act.js";
+import { beforeDamage } from "./damage.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY } from "./events.js";
 import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
 
@@ -351,7 +352,8 @@ export function perceiveDeeds(
 /** What a recorded move or change of amounts did, seen by those with the light to see them. */
 export function recoverActs(event: RecordedVisitorEvent): PerceiveRecorded | undefined {
   const acts = event.payload as RecordedActs;
-  const { action, fact } = event.payload as {
+  const { action, fact, prior } = event.payload as {
+    readonly prior?: readonly unknown[];
     /** What a move moved. */
     readonly action?: { readonly objectId: string };
     readonly fact?: VisitorAmountFact;
@@ -375,6 +377,8 @@ export function recoverActs(event: RecordedVisitorEvent): PerceiveRecorded | und
         ? change.payload.made.objectId
         : action?.objectId;
   return (state, policy, options) => {
+    // The owner can see the return even when the thing breaks on impact.
+    if (prior) state = beforeDamage(state, { prior });
     const spaceId = state.entities.find(({ objectId }) => objectId === targetId)?.spaceId;
     if (targetId === undefined || spaceId === undefined) return undefined;
     const type: typeof VISITOR_COMMONS | typeof VISITOR_MOBILITY =

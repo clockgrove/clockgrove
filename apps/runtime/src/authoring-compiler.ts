@@ -53,6 +53,7 @@ const SHOWN = [
   "processes",
   "promises",
   "structuralRelationships",
+  "structure",
   "successorPolicy",
   "surfaces",
   "trades",

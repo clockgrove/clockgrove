@@ -52,26 +52,25 @@ export function commandPerceptions(
 ): WorldCommandPerceptions {
   try {
     const options = { seekingFood: declared.relationships?.relationships === true };
-    const folded =
-      events[0] && familiesRecording(events[0].type).length > 0
-        ? perceivePage(
-            before,
-            physicalSources(events.map((draft) => ({ ...draft, commandId }))),
-            declared.policy,
-            options,
-          )
-        : perceiveWorldCognition(
-            before,
-            events.map((draft) => ({
-              eventId: draft.eventId,
-              commandId,
-              kernelEvent: decodeCanonicalNode(
-                (draft.payload as { kernelEvent: never }).kernelEvent,
-              ) as never,
-            })),
-            declared.policy,
-            options,
-          );
+    const folded = events.some((event) => familiesRecording(event.type).length > 0)
+      ? perceivePage(
+          before,
+          physicalSources(events.map((draft) => ({ ...draft, commandId }))),
+          declared.policy,
+          options,
+        )
+      : perceiveWorldCognition(
+          before,
+          events.map((draft) => ({
+            eventId: draft.eventId,
+            commandId,
+            kernelEvent: decodeCanonicalNode(
+              (draft.payload as { kernelEvent: never }).kernelEvent,
+            ) as never,
+          })),
+          declared.policy,
+          options,
+        );
     if (folded.state.revision !== after.revision) return declared;
     return {
       ...declared,

@@ -185,13 +185,15 @@ export function runVisit(
       worldMembershipId: standing?.visitor.worldMembershipId ?? inputs.worldMembershipId!,
     };
     const context = { behavior: behavior.policy, state, senses, spaceId, shared, actor };
-    let policy = installed.policy;
+    let policy: VisitorAct["policy"] & Pick<InstalledVisitorPolicy, "facts"> = installed.facts
+      ? { ...installed.policy, facts: installed.facts }
+      : installed.policy;
     for (const apply of policies) policy = apply(policy, context);
     return {
       request,
       locked,
       behavior,
-      installed: { ...installed, policy },
+      installed: { ...installed, policy, ...(policy.facts && { facts: policy.facts }) },
       policy,
       state,
       current: { state, possessions: locked.holdings?.possessions ?? [] },
@@ -202,6 +204,7 @@ export function runVisit(
       commandId,
       attribution,
       eventId: controlEventId(request, standing?.offset),
+      eventAt: (index) => controlEventId(request, (standing?.offset ?? 0) + index),
       referee,
       ...(accountEvidence && !standing && { accountEvidence }),
       perception,

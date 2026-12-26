@@ -36,8 +36,10 @@ export interface VisitorReceipt {
   readonly stateHash: string;
   /** What a character asked to act answered; a no is a refusal with code `declined`. */
   readonly answer?: VisitorAnswer;
-  /** What looking closely at a thing told. */
+  /** The thing fell as the visitor tried to brace the passage. */
+  readonly fallen?: true;
   readonly fastening?: "fastened" | "open" | "held" | "forced";
+  /** What looking closely at a thing told. */
   readonly examined?: VisitorExamined;
 }
 
@@ -246,6 +248,7 @@ export function decodeVisitorCommandResult(
       complete: value.complete,
       eventCount: nonNegativeInteger(value.eventCount, "eventCount"),
       stateHash: string(value.stateHash, "stateHash"),
+      ...(value.fallen === true && { fallen: true }),
       ...((value.fastening === "fastened" ||
         value.fastening === "open" ||
         value.fastening === "held" ||

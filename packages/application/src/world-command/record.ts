@@ -31,7 +31,8 @@ import { encodePartitionState, scheduleChanges } from "../partition-state.js";
 import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { followed } from "../visitor/causing.js";
-import { VISITOR_HOLDING, VISITOR_MOBILITY } from "../visitor/events.js";
+import type { DamageNotice } from "../visitor/damage.js";
+import { VISITOR_HOLDING, VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
 import type { Movement, PutDown } from "../visitor/mobility.js";
 import { type PursuitAct, pursuitEvents } from "../visitor/pursuit.js";
 import { recordsFacts, recordVisitorFacts } from "../visitor/registered.js";
@@ -70,6 +71,7 @@ export interface ControlRecord {
   readonly simulationTime?: SimTimeMs;
   /** What moved with the act, as its own event. */
   readonly movement?: Movement;
+  readonly notices?: readonly DamageNotice[];
   readonly sound?: import("@clockgrove/kernel").HeardVisitorSound & {
     kind: "noise";
     forcing: true;
@@ -168,6 +170,24 @@ export function appendControl(
     )
       for (const bearer of event.payload.bearers)
         if (bearer.kind === "persona") jointPersonas.add(bearer.personaId);
+  }
+  for (const notice of record.notices ?? []) {
+    const payload = {
+      notice,
+      targetId: notice.change.objectId,
+      spaceId: notice.change.spaceId,
+      use: notice.change.how,
+    };
+    events.push({
+      ...envelope,
+      schemaVersion: 2,
+      eventId: nextEventId(),
+      type: VISITOR_USE,
+      causationId: decodeOpaqueId(notice.change.cause, "CausationId"),
+      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+      payloadHash: computePayloadHash(payload),
+      payload,
+    });
   }
   // Replay must restore the body before a move. Allocate the marker last so the act
   // keeps its original event ids, including the cause cited by later order steps.

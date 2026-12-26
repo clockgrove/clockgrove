@@ -54,6 +54,8 @@ export interface VisitorAct {
   readonly attribution: AttributionEnvelope;
   /** The id of the act's first event. */
   readonly eventId: EventId;
+  /** The id of the act's event at `index`, in the order the act is recorded. */
+  eventAt(index: number): EventId;
   readonly accountEvidence?: WorldCommandPorts["accountEvidence"];
   readonly referee: WorldCommandPorts["referee"];
   readonly perception: ActPerception | undefined;
