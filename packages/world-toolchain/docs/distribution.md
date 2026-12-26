@@ -47,8 +47,9 @@ movable objects, in breadth-first order. Time, joint play, points and endings fo
 commands. Other acts are outside the verdict. Roles and event-start games are unsupported.
 Both commands refuse packs with rules (`UNSUPPORTED_RULES`) because they cannot run the
 post-commit rule pass. If any game declares [turns](../../domain/docs/game-turns.md),
-both commands stop before play with `INCOMPLETE` and `stopped: "unsupported-turns"` because
-world commands do not yet enforce turns.
+both commands stop before play, even if you selected a different game. World commands do
+not yet enforce turns. The `INCOMPLETE` refusal names the game and the result contains only
+`{ "complete": false, "stopped": "unsupported-turns" }`.
 
 A win means at least one player wins. The result includes the shortest winning `walkthrough`,
 a losing or stranded route in `loss` (with `lostEnding` when terminal), and winning endings never reached in `unreachable`.

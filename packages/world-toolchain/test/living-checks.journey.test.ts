@@ -422,10 +422,14 @@ it("checks and replays the lighthouse through both engines, including losses, cu
   for (const reply of [check(), replay(together)]) {
     expect(reply).toMatchObject({
       status: "failed",
-      refusal: { code: "INCOMPLETE", message: "Turns were not enforced for game race." },
-      result: { complete: false, stopped: "unsupported-turns" },
+      exitCode: 1,
+      refusal: {
+        code: "INCOMPLETE",
+        path: "game",
+        message: "Turns were not enforced for game race.",
+      },
     });
-    expect(reply.result).not.toHaveProperty("unreachable");
+    expect(reply.result).toEqual({ complete: false, stopped: "unsupported-turns" });
   }
   await pack(1, "visible");
   expect(replay(hammer)).toMatchObject({ status: "ok", result: { ending: "light" } });
