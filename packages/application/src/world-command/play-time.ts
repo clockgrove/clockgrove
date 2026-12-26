@@ -43,7 +43,9 @@ function withClock(
   const changed: JournalEventDraft = {
     ...route,
     schemaVersion: 2,
-    eventId: decodeOpaqueId(`${command.commandId}:event:${append.events.length}`, "EventId"),
+    // A command has one such event. A number would tell its player how many private events, such as
+    // who heard the act or went after them, stand before it.
+    eventId: decodeOpaqueId(`${command.commandId}:event:clock`, "EventId"),
     type: CLOCK_POLICY_CHANGED,
     simulationTime,
     correlationId: command.context.correlationId,

@@ -542,6 +542,24 @@ it("judges a follower's step by who may notice it, and by the step itself", asyn
   expect(await follow(PERCEPTION)).toEqual([...steps, ["pursuit.found", "act-6:event:1"]]);
 });
 
+it("numbers a timed act's events alike whether or not anyone goes after its player", async () => {
+  const ids = async (edit: (policy: Policy) => object) => {
+    const world = await living(edit, CARRIED);
+    await world.join("bo");
+    const { append } = await world.act(
+      "bo",
+      "visitor.move",
+      { exit: "north" },
+      playClock(world.now()),
+    );
+    const hunted = append.events.filter(({ type }) => type.startsWith("pursuit."));
+    const rest = append.events.filter((event) => !hunted.includes(event));
+    return { hunted: hunted.length, ids: rest.map(({ eventId }) => eventId) };
+  };
+  const { ids: alone } = await ids(lifting);
+  expect(await ids(pursued)).toEqual({ hunted: 1, ids: alone });
+});
+
 it("lets a pursuer go after others once another player takes whom it found out of play", async () => {
   const edit = (policy: Policy) => ({ ...pursued(policy), steppedOutBody: "out" });
   const world = await living(edit, CARRIED);

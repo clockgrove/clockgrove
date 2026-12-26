@@ -2131,6 +2131,13 @@ function withoutLead<Transition extends { readonly condition?: UseCondition }>({
   return { ...transition, ...(Object.keys(seen).length > 0 && { condition: seen }) };
 }
 
+/** The numbers left out between an act's events would say how many private ones stand there. */
+const withoutPlace = ({
+  streamSequence: _stream,
+  partitionSequence: _partition,
+  ...event
+}: WorldCommandResult["events"][number]) => event;
+
 function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["command"]) {
   if (result.value.status === "denied")
     return { ...result, value: { ...result.value, reason: VISITOR_DENIED } };
@@ -2192,7 +2199,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
   });
   if (result.value.status === "committed" && result.value.refereeTargetId) {
     const { refereeTargetId: _target, ...value } = result.value;
-    return { ...result, value, events };
+    return { ...result, value, events: events.map(withoutPlace) };
   }
-  return { ...result, events };
+  return { ...result, events: events.map(withoutPlace) };
 }
