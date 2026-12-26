@@ -12,6 +12,7 @@ import {
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { PERSON, privateWorld, startPrivateWorld } from "./private-world-fixture.js";
+import { testPlayerCaller } from "./trusted-context.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
@@ -52,6 +53,7 @@ it("freezes voluntary moderated game writings at birth", async ({ onTestFinished
       `UPDATE clockgrove_birth.world_start_rules SET worlds_per_person=4 WHERE tenant_id='${tenantId}'`,
     );
     const moderator = {
+      ...testPlayerCaller,
       tenantId: decodeOpaqueId(tenantId, "TenantId"),
       principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
       privacyCeiling: decodePrivacyCeiling({
