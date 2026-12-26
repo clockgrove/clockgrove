@@ -358,7 +358,7 @@ export function draftOf(
   }
   return {
     schemaVersion: 2,
-    eventId: controlEventId(request,index),
+    eventId: controlEventId(request, index),
     type: event.type,
     ...route,
     simulationTime: event.simulationTime,

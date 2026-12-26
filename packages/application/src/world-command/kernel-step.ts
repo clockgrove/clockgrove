@@ -545,11 +545,14 @@ export function runKernel(
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
   const elapsed =
-    playerClock && result.events.length && result.events.at(-1)!.simulationTime > basis.current().simulationTime
+    playerClock &&
+    result.events.length &&
+    result.events.at(-1)!.simulationTime > basis.current().simulationTime
       ? settlePlayerClock(basis.state(), result.events, behavior.policy, request)
       : undefined;
   // Retain the kernel's own rows for everything outside the visitor clock.
-  const settledState = elapsed && createWorldState({...world?.state ?? result.state, visitors:elapsed.visitors});
+  const settledState =
+    elapsed && createWorldState({ ...(world?.state ?? result.state), visitors: elapsed.visitors });
   if (settledState && world) world.adopt(settledState);
   const recorded = elapsed?.events ?? result.events;
   const events = recorded.map((event, index) =>

@@ -65,7 +65,7 @@ function world(enabled: boolean, hot: boolean) {
     await executeWorldCommand(
       {
         ...request,
-        ...(runAt !== undefined && {runAt}),
+        ...(runAt !== undefined && { runAt }),
         ...(joining && {
           authorization: { ...request.authorization, ...person },
           authorityDecision: {
@@ -95,16 +95,21 @@ function world(enabled: boolean, hot: boolean) {
         ...(joining && { visitors: { policy, contentHash: behavior.contentHash } }),
         journal: {
           executeWorldCommand: async (_: unknown, step: WorldCommandStep) => {
-            try {append = step({
-              document,
-              ...(hot && { live }),
-              revision,
-              schedules: [],
-              coveredHeadSequence: head(),
-              packContentHash: behavior.contentHash,
-              holdings: { possessions: [], presentPersonas: [] },
-              visitorAnchor: null,
-            } as never);} catch (error){ if(hot)live.settle(false); throw error;}
+            try {
+              append = step({
+                document,
+                ...(hot && { live }),
+                revision,
+                schedules: [],
+                coveredHeadSequence: head(),
+                packContentHash: behavior.contentHash,
+                holdings: { possessions: [], presentPersonas: [] },
+                visitorAnchor: null,
+              } as never);
+            } catch (error) {
+              if (hot) live.settle(false);
+              throw error;
+            }
             return { value: append.stableResult, events: [], projectionDelta: null };
           },
         },
@@ -140,7 +145,7 @@ it("settles resident boundaries and records the event causing illness", async ()
       healthRemainder: 500n,
     });
     // Even a millisecond without scheduled work needs a recorded boundary.
-    await expect(run(undefined,1334n)).rejects.toBeInstanceOf(WorldTimeWorkPendingError);
+    await expect(run(undefined, 1334n)).rejects.toBeInstanceOf(WorldTimeWorkPendingError);
     const { needs, events } = await run(12000n);
     expect(needs).toMatchObject({ integratedAt: 12000n, wetness: 6000, health: 0 });
     expect(events.map((e) => e.eventId)).toContain(needs!.illness);
