@@ -40,6 +40,7 @@ import {
   characterHolder,
   fixedPoint,
   type Holder,
+  heldToHeat,
   visitorKey,
   type WorldBehaviorPolicy,
   type WorldState,
@@ -201,8 +202,7 @@ const captions: Record<SceneCueKind, string> = {
 
 const elementDescriptions = {
   firelight: "Flames cast a flickering light.",
-  smoke: "Smoke rises.",
-  "smoke-smell": "You smell smoke.",
+  smoke: "You smell smoke.",
   crackling: "You hear fire crackling.",
   floodwater: "Water covers the ground.",
   splashing: "You hear water splashing.",
@@ -1019,6 +1019,44 @@ export async function readScenePerceptions(
       });
       continue;
     }
+    const contact =
+      kernelEvent?.type === "elements.changed"
+        ? kernelEvent.payload.changes
+        : event.type === VISITOR_COMMONS
+          ? heldToHeat(event.payload)
+          : undefined;
+    if (contact !== undefined) {
+      const impression = elementImpressions(at, policy, contact, {
+        map: visitors,
+        observerId,
+        spaceId,
+        senses: await bodySensesOf(),
+        dark: !!dark,
+      }).get(observerId);
+      if (!impression) continue;
+      const { modality, detailLevel, reasonCode, cues } = impression;
+      await emit(event.partitionSequence, event, modality, {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        modality,
+        simulationTime: event.simulationTime,
+        spaceId,
+        resolverVersion: RESOLVER_VERSION,
+        reasonCode,
+        detailLevel,
+        description:
+          detailLevel === "full"
+            ? cues.map((cue) => elementDescriptions[cue]).join(" ")
+            : describePerception(visitors, {
+                type: event.type,
+                modality,
+                spaceId,
+                detailLevel,
+              }),
+      });
+      continue;
+    }
     if (event.type === VISITOR_COMMONS) {
       // An ending is told aloud where its game was played; its own players hear it like anyone there.
       const ending = gameEndingOf(event.payload);
@@ -1381,37 +1419,6 @@ export async function readScenePerceptions(
         detailLevel: "full",
         description: `Nobody tended ${name}, and the claim on it has lapsed.`,
         ...(targetId === undefined ? {} : { targetId }),
-      });
-      continue;
-    }
-    if (kernelEvent?.type === "elements.changed") {
-      const impression = elementImpressions(at, policy, kernelEvent.payload.changes, {
-        observerId,
-        spaceId,
-        senses: await bodySensesOf(),
-        dark: !!dark,
-      }).get(observerId);
-      if (!impression) continue;
-      const { modality, detailLevel, reasonCode, cues } = impression;
-      await emit(event.partitionSequence, event, modality, {
-        protocolVersion: 1,
-        type: "perception",
-        cursor: position(event.partitionSequence),
-        modality,
-        simulationTime: kernelEvent.simulationTime,
-        spaceId,
-        resolverVersion: RESOLVER_VERSION,
-        reasonCode,
-        detailLevel,
-        description:
-          detailLevel === "full"
-            ? cues.map((cue) => elementDescriptions[cue]).join(" ")
-            : describePerception(visitors, {
-                type: kernelEvent.type,
-                modality,
-                spaceId,
-                detailLevel,
-              }),
       });
       continue;
     }

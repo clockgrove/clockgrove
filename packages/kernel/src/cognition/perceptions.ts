@@ -11,6 +11,7 @@ import {
   type PerceptionRecordedPayload,
 } from "@clockgrove/contracts";
 import {
+  type ElementChange,
   entityIsActive,
   type OwnershipPolicy,
   replayWorldEvents,
@@ -460,28 +461,17 @@ export function perceiveWorldEvent(
   const formed: PerceivedEpisode[] = [];
   const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
   if (lapsed?.type === "elements.changed") {
-    const impressions = elementImpressions(state, policy, lapsed.payload.changes);
-    for (const observerId of [...impressions.keys()].sort(compareText)) {
-      if (!declared.has(observerId)) continue;
-      const { spaceId, reasonCode, modality, detailLevel, cues } = impressions.get(observerId)!;
-      const draft = perceptionDraft({
-        source: {
-          eventId: source.eventId,
-          type: lapsed.type,
-          simulationTime: lapsed.simulationTime,
-        },
-        reason: { observerId, code: reasonCode, detailLevel },
-        modality,
-        resolverVersion: RESOLVER_VERSION,
-        revision: state.revision,
-        policyVersion: policy.policyVersion,
-        perceived: { spaceId, regionIds: [], actorId: null, targetId: null, elementCues: cues },
-      });
-      perceptions.push({ commandId: source.commandId, draft });
-      const episode = formEpisode(draft);
-      if (episode) formed.push({ commandId: source.commandId, draft: episode });
-    }
-    return { perceptions, episodes: formed };
+    return perceiveElements(
+      state,
+      {
+        eventId: source.eventId,
+        commandId: source.commandId,
+        type: lapsed.type,
+        contact: lapsed.payload.changes,
+      },
+      policy,
+      declared,
+    );
   }
   if (lapsed?.type === "lift.carried" && before !== undefined) {
     // What several carry out is seen from the room it leaves too, as the same act: where all stood
@@ -611,6 +601,45 @@ export function perceiveWorldEvent(
       });
   }
   return result;
+}
+
+/** A material contact or the world's next exposure, under the actual journal event id. */
+// package-export
+export function perceiveElements(
+  state: WorldState,
+  source: {
+    readonly type: string;
+    readonly eventId: string;
+    readonly commandId: string;
+    readonly contact: string | readonly ElementChange[];
+  },
+  policy: WorldPerceptionPolicy,
+  declared: ReadonlySet<string> = new Set(policy.actors),
+) {
+  const perceptions: RecordedPerception[] = [];
+  const formed: RecordedPerception[] = [];
+  const impressions = elementImpressions(state, policy, source.contact);
+  for (const observerId of [...impressions.keys()].sort(compareText)) {
+    if (!declared.has(observerId)) continue;
+    const { spaceId, reasonCode, modality, detailLevel, cues } = impressions.get(observerId)!;
+    const draft = perceptionDraft({
+      source: {
+        eventId: source.eventId,
+        type: source.type,
+        simulationTime: state.simulationTime,
+      },
+      reason: { observerId, code: reasonCode, detailLevel },
+      modality,
+      resolverVersion: RESOLVER_VERSION,
+      revision: state.revision,
+      policyVersion: policy.policyVersion,
+      perceived: { spaceId, regionIds: [], actorId: null, targetId: null, elementCues: cues },
+    });
+    perceptions.push({ commandId: source.commandId, draft });
+    const episode = formEpisode(draft);
+    if (episode) formed.push({ commandId: source.commandId, draft: episode });
+  }
+  return { perceptions, episodes: formed };
 }
 
 /** One observer of a visitor's words or sound, with how it took them in and why it was there. */

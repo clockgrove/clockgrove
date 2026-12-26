@@ -118,3 +118,9 @@ export type VisitorElementFact = z.infer<typeof elementFact>;
 export function parseVisitorElementFact(value: unknown): VisitorElementFact | undefined {
   return elementFact.safeParse(value).data;
 }
+
+/** The one possible new flame in a recorded contact. Its resulting heat decides. */
+export function heldToHeat(payload: unknown): string | undefined {
+  const fact = parseVisitorElementFact((payload as { fact?: unknown } | null)?.fact);
+  return fact?.act.kind === "hold" ? fact.act.targetId : undefined;
+}

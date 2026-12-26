@@ -35,6 +35,7 @@ export const elementsLookFamily: LookFamily<"elements"> = {
         const senses = visitorBodySenses(policy);
         const observerId = `scene:${visitor.personaId}`;
         const cues = elementImpressions(state, installedPerceptionPolicy(resources), [], {
+          map: policy,
           observerId,
           spaceId: view.spaceId,
           dark,

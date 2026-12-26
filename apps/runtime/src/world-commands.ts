@@ -1049,6 +1049,7 @@ export class PostgreSqlCommandOwner {
             .flatMap((one) => (one.spaceId === standing.anchor ? [one.personaId] : [])),
         ],
         referenced: [...named, ...glancedThings(standing)],
+        flames: true,
       };
     });
     if (

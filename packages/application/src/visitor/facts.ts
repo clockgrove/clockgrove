@@ -24,11 +24,12 @@ export function recordFact(
   decision:
     | { readonly ok: false; readonly code: string; readonly reason: string }
     | { readonly ok: true; readonly state: WorldState; readonly fact: object },
+  perceive = false,
 ): WorldCommandAppend {
   // The journal records a commons refusal as a policy denial; the caller gets its own code.
   if (!decision.ok) return { ...refused(decision), visitorDenial: "policy-denied" };
   const next = createWorldState({ ...decision.state, revision: act.state.revision + 1n });
-  return act.append(
+  const append = act.append(
     VISITOR_COMMONS,
     {
       revision: next.revision.toString(),
@@ -37,6 +38,7 @@ export function recordFact(
     },
     { changed: next },
   );
+  return perceive ? act.perceiveEvents(next, append) : append;
 }
 
 /**

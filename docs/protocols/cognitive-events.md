@@ -67,7 +67,7 @@ cognition is never broadcast.
 | `resolverVersion` | The resolver version, such as `clockgrove-audience-resolver@3` |
 | `perceived` | Present unless `detailLevel` is `none`: `simulationTime`, `spaceId` and `regionIds`. `full` adds the event's `actorId` and `targetId`; a bystander's omits one in another space. At `reduced`, `recognizedId` names the source of a sound the actor knows. |
 
-At full detail an `elements.changed` perception may also carry `perceived.elementCues`. Each of `firelight`, `smoke`, `smoke-smell`, `crackling`, `floodwater` and `splashing` appears at most once. The primary modality is the first full sense that reached this observer. Reduced observations carry no cues.
+At full detail a perception of a heating contact or `elements.changed` may also carry `perceived.elementCues`. Each of `firelight`, `smoke`, `crackling`, `floodwater` and `splashing` appears at most once. The primary modality is the first full sense that reached this observer. Reduced observations carry no cues.
 
 `decodePerceptionRecorded` refuses malformed bodies as `cognitive-provenance-missing`.
 Sound through one open exit carries reduced detail, the listener's space and no source regions

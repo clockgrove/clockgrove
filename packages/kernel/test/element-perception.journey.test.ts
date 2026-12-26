@@ -85,13 +85,7 @@ it("resolves fire and flood by sense, range and access at the exposure revision"
   });
   expect(records).toEqual([
     ["listener", "elements.changed", "sound", "reduced", place("hall")],
-    [
-      "nose",
-      "elements.changed",
-      "smell",
-      "full",
-      { ...place("zone"), elementCues: ["smoke-smell"] },
-    ],
+    ["nose", "elements.changed", "smell", "full", { ...place("zone"), elementCues: ["smoke"] }],
     [
       "wader",
       "elements.changed",
@@ -104,7 +98,7 @@ it("resolves fire and flood by sense, range and access at the exposure revision"
       "elements.changed",
       "sight",
       "full",
-      { ...place("zone"), elementCues: ["firelight", "smoke", "smoke-smell", "crackling"] },
+      { ...place("zone"), elementCues: ["firelight", "smoke", "crackling"] },
     ],
   ]);
   const map = {
@@ -115,7 +109,7 @@ it("resolves fire and flood by sense, range and access at the exposure revision"
       name: id,
       description: id,
       dark: true,
-      exits: [],
+      exits: id === "hall" ? [{ name: "south", to: "zone" }] : [],
       lights: id === "zone" ? ["hall"] : [],
     })),
   };
@@ -133,6 +127,13 @@ it("resolves fire and flood by sense, range and access at the exposure revision"
   expect(elementImpressions(state, policy, [], visitor).get(visitor.observerId)?.cues).toEqual([
     "crackling",
   ]);
+  const adjacent = { ...visitor, spaceId: "hall", map, senses: ["hearing", "sight"] as const };
+  expect(
+    elementImpressions(state, undefined, "log", adjacent).get(visitor.observerId)?.cues,
+  ).toEqual(["firelight", "crackling"]);
+  expect(elementImpressions(state, undefined, "log", { ...adjacent, spaceId: "marsh" }).size).toBe(
+    0,
+  );
   const wet = createWorldState({
     ...start,
     elements: initialWorldElements(

@@ -201,14 +201,7 @@ export interface PerceivedEvent {
   readonly recognizedId?: string;
 }
 
-const ELEMENT_CUES = [
-  "firelight",
-  "smoke",
-  "smoke-smell",
-  "crackling",
-  "floodwater",
-  "splashing",
-] as const;
+const ELEMENT_CUES = ["firelight", "smoke", "crackling", "floodwater", "splashing"] as const;
 export type ElementCue = (typeof ELEMENT_CUES)[number];
 
 /** The version-2 payload of `PerceptionRecorded`. */

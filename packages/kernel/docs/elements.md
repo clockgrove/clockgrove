@@ -60,8 +60,8 @@ An active, exposed material fire lights its room and the direct neighbours in
 or deep standing water counts as a flooded place even without tracked things.
 Spilling a measure does not change the water level.
 
-At each `elements.changed` boundary the audience resolver checks fire at each
-source pose and water at the room origin. Firelight and visible smoke use sight,
+When a hold ignites fuel and at each `elements.changed` boundary the audience resolver checks fire at each
+source pose and water at the room origin. Firelight uses sight,
 the smell of smoke uses smell, and crackling and splashing use sound. Water is
 visible to visitors in light. A fire consumed during that interval still gives
 a final impression. Sound can cross an open exit at reduced detail. Each sense
@@ -70,4 +70,5 @@ uses its own range, weather, occlusion, attention and access checks.
 Each actor gets at most one perception per event. Only full observations name
 cues. A visitor's look lists current `elementCues` and scene replay describes
 the event through the visitor's available senses. Without a perception policy
-a visitor receives local cues only. No cue names a fuel, its owner or its setter.
+a visitor senses fire through one open way as in the turn game, and hears
+splashing through one open way. No cue names a fuel, its owner or its setter.

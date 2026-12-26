@@ -2,7 +2,9 @@ import type { AudienceInclusionReason, ElementCue } from "@clockgrove/contracts"
 import type { ElementChange, WorldState } from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import { exposed } from "../visitor/light.js";
+import type { VisitorMap } from "../visitor/map.js";
 import type { FactSense } from "../visitor/plain-facts.js";
+import { openRooms } from "../visitor/routes.js";
 import { type DetailLevel, resolveElementAudience } from "./resolver.js";
 
 type Sense = "sight" | "smell" | "sound";
@@ -19,11 +21,12 @@ interface Listener {
   readonly spaceId: string;
   readonly senses: readonly FactSense[];
   readonly dark: boolean;
+  readonly map?: Pick<VisitorMap, "spaces"> | undefined;
 }
 
 const fire = [
-  ["sight", "firelight", "smoke"],
-  ["smell", "smoke-smell"],
+  ["sight", "firelight"],
+  ["smell", "smoke"],
   ["sound", "crackling"],
 ] as const;
 const water = [
@@ -37,7 +40,7 @@ const water = [
 export function elementImpressions(
   state: WorldState,
   policy: WorldPerceptionPolicy | undefined,
-  changes: readonly ElementChange[],
+  source: readonly ElementChange[] | string,
   listener?: Listener,
 ) {
   const result = new Map<string, Impression>();
@@ -64,6 +67,8 @@ export function elementImpressions(
       for (const cue of cues) if (!previous.cues.includes(cue)) previous.cues.push(cue);
     }
   }
+  // Packs without a resolver use the same one open way as the turn game's fire cues.
+  const rooms = !policy && listener?.map ? openRooms(listener.map) : undefined;
   function sense(
     spaceId: string,
     subject: string | undefined,
@@ -73,18 +78,31 @@ export function elementImpressions(
     const soundNeighbors = new Set(exits && Object.hasOwn(exits, spaceId) ? exits[spaceId] : []);
     for (const [modality, ...cues] of signals) {
       if (listener) {
-        if (
-          listener.spaceId !== spaceId &&
-          (modality !== "sound" || !soundNeighbors.has(listener.spaceId))
-        )
-          continue;
+        const remote = listener.spaceId !== spaceId;
+        if (remote) {
+          if (policy) {
+            if (modality !== "sound" || !soundNeighbors.has(listener.spaceId)) continue;
+          } else if (
+            (signals === water && modality !== "sound") ||
+            !rooms?.has(spaceId) ||
+            !rooms.get(listener.spaceId)?.exits.some((exit) => exit.to === spaceId)
+          )
+            continue;
+        }
         if (
           !listener.senses.includes(modality === "sound" ? "hearing" : modality) ||
-          (modality === "sight" && listener.dark)
+          (modality === "sight" && listener.dark && signals === water)
         )
           continue;
         if (!policy) {
-          add(listener.observerId, spaceId, "space-contents", "full", modality, cues);
+          add(
+            listener.observerId,
+            listener.spaceId,
+            remote ? "nearby-peer" : "space-contents",
+            "full",
+            modality,
+            cues,
+          );
           continue;
         }
       }
@@ -111,8 +129,14 @@ export function elementImpressions(
       }
     }
   }
+  if (typeof source === "string") {
+    const heated = state.entities.find((entity) => entity.objectId === source);
+    if (heated && exposed(heated) && elements.things[source]?.heat === "burning")
+      sense(heated.spaceId, source, fire);
+    return result;
+  }
   const consumed = new Set(
-    changes.flatMap((change) => (change.kind === "burned" ? [change.objectId] : [])),
+    source.flatMap((change) => (change.kind === "burned" ? [change.objectId] : [])),
   );
   if (elements.fire)
     for (const entity of state.entities) {
