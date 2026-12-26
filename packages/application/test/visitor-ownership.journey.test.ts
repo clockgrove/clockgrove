@@ -6,7 +6,7 @@
 //   claim, gift, trade and lapse, each recorded with its cause and replayed the same; and in a world of
 //   one player every act comes to what it does where nothing is owned. A character asked to act needs
 //   the yes as its visitor does, keeps what it takes up, and lends a member that names it no say; a
-//   refusal names nothing the visitor cannot see
+//   refusal names nothing the visitor cannot see. Posted stock sells at the agreed price after departure.
 
 import type { ObjectId } from "@clockgrove/contracts";
 import {
@@ -155,10 +155,14 @@ class World {
   readonly journal: { readonly type: string; readonly payload: Record<string, unknown> }[] = [];
   readonly behavior;
 
-  constructor(owned: OwnershipPolicy | undefined) {
+  constructor(
+    owned: OwnershipPolicy | undefined,
+    readonly initial = birth,
+    readonly map = policy,
+  ) {
     this.behavior = packOf(owned);
     this.live = new LivePartition({
-      state: birth,
+      state: this.initial,
       schedules: base.schedules,
       randomState: serializeNamedRandomState(base.randomState),
     });
@@ -174,7 +178,7 @@ class World {
    */
   async act(by: VisitorIdentity | string | null, type: string, payload: object, named?: string) {
     const who = by !== null && typeof by === "object" ? by : undefined;
-    const { live, behavior, state } = this;
+    const { live, behavior, state, map: policy } = this;
     const { revision } = live.head;
     const request = fixtureRequest(partition, `act-${this.journal.length}-${type}`, []);
     const person = { callerKind: "person", authentication: { method: "issuer-token" } };
@@ -272,7 +276,7 @@ class World {
     const { journal } = this;
     const { stateHash } = await replayPartition(
       partition as never,
-      { state: birth, coveredPartitionSequence: 0n },
+      { state: this.initial, coveredPartitionSequence: 0n },
       BigInt(journal.length),
       {
         events: {
@@ -534,4 +538,88 @@ it("asks nobody's yes in a world of one player", async () => {
   const owned = await run(ownership);
   expect(owned.told).toEqual(["", "", "", "", "", "", ""]);
   expect(owned).toEqual(await run(undefined));
+});
+
+it("settles an away stall at the posted price after its owner leaves", async () => {
+  const receiveId = "basket";
+  const world = new World(
+    ownership,
+    createWorldState({
+      ...birth,
+      entities: [
+        ...birth.entities.map((row) =>
+          // Stock and till survive being put down, unlike the town's glassware.
+          row.objectId === "logs" || row.objectId === "coins"
+            ? {
+                ...row,
+                physics: { ...row.physics, material: "oak", breakable: false },
+                ...(row.objectId === "logs" && { resource: { kind: "log", quantity: 2 } }),
+              }
+            : row,
+        ),
+        thing(receiveId, { resource: { kind: "log", quantity: 7 } }),
+      ],
+    } as never),
+    { ...policy, entities: [...policy.entities, item(receiveId)] },
+  );
+  Object.assign(world.behavior.policy, {
+    shops: { schemaVersion: 1, money: "coin", listings: [] },
+  });
+  for (const one of [ada, bob]) expect(await world.act(one, "visitor.join", {})).toBe("");
+  expect(await world.hand(bob, "pickup", receiveId)).toBe("");
+  const consent = (allowed: boolean) =>
+    world.act(KEEPER, "object.allow", {
+      actorId: KEEPER,
+      objectId: "purse",
+      to: persona(bob),
+      allowed,
+    });
+  expect(await consent(true)).toBe("");
+  expect(await world.hand(bob, "pickup", "purse")).toBe("");
+  const post = { stockId: "logs", tillId: "coins", unitPrice: 2 };
+  const buy = { stockId: "logs", purseId: "purse", receiveId, unitPrice: 2 };
+  for (const objectId of ["logs", "coins"]) {
+    expect(await world.hand(ada, "pickup", objectId)).toBe("");
+    expect(await world.say(ada, "own-claim", { objectId })).toBe("");
+    expect(await world.hand(ada, "drop", objectId)).toBe("");
+  }
+  for (const id of ["logs", "coins"]) {
+    expect(world.thing(id)).toMatchObject({ spaceId: den.spaceId });
+    expect(world.thing(id).heldBy).toBeUndefined();
+    expect(world.owner(id)).toEqual(["ada", "claim"]);
+  }
+  expect(await world.say(bob, "stall-post", post)).toContain("stall-unavailable");
+  expect(await world.say(ada, "stall-post", post)).toBe("");
+  expect(await world.say(bob, "stall-withdraw", {})).toContain("stall-unavailable");
+  expect(await world.say(ada, "stall-withdraw", {})).toBe("");
+  expect(world.state.stalls).toBeUndefined();
+  expect(await world.say(ada, "stall-post", { ...post, unitPrice: 1 })).toBe("");
+  expect(await world.say(ada, "stall-post", post)).toBe("");
+  expect(world.state.stalls).toHaveLength(1);
+  expect(await world.act(ada, "visitor.leave", {})).toBe("");
+  const balances = () =>
+    ["logs", receiveId, "coins", "purse"].map((id) => world.thing(id).resource?.quantity);
+  expect(await consent(false)).toBe("");
+  expect(await world.say(bob, "stall-buy", buy)).toContain("stall-unavailable");
+  expect(await consent(true)).toBe("");
+  const before = world.journal.length;
+  expect(await world.say(bob, "stall-buy", { ...buy, unitPrice: 1 })).toContain(
+    "stall-unavailable",
+  );
+  expect(balances()).toEqual([2, 7, 9, 5]);
+  expect(await world.say(bob, "stall-buy", buy)).toBe("");
+  expect(world.journal.slice(before)).toMatchObject([
+    {
+      type: "visitor.commons",
+      payload: {
+        fact: { action: "stall-buy", buyerId: "bob", stall: { personaId: "ada", unitPrice: 2 } },
+      },
+    },
+  ]);
+  expect(balances()).toEqual([1, 8, 11, 3]);
+  expect(await world.say(bob, "stall-buy", buy)).toBe("");
+  expect(world.state.stalls).toBeUndefined();
+  expect(await world.say(bob, "stall-buy", buy)).toContain("stall-unavailable");
+  expect(balances()).toEqual([0, 9, 13, 1]);
+  await world.replays();
 });
