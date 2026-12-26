@@ -10,7 +10,7 @@ import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { refereeWord } from "../private-game-view.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
-import { accepted, parsed, SharedRefusal } from "./accepted.js";
+import { accepted, parsed, requestRefused, SharedRefusal } from "./accepted.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
 import type { GuestLook } from "./family.js";
 import {
@@ -89,11 +89,6 @@ export { SharedRefusal };
 
 /** The body of a refusal, or undefined for any other failure. */
 const refusalOf = (error: unknown) => (error instanceof SharedRefusal ? error.body : undefined);
-
-/** Only these refusals decide the request itself and can be kept as its answer. */
-export function requestRefused(error: unknown): error is SharedRefusal {
-  return error instanceof SharedRefusal && (error.body.status === 400 || error.body.status === 422);
-}
 
 /** The shared space's browser scope, as every runtime visitor route takes it. */
 export function sharedScope(value: unknown): Fields {

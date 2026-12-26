@@ -1,6 +1,7 @@
+import { requestRefused, SharedRefusal } from "./accepted.js";
 import { guestTools } from "./registry.js";
 import { type Fields, KEY_REUSED, message, text } from "./schema.js";
-import { defineSharedTool, requestRefused, SharedRefusal } from "./shared-play.js";
+import { defineSharedTool } from "./shared-play.js";
 
 // Only ordinary player acts. Adding a tool never implicitly makes it callable here.
 const steps = new Map(
