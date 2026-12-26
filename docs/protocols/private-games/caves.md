@@ -1,9 +1,9 @@
 # Caves
 
-A pack declaring `game.cave`, such as [Bellwater](../../../examples/world-packs/bellwater/README.md),
-is played on the same routes as any private game. Each game is its own copy of the cave. A cave
+[Bellwater](../../../examples/world-packs/bellwater/README.md) uses private living play.
+The cave engine fixture declares `game.cave` and is played on the same routes as any private game. Each game is its own copy of the cave. A cave
 whose `game.visitors.maximum` is more than one is played together with the [invitations](../../world-and-play.md#invitation), routes
-and `/mcp` tools of [Play together](play-together.md). Bellwater declares two. The hermit and the
+and `/mcp` tools of [Play together](play-together.md). The fixture declares two. The hermit and the
 tinker act by the pack's fixed choices unless the installation allows live choices.
 
 A cave's answer carries [`light`](answers.md) like any other: `daylight` in a room not marked dark,

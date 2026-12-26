@@ -30,10 +30,17 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
       const replay = async (together: boolean) => {
         const start = await call("play_start");
         expect(start).toMatchObject({ error: false, value: { time: { moves: "play" } } });
-        const { token, invitation, personaId } = start.value;
+        const { token, personaId } = start.value;
         const scope = await guestScope(world.origin, token);
-        const friend = together ? (await call("play_join", { invitation })).value.token : token;
-        if (together) expect(friend).toBeTruthy();
+        let friend = token;
+        if (together) {
+          const { invitation } = (await call("play_invite", { token })).value;
+          expect(invitation).toBeTruthy();
+          const joined = await call("play_join", { invitation });
+          expect(joined.error).toBe(false);
+          friend = joined.value.token;
+          expect(friend).not.toBe(token);
+        }
         const act = async (action: object, who = token) => {
           const reply = await call("play_act", { token: who, action });
           expect(
@@ -124,6 +131,17 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
               ["pearl stone", "chalk stone"].map((name) => expect.objectContaining({ name })),
             ),
           );
+        if (!together) {
+          // “Take the stone” still cannot select either of the two candidates.
+          const ambiguous = await call("play_act", {
+            token,
+            action: { kind: "carry", act: "pickup", thingId: "stone" },
+          });
+          expect(ambiguous.value.outcome).toMatchObject({
+            status: "refused",
+            code: "unknown-target",
+          });
+        }
         await take("bellwater.stone");
         await walk("well", "kiln", "span", "gallery", "ledge", "stairs", "mouth", "hut");
         expect((await games()).ended).toEqual([]);
