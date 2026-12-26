@@ -49,6 +49,7 @@ it("rotates a town table and preserves a private turn across idle expiry and res
             phases: [
               { ...ordered, id: "choose", first: 2, deadlineMs: 172800000, onTimeout: "pass" },
               { ...ordered, id: "quick", deadlineMs: 4000, onTimeout: "advance" },
+              { ...ordered, id: "skip", deadlineMs: 3000, onTimeout: "pass" },
               { ...ordered, id: "last" },
             ],
           },
@@ -98,7 +99,10 @@ it("rotates a town table and preserves a private turn across idle expiry and res
         (await call("shared_notebook", { token })).value.entries.filter(
           (entry: { text: string }) => entry.text === "It is your turn in game-1.",
         );
-      expect(await notices(b.token)).toHaveLength(1);
+      expect(await notices(b.token)).toMatchObject([{ private: true }]);
+      expect((await call("news", { token: b.token })).value.offered).toContainEqual(
+        expect.objectContaining({ kind: "turn" }),
+      );
       expect(await notices(a.token)).toHaveLength(0);
       expect(await notices(watch.token)).toHaveLength(0);
       expect(await take(b.token)).toMatchObject({ status: "committed" });
@@ -110,12 +114,25 @@ it("rotates a town table and preserves a private turn across idle expiry and res
       expect((await game(call, b.token)).turn.id).toBe("quick");
       await expect
         .poll(async () => (await game(call, b.token)).turn.id, { interval: 200 })
+        .toBe("skip");
+      // Read both timeout handoffs from the journal even if a late reader missed a seat.
+      await expect
+        .poll(
+          () =>
+            sql(`SELECT string_agg(payload#>>'{fact,turn,holder,personaId}', ',' ORDER BY partition_sequence)
+        FROM clockgrove.events WHERE payload#>>'{fact,turn,phase}'='skip'`),
+          { interval: 200 },
+        )
+        .toBe(`${a.personaId},${b.personaId}`);
+      await expect
+        .poll(async () => (await game(call, b.token)).turn.id, { interval: 200 })
         .toBe("last");
       expect((await game(call, a.token)).turn).not.toHaveProperty("deadline");
 
       const { token, invitation, world } = (await call("start_world", {})).value;
       const friend = (await call("enter_world", { invitation })).value;
       const before = (await game(call, friend.token)).turn;
+      expect(BigInt(before.deadline)).toBeGreaterThan(BigInt(Date.now()) + 86400000n);
       expect(before).toMatchObject({ player: { you: true }, id: "choose" });
       return { token, worldId: world.worldId, turn: (await game(call, token)).turn };
     });

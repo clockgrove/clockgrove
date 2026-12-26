@@ -1008,7 +1008,7 @@ export async function readScenePerceptions(
     const opening = event.type === VISITOR_COMMONS && turnOpening(event.payload);
     if (opening) {
       if (opening.turn.holder && samePerson(identity, opening.turn.holder))
-        await emit(event.partitionSequence, event, "game", {
+        await emit(event.partitionSequence, event, "turn", {
           protocolVersion: 1,
           type: "perception",
           cursor: position(event.partitionSequence),

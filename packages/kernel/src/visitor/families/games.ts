@@ -401,6 +401,15 @@ export function settleGames(
       score: player.score + (named(player) ? points : 0),
       result: player.status === "gave-up" ? game.givingUp.result : named(player) ? result : others,
     }));
+    // An act can both finish a turn and win. Nobody is up in a game that ended.
+    const index = facts.findIndex(
+      (fact) => fact.action === "game-turn" && fact.gameId === open.gameId && fact.beginsTurn,
+    );
+    const last = facts[index];
+    if (last?.action === "game-turn") {
+      const { beginsTurn: _notice, ...progress } = last;
+      facts[index] = progress;
+    }
     const table =
       ending === ABANDONED ? undefined : tableAfter(game, games, open, players, tableOf);
     const spaces = world.visitors.flatMap((visitor) =>

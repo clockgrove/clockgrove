@@ -209,7 +209,9 @@ export async function* sceneHistory(
 
 export function turnOpening(payload: unknown) {
   if (!payload || typeof payload !== "object" || !("fact" in payload)) return;
-  const fact = gameFactOf(payload.fact);
+  const raw = payload.fact;
+  if (!raw || typeof raw !== "object" || !("beginsTurn" in raw)) return;
+  const fact = gameFactOf(raw);
   return fact?.action === "game-turn" && fact.beginsTurn ? fact : undefined;
 }
 
