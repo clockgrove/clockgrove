@@ -48,7 +48,7 @@ const tower = "beacon.tower";
 // 400 kg: A alone cannot bear it. A rests on posts p1 and p2, either of which bears all of A
 // (380 kg); B rests on p3 alone. So p1 is a redundant post and p3 is the right one.
 type Row = [string, string, string, number, number, string[], string[]];
-const ROWS: Row[] = [
+export const ROWS: Row[] = [
   ...["p1", "p2", "p3", "p4", "p5", "p6"].map((id): Row => [id, "post", hall, 40, 400, [], []]),
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((n): Row => [`h${n}`, "panel", hall, 30, 100, [], []]),
   ["hd1", "door", hall, 20, 100, [], ["h1"]],
