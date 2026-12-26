@@ -88,6 +88,7 @@ interface Want extends Pick<MixPart, "pan" | "direction"> {
   readonly prompt: string;
   readonly name: string;
   readonly role: "bed" | "effect";
+  readonly standing?: true;
   readonly from: number | { readonly line: number };
   readonly until?: number | { readonly line: number };
   readonly distanceM?: number;
@@ -207,6 +208,7 @@ export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly Scri
       key: radio.sounds.get(sound) ?? `heard:${sound}`,
       kind: "ambience",
       prompt: sound,
+      standing: true,
       ...placedSound(sound, text, exit),
       ...(exit === undefined ? {} : { distanceM: AWAY_M }),
       ...(distanceM === undefined ? {} : { distanceM }),
@@ -424,7 +426,7 @@ export function createRadio(deps: RadioDeps): Radio {
       }
       if (sounds === "budget") return unsent("budget");
       const { had } = sounds;
-      if (!script.length && turn.heard.length && had.length !== wants.length)
+      if (!script.length && turn.heard.length && !had.some(({ want }) => want.standing))
         return failed("failed");
       const spoken =
         script.length === 0

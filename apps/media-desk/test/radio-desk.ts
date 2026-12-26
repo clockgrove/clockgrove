@@ -88,7 +88,7 @@ export async function radioDesk(
     set?: string;
     kept?: string;
     radio?: unknown;
-    providerReady?:Promise<void>;
+    providerReady?: Promise<void>;
     worldKey?: Parameters<typeof createTicketBook>[0]["worldKey"];
     liveKey?: string;
     speechMicrousd?: number;

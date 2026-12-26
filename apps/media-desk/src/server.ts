@@ -385,7 +385,10 @@ export function createDeskServer(
     const gone = new AbortController();
     response.on("close", () => gone.abort());
     const asked = { answer: body.answer, world: body.world, before: body.before };
-    if (!alone && (body.defer === true || typeof body.clip === "string")) {
+    if (
+      !alone &&
+      ((body.defer === true && body.world !== undefined) || typeof body.clip === "string")
+    ) {
       const result =
         typeof body.clip === "string"
           ? pending.collect(passHolder, body.clip)

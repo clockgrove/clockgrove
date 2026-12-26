@@ -47,6 +47,7 @@ export function pendingRadio() {
       );
       // Immediate refusals and quiet turns settle without any rendering wait.
       await Promise.resolve();
+      if (job.result) jobs.delete(clip);
       return answer(clip, job);
     },
   };

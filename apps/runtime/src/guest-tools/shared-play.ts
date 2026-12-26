@@ -246,8 +246,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   }
 
   // Only a change cited by this exchange's own perception may enter the answer.
-  const changes = new Map<unknown, Fields>();
-  async function perceptions(token: string, scope: Fields) {
+  const changesByLook = new WeakMap<SharedLook, unknown>();
+  async function perceptions(token: string, scope: Fields, look?: SharedLook) {
+    const changes = new Map<unknown, Fields>();
+    if (look)
+      for (const { eventId, kind, sound, exit, distanceM } of list(changesByLook.get(look)))
+        changes.set(eventId, { kind, sound, exit, distanceM });
     const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope);
     return {
       perceived: Array.isArray(read.perceived) ? read.perceived.map(String) : [],
@@ -262,9 +266,6 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
 
   async function lookAt(token: string, scope: Fields, placeId?: string): Promise<SharedLook> {
     const looked = await observe("/v1/runtime/visitors/look", token, scope);
-    changes.clear();
-    for (const { eventId, kind, sound, exit, distanceM } of list(looked.soundChanges))
-      changes.set(eventId, { kind, sound, exit, distanceM });
     const seen = Array.isArray(looked.acts)
       ? { ...looked, acts: list(looked.acts).map(lookedAct) }
       : looked;
@@ -279,10 +280,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const given = value(seen);
       return given === undefined ? [] : [[name, given] as const];
     });
-    return {
+    const look = {
       ...(Object.fromEntries(shown) as unknown as GuestLook),
       actions: lookActs(seen),
     };
+    if (looked.soundChanges) changesByLook.set(look, looked.soundChanges);
+    return look;
   }
 
   /**
@@ -519,7 +522,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     try {
       const look = await lookAt(token, scope);
       if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };
-      const unread = await perceptions(token, scope);
+      const unread = await perceptions(token, scope, look);
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
       if (words?.seen) outcome = { ...outcome, text: words.seen(sent, outcome, look) };

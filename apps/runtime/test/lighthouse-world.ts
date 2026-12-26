@@ -27,7 +27,7 @@ export const TAPED = "The tide comes at seven.";
 export type Body = Record<string, any>;
 
 /** The lighthouse with a photograph and a cassette of its author's, and a dark gallery. */
-async function lighthouse(hum:boolean): Promise<string> {
+async function lighthouse(hum: boolean): Promise<string> {
   const pack = await mkdtemp(path.join(tmpdir(), "media-open-"));
   onTestFinished(() => rm(pack, { recursive: true, force: true }));
   await cp(LIGHTHOUSE, pack, { recursive: true });
@@ -52,7 +52,19 @@ async function lighthouse(hum:boolean): Promise<string> {
       space.id === "beacon.upper" ? { ...space, dark: true } : space,
     ),
     game: { points: [], win: { kind: "moved", spaceId: "beacon.tower" }, visitors: { maximum: 2 } },
-    ...(hum && {standingSounds:[{id:"hum",spaceId:"beacon.upper",radius:1,description:"A low hum",fromByExit:{north:"from the north."},stopped:"The hum stops.",returned:"The hum returns."}]}),
+    ...(hum && {
+      standingSounds: [
+        {
+          id: "hum",
+          spaceId: "beacon.upper",
+          radius: 1,
+          description: "A low hum",
+          fromByExit: { north: "from the north." },
+          stopped: "The hum stops.",
+          returned: "The hum returns.",
+        },
+      ],
+    }),
     allowedMedia: ["picture", "voice"],
     guestMedia: ["picture", "voice"],
     mobility: {
@@ -89,7 +101,7 @@ async function lighthouse(hum:boolean): Promise<string> {
 export async function lighthouseWorld(
   words: string,
   run: (world: LighthouseWorld) => Promise<void>,
-  {hum=false}={},
+  { hum = false } = {},
 ) {
   const desk = await standInDesk(() => words);
   onTestFinished(desk.close);
