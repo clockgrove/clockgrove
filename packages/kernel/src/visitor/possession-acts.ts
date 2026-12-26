@@ -393,7 +393,7 @@ type Refused<Code extends string> = {
 
 export type PossessionAnswer =
   | Accepted
-  | Refused<"invalid-crossing">
+  | Refused<"invalid-crossing" | "fastened">
   | Refused<CarryingRefusal["code"]>
   | Refused<"wrong-placement">
   | Refused<"not-held">

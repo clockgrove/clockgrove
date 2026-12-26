@@ -31,6 +31,7 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
             : item,
       ),
       fastenings: [
+        {id:"catch",kind:"latch",on:{entityId:"beacon.hammer"},withstands:10},
         {
           id: "beacon.blue-door",
           kind: "lock",
@@ -109,6 +110,9 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
       await bo({ kind: "mobility", action: { kind: "pickup", objectId: "beacon.axe-01" } }),
     ).toMatchObject({ status: "committed" });
     await push({ kind: "force", target: "north", toolId: "beacon.axe-01" }, "forced");
+    expect(await ada({kind:"commons",action:{kind:"own-claim",objectId:"beacon.hammer"}} as never)).toMatchObject({status:"committed"});
+    expect(await ada({kind:"mobility",action:{kind:"drop",objectId:"beacon.hammer"}})).toMatchObject({status:"committed"});
+    expect(await bo({kind:"force",target:"beacon.hammer"})).toMatchObject({status:"refused",refusal:{code:"not-yours"}});
   };
   await play((await call("shared_join")).value, (await call("shared_join")).value);
   const { events, replays } = journalOf(running);
