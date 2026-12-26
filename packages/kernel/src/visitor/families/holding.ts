@@ -213,7 +213,7 @@ export type HoldingsRead = ReturnType<typeof holdingsRead>;
 
 export const holdingFamily: VisitorFamily<"holding"> = {
   id: "holding",
-  // To show, pass or play a piece takes no time, which the act says itself (`takesNoTime`): `play` and
-  // `show` are already the kinds of playing a thing's media and of showing a character something.
-  lengths: { pass: 0 },
+  // `play` is the kind of playing a thing's media, which takes time, so playing a piece has its own.
+  // `show` is already the kind of showing a character something, and takes none either.
+  lengths: { pass: 0, "play-piece": 0 },
 };

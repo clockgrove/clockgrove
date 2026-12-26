@@ -207,8 +207,7 @@ export interface WorldCommandAppend {
   readonly clockPolicy?: TimelineClockPolicy;
   /**
    * The committed act takes no time, whatever its kind does: an attempt no referee ruled on or that
-   * can't be done, one whose words became an act of their own, which takes its own time, or a piece
-   * held unseen that was shown, passed or played.
+   * can't be done, or one whose words became an act of their own, which takes its own time.
    */
   readonly takesNoTime?: true;
   readonly outcome: "committed" | "rejected";
@@ -460,6 +459,8 @@ export type WorldCommandValue =
       status: "committed";
       /** The kernel revision after the command: the partition revision the client sees. */
       revision: string;
+      /** End of the player's current act on an independently running clock, in simulation ms. */
+      nextFreeAt?: string;
       simulationTime: string;
       complete: boolean;
       eventCount: number;

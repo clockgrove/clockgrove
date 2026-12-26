@@ -32,7 +32,7 @@ import type { AdmittedVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { WorldContinuationPendingError } from "./errors.js";
 import { commandPerceptions } from "./perceive.js";
-import { takingTime } from "./play-time.js";
+import { checkTurn, takingTime } from "./play-time.js";
 import { appendControl, controlEventId } from "./record.js";
 import type { LockedPartitionState, WorldCommandAppend, WorldCommandPorts } from "./types.js";
 
@@ -104,6 +104,7 @@ export function visitorPlace(
   for (const id of stops.referenced ?? []) referenced.add(id);
   return {
     ...stops,
+    flames: true,
     spaces,
     things: reads.things ?? [],
     named: [...named],
@@ -127,6 +128,17 @@ export function runVisit(
   standing?: { visitor: VisitorIdentity; offset: number; roles: readonly string[] },
 ): WorldCommandAppend {
   const { family } = admitted;
+  const timed = admitted.carried?.command ?? request.command;
+  const workTurn = behavior.policy.utility?.work?.turnMs;
+  if (!standing)
+    checkTurn(
+      locked.clockPolicy,
+      state.simulationTime,
+      request.authorityDecision.inputs.personaId!,
+      installed.policy,
+      timed,
+      workTurn,
+    );
   if (from !== undefined && locked.visitorAnchor && locked.visitorAnchor !== from)
     return {
       ...refused({
@@ -219,8 +231,9 @@ export function runVisit(
     installed.policy,
     state.simulationTime,
     // An act that carries another takes as long as that one.
-    carried?.command ?? request.command,
+    timed,
     family.run(sent, decided),
+    workTurn,
   );
 }
 

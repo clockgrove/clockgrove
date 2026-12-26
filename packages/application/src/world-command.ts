@@ -56,7 +56,7 @@ export {
 } from "./world-command/errors.js";
 export { withoutGames } from "./world-command/games.js";
 export { type HeldChoice, LateChoices } from "./world-command/late-choices.js";
-export { visitorActKind } from "./world-command/play-time.js";
+export { VisitorBusyError, visitorActKind } from "./world-command/play-time.js";
 export { eventSubject } from "./world-command/record.js";
 export { restoreWorldCommandValue } from "./world-command/run.js";
 export {

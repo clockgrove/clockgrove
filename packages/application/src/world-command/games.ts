@@ -348,6 +348,7 @@ export function withGames(
   const commit = live?.amend(header);
   const left = commit ? undefined : { ...after!, state: { ...after!.state, ...header } };
   const next = commit?.state ?? encodePartitionState(left!);
+  const { shared: _busy, skip: _private, ...visibleClock } = clockPolicy ?? {};
   const ended = settled.facts.some(({ action }) => action === "game-ended");
   const result = act.stableResult as Readonly<Record<string, unknown>>;
   // `eventCount` stays the act's own: its receipt never says that a game elsewhere went on or ended.
@@ -366,7 +367,7 @@ export function withGames(
       simulationTime: next.simulationTime.toString(),
       stateHash: next.stateHash,
       // A clock control answers with the policy it leaves.
-      ...(clockPolicy && act.clockPolicy && { clockPolicy: encodeCanonicalNode(clockPolicy) }),
+      ...(clockPolicy && act.clockPolicy && { clockPolicy: encodeCanonicalNode(visibleClock) }),
     },
     projectionDelta: {
       fromRevision: locked.revision.toString(),

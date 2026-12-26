@@ -950,13 +950,31 @@ BEGIN
     PERFORM set_config('app.privacy_ceiling', p_writes#>>ARRAY['callers', v_caller#>>'{}', 'ownerCeiling'], true),
             set_config('app.world_step', v_world, true),
             set_config('app.world_step_timeline', v_timeline, true);
+    -- A capture is written as its difference from an earlier one, which must be here as it was then.
+    IF EXISTS (
+      SELECT 1 FROM json_to_recordset(p_captures) AS item(by integer, prior_command_id text,
+             prior_draft_index integer, prior_hash text, links integer)
+       WHERE item.by = (v_caller#>>'{}')::integer AND item.prior_hash IS NOT NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM clockgrove.decision_utility_inputs AS prior
+            WHERE prior.tenant_id = v_tenant AND prior.command_id = item.prior_command_id
+              AND prior.draft_index = item.prior_draft_index AND prior.timeline_id = v_timeline
+              AND prior.partition_id = v_partition AND prior.input_hash = item.prior_hash
+              AND prior.links = item.links - 1)
+    ) THEN
+      RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
+        DETAIL = jsonb_build_object('revision', v_state.revision::text)::text;
+    END IF;
     INSERT INTO clockgrove.decision_utility_inputs
       (tenant_id, timeline_id, partition_id, command_id, draft_index, principal_id,
-       authority_decision_id, document, input_hash)
+       authority_decision_id, document, input_hash, prior_command_id, prior_draft_index,
+       links)
     SELECT v_tenant, v_timeline, v_partition, item.command_id, item.draft_index,
-           clockgrove.runtime_principal_id(), item.decision_id, item.document, item.hash
+           clockgrove.runtime_principal_id(), item.decision_id, item.document, item.hash,
+           item.prior_command_id, item.prior_draft_index, item.links
       FROM json_to_recordset(p_captures) AS item(by integer, command_id text,
-           decision_id text, draft_index integer, document json, hash text)
+           decision_id text, draft_index integer, document json, hash text,
+           prior_command_id text, prior_draft_index integer, links integer)
      WHERE item.by = (v_caller#>>'{}')::integer;
     INSERT INTO clockgrove.decision_cognition_reads
       (tenant_id, timeline_id, partition_id, command_id, draft_index, object_id, simulation_time,

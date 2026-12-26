@@ -81,10 +81,7 @@ export const holdingFamily: VisitorFamily<"holding"> = {
             spaceId,
           }
         : { action: commons.kind, to: commons.personId, spaceId };
-    const append = {
-      ...recordFact(act, { ok: true, state, fact: told }, { holding: fact }),
-      takesNoTime: true as const,
-    };
+    const append = recordFact(act, { ok: true, state, fact: told }, { holding: fact });
     // Who hears a play is worked out from the journal after the commit, as for a game's ending.
     return commons.kind === "play" && act.perception
       ? { ...append, perceptions: act.perception }

@@ -3,7 +3,7 @@
 // test-claim: A world deals a hand from its named random stream to whoever is in it and to a game's
 //  players, takes a leaver's back under the pile and puts an ended game's away, live or decoded; a
 //  game may score or end on a piece in the act that deals it; each move is one private event a replay
-//  folds to the same state and takes no time where time moves with play; and an owner's read says
+//  folds to the same state and takes no time, whoever is busy; and an owner's read says
 //  every hand, is stored without one and settles nothing.
 import { createWorldState, type HoldingFact, type WorldState } from "@clockgrove/domain";
 import {
@@ -215,6 +215,13 @@ function world(isLive: boolean, time?: "play") {
       return [refusal?.code ?? status, ...moved(events)];
     },
     clock: () => clockPolicy,
+    /** Has this player still in the middle of an act of their own, on a clock that runs by itself. */
+    busy: ({ personaId }: Person) => {
+      const now = live.head.simulationTime;
+      const busy = [{ personaId: personaId as never, until: now + 60_000n }];
+      clockPolicy = { ...clockPolicy, shared: { start: now, busy } };
+      return (now + 60_000n).toString();
+    },
     head: () => live.head,
     drawn: () => live.document.randomState,
     of: (who: Person, holding = "hand") =>
@@ -331,22 +338,27 @@ it.each([true, false])("deals, returns and puts away what is held unseen (live %
   expect(head()).not.toHaveProperty("privateHoldings");
 });
 
-it("shows, passes and plays a piece in no time where time moves with play", async () => {
-  const { act, clock, commons, of } = world(true, "play");
+it.each([
+  ["moves with play", "play"],
+  ["runs by itself, though they are busy", undefined],
+] as const)("shows, passes and plays a piece in no time where time %s", async (_, time) => {
+  const { act, answered, busy, clock, commons, of } = world(true, time);
   await act(ada, "visitor.leave");
-  const before = clock();
-  const [piece] = of(bo)!;
-  for (const [kind, did] of [
-    ["show", "shown"],
-    ["pass", "passed"],
-  ])
-    expect(await commons(bo, { kind, pieceId: piece, personId: "cal" })).toEqual([
+  if (!time) await act(ada, "ResumeWorld");
+  for (const [who, kind, did] of [
+    [bo, "show", "shown"],
+    [bo, "pass", "passed"],
+    [cal, "play", "played"],
+  ] as const) {
+    const until = time ? undefined : busy(who);
+    const before = clock();
+    const [pieceId] = of(who)!;
+    const to = kind === "play" ? {} : { personId: "cal" };
+    expect(await commons(who, { kind, pieceId, ...to })).toEqual([
       "committed",
-      `${did} hand bo`,
+      `${did} hand ${who.personaId}`,
     ]);
-  expect(await commons(cal, { kind: "play", pieceId: piece })).toEqual([
-    "committed",
-    "played hand cal",
-  ]);
-  expect(clock()).toBe(before);
+    expect(clock()).toBe(before);
+    expect((answered() as { nextFreeAt?: string }).nextFreeAt).toBe(until);
+  }
 });

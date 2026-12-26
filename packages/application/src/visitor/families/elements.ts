@@ -1,7 +1,8 @@
-import { parseVisitorElementFact } from "@clockgrove/domain";
+import { heldToHeat, parseVisitorElementFact } from "@clockgrove/domain";
 import {
   applyVisitorElementFact,
   decideVisitorElement,
+  perceiveElements,
   type VisitorElementAction,
 } from "@clockgrove/kernel";
 import { VISITOR_COMMONS } from "../events.js";
@@ -9,6 +10,7 @@ import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { offer, type VisitorOffer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
+import { atRecordedTime } from "../recorded.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -20,6 +22,7 @@ export const elementsFamily: VisitorFamily<"elements"> = {
   id: "elements",
   commands: [VISITOR_COMMONS],
   events: [VISITOR_COMMONS],
+  perceived: true,
   decode({ payload }) {
     const { action } = payload;
     if (!holdsOnly(payload, "action") || !isRecord(action)) return;
@@ -69,10 +72,23 @@ export const elementsFamily: VisitorFamily<"elements"> = {
     return offers;
   },
   run(act, { element }) {
-    return recordFact(
+    const decision = decideVisitorElement(
+      act.behavior.policy,
+      act.policy,
+      act.current,
       act,
-      decideVisitorElement(act.behavior.policy, act.policy, act.current, act, element),
+      element,
     );
+    return recordFact(act, decision, { perceive: element.kind === "hold" });
+  },
+  recover(event) {
+    const contact = heldToHeat(event.payload);
+    if (!contact) return;
+    const { type, eventId, commandId } = event;
+    return atRecordedTime(event, (state, policy) => {
+      const observed = perceiveElements(state, { type, eventId, commandId, contact }, policy);
+      return [...observed.perceptions, ...observed.episodes];
+    });
   },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>

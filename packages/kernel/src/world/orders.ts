@@ -161,13 +161,18 @@ export function orderWords(
 }
 
 /** Whether nobody can see in the place, by the flames there are when someone looks. */
-function isDark({ entities }: WorldState, place: string, facts: OrderFacts | undefined): boolean {
+function isDark(
+  { entities, elements }: WorldState,
+  place: string,
+  facts: OrderFacts | undefined,
+): boolean {
   const litFrom = facts?.dark.find(({ spaceId }) => spaceId === place)?.litFrom;
   return (
     litFrom !== undefined &&
     !entities.some(
       (entity) =>
-        facts!.burning.includes(entity.objectId) &&
+        (facts!.burning.includes(entity.objectId) ||
+          elements?.things[entity.objectId]?.heat === "burning") &&
         active(entity) &&
         entity.containment?.containerId === undefined &&
         litFrom.includes(entity.spaceId),
