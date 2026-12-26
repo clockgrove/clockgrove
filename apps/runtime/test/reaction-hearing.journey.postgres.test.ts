@@ -3,16 +3,17 @@
 // test-claim: Acts that guests in earshot hear, and whose hearing ends a wait or comes before the
 //   clock event, have their reaction messages consumed from the real Queue; a death ends its work.
 
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
+import { join } from "node:path";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
+import { writePack } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { actorWork, actorWorkState, ENDED_WORK } from "./journal-request.js";
 import { recordedResponse } from "./referee-scenarios.js";
-import { advanceCommand, truthOf } from "./world-fixture.js";
+import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
   runNativeWorldOwnerProcess,
@@ -20,54 +21,41 @@ import {
   withNativeWorldOwner,
 } from "./world-owner/native-harness.js";
 
-/** The irreversible world with a lamp and a keeper that burn, and a hum while no flame is in the hall. */
-async function writePack(directory: string) {
-  const { manifest, resources } = await buildVisitorWorldSource(false, true);
-  const path = "policies/visitors.json";
-  const policy = decodeResource(resources[path]!, path) as { entities: { id: string }[] };
-  resources[path] = encodeResource({
+/** The irreversible world where time moves with play, a lamp and the keeper burn, and an unlit hall hums. */
+async function burningSource() {
+  const source = await buildVisitorWorldSource(false, true);
+  const { manifest, resources } = source;
+  const rewrite = async (path: string, edit: (policy: Json) => object) => {
+    resources[path] = encodeResource(edit(decodeResource(resources[path]!, path) as Json));
+    const entry = manifest.policies.find((item: Json) => item.path === path);
+    entry.sha256 = await sha256Hex(resources[path]);
+  };
+  await rewrite("policies/clock.json", (clock) => ({ ...clock, time: "play" }));
+  const hum = { id: "hum", spaceId: "beacon.tower", radius: 2, description: "A low hum." };
+  const words = { stopped: "The hum stops.", returned: "The hum returns." };
+  await rewrite("policies/visitors.json", (policy) => ({
     ...policy,
-    entities: policy.entities.map((e) => (/hammer|master/.test(e.id) ? { ...e, light: true } : e)),
-    standingSounds: [
-      {
-        ...{ id: "hum", spaceId: "beacon.tower", radius: 2, silentWhenBurningIn: ["beacon.hall"] },
-        ...{ description: "A low hum.", stopped: "The hum stops.", returned: "The hum returns." },
-      },
-    ],
-  });
-  const entry = manifest.policies.find((item: { path: string }) => item.path === path);
-  entry.sha256 = await sha256Hex(resources[path]);
+    entities: policy.entities.map((e: Json) =>
+      /hammer|master/.test(e.id) ? { ...e, light: true } : e,
+    ),
+    standingSounds: [{ ...hum, ...words, silentWhenBurningIn: ["beacon.hall"] }],
+  }));
   // Time moves in a world of births and deaths only with a stream to draw them from.
   manifest.randomStreams.push({ ...manifest.randomStreams[0], name: "lifecycle" });
   manifest.expectedSeedProjectionHash =
     "d7eb456d33ef10b80fdf1d6a62b2b32f567759416ee59e822874e5aaf9c32ce0";
-  await writeFile(join(directory, "manifest.json"), encodeResource(manifest));
-  for (const [name, bytes] of Object.entries(resources)) {
-    const file = join(directory, "resources", name);
-    await mkdir(dirname(file), { recursive: true });
-    await writeFile(file, bytes);
-  }
+  return source;
 }
 
-it("consumes the message of an act that changes a standing sound a guest hears", async () => {
+it("consumes the message of an act that changes a standing sound a guest hears", async ({
+  onTestFinished,
+}) => {
   if (!isNativeWorldOwnerChild()) {
     const pack = await mkdtemp(join(tmpdir(), "reaction-hearing-"));
-    try {
-      await writePack(pack);
-      const file = "apps/runtime/test/reaction-hearing.journey.postgres.test.ts";
-      await runNativeWorldOwnerProcess(file, pack, {
-        queues: true,
-        async prepare(fixture) {
-          const births = "clockgrove_birth.world_birth_states";
-          const born = await truthOf(fixture)(`SELECT clock_policy FROM ${births}`);
-          const clock = { ...(decodeCanonicalNode(JSON.parse(born)) as object), time: "play" };
-          await truthOf(fixture)(`SET session_replication_role = replica;
-              UPDATE ${births} SET clock_policy = '${JSON.stringify(encodeCanonicalNode(clock))}'`);
-        },
-      });
-    } finally {
-      await rm(pack, { recursive: true, force: true });
-    }
+    onTestFinished(() => rm(pack, { recursive: true, force: true }));
+    await writePack(pack, await burningSource());
+    const file = "apps/runtime/test/reaction-hearing.journey.postgres.test.ts";
+    await runNativeWorldOwnerProcess(file, pack, { queues: true });
     return;
   }
   const modelTransport = async () => recordedResponse('{"proposal":{"kind":"kill"}}');
@@ -131,20 +119,11 @@ it("consumes the message of an act that changes a standing sound a guest hears",
       await sense("douse", { kind: "extinguish", target: lamp });
       await sense("kindle", { kind: "light", target: "visitor-object-0" });
       // The keeper stands in a room without a partition of its own, where no session opens unaided.
-      const place = "tenant_id,world_id,timeline_id,space_id";
-      const from = "FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'";
+      const { tenantId, worldId, timelineId, spaceId } = scope;
+      const place = `'${tenantId}','${worldId}','${timelineId}','${spaceId}','principal-runtime'`;
+      const partition = "(SELECT partition_id FROM clockgrove.partition_states)";
       await sql(`SET session_replication_role = replica;
-        INSERT INTO clockgrove.conversation_participants (tenant_id,session_id,principal_id,persona_id)
-          SELECT tenant_id,'talk',principal_id,persona_id ${from};
-        INSERT INTO clockgrove.conversation_sessions (${place},partition_id,session_id,actor_id,voice_mode)
-          SELECT ${place},(SELECT partition_id FROM clockgrove.partition_states),'talk','beacon.master','cognitive' ${from};
-        INSERT INTO clockgrove.actor_activations (${place},actor_id,causal_root,activation_id,principal_id,
-            configuration_id,reason,evidence,session_id,message_id,input,status,outcome)
-          SELECT ${place},'beacon.master','root','wake',principal_id,'wake','{"kind":"operator","commandId":"before"}',
-            'operator request','talk','message','Consider the world','pending','admitted' ${from};
-        INSERT INTO clockgrove.consolidation_jobs (${place},actor_id,consolidation_id,slot,simulation_time,
-            policy_version,state,reserved_microusd,principal_id)
-          SELECT ${place},'beacon.master','consolidation:${"0".repeat(64)}',1,1,'1','requested',0,principal_id ${from}`);
+        ${actorWork(place, partition, "beacon.master", 0)}`);
       const blow = { toolId: lamp, targetId: "visitor-object-0", action: "Strike the keeper." };
       await act("warn", "visitor.referee", blow, 409);
       await act("lethal", "visitor.referee", { ...blow, confirmCommandId: "warn" });
@@ -152,10 +131,7 @@ it("consumes the message of an act that changes a standing sound a guest hears",
         "visitor.referee,lifecycle.died,visitor.hearing,visitor.hearing,ClockPolicyChanged",
         { eventId: "lethal:event:0", eventCount: 3 },
       ]);
-      expect(
-        await sql(`SELECT s.state, a.status, a.outcome, j.state, j.reason FROM clockgrove.conversation_sessions s
-          JOIN clockgrove.actor_activations a USING (actor_id) JOIN clockgrove.consolidation_jobs j USING (actor_id)`),
-      ).toBe("locked|completed|actor_dead|failed|actor_dead");
+      expect(await sql(actorWorkState("beacon.master"))).toBe(ENDED_WORK);
       expect((await request("/dispatches/dlq", {})).body).toEqual([]);
       expect(logs().filter((log) => log.includes("inconsistent"))).toEqual([]);
     },
