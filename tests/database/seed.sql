@@ -839,6 +839,11 @@ INSERT INTO clockgrove.owner_placements (tenant_id,world_id,timeline_id,route_na
  ('tenant-a','world-a','timeline-a','v1-world-a','world'),
  ('tenant-b','world-b','timeline-b','v1-world-b','world');
 
+INSERT INTO clockgrove.waiting_acts
+ (tenant_id,world_id,timeline_id,space_id,command_id,principal_id,persona_id,act,takes,request_hash,request) VALUES
+ ('tenant-a','world-a','timeline-a','space-a','waiting-a','principal-a','persona-a','move',60000,repeat('a',64),'[]'),
+ ('tenant-b','world-b','timeline-b','space-b','waiting-b','principal-b','persona-b','move',60000,repeat('b',64),'[]');
+
 INSERT INTO clockgrove.media_desk_items (tenant_id,world_id,item_id,principal_id,kind,state,words) VALUES
  ('tenant-a','world-a','00000000-0000-4000-8000-00000000000a','principal-a','photo','kept','a sender''s photo'),
  ('tenant-a','world-a','00000000-0000-4000-8000-0000000000a2','cursor-peer','sound','words','a peer''s sound'),

@@ -1,0 +1,197 @@
+import type {
+  RuntimeAuthorizationContext,
+  RuntimeAuthorizationScope,
+} from "@clockgrove/application";
+import { type CommandId, decodeOpaqueId, type PrincipalId } from "@clockgrove/contracts";
+import { decodeStoredOutcome } from "./postgres-journal.js";
+import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import { record, text } from "./postgres-world-command.js";
+
+/** Why an act that waited was never judged: the world could not take it at its turn. */
+export interface WaitingActRefusal {
+  readonly code: string;
+  readonly reason: string;
+}
+
+/** An act to be done once its player is free. */
+export interface WaitingAct {
+  readonly commandId: CommandId;
+  readonly principalId: PrincipalId;
+  readonly personaId: string;
+  readonly act: string;
+  /** Its length, in milliseconds of the world's time. */
+  readonly takes: bigint;
+  /** Of what the act asks and who asks it: another act under the same id is a reuse. */
+  readonly requestHash: string;
+  /** The command and who sent it, as its place's owner reads them back. */
+  readonly request: unknown;
+}
+
+/** One that never got its turn; the owner answers its repeat with the refusal, having no receipt. */
+export type RefusedAct = Pick<WaitingAct, "commandId" | "requestHash"> & {
+  readonly refusal: WaitingActRefusal;
+};
+
+/** An act of a player's that waited, as they read it back. */
+export interface WaitedAct {
+  readonly commandId: CommandId;
+  readonly act: string;
+  readonly takes: bigint;
+  /** What came of it: its receipt or refusal; undefined while it waits. */
+  readonly settled?:
+    | { readonly refusal: WaitingActRefusal }
+    | { readonly outcome: ReturnType<typeof decodeStoredOutcome<Record<string, unknown>>> };
+}
+
+/** Decision: as many as may wait at once, so what came of a full burst can still be read. */
+const KEPT_SETTLED = 100;
+/** Decision: what a look shows of the acts that were done. A refusal is always shown while kept. */
+const SHOWN_DONE = 20;
+
+const refusalOf = (value: unknown): WaitingActRefusal => {
+  const refusal = record(value, "waiting act refusal");
+  return { code: text(refusal, "code"), reason: text(refusal, "reason") };
+};
+
+/**
+ * The acts of a place's visitors that wait for an earlier one of theirs (`clockgrove.waiting_acts`),
+ * written as the world's own system principal by the place's owner.
+ */
+export class PostgreSqlWaitingActs {
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly authorization: RuntimeAuthorizationContext,
+    private readonly scope: RuntimeAuthorizationScope,
+  ) {}
+
+  /** What waits in this place, in the order given, and what was refused at its turn. */
+  async read(): Promise<{
+    readonly waiting: readonly WaitingAct[];
+    readonly refused: readonly RefusedAct[];
+  }> {
+    const rows = await this.query(
+      `SELECT command_id, principal_id, persona_id, act, takes::text AS takes, request_hash,
+              request, refusal
+         FROM clockgrove.waiting_acts
+        WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND space_id = $4
+          AND (settled_at IS NULL OR refusal IS NOT NULL)
+        ORDER BY place`,
+    );
+    const waiting: WaitingAct[] = [];
+    const refused: RefusedAct[] = [];
+    for (const row of rows) {
+      const commandId = decodeOpaqueId(text(row, "command_id"), "CommandId");
+      const requestHash = text(row, "request_hash");
+      if (row.refusal !== null)
+        refused.push({ commandId, requestHash, refusal: refusalOf(row.refusal) });
+      else
+        waiting.push({
+          commandId,
+          principalId: decodeOpaqueId(text(row, "principal_id"), "PrincipalId"),
+          personaId: text(row, "persona_id"),
+          act: text(row, "act"),
+          takes: BigInt(text(row, "takes")),
+          requestHash,
+          request: row.request,
+        });
+    }
+    return { waiting, refused };
+  }
+
+  /** Keeps an act in line. Sent twice, it is kept once: false says its id is already known. */
+  async add(act: WaitingAct): Promise<boolean> {
+    const rows = await this.query(
+      `INSERT INTO clockgrove.waiting_acts
+         (tenant_id, world_id, timeline_id, space_id, command_id, principal_id, persona_id, act,
+          takes, request_hash, request)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
+       ON CONFLICT (tenant_id, command_id) DO NOTHING RETURNING command_id`,
+      act.commandId,
+      act.principalId,
+      act.personaId,
+      act.act,
+      act.takes.toString(),
+      act.requestHash,
+      JSON.stringify(act.request),
+    );
+    return rows.length > 0;
+  }
+
+  /** The act has its receipt, or `refusal` says why it never will. Its command is forgotten. */
+  async settle(
+    { commandId, personaId }: Pick<WaitingAct, "commandId" | "personaId">,
+    refusal?: WaitingActRefusal,
+  ): Promise<void> {
+    await this.query(
+      `WITH settled AS (
+         UPDATE clockgrove.waiting_acts
+            SET request = NULL, settled_at = statement_timestamp(), refusal = $7::jsonb
+          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND space_id = $4
+            AND command_id = $5 AND settled_at IS NULL)
+       DELETE FROM clockgrove.waiting_acts
+        WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND persona_id = $6
+          AND settled_at IS NOT NULL
+          AND (settled_at < statement_timestamp() - interval '1 day'
+            OR place <= (SELECT place FROM clockgrove.waiting_acts
+                          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3
+                            AND persona_id = $6 AND settled_at IS NOT NULL
+                          ORDER BY place DESC OFFSET ${KEPT_SETTLED} LIMIT 1))`,
+      commandId,
+      personaId,
+      refusal === undefined ? null : JSON.stringify(refusal),
+    );
+  }
+
+  private async query(statement: string, ...values: readonly (string | null)[]) {
+    const { tenantId, worldId, timelineId, spaceId } = this.scope;
+    const { rows } = await withClientTransaction(
+      this.client,
+      { authorization: this.authorization },
+      () => this.client.query(statement, [tenantId, worldId, timelineId, spaceId, ...values]),
+    );
+    return rows.map((row) => record(row, "waiting act"));
+  }
+}
+
+/** A player's own acts that wait, and what came of those that waited, in the order given. */
+export async function readWaitedActs(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: Pick<RuntimeAuthorizationScope, "tenantId" | "worldId" | "timelineId"> & {
+    readonly personaId: string;
+  },
+): Promise<readonly WaitedAct[]> {
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query(
+      `SELECT command_id, act, takes, refusal, status, result, attribution FROM (
+         SELECT waited.command_id, waited.act, waited.takes::text AS takes, waited.refusal,
+                waited.place, receipt.status, receipt.result, receipt.attribution,
+                row_number() OVER (PARTITION BY receipt.status = 'committed'
+                                   ORDER BY waited.place DESC) AS nth
+           FROM clockgrove.waiting_acts AS waited
+           LEFT JOIN clockgrove.command_receipts AS receipt
+             ON receipt.tenant_id = waited.tenant_id AND receipt.command_id = waited.command_id
+            AND receipt.status IN ('committed', 'rejected')
+          WHERE waited.tenant_id = $1 AND waited.world_id = $2 AND waited.timeline_id = $3
+            AND waited.persona_id = $4) AS known
+        WHERE status IS DISTINCT FROM 'committed' OR nth <= ${SHOWN_DONE}
+        ORDER BY place`,
+      [scope.tenantId, scope.worldId, scope.timelineId, scope.personaId],
+    ),
+  );
+  return rows.map((value) => {
+    const row = record(value, "waited act");
+    const settled =
+      row.refusal !== null
+        ? { refusal: refusalOf(row.refusal) }
+        : row.status !== null
+          ? { outcome: decodeStoredOutcome<Record<string, unknown>>(row) }
+          : undefined;
+    return {
+      commandId: decodeOpaqueId(text(row, "command_id"), "CommandId"),
+      act: text(row, "act"),
+      takes: BigInt(text(row, "takes")),
+      ...(settled && { settled }),
+    };
+  });
+}
