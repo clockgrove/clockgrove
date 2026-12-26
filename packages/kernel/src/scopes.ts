@@ -435,6 +435,8 @@ export const acceptScope: Scope = (payload, input) => {
     ],
     // What each side carries already counts against what it can take by hand.
     named: open === undefined ? [] : heldByParties(input, Object.values(tradeParties(open))),
+    // A visitor stops wearing what they hand over.
+    personas: strings([open !== undefined && "personaId" in open ? open.personaId : undefined]),
   };
 };
 

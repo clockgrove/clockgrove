@@ -977,6 +977,8 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
             : [],
         ),
       ]),
+      // A visitor stops wearing what they hand over.
+      personas: ids([payload.offererPersonaId]),
       referenced,
     };
   }

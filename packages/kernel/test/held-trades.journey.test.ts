@@ -22,6 +22,7 @@ import {
   applyVisitorAmountFact,
   applyVisitorTradeFact,
   decideVisitorTrade,
+  LiveWorld,
   type VisitorTradeAction,
   type VisitorTradeDecision,
   worldPerceptions,
@@ -87,7 +88,7 @@ const inHand = (state: WorldState, who: Holder) =>
     .sort();
 
 /** One act on a trade by whoever `who` is, each through their own path, and the events it made. */
-function act({ input }: Room, state: WorldState, who: Holder, act: object) {
+function act({ input }: Room, state: WorldState, who: Holder, act: object, live?: LiveWorld) {
   if (who.kind === "persona") {
     const visitor = { personaId: who.personaId, spaceId: body.spaceId };
     const decided: VisitorTradeDecision = decideVisitorTrade(
@@ -116,11 +117,12 @@ function act({ input }: Room, state: WorldState, who: Holder, act: object) {
   const command = { ...(made.input as { command: object }).command, attribution: intent };
   const outcome = executeWorldKernel({ ...made, input: { ...made.input, command } } as never, {
     mode: "test",
+    ...(live && { live }),
   });
   if (!outcome.ok) return { refused: outcome.error.check };
   const { events, state: next } = outcome.result;
   expect(events.reduce(reduceWorldEvent, state)).toEqual(next);
-  return { state: next, events: events.map(({ type }) => type) };
+  return { state: next, events: events.map(({ type }) => type), told: events };
 }
 
 /** `from`'s offer to `to`, as each kind of person makes one. */
@@ -255,7 +257,7 @@ it("ends an offer when its day is up or its goods are gone, and both residents a
 });
 
 it("leaves nobody wearing what they handed over", async () => {
-  const room = await roomOf(ADA, BEN);
+  const [room, beside] = [await roomOf(ADA, BEN), await roomOf(ADA, PEER)];
   const none = { hunger: 0, thirst: 0, wetness: 0, health: 10_000 };
   const rest = { hungerRemainder: 0n, thirstRemainder: 0n, wetnessRemainder: 0n };
   const needs = { ...none, ...rest, healthRemainder: 0n, integratedAt: room.state.simulationTime };
@@ -269,6 +271,20 @@ it("leaves nobody wearing what they handed over", async () => {
   const { tradeId } = made.state.trades![0]!;
   const settled = act(dressed, made.state, BEN, { kind: "trade-accept", tradeId });
   expect(settled.state!.visitors![0]!.needs!.worn).toEqual([]);
+  // Nor when a resident takes it, in a world kept in rows as in a whole one, live and in replay.
+  const swapped = offered(
+    { ...beside, state: having(beside.state, [], { visitors: [ada] }) },
+    ...([ADA, PEER, DRUM, HAT] as const),
+  ) as { state: WorldState };
+  const taken = { kind: "trade-accept", tradeId: swapped.state.trades![0]!.tradeId };
+  const live = LiveWorld.from(swapped.state);
+  const { told } = act(beside, live.state, PEER, taken, live);
+  const replayed = LiveWorld.from(swapped.state);
+  for (const event of told!) replayed.replay(event);
+  for (const { state } of [live, replayed]) {
+    expect(holderOf(state, "drum")).toEqual(PEER);
+    expect(state.visitors![0]!.needs!.worn).toEqual([]);
+  }
 });
 
 /** The one room, where anything may be carried and given. */
