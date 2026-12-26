@@ -19,7 +19,9 @@ export function burningSpaces(state: WorldState | ThingLookup, senses: VisitorSe
   if (typeof state === "function")
     return senses.burning.flatMap((id) => {
       const entity = state(id);
-      return entity !== undefined && exposed(entity) ? [entity.spaceId] : [];
+      // Physical settlement shares the pre-act flame ids across both versions.
+      // A process can spend the last fuel without moving the light.
+      return entity?.burning && exposed(entity) ? [entity.spaceId] : [];
     });
   const burning = new Set<string>();
   for (const id of senses.burning) {

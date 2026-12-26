@@ -64,7 +64,11 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
           for (const left of [2, 1, 0]) {
             oil(await act({ kind: "sleep", minutes: 1 }), left);
           }
-          const view = await poster(world.origin)("/v1/runtime/visitors/look", { version: 1, ...scope }, token);
+          const view = await poster(world.origin)(
+            "/v1/runtime/visitors/look",
+            { version: 1, ...scope },
+            token,
+          );
           expect(await view.json()).toMatchObject({
             soundChanges: [
               { kind: "sound-stopped", text: "The hum stops." },
