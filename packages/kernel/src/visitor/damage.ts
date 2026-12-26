@@ -140,16 +140,24 @@ export function decideDamage(
   visitor: Visitor,
   act: DamageAct,
   cause: EventId,
-){
-  return settleDamage(policy,current,visitor,act,cause);
+) {
+  return settleDamage(policy, current, visitor, act, cause);
 }
 
 /** Preserve mobility evidence even when damage to a different thing refuses the move. */
-export function moveWithDamage(policy:InstalledMap,current:MobilityState,visitor:Visitor,act:MobilityAction,cause:EventId){
- const movement=decideVisitorMobility(policy,current,visitor,act);
- const damage=movement.ok && act.kind!=="crossSpace" && act.kind!=="give"
-   ? settleDamage(policy,current,visitor,act,cause,movement) : undefined;
- return {movement,damage};
+export function moveWithDamage(
+  policy: InstalledMap,
+  current: MobilityState,
+  visitor: Visitor,
+  act: MobilityAction,
+  cause: EventId,
+) {
+  const movement = decideVisitorMobility(policy, current, visitor, act);
+  const damage =
+    movement.ok && act.kind !== "crossSpace" && act.kind !== "give"
+      ? settleDamage(policy, current, visitor, act, cause, movement)
+      : undefined;
+  return { movement, damage };
 }
 
 function settleDamage(
@@ -391,7 +399,9 @@ function settleDamage(
     // Follow a part already down to where it landed. A removed post instead leaves its standing place.
     const place = on
       ? get(on)!
-      : get(at)?.damage?.fallen ? get(at)! : (state.structure?.find((p) => p.id === at)?.standingAt ?? falling);
+      : get(at)?.damage?.fallen
+        ? get(at)!
+        : (state.structure?.find((p) => p.id === at)?.standingAt ?? falling);
     const position = { spaceId: place.spaceId, pose: place.pose };
     for (const child of contents) affected.add(child.objectId);
     affected.add(part.id);

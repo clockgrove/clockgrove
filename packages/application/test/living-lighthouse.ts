@@ -1,4 +1,4 @@
-import {decodeCanonicalNode,decodeOpaqueId} from "@clockgrove/contracts";
+import { decodeCanonicalNode, decodeOpaqueId } from "@clockgrove/contracts";
 
 import {
   createWorldState,
@@ -104,7 +104,7 @@ export async function living(
 ) {
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
-  const source = typeof edit==="function" ? await lighthouseSource(edit) : edit;
+  const source = typeof edit === "function" ? await lighthouseSource(edit) : edit;
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) throw new Error(JSON.stringify(built.error));
   const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
@@ -112,7 +112,7 @@ export async function living(
   const validated = await validateWorldPack(source, packPorts);
   if (!validated.ok) throw new Error(JSON.stringify(validated.error));
   const { spaces } = validated.value;
-  if (typeof edit!=="function")facts=[...(validated.value.facts??[])];
+  if (typeof edit !== "function") facts = [...(validated.value.facts ?? [])];
   const declared = behaviorPackOf(validated.value, seeded.value.bundle.artifact)!;
   const pack = { ...declared, policy: { ...declared.policy, ...(ownership && { ownership }) } };
   const path = "policies/visitors.json";

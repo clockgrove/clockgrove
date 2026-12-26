@@ -1,5 +1,5 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
-import { findEntity,withEntities,type WorldEntity, type WorldState } from "@clockgrove/domain";
+import { findEntity, type WorldEntity, type WorldState, withEntities } from "@clockgrove/domain";
 import {
   type DamageChange,
   type DamageEffects,
@@ -11,7 +11,7 @@ import {
 
 export interface DamageNotice extends DamageLight {
   readonly change: DamageChange;
-  readonly prior:readonly unknown[];
+  readonly prior: readonly unknown[];
 }
 
 /** Light and the origin room can change when a support goes. Preserve both for catch-up. */
@@ -23,11 +23,23 @@ export function damageNotices(
 ): DamageNotice[] {
   return changes.flatMap((change) => {
     if (change.to !== "fallen" && change.to !== "broken") return [];
-    const {objectId,archetypeId,pose,spaceId:origin,containment}=findEntity(before.entities,change.objectId)!;
+    const {
+      objectId,
+      archetypeId,
+      pose,
+      spaceId: origin,
+      containment,
+    } = findEntity(before.entities, change.objectId)!;
     return [
       {
         change,
-        prior:encodeCanonicalNode({objectId,archetypeId,pose,spaceId:origin,...(containment&&{containment})}),
+        prior: encodeCanonicalNode({
+          objectId,
+          archetypeId,
+          pose,
+          spaceId: origin,
+          ...(containment && { containment }),
+        }),
         origin,
         originLit: !visitorDark(map, origin, before),
         lit: !visitorDark(map, change.spaceId, after),
@@ -42,7 +54,7 @@ export function applyDamage(before: WorldState, state: WorldState, record: reado
 }
 
 /** A broken target has already gone when the journal reaches its sound. */
-export function beforeDamage(state:WorldState,notice:DamageNotice){
- const prior=decodeCanonicalNode(notice.prior) as WorldEntity;
- return {...state,entities:withEntities(state.entities,[[prior.objectId,prior]])};
+export function beforeDamage(state: WorldState, notice: DamageNotice) {
+  const prior = decodeCanonicalNode(notice.prior) as WorldEntity;
+  return { ...state, entities: withEntities(state.entities, [[prior.objectId, prior]]) };
 }

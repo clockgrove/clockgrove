@@ -2,7 +2,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import { decodeResource, encodeResource, type PlainFactRecord } from "@clockgrove/world-pack-sdk";
 import { type Json, sha256Hex } from "./fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "./fixtures/visitor-world.js";
-import { lighthouseSource,editVisitorPolicy } from "./fixtures/winnability.js";
+import { editVisitorPolicy, lighthouseSource } from "./fixtures/winnability.js";
 
 const hammer = decodeOpaqueId("beacon.hammer", "ObjectId");
 const pickup = { kind: "pickup", objectId: hammer } as const;
@@ -135,8 +135,14 @@ export async function buildingSource() {
   return source;
 }
 
-type Entity=Parameters<Parameters<typeof lighthouseSource>[0]>[0]["entities"][number];
-export async function chairSource(game:Record<string,unknown>,facts:readonly PlainFactRecord[]=[],edit:(entity:Entity)=>Entity=(entity)=>entity,carrying=false,open:readonly string[]=[]){
+type Entity = Parameters<Parameters<typeof lighthouseSource>[0]>[0]["entities"][number];
+export async function chairSource(
+  game: Record<string, unknown>,
+  facts: readonly PlainFactRecord[] = [],
+  edit: (entity: Entity) => Entity = (entity) => entity,
+  carrying = false,
+  open: readonly string[] = [],
+) {
   const source = await lighthouseSource((policy) => ({
     ...policy,
     ...(carrying && { carrying: true as const }),
@@ -158,5 +164,5 @@ export async function chairSource(game:Record<string,unknown>,facts:readonly Pla
   source.manifest.facts = [...CHAIR_FACTS.filter((entry) => !replaced(entry)), ...facts]
     .filter((entry) => entry.value !== undefined)
     .sort((a, b) => (key(a) < key(b) ? -1 : 1));
-return source;
+  return source;
 }

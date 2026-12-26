@@ -10,7 +10,13 @@ import {
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling } from "../act.js";
 import { confirmationOf, confirming } from "../confirming.js";
-import {beforeDamage, applyDamage, type DamageNotice, damageNotices, recordedDamage } from "../damage.js";
+import {
+  applyDamage,
+  beforeDamage,
+  type DamageNotice,
+  damageNotices,
+  recordedDamage,
+} from "../damage.js";
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
@@ -55,7 +61,12 @@ export const damageFamily: VisitorFamily<"damage"> = {
         entity.physics ||
         (visitorFact(map, objectId, "mass") && visitorFact(map, objectId, "material")),
     );
-    const materials = solid.map(({id,name})=>({value:id,says:name,tells:`using ${name}`,gives:{materialId:id}}));
+    const materials = solid.map(({ id, name }) => ({
+      value: id,
+      says: name,
+      tells: `using ${name}`,
+      gives: { materialId: id },
+    }));
     return solid
       .filter((t) => t.held)
       .flatMap((tool) =>
@@ -68,12 +79,24 @@ export const damageFamily: VisitorFamily<"damage"> = {
           ];
           if (
             ["marked", "cracked"].includes(String(visitorFact(map, target.objectId, "condition")))
-          )
-          {
-            const mend={kind:"mend",...ids};
-            offers.push(offer(mend,`mend ${target.name} with ${tool.name}`,VISITOR_USE,{action:mend},{
-              materialId:{kind:"one",says:"what to mend it with",needed:true,of:materials}
-            }));
+          ) {
+            const mend = { kind: "mend", ...ids };
+            offers.push(
+              offer(
+                mend,
+                `mend ${target.name} with ${tool.name}`,
+                VISITOR_USE,
+                { action: mend },
+                {
+                  materialId: {
+                    kind: "one",
+                    says: "what to mend it with",
+                    needed: true,
+                    of: materials,
+                  },
+                },
+              ),
+            );
           }
           return offers;
         }),
@@ -155,7 +178,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
     const { damage, notice } = event.payload as Recorded;
     if (notice)
       return (state, policy) =>
-        perceiveDamage(beforeDamage(state,notice), state, notice, policy, notice.change, {
+        perceiveDamage(beforeDamage(state, notice), state, notice, policy, notice.change, {
           type: VISITOR_USE,
           eventId: event.eventId,
           commandId: event.commandId,

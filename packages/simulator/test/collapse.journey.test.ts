@@ -20,7 +20,7 @@ import {
   seedGenesis,
 } from "../src/index.js";
 import { ordinarySnapshot } from "../src/private-game.js";
-import { buildingSource, collapseInputs,ROWS } from "./damage-inputs.js";
+import { buildingSource, collapseInputs, ROWS } from "./damage-inputs.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 
 const ports = { sha256: sha256Hex };

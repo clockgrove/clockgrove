@@ -19,11 +19,11 @@ import {
 import {
   bodyOf,
   carriedLoad,
-  moveWithDamage,
   decideVisitorMobility,
   hidesVisitorItems,
   type MobilityAction,
   type MobilityState,
+  moveWithDamage,
   neededUntilNow,
   type Possession,
   VISITOR_BODY_KIND,
@@ -161,7 +161,13 @@ export function movePossessions(
     presentPersonas: holdings.presentPersonas,
   };
   const current = { state, possessions: holdings.possessions };
-  const {movement:result,damage:settled}=moveWithDamage(policy,current,visitor,resolved,eventId);
+  const { movement: result, damage: settled } = moveWithDamage(
+    policy,
+    current,
+    visitor,
+    resolved,
+    eventId,
+  );
   const evidence = { kind: resolved.kind, objectIds: result.objectIds, versions: result.versions };
   if (!result.ok) return { ...result, evidence };
   if (settled && !settled.ok) return { ...settled, evidence };

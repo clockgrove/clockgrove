@@ -43,7 +43,7 @@ async function world(
   place = (entity: WorldEntity) => entity,
   open: readonly string[] = [],
 ) {
-  const source=await chairSource(game,facts,edit,carrying,open);
+  const source = await chairSource(game, facts, edit, carrying, open);
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) throw new Error(JSON.stringify(built.error));
   const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
