@@ -4,6 +4,7 @@
 import { readFile } from "node:fs/promises";
 import { MediaDeskPictures, type NotebookPage } from "@clockgrove/client";
 import { XMLParser } from "fast-xml-parser";
+import sharp from "sharp";
 import { expect, it, onTestFinished } from "vitest";
 import { deskAndWorld } from "./allowed-world.js";
 
@@ -67,6 +68,24 @@ it("draws only the notebook, keeps guesses told, and adds the released account",
       .filter((t: Record<string, string>) => t["font-size"] === "18")
       .map((t: Record<string, string>) => t["#text"]),
   ).toEqual(["Saw", "Heard", "Told", "Told · Guessed"]);
+  // Read the start of each stroke in a phone-width monochrome rendering.
+  const pixels = await sharp(Buffer.from(board?.svg ?? ""))
+    .resize(320)
+    .greyscale()
+    .raw()
+    .toBuffer();
+  const strokes = svg.line.map(({ y1 }: { y1: string }) => {
+    const at = Number(y1) * 320 + 10;
+    return Array.from(pixels.subarray(at, at + 22), (value) => (value < 128 ? "#" : ".")).join("");
+  });
+  expect(strokes).toEqual([
+    "######################",
+    "########....########..",
+    "############....##....",
+    "##.....##.....##.....#",
+  ]);
+  // The ink sign's central mark is painted at the centre of the first pin.
+  expect(pixels[92 * 320 + 50]).toBeLessThan(128);
   const piece = async (name: string) =>
     "data:image/svg+xml;base64," +
     (await readFile(

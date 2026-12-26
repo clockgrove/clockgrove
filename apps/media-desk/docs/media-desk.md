@@ -481,21 +481,6 @@ The client's `showWhy(chain)` hands back `captions` at once and `strip` as its o
 
 A returning player can hear how their world is in ten seconds (#1948). The clip comes from the same record as the [picture](#one-record), the visitor's own answers and nothing else, and from the look file's sounds. Assetgrove's library mixes it. The desk only chooses which sounds go in.
 
-### Notebook board
-
-Call `MediaDeskPictures.board(page, ended?)` with the visitor's [notebook](../../../docs/protocols/notebook.md).
-Combine pages oldest first for one board within the picture request limit. For the same visitor and game,
-pass the corresponding `shared_games` ended record. Only its released `knowledge.words` adds
-“What really happened”. The game controls release. The desk cannot look up a player or open the curtain.
-
-`POST /pictures` accepts `{notebook, revealed?}` under the shared world's picture pass and budget.
-It returns `{type, svg, alt}` or refuses a malformed page. As with turn pictures, the caller supplies
-the answers and the desk has no independent record to verify them against. It keeps no copy.
-Show the SVG at 320 pixels wide and scroll vertically. Each thread has a word and a stroke pattern.
-Saw covers direct perceptions except sound (Heard). Told pins only the speaker, even when they name
-places or people. A reported guess has a dotted Told · Guessed thread. Each claim keeps its own source.
-Without a matching painted sign or token the pin is its name alone.
-
 ### The look file's sounds
 
 `picture/look.json` may give `sounds`, a map from a fact to a sound file inside the directory (any format the library reads, such as WAV, MP3 or Ogg, up to 2 MiB). The facts are:
@@ -522,21 +507,6 @@ The client SDK's `MediaDeskSounds` keeps the latest Settings read and sends its 
 ## Radio play
 
 With sound on, each [turn](../../../docs/world-and-play.md#words-with-no-special-meaning) a player plays can come back as a radio play as well as words (#1800): a narrator, each character in their own voice, and the sounds the player hears under them, each from its direction. The desk only chooses what goes in (`src/radio/`); Assetgrove's library speaks, checks and mixes. It is on with `making`, `speech` and `check` set, and a look file that gives `radio`.
-
-### Notebook board
-
-Call `MediaDeskPictures.board(page, ended?)` with the visitor's [notebook](../../../docs/protocols/notebook.md).
-Combine pages oldest first for one board within the picture request limit. For the same visitor and game,
-pass the corresponding `shared_games` ended record. Only its released `knowledge.words` adds
-“What really happened”. The game controls release. The desk cannot look up a player or open the curtain.
-
-`POST /pictures` accepts `{notebook, revealed?}` under the shared world's picture pass and budget.
-It returns `{type, svg, alt}` or refuses a malformed page. As with turn pictures, the caller supplies
-the answers and the desk has no independent record to verify them against. It keeps no copy.
-Show the SVG at 320 pixels wide and scroll vertically. Each thread has a word and a stroke pattern.
-Saw covers direct perceptions except sound (Heard). Told pins only the speaker, even when they name
-places or people. A reported guess has a dotted Told · Guessed thread. Each claim keeps its own source.
-Without a matching painted sign or token the pin is its name alone.
 
 ### The look file's `radio`
 
