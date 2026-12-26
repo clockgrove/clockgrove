@@ -251,7 +251,10 @@ export function withGames(
       time,
       ...(gameMoves && { moves: gameMoves }),
       ...(wallTime && { wallTime }),
-      present: (who) => !body(who)?.steppedOut,
+      present: (who) => {
+        const visitor = body(who);
+        return visitor !== undefined && isPlaced(visitor) && !visitor.steppedOut;
+      },
       departed: (who, space) =>
         locked.visitorListeners?.some((one) => samePerson(one, who) && one.spaceId === space) ===
           true &&
