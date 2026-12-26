@@ -29,6 +29,16 @@ const OBJECT =
 /** Each reason, and the places it covers, one with two differences under both: a schema object as `<file>:<name>`, or a source file. */
 export const WORLD_KINDS = [
   [
+    "A game's voluntary writing goes only to later private worlds from the same town and pack.",
+    [
+      "db/schema/31_game_carryover.sql:freeze_game_writings",
+      "db/schema/31_game_carryover.sql:game_writings_at_birth",
+      "db/schema/31_game_carryover.sql:kept_worlds",
+      "db/schema/31_game_carryover.sql:leave_game_writing",
+      "db/schema/31_game_carryover.sql:read_game_writings",
+    ],
+  ],
+  [
     "A timeline is live or a what-if branch, and only a branch has a parent, a fork record and an archive time.",
     [
       "db/schema/01_tenancy.sql:timelines",
