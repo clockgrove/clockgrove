@@ -78,16 +78,16 @@ CREATE FUNCTION clockgrove.media_search_checked(t text,w text,ticket uuid,named 
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   target bytea := sha256(convert_to(t,'UTF8') || '\x00'::bytea || convert_to(w,'UTF8'));
-  indexed boolean;
+  confirmed boolean;
 BEGIN
   IF clockgrove.runtime_tenant_id() IS DISTINCT FROM t OR
      clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w THEN RETURN; END IF;
-  SELECT s.published INTO indexed FROM clockgrove.media_search_items s
+  SELECT s.published AND s.missing AND s.restore_id IS NOT DISTINCT FROM restored
+    INTO confirmed FROM clockgrove.media_search_items s
     WHERE (s.destination,s.thing,s.claim)=(target,named,ticket) FOR UPDATE;
   IF NOT FOUND THEN RETURN; END IF;
 
-  IF result='missing' AND indexed AND EXISTS (SELECT FROM clockgrove.media_search_items s
-    WHERE (s.destination,s.thing)=(target,named) AND s.missing AND s.restore_id IS NOT DISTINCT FROM restored) THEN
+  IF result='missing' AND confirmed THEN
     INSERT INTO clockgrove.media_desk_gone (tenant_id,world_id,item_id,principal_id)
       SELECT t,w,m.item_id,m.principal_id FROM clockgrove.events e JOIN clockgrove.media_desk_items m
         ON (m.tenant_id,m.world_id,m.item_id)=(t,w,e.payload->>'mediaId')
@@ -99,7 +99,7 @@ BEGIN
     RETURN;
   END IF;
   UPDATE clockgrove.media_search_items SET claim=NULL, published=published OR result='held',
-    missing=result='missing', removal_sent=result='removing',
+    missing=(result='missing' AND NOT confirmed), removal_sent=result='removing',
     restore_id=CASE WHEN result='held' THEN restored ELSE restore_id END,
     room_digest=CASE WHEN result='held' THEN sha256(convert_to(locations::text,'UTF8')) ELSE room_digest END
     WHERE (destination,thing)=(target,named);

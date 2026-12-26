@@ -162,6 +162,10 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
           ).hits[0].objectId,
         ).toBe(image);
       }
+      const rooms = locations.filter((r) => r.startsWith("room:")).map((r) => r.slice(5));
+      expect(
+        (await index.rank({ words: "harbour", filter: { rooms }, limit: 10 })).hits[0].objectId,
+      ).toBe(image);
       // A restore since publication invalidates the previous evidence of holding it.
       await owner.sql(
         `UPDATE clockgrove.media_search_items SET restore_id='previous' WHERE thing='${image}'`,
@@ -201,7 +205,7 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
       const batch = mediaSearchBatch(tenantId, worldId);
       await owner.withSqlClient(async (client) => {
         const [first] = await batch.due(client, 1);
-        expect(first.thing).toBe(id);
+        expect(first).toMatchObject({ thing: id, missing: false, words: null });
         await batch.checked(client, first, "pending", null);
       });
       const erased = await fetch(desk.url + "/owner/items/" + photo, {
