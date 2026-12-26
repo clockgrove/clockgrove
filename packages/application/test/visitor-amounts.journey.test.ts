@@ -196,10 +196,17 @@ interface Yard {
   readonly held?: Readonly<Record<string, "ada" | "bob">>;
   readonly map?: VisitorMap;
   readonly facts?: readonly object[];
+  readonly comes?: typeof amounts;
 }
 
 /** A yard with Ada and Bob in it, whose acts are journaled, and replayed as they are. */
-function theYard({ more = [], held: besides = {}, map = policy, facts = [] }: Yard = {}) {
+function theYard({
+  more = [],
+  held: besides = {},
+  map = policy,
+  facts = [],
+  comes = amounts,
+}: Yard = {}) {
   const holders: Yard["held"] = { logs: "ada", stick: "ada", purse: "bob", ...besides };
   let state: WorldState = createWorldState({
     ...start,
@@ -255,7 +262,8 @@ function theYard({ more = [], held: besides = {}, map = policy, facts = [] }: Ya
           },
         },
         behavior: {
-          behaviorFor: async () => behavior as never,
+          behaviorFor: async () =>
+            ({ ...behavior, policy: { ...behavior.policy, amounts: comes } }) as never,
         },
         journal: {
           async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
@@ -326,7 +334,7 @@ function theYard({ more = [], held: besides = {}, map = policy, facts = [] }: Ya
     makes: (personaId: "ada" | "bob") =>
       makeableFrom({ amounts }, { state, possessions: possessions() }, personaId as WorldPersonaId),
     look() {
-      const look = lookAsVisitor(withAmounts(policy, amounts, state), yard, state, possessions());
+      const look = lookAsVisitor(withAmounts(policy, comes, state), yard, state, possessions());
       if (!look.ok) throw new Error("no look");
       return Object.fromEntries(
         look.entities.map(({ id, name, description }) => [id, [name, description]]),
@@ -402,6 +410,82 @@ it("moves amounts between visitors' hands by whole units, and shows each what th
   expect(await world.act("ada", "visitor.use", strike)).toMatchObject({
     lost: { kind: "fence", quantity: 1 },
   });
+});
+
+it("breaks a made cup, and one of ten, into pieces that are no cup until mended together", async () => {
+  const { physics, ...bare } = heap("hammer", "log", 1);
+  const { resource: _log, ...iron } = { ...bare, physics: { ...physics, mass: 3000 } };
+  const clay = { material: "clay", shape: "box", breakable: true };
+  const comes = {
+    ...amounts,
+    kinds: [...amounts.kinds, kind("cup", "cups", 500, { physics: clay })],
+    recipes: [
+      {
+        ...amounts.recipes[0]!,
+        id: "cups",
+        uses: [{ kind: "log", quantity: 1 }],
+        makes: { kind: "cup", quantity: 1 },
+      },
+      { ...amounts.recipes[0]!, id: "rack", uses: [{ kind: "cup", quantity: 1 }] },
+    ],
+  };
+  const world = theYard({
+    comes,
+    more: [{ ...iron, physics: { ...iron.physics, material: "iron" } } as never],
+    held: { hammer: "ada" },
+    map: { ...policy, entities: [...policy.entities, thing("hammer")] },
+    facts: [{ subject: "visitor", fact: "mends", value: ["clay"] }],
+  });
+  const hit = (targetId: string) =>
+    world.act("ada", "visitor.use", { action: { kind: "hit", toolId: "hammer", targetId } });
+  const lying = () =>
+    world.state().entities.filter(({ made, damage }) => made || damage?.piece !== undefined);
+  const names = () => lying().map(({ objectId }) => world.look()[objectId]?.[0]);
+
+  const { made: cup } = await world.change("ada", {
+    kind: "amount-make",
+    recipeId: "cups",
+    times: 1,
+  });
+  expect(names()).toEqual(["cup"]);
+  await hit(cup);
+  expect(names()).toEqual(["grit", "sherd", "sherd", "sherd"]);
+  expect(lying().map(({ physics }) => physics?.mass)).toEqual([50, 150, 150, 150]);
+  const pieces = lying().map(({ objectId }) => objectId);
+  await world.act("ada", "visitor.mobility", { action: { kind: "drop", objectId: "logs" } });
+  for (const objectId of pieces)
+    await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId } });
+  expect(await world.change("ada", { kind: "amount-make", recipeId: "rack", times: 1 })).toBe(
+    "not-possible",
+  );
+  const [grit, whole, ...rest] = pieces;
+  for (const materialId of [...rest, grit])
+    await world.act("ada", "visitor.use", {
+      action: { kind: "mend", toolId: "hammer", targetId: whole, materialId },
+    });
+  // Its pieces were in Ada's hands, and so is the cup they are again.
+  expect(lying()).toMatchObject([
+    { objectId: cup, resource: { kind: "cup", quantity: 1 }, heldBy: { personaId: "ada" } },
+  ]);
+  await world.change("ada", { kind: "amount-make", recipeId: "rack", times: 1 });
+
+  await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: "logs" } });
+  const { made: ten } = await world.change("ada", {
+    kind: "amount-make",
+    recipeId: "cups",
+    times: 10,
+  });
+  expect(total(world.state(), "cup")).toBe(10);
+  await hit(ten);
+  // Nine stay together as the group they were.
+  expect(world.look()[ten]).toEqual(["cups", "Several cups."]);
+  expect(world.state().entities.find(({ objectId }) => objectId === ten)?.resource).toEqual({
+    kind: "cup",
+    quantity: 9,
+  });
+  expect(total(world.state(), "cup")).toBe(9);
+  const broken = lying().filter(({ damage }) => damage?.piece);
+  expect(broken.reduce((sum, { physics }) => sum + physics!.mass, 0)).toBe(500);
 });
 
 it("lets one leave a group, tells how many a blow took, and lets it join again", async () => {

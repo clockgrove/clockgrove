@@ -16,11 +16,14 @@ import type { WorldCommandAppend } from "../world-command/types.js";
 import { heldBy, refused, settling, type VisitorAct } from "./act.js";
 import { causedEvents, followed } from "./causing.js";
 import { VISITOR_TRANSITION } from "./events.js";
-import { afterSupportChange, frameOf, installedMap } from "./mobility.js";
+import { afterSupportChange, frameOf, installedMap, settlingGone } from "./mobility.js";
 
 type Told = Parameters<typeof causedEvents>[2][number];
 
-/** A lift can remove a support whether the helper answered now or agreed in advance. */
+/**
+ * What an act that told `lifecycle` and left `after` records. A lift can remove a support whether the
+ * helper answered now or agreed in advance.
+ */
 export function settleRaised(
   act: VisitorAct,
   lifecycle: ReturnType<typeof causedEvents>,
@@ -32,9 +35,13 @@ export function settleRaised(
       (event.type === "lift.set-down" &&
         after.structure?.some((p) => p.build && p.id === event.payload.objectId)),
   );
-  return raised < 0
-    ? undefined
-    : afterSupportChange(act, after, act.current.possessions, act.eventAt(raised));
+  const told = { lifecycle, changed: after, remaining: act.locked.document.schedules };
+  if (raised < 0) return { ok: true, record: told } as const;
+  const result = afterSupportChange(act, after, act.current.possessions, act.eventAt(raised));
+  if (!result.ok) return result;
+  const { notices, state } = result;
+  const gone = notices.length > 0 && settlingGone(act, state, lifecycle);
+  return { ok: true, record: { ...told, ...gone, notices } } as const;
 }
 
 /** Commits what people did as the world's own events, and what residents perceived of them. */
@@ -44,19 +51,9 @@ export function recordTold(
   record: ControlRecord = {},
 ): WorldCommandAppend {
   const lifecycle = causedEvents(act, act.state, events);
-  const after = followed(act.state, lifecycle);
-  const result = settleRaised(act, lifecycle, after);
-  if (result && !result.ok) return refused(result);
-  const changed = result?.state ?? after;
-  return act.perceiveEvents(
-    act.append(VISITOR_TRANSITION, null, {
-      lifecycle,
-      ...(result && { notices: result.notices }),
-      changed,
-      remaining: act.locked.document.schedules,
-      ...record,
-    }),
-  );
+  const result = settleRaised(act, lifecycle, followed(act.state, lifecycle));
+  if (!result.ok) return refused(result);
+  return act.perceiveEvents(act.append(VISITOR_TRANSITION, null, { ...result.record, ...record }));
 }
 
 /**
