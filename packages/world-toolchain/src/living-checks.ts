@@ -159,12 +159,14 @@ async function check(options: Options): Promise<Outcome> {
       ? succeed(result)
       : failure("NOT_WON", "The walkthrough did not win.", result);
   }
-  const timeMatters = policy.games?.some(
-    (g) =>
-      g.abandonAfterMs !== undefined ||
-      g.endings.some((e) => timed(e.when)) ||
-      g.score?.points.some((p) => timed(p.when)),
-  );
+  const timeMatters =
+    policy.commons?.settings.length ||
+    policy.games?.some(
+      (g) =>
+        g.abandonAfterMs !== undefined ||
+        g.endings.some((e) => timed(e.when)) ||
+        g.score?.points.some((p) => timed(p.when)),
+    );
   const movable = new Set(
     initial.document.state.entities
       .filter((e) => ceilingOf(policy, e.archetypeId) !== "anchored")

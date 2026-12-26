@@ -34,13 +34,14 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     run("walkthrough", "--game", "race", "--steps", JSON.stringify(route));
   async function pack(
     players: number,
-    scenario?: "trap" | "retrieval" | "missing" | "loop" | "rules" | "timed",
+    scenario?: "trap" | "retrieval" | "missing" | "loop" | "disconnected" | "rules" | "timed",
   ) {
     const trap = scenario === "trap";
     const retrieval = scenario === "retrieval";
     const source = await buildVisitorWorldSource();
     const loop = scenario === "loop";
-    const cyclic = loop || scenario === "missing" || scenario === "timed";
+    const corridor = scenario === "timed" || scenario === "disconnected";
+    const cyclic = loop || scenario === "missing" || corridor;
     if (scenario !== "rules") {
       for (const { path } of source.manifest.rules) delete source.resources[path];
       source.manifest.rules = [];
@@ -93,9 +94,10 @@ it("checks and replays the lighthouse through both engines, including losses, cu
             : s.exits.filter(
                 ({ name }) =>
                   !retrieval &&
-                  ["north", "up", ...(cyclic ? ["south"] : []), ...(trap ? ["east"] : [])].includes(
-                    name,
-                  ),
+                  (corridor
+                    ? ["north", "south"]
+                    : ["north", "up", ...(cyclic ? ["south"] : []), ...(trap ? ["east"] : [])]
+                  ).includes(name),
               ),
         })),
         mobility: {
@@ -201,8 +203,14 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       unreachable: [],
     },
   });
+  await pack(1, "disconnected");
+  expect(check("--max-positions", "20")).toMatchObject({
+    refusal: { code: "UNREACHABLE" },
+    result: { complete: true, walkthrough: null, reached: [], unreachable: ["light"] },
+  });
   await pack(1, "timed");
   expect(check("--max-positions", "20")).toMatchObject({
+    status: "ok",
     result: { complete: true, elapsedMs: "7404", reached: ["light"] },
   });
   await pack(1, "trap");
