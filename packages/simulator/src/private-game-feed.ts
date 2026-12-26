@@ -7,7 +7,7 @@ import {
   visitorItem,
   visitorItemById,
 } from "@clockgrove/kernel";
-import { forcingHeard, forcingWords } from "./fastenings.js";
+import { forcingHeard, forcingWords } from "@clockgrove/kernel";
 import type {
   PrivateGameLight,
   PrivateGameLightChange,

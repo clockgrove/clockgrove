@@ -1,3 +1,4 @@
+import { pairedExit } from "@clockgrove/domain";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { remembersPassage, type VisitorObserver } from "./knowledge.js";
 import type { VisitorMap } from "./map.js";
@@ -27,21 +28,6 @@ export function entryDenial(reason: string): VisitorRefusal {
 
 type Room = VisitorMap["spaces"][number];
 
-function reverseExit(policy: VisitorMap, room: Room, exit: Room["exits"][number]) {
-  const returns =
-    policy.spaces.find((s) => s.id === exit.to)?.exits.filter((e) => e.to === room.id) ?? [];
-  if (exit.reverse !== undefined) return exit.reverse;
-  const named = returns.filter((e) => e.reverse === exit.name);
-  if (named.length === 1) return named[0]?.name;
-  if (
-    returns.length === 1 &&
-    returns[0]?.reverse === undefined &&
-    room.exits.filter((e) => e.to === exit.to).length === 1
-  )
-    return returns[0]?.name;
-  return;
-}
-
 // package-export
 export function remembersVisitorExit(
   policy: VisitorMap,
@@ -54,7 +40,7 @@ export function remembersVisitorExit(
     decodeOpaqueId(room.id, "SpaceId"),
     exit.to,
     exit.name,
-    reverseExit(policy, room, exit),
+    pairedExit(policy.spaces, room, exit),
   );
 }
 type Space = VisitorMap["spaces"][number];

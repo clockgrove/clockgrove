@@ -18,7 +18,7 @@ import {
   type PlayerScope,
   tell,
 } from "./cave-session.js";
-import { conditionWords, sealedLock } from "./fastenings.js";
+import { conditionWords, sealedLock } from "@clockgrove/kernel";
 import { type PlayedAct, playedKey } from "./played-elements.js";
 import type {
   EarnedPoint,

@@ -12,7 +12,7 @@ import {
   visitorHandle,
   visitorItem,
 } from "@clockgrove/kernel";
-import { fasteningOn } from "./fastenings.js";
+import { fasteningOn } from "@clockgrove/kernel";
 import {
   type GameAction,
   type GameSnapshot,
