@@ -1,0 +1,91 @@
+import {
+  type GameDeclaration,
+  type HoldingDeclaration,
+  type HoldingPiece,
+  MAX_HOLDING_PIECES,
+  MAX_HOLDINGS,
+} from "@clockgrove/domain";
+import { fail } from "./errors.js";
+import { exact, nonNegativeInteger, text } from "./validation/shape.js";
+
+export type { HoldingDeclaration } from "@clockgrove/domain";
+
+const CODE = "INVALID_POLICY";
+/** As a private game's pieces and lines. */
+const MAX_NAME = 64;
+const MAX_DESCRIPTION = 500;
+
+function short(value: unknown, path: string, most: number): string {
+  const words = text(value, path, CODE);
+  if (words.length > most) fail(CODE, path, `expected at most ${most} characters`);
+  return words;
+}
+
+function each<T>(
+  value: unknown,
+  path: string,
+  most: number,
+  parse: (item: unknown, path: string) => T,
+): T[] {
+  if (!Array.isArray(value) || !value.length || value.length > most)
+    return fail(CODE, path, `expected 1 to ${most} entries`);
+  return value.map((item, i) => parse(item, `${path}[${i}]`));
+}
+
+/** Refuses holdings dealt to the players of a game the policy does not declare. */
+export function checkHoldingGames(
+  holdings: readonly HoldingDeclaration[] | undefined,
+  path: string,
+  games: readonly GameDeclaration[] = [],
+): void {
+  holdings?.forEach(({ game }, i) => {
+    if (game !== undefined && !games.some(({ id }) => id === game))
+      fail(CODE, `${path}[${i}].game`, "expected a declared game");
+  });
+}
+
+/** Parse the optional `holdings` of a visitor policy; `checkHoldingGames` holds them to its games. */
+export function parseHoldings(value: unknown, path: string): readonly HoldingDeclaration[] {
+  const ids = new Set<string>();
+  // An act names a piece alone, so no two of a pack share an id.
+  const known = new Set<string>();
+  const once = (seen: Set<string>, input: unknown, at: string) => {
+    const id = short(input, at, MAX_NAME);
+    if (seen.has(id)) fail(CODE, at, "expected distinct entries");
+    seen.add(id);
+    return id;
+  };
+  return each(value, path, MAX_HOLDINGS, (item, at) => {
+    const raw = exact(item, ["id", "stream", "pieces", "deal", "outside"], ["game"], at, CODE);
+    const id = once(ids, raw.id, `${at}.id`);
+    const pieces = each(
+      raw.pieces,
+      `${at}.pieces`,
+      MAX_HOLDING_PIECES,
+      (one, inner): HoldingPiece => {
+        const piece = exact(one, ["id", "name"], ["description"], inner, CODE);
+        return {
+          id: once(known, piece.id, `${inner}.id`),
+          name: short(piece.name, `${inner}.name`, MAX_NAME),
+          ...(piece.description !== undefined && {
+            description: short(piece.description, `${inner}.description`, MAX_DESCRIPTION),
+          }),
+        };
+      },
+    );
+    const deal = nonNegativeInteger(raw.deal, `${at}.deal`, CODE);
+    if (deal < 1 || deal > pieces.length)
+      fail(CODE, `${at}.deal`, "expected 1 to the number of pieces");
+    const { outside } = raw;
+    if (outside !== "count" && outside !== "nothing")
+      return fail(CODE, `${at}.outside`, 'expected "count" or "nothing"');
+    return {
+      id,
+      stream: text(raw.stream, `${at}.stream`, CODE),
+      pieces,
+      deal,
+      outside,
+      ...(raw.game !== undefined && { game: text(raw.game, `${at}.game`, CODE) }),
+    };
+  });
+}

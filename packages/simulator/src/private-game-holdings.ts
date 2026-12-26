@@ -1,8 +1,8 @@
 import type { NamedRandomState } from "@clockgrove/domain";
 import {
   advanceNamedRandomStream,
-  drawNamedRandomStream,
   restoreNamedRandomState,
+  shuffleNamedRandomStream,
 } from "@clockgrove/kernel";
 import type { PrivateGameHoldings } from "@clockgrove/world-pack-sdk";
 
@@ -12,30 +12,13 @@ export interface Holdings {
   readonly pile: readonly string[];
 }
 
-const SPAN = 2 ** 32;
-
-/** A uniform index below `bound`, drawing again past the largest whole multiple of it. */
-function index(state: NamedRandomState, stream: string, bound: number) {
-  const limit = Math.floor(SPAN / bound) * bound;
-  for (let next = state; ; ) {
-    const { randomState, draw } = drawNamedRandomStream(next, stream);
-    const value = Number(BigInt.asUintN(32, draw.rawValue));
-    if (value < limit) return { state: randomState, value: value % bound };
-    next = randomState;
-  }
-}
-
-/** The pieces in the order a Fisher–Yates shuffle from `state` leaves them, and the state after. */
-function shuffle(state: NamedRandomState, rules: PrivateGameHoldings) {
-  const order = rules.pieces.map(({ id }) => id);
-  let now = state;
-  for (let top = order.length - 1; top > 0; top--) {
-    const drawn = index(now, rules.stream, top + 1);
-    now = drawn.state;
-    [order[top], order[drawn.value]] = [order[drawn.value]!, order[top]!];
-  }
-  return { order, state: now };
-}
+/** The pieces as a shuffle from `state` leaves them, and the state after. */
+const shuffle = (state: NamedRandomState, { stream, pieces }: PrivateGameHoldings) =>
+  shuffleNamedRandomStream(
+    state,
+    stream,
+    pieces.map(({ id }) => id),
+  );
 
 /** Where a game's shuffle began: the stream's draw index and its four state words, in decimal. */
 export interface DealStart {
@@ -97,14 +80,14 @@ export function holdingDealer(
       const deal = startOf(state);
       if (deal.draw - first > DEAL_DRAWS) throw new Error("This world has dealt all its games");
       const shuffled = shuffle(state, rules);
-      state = shuffled.state;
+      state = shuffled.randomState;
       return { deal, pile: shuffled.order };
     },
     at(deal: unknown) {
       const found = reached(deal);
       if (!found) throw new Error("Inconsistent game journal");
       const shuffled = shuffle(found.at, rules);
-      passed(shuffled.state);
+      passed(shuffled.randomState);
       return { deal: found.start, pile: shuffled.order };
     },
     dealt: () => startOf(state),

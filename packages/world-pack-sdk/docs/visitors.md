@@ -169,7 +169,8 @@ These matter in a world whose time moves with play
 day. A kind it leaves out keeps the engine's length. `rousing` lists up to 64 marks: the event that
 ends a player's wait early, and what they are told. `when` narrows a mark to events whose payload
 holds those values. An act or an event the engine doesn't have is refused, and so is a length for talk,
-[orders](../../kernel/docs/orders.md), sounds, showing, listening, touching, looking closely or a game's acts, which never take time.
+[orders](../../kernel/docs/orders.md), sounds, showing, passing a [private piece](#holdings), listening, touching, looking closely or a game's acts, which never take time.
+`play` is the length of playing a thing's media: a private piece is played in no time.
 
 ### Stepping out
 
@@ -504,6 +505,7 @@ A condition, at most 128 in a game, is one of:
 | `amount` | `thing`, `atLeast?`, `atMost?` | it holds that much |
 | `player-in` | `space` | the player is there |
 | `player-holds` | `thing` | the player has it in hand |
+| `player-holds-piece` | `piece` | the player holds that [piece](#holdings) unseen |
 | `score` | `atLeast` | the player has that score in this game |
 | `elapsed` | `ms` | the game, or for one that starts with the world the world, has run that long in world time |
 | `tried` | `test`, `result` | the player's client claimed that result for the act just done; only for `points` |
@@ -521,6 +523,30 @@ Each of `tests` is `{id, act, does, good, fair, poor}`, as in a single-player ga
 - The game must start `{on: "players"}`, and its score has no `carry`.
 - `fair` must let the act happen, and no ending may name `tried` or wait for a score only claims reach, so a
   player whose client runs no test can finish.
+
+## Holdings
+
+An optional `holdings` list declares up to 16 sets of [private holdings](../../domain/docs/private-holdings.md):
+pieces that only their holder and the rules know. Each is `{id, stream, pieces, deal, outside, game?}`.
+
+- `stream`, `pieces`, `deal` and `outside` are as in a [private game's holdings](#private-game-holdings).
+  No two pieces of the policy share an `id`.
+- `game` names one of `games`, whose players are dealt a hand each time it is played. Without it, every
+  visitor is dealt one on joining the world.
+
+```json
+{
+  "id": "roles",
+  "stream": "cards",
+  "pieces": [
+    { "id": "wolf", "name": "Wolf" },
+    { "id": "miller", "name": "Miller" }
+  ],
+  "deal": 1,
+  "outside": "nothing",
+  "game": "moot"
+}
+```
 
 ## Single-player game
 
@@ -840,7 +866,7 @@ rest is warm. See [private games](../../simulator/docs/private-game.md#know-how-
 for how it rises and passes. A `cave` or `expedition` game takes neither
 `knowHow` nor `tiredness`.
 
-### Holdings
+### Private game holdings
 
 An ordinary game can deal each visitor `holdings`: pieces only they and the rules know, such as a
 hand of cards, a secret role or a sealed bid.

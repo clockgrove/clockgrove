@@ -107,6 +107,13 @@ export function worldPerceptions(
   return frames.map((frame) => {
     if (frame.resolverVersion === "visitor-hearing@1")
       return { category: HEARING, text: frame.description };
+    // A piece dealt, shown or passed to this visitor alone.
+    if (frame.resolverVersion === "visitor-holding@1")
+      return {
+        category: "holding",
+        ...(frame.reasonCode === "direct-target" && { private: true as const }),
+        text: frame.description,
+      };
     const said = frame.detailLevel === "full" ? frame.speech : undefined;
     if (said === undefined) return { category: frame.modality, text: frame.description };
     const { kind, text, speakerPersonaId: id } = said;

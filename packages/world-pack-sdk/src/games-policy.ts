@@ -3,6 +3,7 @@ import {
   type GameDeclaration,
   type GameReader,
   gameOptions,
+  type HoldingDeclaration,
   MAX_GAME_PLAYERS,
   MAX_GAMES,
   type ReadingGame,
@@ -69,6 +70,7 @@ export function parseGames(
   path: string,
   spaces: ReadonlySet<string>,
   things: ReadonlySet<string>,
+  holdings: readonly HoldingDeclaration[] = [],
 ): readonly GameDeclaration[] {
   const space = (id: unknown, at: string) => {
     const known = text(id, at, CODE);
@@ -95,6 +97,12 @@ export function parseGames(
     thing,
     spaces,
     things,
+    pieces: (id) =>
+      new Set(
+        holdings
+          .filter(({ game = id }) => game === id)
+          .flatMap(({ pieces }) => pieces.map((piece) => piece.id)),
+      ),
     eventRefersToThings,
     endingOptions: gameOptions.flatMap((option) => (option.ending ? [option.ending] : [])),
   };
