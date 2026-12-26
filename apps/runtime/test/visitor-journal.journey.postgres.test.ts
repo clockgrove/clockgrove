@@ -221,7 +221,9 @@ it("sees the last light fall out of the gallery on replay", async () => {
       "visitor.sense",
     );
     await submit("take", { kind: "pickup", objectId }, 0n);
-    await submit("walk", "north");
+    expect((await submit("walk", "north", 1n)).value).toMatchObject({
+      visitorSpaceId: "beacon.gallery",
+    });
     await submit("drop", { kind: "drop", objectId }, 2n);
     const read = await sceneReader(fixture, world);
     const { cursor } = await read();
