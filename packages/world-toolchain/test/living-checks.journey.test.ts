@@ -11,7 +11,16 @@ import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js
 import { buildVisitorWorldSource } from "../../simulator/test/fixtures/visitor-world.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
+import { canMerge } from "../src/play-clocks.js";
 import { installToolchain } from "./installed-runtime.js";
+
+it("keeps an unfamiliar state section distinct and names it", () => {
+  const reasons = new Set<string>();
+  const state = { revision: 1n, futureSection: { nextAt: 100n } };
+  expect(canMerge({ revision: 1n }, reasons)).toBe(true);
+  expect(canMerge(state, reasons)).toBe(false);
+  expect([...reasons]).toEqual(["futureSection"]);
+});
 
 it("checks and replays the lighthouse through both engines, including losses, cutoffs and alternating play", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "living-pack-"));
@@ -42,6 +51,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       | "repeating"
       | "changing"
       | "process"
+      | "water"
       | "environment"
       | "elapsed"
       | "disconnected"
@@ -54,7 +64,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     const keeper = ["repeating", "changing", "process", "elapsed"].includes(scenario ?? "");
     const loop = ["loop", "repeating", "changing", "elapsed"].includes(scenario ?? "");
     const corridor = ["timed", "disconnected", "environment"].includes(scenario ?? "");
-    const cyclic = keeper || loop || scenario === "missing" || corridor;
+    const cyclic = scenario === "water" || keeper || loop || scenario === "missing" || corridor;
     if (scenario !== "rules") {
       for (const { path } of source.manifest.rules) delete source.resources[path];
       source.manifest.rules = [];
@@ -157,7 +167,20 @@ it("checks and replays the lighthouse through both engines, including losses, cu
           })),
         },
         game: { win: { kind: "moved", spaceId: "beacon.tower" } },
-        actLengths: { move: keeper ? 60000 : 1234 },
+        actLengths: { move: scenario === "water" ? 6000 : keeper ? 60000 : 1234 },
+        ...(scenario === "water" && {
+          waters: [
+            {
+              spaceId: "beacon.gallery",
+              levels: ["Dry.", "Flooded."],
+              level: 0,
+              deepAt: 1,
+              every: 1,
+              driver: "rise",
+              closes: [{ exit: "up", above: 0 }],
+            },
+          ],
+        }),
         maximumPlayers: players,
         games: [
           {
@@ -288,6 +311,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     result: { ending: "dry", steps: 7 },
   });
   for (const [scenario, reason] of [
+    ["water", "elements"],
     ["environment", "environment"],
     ["elapsed", "elapsed time in ending race/light"],
     ["process", "process drain"],

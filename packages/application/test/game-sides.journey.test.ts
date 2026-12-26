@@ -89,7 +89,12 @@ async function play(
       },
     ],
   };
-  const source = await lighthouseSource((policy) => ({ ...policy, games: [declared] }));
+  const games: object[] = [declared];
+  if (mode === "alternating") {
+    const { sides, ...other } = declared;
+    games.push({ ...other, id: "other", players: { min: 2, max: 2 } });
+  }
+  const source = await lighthouseSource((policy) => ({ ...policy, games }));
   const ports = { sha256: sha256Hex };
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
   if (!built.ok) throw new Error(JSON.stringify(built.error));
@@ -268,6 +273,23 @@ it("shares side holdings and awards the qualifying player's whole side", async (
     ["bo", "north", "win"],
     ["cam", "south", "loss"],
   ]);
+  replay();
+});
+
+it("advances only held turns across opposite seating orders", async () => {
+  const { send, commons, live, replay } = await play("invite", "alternating");
+  const gameId = "game-2";
+  expect((await commons({ kind: "game-start", game: "other" }, "bo")).outcome).toBe("committed");
+  expect((await commons({ kind: "game-invite", gameId, personaId: "ada" }, "bo")).outcome).toBe(
+    "committed",
+  );
+  expect((await commons({ kind: "game-join", gameId }, "ada")).outcome).toBe("committed");
+  const turns = () => live.head.games?.open.map((game) => game.lastPlayer);
+  expect((await send("visitor.use", strike, "ada")).outcome).toBe("committed");
+  expect(turns()).toEqual([0, undefined]);
+  expect(refusal(await send("visitor.use", strike, "ada"))).toBe("out-of-turn");
+  expect((await send("visitor.use", strike, "bo")).outcome).toBe("committed");
+  expect(turns()).toEqual([1, 0]);
   replay();
 });
 

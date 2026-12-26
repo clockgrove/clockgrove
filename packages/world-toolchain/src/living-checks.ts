@@ -1,8 +1,8 @@
-import type { GameCondition } from "../../domain/src/index.js";
 import { canonicalSerialize, ceilingOf } from "../../kernel/src/index.js";
 import { type CommandSpec, type Options, optionValue } from "../../simulator/cli/args.js";
 import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelope.js";
 import { readingOption } from "../../simulator/cli/reading.js";
+import { canMerge, playClocks } from "./play-clocks.js";
 import { type Position, person, playWorld } from "./play-world.js";
 
 type Step = { player: number } & (
@@ -10,20 +10,6 @@ type Step = { player: number } & (
   | { kind: "pickup" | "drop"; objectId: string }
 );
 type Branch = { position: Position; route: Step[]; parents: Set<Branch> };
-
-function timed(condition: GameCondition): boolean {
-  switch (condition.is) {
-    case "elapsed":
-      return true;
-    case "not":
-      return timed(condition.of);
-    case "all":
-    case "any":
-      return condition.of.some(timed);
-    default:
-      return false;
-  }
-}
 
 // Compare untimed worlds by delays, preserving queue order and the age of needs. Each guest has one body, so its last
 // placement event is attribution only. Keep inventory, discoveries, scores and turns.
@@ -202,20 +188,7 @@ async function check(options: Options): Promise<Outcome> {
       ? succeed(result)
       : failure("NOT_WON", "The walkthrough did not win.", result);
   }
-  const clocks: string[] = [];
-  if (policy.tiredness) clocks.push("tiredness");
-  if (policy.playerNeeds) clocks.push("player needs");
-  if (world.behavior.utility?.work) clocks.push("work schedule");
-  if (world.behavior.environment) clocks.push("environment");
-  for (const process of world.behavior.processes ?? []) clocks.push(`process ${process.id}`);
-  for (const setting of policy.commons?.settings ?? []) clocks.push(`opening hours ${setting.id}`);
-  for (const g of policy.games ?? []) {
-    if (g.abandonAfterMs !== undefined) clocks.push(`abandonment of ${g.id}`);
-    for (const e of g.endings)
-      if (timed(e.when)) clocks.push(`elapsed time in ending ${g.id}/${e.id}`);
-    if (g.score?.points.some((p) => timed(p.when)))
-      clocks.push(`elapsed time in score for ${g.id}`);
-  }
+  const clocks = playClocks(policy, world.behavior);
   const movable = new Set(
     initial.document.state.entities
       .filter((e) => ceilingOf(policy, e.archetypeId) !== "anchored")
@@ -237,9 +210,11 @@ async function check(options: Options): Promise<Outcome> {
   const seen = new Map<string, Branch>();
   const winning = new Set<Branch>();
   function admit(position: Position, parent?: Branch, step?: Step) {
-    if (!clocks.length && position.document.state.visitors?.some((v) => v.tiredUntil !== undefined))
-      clocks.push("tiredness");
-    const key = clocks.length ? undefined : canonicalSerialize(positionParts(position));
+    for (const schedule of position.document.schedules)
+      if (schedule.kind !== "world.decision") clocks.add(schedule.kind);
+    const key = canMerge(position.document.state, clocks)
+      ? canonicalSerialize(positionParts(position))
+      : undefined;
     let branch = key === undefined ? undefined : seen.get(key);
     if (!branch) {
       if (queue.length >= limit) return false;
@@ -291,8 +266,7 @@ async function check(options: Options): Promise<Outcome> {
       if (!next.position) continue;
       if (!admit(next.position, branch, step)) {
         stopped = "max-positions";
-        if (clocks.length) detail = ` Clock-dependent play: ${clocks.join(", ")}.`;
-        else {
+        if (!clocks.size) {
           const changing = changingCharacters(queue, next.position);
           if (changing.length)
             detail = ` Character state or schedule differed for ${changing.join(", ")}.`;
@@ -324,6 +298,7 @@ async function check(options: Options): Promise<Outcome> {
     ...(!stopped && { unreachable: goals.filter((goal) => !reached.has(goal)) }),
   };
   if (stopped) {
+    if (clocks.size) detail = ` Clock-dependent play: ${[...clocks].join(", ")}.`;
     return failure(
       "INCOMPLETE",
       `Search stopped before exhausting the listed acts.${detail}`,

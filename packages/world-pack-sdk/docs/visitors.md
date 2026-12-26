@@ -475,8 +475,8 @@ An optional `games` list declares up to 16 [games](../../domain/docs/games.md). 
   a listed entity its payload must refer to; an event that refers to none, such as `weather.changed`, takes
   no `thing`. An event cannot be limited by `roles`.
 - Optional `turns: "alternating"` takes players in join order once play begins. A committed move,
-  mobility act, use or skill claim passes play to the next active player. Other players in that game
-  receive `out-of-turn` for those acts. Other acts remain free.
+  mobility act, use or skill claim passes each held turn to the next active player. Players waiting
+  in every active alternating game they play receive `out-of-turn`. Other acts remain free.
 - `atOnce` is how many may run at the same time, 1 to 8, by default 1. One that starts with the world runs once.
 - `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
 - `score` is `{name, points?, carry?}`. Each of `points` is `{id, worth, when}` and is earned once per
