@@ -126,6 +126,17 @@ export function parseGames(
     if (!spaces.has(known)) fail(CODE, at, "expected a listed visitor space");
     return known;
   };
+  function carryover(value: unknown, at: string): NonNullable<GameEnding["carryover"]> {
+    const fields = record(value, at, ["kind", "space", "maxLength", "keep"]);
+    // Match visitor.write's limits for reading the writings together in a perception.
+    return {
+      kind: oneOf(fields.kind, `${at}.kind`, ["writing"]),
+      space: space(fields.space, `${at}.space`),
+      maxLength: whole(fields.maxLength, `${at}.maxLength`, 1, 280),
+      keep: whole(fields.keep, `${at}.keep`, 1, 5),
+    };
+  }
+
   const thing = (id: unknown, at: string) => {
     const known = text(id, at, CODE);
     if (!things.has(known)) fail(CODE, at, "expected a listed visitor entity");
@@ -462,7 +473,7 @@ export function parseGames(
           one,
           inner,
           ["id", "name", "how", "says", "when", "result"],
-          ["who", "others", "points", "world"],
+          ["who", "others", "points", "world", "carryover"],
         );
         const id = text(input.id, `${inner}.id`, CODE);
         if ([GAVE_UP, AGREED, ABANDONED].includes(id))
@@ -480,6 +491,9 @@ export function parseGames(
           others: result(input.others, `${inner}.others`, "neither"),
           ...(input.points !== undefined && {
             points: whole(input.points, `${inner}.points`, 1, MAX_GAME_WORTH),
+          }),
+          ...(input.carryover !== undefined && {
+            carryover: carryover(input.carryover, `${inner}.carryover`),
           }),
           ...world(input.world, `${inner}.world`),
         };

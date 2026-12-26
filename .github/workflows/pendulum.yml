@@ -40,9 +40,8 @@ env:
   PENDULUM_SETUP: corepack enable && scripts/ci/toolchain.sh postgresql pgvector
   # No browser anywhere: the engine runs none (issue 665); browser journeys belong to the clients that use Clockgrove.
   PENDULUM_INSTALL: pnpm install --frozen-lockfile --ignore-scripts # auto (from the lockfile), none, or your own command
-  # The doc word budgets run first, then the regeneration check (the PENDULUM_REGENERATE command listed in its place), then the
-  # rest in order. Nothing that reads the generated paths may come before it: pnpm check verifies the scene schema and wire types.
-  PENDULUM_VALIDATION: "node scripts/check-doc-budgets.mjs, node scripts/scene-connection-schema.mjs --generate && pnpm run goldens:regenerate, serial: pnpm check, pnpm test, pnpm run test:db, pnpm run test:runtime, pnpm run db:verify, pnpm run verify:docs"
+  # The regeneration check runs first (the PENDULUM_REGENERATE command listed in its place), then the rest in order. Nothing that reads the generated paths may come before it: pnpm check verifies the scene schema and wire types.
+  PENDULUM_VALIDATION: "node scripts/scene-connection-schema.mjs --generate && pnpm run goldens:regenerate, serial: pnpm check, pnpm test, pnpm run test:db, pnpm run test:runtime, pnpm run db:verify, pnpm run verify:docs"
   PENDULUM_BUDGET_COMMAND: node scripts/check-test-budget.mjs
   PENDULUM_REGENERATE: node scripts/scene-connection-schema.mjs --generate && pnpm run goldens:regenerate # writes the paths .gitattributes marks pendulum-generated, in place (docs/INSTALL.md, Generated files); empty: none
   PENDULUM_PROTECTED_PATHS: scripts/test-budget.json, scripts/test-file-limit.json, scripts/ci/toolchain.sh

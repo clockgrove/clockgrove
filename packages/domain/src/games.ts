@@ -69,6 +69,16 @@ export interface GameOutcome {
 }
 
 export interface GameEnding extends GameOutcome {
+  /** Optional player writing for later worlds born from the same pack. */
+  readonly carryover?: {
+    readonly kind: "writing";
+    /** Visitor space where the writing appears. */
+    readonly space: string;
+    /** Unicode code points per writing. */
+    readonly maxLength: number;
+    /** Most recent writings from this ending to show at birth. */
+    readonly keep: number;
+  };
   readonly id: string;
   /** What brings it about, in words for its players. */
   readonly how: string;
