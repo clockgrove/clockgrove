@@ -247,6 +247,14 @@ export type AskedAction =
   | { kind: "use"; toolId: string; targetId: string; use: ObjectUse };
 
 export type VisitorAction =
+  | {
+      kind: "commons";
+      action: {
+        kind: "game-account";
+        gameId: string;
+        answers: readonly { answer: string; citation: string }[];
+      };
+    }
   | { kind: "fasten" | "unfasten"; target: string }
   | { kind: "force"; target: string; toolId?: string }
   | { kind: "brace"; objectId: string; exit: string }
@@ -290,6 +298,7 @@ export type VisitorAction =
 
 /** The acts that name the partition revision they were decided on. */
 const REVISED: ReadonlySet<VisitorAction["kind"]> = new Set([
+  "commons",
   "fasten",
   "unfasten",
   "force",

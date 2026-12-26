@@ -1,5 +1,6 @@
 import {
   ABANDONED,
+  type AccountClaim,
   AGREED,
   eventRefersToThings,
   GAVE_UP,
@@ -10,6 +11,7 @@ import {
   type GameResult,
   type GameSide,
   type GameTest,
+  MAX_ACCOUNT_CLAIMS,
   MAX_GAME_CONDITIONS,
   MAX_GAME_ENDINGS,
   MAX_GAME_PLAYERS,
@@ -20,6 +22,7 @@ import {
   MAX_GAMES_AT_ONCE,
   type TestedAct,
   TRY_RESULTS,
+  worldEventDeclaration,
 } from "@clockgrove/domain";
 import { fail } from "./errors.js";
 import { exact, isRecord, nonNegativeInteger, type Rec, text } from "./validation/shape.js";
@@ -67,6 +70,7 @@ function distinct(values: readonly string[], path: string) {
 
 /** What the conditions of one game are read against. */
 interface Counted {
+  readonly question: boolean;
   /** How many it has listed so far. */
   conditions: number;
   readonly scored: boolean;
@@ -236,6 +240,10 @@ export function parseGames(
     const fields = (needed: string[], optional: string[] = []) =>
       record(input, at, ["is", ...needed], optional);
     switch (is) {
+      case "account-held":
+        fields([]);
+        if (!counted.question) fail(CODE, at, "expected a question in this game");
+        return { is };
       case "thing-in": {
         const raw = fields(["thing", "space"]);
         return {
@@ -332,7 +340,17 @@ export function parseGames(
       item,
       at,
       ["id", "name", "about", "players", "start", "endings"],
-      ["atOnce", "space", "score", "sides", "abandonAfterMs", "tests", "givingUp", "agreeing"],
+      [
+        "question",
+        "atOnce",
+        "space",
+        "score",
+        "sides",
+        "abandonAfterMs",
+        "tests",
+        "givingUp",
+        "agreeing",
+      ],
     );
     const name = told(raw.name, `${at}.name`);
     const people = record(raw.players, `${at}.players`, ["min", "max"], ["roles"]);
@@ -399,7 +417,29 @@ export function parseGames(
         `${at}.tests`,
       );
     }
+    const question =
+      raw.question === undefined
+        ? undefined
+        : each(raw.question, `${at}.question`, MAX_ACCOUNT_CLAIMS, (value, path): AccountClaim => {
+            const claim = record(value, path, ["ask", "event", "answer"], ["role"]);
+            const ask = told(claim.ask, `${path}.ask`);
+            const event = text(claim.event, `${path}.event`, CODE);
+            const answer = oneOf(claim.answer, `${path}.answer`, ["person", "thing", "place"]);
+            if (["joined", "moved", "pickup", "drop"].includes(event)) {
+              if (
+                claim.role !== undefined ||
+                (answer === "thing" && event !== "pickup" && event !== "drop")
+              )
+                fail(CODE, path, "expected a role supplied by the visitor event");
+              return { ask, event, answer };
+            }
+            const role = oneOf(claim.role, `${path}.role`, ["actor", "target"]);
+            if (answer === "place" || !worldEventDeclaration(event)?.[role])
+              fail(CODE, path, "expected a person or thing in a declared world event role");
+            return { ask, event, answer, role };
+          });
     const counted: Counted = {
+      question: !!question,
       conditions: 0,
       scored: raw.score !== undefined,
       tests: new Set(tests?.map(({ id }) => id)),
@@ -481,6 +521,7 @@ export function parseGames(
       start,
       atOnce,
       ...(raw.space !== undefined && { space: space(raw.space, `${at}.space`) }),
+      ...(question && { question }),
       ...(score && { score }),
       ...(sides && { sides }),
       ...(raw.abandonAfterMs !== undefined && {

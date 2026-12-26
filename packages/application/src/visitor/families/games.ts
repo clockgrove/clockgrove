@@ -1,5 +1,11 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { applyGameFact, type GameFact, gameFactOf, personOf } from "@clockgrove/domain";
+import {
+  accountAction,
+  applyGameFact,
+  type GameFact,
+  gameFactOf,
+  personOf,
+} from "@clockgrove/domain";
 import {
   decideGame,
   type GameAction,
@@ -21,6 +27,7 @@ declare module "../family.js" {
 }
 
 const GAME_ACTION_FIELDS: Readonly<Record<GameAction["kind"], readonly string[]>> = {
+  "game-account": ["gameId", "answers"],
   "game-start": ["game"],
   "game-invite": ["gameId", "personaId"],
   "game-join": ["gameId"],
@@ -58,7 +65,10 @@ export const gamesFamily: VisitorFamily<"games"> = {
           }
         : GAME_ACTION_FIELDS,
       payload.action,
-      (_field, value) => typeof value === "string",
+      (field, value) =>
+        field === "answers"
+          ? accountAction.safeParse(payload.action).success
+          : typeof value === "string",
     );
     return commons && joined({ commons });
   },
@@ -97,7 +107,15 @@ export const gamesFamily: VisitorFamily<"games"> = {
   reads: () => ({}),
   run(act, { commons }) {
     const { policy, state } = act;
-    const decision = decideGame(policy.games, state.games, playerOf(act), commons);
+    const decision = decideGame(
+      policy.games,
+      state.games,
+      playerOf(act),
+      commons,
+      act.accountEvidence?.head === act.locked.coveredHeadSequence
+        ? act.accountEvidence
+        : undefined,
+    );
     return recordFact(
       act,
       decision.ok

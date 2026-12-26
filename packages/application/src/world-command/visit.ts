@@ -45,6 +45,7 @@ export function perceptionNames({ actors, policy }: WorldPerceptionPolicy): Iter
 export interface Visit {
   readonly admitted: AdmittedVisitorAct;
   readonly installed: InstalledVisitorPolicy;
+  readonly accountEvidence?: WorldCommandPorts["accountEvidence"];
   readonly referee: WorldCommandPorts["referee"];
   /** The room the act was chosen in, when it holds only there. */
   readonly from?: SpaceId;
@@ -114,7 +115,7 @@ export function visitorPlace(
 
 /** Judges an admitted act on the locked state: its family records it, or it is refused. */
 export function runVisit(
-  { admitted, installed, referee, from, invited }: Visit,
+  { admitted, installed, referee, accountEvidence, from, invited }: Visit,
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
   attribution: AttributionEnvelope,
@@ -183,6 +184,7 @@ export function runVisit(
       attribution,
       eventId: controlEventId(request),
       referee,
+      ...(accountEvidence && !standing && { accountEvidence }),
       perception,
       offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),
       append: (type, payload, record) =>

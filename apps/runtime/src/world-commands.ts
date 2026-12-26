@@ -153,6 +153,7 @@ import { now, nowDate } from "./clock.js";
 import type { UtilityDriver } from "./decision-shadow.js";
 import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
+import { readAccountEvidence } from "./game-account.js";
 import type { KeptLooks } from "./kept-looks.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
 import { OwnerMovedError } from "./owner-object.js";
@@ -2035,6 +2036,10 @@ export class PostgreSqlCommandOwner {
         ...(context.personaId === undefined ? {} : { personaId: context.personaId }),
       },
     };
+    const accountEvidence =
+      command.type === "visitor.commons"
+        ? await readAccountEvidence(this.client, this.reader, input.scope, context, command.payload)
+        : undefined;
     const words =
       command.type === VISITOR_REFEREE && this.model?.words && namesNothing(command.payload)
         ? {
@@ -2112,6 +2117,7 @@ export class PostgreSqlCommandOwner {
               ownerGeneration,
               this.metrics,
             ),
+        ...(accountEvidence && { accountEvidence }),
         ...this.behaviorPorts(authorization, input.scope, place?.journal),
         ...(command.type === "visitor.referee" &&
         this.model &&
