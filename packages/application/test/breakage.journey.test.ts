@@ -193,9 +193,13 @@ it.each(["lift", "standing lift", "ask", "strike"])(
         (lifting ? "lift.raised" : kind === "ask" ? "visitor.mobility" : "visitor.use"),
     )!.eventId;
     expect(world.thing("beacon.desk")?.damage?.fallen).toBe(cause);
-    expect(result.events.findLast((event) => event.type === "visitor.use")?.causationId).toBe(
-      cause,
-    );
+    const notice = result.events.findLast((event) => event.type === "visitor.use");
+    expect(notice?.causationId).toBe(cause);
+    if (kind === "standing lift")
+      expect(notice).toMatchObject({
+        principalId: "visitor-person-2-player",
+        attribution: { personaId: "visitor-person-2", effectiveActorId: "visitor-person-2" },
+      });
     expect(result.perceived.some(([, type]) => type === "visitor.use")).toBe(true);
   },
 );

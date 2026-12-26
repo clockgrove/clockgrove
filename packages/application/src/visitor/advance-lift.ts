@@ -107,6 +107,7 @@ export function advanceLift(
       : {
           ...event,
           principalId,
+          attribution,
           ...(index < lifecycle.length && { causationId: decodeOpaqueId(cause, "CausationId") }),
         },
   );
