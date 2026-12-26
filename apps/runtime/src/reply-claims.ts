@@ -245,8 +245,13 @@ async function judgeSentences(
   }
 }
 
-const sourceOf = ({ how, parts, record, words }: SayableRecord, claim: string): ReplySource => ({
+const sourceOf = (
+  { how, parts, record, words, memory }: SayableRecord,
+  claim: string,
+): ReplySource => ({
   claim,
+  // A citation can support a much narrower claim than the whole episode.
+  ...(memory && new RegExp(`\\b${memory.effect}\\b`, "iu").test(claim) && { memory }),
   words,
   how,
   ...(parts && { parts }),

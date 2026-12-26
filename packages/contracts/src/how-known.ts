@@ -125,6 +125,10 @@ export function beliefHow(
       ...DEED_FACTS.flatMap((fact) => apart(FACT_PARTS[fact], deed.details?.[fact])),
     ];
     return {
+      ...(deed.source === "heard" &&
+        cause?.perception?.perceived?.sound && {
+          memory: { witness: provenance.ownerActorId, ...cause.perception.perceived.sound },
+        }),
       how: {
         ...known(deed),
         ...(deed.doer?.personId === undefined && { unknownWho: true as const }),

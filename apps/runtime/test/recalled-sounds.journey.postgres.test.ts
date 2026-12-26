@@ -72,11 +72,24 @@ it("remembers a sound as it was heard, live and recovered", async () => {
       expect(reply.text).toContain("I heard visitor persona-runtime whistling");
       expect(reply.text).toContain("I heard someone singing, faintly, and could not tell who");
       // Its source says as little: it heard the singing, and never learned whose it was.
+      expect(reply.grounding?.sources?.find((s) => s.claim.includes("whistling"))?.memory).toEqual({
+        witness: "beacon.pilot",
+        effect: "whistling",
+        distance: 0,
+        lengthMs: 3000,
+      });
       const how = await say("how", "How do you know?");
       const sung = how.grounding?.sources?.filter(({ claim }) => claim.includes("singing"));
       expect(sung?.length).toBeGreaterThan(0);
       for (const source of sung ?? [])
         expect(source).toMatchObject({
+          memory: {
+            witness: "beacon.pilot",
+            effect: "singing",
+            distance: 1,
+            bearing: "south",
+            lengthMs: 30000,
+          },
           words: "I heard it and did not see who it was",
           how: { way: "heard", unknownWho: true },
         });

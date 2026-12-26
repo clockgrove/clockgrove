@@ -1,4 +1,8 @@
-import { MEDIA_REFUSAL_SENTENCES } from "@clockgrove/contracts/client";
+import {
+  MEDIA_REFUSAL_SENTENCES,
+  type SoundCue,
+  type SoundMemory,
+} from "@clockgrove/contracts/client";
 import { mediaDeskRoute } from "./media-desk-url.js";
 import type { MediaSettings } from "./media-pictures.js";
 import type { PrivateGameAnswer } from "./private-games.js";
@@ -34,6 +38,16 @@ export interface MediaDeskAmbience {
   readonly type: string;
   readonly audio: string;
   readonly transcript: readonly MediaDeskRadioLine[];
+}
+
+/** A single character in the released game knowledge. Times are simulation milliseconds. */
+export interface HearingReview {
+  readonly actor: string;
+  readonly sounds?: readonly (SoundCue & { readonly at: number })[];
+}
+
+export function memoryWords(witness: string, cue: SoundCue) {
+  return `${witness}’s memory of ${cue.effect}${cue.distance > 0 ? ", faintly" : ""}${cue.bearing ? `, from ${cue.bearing}` : ""}.`;
 }
 
 export interface MediaDeskRadioOptions {
@@ -170,6 +184,46 @@ export class MediaDeskRadio {
     before?: PrivateGameAnswer,
   ): Promise<MediaDeskAmbience | MediaDeskRadioTold | null> {
     return this.#place({ answer, before });
+  }
+
+  /** Ask for a reply source's own account. Only its nonverbal cue travels to the desk. */
+  async memory(source: { readonly memory?: SoundMemory }) {
+    if (!source.memory) return null;
+    const { witness, ...cue } = source.memory;
+    return this.review({ actor: witness, sounds: [{ ...cue, at: 0 }] }, 0, cue.lengthMs);
+  }
+
+  /** Hear one character over [from, until), retaining the transcript even when sound is off. */
+  async review(character: HearingReview, from: number, until: number) {
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(until) || from < 0 || until <= from)
+      return null;
+    const witness = character.actor;
+    const sounds = (character.sounds ?? []).flatMap(
+      ({ at, lengthMs, effect, distance, bearing }) => {
+        const start = Math.max(at, from);
+        const end = Math.min(at + lengthMs, until);
+        return end <= start
+          ? []
+          : [
+              {
+                at: start - from,
+                lengthMs: end - start,
+                effect,
+                distance,
+                ...(bearing && { bearing }),
+              },
+            ];
+      },
+    );
+    const words = sounds.map((sound) => ({
+      start: sound.at / 1000,
+      end: (sound.at + sound.lengthMs) / 1000,
+      name: memoryWords(witness, sound),
+    }));
+    const clip = sounds.length
+      ? await this.#place({ memory: { witness, lengthMs: until - from, sounds } })
+      : null;
+    return clip && "audio" in clip ? clip : { ...clip, transcript: words };
   }
 
   /** As `place`, for a visitor of the world's shared space. */

@@ -14,6 +14,7 @@ import {
 } from "./guesses.js";
 import type { EventId } from "./ids.js";
 import type { PrivacyCategory } from "./privacy.js";
+import { decodeSoundCue, type SoundCue } from "./reply-sources.js";
 import {
   array,
   ContractDecodeError,
@@ -191,6 +192,7 @@ export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 
 /** What the actor perceived of the event; present unless the detail level is `none`. */
 export interface PerceivedEvent {
+  readonly sound?: SoundCue;
   readonly waterLevels?: readonly WaterReading[];
   readonly elementCues?: readonly ElementCue[];
   readonly simulationTime: number;
@@ -282,8 +284,8 @@ function decodePerceived(
     input,
     ["simulationTime", "spaceId", "regionIds"],
     detailLevel === "full"
-      ? ["actorId", "actorIds", "targetId", "elementCues", "waterLevels"]
-      : ["recognizedId"],
+      ? ["actorId", "actorIds", "targetId", "elementCues", "waterLevels", "sound"]
+      : ["recognizedId", "sound"],
     path,
   );
   const actorId = optional(input, "actorId", string, path);
@@ -311,6 +313,7 @@ function decodePerceived(
   return freeze({
     simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
     spaceId: string(input.spaceId, `${path}.spaceId`),
+    ...(input.sound === undefined ? {} : { sound: decodeSoundCue(input.sound, path) }),
     regionIds: array(input.regionIds, `${path}.regionIds`, string),
     ...(actorId === undefined ? {} : { actorId }),
     ...(actorIds === undefined ? {} : { actorIds }),

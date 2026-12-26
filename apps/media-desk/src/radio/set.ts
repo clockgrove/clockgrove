@@ -40,6 +40,11 @@ function random(seed: number): () => number {
   };
 }
 
+/** Silent tail for a requested interval that ends after its last sound. */
+export function silence(seconds: number) {
+  return wav(new Float32Array(Math.round(RATE * seconds)));
+}
+
 function wav(samples: Float32Array): Uint8Array {
   const file = new WaveFile();
   file.fromScratch(1, RATE, "32f", samples);

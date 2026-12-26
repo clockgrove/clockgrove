@@ -49,7 +49,73 @@ export type HowKnown = Sensed | Told | Guessed;
 export const KNOWN_PARTS = ["who", "what", "whose", "where", "sound"] as const;
 export type KnownPart = (typeof KNOWN_PARTS)[number];
 
+/** Nonverbal effects only. A bearing must never carry an exit label or a room id. */
+export const SOUND_EFFECTS = [
+  "singing",
+  "humming",
+  "whistling",
+  "calling out",
+  "knocking",
+  "clapping",
+  "making a noise",
+  "forced",
+  "broke",
+  "shoved",
+] as const;
+const bearings = [
+  "north",
+  "south",
+  "east",
+  "west",
+  "northwest",
+  "northeast",
+  "southwest",
+  "southeast",
+  "up",
+  "down",
+  "n",
+  "s",
+  "e",
+  "w",
+  "ne",
+  "nw",
+  "se",
+  "sw",
+  "above",
+  "below",
+] as const;
+export function soundBearing(exit?: string) {
+  return bearings.find((b) => b === exit?.trim().toLowerCase());
+}
+
+export interface SoundCue {
+  readonly effect: (typeof SOUND_EFFECTS)[number];
+  readonly lengthMs: number;
+  readonly distance: number;
+  readonly bearing?: (typeof bearings)[number];
+}
+export interface SoundMemory extends SoundCue {
+  readonly witness: string;
+}
+
+export function decodeSoundCue(value: unknown, path: string): SoundCue {
+  const v = record(value, path);
+  exactKeys(v, ["effect", "lengthMs", "distance"], ["bearing"], path);
+  return freeze({
+    effect: literal(v.effect, SOUND_EFFECTS, path),
+    lengthMs: nonNegativeInteger(v.lengthMs, path),
+    distance: nonNegativeInteger(v.distance, path),
+    ...(v.bearing === undefined ? {} : { bearing: literal(v.bearing, bearings, path) }),
+  });
+}
+
+export function decodeSoundMemory(value: unknown, path: string): SoundMemory {
+  const { witness, ...cue } = record(value, path);
+  return freeze({ witness: string(witness, path), ...decodeSoundCue(cue, path) });
+}
+
 export interface KnownFrom {
+  readonly memory?: SoundMemory;
   readonly how: HowKnown;
   readonly parts?: readonly { readonly part: KnownPart; readonly how: HowKnown }[];
 }
@@ -104,7 +170,7 @@ function decodeHow(value: unknown, path: string): HowKnown {
 
 function decodeReplySource(value: unknown, path: string): ReplySource {
   const input = record(value, path);
-  exactKeys(input, ["claim", "words", "how", "record"], ["parts"], path);
+  exactKeys(input, ["claim", "words", "how", "record"], ["parts", "memory"], path);
   const held = record(input.record, `${path}.record`);
   exactKeys(held, ["kind", "id", "revision"], [], `${path}.record`);
   const parts = optional(
@@ -124,6 +190,7 @@ function decodeReplySource(value: unknown, path: string): ReplySource {
     path,
   );
   return freeze({
+    ...(input.memory === undefined ? {} : { memory: decodeSoundMemory(input.memory, path) }),
     claim: string(input.claim, `${path}.claim`),
     words: string(input.words, `${path}.words`),
     how: decodeHow(input.how, `${path}.how`),
