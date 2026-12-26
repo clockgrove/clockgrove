@@ -9,6 +9,7 @@ import {
   elementImpressions,
   foldWorldPerceptions,
   initialWorldElements,
+  LiveWorld,
   visitorDark,
   type WorldPerceptionPolicy,
 } from "../src/index.js";
@@ -118,6 +119,9 @@ it("resolves fire and flood by sense, range and access at the exposure revision"
     false,
     true,
   ]);
+  const hall = LiveWorld.from(state).place({ spaces: ["hall"], flames: true });
+  expect(visitorDark(map, "hall", hall.state)).toBe(false);
+  hall.release();
   const visitor = {
     observerId: "scene:guest",
     spaceId: "zone",
@@ -162,4 +166,19 @@ it("resolves fire and flood by sense, range and access at the exposure revision"
     }).get(visitor.observerId)?.cues,
   ).toEqual(["splashing"]);
   expect(elementImpressions(wet, policy, [], visitor).size).toBe(0);
+  const lamplit = createWorldState({
+    ...wet,
+    entities: [
+      ...wet.entities,
+      mover("lamp", [0n, 0n], { spaceId: "marsh" as SpaceId, burning: true }),
+    ],
+  });
+  const timed = LiveWorld.from(lamplit).place({ timed: true, referenced: ["wader"] });
+  for (const view of [lamplit, timed.state]) {
+    expect(
+      elementImpressions(view, { ...policy, darkRooms: { marsh: ["marsh"] } }, []).get("wader")
+        ?.cues,
+    ).toEqual(["floodwater", "splashing"]);
+  }
+  timed.release();
 });
