@@ -178,7 +178,10 @@ export async function readWaitedActs(
            FROM clockgrove.waiting_acts AS waited
            LEFT JOIN clockgrove.command_receipts AS receipt
              ON receipt.tenant_id = waited.tenant_id AND receipt.command_id = waited.command_id
-            -- Another place's receipt under this id is another command's.
+            -- A receipt under this id from anywhere else is another command's. Private worlds of one
+            -- pack have the same places, so the place alone does not tell.
+            AND receipt.target_address->>'worldId' = waited.world_id
+            AND receipt.target_address->>'timelineId' = waited.timeline_id
             AND receipt.routed_space_id = waited.space_id
             AND receipt.status IN ('committed', 'rejected')
           WHERE waited.tenant_id = $1 AND waited.world_id = $2 AND waited.timeline_id = $3
