@@ -267,25 +267,30 @@ it("searches the last heard room at the pack pace and loses a hidden visitor", a
   await play.command("visitor.move", { exit: "out" });
   expect(play.state.visitors?.[0]?.coverId).toBeUndefined();
   expect(play.trail?.spaceId).toBe("hall");
+  await play.advance(9000n);
+  expect(play.trail?.status).toBe("lost");
+  expect(play.keeper).toBe("hall");
 });
 
 it("follows a carried light through a lit way and finds the visitor behind cover by smell", async () => {
   const play = new Play();
   play.state = createWorldState({
     ...world,
-    entities: world.entities.map((t) =>
-      t.objectId === "lamp" || t.objectId === "fish"
+    entities: world.entities.map((t) => {
+      if (t.objectId === "keeper") return thing("keeper", "road", someone) as typeof t;
+      return t.objectId === "lamp" || t.objectId === "fish"
         ? { ...t, heldBy: { kind: "persona", personaId: "ada" as WorldPersonaId } }
-        : t,
-    ),
+        : t;
+    }),
   });
   await play.command("visitor.join");
   await play.sense("hide", "screen");
-  await play.command("visitor.sound", { action: { kind: "call" } });
-  await play.advance(3000n);
+  expect(play.state.visitors?.[0]?.coverId).toBe("screen");
+  expect(play.trail).toBeUndefined();
   await play.sense("light", "lamp");
-  expect(play.trail).toMatchObject({ sense: "light", sourceId: "lamp", nextAt: 6000n });
-  await play.advance(6000n);
+  expect(play.trail).toMatchObject({ sense: "light", sourceId: "lamp", nextAt: 3000n });
+  await play.advance(3000n);
+  expect(play.keeper).toBe("hall");
   expect(play.trail).toMatchObject({ sense: "light", status: "found" });
   await play.sense("extinguish", "lamp");
   expect(play.trail).toMatchObject({ sense: "smell", sourceId: "fish", status: "found" });
