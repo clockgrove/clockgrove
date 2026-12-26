@@ -24,6 +24,7 @@ import {
   type PostgreSqlClient,
   PostgreSqlKeptWorldStore,
   PostgreSqlWorldOwnerReader,
+  withClientTransaction,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { isGuestPrincipal } from "./guest-shared.js";
@@ -31,6 +32,7 @@ import type { RuntimeScope } from "./types.js";
 import { PostgreSqlCommandOwner, worldAuthorization } from "./world-commands.js";
 
 export const PRIVATE_WORLD_ROUTES = {
+  "/v1/runtime/private-worlds/carryover": "carryover",
   "/v1/runtime/private-worlds/start": "start",
   "/v1/runtime/private-worlds/enter": "enter",
   "/v1/runtime/private-worlds/invite": "invite",
@@ -50,6 +52,12 @@ export interface PrivateWorldsPort {
     /** How its time runs, where the pack leaves that to the starter; absent, as the pack says. */
     time?: WorldTime,
   ): Promise<EnteredWorld>;
+  carryover(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    gameId: string,
+    text: string,
+  ): Promise<boolean>;
   enter(context: TrustedExecutionContext, way: Way): Promise<EnteredWorld | undefined>;
   /**
    * A member came back to the world they name: a private one lives through the time it rested. While
@@ -112,6 +120,16 @@ export function privateWorldsPort(
   const letIn = (context: TrustedExecutionContext, way: Way) =>
     store((kept) => kept.enter(worldAuthorization(context), way));
   return {
+    carryover: (scope, context, gameId, text) =>
+      withClient((client) =>
+        withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
+          const { rows } = await client.query(
+            "SELECT clockgrove.leave_game_writing($1,$2,$3,$4,$5,$6) AS written",
+            [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, gameId, text],
+          );
+          return (rows[0] as { written: boolean }).written;
+        }),
+      ),
     start: async (town, context, key, entry, time) => {
       const entered = await withClient(async (client) => {
         const authorization = worldAuthorization(context);
@@ -170,6 +188,7 @@ function newInvitation(): string {
 }
 
 const FIELDS: Record<PrivateWorldAction, readonly string[]> = {
+  carryover: ["gameId", "text"],
   start: ["key", "entry", "time"],
   enter: ["invitation", "privateWorldId"],
   invite: ["kind"],
@@ -227,6 +246,17 @@ export async function privateWorldAnswer(
     as: entered.as,
     entry: entered.entry,
   });
+  if (action === "carryover") {
+    const written = await port.carryover(
+      scope,
+      context,
+      words(fields.gameId, "gameId"),
+      fields.text as string,
+    );
+    return written
+      ? answer(200, { ok: true })
+      : refuse(409, "writing-refused", "You cannot leave that writing for this game.");
+  }
   if (action === "start") {
     const key = words(fields.key, "key");
     const entry = choice(fields.entry ?? "invited", WORLD_ENTRIES, "entry");

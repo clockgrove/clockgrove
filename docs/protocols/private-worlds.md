@@ -12,12 +12,13 @@ person may keep and when an idle one is deleted: [kept worlds](kept-worlds.md).
 ## Over HTTP
 
 Each body has `version: 1`, a scope and the fields below. The caller needs `runtime:world-command` in
-the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite`, the private world's.
+the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite` and `carryover`, the private world's.
 
 | `POST /v1/runtime/private-worlds/…` | Fields | Answer |
 | --- | --- | --- |
 | `start` | `key`, `entry?`, `time?` | `world` (its scope), `as`, `entry`, `invitation` |
 | `enter` | `invitation` or `privateWorldId` | `world`, `as`, `entry` |
+| `carryover` | `gameId`, `text` | `ok` |
 | `invite` | `kind?` | `kind`, `invitation` |
 | `rule` | `worldsPerPerson`, `guestIdleDays?`, `personIdleDays?` | `ok` |
 
@@ -32,6 +33,21 @@ the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite`
 
 Refusals: 409 `world-start-rule-unset`, `world-limit-reached`, `time-not-offered`, `key-used` or `one-person`; 403 `not-invited`, which
 doesn't say why, or `not-yours`.
+
+## Leaving a writing
+
+After a [declared ending](../../packages/world-pack-sdk/docs/visitors.md#games), offer the
+player a choice. To decline, send nothing. To share with strangers, post the finished game's
+instance id (such as `game-1`) and the player's words, even if the ending stopped the clock.
+Only the first consenting participant can leave a writing. The usual visitor writing screens,
+moderator queue and mute apply. A paused or read-only town or private world refuses publication. A missing offer, an ineligible writer, a second submission or
+text beyond the offer's limit gets 409 `writing-refused`.
+
+A new private world records the most recent writings for each ending from its town and pack
+content hash, oldest first. Visitor looks and scene descriptions show them in the declared
+space. Each birth stores the words and destination until that world expires. Expiry of the
+source removes the writing from future births. Reopening a receiving world or replaying an
+arrival still shows the original selection.
 
 ## Over `/mcp`
 

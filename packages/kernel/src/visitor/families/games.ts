@@ -6,6 +6,7 @@ import {
   GAVE_UP,
   type GameCondition,
   type GameDeclaration,
+  type GameEnding,
   type GameFact,
   type GameOptionAction,
   type GameOutcome,
@@ -332,7 +333,14 @@ export function settleGames(
     game: GameDeclaration,
     open: OpenGame,
     ending: string,
-    { name, says, result, others, world: goesOn }: GameOutcome,
+    {
+      name,
+      says,
+      result,
+      others,
+      world: goesOn,
+      carryover,
+    }: GameOutcome & Pick<GameEnding, "carryover">,
     named: (player: GamePlayer) => boolean,
     points = 0,
   ) => {
@@ -349,6 +357,7 @@ export function settleGames(
     );
     record({
       action: "game-ended",
+      ...(carryover && { carryover }),
       gameId: open.gameId,
       game: game.id,
       ending,
