@@ -57,6 +57,7 @@ export * from "./postgres-moderation-retention.js";
 export * from "./postgres-moderation-review.js";
 export * from "./postgres-moderation-sanctions.js";
 export * from "./postgres-moderation-shadow.js";
+export * from "./postgres-notebook.js";
 export * from "./postgres-object-history.js";
 export * from "./postgres-owner-placements.js";
 export * from "./postgres-partition-cognition.js";

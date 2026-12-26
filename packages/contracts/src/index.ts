@@ -39,6 +39,7 @@ export * from "./journal-records.js";
 export * from "./learning.js";
 export * from "./media.js";
 export * from "./narrator.js";
+export * from "./notebook.js";
 export * from "./offers.js";
 export * from "./owner-controls.js";
 export * from "./perception-description.js";

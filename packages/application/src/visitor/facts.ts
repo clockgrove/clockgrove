@@ -1,4 +1,9 @@
-import { createWorldState, DomainValidationError, type WorldState } from "@clockgrove/domain";
+import {
+  createWorldState,
+  DomainValidationError,
+  parseVisitorElementFact,
+  type WorldState,
+} from "@clockgrove/domain";
 import { spentDwells, type VisitorAmountDecision } from "@clockgrove/kernel";
 import type { StoredEvent } from "../journal-reader.js";
 import { computePayloadHash } from "../journal-verification.js";
@@ -79,6 +84,12 @@ export function recordAmounts(
 /** A `visitor.commons` event as its visitor gets it: what it did names owners they may not have found. */
 export function commonsReceipt(event: StoredEvent): StoredEvent {
   const { deeds, did, besidePartOf, ...payload } = event.payload as RecordedActs;
+  // A resolved contact names the setter and pack ids behind public handles.
+  const contact = parseVisitorElementFact((payload as { fact?: unknown }).fact);
+  if (contact) {
+    const shown = { ...payload, fact: { kind: contact.kind, act: { kind: contact.act.kind } } };
+    return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
+  }
   return deeds === undefined && did === undefined && besidePartOf === undefined
     ? event
     : { ...event, payload, payloadHash: computePayloadHash(payload) };

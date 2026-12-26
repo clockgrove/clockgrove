@@ -5,6 +5,7 @@ import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import type { LiveWorld } from "../live-world/world-rows.js";
 import { describeAmount } from "./amounts.js";
 import { describeUseCondition } from "./effects.js";
+import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
 import type { VisitorObserver } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { Description, VisitorMap } from "./map.js";
@@ -96,7 +97,14 @@ function look(
     spaceId: anchor,
     name: current.name,
     ...nameReading(current),
-    description: sightless ? "You cannot see." : current.description,
+    description: sightless
+      ? "You cannot see."
+      : current.description +
+        current.exits
+          .map(({ name }) =>
+            describeHold(livingDoor(policy, state, anchor, name), "the way " + name),
+          )
+          .join(""),
     exits: current.exits.map(({ name, to }) => {
       const destination = visitorSpace(policy, to)!;
       const { proper, article } = nameReading(destination);
@@ -134,7 +142,11 @@ function look(
           description:
             view.description +
             describeAmount(policy, entity) +
-            describeUseCondition(entity.useCondition),
+            describeUseCondition(entity.useCondition) +
+            describeHold(
+              thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.id),
+              view.name,
+            ),
           ...(entity.useCondition?.damageEventId && {
             damageEventId: entity.useCondition.damageEventId,
           }),
