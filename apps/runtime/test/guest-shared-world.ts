@@ -109,7 +109,7 @@ export async function startWorld(
   extra: {
     policy?: Record<string, unknown> | ((policy: VisitorPolicy) => Record<string, unknown>);
     dayLengthMs?: bigint;
-    decisionIntervalMs?: bigint;
+    hourlyDecisionsAndTides?: boolean;
     time?: ClockTime;
     /** The facts of its things, sorted by subject then fact; confirmed ones, unless they say. */
     facts?: readonly object[];
@@ -135,14 +135,21 @@ export async function startWorld(
       ...(typeof extra.policy === "function" ? extra.policy(policy) : extra.policy),
     }));
     const { manifest, resources } = source;
-    const { dayLengthMs, decisionIntervalMs, facts, stacks, recipes } = extra;
+    const { dayLengthMs, facts, stacks, recipes } = extra;
+    const decisionIntervalMs = extra.hourlyDecisionsAndTides ? 3_600_000n : undefined;
     if (facts) manifest.facts = facts.map((fact) => ({ status: "confirmed", ...fact }));
     if (stacks) await comeInAmounts(source, stacks, recipes);
-    const rewrite = async (path: string, resource: unknown) => {
+    const rewrite = async (path: string, resource: unknown, entries = manifest.policies) => {
       resources[path] = encodeResource(resource);
-      const entry = manifest.policies.find((item: { path: string }) => item.path === path);
+      const entry = entries.find((item: { path: string }) => item.path === path);
       entry.sha256 = await sha256Hex(resources[path]);
     };
+    if (decisionIntervalMs !== undefined) {
+      const path = "rules/on-tide.json";
+      const tide = decodeResource(resources[path]!, path) as { trigger: { everyMs: bigint } };
+      tide.trigger.everyMs = decisionIntervalMs;
+      await rewrite(path, tide, manifest.rules);
+    }
     if (extra.time !== undefined || decisionIntervalMs !== undefined) {
       const path = "policies/clock.json";
       const clock = decodeResource(resources[path]!, path) as object;

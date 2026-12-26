@@ -14,8 +14,8 @@ it("lifts eight hours later and follows until nightfall", { timeout: 60_000 }, a
   const { call, fixture } = await (await guestWorlds(onTestFinished))("ahead", true, undefined, {
     time: "play",
     // Night falls nine hours after dawn, leaving an hour to lift and walk.
-    // Hourly actor decisions keep the eight-hour wait within one guest exchange.
-    decisionIntervalMs: 3_600_000n,
+    // Hourly tides and actor decisions keep the eight-hour wait within one guest exchange.
+    hourlyDecisionsAndTides: true,
     dayLengthMs: 18n * 3_600_000n,
     policy: (policy) => ({
       carrying: true,
