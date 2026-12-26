@@ -83,8 +83,12 @@ export interface PaceChange {
 export class PlacePacer {
   #behindSince: bigint | undefined;
   #steadySince: bigint | undefined;
-  /** When it was last seen too far behind at the slowest speed its owner allows. */
-  #fullAt: bigint | undefined;
+  #full = false;
+
+  /** Whether it was too far behind at the slowest speed its owner allows when last looked at. */
+  get full(): boolean {
+    return this.#full;
+  }
 
   /**
    * The change to record now, if any. `must`: an act has met more overdue work than it may run, so
@@ -95,7 +99,8 @@ export class PlacePacer {
     const lag = wallMsBehind(policy, nextDueAt, now);
     // Where time moves with play it waits for the world anyway: an act lives through its time first.
     if (!clockRunsOnItsOwn(policy) || lag >= CATCH_UP_BEHIND_MS) {
-      this.#behindSince = this.#steadySince = this.#fullAt = undefined;
+      this.#behindSince = this.#steadySince = undefined;
+      this.#full = false;
       return undefined;
     }
     const behindMs = Math.max(lag, waitingMs);
@@ -112,16 +117,18 @@ export class PlacePacer {
       if (!must && now - this.#behindSince < STILL_BEHIND_MS) return undefined;
       const slowest = slowestSpeedPercent(policy);
       if (speed <= slowest) {
-        this.#fullAt = now;
+        this.#full = true;
         return undefined;
       }
       this.#behindSince = undefined;
+      this.#full = false;
       return change(
         Math.max(slowest, Math.floor(Math.min(speed, 100) / 2)),
         nextDueAt !== null && nextDueAt < earned ? nextDueAt : earned,
       );
     }
-    this.#behindSince = this.#fullAt = undefined;
+    this.#behindSince = undefined;
+    this.#full = false;
     if (policy.pace === undefined) return undefined;
     if (speed >= 100 && earned >= worldEarnedSimulationTime(policy, now))
       return change(100, earned);
@@ -134,18 +141,19 @@ export class PlacePacer {
 
   /**
    * Seconds after which to try a new act again, while the place is too far behind at its slowest
-   * speed: as long as its oldest work has waited. Undefined when it takes new acts. What was last
-   * seen stands for `PACE_LOOK_MS`, so a place nobody looks at doesn't stay shut.
+   * speed: as long as its oldest work has waited. Undefined when it takes new acts. `facts` are the
+   * place's own now, so it refuses as long as that lasts and no longer, whoever last looked and when.
    */
   retryAfterSeconds(
-    facts: PaceFacts | undefined,
+    { policy, nextDueAt }: Pick<PaceFacts, "policy" | "nextDueAt">,
     waitingMs: number,
     now: bigint,
   ): number | undefined {
-    if (this.#fullAt === undefined || now - this.#fullAt >= PACE_LOOK_MS) return undefined;
-    const lag = facts === undefined ? undefined : wallMsBehind(facts.policy, facts.nextDueAt, now);
-    const behindMs = Math.max(lag ?? PLACE_BEHIND_MS + 1, waitingMs);
-    if (behindMs <= PLACE_BEHIND_MS) return undefined;
+    if (!this.#full || !clockRunsOnItsOwn(policy)) return undefined;
+    if (placeSpeedPercent(policy) > slowestSpeedPercent(policy)) return undefined;
+    const lag = wallMsBehind(policy, nextDueAt, now);
+    const behindMs = Math.max(lag, waitingMs);
+    if (lag >= CATCH_UP_BEHIND_MS || behindMs <= PLACE_BEHIND_MS) return undefined;
     return Math.min(MOST_RETRY_SECONDS, Math.ceil(behindMs / 1000));
   }
 }

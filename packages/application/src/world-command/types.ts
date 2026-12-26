@@ -376,6 +376,8 @@ export interface WorldCommandPorts {
   readonly behavior: WorldBehaviorSource;
   /** Whether a game's ending may stop this world; asked only of a pack with such an ending. */
   readonly mayStop?: () => Promise<boolean>;
+  /** The server's time, for how long a place ran slow before its game's ending stopped it. */
+  readonly wallTime?: () => bigint;
   /** When present and the world declares perception, a committed command computes its perceptions. */
   readonly perception?: WorldPerceptionSource;
   /** The pure kernel; `executeWorldKernel` unless a test supplies a counting double. */

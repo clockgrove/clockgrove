@@ -789,6 +789,7 @@ function requestEntry(
     scope,
     ...(input !== undefined && isVisitorCommand(input.command.type) ? visitorLogIds(ids) : ids),
     ...(input === undefined ? {} : { routeEpoch: input.epochs.routingEpoch }),
+    ...(input === undefined || input.previewStep ? {} : { act: true }),
   };
 }
 /** A catch-up entry; prepare and step requests for one Workflow run each share a waiting entry. */
@@ -1790,15 +1791,48 @@ export class SpaceDO extends OwnerAdapter {
       throw error;
     }
   }
-  /** Refuses a new act while the place is too far behind at the slowest speed its owner allows. */
-  private assertTakesActs(input: WorldCommandInput): void {
-    if (isClockCommand(input.command.type) || isRuleControlCommand(input.command.type)) return;
-    const seconds = this.pacer.retryAfterSeconds(
-      this.place?.journal.clockFacts(input.scope),
-      this.mailbox.waitingMs,
-      this.now(),
-    );
+  /**
+   * Refuses a new act while the place is too far behind at the slowest speed its owner allows. Only a
+   * place last seen so, and not held in memory, has its clock read for this.
+   */
+  private async assertTakesActs(
+    { scope, command }: WorldCommandInput,
+    owner?: PostgreSqlCommandOwner,
+  ): Promise<void> {
+    if (!this.pacer.full || isClockCommand(command.type) || isRuleControlCommand(command.type))
+      return;
+    const read = (from: PostgreSqlCommandOwner) => from.reader.clockOwner(scope);
+    const facts =
+      this.place?.journal.clockFacts(scope) ?? (await (owner ? read(owner) : this.withOwner(read)));
+    const seconds =
+      facts && this.pacer.retryAfterSeconds(facts, this.mailbox.waitingMs, this.now());
     if (seconds !== undefined) throw new OwnerMailboxError("place_overloaded", seconds);
+  }
+  /** Submits an act, slowing the place's time when more is overdue than the act may run. */
+  private async submitPaced(
+    owner: PostgreSqlCommandOwner,
+    input: WorldCommandInput,
+    context: TrustedExecutionContext,
+    generation: bigint,
+    place?: OwnedPlace,
+  ): Promise<WorldCommandResult> {
+    const { scope } = input;
+    for (;;)
+      try {
+        return await owner.submit(input, context, () => this.now(), generation, place);
+      } catch (error) {
+        if (!(error instanceof WorldCatchingUpError)) {
+          // Refused acts, too, go before the clock's work, so each of them looks at the pace.
+          if (place) await this.keepPace(owner, scope, generation, place).catch(() => false);
+          throw error;
+        }
+        // More was overdue than an act may run. The place's time slows to where its
+        // work has reached, and the act is done there; only at the slowest speed, or
+        // after a gap, is it refused.
+        if (await this.keepPace(owner, scope, generation, place, { must: true })) continue;
+        await this.assertTakesActs(input, owner);
+        throw error;
+      }
   }
   private restCheckAt = 0;
   /** Whether this private world may have rested since its time was last lived through; a town's never has. */
@@ -2960,7 +2994,7 @@ export class SpaceDO extends OwnerAdapter {
       return worldCommandRpc(this.logger, ids, async () => {
         // Authorization precedes enqueue (§8): a refused request never occupies the lane.
         await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
-        if (!input.previewStep) this.assertTakesActs(input);
+        if (!input.previewStep) await this.assertTakesActs(input);
         const entry = requestEntry("command", input.scope, context, input);
         // A live place's client act goes into a batch: once the act is stepped into the place's
         // memory its entry lets the next start, so the next act steps while the write is in flight.
@@ -2999,29 +3033,10 @@ export class SpaceDO extends OwnerAdapter {
                     stepped,
                     meter: (client) => activation.counted(client),
                   };
-                  const result = await this.withOwner(async (owner) => {
-                    for (;;)
-                      try {
-                        return await owner.submit(
-                          input,
-                          context,
-                          () => this.now(),
-                          generation,
-                          place,
-                        );
-                      } catch (error) {
-                        // More was overdue than an act may run. The place's time slows to where its
-                        // work has reached, and the act is done there; only at the slowest speed, or
-                        // after a gap, is it refused.
-                        if (!(error instanceof WorldCatchingUpError)) throw error;
-                        if (
-                          await this.keepPace(owner, input.scope, generation, place, { must: true })
-                        )
-                          continue;
-                        this.assertTakesActs(input);
-                        throw error;
-                      }
-                  }, input);
+                  const result = await this.withOwner(
+                    (owner) => this.submitPaced(owner, input, context, generation, place),
+                    input,
+                  );
                   try {
                     const plan = await this.withOwner(async (owner) => {
                       await this.keepPace(owner, input.scope, generation, { journal });
@@ -3085,11 +3100,17 @@ export class SpaceDO extends OwnerAdapter {
                   () => this.now(),
                   generation,
                 )
-              : await owner.submit(input, context, () => this.now(), generation);
-            return [
-              result,
-              await owner.clockAlarmPlan(input.scope, this.now(), generation),
-            ] as const;
+              : await this.submitPaced(owner, input, context, generation);
+            let read: ClockOwnerState | undefined;
+            const planned = () =>
+              owner.clockAlarmPlan(input.scope, this.now(), generation, undefined, (clock) => {
+                read = clock;
+              });
+            const plan = await planned();
+            const paced =
+              !input.previewStep &&
+              (await this.keepPace(owner, input.scope, generation, undefined, { read }));
+            return [result, paced ? await planned() : plan] as const;
           }, input);
           this.hydrated([result]);
           await this.reconcile(input.scope, generation, plan);

@@ -6,11 +6,13 @@
 import { readFileSync } from "node:fs";
 import {
   CanonicalNodeError,
+  createTimelineClockPolicy,
   encodeCanonicalNode,
   executeWorldCommand,
   InMemoryRuntimeLogger,
   JournalRevisionConflictError,
   releaseRuntimeLogger,
+  transitionTimelineClockPolicy,
   type WorldCommandPorts,
   type WorldCommandRequest,
   type WorldCommandResult,
@@ -24,6 +26,7 @@ import {
 } from "@clockgrove/kernel";
 import { expect, it, vi } from "vitest";
 import { OwnerMailbox, SPACE_MAILBOX_BOUNDS } from "../src/mailbox.js";
+import { PlacePacer } from "../src/place-pace.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "../src/worker.js";
 import {
   decodeWorldCommandInput,
@@ -845,7 +848,7 @@ it("asks the journal for the learned read of a perception-only world's learners"
   expect(off.reads).toEqual([undefined]);
 });
 
-it("starts waiting acts before the clock's waiting work, in the order they came, and drops neither; a hand-over keeps its turn", async () => {
+it("starts waiting acts before the clock's waiting work, in the order they came, and drops neither; a hand-over keeps its turn, and no read goes ahead", async () => {
   const mailbox = new OwnerMailbox({
     bounds: () => SPACE_MAILBOX_BOUNDS,
     failed: () => undefined,
@@ -853,12 +856,25 @@ it("starts waiting acts before the clock's waiting work, in the order they came,
   });
   const started: string[] = [];
   const running = Promise.withResolvers<void>();
-  const entry = (name: string, kind: "alarm" | "command", clockKey?: string, inTurn?: true) =>
-    mailbox.admit({ kind, ...(clockKey && { clockKey }), ...(inTurn && { inTurn }) }, async () => {
-      started.push(name);
-      if (name === "running") await running.promise;
-      return name;
-    });
+  const entry = (
+    name: string,
+    kind: "alarm" | "command" | "inspect",
+    clockKey?: string,
+    inTurn?: true,
+  ) =>
+    mailbox.admit(
+      {
+        kind,
+        ...(kind === "command" && { act: true }),
+        ...(clockKey && { clockKey }),
+        ...(inTurn && { inTurn }),
+      },
+      async () => {
+        started.push(name);
+        if (name === "running") await running.promise;
+        return name;
+      },
+    );
   const answers = [
     entry("running", "command"),
     entry("clock 1", "alarm", "one"),
@@ -867,6 +883,9 @@ it("starts waiting acts before the clock's waiting work, in the order they came,
     entry("act 2", "command"),
     entry("hand-over", "alarm", "three", true),
     entry("act 3", "command"),
+    entry("read 1", "inspect"),
+    entry("clock 3", "alarm", "four"),
+    entry("read 2", "inspect"),
   ];
   running.resolve();
   expect(await Promise.all(answers)).toEqual([
@@ -877,6 +896,9 @@ it("starts waiting acts before the clock's waiting work, in the order they came,
     "act 2",
     "hand-over",
     "act 3",
+    "read 1",
+    "clock 3",
+    "read 2",
   ]);
   expect(started).toEqual([
     "running",
@@ -886,5 +908,60 @@ it("starts waiting acts before the clock's waiting work, in the order they came,
     "act 3",
     "clock 1",
     "clock 2",
+    "read 1",
+    "clock 3",
+    "read 2",
   ]);
+});
+
+const paced = (speedPercent: number, more: object = {}) => ({
+  ...createTimelineClockPolicy(
+    {
+      epoch: 0n,
+      wallEpoch: "1970-01-01T00:00:00.000Z",
+      simulationMillisecondsPerWallMillisecond: 1,
+      decisionIntervalMs: 100n,
+    },
+    0n,
+    0n,
+  ),
+  running: true,
+  pace: { speedPercent, simulationAnchor: 0n, wallAnchor: 1_000n },
+  ...more,
+});
+
+it("catches up with the world's clock for good, however late each change of speed is recorded", () => {
+  const pacer = new PlacePacer();
+  let policy = paced(100);
+  const changes: [number, number][] = [];
+  for (let second = 1; second <= 30; second += 1) {
+    const now = BigInt(second * 1_000);
+    const change = pacer.look({ policy, nextDueAt: null, simulationTime: 0n }, 0, now);
+    if (change === undefined) continue;
+    const { speedPercent, placeTime } = change;
+    changes.push([second, speedPercent]);
+    const command = { type: "SetPlaceSpeed", schemaVersion: 1, speedPercent, placeTime } as const;
+    policy = transitionTimelineClockPolicy(policy, command, 0n, now + 10n) as typeof policy;
+  }
+  // A second behind, it runs a quarter faster for four seconds.
+  expect(changes).toEqual([
+    [6, 125],
+    [11, 100],
+  ]);
+  expect(policy).not.toHaveProperty("pace");
+});
+
+it("refuses new acts at the slowest speed for as long as the place is behind, whenever it last looked", () => {
+  const pacer = new PlacePacer();
+  const policy = paced(50, { slowestSpeedPercent: 50 });
+  const behind = { policy, nextDueAt: 0n, simulationTime: 0n };
+  for (const now of [4_000n, 6_000n]) expect(pacer.look(behind, 0, now)).toBeUndefined();
+  expect(pacer.retryAfterSeconds(behind, 0, 6_000n)).toBe(5);
+  expect(pacer.retryAfterSeconds(behind, 0, 11_000n)).toBe(10);
+  // Its work done, its clock paused or its owner letting it run slower: it takes acts again.
+  expect(pacer.retryAfterSeconds({ policy, nextDueAt: 5_000n }, 0, 11_000n)).toBeUndefined();
+  for (const other of [{ running: false }, { slowestSpeedPercent: 25 }])
+    expect(
+      pacer.retryAfterSeconds({ policy: { ...policy, ...other }, nextDueAt: 0n }, 0, 11_000n),
+    ).toBeUndefined();
 });

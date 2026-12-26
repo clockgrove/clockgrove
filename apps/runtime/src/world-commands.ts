@@ -3332,6 +3332,7 @@ export class PostgreSqlCommandOwner {
           new PostgreSqlKeptWorldStore(this.client).unattended(authorization, scope.worldId, []);
         return (await (place?.remember(`kept:${scope.worldId}`, kept) ?? kept())) !== null;
       },
+      wallTime: () => BigInt(now()),
     };
   }
   async behavior(

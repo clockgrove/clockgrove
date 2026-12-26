@@ -551,11 +551,18 @@ function paceAfter(
 ): PlacePace | undefined {
   const wallAnchor = later(wallTime, policy.pace?.wallAnchor ?? policy.wallAnchor);
   if (command.type === SET_PLACE_SPEED) {
-    const reached = later(command.placeTime, simulationTime);
+    const { speedPercent } = command;
+    // Speeding up, the place kept on living between the decision and this record of it, however long
+    // that took: time lost here would have to be made up again, and it would never be done.
+    const lived =
+      speedPercent >= 100 || speedPercent > placeSpeedPercent(policy)
+        ? clockEarnedSimulationTime(policy, wallTime)
+        : simulationTime;
+    const reached = later(later(command.placeTime, simulationTime), lived);
     // Its own time has met the world's clock, or was never behind it.
-    if (command.speedPercent >= 100 && reached >= world) return undefined;
+    if (speedPercent >= 100 && reached >= world) return undefined;
     return {
-      speedPercent: command.speedPercent,
+      speedPercent,
       simulationAnchor: reached < world ? reached : world,
       wallAnchor,
     };
@@ -577,6 +584,8 @@ export function transitionTimelineClockPolicy(
   command: ClockCommand,
   simulationTime: bigint,
   wallTime: bigint,
+  /** When the control really comes, where `wallTime` is an earlier anchor that time stops at. */
+  changedAt = wallTime,
 ): TimelineClockPolicy {
   // Where time moves with play, whatever stops the clock stops it here: what is left of an act's or a
   // wait's time is not lived through.
@@ -609,7 +618,7 @@ export function transitionTimelineClockPolicy(
       : {}),
     ...(pace === undefined ? {} : { pace }),
   };
-  const slowed = slowedAfter(policy, next, wallTime);
+  const slowed = slowedAfter(policy, next, changedAt);
   return slowed === undefined ? next : { ...next, slowed };
 }
 

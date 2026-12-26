@@ -138,10 +138,10 @@ none slows another, and an act arriving from elsewhere is recorded at the place'
 Everyone in the place perceives the change, whatever they can see or hear. A look carries
 `pace: { speedPercent, says }` and `WorldStatus.clock` `placeSpeedPercent`, while it isn't 100.
 
-Waiting acts start before waiting clock work, in the order they came. At the slowest speed and still
-behind, new acts are refused `503 place_overloaded`; clock and rule controls are not.
+Waiting acts start before waiting clock work, in the order they came. At the slowest speed, for as
+long as it is still behind, new acts are refused `503 place_overloaded`; clock and rule controls are not.
 
-[word-budget]: # (258)
+[word-budget]: # (263)
 
 ### Client commands run at earned time
 

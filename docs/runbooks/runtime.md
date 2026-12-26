@@ -223,8 +223,9 @@ unauthenticated callers and outsiders learn nothing about readiness.
 
 ### Physical owner mailbox
 
-SpaceDO admits all partition work through one mailbox (`apps/runtime/src/mailbox.ts`), client entries
-first, in the order they came, then clock work; a [hand-over](#where-owners-run) keeps its turn. Route and
+SpaceDO admits all partition work through one mailbox (`apps/runtime/src/mailbox.ts`), in the
+order they came, except that clock work lets waiting acts, and client entries before them, go first; a
+[hand-over](#where-owners-run) keeps its turn. Reads never hold up clock work. Route and
 authorization checks run before enqueue, so a refused request never occupies it. Each entry carries
 its kind, enqueue order and time, deadline and start time, plus:
 
@@ -268,7 +269,7 @@ them.
 | `maxDepth` | 32 | Decision: a command runs at most 8 overdue steps inline (280 to 419 ms measured) and its catch-up ends within `CATCH_UP_BUDGET_MS` plus one step. Measured: 32 concurrent clients fill it unrefused; 48 is the first refused level. |
 | `retryAfterSeconds` | 1 | Decision: the hint `world_catching_up` gives. Measured: a full mailbox frees about 24 entries a second (41 to 43 ms per command, p50). |
 
-[word-budget]: # (514)
+[word-budget]: # (528)
 
 ### Causal-chain inspector
 
