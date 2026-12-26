@@ -36,16 +36,26 @@ fixtureIt(
           },
         },
       };
+      let pinAfterRollover = false;
       const exchange = (request: Request) =>
         handleAdmittedWorldMcpRequest(
           application,
           new WorldMcpAdmission({
             ...authenticate,
             store: {
-              reserve: (principal, phase, work) =>
-                withClient(environment, (client) =>
+              reserve: async (principal, phase, work) => {
+                const admitted = await withClient(environment, (client) =>
                   new PostgreSqlWorldMcpAdmission(client).reserve(principal, phase, work),
-                ),
+                );
+                // Let PostgreSQL roll the expired window forward, then keep the body
+                // charge in that same window even if the UTC minute changes.
+                if (pinAfterRollover && phase === "exchange" && admitted) {
+                  expect(await counters()).toBe("1|1");
+                  await pin();
+                  pinAfterRollover = false;
+                }
+                return admitted;
+              },
             },
           }),
           request,
@@ -80,10 +90,12 @@ fixtureIt(
         owner.sql(
           "SELECT calls || '|' || work_units FROM clockgrove.world_mcp_budgets WHERE principal_id='principal-runtime'",
         );
-      const reset = () =>
-        owner.sql(
+      const reset = async () => {
+        await owner.sql(
           "UPDATE clockgrove.world_mcp_budgets SET window_start=date_trunc('minute',clock_timestamp()) - interval '1 minute', calls=60, work_units=240 WHERE principal_id='principal-runtime'",
         );
+        pinAfterRollover = true;
+      };
       const pin = () =>
         owner.sql(
           "UPDATE clockgrove.world_mcp_budgets SET window_start=date_trunc('minute',clock_timestamp()) + interval '1 hour' WHERE principal_id='principal-runtime'",
@@ -150,7 +162,6 @@ fixtureIt(
       await reset();
       expect((await raw(catalog, secondCredential)).status).toBe(200);
       expect(await counters()).toBe("1|2");
-      await pin();
       await owner.sql(
         "UPDATE clockgrove.world_mcp_budgets SET calls=59, work_units=118 WHERE principal_id='principal-runtime'",
       );
@@ -241,7 +252,6 @@ fixtureIt(
       // Byte-cost boundary includes the UTF-8 BOM, which TextDecoder omits from its text.
       expect((await raw(`\uFEFF${catalog}${" ".repeat(4096 - catalog.length)}`)).status).toBe(200);
       expect(await counters()).toBe("1|3");
-      await pin();
       expect((await raw("x".repeat(128 * 1024 + 1))).status).toBe(413);
       expect(await counters()).toBe("2|36");
       expect((await raw("{not-json")).status).toBe(400);
@@ -254,7 +264,6 @@ fixtureIt(
       await reset();
       expect((await raw(catalog)).status).toBe(200);
       expect(await counters()).toBe("1|2");
-      await pin();
       await owner.sql(
         "UPDATE clockgrove_management.identity_links SET revoked_at=now() WHERE subject='second-subject'",
       );
