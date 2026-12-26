@@ -1,22 +1,30 @@
 import type { ObjectId, SimTimeMs, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   entityIsActive,
   isCharacter,
   type Pursuit,
   type PursuitEventData,
+  visitorKey,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import { resolveVisitorSpeechAudience } from "../perception/resolver.js";
 import { sensesOf, visitorsOf } from "../visitor/bodies.js";
+import { goingAlong } from "../visitor/characters.js";
 import { lighting } from "../visitor/light.js";
 import { bodyKind, type CarryingMap, visitorFact } from "../visitor/loads.js";
-import { visitorItemById } from "../visitor/things.js";
+import { routes } from "../visitor/routes.js";
+import { pursuersOf, visitorItemById } from "../visitor/things.js";
+import { characterRooms } from "./character.js";
+import type { WorldContext, WorldKernelInput } from "./input.js";
 import { MAX_TIME } from "./limits.js";
+import { executeWorldKernel } from "./nested.js";
 
 interface Signal {
   readonly cause: string;
+  readonly visitorKey: string;
   readonly personaId: WorldPersonaId;
   readonly spaceId: SpaceId | undefined;
   readonly coverId?: ObjectId | undefined;
@@ -94,10 +102,12 @@ function notice(
 ): PursuitEventData | undefined {
   const { objectId } = actor;
   const clue = observe(state, map, actor, signal, perception);
-  const same = last?.personaId === signal.personaId ? last : undefined;
+  const same = last?.visitorKey === signal.visitorKey ? last : undefined;
   if (!clue && (!same || same.status === "lost")) return;
   if (!clue && same && stepping && actor.spaceId === same.spaceId) return lost(same, "trail-ended");
-  const observation = clue ? { objectId, personaId: signal.personaId, ...clue } : same!;
+  const observation = clue
+    ? { objectId, personaId: signal.personaId, visitorKey: signal.visitorKey, ...clue }
+    : same!;
   const found = clue && actor.spaceId === clue.spaceId;
   const status = found ? "found" : "searching";
   if (
@@ -110,7 +120,7 @@ function notice(
   )
     return;
   // A new cue can redirect the next stride, never postpone or accelerate it.
-  const due = (!stepping && same?.nextAt) || state.simulationTime + BigInt(pace);
+  const due = (!stepping ? same?.nextAt : null) ?? state.simulationTime + BigInt(pace);
   if (!found && due > MAX_TIME)
     return lost({ ...observation, cause: signal.cause, nextAt: null, status }, "end-of-time");
   return {
@@ -134,12 +144,12 @@ export function pursuitSignals(
   perception?: WorldPerceptionPolicy,
 ): PursuitEventData[] {
   const events: PursuitEventData[] = [];
-  for (const { id, pursuitMs } of map.entities) {
+  for (const { id, pursuitMs } of pursuersOf(map)) {
     if (!pursuitMs) continue;
     const actor = state.entities.find((thing) => thing.objectId === id);
     if (!isCharacter(actor)) continue;
     const last = state.pursuits?.find((p) => p.objectId === id);
-    if (last && last.status !== "lost" && last.personaId !== signal.personaId) continue;
+    if (last && last.status !== "lost" && last.visitorKey !== signal.visitorKey) continue;
     const event = notice(state, map, actor, signal, pursuitMs, last, false, perception);
     if (event) events.push(event);
   }
@@ -164,13 +174,14 @@ export function afterSearch(
   const actor = state.entities.find((thing) => thing.objectId === last.objectId);
   const pace = map && visitorItemById(map, last.objectId)?.pursuitMs;
   if (!map || !pace || !isCharacter(actor) || blocked) return lost(last, "blocked");
-  const body = state.visitors?.find((body) => body.personaId === last.personaId && body.spaceId);
+  const body = state.visitors?.find((body) => visitorKey(body) === last.visitorKey && body.spaceId);
   return notice(
     state,
     map,
     actor,
     {
       cause: last.cause,
+      visitorKey: last.visitorKey,
       personaId: last.personaId,
       spaceId: body?.spaceId ?? undefined,
       coverId: body?.coverId,
@@ -181,13 +192,6 @@ export function afterSearch(
     perception,
   )!;
 }
-
-import { decodeOpaqueId } from "@clockgrove/contracts";
-import { goingAlong } from "../visitor/characters.js";
-import { routes } from "../visitor/routes.js";
-import { characterRooms } from "./character.js";
-import type { WorldContext, WorldKernelInput } from "./input.js";
-import { executeWorldKernel } from "./nested.js";
 
 /** A search knows only the last observed room. Check the actual way and load again at every stride. */
 export function searchMove(

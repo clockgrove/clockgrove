@@ -114,6 +114,8 @@ const pack = {
 };
 
 class Play {
+  map: object = policy;
+  facts: object[] = [];
   state = world;
   seq = 0;
   async command(type: string, payload: object = {}, who = "ada") {
@@ -154,10 +156,10 @@ class Play {
       } as never,
       {
         visitors: {
-          policy: policy as never,
+          policy: this.map as never,
           contentHash: pack.contentHash,
           spaceDefinitions,
-          facts: [] as never,
+          facts: this.facts as never,
         },
         behavior: { behaviorFor: async () => pack as never },
         journal: {
@@ -297,4 +299,43 @@ it("catches up two strides and sees a visitor still in the open", async () => {
     result.events.filter((e) => e.type === "character.arrived").map((e) => e.simulationTime),
   ).toEqual([3000n, 6000n]);
   expect(play.trail).toMatchObject({ status: "found", sense: "sight", nextAt: null });
+});
+
+it("respects the body’s senses and a way that a lone character cannot take", async () => {
+  const play = new Play();
+  play.facts = [{ subject: "keeper-kind", fact: "senses", value: ["sight"] }];
+  await play.command("visitor.join");
+  await play.command("visitor.sound", { action: { kind: "call" } });
+  expect(play.trail).toBeUndefined();
+  const blocked = new Play();
+  blocked.map = {
+    ...policy,
+    spaces: [
+      ...policy.spaces.slice(0, 2),
+      label("mill", { exits: [{ name: "west", to: "road", way: { high: true } }] }),
+    ],
+  };
+  await blocked.command("visitor.join");
+  await blocked.command("visitor.sound", { action: { kind: "call" } });
+  expect(blocked.trail?.status).toBe("searching");
+  await blocked.advance(3000n);
+  expect(blocked.keeper).toBe("mill");
+  expect(blocked.trail).toMatchObject({ status: "lost", nextAt: null });
+});
+
+it("takes a new bearing on a call, keeping the pending stride", async () => {
+  const play = new Play();
+  play.map = {
+    ...policy,
+    entities: [label("keeper", { pursuitMs: 4500 }), ...policy.entities.slice(1)],
+  };
+  await play.command("visitor.join");
+  await play.command("visitor.sound", { action: { kind: "call" } });
+  await play.advance(2000n);
+  await play.command("visitor.move", { exit: "out" });
+  expect(play.trail?.spaceId).toBe("hall");
+  await play.command("visitor.sound", { action: { kind: "call" } });
+  expect(play.trail).toMatchObject({ spaceId: "road", nextAt: 4500n });
+  await play.advance(4500n);
+  expect(play.trail).toMatchObject({ spaceId: "road", status: "found" });
 });

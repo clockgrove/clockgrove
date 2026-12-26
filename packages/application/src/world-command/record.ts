@@ -7,7 +7,7 @@ import {
   type SimTimeMs,
   type SpaceId,
 } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { visitorKey, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import {
   pursuitSignals,
   type ThingLookup,
@@ -32,11 +32,21 @@ import { encodePartitionState, scheduleChanges } from "../partition-state.js";
 import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused, type VisitorAct } from "../visitor/act.js";
 import { causedEvents, followed } from "../visitor/causing.js";
-import { VISITOR_MOBILITY } from "../visitor/events.js";
-import { decodeVisitorSound } from "../visitor/families/sounding.js";
+import {
+  VISITOR_MOBILITY,
+  VISITOR_SENSE,
+  VISITOR_SPEECH,
+  VISITOR_TRANSITION,
+} from "../visitor/events.js";
+import {
+  decodeVisitorSound,
+  decodeVisitorSpeech,
+  VISITOR_SOUND,
+} from "../visitor/families.list.js";
 import type { Movement, PutDown } from "../visitor/mobility.js";
 import { recordsFacts, recordVisitorFacts } from "../visitor/registered.js";
 import { settleVisitorSenses } from "../visitor/senses.js";
+import { decodeVisitorTransition } from "../visitor/transitions.js";
 import { encodeWorldContinuation } from "../world-continuation.js";
 import {
   isEmptyGraphBatch,
@@ -191,22 +201,32 @@ export function appendControl(
   const hunt = record.pursuit;
   const basis = made ?? hunt?.state;
   let next = basis && recorded(basis);
-  const source = events.find((event) => event.type === "visitor.sound") ?? events.at(-1);
-  if (hunt && next && source) {
+  if (hunt && next && events.length) {
     const { actor, policy, perception } = hunt;
-    const body = next.visitors?.find(
-      (body) =>
-        body.personaId === actor.personaId &&
-        body.worldMembershipId === actor.worldMembershipId &&
-        body.principalId === actor.principalId,
-    );
+    const key = visitorKey(actor);
+    const body = next.visitors?.find((body) => visitorKey(body) === key);
+    const source =
+      events.find((event) => event.type === VISITOR_SOUND) ??
+      events.find((event) =>
+        [VISITOR_TRANSITION, VISITOR_SENSE, VISITOR_SPEECH].includes(event.type),
+      ) ??
+      events[0]!;
     const heard = new Set<string>();
-    if (source.type === "visitor.sound") {
+    if (source.type === VISITOR_SOUND) {
       const sound = decodeVisitorSound(source);
       for (const id of sound.witnesses) heard.add(id);
-      for (const { actorId } of sound.faint)
-        if (!perception || perception.policy.knownSounds?.[actorId]?.includes(actor.personaId))
-          heard.add(actorId);
+      // A distant sound guides a search but never identifies its maker to a rule or observer.
+      for (const { actorId } of sound.faint) heard.add(actorId);
+    } else if (source.type === VISITOR_SPEECH) {
+      const speech = decodeVisitorSpeech(source);
+      if (speech.kind === "say" && !speech.speakerActorId)
+        for (const id of speech.witnesses) heard.add(id);
+      if (speech.kind === "whisper" && speech.recipientActorId && !speech.recipientUnheard)
+        heard.add(speech.recipientActorId);
+    } else if (source.type === VISITOR_TRANSITION) {
+      const transition = decodeVisitorTransition(source);
+      if (transition.kind === "moved" && transition.laden)
+        for (const id of transition.arrivals) heard.add(id);
     }
     const reactions = causedEvents(
       hunt,
@@ -215,6 +235,7 @@ export function appendControl(
         next,
         policy,
         {
+          visitorKey: key,
           personaId: actor.personaId,
           spaceId: visitorSpaceId,
           coverId: body?.coverId,

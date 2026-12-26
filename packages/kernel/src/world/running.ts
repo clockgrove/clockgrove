@@ -490,7 +490,7 @@ export function runWorld(
     }
     return true;
   }
-  /** Every step of an order due at `at`, one that follows another at once too. */
+  /** Reserve the whole crossing and its observation before adopting either. */
   function fireSearches(at: SimTimeMs): boolean {
     for (let due = nextPursuit(current(), at); due; due = nextPursuit(current(), at)) {
       const now = { ...current(), simulationTime: at };

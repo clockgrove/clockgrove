@@ -11,6 +11,7 @@ import { compareNames, validateOwnedPart } from "../state-checks.js";
 export interface Pursuit {
   readonly objectId: ObjectId;
   readonly cause: string;
+  readonly visitorKey: string;
   readonly personaId: WorldPersonaId;
   readonly spaceId: SpaceId;
   readonly sense: "sight" | "light" | "sound" | "smell";
@@ -38,16 +39,19 @@ declare module "../world.js" {
 }
 
 const id = z.string().min(1);
-const pursuit = z.strictObject({
-  objectId: id,
-  cause: id,
-  personaId: id,
-  spaceId: id,
-  sense: z.enum(["sight", "light", "sound", "smell"]),
-  sourceId: id.optional(),
-  nextAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME).nullable(),
-  status: z.enum(["found", "searching", "lost"]),
-});
+const pursuit = z
+  .strictObject({
+    objectId: id,
+    cause: id,
+    visitorKey: id,
+    personaId: id,
+    spaceId: id,
+    sense: z.enum(["sight", "light", "sound", "smell"]),
+    sourceId: id.optional(),
+    nextAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME).nullable(),
+    status: z.enum(["found", "searching", "lost"]),
+  })
+  .refine((row) => (row.status === "searching") === (row.nextAt !== null));
 const pursuits = z
   .array(pursuit)
   .refine((rows) =>

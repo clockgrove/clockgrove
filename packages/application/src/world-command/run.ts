@@ -6,6 +6,7 @@ import {
   gamesMayStop,
   learningOn,
   perceptionIdOf,
+  pursuersOf,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
 import { isTrustedId } from "../authority-decision.js";
@@ -100,7 +101,8 @@ export async function runWorldCommand(
       ? await ports.behavior.visitorPolicyFor?.()
       : undefined);
   const placementPolicy = visit === undefined && behavior !== undefined ? installed : undefined;
-  const hunts = placementPolicy?.entities.some((item) => item.pursuitMs);
+  const pursuers = installed && pursuersOf(installed).length > 0;
+  const hunts = placementPolicy && pursuers;
   const spaces =
     goes || hunts
       ? (ports.visitors?.spaceDefinitions ?? (await ports.behavior.spacesFor?.()))
@@ -117,7 +119,9 @@ export async function runWorldCommand(
       ? ports.behavior.visitorPolicyFor
       : undefined;
   const perceives =
-    behavior === undefined ? games : visit === undefined || seen || games?.games?.length;
+    behavior === undefined
+      ? games
+      : visit === undefined || seen || pursuers || games?.games?.length;
   const perception = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
   const mayStop = gamesMayStop(games?.games) && (await ports.mayStop?.()) === true;
   const beliefs =
@@ -282,7 +286,7 @@ export async function runWorldCommand(
           kernel,
           locked,
           request.runAt,
-          visit === undefined || seen ? perceived : undefined,
+          visit === undefined || seen || pursuers ? perceived : undefined,
           folded.cognition,
           request.ruleFiringId && {
             id: request.ruleFiringId,

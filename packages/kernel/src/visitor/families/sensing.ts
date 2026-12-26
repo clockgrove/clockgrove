@@ -112,5 +112,5 @@ declare module "../family.js" {
 
 export const sensingFamily: VisitorFamily<"sensing"> = {
   id: "sensing",
-  lengths: { listen: 0, touch: 0, hide: 0, light: 10_000, extinguish: 10_000 },
+  lengths: { listen: 0, touch: 0, hide: 10_000, light: 10_000, extinguish: 10_000 },
 };
