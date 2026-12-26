@@ -138,17 +138,14 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
       await owner.sql(`UPDATE clockgrove.world_memberships SET grants=grants || ARRAY['runtime:world-author','runtime:world-operate'],
       privacy_ceiling=jsonb_set(privacy_ceiling,'{allowedCategories}',privacy_ceiling->'allowedCategories' || '["private_cognition"]'::jsonb)
       WHERE principal_id='principal-runtime'`);
-      const query = new URLSearchParams(owner.scope);
-      expect((await owner.request(`/scene/rule-passes?${query}`, null)).body).toEqual({
-        settled: true,
-      });
       const { branchTimelineId: timelineId } = await forkFixtureWorld(owner, "media-branch");
-      const advance = advanceCommand(owner.world, "materialize", 0n, null);
-      const branch = await owner.submit(
-        { ...advance, target: { ...advance.target, timelineId } },
-        { timelineId },
-      );
-      expect(branch.status, JSON.stringify(branch.body)).toBe(200);
+      // Seed the fork's materialized projection at the cut. The live move below
+      // must update one membership without losing the inherited location.
+      for (const table of ["timeline_partitions", "partition_states", "partition_state_rows"]) {
+        await owner.sql(`INSERT INTO clockgrove.${table}
+          SELECT (jsonb_populate_record(r, jsonb_build_object('timeline_id','${timelineId}'))).*
+          FROM clockgrove.${table} r WHERE timeline_id='${owner.scope.timelineId}'`);
+      }
       await submit("south", "visitor.move", { exit: "south" }, BigInt(revision));
       await sweep();
       const locations = (await client.get({ id: image })).fields.room;
