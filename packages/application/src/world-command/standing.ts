@@ -40,7 +40,7 @@ export function withStanding(
   let after = step.after;
   let state = step.state;
   const events = [...step.events];
-  const privateResponses: string[] = [];
+  const privateResponses: string[] = [...(step.privateResponses ?? [])];
   const caller = request.command.attribution;
   const { rousing } = installed.policy;
   const mark = rousing?.length ? firstRousing(rousing, step.events.map(semantic)) : undefined;
@@ -92,6 +92,9 @@ export function withStanding(
         payload.worldMembershipId === worldMembershipId &&
         payload.personaId === personaId,
     );
+    const lifted =
+      instruction.kind === "lift" &&
+      step.events.find((event) => event.type === "lift.raised" && event.causationId === cause);
     const response =
       endings.get(cause) ??
       (mark
@@ -102,6 +105,7 @@ export function withStanding(
             ? { ended: "You can no longer act here." }
             : standingResponse(instruction, {
                 time,
+                lifted: !!lifted,
                 elapsed: time > from,
                 arrival: !!arrival,
                 sound: !!sound,
@@ -111,6 +115,7 @@ export function withStanding(
     const by =
       endings.get(cause)?.by ??
       mark?.event.eventId ??
+      (lifted ? lifted.eventId : undefined) ??
       (instruction.kind === "wait"
         ? instruction.perception === "sound"
           ? sound?.eventId
