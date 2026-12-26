@@ -2,10 +2,10 @@
 
 import type { CommandId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
-
 import type { ThingLookup } from "./live-world/world-rows.js";
 import type { VisitorMap } from "./visitor/map.js";
 import { openRooms, type Rooms, routes } from "./visitor/routes.js";
+import { openings } from "./visitor/spans.js";
 
 export interface StandingSound {
   readonly id: string;
@@ -78,7 +78,7 @@ export function standingSoundActive(
   const sound = policy.standingSounds?.find((sound) => sound.id === id);
   if (!sound) return false;
   const origin = source(sound, state);
-  return origin !== undefined && !silent(policy, sound, origin, burning);
+  return origin !== undefined && !silent(openings(policy, state), sound, origin, burning);
 }
 
 /** A standing sound as heard from a place, with the exit it is heard through. */
@@ -99,6 +99,7 @@ export function heardStandingSounds(
   state?: WorldState,
 ): readonly HeardSound[] {
   if (!policy.standingSounds?.length) return [];
+  policy = openings(policy, state);
   const rooms = openRooms(policy);
   return policy.standingSounds.flatMap((sound) => {
     const origin = source(sound, state);
@@ -148,7 +149,7 @@ export function standingSoundHeard(
   const sound = policy.standingSounds?.find((sound) => sound.id === id);
   const origin = sound && source(sound, state);
   if (!sound || !origin) return undefined;
-  const rooms = openRooms(policy);
+  const rooms = openRooms(openings(policy, typeof state === "function" ? undefined : state));
   const route = routes(rooms, origin, sound.radius).get(spaceId);
   return route && heardAs(rooms, sound, origin, spaceId, route.ways);
 }
@@ -167,14 +168,16 @@ export function standingSoundChanges(
 ): readonly SoundHearing[] {
   if (!policy.standingSounds?.length || !listeners.size) return [];
   const changes: SoundHearing[] = [];
-  const rooms = openRooms(policy);
+  const prior = openings(policy, typeof states?.before === "function" ? undefined : states?.before);
+  const next = openings(policy, typeof states?.after === "function" ? undefined : states?.after);
+  const rooms = openRooms(next);
   const personas = [...listeners.keys()].sort();
   for (const sound of policy.standingSounds) {
     const previous = source(sound, states?.before);
     const origin = source(sound, states?.after);
     if (!previous || !origin) continue;
-    const stopped = silent(policy, sound, origin, after);
-    if (stopped === silent(policy, sound, previous, before)) continue;
+    const stopped = silent(next, sound, origin, after);
+    if (stopped === silent(prior, sound, previous, before)) continue;
     const heard = routes(rooms, origin, sound.radius);
     for (const personaId of personas) {
       const spaceId = listeners.get(personaId)!;

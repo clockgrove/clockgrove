@@ -4,6 +4,7 @@ import type { ThingLookup } from "../live-world/world-rows.js";
 import { emptyVisitorSenses, type VisitorSenses } from "./knowledge.js";
 import type { VisitorMap } from "./map.js";
 import { indexedSpaces } from "./rooms.js";
+import { openings } from "./spans.js";
 import { op, visit } from "./steps.js";
 
 export function exposed(entity: WorldEntity) {
@@ -40,6 +41,7 @@ export function burningSpaces(state: WorldState | ThingLookup, senses: VisitorSe
 
 /** Rooms whose darkness each call judges against the flames burning at that moment. */
 export function lighting(policy: VisitorMap, state: WorldState, senses: VisitorSenses) {
+  policy = openings(policy, state);
   let flames: Set<string> | undefined;
   let lit: Set<string> | undefined;
   const burning = () => {

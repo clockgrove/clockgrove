@@ -9,6 +9,7 @@ import {
 } from "../perception/resolver.js";
 import type { VisitorMap } from "./map.js";
 import { roomsWithBuilt, routes } from "./routes.js";
+import { openings } from "./spans.js";
 import { visitorWitnesses } from "./witnesses.js";
 
 /**
@@ -37,8 +38,9 @@ export function visitorSoundReach(
   commons: CommonsState | undefined,
   spaceId: string,
   carries: number,
+  state?: Pick<WorldState, "fastenings">,
 ): ReadonlyMap<string, number> {
-  const reached = routes(roomsWithBuilt(policy, commons), spaceId, carries);
+  const reached = routes(roomsWithBuilt(openings(policy, state), commons), spaceId, carries);
   return new Map([...reached].map(([id, { ways }]) => [id, ways]));
 }
 
@@ -82,7 +84,7 @@ export function heardVisitorSound(
   },
   carries: number = VISITOR_SOUNDS[kind].carries,
 ): HeardVisitorSound {
-  const reach = visitorSoundReach(map, state.commons, spaceId, carries);
+  const reach = visitorSoundReach(map, state.commons, spaceId, carries, state);
   if (!perceivers) {
     const witnesses = visitorWitnesses(state, spaceId).arrivals;
     const faint = [...reach.keys()]
