@@ -41,6 +41,7 @@ const shared = {
       "../../tests/ci/product-eval.test.mjs",
       "../../tests/ci/scenario-matrix.test.mjs",
       "../../tests/ci/distributed-long-run.test.mjs",
+      "../../tests/ci/qualification-runtime.test.mjs",
       "../../tests/ci/qualify-distributed-manifests.test.mjs",
       "../../tests/ci/qualify-wave1-long-runs.test.mjs",
       "../../tests/ci/qualify-wave1.test.mjs",

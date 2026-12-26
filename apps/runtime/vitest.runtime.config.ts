@@ -150,7 +150,7 @@ const project = (
  * which spreads nine files; each costs the lane that takes it one new native process.
  */
 class LongWorldsApart extends BaseSequencer {
-  /** A share of a tier (`--shard`, tier1.yml) takes its files by their own `test-seconds`. */
+  /** A tier or nightly share (`--shard`) takes its files by their own `test-seconds`. */
   override async shard(files: TestSpecification[]) {
     const { shard } = this.ctx.config;
     if (!shard) return files;
@@ -189,7 +189,9 @@ export default defineConfig({
     // alone: Vitest's default triggers rerun every file when any package.json or another package's
     // Vitest config changes, which no runtime test imports. runtime.yml runs every file after merge.
     forceRerunTriggers: [],
-    ...(tiers && { sequence: { sequencer: LongWorldsApart } }),
+    ...((tiers || process.argv.some((arg) => arg.startsWith("--shard="))) && {
+      sequence: { sequencer: LongWorldsApart },
+    }),
     testTimeout: 30_000,
     hookTimeout: 30_000,
     expect: { poll: { timeout: 30_000 } },
