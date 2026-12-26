@@ -224,11 +224,18 @@ async function launch() {
     if (!stopping && process.stdout.writable) process.stdout.write(`${JSON.stringify(message)}\n`);
   });
   const stop = () => {
-    if (!stopping) relay("Stopping the world and removing its database…\n");
+    if (stopping) return;
+    relay("Stopping the world and removing its database…\n");
     stopping = true;
     if (world.connected) world.send("stop");
   };
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, stop);
+  // Only journeys dedicate stdin to their lifetime. A CLI can start with stdin closed.
+  if (process.env.CLOCKGROVE_TEST_STOP_ON_EOF === "1") {
+    process.stdin.once("end", stop);
+    process.stdin.once("error", stop);
+    process.stdin.resume();
+  }
   const [code, signal] = await new Promise((resolve) =>
     world.on("exit", (exitCode, exitSignal) => resolve([exitCode, exitSignal])),
   );
