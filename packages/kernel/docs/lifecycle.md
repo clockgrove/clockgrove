@@ -4,6 +4,8 @@ The lifecycle layer is active exactly when `policy.lifecycle` is present, which 
 `policy.wellbeing`. Domain types and validators are in `packages/domain/src/lifecycle/` (see the
 [domain contract](../../domain/docs/lifecycle.md)); the kernel owns systems, events and checks.
 
+[word-budget]: # (37)
+
 ## Policy and state
 
 `LifecyclePolicy` is `schemaVersion` 2, the only version admitted: `kinds`, each listing the
@@ -27,6 +29,8 @@ pinned archetype ids `id@version` that follow it. A kind (`LifecycleKind`) holds
   `conceptions`, `lastBirthAt`, `death`. Times are bigint `SimTimeMs`.
 - Entities, entries and households are sorted on decoding, so input order does not matter.
 
+[word-budget]: # (207)
+
 ## Events
 
 Version 1, one reducer each, owner `clockgrove.world`, allowed by
@@ -40,6 +44,8 @@ Version 1, one reducer each, owner `clockgrove.world`, allowed by
 | `lifecycle.stage-changed` | `{objectId, stageIndex, stageName}` at `bornAt + startsAtAgeMs`, one per stage in order |
 | `lifecycle.died` | `{objectId, cause: "health" \| "lifespan", health, lost?}`. `lost` counts a [group](../../domain/docs/amounts.md#acts). Sets status `dead`, records `death: {diedAt, cause}`, clears gestation |
 | `lifecycle.successor-intended` | `{objectId, successorId, rule}` right after each death when `successorRule` is not `null` |
+
+[word-budget]: # (130)
 
 ## Conception
 
@@ -61,6 +67,8 @@ living actor, in object-id order. The first exclusion that applies wins: `not-fe
 Only the `lifecycle` stream advances. Without `policy.lifecycle` the returned random state equals
 the input.
 
+[word-budget]: # (174)
+
 ## Death and the lineage
 
 - Health death is at the first millisecond health ≤ `deathHealth`. Lifespan death is at
@@ -77,6 +85,8 @@ the input.
 - A movement or portal command that passes lifecycle times plans them in the same stream order
   ([spatial movement](spatial-movement.md#world-time-a-move-passes)).
 
+[word-budget]: # (154)
+
 ## Ids and successors
 
 `lifecycleChildId(gestatingParentId, ordinal)`, `lifecycleScheduleId(childId)` and
@@ -85,6 +95,8 @@ the input.
 "lifecycle.successor", predecessorId, successorId, rule}`, or a frozen `{code, path}` refusal for a
 living actor, an unknown id or a `null` rule. A successor id never names an entity; the kernel only
 records the intent.
+
+[word-budget]: # (59)
 
 ## Ordering and budgets
 
@@ -110,6 +122,8 @@ A continuation's identity covers every named stream. A stopped call records it o
 A long run of `calls` kernel calls, `D` routine decisions and `M` material lifecycle events emits at
 most `calls + 4 * D + 2 * M` events.
 
+[word-budget]: # (166)
+
 ## Refusals
 
 Frozen, returned, never thrown.
@@ -132,4 +146,4 @@ summaries and hashes of the `lifecycle-30-day` and `lifecycle-one-year` long run
 `test/lifecycle-generations.test.ts` runs one line of descent past 128 cumulative births and resolves
 the latest child's ancestry through the lineage. Trait inheritance and genetics are not simulated.
 
-[word-budget]: # (1270)
+[word-budget]: # (343)

@@ -2,7 +2,8 @@
 
 Some [acts](../../../docs/world-and-play.md#act) take two. The rules are in `src/together.ts`. Their [carrying](carrying.md) part is
 in `src/visitor/loads.ts`. The [shared private game](../../simulator/docs/private-game.md#together)
-plays them.
+plays them. In a living world, [people](../../domain/docs/people.md#lifts) lift together, as many as
+the thing takes.
 
 ## Kinds of help
 
@@ -16,8 +17,9 @@ plays them.
 ## Shared loads
 
 `carriedLoad(policy, state, body, held, shared)` counts each thing in `shared` as borne with
-another person. It counts whether this body or the other holds it. Each body takes half its mass
-and half its grip units, rounded up. A `two-person` thing (16 units) then takes 8 units from each
+another person. It counts whether this body or the other holds it. Each body takes an equal
+share of its mass and grip units, rounded up: half, unless its `people` fact says more than two lift
+it (`peopleToLift`). A `two-person` thing (16 units) then takes 8 units from each
 of two bodies, which is two hands each. A visitor's `shared` things (`Visitor.shared` in
 `decideVisitorMobility`) count in every pickup, put and crossing it decides. `wayDenial` reads them
 too. It never suggests putting a shared thing down: it suggests letting go first. A way bears all

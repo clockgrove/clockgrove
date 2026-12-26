@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import { amountKind, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import type { VisitorMap } from "./map.js";
@@ -11,6 +13,8 @@ export interface CarryingFact {
   readonly subject: string;
   readonly fact: string;
   readonly value?: unknown;
+  /** It is acted on but never told. */
+  readonly secret?: true;
 }
 
 /** A visitor map whose world may opt into carrying, with the pack's plain facts. */
@@ -37,7 +41,7 @@ export interface CarriedThing {
   readonly mass: number;
   readonly size?: string;
   readonly rolled: boolean;
-  /** Borne with another person: this body takes half its mass and half its grip. */
+  /** Borne with others: this body takes its share of the mass and the grip (`peopleToLift`). */
   readonly shared?: true;
 }
 
@@ -114,24 +118,33 @@ export function ladenEffects(band: LoadBand): LadenEffects {
 /** The first value of each fact by subject, built once per list of facts. */
 const factIndexes = new WeakMap<
   readonly CarryingFact[],
-  ReadonlyMap<string, ReadonlyMap<string, unknown>>
+  ReadonlyMap<string, ReadonlyMap<string, CarryingFact>>
 >();
 
-/** What the pack plainly says of a thing or a kind of body, when it says it. */
-export function visitorFact(policy: CarryingMap, subject: string, fact: string) {
+/** The pack's own record of a fact, which says whether it may be told. */
+export function visitorFactRecord(
+  policy: CarryingMap,
+  subject: string,
+  fact: string,
+): CarryingFact | undefined {
   if (policy.facts === undefined) return undefined;
   let index = factIndexes.get(policy.facts);
   if (index === undefined) {
-    const built = new Map<string, Map<string, unknown>>();
-    for (const { subject: about, fact: name, value } of policy.facts) {
-      const known = built.get(about) ?? new Map<string, unknown>();
-      built.set(about, known);
-      if (!known.has(name)) known.set(name, value);
+    const built = new Map<string, Map<string, CarryingFact>>();
+    for (const record of policy.facts) {
+      const known = built.get(record.subject) ?? new Map<string, CarryingFact>();
+      built.set(record.subject, known);
+      if (!known.has(record.fact)) known.set(record.fact, record);
     }
     index = built;
     factIndexes.set(policy.facts, index);
   }
   return index.get(subject)?.get(fact);
+}
+
+/** What the pack plainly says of a thing or a kind of body, when it says it. */
+export function visitorFact(policy: CarryingMap, subject: string, fact: string) {
+  return visitorFactRecord(policy, subject, fact)?.value;
 }
 
 /** Builds the index of a pack's facts; `indexVisitorMap` calls it. */
@@ -186,10 +199,29 @@ export function thingMass(policy: CarryingMap, state: WorldState, id: string) {
   );
 }
 
+/** How many people it takes to lift a thing together: its `people` fact, and two without one. */
+export function peopleToLift(policy: CarryingMap, id: string): number {
+  const people = visitorFact(policy, id, "people");
+  return typeof people === "number" ? people : 2;
+}
+
+/**
+ * What a thing weighs in the hand now, with its units and contents. Undefined when the pack gives
+ * no mass for it, or keeps it secret; what a secret thing inside weighs is left out unsaid.
+ */
+export function feltMass(policy: CarryingMap, state: WorldState, id: string): number | undefined {
+  const secret = (each: string) => visitorFactRecord(policy, each, "mass")?.secret === true;
+  const known = visitorFact(policy, id, "mass") !== undefined || unitsMass(policy, state, id) > 0;
+  if (!known || secret(id)) return undefined;
+  return [id, ...contents(state, id)]
+    .filter((each) => !secret(each))
+    .reduce((total, each) => total + mass(policy, each) + unitsMass(policy, state, each), 0);
+}
+
 /**
  * The load of a body holding `held` (inventory roots) in this state. A thing in `shared` is borne
- * with another person ([together](../../docs/together.md)): it counts here even when another holds
- * it, at half its mass and half its grip, rounded up.
+ * with others ([together](../../docs/together.md)): it counts here even when another holds it, at one
+ * body's share of its mass and its grip, rounded up.
  */
 export function carriedLoad(
   policy: CarryingMap,
@@ -201,14 +233,15 @@ export function carriedLoad(
   const ids = [...held, ...shared.filter((id) => !held.includes(id))];
   const things = ids.map((objectId) => {
     const size = sizeOf(policy, objectId);
-    const half = shared.includes(objectId);
+    const people = shared.includes(objectId) ? peopleToLift(policy, objectId) : 1;
+    const isShared = shared.includes(objectId);
     const whole = thingMass(policy, state, objectId);
     return {
       objectId,
-      mass: half ? Math.ceil(whole / 2) : whole,
+      mass: Math.ceil(whole / people),
       ...(size !== undefined && { size }),
       rolled: visitorFact(policy, objectId, "moves") === "rolled",
-      ...(half && { shared: true as const }),
+      ...(isShared && { shared: true as const }),
     };
   });
   let felt = 0;
@@ -216,7 +249,7 @@ export function carriedLoad(
   for (const thing of things) {
     felt += thing.rolled ? Math.ceil(thing.mass / 4) : thing.mass;
     const grip = thing.rolled ? ROLLED_UNITS : (SIZE_UNITS[thing.size ?? ""] ?? DEFAULT_UNITS);
-    units += thing.shared ? Math.ceil(grip / 2) : grip;
+    units += thing.shared ? Math.ceil(grip / peopleToLift(policy, thing.objectId)) : grip;
   }
   const [easy, heavy] = STRENGTH_GRAMS[body.strength];
   const band: LoadBand =

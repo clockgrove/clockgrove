@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { WorldState } from "@clockgrove/domain";
 import {
   type PerceptionSourceEvent,

@@ -1,6 +1,9 @@
 import { ContractDecodeError } from "@clockgrove/contracts";
 import { SPATIAL_MAX_TIME } from "@clockgrove/domain";
+import { encodeCanonicalNode } from "./canonical-node.js";
 import type { GenesisClockPolicy } from "./world-birth.js";
+
+export const CLOCK_POLICY_CHANGED = "ClockPolicyChanged";
 
 /** Canonical timeline policy; physical simulation state advances independently. */
 export interface TimelineClockPolicy {
@@ -19,6 +22,29 @@ export interface TimelineClockPolicy {
   readonly pace?: PlacePace;
   /** Every spell the place's own time ran slower than the world's clock; absent before the first. */
   readonly slowed?: SlowedSpells;
+  /**
+   * The world's time moves with play: only what a player does moves it, never the wall. Then
+   * `simulationAnchor` is the time their last act took the world to. Absent, time runs on its own.
+   */
+  readonly time?: "play";
+  /** The wait that took the world there, until the player's next act that takes time. */
+  readonly wait?: ClockWait;
+}
+
+/** A player's wait, and what cut it short. */
+export interface ClockWait {
+  readonly commandId: string;
+  readonly roused?: {
+    /** The event the pack marks as rousing, when it happened and what the player is told of it. */
+    readonly eventId: string;
+    readonly at: bigint;
+    readonly text: string;
+  };
+}
+
+/** Whether wall time moves this clock: not while it's paused, nor where time moves with play. */
+export function clockRunsOnItsOwn(policy: Pick<TimelineClockPolicy, "running" | "time">): boolean {
+  return policy.running && policy.time !== "play";
 }
 
 /**
@@ -254,6 +280,24 @@ function isForkPauseBound(value: unknown): value is number {
   );
 }
 
+function decodeClockWait(value: unknown): ClockWait {
+  const bad = () => new ContractDecodeError("clockPolicy.wait", "expected a wait");
+  if (typeof value !== "object" || value === null) throw bad();
+  const { commandId, roused, ...rest } = value as Record<string, unknown>;
+  if (typeof commandId !== "string" || Object.keys(rest).length > 0) throw bad();
+  if (roused === undefined) return { commandId };
+  if (typeof roused !== "object" || roused === null) throw bad();
+  const { eventId, at, text, ...others } = roused as Record<string, unknown>;
+  if (
+    typeof eventId !== "string" ||
+    typeof at !== "bigint" ||
+    typeof text !== "string" ||
+    Object.keys(others).length > 0
+  )
+    throw bad();
+  return { commandId, roused: { eventId, at, text } };
+}
+
 /** Stored policy decoding errors must be mapped to journal integrity failures by the store. */
 export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -271,9 +315,13 @@ export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
     "slowestSpeedPercent",
     "pace",
     "slowed",
+    "time",
+    "wait",
   ];
   if (
     Object.keys(value).some((key) => !fields.includes(key)) ||
+    ("time" in value && value.time !== "play") ||
+    ("wait" in value && !("time" in value)) ||
     !("version" in value) ||
     typeof value.version !== "bigint" ||
     value.version < 0n ||
@@ -322,6 +370,8 @@ export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
           slowed: storedCounts(value.slowed, "clockPolicy.slowed", ["times", "wallMs", "since"]),
         }
       : {}),
+    ...("time" in value ? { time: "play" as const } : {}),
+    ...("wait" in value ? { wait: decodeClockWait(value.wait) } : {}),
   };
 }
 
@@ -338,8 +388,10 @@ export function decodeGenesisClockPolicy(value: unknown): GenesisClockPolicy {
           "wallEpoch",
           "simulationMillisecondsPerWallMillisecond",
           "decisionIntervalMs",
+          "time",
         ].includes(key),
     ) ||
+    ("time" in value && value.time !== "own" && value.time !== "play" && value.time !== "either") ||
     !("epoch" in value) ||
     typeof value.epoch !== "bigint" ||
     value.epoch < 0n ||
@@ -361,6 +413,7 @@ export function decodeGenesisClockPolicy(value: unknown): GenesisClockPolicy {
     catchUpCapMs: 86_400_000n,
   });
   return {
+    ...("time" in value ? { time: value.time as NonNullable<GenesisClockPolicy["time"]> } : {}),
     epoch: value.epoch,
     wallEpoch: value.wallEpoch,
     decisionIntervalMs: value.decisionIntervalMs,
@@ -376,11 +429,64 @@ export function createTimelineClockPolicy(
   return {
     schemaVersion: 1,
     version: 0n,
-    running: false,
+    // Where time moves with play there is nothing to resume: it waits for the first act.
+    running: genesis.time === "play",
     simulationAnchor: simulationTime,
     wallAnchor: wallTime,
     simulationMillisecondsPerWallMillisecond: genesis.simulationMillisecondsPerWallMillisecond,
     catchUpCapMs: 86_400_000n,
+    ...(genesis.time === "play" ? { time: "play" as const } : {}),
+  };
+}
+
+/**
+ * Where a player's act takes the clock of a world whose time moves with play: from the time it ran at
+ * to `until`. The world then lives through that time as a town's does (`clockEarnedSimulationTime`).
+ */
+export function playedClockPolicy(
+  { wait: _over, ...policy }: TimelineClockPolicy,
+  until: bigint,
+  waitCommandId?: string,
+): TimelineClockPolicy {
+  return {
+    ...policy,
+    version: policy.version + 1n,
+    simulationAnchor: until < SPATIAL_MAX_TIME ? until : SPATIAL_MAX_TIME,
+    ...(waitCommandId === undefined ? {} : { wait: { commandId: waitCommandId } }),
+  };
+}
+
+/** What a recorded change of a world's clock says. */
+export function clockChange(
+  reason: string,
+  before: TimelineClockPolicy,
+  after: TimelineClockPolicy,
+) {
+  return {
+    reason,
+    previousVersion: before.version.toString(),
+    clockPolicy: encodeCanonicalNode(after),
+  };
+}
+
+/** The clock a fork starts with: nobody plays in one, so where time moves with play it is paused. */
+export function forkedClockPolicy(policy: TimelineClockPolicy): TimelineClockPolicy {
+  if (policy.time === undefined) return policy;
+  const { time: _time, wait: _wait, ...own } = policy;
+  return { ...own, running: false };
+}
+
+/** The clock of a wait that something ended early: the world stops at `at`, the time it happened. */
+export function rousedClockPolicy(
+  policy: TimelineClockPolicy,
+  wait: ClockWait,
+  roused: NonNullable<ClockWait["roused"]>,
+): TimelineClockPolicy {
+  return {
+    ...policy,
+    version: policy.version + 1n,
+    simulationAnchor: roused.at,
+    wait: { ...wait, roused },
   };
 }
 
@@ -391,7 +497,7 @@ function earnedFrom(
   speedPercent: number,
   now: bigint,
 ): bigint {
-  const elapsed = policy.running && now > wallAnchor ? now - wallAnchor : 0n;
+  const elapsed = clockRunsOnItsOwn(policy) && now > wallAnchor ? now - wallAnchor : 0n;
   const speed = BigInt(policy.simulationMillisecondsPerWallMillisecond) * BigInt(speedPercent);
   const earned = simulationAnchor + (elapsed * speed) / 100n;
   return earned < SPATIAL_MAX_TIME ? earned : SPATIAL_MAX_TIME;
@@ -400,7 +506,8 @@ function earnedFrom(
 /**
  * The time the world's clock has earned. The earned target is uncapped so an activation budget never
  * discards backlog. It stops at the end of the simulation time range, which 1e6x speed reaches after
- * about 292 years of wall time.
+ * about 292 years of wall time. Where time moves with play it is where the last act took the world,
+ * whatever the wall says.
  */
 export function worldEarnedSimulationTime(policy: TimelineClockPolicy, now: bigint): bigint {
   return earnedFrom(policy, policy, 100, now);
@@ -471,7 +578,12 @@ export function transitionTimelineClockPolicy(
   simulationTime: bigint,
   wallTime: bigint,
 ): TimelineClockPolicy {
-  const world = later(simulationTime, worldEarnedSimulationTime(policy, wallTime));
+  // Where time moves with play, whatever stops the clock stops it here: what is left of an act's or a
+  // wait's time is not lived through.
+  const world =
+    policy.time === "play"
+      ? simulationTime
+      : later(simulationTime, worldEarnedSimulationTime(policy, wallTime));
   const pace = paceAfter(policy, command, world, simulationTime, wallTime);
   const { pace: _pace, slowed: _slowed, ...held } = policy;
   const next: TimelineClockPolicy = {

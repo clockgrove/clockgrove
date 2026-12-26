@@ -4,6 +4,7 @@ import { thingsScope } from "../scopes.js";
 import type { WorldActs } from "./acts.js";
 import { withoutVersion } from "./events.js";
 import { executing } from "./executing.js";
+import { emitGift } from "./ownership.js";
 import { active, canRetire, children, entitiesById, withoutThings } from "./things.js";
 import { transferReferencePath } from "./transfers.js";
 
@@ -11,9 +12,12 @@ export const containerActs: WorldActs = {
   acts: {
     "containment.put": {
       scope: thingsScope("objectId", "containerId"),
-      emits: ["containment.put"],
-      run: ({ payload, emit }) => {
-        emit({ type: "containment.put", payload: withoutVersion(payload) });
+      emits: ["containment.put", "ownership.passed"],
+      emitsVersion: 2,
+      run: (act) => {
+        const { objectId, containerId } = act.payload as ContainmentPayload<"containment.put">;
+        act.emit({ type: "containment.put", payload: withoutVersion(act.payload) });
+        emitGift(act, objectId, containerId);
       },
     },
     "containment.remove": {
@@ -25,9 +29,13 @@ export const containerActs: WorldActs = {
     },
     "containment.transfer": {
       scope: thingsScope("objectId", "fromContainerId", "toContainerId"),
-      emits: ["containment.transferred"],
-      run: ({ payload, emit }) => {
-        emit({ type: "containment.transferred", payload: withoutVersion(payload) });
+      emits: ["containment.transferred", "ownership.passed"],
+      emitsVersion: 2,
+      run: (act) => {
+        const { objectId, toContainerId } =
+          act.payload as ContainmentPayload<"containment.transfer">;
+        act.emit({ type: "containment.transferred", payload: withoutVersion(act.payload) });
+        emitGift(act, objectId, toContainerId);
       },
     },
   },

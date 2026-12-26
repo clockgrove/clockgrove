@@ -9,6 +9,7 @@ import {
   isVisitorTradeOffer,
   MAX_OPEN_TRADES,
   MAX_VISITOR_OFFERS,
+  passedAlong,
   reduceWorldEvent,
   type TradeAcceptPayload,
   type TradeDeclinePayload,
@@ -44,6 +45,7 @@ import {
   type VisitorAmountDecision,
 } from "../amounts.js";
 import type { VisitorFamily } from "../family.js";
+import { keptFromTrade } from "../owning.js";
 import { givingDenial, type InstalledMap, type MobilityState } from "../possessions.js";
 
 function offererOf(open: TradeOffer) {
@@ -546,6 +548,7 @@ function offerFromHands(
       return refuse("unknown-kind", `Nobody here knows what ${kind} is.`);
   if (!wholeNumber(action.giveQuantity) || !wholeNumber(action.wantQuantity))
     return refuse("invalid-quantity", "Give and ask for whole numbers of at least one.");
+  const me = { kind: "persona", personaId: personaId as WorldPersonaId } as const;
   const mine = goods(policy, current, personaId, action.give);
   const receive = isBuiltInKind(action.want)
     ? visitorTradeHolder(policy, state, personaId, action.want)?.objectId
@@ -557,6 +560,18 @@ function offerFromHands(
   if (amountKind(policy, action.give)?.splits === false && mine.count !== action.giveQuantity)
     return refuse("invalid-quantity", `The ${action.give} go all together or not at all.`);
   const party = partyOf(action.to);
+  if (
+    party !== undefined &&
+    !isBuiltInKind(action.give) &&
+    keptFromTrade(map, state, mine.objectId, me, {
+      kind: "persona",
+      personaId: party as WorldPersonaId,
+    })
+  )
+    return refuse(
+      "not-yours",
+      `The ${action.give} you hold is another's, who has not said you may.`,
+    );
   const unknown = refuse("unknown-party", `Nobody of that name here has ${action.want} to trade.`);
   if (party === undefined) return unknown;
   if (grower(state, party) !== undefined)
@@ -606,6 +621,7 @@ function acceptFromHands(
   const hands: HandMove[] = [];
   const givers: { readonly objectId: ObjectId; readonly from: string; readonly to: string }[] = [];
   const moved = refuse("short", "The goods this offer names are no longer where they were.");
+  const persona = (id: string) => ({ kind: "persona", personaId: id as WorldPersonaId }) as const;
   // Each gives what they hold as in any gift; of the offerer, who is not acting, no role is known.
   const denial = (at: WorldState, objectId: ObjectId, from: string, to: string) => {
     if (map === undefined) return undefined;
@@ -654,6 +670,13 @@ function acceptFromHands(
       continue;
     }
     const held = entityOf(state, source.objectId)!;
+    if (keptFromTrade(map, state, held.objectId, persona(from), persona(to)))
+      return refuse(
+        "not-yours",
+        from === personaId
+          ? `The ${kind} you hold is another's, who has not said you may.`
+          : `The ${kind} is not theirs to trade.`,
+      );
     // What may not be given is not divided either, or a part of it would get around the rule.
     const kept = denial(state, held.objectId, from, to);
     if (kept) return kept;
@@ -673,13 +696,20 @@ function acceptFromHands(
           },
     );
   }
-  const decision = amountDecision(current, { personaId, changes, tradeId: open.tradeId }, hands);
+  const settling = { personaId, changes, tradeId: open.tradeId };
+  const settled = amountDecision(current, settling, hands).state;
+  // What was each side's own is the other's now, by the trade.
+  const passes = givers.flatMap(({ objectId, from, to }) =>
+    passedAlong(settled, policy.ownership, objectId, persona(from), persona(to), "trade"),
+  );
+  const fact = { ...settling, ...(passes.length > 0 && { passes }) };
+  const decision = amountDecision(current, fact, hands);
   if (map !== undefined) {
     if (loosens(map, state, changes))
       return refuse("policy-denied", "Those must stay where they are.");
     // A part has the archetype its kind declares, which may have a rule of its own.
     for (const { objectId, from, to } of givers) {
-      const denied = denial(decision.state, objectId, from, to);
+      const denied = denial(settled, objectId, from, to);
       if (denied) return denied;
     }
   }
@@ -736,6 +766,17 @@ function accept(
     mine.objectId !== open.want.objectId
   )
     return refuse("short", "The goods this offer names are no longer where they were.");
+  if (
+    !isVisitorTradeOffer(open) &&
+    keptFromTrade(
+      visitor.policy,
+      state,
+      give.objectId,
+      { kind: "character", objectId: open.actorId as ObjectId },
+      { kind: "persona", personaId: personaId as WorldPersonaId },
+    )
+  )
+    return refuse("not-yours", `The ${open.give.kind} is not theirs to trade.`);
   if (give.spaceId !== mine.spaceId)
     return refuse("out-of-reach", "They are not where your plot grows.");
   const [outward, back] = transfers(open, receive.objectId) as [
@@ -983,4 +1024,13 @@ declare module "../family.js" {
   }
 }
 
-export const tradesFamily: VisitorFamily<"trades"> = { id: "trades", world: tradeActs };
+export const tradesFamily: VisitorFamily<"trades"> = {
+  id: "trades",
+  lengths: {
+    "trade-offer": 60_000,
+    "trade-accept": 60_000,
+    "trade-decline": 60_000,
+    "trade-withdraw": 60_000,
+  },
+  world: tradeActs,
+};

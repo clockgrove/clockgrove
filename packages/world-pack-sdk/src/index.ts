@@ -8,6 +8,8 @@ export type {
 } from "./capabilities.js";
 export { checkCapabilityCommand } from "./capabilities.js";
 export { type CommonsPolicy, parseCommonsPolicy } from "./commons-policy.js";
+export { ASKED_ACTS, type VisitorManner } from "./declarations/manner.js";
+export { WITHHELD_WORDS } from "./declarations/media.js";
 export type {
   EcologyEnvelopeBounds,
   EcologyEnvelopeEvaluation,
@@ -32,6 +34,7 @@ export type { WorldPackIssue } from "./errors.js";
 export { WorldPackError } from "./errors.js";
 export {
   BODY_FACTS,
+  BODY_READING_FACTS,
   BODY_TENDING_FACTS,
   checkFacts,
   FACT_FOOTINGS,
@@ -66,6 +69,7 @@ export {
   THING_FACTS,
   THING_STATE_FACTS,
   THING_TENDING_FACTS,
+  THING_WRITING_FACTS,
   VISITOR_BODY,
 } from "./facts.js";
 export type { FragmentExportMetadata } from "./fragment.js";
@@ -109,6 +113,7 @@ export type {
   CapabilityDefinition,
   CapabilityKind,
   ClockPolicy,
+  ClockTime,
   CrisisReferralPolicy,
   CueBinding,
   DefinitionRef,
@@ -164,13 +169,10 @@ export { describePerception, type PerceptionDescriptionInput } from "./perceptio
 export { compilePinnedWorldPackUpgrade } from "./upgrade.js";
 export { lintWorldPack } from "./validation/lint.js";
 export {
-  ASKED_ACTS,
   type NameReading,
   parseVisitorPolicy,
   VISITOR_POLICY_TYPE,
-  type VisitorManner,
   type VisitorPolicy,
-  WITHHELD_WORDS,
 } from "./visitor-policy.js";
 export {
   GENERATOR_ATTEMPT_LIMIT,

@@ -17,26 +17,16 @@ import {
   VerifiedJournal,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import {
-  AiSdkDecisionAdapter,
-  type DecisionAdapter,
-  decisionAlias,
-  decisionAliasThroughGateway,
-  InMemoryModelBudget,
-  z,
-} from "@clockgrove/model-gateway";
+import { type DecisionAdapter, z } from "@clockgrove/model-gateway";
 import {
   type PostgreSqlClient,
   PostgreSqlJournal,
   PostgreSqlModerationCases,
   PostgreSqlModerationShadow,
 } from "@clockgrove/persistence";
-import { now } from "./clock.js";
-import { type DecisionRecorder, gatewayShadowDecider } from "./decision-shadow.js";
-import { engineGateway } from "./engine-telemetry.js";
-import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
-import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
-import { modelSafetyIdentifier } from "./model-safety-identifier.js";
+import { type DecisionRecorder, turnDecider } from "./decision-shadow.js";
+import type { FeatureConnection } from "./model-accounting.js";
+import type { ModelGatewayEnvironment } from "./model-gateway-choice.js";
 
 export function moderationShadowPolicy(
   source: string | undefined,
@@ -110,39 +100,14 @@ export function moderationShadowDecider(
   adapter?: DecisionAdapter,
   recordDecision?: DecisionRecorder,
 ): ShadowDecider | undefined {
-  const choice = worldModelGateway(environment);
-  if (!adapter && !choice.key) return undefined;
-  const alias = decisionAliasThroughGateway(
-    decisionAlias({
-      alias: policy.modelAlias,
-      model: policy.model,
-      maxCostMicrousd: policy.maxCostMicrousd,
-    }),
-    choice.name,
-  );
-  const gateway = engineGateway("moderation-shadow", {
-    aliases: [],
-    adapters: {},
-    decisionAliases: [alias],
-    decisionAdapters: {
-      [alias.route.provider]: adapter ?? new AiSdkDecisionAdapter(choice.credentials),
-    },
-    budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
-    accounting: featureAccounting(connect, fiber.scope, "moderation-shadow"),
-    safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
-    now,
-  });
-  return gatewayShadowDecider(
-    gateway,
-    {
-      tenantId: fiber.scope.tenantId,
-      worldId: fiber.scope.worldId,
-      sessionId: fiber.sessionId,
-      ...(fiber.runId === null ? {} : { runId: fiber.runId }),
-      actorId: fiber.actorId,
-      principalId: fiber.principalId,
-      personaId: fiber.personaId,
-    },
+  const { modelAlias, model, maxCostMicrousd } = policy;
+  return turnDecider(
+    environment,
+    "moderation-shadow",
+    { modelAlias, model, maxCostMicrousd },
+    fiber,
+    connect,
+    adapter,
     recordDecision,
   );
 }

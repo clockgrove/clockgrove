@@ -189,6 +189,7 @@ async function live(
     schedules = idleSchedules(state) as object,
     /** The character whose own rule gives the command, in place of Ada. */
     by = "ada",
+    clock = undefined as object | undefined,
   } = {},
 ) {
   const request = fixtureRequest(
@@ -235,6 +236,7 @@ async function live(
           const document = { state, randomState: RANDOM, schedules };
           const locked = {
             document,
+            clockPolicy: clock,
             schedules: [],
             coveredHeadSequence: 0n,
             revision: state.revision,
@@ -542,7 +544,12 @@ it("settles whoever crosses under the shelter they leave, asked or led", async (
 
 /** The world's own schedules, with nobody choosing anew before a promise falls due. */
 const idleSchedules = (state: WorldState) => {
-  const idle = createWorldState({ ...state, promises: [], simulationTime: 350_000n as never });
+  const idle = createWorldState({
+    ...state,
+    promises: [],
+    orders: [],
+    simulationTime: 350_000n as never,
+  });
   const ids = createDeterministicIdSource({
     commandId: "hall" as never,
     eventIndex: 0,
@@ -746,6 +753,19 @@ it("finishes a talk before it goes as asked or promised, or tells its player why
   expect([quiet.of("keeper")?.spaceId, quiet.ended]).toEqual(["yard", []]);
 });
 
+it("keeps a talk open five minutes of the player's time, or the world's where it moves with play", async () => {
+  const pace = { running: true, simulationMillisecondsPerWallMillisecond: 60 };
+  const until = async (clock: object) => {
+    const said = await live("visitor.say", { text: "Hello.", actorId: "keeper" }, world, HELD, {
+      clock,
+    });
+    expect(said.types).not.toContain("ClockPolicyChanged");
+    return said.state.exchanges?.map((one) => one.until - world.simulationTime);
+  };
+  expect(await until({ ...pace, time: "own" })).toEqual([18_000_000n]);
+  expect(await until({ ...pace, time: "play" })).toEqual([300_000n]);
+});
+
 it("tells whoever talks with a led animal that it is led away", async () => {
   const onLead = with_("dog", { useCondition: { lead: "rope" } });
   const state = talking({ ada: 9_000n, bo: 9_000n }, onLead, "dog");
@@ -758,7 +778,7 @@ it("tells whoever talks with a led animal that it is led away", async () => {
   expect(moved.state.exchanges).toBeUndefined();
 });
 
-it("sends a character by its own rule with what it holds and leads, unless it is led or has promised", async () => {
+it("sends a character by its own rule with what it holds and leads, unless it is led, promised or sent", async () => {
   const holds = { rope: "keeper", stone: "dog" };
   const goes = (toSpaceId: string, state: WorldState, by = "keeper", map: object = policy) =>
     live("character.go", { toSpaceId, reason: "The bell." }, state, [], {
@@ -827,6 +847,11 @@ it("sends a character by its own rule with what it holds and leads, unless it is
   const promised = await ask({ kind: "go", exit: "north" }, "keeper", state);
   expect(promised.answer?.outcome).toBe("later");
   expect((await goes("loft", promised.state)).refusal?.[0]).toBe("precondition-failed");
+  const order = { characterId: "keeper", place: "yard", word: "return" };
+  const task = { kind: "find", objectId: "ham" };
+  const sent = await live("visitor.order", { ...order, task }, world, []);
+  expect(sent.answer?.outcome).toBe("sent");
+  expect((await goes("loft", sent.state)).refusal?.[0]).toBe("precondition-failed");
 });
 
 it("feeds, gives and asks for what comes in amounts by whole units, and a no divides nothing", async () => {

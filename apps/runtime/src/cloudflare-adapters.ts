@@ -31,6 +31,7 @@ import {
   decodeLifecycleWorkflowEnvelope,
   emitModerationJudgement,
   ForkRefusedError,
+  type HeldChoice,
   INGESTION_STEP_RETRIES,
   type IngestionWorkflowEnvelope,
   type InternalGrantView,
@@ -44,6 +45,7 @@ import {
   type JournalPostCommitNotifier,
   JournalRevisionConflictError,
   judgeCrisisReferral,
+  LateChoices,
   type LifecycleWorkflowEnvelope,
   MAX_ACTOR_ACTIVATIONS,
   type ModerationJudgement,
@@ -71,6 +73,7 @@ import {
   type TurnFiber,
   type UnshownCommit,
   VISITOR_TRANSITION,
+  VISITOR_WAIT,
   type WakeTriagePolicy,
   type WorldCommandResult,
   WorldGenesisDefectError,
@@ -83,6 +86,7 @@ import {
   type ActorProcessBudget,
   type ActorProcessMode,
   type AuthoringWorkflowRequest,
+  authoredSources,
   type BrowserScope,
   CONSOLIDATION_STEPS,
   type ConsolidationJobState,
@@ -229,7 +233,12 @@ import {
 } from "./crisis-referral.js";
 import { databaseRoundTrip } from "./database-distance.js";
 import { storeDecisionEvidence } from "./decision-evidence.js";
-import { type DecisionRecorder, recordDecisionEvidence, utilityDriver } from "./decision-shadow.js";
+import {
+  type DecisionRecorder,
+  recordDecisionEvidence,
+  turnDecider,
+  utilityDriver,
+} from "./decision-shadow.js";
 import { engineSpan } from "./engine-telemetry.js";
 import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
 import { isGuestPrincipal } from "./guest-shared.js";
@@ -259,7 +268,7 @@ import {
   scopedActorCapabilities,
 } from "./mcp-actor-capabilities.js";
 import { shadowAccountingConnection } from "./model-accounting.js";
-import { worldModelGateway } from "./model-gateway-choice.js";
+import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import {
   actorReplyShadowPolicy,
   moderationShadowDecider,
@@ -297,6 +306,7 @@ import {
   SERVICE_PROBE,
   serviceVersion,
 } from "./qualification-services.js";
+import { REPLY_JUDGE } from "./reply-claims.js";
 import { runningTalkStep, storeTalkSource } from "./rerun-source.js";
 import { ownerObjectName, runtimeRouteName } from "./routing.js";
 import type { RulePassState, RulePassTarget } from "./rule-firings.js";
@@ -327,6 +337,7 @@ import { shadowActorWake, wakeTriageDecider, wakeTriagePolicy } from "./wake-tri
 import { qualifyAttachment } from "./wave5-attachment.js";
 import * as workflows from "./workflows.js";
 import {
+  type AlarmPlan,
   assertWorldCommandContext,
   type ClockAdvanceTarget,
   callWorldOwner,
@@ -357,8 +368,6 @@ import {
  */
 const REST_CHECK_MS = 10 * 60_000;
 
-type AlarmPlan = Awaited<ReturnType<PostgreSqlCommandOwner["clockAlarmPlan"]>>;
-
 /** How long after an act starts its recovery alarm goes off, unless the act settles first. */
 const RECOVERY_ALARM_MS = 1_000;
 
@@ -376,6 +385,9 @@ export interface DurableObjectState {
     getAlarm(): Promise<number | null>;
     setAlarm(scheduledTime: number): Promise<void>;
     deleteAlarm(): Promise<void>;
+    list<T>(options: { readonly prefix: string }): Promise<Map<string, T>>;
+    /** Resolves once every write so far is on disk. */
+    sync(): Promise<void>;
     transaction<T>(operation: (transaction: ObjectStorageTransaction) => Promise<T>): Promise<T>;
   };
   blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>;
@@ -671,7 +683,14 @@ export class WorldDO extends OwnerAdapter {
           const route = await runtimeRouteName("space", scope);
           const result = await callWorldOwner(() =>
             ownerObject(this.environment, this.environment.SPACE_DO, route).submitWorldCommand(
-              { ...input, scope },
+              {
+                ...input,
+                scope,
+                ...(proposingActorId !== undefined &&
+                  proposingActorId === input.command.attribution.effectiveActorId && {
+                    byActor: true as const,
+                  }),
+              },
               context,
               traceId,
               currentTrace()?.spanId,
@@ -742,6 +761,16 @@ type AlarmOutcome = readonly [
 function stepSummary(text: string): string {
   return text.slice(0, new TextEncoder().encodeInto(text, new Uint8Array(256)).read);
 }
+
+/**
+ * Decision (issue 2166): how long an act waits for the time it took to be lived through before it
+ * answers `world_catching_up`: 20 s, inside the space mailbox's 30 s `requestDeadlineMs`, as the
+ * guest tools wait for a world that catches up.
+ */
+const PLAYED_TIME_WAIT_MS = 20_000;
+
+/** Before a character's id, the key its held model answer is stored under (`LateChoices`). */
+const LATE_CHOICE = "late-choice:";
 
 function requestEntry(
   kind: "command" | "resume" | "inspect",
@@ -830,16 +859,44 @@ export class SpaceDO extends OwnerAdapter {
     return this.admit(entry, scope, async () => {
       const generation = await this.claimAlarmGeneration(scope);
       await this.retainAlarm(scope, generation);
-      return this.seat.give(scope, to, async (placements, authorization) => {
-        await placements.handOver(
-          authorization,
-          this.seat.owner(scope, scope.spaceId),
-          { ownerId: this.instanceId, generation },
-          to,
-        );
-        await this.handedOver();
-      });
+      return this.seat.give(
+        scope,
+        to,
+        async (placements, authorization) => {
+          await placements.handOver(
+            authorization,
+            this.seat.owner(scope, scope.spaceId),
+            { ownerId: this.instanceId, generation },
+            to,
+          );
+          await this.handedOver();
+        },
+        { ready: () => this.sendChoices(scope, next) },
+      );
     });
+  }
+  /**
+   * The model answers held here go to the object in `next` before the seat does: no step runs here any
+   * more, and the new owner's first may be a retry of one that took an answer. Without them, no move.
+   */
+  private async sendChoices(scope: RuntimeScope, next: string): Promise<true> {
+    const kept = await this.state.storage.list<HeldChoice | null>({ prefix: LATE_CHOICE });
+    const choices = new Map([...kept].filter(([, held]) => held !== null));
+    if (choices.size > 0) {
+      const target = await this.ownerIn(scope, next);
+      if (target.takeChoices === undefined) throw new Error("space owner hand-over unavailable");
+      await target.takeChoices(choices);
+    }
+    return true;
+  }
+  /** What the old owner held (`sendChoices`), in an object that isn't the owner yet and does no work. */
+  async takeChoices(choices: ReadonlyMap<string, HeldChoice | null>): Promise<void> {
+    for (const [key, held] of choices) await this.state.storage.put(key, held);
+    await this.state.storage.sync();
+  }
+  private async ownerIn(scope: RuntimeScope, seat: string) {
+    const name = ownerObjectName(await runtimeRouteName("space", scope), seat);
+    return durableObject(this.environment, this.environment.SPACE_DO, name);
   }
   /** Runs once the seat is given and before anything else; a test owner crashes here. */
   protected async handedOver(): Promise<void> {}
@@ -870,8 +927,7 @@ export class SpaceDO extends OwnerAdapter {
     if (scope !== undefined) {
       // A failure below leaves an alarm that tries again.
       await this.state.storage.setAlarm(toPlatform(clockNow() + RECOVERY_ALARM_MS));
-      const name = ownerObjectName(await runtimeRouteName("space", scope), seat);
-      const next = durableObject(this.environment, this.environment.SPACE_DO, name);
+      const next = await this.ownerIn(scope, seat);
       if (next.takeOver === undefined) throw new Error("space owner hand-over unavailable");
       await next.takeOver(scope);
     }
@@ -1771,6 +1827,8 @@ export class SpaceDO extends OwnerAdapter {
 
   /** Whether a visitor's read must first live through the time this world rested (`liveThrough`). */
   private async rested(owner: PostgreSqlCommandOwner, scope: RuntimeScope): Promise<boolean> {
+    // A world still living through the time a player's act took is read once it has.
+    if (this.played !== undefined) return true;
     if (!this.mayHaveRested) return false;
     if ((await owner.unattended(scope)) === null) this.mayHaveRested = false;
     return this.mayHaveRested;
@@ -1790,27 +1848,40 @@ export class SpaceDO extends OwnerAdapter {
     return withTrace({ traceId, spanId }, () =>
       worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
         await this.assertAlarmRoute(scope);
+        if (this.played !== undefined) {
+          await this.lived();
+          return null;
+        }
         await this.admit(requestEntry("resume", scope, context), scope, async () => {
           const generation = await this.claimAlarmGeneration(scope);
           this.restCheckAt = clockNow() + REST_CHECK_MS;
           await this.retainAlarm(scope, generation);
           const plan = await this.withOwner(async (owner) => {
+            const found = await owner.clockAlarmPlan(scope, this.now(), generation);
+            if (found.played) return found;
             await owner.catchUpToEarned(scope, this.now(), generation);
             return owner.clockAlarmPlan(scope, this.now(), generation);
           }, true);
           this.mayHaveRested = false;
+          // A restart lost what an act left to live through, or only the rules of its last deadline,
+          // which no plan shows; the record still says how far both go.
+          if (plan.played) return this.livePlayed(scope);
           this.notifyScene();
           await this.reconcile(scope, generation, plan);
         });
+        await this.lived();
         return null;
       }),
     );
   }
 
-  /** `rested`, for a visitor's read that PostgreSQL answers. */
+  /** Whether a visitor's read that PostgreSQL answers waits for `liveThrough` first. */
   async mayRest(scope: RuntimeScope): Promise<boolean> {
     await this.assertAlarmRoute(scope);
-    return this.mayHaveRested && this.withOwner((owner) => this.rested(owner, scope));
+    return (
+      this.played !== undefined ||
+      (this.mayHaveRested && this.withOwner((owner) => this.rested(owner, scope)))
+    );
   }
 
   async alarm(): Promise<void> {
@@ -1856,6 +1927,24 @@ export class SpaceDO extends OwnerAdapter {
           value: delivered - mark.at,
         });
     };
+    // Where time moves with play, the time a player's act takes is lived through right after it, each
+    // step's rules settled before the next (`livePlayed`). An alarm that steps meanwhile would not
+    // wait for them, so it comes back in a second, and does the rest only if that work was lost.
+    const waits = async (journal?: PostgreSqlPlaceJournal) => {
+      const scope = await this.state.storage.get<RuntimeScope>("clock-alarm-scope");
+      const acting =
+        this.placeActsInFlight > 0 &&
+        scope !== undefined &&
+        journal?.clockFacts(scope)?.policy.time === "play";
+      if (this.played === undefined && !acting) return false;
+      await this.writeAlarm(async (transaction) => {
+        const at = clockNow() + RECOVERY_ALARM_MS;
+        await transaction.setAlarm(toPlatform(at));
+        await transaction.put("clock-alarm-at", { at, label: "recovery" } satisfies AlarmMark);
+        return at;
+      });
+      return true;
+    };
     // An act that outlasts the recovery alarm's second meets that alarm every time. With nothing due
     // by the place's memory, the alarm only plans the next one, and the next act needs no reload.
     // With work due, the alarm steps it on the memory and it goes into the place's batches: the
@@ -1867,6 +1956,7 @@ export class SpaceDO extends OwnerAdapter {
       beside: OwnerMailboxLane["beside"],
     ) => {
       const scope = await this.state.storage.get<RuntimeScope>("clock-alarm-scope");
+      if (await waits(journal)) return { value: undefined };
       if (scope === undefined || journal.alarmFacts(scope) === undefined) return undefined;
       // An alarm that failed part-way left its activation, which only a full one settles.
       if (await this.state.storage.get("clock-alarm-activation")) return undefined;
@@ -1896,7 +1986,7 @@ export class SpaceDO extends OwnerAdapter {
       // Client acts step on the memory while this waits for the database.
       const beside = place?.beside ?? (<T>(wait: Promise<T>) => wait);
       const scope = await this.state.storage.get<RuntimeScope>("clock-alarm-scope");
-      if (scope === undefined) return;
+      if (scope === undefined || (await waits())) return;
       measured.scope = scope;
       const point = { tenantId: scope.tenantId, worldId: scope.worldId };
       await this.assertAlarmRoute(scope);
@@ -1904,6 +1994,7 @@ export class SpaceDO extends OwnerAdapter {
       await this.retainAlarm(scope, generation);
       await lateness(scope);
       let resting: AlarmPlan | undefined;
+      let lives = false;
       const [catchUp, batch] = await this.withOwner(async (owner): Promise<AlarmOutcome> => {
         const wallTime = this.now();
         let read: ClockOwnerState | undefined;
@@ -1923,6 +2014,10 @@ export class SpaceDO extends OwnerAdapter {
         )
           plan = await owner.clockAlarmPlan(scope, wallTime, generation);
         if (plan.nextAlarmAt === null || plan.previewStopped) return [undefined, undefined];
+        if (plan.played) {
+          lives = true;
+          return [undefined, undefined];
+        }
         if (!plan.paced && (await this.rests(owner, scope))) {
           resting = { ...plan, nextAlarmAt: null };
           return [undefined, undefined];
@@ -1977,6 +2072,8 @@ export class SpaceDO extends OwnerAdapter {
         }
         return [undefined, { label: stopped, ms }];
       }, true);
+      // A restart lost what an act left to live through. It goes on by itself; this alarm comes back.
+      if (lives) return this.livePlayed(scope);
       if (batch !== undefined)
         recordMetric(this.metrics, {
           ...point,
@@ -2247,6 +2344,19 @@ export class SpaceDO extends OwnerAdapter {
       batched,
     );
   }
+  /** Where time moves with play, what models answered after the step that asked went on. */
+  private readonly lateChoices = new LateChoices((work) => this.state.waitUntil(work), {
+    get: (actorId) => this.state.storage.get<HeldChoice | null>(`${LATE_CHOICE}${actorId}`),
+    put: async (actorId, held) => {
+      await this.state.storage.put(`${LATE_CHOICE}${actorId}`, held);
+      // The mark of the step that took it must be on disk before that step can commit.
+      await this.state.storage.sync();
+    },
+  });
+  /** Uses the configured provider in production. Native tests supply a scripted decision adapter. */
+  protected utilityAdapter(): DecisionAdapter | undefined {
+    return undefined;
+  }
   /**
    * The partition owner over one connection, whose statements count toward the active entry. With
    * `journal` its world commands record their points there too and notify world reactions and the
@@ -2265,8 +2375,11 @@ export class SpaceDO extends OwnerAdapter {
       typeof journal === "object" && journal.command.type === "visitor.referee"
         ? refereeModel(this.environment)
         : undefined,
-      utilityDriver(this.environment, (operation) =>
-        runtimeConnection(this.environment)(operation),
+      utilityDriver(
+        this.environment,
+        (operation) => runtimeConnection(this.environment)(operation),
+        this.utilityAdapter(),
+        this.lateChoices,
       ),
     );
   }
@@ -2728,6 +2841,106 @@ export class SpaceDO extends OwnerAdapter {
     )
       setTimeout(() => this.state.abort("clock owner superseded by a newer generation"), 0);
   }
+  /** The world living through the time a player's act took, until it has. */
+  private played: Promise<void> | undefined;
+  /** Whether this owner knows of all the time still to live through: a new one, or one that failed, asks the record. */
+  private playedKnown = false;
+  /** Whether this world's time moves with play, which its birth settled; known once `playedKnown` is. */
+  private movesWithPlay = false;
+
+  /**
+   * Lives through the time a player's act took, after whatever an earlier act left. It runs on by
+   * itself: a caller who stops waiting for it, or never does, changes nothing. What a failure or a
+   * restart leaves is work the alarm finds due.
+   */
+  private livePlayed(scope: RuntimeScope): void {
+    this.movesWithPlay = true;
+    const earlier = this.played ?? Promise.resolve();
+    const living = earlier.then(
+      () => this.playedThrough(scope),
+      () => this.playedThrough(scope),
+    );
+    this.played = living;
+    this.state.waitUntil(
+      living
+        .catch((error: unknown) => {
+          // The next read lives through what is left (`liveThrough`), if no alarm has by then.
+          this.mayHaveRested = true;
+          this.playedKnown = false;
+          // The place has a new owner, whose alarm lives through the rest.
+          if (error instanceof OwnerMovedError) return;
+          console.error("played time not lived through", error instanceof Error ? error.name : "");
+        })
+        .finally(() => {
+          if (this.played === living) this.played = undefined;
+        }),
+    );
+  }
+
+  private async playedThrough(scope: RuntimeScope): Promise<void> {
+    let recovered: bigint | undefined;
+    for (;;) {
+      await this.settledRules();
+      const { owner, lived } = await this.admit(
+        { kind: "command", scope, commandId: `played:${crypto.randomUUID()}` },
+        scope,
+        async () => {
+          const generation = await this.claimAlarmGeneration(scope);
+          await this.retainAlarm(scope, generation);
+          const [step, plan] = await this.withOwner(async (owner) => {
+            const step = await owner.livePlayed(
+              scope,
+              generation,
+              { executionEnabled: ruleExecutionEnabled(this.environment), given: recovered },
+              (commands) => this.hydrated(commands),
+            );
+            return [
+              step,
+              step.lived ? await owner.clockAlarmPlan(scope, this.now(), generation) : undefined,
+            ] as const;
+          }, true);
+          if (plan) await this.reconcile(scope, generation, plan);
+          return step;
+        },
+      );
+      if (lived) {
+        this.playedKnown = true;
+        return;
+      }
+      const head = owner.unsettledRuleHead;
+      // A lost notification or a failed pass gets one more pass; then time goes on, as a town's does.
+      if (head !== undefined && head !== recovered) {
+        await this.settledRules();
+        recovered = head;
+        this.queueRulePass({
+          scope: { ...scope, partitionId: owner.partitionId },
+          partitionSequence: head,
+        });
+      }
+    }
+  }
+
+  /**
+   * Waits until the world has lived through the time earlier acts took. A long night may outlast one
+   * request: `WorldCatchingUpError` then asks the caller to come back, and the same command again
+   * finds its receipt.
+   */
+  private async lived(): Promise<void> {
+    const { played } = this;
+    if (played === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        played,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new WorldCatchingUpError()), PLAYED_TIME_WAIT_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async submitWorldCommand(
     input: WorldCommandInput,
     context: TrustedExecutionContext,
@@ -2753,71 +2966,111 @@ export class SpaceDO extends OwnerAdapter {
         // memory its entry lets the next start, so the next act steps while the write is in flight.
         // It keeps its client slot and deadline, and its answer, and everything that shows it,
         // waits for the commit.
-        if (!input.previewStep && !input.scope.timelineId.startsWith("branch:"))
-          return this.admit(
-            entry,
-            input.scope,
-            async (activation, _entry, release) => {
-              this.placeActsInFlight += 1;
-              try {
-                const generation = await this.claimAlarmGeneration(input.scope);
-                await this.retainAlarm(input.scope, generation);
-                const journal = this.placeJournal(input.scope, generation);
-                const place: OwnedPlace = {
-                  journal,
-                  stepped: release,
-                  meter: (client) => activation.counted(client),
-                };
-                const result = await this.withOwner(async (owner) => {
-                  for (;;)
-                    try {
-                      return await owner.submit(
-                        input,
-                        context,
-                        () => this.now(),
-                        generation,
-                        place,
-                      );
-                    } catch (error) {
-                      // More was overdue than an act may run. The place's time slows to where its
-                      // work has reached, and the act is done there; only at the slowest speed, or
-                      // after a gap, is it refused.
-                      if (!(error instanceof WorldCatchingUpError)) throw error;
-                      if (
-                        await this.keepPace(owner, input.scope, generation, place, { must: true })
-                      )
-                        continue;
-                      this.assertTakesActs(input);
-                      throw error;
-                    }
-                }, input);
+        if (!input.previewStep && !input.scope.timelineId.startsWith("branch:")) {
+          const visiting = isVisitorCommand(input.command.type);
+          let played = false;
+          /** The act's answer; `undefined` when time an earlier one took is still to be lived through. */
+          const act = () =>
+            this.admit(
+              entry,
+              input.scope,
+              async (activation, _entry, release) => {
+                // An act ahead of this one in the lane has left its time since this one was admitted.
+                if (visiting && this.played !== undefined) return undefined;
+                this.placeActsInFlight += 1;
                 try {
-                  const plan = await this.withOwner(async (owner) => {
-                    await this.keepPace(owner, input.scope, generation, { journal });
-                    return owner.clockAlarmPlan(input.scope, this.now(), generation, journal);
-                  });
-                  this.hydrated([result]);
-                  // A later act (a ResumeWorld, say) may have set its recovery alarm and not yet be in
-                  // the memory this plan read: while one is in flight, this act keeps a recovery wake.
-                  await this.reconcile(
-                    input.scope,
-                    generation,
-                    plan,
-                    false,
-                    () => this.placeActsInFlight > 1,
-                  );
-                } catch (error) {
-                  // The act is committed, and the place handed over since: the clock is the new
-                  // owner's, and the answer still this one's.
-                  if (!(await this.handedOn())) throw error;
+                  const generation = await this.claimAlarmGeneration(input.scope);
+                  await this.retainAlarm(input.scope, generation);
+                  const journal = this.placeJournal(input.scope, generation);
+                  if (visiting && !this.playedKnown) {
+                    const before = await this.withOwner((owner) =>
+                      owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
+                    );
+                    if (before.played) {
+                      this.livePlayed(input.scope);
+                      return undefined;
+                    }
+                    this.playedKnown = true;
+                  }
+                  // Where time moves with play, the next act waits until this one's time is known.
+                  const stepped = visiting && this.movesWithPlay ? () => undefined : release;
+                  const place: OwnedPlace = {
+                    journal,
+                    stepped,
+                    meter: (client) => activation.counted(client),
+                  };
+                  const result = await this.withOwner(async (owner) => {
+                    for (;;)
+                      try {
+                        return await owner.submit(
+                          input,
+                          context,
+                          () => this.now(),
+                          generation,
+                          place,
+                        );
+                      } catch (error) {
+                        // More was overdue than an act may run. The place's time slows to where its
+                        // work has reached, and the act is done there; only at the slowest speed, or
+                        // after a gap, is it refused.
+                        if (!(error instanceof WorldCatchingUpError)) throw error;
+                        if (
+                          await this.keepPace(owner, input.scope, generation, place, { must: true })
+                        )
+                          continue;
+                        this.assertTakesActs(input);
+                        throw error;
+                      }
+                  }, input);
+                  try {
+                    const plan = await this.withOwner(async (owner) => {
+                      await this.keepPace(owner, input.scope, generation, { journal });
+                      return owner.clockAlarmPlan(input.scope, this.now(), generation, journal);
+                    });
+                    this.hydrated([result]);
+                    // An act that takes no time may still have run due work before it, whose rules now
+                    // fire. Answered sooner, its player's next act would name a revision they move past.
+                    if (visiting && plan.played) {
+                      played = true;
+                      this.livePlayed(input.scope);
+                      return result;
+                    }
+                    // A later act (a ResumeWorld, say) may have set its recovery alarm and not yet be in
+                    // the memory this plan read: while one is in flight, this act keeps a recovery wake.
+                    await this.reconcile(
+                      input.scope,
+                      generation,
+                      plan,
+                      false,
+                      () => this.placeActsInFlight > 1,
+                    );
+                  } catch (error) {
+                    // The act is committed, and the place handed over since: the clock is the new
+                    // owner's, and the answer still this one's.
+                    if (!(await this.handedOn())) throw error;
+                  }
+                  return result;
+                } finally {
+                  this.placeActsInFlight -= 1;
                 }
-                return result;
-              } finally {
-                this.placeActsInFlight -= 1;
-              }
-            },
-            true,
+              },
+              true,
+            );
+          let answered: Awaited<ReturnType<typeof act>>;
+          do {
+            // What an earlier act of theirs left to live through comes before the next.
+            if (visiting) await this.lived();
+            answered = await act();
+          } while (answered === undefined);
+          if (played) await this.lived();
+          const { value } = answered;
+          if (input.command.type !== VISITOR_WAIT || value.status !== "committed") return answered;
+          // Read from the record, so the same wait asked again answers the same after any later act.
+          const waited = await this.withOwner((owner) =>
+            owner.waited(input.scope, answered.commandId),
           );
+          return waited ? { ...answered, value: { ...value, waited } } : answered;
+        }
         // A preview or a branch's act: neither lives in the place's memory.
         const result = await this.admit(entry, input.scope, async () => {
           const generation = await this.claimAlarmGeneration(input.scope);
@@ -3584,6 +3837,14 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       },
       this.research()?.policy.maxCostMicrousd,
     );
+  }
+
+  /** Judges what a model phrased for a turn's reply (issue 1987), on the turn's own gateway key. */
+  protected replyJudgeDecider(
+    fiber: TurnFiber,
+    bindings: ModelGatewayEnvironment = this.modelBindings(),
+  ): ShadowDecider | undefined {
+    return turnDecider(bindings, "reply-judge", REPLY_JUDGE, fiber, this.shadowAccounting());
   }
 
   /**
@@ -5759,11 +6020,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
             )
           : undefined,
       capabilityRevision: () => this.recovery?.capabilityRevision ?? 0,
-      admit: (participant, fiber, category, resource) =>
-        this.admit(participant, fiber, category, resource),
+      admit: (participant, fiber, category, resource, source) =>
+        this.admit(participant, fiber, category, resource, source),
       checkpointed: (fiber, phase) => this.turnCheckpointed(fiber, phase),
       afterReply: (participant, fiber, reply, prompt) =>
         this.judgeActorReply(participant, fiber, reply, prompt),
+      replyJudge: (participant, fiber) =>
+        this.refusalCases(this.replyJudgeDecider(fiber), participant, fiber, null),
       crisisReferral: (participant, fiber, message) =>
         this.crisisReferral(participant, fiber, message),
       providerBlocked: async (participant, fiber) => {
@@ -5773,9 +6036,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       },
       authoredResponse: async (_participant, _fiber, input) => {
         const text = this.scriptedAnswer(input.prompt);
-        return text === undefined
-          ? undefined
-          : { text, usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 } };
+        if (text === undefined) return undefined;
+        return {
+          text,
+          sources: authoredSources(text, actorId),
+          usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 },
+        };
       },
       deterministicResponse: (participant, fiber) => this.policyResponse(participant, fiber),
       beforeModel: async (participant, fiber, input) => {
@@ -5892,6 +6158,18 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         configuration: RUBRIC_PILOT_MODEL,
         modelGateway: "vercel",
       }),
+      replyJudge: (participant, fiber) =>
+        this.refusalCases(
+          this.replyJudgeDecider(fiber, {
+            VERCEL_AI_GATEWAY_API_KEY: key,
+            ...(this.environment.RUNTIME_SIGNING_SECRET && {
+              RUNTIME_SIGNING_SECRET: this.environment.RUNTIME_SIGNING_SECRET,
+            }),
+          }),
+          participant,
+          fiber,
+          null,
+        ),
       reservePilotCall: (participant, fiber, ceiling) =>
         withActorCapabilityClient(this.environment, (client) =>
           reservePilotModelCall(client, participant, fiber, ceiling),

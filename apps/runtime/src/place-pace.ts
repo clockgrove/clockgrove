@@ -1,6 +1,7 @@
 import {
   CATCH_UP_SPEED_PERCENT,
   clockEarnedSimulationTime,
+  clockRunsOnItsOwn,
   placeSpeedPercent,
   slowestSpeedPercent,
   type TimelineClockPolicy,
@@ -92,7 +93,8 @@ export class PlacePacer {
   look(facts: PaceFacts, waitingMs: number, now: bigint, must = false): PaceChange | undefined {
     const { policy, nextDueAt, simulationTime } = facts;
     const lag = wallMsBehind(policy, nextDueAt, now);
-    if (!policy.running || lag >= CATCH_UP_BEHIND_MS) {
+    // Where time moves with play it waits for the world anyway: an act lives through its time first.
+    if (!clockRunsOnItsOwn(policy) || lag >= CATCH_UP_BEHIND_MS) {
       this.#behindSince = this.#steadySince = this.#fullAt = undefined;
       return undefined;
     }

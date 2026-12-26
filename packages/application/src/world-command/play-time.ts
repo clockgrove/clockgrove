@@ -1,0 +1,140 @@
+import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
+import {
+  firstRousing,
+  VISITOR_ACT_KINDS,
+  type VisitorMap,
+  visitorActLength,
+  type WorldSemanticEvent,
+} from "@clockgrove/kernel";
+import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
+import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
+import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
+import {
+  CLOCK_POLICY_CHANGED,
+  clockChange,
+  playedClockPolicy,
+  rousedClockPolicy,
+  type TimelineClockPolicy,
+} from "../timeline-clock.js";
+import { isRecord } from "../visitor/reading.js";
+import { WorldRousedEarlierError } from "./errors.js";
+import {
+  KERNEL_EVENT_PRIVACY_CLASS,
+  type LockedPartitionState,
+  type WorldCommandAppend,
+} from "./types.js";
+
+/** The command with the clock it left, recorded after its own events. */
+function withClock(
+  request: JournalExecuteRequest,
+  append: WorldCommandAppend,
+  simulationTime: SimTimeMs,
+  before: TimelineClockPolicy,
+  clockPolicy: TimelineClockPolicy,
+): WorldCommandAppend {
+  const { command, route, authorityDecision } = request;
+  if (route === undefined) throw new TypeError("a world command always has a route");
+  const payload = clockChange(command.type, before, clockPolicy);
+  const { principalId } = command.attribution;
+  const changed: JournalEventDraft = {
+    ...route,
+    schemaVersion: 2,
+    eventId: decodeOpaqueId(`${command.commandId}:event:${append.events.length}`, "EventId"),
+    type: CLOCK_POLICY_CHANGED,
+    simulationTime,
+    correlationId: command.context.correlationId,
+    attribution: {
+      ...command.attribution,
+      authorityDecisionId: authorityDecision.authorityDecisionId,
+    },
+    ...(principalId === undefined ? {} : { principalId }),
+    policyVersions: { clock: clockPolicy.version.toString() },
+    privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+    payloadHash: computePayloadHash(payload),
+    payload,
+  };
+  const events = [...append.events, changed];
+  verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
+  return { ...append, events, clockPolicy };
+}
+
+/** The kind of a visitor's act, as its length is declared (`VisitorFamily.lengths`). */
+export function visitorActKind(type: string, payload: unknown): string {
+  const { action, use } = isRecord(payload) ? payload : {};
+  const named = type.slice("visitor.".length);
+  // A use with a length of its own, such as feeding; then the command's, since an asked act is talk.
+  for (const kind of [use, named])
+    if (typeof kind === "string" && VISITOR_ACT_KINDS.includes(kind)) return kind;
+  return isRecord(action) && typeof action.kind === "string" ? action.kind : named;
+}
+
+/**
+ * Where time moves with play, an accepted act takes the clock on by its length, in the act's own
+ * transaction. A refusal, and an act that takes no time, leaves it alone, and so does any act once a
+ * game's ending stopped it. The world lives through the time in due-work steps of its own.
+ */
+export function takingTime(
+  request: JournalExecuteRequest,
+  { clockPolicy }: LockedPartitionState,
+  policy: VisitorMap,
+  now: SimTimeMs,
+  /** The act whose length it takes: the command itself, or the one it carries. */
+  act: { readonly type: string; readonly payload: unknown },
+  append: WorldCommandAppend,
+): WorldCommandAppend {
+  if (
+    clockPolicy?.time !== "play" ||
+    !clockPolicy.running ||
+    append.outcome !== "committed" ||
+    append.clockPolicy !== undefined ||
+    append.takesNoTime
+  )
+    return append;
+  const length = visitorActLength(policy, visitorActKind(act.type, act.payload));
+  return length === 0
+    ? append
+    : withClock(
+        request,
+        append,
+        now,
+        clockPolicy,
+        playedClockPolicy(clockPolicy, now + BigInt(length)),
+      );
+}
+
+/**
+ * While a player waits, the first event the pack marks as rousing ends the wait when it happens: what
+ * a step's `events` hold of one. An advance that ran past that moment is not written, and
+ * `WorldRousedEarlierError` says where to step to instead. Nor is one that stopped in chunks before
+ * its fixed end: stepped to where it got, its later chunks pass no time that could hold such an event.
+ */
+export function rousedIn(
+  { clockPolicy }: LockedPartitionState,
+  policy: VisitorMap | undefined,
+  events: readonly WorldSemanticEvent[],
+  /** From when to when it passed; `through` is the end of an advance that may still end sooner. */
+  { from, to, through }: { from: bigint; to: bigint; through: bigint | undefined },
+) {
+  const wait = clockPolicy?.wait;
+  if (!wait || wait.roused || !policy?.rousing) return undefined;
+  const found = firstRousing(policy.rousing, events);
+  const at = found?.event.simulationTime ?? to;
+  if (through !== undefined && at < through && (found || at > from))
+    throw new WorldRousedEarlierError(at);
+  return found && at < clockPolicy.simulationAnchor ? found : undefined;
+}
+
+/** The step that ends a wait, with the clock stopped where it ended and what roused the player. */
+export function wakened(
+  request: JournalExecuteRequest,
+  { clockPolicy }: LockedPartitionState,
+  { index, text }: NonNullable<ReturnType<typeof rousedIn>>,
+  end: SimTimeMs,
+  append: WorldCommandAppend,
+): WorldCommandAppend {
+  const wait = clockPolicy?.wait;
+  if (!wait) throw new TypeError("nobody waits");
+  const { eventId } = append.events[index]!;
+  const roused = { eventId, at: end, text };
+  return withClock(request, append, end, clockPolicy, rousedClockPolicy(clockPolicy, wait, roused));
+}

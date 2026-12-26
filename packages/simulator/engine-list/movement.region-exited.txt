@@ -1,0 +1,2 @@
+event movement.region-exited 1
+reducer movement.region-exited 1

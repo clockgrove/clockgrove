@@ -9,6 +9,7 @@ import {
   type AmountLoss,
   createWorldState,
   type LifecyclePolicy,
+  personaHolder,
   type WorldState,
 } from "@clockgrove/domain";
 import {
@@ -42,6 +43,7 @@ import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../f
 import { type Named, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
 import { takesApart, type VisitorOperands, withOperands } from "../operands.js";
 import { HELD_WORDS_ID, holdsOnly, joined } from "../reading.js";
+import { tooTired, worked } from "../working.js";
 
 export const VISITOR_REFEREE = "visitor.referee";
 
@@ -390,10 +392,12 @@ export function settleVisitorReferee(
     ...(pair && { pair }),
   };
   const disclosure = { voiceMode: "interpreted", text: "AI decision" } as const;
-  const unchanged = (reason: string, code?: string) =>
+  // A ruling with a code says the action can't be done here, or was no answer: that is no try.
+  const unchanged = (reason: string, code?: string, takesNoTime = code !== undefined) =>
     ({
       state,
       evidence,
+      ...(takesNoTime && { takesNoTime: true as const }),
       outcome: { changed: false, reason, disclosure, ...(code && { code }) },
       effect: {
         transition: null,
@@ -402,7 +406,7 @@ export function settleVisitorReferee(
       },
     }) as const;
   if (state.revision !== prepared.revision || visitor.spaceId !== request.spaceId)
-    return unchanged("The scene changed before the action could take effect.");
+    return unchanged("The scene changed before the action could take effect.", undefined, true);
   const notOffered = () => unchanged("That change was not offered to the referee.", "not-offered");
   if (reply.status === "failed") {
     const proposal = reply.rejectedProposal;
@@ -410,7 +414,7 @@ export function settleVisitorReferee(
       const ruling =
         decideVisitorRefereeFound(policy, current, visitor, proposal) ??
         decideVisitorReferee(policy, current, visitor, pair, eventId, proposal, lifecycle);
-      return ruling.changed ? notOffered() : unchanged(ruling.reason, ruling.code);
+      return ruling.changed ? notOffered() : unchanged(ruling.reason, ruling.code, true);
     }
     return unchanged("The referee could not decide this action.", reply.code);
   }
@@ -712,7 +716,13 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     const confirm = confirming(act, referee, confirmed);
     const decision = act.locked.refereeDecision;
     if (!confirm.matches() || (confirmed && !decision)) return confirm.mismatch();
-    if (!decision) return prepare(act, context, referee);
+    if (!decision) {
+      // Words alone may ask for what is no work, so only a strike at something named is one yet.
+      const tired =
+        (referee.toolId ?? referee.targetId) !== undefined &&
+        tooTired(act, personaHolder(act.personaId));
+      return tired || prepare(act, context, referee);
+    }
     const { answer } = decision;
     if (!answer.ok)
       return {
@@ -744,11 +754,15 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
           receipt: { chosen },
         }),
         referee: { ...evidence, chosen: chosen.act },
+        takesNoTime: true,
       };
     }
     const settled = settleVisitorReferee(context, prepared, answer.reply, act.eventId);
     const { transition } = settled.effect;
+    const person = personaHolder(act.personaId);
     if (transition) {
+      const tired = tooTired(act, person);
+      if (tired) return { ...tired, referee: settled.evidence };
       const warned = confirm.warning(transition.targetId, transition.condition, {
         use: "strike",
         breaking: true,
@@ -774,8 +788,11 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       ? schedules.filter((item) => item.payload.objectId !== transition.targetId)
       : schedules;
     const settlement = settling(act);
+    const doing = transition
+      ? worked(act, person, { use: "strike", targetId: transition.targetId })
+      : act;
     const append = {
-      ...act.append(
+      ...doing.append(
         VISITOR_REFEREE,
         confirmed && transition
           ? { ...payload, outcome: { ...payload.outcome, confirmed: true } }
@@ -802,6 +819,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
         },
       ),
       referee: settled.evidence,
+      ...("takesNoTime" in settled && { takesNoTime: true as const }),
     };
     if (!transition || append.outcome === "rejected") return append;
     if (lifecycle.length && act.perception) return act.perceiveEvents(next, append);

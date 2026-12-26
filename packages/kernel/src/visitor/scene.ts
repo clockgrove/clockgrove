@@ -1,3 +1,5 @@
+// package-export: *
+
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import type { LiveWorld } from "../live-world/world-rows.js";
@@ -39,6 +41,13 @@ type Look =
       })[];
     };
 
+/** What stands for a description in the look of a visitor whose body has no sight. */
+export const UNSEEN = "You cannot see it.";
+
+/** Whether a map's visitors' bodies have no sight. */
+export const isSightless = ({ bodySenses }: Pick<VisitorMap, "bodySenses">): boolean =>
+  bodySenses !== undefined && !bodySenses.includes("sight");
+
 /** Project only public local descriptions in pack order from the current timeline state. */
 export function lookAsVisitor(
   policy: VisitorMap,
@@ -71,6 +80,7 @@ function look(
       exits: [],
       entities: [],
     };
+  const sightless = isSightless(policy);
   const groups = new Set<string>();
   const local = new Map<string, WorldEntity>();
   for (const [id, seen] of visitorInView(
@@ -86,7 +96,7 @@ function look(
     spaceId: anchor,
     name: current.name,
     ...nameReading(current),
-    description: current.description,
+    description: sightless ? "You cannot see." : current.description,
     exits: current.exits.map(({ name, to }) => {
       const destination = visitorSpace(policy, to)!;
       const { proper, article } = nameReading(destination);
@@ -106,8 +116,18 @@ function look(
       if (item.group) {
         if (groups.has(item.group)) return [];
         groups.add(item.group);
-        return [view];
+        if (!sightless) return [view];
       }
+      // Its article may count an amount, and its condition is told by sight.
+      if (sightless)
+        return [
+          {
+            id: view.id,
+            name: view.name,
+            ...("proper" in view && view.proper ? { proper: true as const } : {}),
+            description: UNSEEN,
+          },
+        ];
       return [
         {
           ...view,

@@ -10,7 +10,7 @@ import { REPO_ROOT } from "./repo.js";
 
 /**
  * A scenario's committed reference result: hashes of what a run records, not the run's output.
- * It leaves out `kernel`, the engine's own list, which `packages/simulator/engine-list.txt` holds once
+ * It leaves out `kernel`, the engine's own list, which `packages/simulator/engine-list/` holds once
  * for every scenario, and `bundleHash`, which covers that list. `sha256` covers all the rest of the
  * canonical output, so equal references mean equal bytes outside the list; `fields` and each run's
  * `parts` hash every other top-level bundle field and every field of each named run, so a mismatch

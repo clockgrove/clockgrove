@@ -6,6 +6,8 @@ Code: `packages/application/src/decision-shadow.ts`; gateway adapter `gatewaySha
 `apps/runtime/src/decision-shadow.ts`; model call `ModelGateway.decide`
 ([model gateway](../../packages/model-gateway/docs/model-gateway.md#decide)).
 
+[word-budget]: # (25)
+
 ## Live utility decisions
 
 With at least two distinct eligible actions, physical commands use the first triggered
@@ -25,6 +27,8 @@ fallbacks, accepted choices and resolutions in order. Terminal `deferred` marks 
 exhaustion without dispatch. `replayUtilityCommand` verifies against original kernel input
 offline. Partition replay folds committed events. Independent shadow diagnostics never dispatch.
 
+[word-budget]: # (146)
+
 ## Declaration
 
 `decisionShadowDeclarations(policy)` returns pack [decision points](../../packages/domain/docs/utility.md#decision-points)
@@ -35,6 +39,8 @@ offline. Partition replay folds committed events. Independent shadow diagnostics
 - **Classification.** `utilityMargin.maxMargin` bounds qualifying gaps by `cohortMargin`
   (raw bigint or `{maxMarginBp}` relative to best score), then `samplingMargin`, then
   ambiguity score-margin. Unbounded gaps are unclassified.
+
+[word-budget]: # (60)
 
 ## Run
 
@@ -61,6 +67,8 @@ to `DecisionShadowRecord`s without world writes. Without a decider, return nothi
 (`not-utility-tier`, `single-candidate`, `no-ambiguity-condition`, `out-of-point-scope`,
 `trigger-not-met`).
 
+[word-budget]: # (165)
+
 ## Record
 
 `DecisionShadowRecord` JSON includes identity (`pointId`, `requestId`, `signature`, `objectId`,
@@ -80,12 +88,16 @@ nullable bound `maxMargin`, `withinDeclaredMargin`), `shadow` (`status`, `choice
 
 Raw scores/features, label, confidence, latency and cost stay unhashed.
 
+[word-budget]: # (102)
+
 ## Journal
 
 `journalDecisionShadow` appends one `DecisionShadowRecorded` (schema 2, `operator_evidence`)
 without projection delta. Trusted command `trusted:decision-shadow:<digest>` hashes request,
 actor, time and point. Exact retries reuse receipts. Partition replay ignores these events
 and never invokes models.
+
+[word-budget]: # (34)
 
 ## Report
 
@@ -104,17 +116,23 @@ The [offline shadow command](../runbooks/runtime.md#offline-decision-shadow-day)
 set under one cap, classifies by pack margin and separates latencies. Reference reports
 add expected picks, reasons, coverage and accuracy. Models never see labels.
 
+[word-budget]: # (110)
+
 ## Proof
 
 `apps/runtime/test/decision-evidence/shadow.postgres.test.ts` uses PostgreSQL, the native owner and a
 scripted decider, including a cohort margin between two real gaps;
 `packages/simulator/test/decision-shadow.journey.test.ts` runs the offline command on the fixture pack.
 
+[word-budget]: # (29)
+
 ## Calibrated cuts
 
 From [fixture data](shadow-calibration.md): wake triage, moderation shadow 6500 bp; utility
 points 5500. Re-run:
 `node scripts/shadow-calibration.mjs --input docs/protocols/shadow-calibration-data.json --output <new.json>`.
+
+[word-budget]: # (22)
 
 ## Belief checks
 
@@ -134,6 +152,8 @@ deterministic baseline and answer under `operator_evidence`. Replay never calls 
 cost; `node scripts/belief-check-shadow-report.mjs payloads.json` runs it on
 exported payloads. A scripted native test compares state hashes and belief revisions, shadow
 off and on. [Salience](../../packages/kernel/docs/salience.md) differs: it forms episodes.
+
+[word-budget]: # (150)
 
 ## Wake triage
 
@@ -191,6 +211,8 @@ no routine with a pressing need, and a person's message, `full_turn`.
 accuracy, `compiled_routine` counts and `blindSpot`: the share of the failing-condition cohort
 answered `compiled_routine`.
 
+[word-budget]: # (541)
+
 ## Moderation and prompt injection
 
 Moderation is a shadow decision point for inbound actor messages (`ShadowDecider`,
@@ -220,6 +242,8 @@ commitment, granting no session participation. Retries and replay reuse stored e
 projection delta, no world authority). An enforcing mode must let an attributed correction reverse a false block. Owners'
 [sanctions](conversation-fibers.md#sanctions) are journaled, reversible, checked next turn.
 
+[word-budget]: # (260)
+
 ### Actor replies
 
 With `ACTOR_REPLY_SHADOW_CONFIG` bound, the turn's `afterReply` hook
@@ -230,6 +254,8 @@ With `ACTOR_REPLY_SHADOW_CONFIG` bound, the turn's `afterReply` hook
 - One decide call asks `clean`/`severe`/`cant_tell`, with the codes as named questions.
 - It never delays or changes the reply, turn or world; a log line and a
   [telemetry](#telemetry) event record it, without text or hash.
+
+[word-budget]: # (58)
 
 ### Live crisis referral
 
@@ -252,6 +278,8 @@ it refers and steers the reply, never blocking.
 - `crisis_referrals` counts `referred`, `clear`, `unjudged` and `reply_replaced` per tenant and world,
   without text or principal.
 
+[word-budget]: # (194)
+
 ### Telemetry
 
 Every judgement exports contentless telemetry (`TelemetrySink`,
@@ -269,6 +297,8 @@ becomes one OTLP log record, `moderation_judgements` counter point and span.
 - Failed or redirected exports drop; none without `TELEMETRY_OTLP_ENDPOINT`
   ([setup](../runbooks/runtime.md#moderation-telemetry)).
 
+[word-budget]: # (116)
+
 ### Cases
 
 A `picked` inbound judgement whose numeric confidence meets its policy and
@@ -282,12 +312,16 @@ Provider refusals of turns, shadow calls and sources open `provider_block`, boun
 terminal, kept per turn or ingestion request.
 Vendors get only an HMAC of tenant and principal.
 
+[word-budget]: # (106)
+
 ### Review
 
 `operator_evidence` members list their world's cases. Owners and `runtime:moderation-review`
 holders among them admitting `conversation`, never actors, read an open case's flagged input,
 reply and 3 earlier messages for 1 h; a second reviewer approves widening (max 20), all audited
 append-only. Eval labels, hidden while the owner's opt-in is off, keep hashes.
+
+[word-budget]: # (53)
 
 ### Retention
 
@@ -310,6 +344,8 @@ Dismissal and holds are the moderation operator's (`operator_evidence`-admitting
 `CG064` (`ModerationRetentionRefusedError`). `retire_moderation_records()` keeps the clock in the
 five-minute scheduled recoveries, at most 100 cases and 100 principals a run
 ([duties](../runbooks/runtime.md#moderation-retention)).
+
+[word-budget]: # (184)
 
 ### Reports
 
@@ -336,4 +372,4 @@ categories. Miss signatures seen twice are listed for review
 ([procedure](../runbooks/runtime.md#moderation-shadow-report)). Scripted results prove the path;
 only real models measure quality.
 
-[word-budget]: # (2561)
+[word-budget]: # (206)

@@ -11,6 +11,8 @@ The service starts from the seeded pack. The first visitor policy's optional `ga
 defines points, ranks and the win condition. Without a win condition, play is open-ended.
 Packs without a visitor policy serve only the existing shared routes.
 
+[word-budget]: # (124)
+
 ## Pages
 
 - [Actions](private-games/actions.md)
@@ -40,4 +42,4 @@ Packs without a visitor policy serve only the existing shared routes.
 - [Storage and limits](private-games/storage-and-limits.md)
 - [Together](private-games/together.md)
 
-[word-budget]: # (211)
+[word-budget]: # (87)

@@ -130,6 +130,10 @@ it("slows the place that is behind and no other, by recorded events, and makes t
         placeTime: 100_000n,
         behindMs: 12_000,
       });
+      // As far behind, a world whose time moves with play stays as it is: it waits for its player.
+      const facts = await clockOf(busy);
+      const played = { ...facts, policy: { ...facts.policy, time: "play" as const } };
+      expect(new PlacePacer().look(played, 12_000, at(12), true)).toBeUndefined();
       await work(calm, 12);
       expect(await look(calm, 12)).toBeUndefined();
       expect((await clockOf(calm)).policy).toMatchObject({

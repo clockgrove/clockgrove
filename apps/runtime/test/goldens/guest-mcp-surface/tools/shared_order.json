@@ -1,0 +1,67 @@
+{
+  "name": "shared_order",
+  "description": "Send a character here to do something elsewhere, or deal with one who was sent. `send`: `characterId` goes to `place` (a name or id) to `find` or `take` `thing`, or to `tell` the person `thing` your `words`; `word` is how you hear of it: they `return` (always, for a thing they take), or a `runner` or a `letter` comes. It takes world time, and you learn nothing before word reaches you: the look's `orders` says `word: null` until then, whatever became of it. `hear`: the word waiting for you here. `question`: ask `characterId` what errand they are on. `detain`: keep them from going on while you stay. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "act": {
+        "type": "string",
+        "enum": [
+          "send",
+          "hear",
+          "question",
+          "detain"
+        ]
+      },
+      "characterId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "place": {
+        "type": "string",
+        "minLength": 1
+      },
+      "task": {
+        "type": "string",
+        "enum": [
+          "find",
+          "take",
+          "tell"
+        ]
+      },
+      "thing": {
+        "type": "string",
+        "minLength": 1
+      },
+      "words": {
+        "type": "string",
+        "minLength": 1
+      },
+      "word": {
+        "type": "string",
+        "enum": [
+          "return",
+          "runner",
+          "letter"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "token",
+      "act"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

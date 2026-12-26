@@ -3,7 +3,7 @@
 A person starts a [world](../world-and-play.md#world) of their own from a town's pack, alone or with
 friends they invite. It is an ordinary world. Its acts, storage, rules, characters, Talk, media,
 `why` and owner's views are the town's code and routes, used with the private world's scope. Only two
-things differ: who may enter, and that its clock may rest or stop. `scripts/check-world-kinds.mjs` lists every
+things differ: who may enter, and that its clock may rest, stop or move with play. `scripts/check-world-kinds.mjs` lists every
 place that tells one kind of world from another, with the reason, and fails on one it does not know.
 
 Code: `apps/runtime/src/private-worlds.ts`, `db/schema/28_world_entry.sql`. Birth, how many worlds a
@@ -16,19 +16,21 @@ the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite`
 
 | `POST /v1/runtime/private-worlds/…` | Fields | Answer |
 | --- | --- | --- |
-| `start` | `key`, `entry?` | `world` (its scope), `as`, `entry`, `invitation` |
+| `start` | `key`, `entry?`, `time?` | `world` (its scope), `as`, `entry`, `invitation` |
 | `enter` | `invitation` or `privateWorldId` | `world`, `as`, `entry` |
 | `invite` | `kind?` | `kind`, `invitation` |
 | `rule` | `worldsPerPerson`, `guestIdleDays?`, `personIdleDays?` | `ok` |
 
 - `entry` says who may enter: `anyone` who is in the town, those `invited` (the default), or `one`
   person, who gets no invitation.
-- The same person and `key` get the same world again, with a new invitation.
+- `time` is `own` or `play`, where the pack [leaves it open](time-with-play.md#which-worlds-have-it).
+- The same person and `key` get the same world again, with a new invitation. With another `time` they
+  are refused.
 - An invitation is to `play` or to `watch`. A new one replaces the last of its kind, and only its
   digest is stored. Whoever has its words may enter until it is replaced.
 - `rule` is the town owner's. Until it is set, nobody may start a world.
 
-Refusals: 409 `world-start-rule-unset`, `world-limit-reached` or `one-person`; 403 `not-invited`, which
+Refusals: 409 `world-start-rule-unset`, `world-limit-reached`, `time-not-offered`, `key-used` or `one-person`; 403 `not-invited`, which
 doesn't say why, or `not-yours`.
 
 ## Over `/mcp`
@@ -59,8 +61,10 @@ Each member may ask for [news](world-news.md) of the world while they are away.
 
 ## Its clock
 
-A new world takes the town's clock speed and slowest speed, and runs if the town's does. When nobody has entered or
-acted for an hour its alarm rests. Entering, reading it as a visitor, connecting to the scene or acting
+Where the pack or the starter says so, [time moves with play](time-with-play.md). Otherwise a new
+world takes the town's clock speed and slowest speed, and runs if the town's does. When nobody has entered or
+acted for an hour its alarm rests, unless a member waits to be told of
+[news](world-news.md#telling-a-storyteller-that-has-gone) its time can bring. Entering, reading it as a visitor, connecting to the scene or acting
 wakes it, and it catches up as any world does after a gap: with the events and state it would have had
 if someone had been there. A visitor's act or read is answered only after that; with too much due for
 one call, the answer is 503 `world_catching_up`, and asking again goes on. A town never rests.

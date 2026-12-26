@@ -5,11 +5,13 @@ import {
   isBeliefAct,
   isBuiltInKind,
   shelterMatches,
+  type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
 import { needRoom } from "./executing.js";
 import type { OutOfReach } from "./input.js";
+import { harmsAnother } from "./ownership.js";
 import {
   active,
   children,
@@ -28,6 +30,7 @@ export function beliefActAt(
   actor: WorldEntity,
   planId: string,
   outOfReach: OutOfReach | undefined,
+  policy: Pick<WorldBehaviorPolicy, "ownership">,
 ): BeliefActEventData["payload"] {
   const { kind, targetObjectId, thingId, beliefRef } = actor.selectedAction ?? {};
   const byId = entitiesById(state.entities);
@@ -59,6 +62,7 @@ export function beliefActAt(
     if (!placeIsHere || !isAt(thing, place)) return "missing";
     if (kind === "look-for") return "found";
     return movable(state, thing) &&
+      !harmsAnother(state, policy, thingId, actor.objectId) &&
       outOfReach?.fixed.includes(thingId) !== true &&
       accepts(actor, thing)
       ? "taken"
@@ -89,7 +93,7 @@ function isAt(thing: WorldEntity, place: WorldEntity): boolean {
  * A thing to carry, an amount of a kind the pack declares included: no one, no food or water others
  * walk to, and nothing the world stands on.
  */
-function movable(state: WorldState, thing: WorldEntity): boolean {
+export function movable(state: WorldState, thing: WorldEntity): boolean {
   return (
     thing.containment !== undefined &&
     thing.needs === undefined &&

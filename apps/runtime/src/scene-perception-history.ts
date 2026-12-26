@@ -18,6 +18,7 @@ import {
   type StoredEvent,
   snapshotCompatibility,
   VISITOR_COMMONS,
+  VISITOR_EXAMINED,
   VISITOR_MEDIA,
   VISITOR_REFEREE,
   VISITOR_SENSE,
@@ -184,6 +185,7 @@ const isShown = ({ type, payload }: StoredEvent) =>
   type === VISITOR_TRANSITION ||
   type === VISITOR_SPEECH ||
   type === VISITOR_SOUND ||
+  type === VISITOR_EXAMINED ||
   type === VISITOR_MEDIA ||
   type === VISITOR_USE ||
   (type === CLOCK_POLICY_CHANGED && (payload as { reason?: unknown }).reason === SET_PLACE_SPEED) ||

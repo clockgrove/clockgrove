@@ -263,8 +263,8 @@ BEGIN
     FROM jsonb_array_elements(p_document->1) AS entry WHERE entry->>0 = 'header';
   SELECT entry->1 INTO v_state
     FROM jsonb_array_elements(v_header->1) AS entry WHERE entry->>0 = 'state';
-  FOREACH v_section IN ARRAY ARRAY['processes', 'promises', 'claims'] LOOP
-    v_field := CASE WHEN v_section = 'processes' THEN 'nextAt' ELSE 'deadline' END;
+  FOREACH v_section IN ARRAY ARRAY['processes', 'promises', 'claims', 'orders'] LOOP
+    v_field := CASE WHEN v_section IN ('processes', 'orders') THEN 'nextAt' ELSE 'deadline' END;
     SELECT entry->1 INTO v_processes
       FROM jsonb_array_elements(v_state->1) AS entry WHERE entry->>0 = v_section;
     IF v_processes IS NULL THEN CONTINUE; END IF;
@@ -279,7 +279,7 @@ BEGIN
       END IF;
       SELECT entry->1 INTO v_next
         FROM jsonb_array_elements(v_cursor->1) AS entry WHERE entry->>0 = v_field;
-      IF v_section = 'processes' AND v_next = '["null"]'::jsonb THEN CONTINUE; END IF;
+      IF v_field = 'nextAt' AND v_next = '["null"]'::jsonb THEN CONTINUE; END IF;
       IF v_next IS NULL OR v_next->>0 IS DISTINCT FROM 'bigint'
          OR jsonb_array_length(v_next) <> 2 OR v_next->>1 !~ '^(0|[1-9][0-9]*)$' THEN
         RAISE EXCEPTION 'malformed process deadline' USING ERRCODE = '22023';

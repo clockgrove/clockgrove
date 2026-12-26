@@ -6,8 +6,10 @@ import {
   type SpaceId,
 } from "@clockgrove/contracts";
 import {
+  applyOwnershipPass,
   DomainValidationError,
   type Holder,
+  type OwnershipPass,
   type VisitorIdentity,
   type WorldState,
 } from "@clockgrove/domain";
@@ -74,6 +76,13 @@ export const senseFacts = (state: WorldState, event: VisitorFactEvent) =>
 /** A thing came into `holder`'s hands or, for `null`, left whoever had it. */
 export const holderFacts = (state: WorldState, objectId: ObjectId, holder: Holder | null) =>
   recorded(() => recordHolder(state, objectId, holder));
+
+/** What a recorded move says passed from one owner to another with the thing that moved. */
+export const passingFacts = (state: WorldState, payload: unknown) =>
+  recorded(() => {
+    const { passes = [] } = payload as { readonly passes?: readonly OwnershipPass[] };
+    return passes.reduce(applyOwnershipPass, state);
+  });
 
 type Brought = readonly { readonly objectId: string }[];
 

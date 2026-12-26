@@ -16,7 +16,7 @@ import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type { PartitionSnapshotStore, SnapshotCompatibility } from "./snapshots.js";
 import { snapshotCompatibility } from "./snapshots.js";
-import { VISITOR_SPEECH } from "./visitor/families.js";
+import { VISITOR_SPEECH } from "./visitor/events.js";
 import type { BirthSeedResource, BirthState, DecodeResource } from "./world-birth.js";
 import type { WorldPartitionScope } from "./world-command.js";
 import type { WorldProvisioningStore } from "./world-provisioning-ports.js";

@@ -1,0 +1,2 @@
+event rule.authored 1
+reducer rule.authored 1

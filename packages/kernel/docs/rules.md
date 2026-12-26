@@ -13,6 +13,8 @@ scenario runner evaluates them and executes each intent as a world command
 committed command and submits each intent as a world command
 ([rules on a live world](../../../docs/protocols/rules.md)).
 
+[word-budget]: # (108)
+
 ## Input
 
 Exactly these fields:
@@ -53,6 +55,8 @@ Refusal paths:
 
 Long schedule spans are not refused; see [Bounded evaluation](#bounded-evaluation).
 
+[word-budget]: # (308)
+
 ## Result
 
 Exactly `intents`, `trace`, `cooldowns` and `complete`, plus `continuation` exactly when `complete`
@@ -67,6 +71,8 @@ A frozen `heldGroup` is present exactly when `holdEnd` is `true` and `complete` 
 - `schedules`: `true` when `to > from`; the input `heldGroup.schedules` when `from === to` and a
   `heldGroup` was given; otherwise `false`.
 
+[word-budget]: # (94)
+
 ## Ordering
 
 - A group is every firing of every rule at one [simulation time](../../../docs/world-and-play.md#time). Groups run in ascending time.
@@ -74,6 +80,8 @@ A frozen `heldGroup` is present exactly when `holdEnd` is `true` and `complete` 
   run in firing order: events in input order, threshold and geofence subjects by object id.
 - Intents and trace follow that order, so permuting `rules` changes nothing.
 - The `intentKey` ordinal counts the rule's firings at that same simulation time from 0.
+
+[word-budget]: # (79)
 
 ## Firing semantics
 
@@ -104,6 +112,8 @@ Bindings evaluate in declared order with bigint arithmetic only. A false conditi
 `transition.to`, so they depend on step size. For exact crossing times, trigger on the
 `movement.region-entered`, `movement.region-exited` and `needs.threshold-crossed` events.
 
+[word-budget]: # (293)
+
 ## Cooldown, fanout and depth
 
 - Cooldown is threaded in time order inside one call. An emitting firing sets the rule's last firing
@@ -119,6 +129,8 @@ Bindings evaluate in declared order with bigint arithmetic only. A false conditi
 Event- and schedule-triggered output is identical across step sizes when each event goes with the
 transition whose `(from, to]` contains its time (an event at the span start goes to the first
 transition) and the returned `cooldowns` feed the next call.
+
+[word-budget]: # (176)
 
 ## Intent and trace
 
@@ -149,6 +161,8 @@ order, the configured budget, the prior firing time available to the cooldown ch
 group's candidate intent count for emitting or fan-out-suppressed entries. The
 [firing inspector](../../../docs/protocols/rules.md#inspect-a-firing) reads the recorded decision.
 
+[word-budget]: # (200)
+
 ## Bounded evaluation
 
 One call traces at most `RULE_MAX_FIRINGS` (4096) firings, always whole groups. When the next group
@@ -157,6 +171,8 @@ would exceed it, the call stops with `complete: false` and a frozen `continuatio
 with the same transition, the returned `cooldowns` and the returned `continuation`; groups at or
 before `evaluatedThrough` are skipped. The concatenated output equals that of consecutive smaller
 transitions.
+
+[word-budget]: # (72)
 
 ## World continuation
 
@@ -181,6 +197,8 @@ only if `heldGroup.schedules`. With `holdEnd` and `from === to`, the group merge
   returned `continuation` and `cooldowns`.
 - A merged group above `RULE_MAX_FIRINGS` is refused at `input.transition` when evaluated.
 
+[word-budget]: # (200)
+
 ## Firing identity
 
 `ruleFiringId({worldId, timelineId, ruleId, ruleVersion, triggerKey, intentKey})` is `rule-firing:`
@@ -192,6 +210,8 @@ occurrence, or a threshold or geofence endpoint. The fallback key of an event wi
 unique only within one call. A caller that executes firings by id must give every trigger event an
 `eventId`. The scenario runner does.
 
+[word-budget]: # (93)
+
 ## Fuzz test
 
 `test/rules-fuzz.test.ts` generates 300 valid rules and one single-fault variant of each from the
@@ -199,4 +219,4 @@ named stream `fuzz` (seed `rule-ast-fuzz-v1`, `ruleFuzzSeed`). Every variant mus
 `validateRuleDefinition` with the expected `RuleValidationError` code and path. Every valid rule's
 trace and intents must equal those a test-side interpreter derives from this document.
 
-[word-budget]: # (1710)
+[word-budget]: # (87)

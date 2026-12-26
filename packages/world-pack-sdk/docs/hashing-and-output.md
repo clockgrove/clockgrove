@@ -15,6 +15,8 @@ Lists are sorted before hashing, so manifest key order, list order and resource 
 a hash. Any changed resource byte, asset id, version or dependency does. The `media/` files are in no hash:
 hashes are public, and one would tell anyone who has a recording which thing holds it. The policy's words and file names are.
 
+[word-budget]: # (202)
+
 ## Immutable output
 
 `buildWorldPack` returns `{ artifact, bytes }`. `artifact` is a frozen `WorldPackArtifactRef`:
@@ -23,4 +25,4 @@ hashes are public, and one would tell anyone who has a recording which thing hol
 `artifact` (the reference itself) and the four hashed documents, `content`, `resourceManifest`,
 `assetManifest` and `migrationSet`. Typed arrays cannot be frozen; treat them as read-only. Inputs are never mutated.
 
-[word-budget]: # (260)
+[word-budget]: # (58)

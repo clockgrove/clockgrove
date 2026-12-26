@@ -4,6 +4,8 @@ This is the server-side design behind the [scene protocol specification](scene-p
 holds every wire shape a client needs. PostgreSQL and the typed simulation and application paths
 keep canonical authority. A decoder checks structure and compatibility, never permission.
 
+[word-budget]: # (41)
+
 ## Lanes and identity
 
 | Lane | Carries | Rule |
@@ -20,6 +22,8 @@ The operator `connections` payload lists each socket's `principalId`, `acknowled
 `connectionVersion`, and no audience, credential, provider identity or event data. The SpaceDO
 sends one after each fanout turn to sockets whose decided audience includes the operator interest
 ([server-decided audiences](#server-decided-audiences)).
+
+[word-budget]: # (125)
 
 ## Snapshots and ordered patches
 
@@ -39,6 +43,8 @@ the bump replaces it: before release no prior version is kept (owner decision). 
 operations are added within the version. A client built before an addition refuses it with a generic decode error, not
 `unsupported_projection_version`. That is accepted while Clockgrove runs no production deployment
 (owner decision).
+
+[word-budget]: # (200)
 
 ## Pure projection convergence
 
@@ -74,6 +80,8 @@ The convergence golden (`packages/client/test/fixtures/convergence-golden.json`)
 normalized projection and its hash. Normalization sorts hierarchy, frames, entities and
 interactions by ID and object keys alphabetically, and writes bigints as decimal strings.
 
+[word-budget]: # (264)
+
 ## Transient cues
 
 Fresh public commits emit [positioned cues](scene-protocol.md#transient-cue).
@@ -86,6 +94,8 @@ Matching kinds coalesce per event.
 Expiry, projection exclusion or mailbox read refusal drops cues.
 Cues and public speech carry no repairs.
 
+[word-budget]: # (66)
+
 ## Arrival and recovery
 
 The arrival milestones and their progress are in
@@ -97,11 +107,15 @@ usable as text without visual assets or a renderer. Each move between `scene_rea
 stream reaches an older client. A client keeps reconnecting to an older server (a deployment swap)
 until versions agree, so a person never faces a final screen without a control.
 
+[word-budget]: # (87)
+
 ## Navigation and interaction boundaries
 
 `ChangeViewedSpace` asks the server to authorize another space's projection. Viewing is separate
 from embodiment, actor movement, presence and object transfer. A refusal carries no scope, so it
 cannot reveal a hidden destination, and keeps no unauthorized target.
+
+[word-budget]: # (42)
 
 ### Viewed spaces and follow decisions
 
@@ -130,6 +144,8 @@ with authorization `denied`. The decision reads canonical state only: it commits
 no actor and opens or closes no connection. A transport or server failure is not a disposition: the
 client keeps the selection. No actor crosses authority spaces yet, so `followed` happens only
 across nested regions.
+
+[word-budget]: # (263)
 
 ### Interaction cards
 
@@ -170,6 +186,8 @@ addressed actor speaks a fixed scripted line, attributed to the caller who made 
 caller receives the `PublicSpeech` receipt (owner decision). Only explicit public speech enters
 the card's spatial speech region.
 
+[word-budget]: # (353)
+
 ## Audience and privacy
 
 A public projection excludes private cognition, raw event payloads, hidden entities, secrets,
@@ -181,6 +199,8 @@ when the decided audience allows `private_cognition`, and lists the projected ac
 scripted beliefs and memories ordered by `ref`. An audience without that category never receives
 the key.
 
+[word-budget]: # (77)
+
 ## Compatibility with existing surfaces
 
 The diagnostic `DiagnosticSceneProjection` and `ProjectionMessage`, and the HTTP `LivingScene`
@@ -190,6 +210,8 @@ reducer does not change.
 `pnpm check` pins the scene vocabulary: `scripts/contract-vocabulary.mjs` refuses `scene-*.ts`
 declarations that differ from the base commit's unless the change edits the
 [specification](scene-protocol.md), and module augmentation and namespaces in contract files.
+
+[word-budget]: # (56)
 
 ## Executable wire examples
 
@@ -204,6 +226,8 @@ beyond 2^53 included. The patch starts at the snapshot revision.
 ```json
 {"tenantId":"tenant-scene","worldId":"world-hall","timelineId":"timeline-main","spaceId":"hall","protocolVersion":1,"messageId":"message-patch","sentAt":"2026-10-30T22:00:00Z","traceparent":"00-00000000000000000000000000000001-0000000000000001-01","projectionRevision":"9007199254740994","lane":"projection","type":"patch","payload":{"fromRevision":"9007199254740993","toRevision":"9007199254740994","operations":[{"op":"upsert_entity","entity":{"objectId":"keeper","archetypeId":"resident","pose":{"frameId":"hall-frame","frameVersion":1,"coordinates":["-9007199254740993","2"]},"presentation":{"kind":"placeholder","label":"Keeper"}}},{"op":"remove_entity","objectId":"leaf"},{"op":"upsert_frame","frame":{"frameId":"hall-frame","version":1,"dimensions":2,"unit":{"name":"millimetre","fractionalDigits":0},"axes":{"axes":[{"name":"x","positiveDirection":"east"},{"name":"y","positiveDirection":"north"}]},"origin":["0","0"],"gravity":{"kind":"constant-vector","vector":["0","-9800"]}}},{"op":"remove_frame","frameId":"old-frame"},{"op":"set_clock","simulationTime":"9007199254740997"},{"op":"set_weather","weather":{"rainIntensity":7000}},{"op":"upsert_space","space":{"spaceId":"porch","label":"Porch","parentSpaceId":"hall"}},{"op":"remove_space","spaceId":"shed"},{"op":"upsert_interaction","interaction":{"entityId":"keeper","mode":"cognitive","actions":[{"kind":"inspect","availability":"enabled"},{"kind":"history","availability":"enabled"},{"kind":"why","availability":"enabled"},{"kind":"talk","availability":"enabled"}]}},{"op":"remove_interaction","objectId":"leaf"},{"op":"set_pack","pack":{"id":"clockgrove.fixture-hall","version":"1.0.0"}},{"op":"set_routes","routes":[{"frameId":"hall-frame","frameVersion":1,"from":["2","4"],"to":["6","6"]}]},{"op":"set_activities","activities":[{"objectId":"keeper","action":"rest","atTarget":true}]},{"op":"set_feed_cursor","feedCursor":"feed-8"},{"op":"set_compatibility","compatibility":{"projectionVersion":2,"clientVersion":1}}],"sourceEventIds":["event-rain","event-rest"],"audienceHash":"audience-hall-observer"}}
 ```
+
+[word-budget]: # (38)
 
 ## Authorized scene connection transport
 
@@ -234,6 +258,8 @@ before the first ack) and `connectionVersion`, and optionally `acknowledgedAudie
 scope with `privacyClass: "public_scene"` and the requested `interest`. It holds no credential,
 provider identity, join assertion or execution context, and is not world state.
 
+[word-budget]: # (240)
+
 ## Connection controls
 
 `scene-connection.ts` defines the controls separately from `SceneEnvelope`, `SceneProjection` and
@@ -246,6 +272,8 @@ details. Revisions are bigints in memory and decimal strings on the wire.
 The acknowledged cursor and outstanding-frame debt determine whether `resume` yields history or
 a snapshot. The client commits reducer output before notifying subscribers. Retiring a socket cancels its timers and detaches its callbacks; its successor waits
 for the close.
+
+[word-budget]: # (101)
 
 ## Bounded native delivery and recovery
 
@@ -308,6 +336,8 @@ and, after redeploy, `wave5:verify` resume that socket without hints. Staging re
 incarnations, connection version one, matching projections and a Worker version change
 only on redeploy. Recovery awaits hosted evidence.
 
+[word-budget]: # (574)
+
 ### Server-decided audiences
 
 Each read decides the audience from the principal's current membership before building the
@@ -342,4 +372,4 @@ After memory loss the attachment's `acknowledgedAudienceHash` stands in for the 
 change during eviction still forces the snapshot. A restored attachment without one patches, and
 the client's reset on a changed hash fences it.
 
-[word-budget]: # (2840)
+[word-budget]: # (313)

@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 0.2
 // test-claim: Journals a finite carried boundary import/export with literal actor, source, time and
-//   replay
+//   replay, and neither exports nor trades away another's goods without their yes
 
 import type { ObjectId } from "@clockgrove/contracts";
 import {
@@ -22,7 +22,12 @@ import {
 } from "./environment.scenario.js";
 import { scenarioInput, scenarios, stateHash } from "./weather-needs.scenario.js";
 
-async function boundaryWorld(): Promise<EnvironmentWorld> {
+const OPEN_HANDS = { kind: "persona-inventory" as const, capacity: 3 };
+
+async function boundaryWorld(
+  more: readonly object[] = [],
+  rules: object = {},
+): Promise<EnvironmentWorld> {
   const decoded = decodeWorldScenario(scenarios.weather, await stateHash(scenarios.weather));
   const boundaryExchanges = [
     {
@@ -34,16 +39,15 @@ async function boundaryWorld(): Promise<EnvironmentWorld> {
       actorIds: ["subject"],
     },
   ];
-  const pack = { ...decoded.pack, policy: { ...decoded.pack.policy, boundaryExchanges } };
+  const pack = { ...decoded.pack, policy: { ...decoded.pack.policy, boundaryExchanges, ...rules } };
   const actor = decoded.initialState.entities.find((entity) => entity.objectId === "subject")!;
   const state = createWorldState({
     ...decoded.initialState,
     boundaryExchanges: initialBoundaryExchanges(boundaryExchanges),
+    ...("trading" in rules && { trades: [] }),
     entities: [
       ...decoded.initialState.entities.map((entity) =>
-        entity === actor
-          ? { ...entity, containment: { kind: "persona-inventory" as const, capacity: 2 } }
-          : entity,
+        entity === actor ? { ...entity, containment: OPEN_HANDS } : entity,
       ),
       {
         objectId: "bag" as ObjectId,
@@ -60,6 +64,11 @@ async function boundaryWorld(): Promise<EnvironmentWorld> {
         pose: actor.pose,
         resource: { kind: "food", quantity: 0 },
       },
+      ...more.map((entity) => ({
+        ...{ archetypeId: actor.archetypeId, spaceId: actor.spaceId, pose: actor.pose },
+        ...(entity as { objectId: ObjectId }),
+        ...("needs" in entity && { needs: actor.needs!, containment: OPEN_HANDS }),
+      })),
     ],
   });
   const template = await scenarioInput(undefined, 0, 32, {}, 32, { pack, initialState: state });
@@ -251,6 +260,74 @@ it("journals a finite carried boundary import/export with literal actor, source,
     ok: false,
     error: { path: "payload.boundaryId" },
   });
+});
+
+it("exports and trades away a third's goods only with their yes", async () => {
+  const carried = (objectId: string, containerId: string, kind: string, quantity: number) => ({
+    objectId,
+    resource: { kind, quantity },
+    containment: { kind: "object", capacity: 1, containerId },
+  });
+  const plain = await boundaryWorld(
+    [
+      { objectId: "owner", conversationMode: "cognitive" },
+      { objectId: "peer", needs: true },
+      carried("sack", "subject", "food", 2),
+      carried("jug", "subject", "water", 0),
+      carried("can", "peer", "water", 2),
+      carried("dish", "peer", "food", 0),
+    ],
+    { trading: { schemaVersion: 1 } },
+  );
+  const subject = plain.state.entities.find(({ objectId }) => objectId === "subject")!;
+  const visitors = ["one", "two"].map((id) => ({
+    ...{ principalId: id, worldMembershipId: id, personaId: id, spaceId: subject.spaceId },
+    ...{ placedBy: id, turn: 1, discoveries: [], crossings: [] },
+  }));
+  const its = { kind: "character", objectId: "subject" };
+  const world = (allows?: readonly object[]): EnvironmentWorld => ({
+    ...plain,
+    state: createWorldState({
+      ...plain.state,
+      visitors,
+      trades: [
+        {
+          ...{ tradeId: "swap", actorId: "subject", toActorId: "peer", receiveObjectId: "jug" },
+          give: { objectId: "sack", kind: "food", quantity: 1 },
+          want: { objectId: "can", kind: "water", quantity: 1 },
+        },
+      ],
+      entities: plain.state.entities.map((entity) =>
+        entity.objectId === "sack"
+          ? {
+              ...entity,
+              ownership: {
+                ...{ owner: { kind: "character", objectId: "owner" }, by: "claim", since: 0n },
+                ...(allows && { allows }),
+              },
+            }
+          : entity,
+      ),
+    } as never),
+  });
+  const settle = (from: EnvironmentWorld) => {
+    const input = exchangeInput(from, {}, "peer");
+    const accept = { schemaVersion: 1, tradeId: "swap", actorId: "peer", receiveObjectId: "dish" };
+    const command = { ...input.input.command, type: "trade.accept", payload: accept };
+    return executeWorldKernel({ ...input, input: { ...input.input, command } } as never, {
+      mode: "test",
+    });
+  };
+  const sell = (from: EnvironmentWorld) =>
+    executeWorldKernel(
+      exchangeInput(from, { objectId: "sack", direction: "export", quantity: 1 }),
+      { mode: "test" },
+    );
+  const refused = (path: string) => ({ ok: false, error: { check: "ownership.consent@1", path } });
+  expect(sell(world())).toMatchObject(refused("payload.objectId"));
+  expect(settle(world())).toMatchObject(refused("payload.tradeId"));
+  expect(sell(world([its]))).toMatchObject({ ok: true });
+  expect(settle(world([its]))).toMatchObject({ ok: true });
 });
 
 it("preserves finite boundary causes across live, fast-forward and journal replay", async () => {

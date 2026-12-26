@@ -1,0 +1,2 @@
+event plot.released 1
+reducer plot.released 1

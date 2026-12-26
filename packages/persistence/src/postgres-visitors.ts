@@ -14,11 +14,13 @@ import {
   type RuntimeAuthorizationContext,
   VISITOR_REFEREE,
   VISITOR_REPLY,
+  VISITOR_WAIT,
   VISITOR_WITHDRAW,
   VISITOR_WRITE,
   type VisitorBody,
   type VisitorIdentity,
   visitorCommandGrant,
+  visitorKey,
   visitorSoundChanges,
   type WorldPartitionScope,
 } from "@clockgrove/application";
@@ -473,6 +475,39 @@ export async function visitRights(
 }
 
 /**
+ * The membership roles of each of `bodies` who may still visit, by `visitorKey`, read by the event
+ * that placed each. Their memberships stay locked until the transaction ends, as `visitRights` has it.
+ */
+export async function visitorRoles(
+  client: PostgreSqlClient,
+  scope: Route,
+  bodies: readonly VisitorBody[],
+): Promise<Readonly<Record<string, readonly string[]>>> {
+  if (bodies.length === 0) return {};
+  const { rows } = await client.query(
+    `SELECT placed AS id, clockgrove.placed_visitor_roles($1,$2,$3,$4,$5,placed) AS roles
+       FROM unnest($6::text[]) AS placed`,
+    [
+      scope.tenantId,
+      scope.worldId,
+      scope.timelineId,
+      scope.partitionId,
+      scope.spaceId,
+      bodies.map(({ placedBy }) => placedBy),
+    ],
+  );
+  const read = new Map(
+    (rows as { id: string; roles: string[] | null }[]).map(({ id, roles }) => [id, roles]),
+  );
+  return Object.fromEntries(
+    bodies.flatMap((body) => {
+      const roles = read.get(body.placedBy);
+      return roles ? [[visitorKey(body), roles]] : [];
+    }),
+  );
+}
+
+/**
  * The carried table of a game with this key, as the latest ending of a game between its players left
  * it: for one the world's state no longer keeps. `null` when nobody has added to it.
  */
@@ -494,7 +529,7 @@ export async function readGameTable(
 
 /**
  * Whether an act under `policy` reads where every visitor is: to tell who hears it, to judge the
- * world's games, or, for a join, whether the world has room.
+ * world's games, or, for a join, whether the world has room, or, for a wait, whether they are alone.
  */
 export function readsEveryone(
   policy: InstalledVisitorPolicy["policy"] | undefined,
@@ -503,6 +538,7 @@ export function readsEveryone(
   return Boolean(
     policy?.standingSounds?.length ||
       policy?.games?.length ||
+      type === VISITOR_WAIT ||
       (type === "visitor.join" && policy?.maximumPlayers !== undefined),
   );
 }
@@ -514,8 +550,9 @@ export function namedPersona(
   type Targeted = { recipient?: { kind: string; personaId: string } };
   type Given = Targeted & { kind?: unknown; to?: unknown; at?: Targeted["recipient"] };
   const input = payload as (Targeted & { action?: Given }) | null;
-  // Part of an amount is given to whoever is named, a visitor or a character.
-  if (input?.action?.kind === "amount-give" && typeof input.action.to === "string")
+  // Part of an amount is given to whoever is named, a visitor or a character, and so is an owner's yes.
+  const { kind } = input?.action ?? {};
+  if ((kind === "amount-give" || kind === "own-allow") && typeof input?.action?.to === "string")
     return { personaId: input.action.to, gift: true };
   const recipient = input?.action?.recipient ?? input?.recipient ?? input?.action?.at;
   return recipient?.kind === "persona"
@@ -599,6 +636,30 @@ export function authorizeReader(
   )
     throw new AuthorizationRefusedError("You do not have permission to visit this world.");
   return authorizeVisitor(client, scope);
+}
+
+/**
+ * `requireVisitor` for a member who is away, whom the world itself reads for to learn whether there is
+ * news for them (issue 2086). Only a system context that names that member and may see the public scene
+ * passes, and only while the database finds their own membership in force with the right to observe.
+ */
+export function requireAbsentVisitor(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+): Promise<void> {
+  return withClientTransaction(client, { authorization }, async () => {
+    if (
+      authorization.tenantId !== scope.tenantId ||
+      authorization.callerKind !== "system" ||
+      authorization.authentication?.method !== "system" ||
+      !authorization.privacyCeiling.allowedCategories.some(
+        (category) => category === "public_scene",
+      )
+    )
+      throw new AuthorizationRefusedError("You do not have permission to visit this world.");
+    await authorizeVisitor(client, { ...scope, watching: true });
+  });
 }
 
 /** What was brought here through `through`, for a caller who may visit. */
@@ -766,8 +827,17 @@ export function visitorWitnessed(
       [...values, through.toString(), actorId],
     );
     const speech = remarks.length ? decodeVisitorSpeech(remarks[0]) : undefined;
+    const placing = decodeVisitorTransition(placed.rows[0]);
     return {
-      ...decodeVisitorTransition(placed.rows[0]),
+      // Whoever was borne along since came here with a load, which is no way of their own.
+      ...(placing.kind !== "left" && placing.spaceId === body.spaceId
+        ? placing
+        : {
+            kind: "joined" as const,
+            spaceId: body.spaceId!,
+            arrivals: [],
+            departures: [],
+          }),
       ...(event && { witnessed: event.payload.kind }),
       ...(speech &&
         speech.kind !== "whisper" && {

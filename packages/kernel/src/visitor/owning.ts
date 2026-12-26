@@ -1,0 +1,146 @@
+import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  type Holder,
+  type Owner,
+  type OwnershipPolicy,
+  ownerOf,
+  owns,
+  type WorldState,
+  withheldFrom,
+  withheldFromDoers,
+} from "@clockgrove/domain";
+import type { VisitorSenses } from "./knowledge.js";
+import { capital, thingName } from "./loads.js";
+import type { VisitorMap } from "./map.js";
+import { containerOpen } from "./possessions.js";
+import { visitorTargetDenial } from "./reach.js";
+
+/** The visitor who would do it, or the character `asked` who would do it for them. */
+export interface Taker {
+  readonly personaId: WorldPersonaId;
+  readonly spaceId: SpaceId;
+  readonly senses?: VisitorSenses;
+  readonly asked?: { readonly by: WorldPersonaId };
+  /** All who do it together, when it is one act of several. */
+  readonly together?: readonly Holder[];
+}
+
+/**
+ * The visitor map with whose things are whose, for a world more than one player has been in. In a
+ * world of one player nothing is asked of anyone, so the map says nothing of it.
+ */
+// package-export
+export function withOwners<Map extends VisitorMap>(
+  policy: Map,
+  ownership: OwnershipPolicy | undefined,
+  shared: boolean,
+): Map {
+  return shared ? { ...policy, ...(ownership && { ownership }), consent: true } : policy;
+}
+
+/**
+ * Whoever does an act: all who do it together, else the visitor, or, when they asked a character, it
+ * and the visitor both.
+ */
+const doers = ({ personaId, asked, together }: Taker): readonly Holder[] =>
+  together ??
+  (asked === undefined
+    ? [{ kind: "persona", personaId }]
+    : [
+        { kind: "character", objectId: personaId as string as ObjectId },
+        { kind: "persona", personaId: asked.by },
+      ]);
+
+/** Whether the visitor cannot tell `id` is there: it is unfound, or something shut holds it. */
+function hidden(
+  policy: VisitorMap,
+  state: WorldState,
+  { personaId: self, spaceId, senses, asked }: Taker,
+  id: string,
+): boolean {
+  const personaId = asked?.by ?? self;
+  const seen = senses && { personaId, senses };
+  if (visitorTargetDenial(policy, state, spaceId, id as ObjectId, seen)) return true;
+  const holderOf = (thingId: string) => {
+    const at = state.entities.find(({ objectId }) => objectId === thingId)?.containment
+      ?.containerId;
+    return state.entities.find(({ objectId }) => objectId === at);
+  };
+  const passed = new Set([id]);
+  let holder = holderOf(id);
+  while (holder !== undefined && !passed.has(holder.objectId)) {
+    if (!containerOpen(policy.mobility, holder)) return true;
+    passed.add(holder.objectId);
+    holder = holderOf(holder.objectId);
+  }
+  return false;
+}
+
+/** Whose it is, told only as far as the visitor could know them. */
+// package-export
+export function ownerInWords(
+  policy: VisitorMap,
+  state: WorldState,
+  taker: Taker,
+  owner: Owner,
+): string {
+  if (owner.kind === "persona") return "another player";
+  if (owner.kind === "household") return "a household here";
+  return hidden(policy, state, taker, owner.objectId)
+    ? "someone else"
+    : thingName(policy, owner.objectId);
+}
+
+/**
+ * Refuses to harm any of `ids` that is another's without their yes: what every act that takes, locks
+ * away, breaks, forces or uses up a thing asks first ([ownership](../../../domain/docs/ownership.md)).
+ * When a character does it for a visitor both need that yes, as all do who lift a thing together, and
+ * one of them being the owner is one.
+ * What goes to its own owner is no harm, and what the visitor cannot see is neither named nor placed.
+ */
+// package-export
+export function consentDenial(
+  policy: VisitorMap,
+  state: WorldState,
+  taker: Taker,
+  ids: Iterable<string>,
+  /** Whoever it would go to, or the thing it would go into. */
+  to?: Holder | string,
+) {
+  if (policy.consent === undefined) return undefined;
+  const { ownership } = policy;
+  const receiver =
+    typeof to === "string" ? (ownerOf(state, ownership, to)?.owner ?? undefined) : to;
+  const acting = doers(taker);
+  for (const id of ids) {
+    const theirs = withheldFromDoers(state, ownership, id, acting);
+    if (theirs === undefined) continue;
+    const { owner } = theirs;
+    if (receiver !== undefined) {
+      if (receiver.kind === "household") {
+        if (owner.kind === "household" && owner.householdId === receiver.householdId) continue;
+      } else if (owns(state, ownership, owner, receiver)) continue;
+    }
+    return {
+      ok: false,
+      code: "not-yours",
+      reason: hidden(policy, state, taker, id)
+        ? "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may."
+        : `${capital(thingName(policy, id))} belongs to ${ownerInWords(policy, state, taker, owner)}, who has not said you may. You could ask them first.`,
+    } as const;
+  }
+  return undefined;
+}
+
+/** Whether `from` may not trade the thing away to `to`: it is a third's, who has not said they may. */
+export function keptFromTrade(
+  policy: Pick<VisitorMap, "consent" | "ownership"> | undefined,
+  state: WorldState,
+  id: string,
+  from: Holder,
+  to: Holder,
+): boolean {
+  if (policy?.consent === undefined) return false;
+  const theirs = withheldFrom(state, policy.ownership, id, from);
+  return theirs !== undefined && !owns(state, policy.ownership, theirs.owner, to);
+}

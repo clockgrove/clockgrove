@@ -26,6 +26,8 @@ Example paths include `manifest.actors[0].archetype` or
 `CAPABILITY_COMMAND_UNDECLARED` at `type`, or `CAPABILITY_ACTOR_MISMATCH` at
 `payload.<actorField>` ([collections](collections.md)).
 
+[word-budget]: # (123)
+
 ## Specific cases
 
 | Code | Path | Cause |
@@ -53,4 +55,4 @@ At run time, an unbacked offer or a positive-inventory object creation is a kern
 `precondition-failed` refusal with check `resource.closed-world@1`
 ([containment](../../kernel/docs/containment.md)).
 
-[word-budget]: # (395)
+[word-budget]: # (272)

@@ -1,0 +1,202 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: A model's sentence is sent only when the record it names is one the character was given
+//  and the judge finds that the record says it; with no judge, the character says its records' own words.
+//  Aloud, it says the first sentences that fit whole, with the sources of those alone.
+import type { SentenceVerdict, ShadowDecider } from "@clockgrove/application";
+import { authoredSources, type Sensed, type Told } from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+import { aloud, spokenLines } from "../src/guest-talk.js";
+import { type PhrasedSentence, sayableRecords, sourcedReply } from "../src/reply-claims.js";
+import { type AskedSentence, scriptedJudge } from "./reply-judge.js";
+
+const TOOK = "belief wick.wren took wick.bell told by persona:ash (active, confidence 6000)";
+const told = { way: "told", tellerId: "persona:ash" } as const;
+const memory = (key: string, text: string, how: Sensed | Told) => ({
+  key,
+  text,
+  how,
+  record: { kind: "belief", id: key, revision: 1 } as const,
+});
+const things = [
+  { objectId: "wick.wren", label: "Wren Holloway" },
+  { objectId: "wick.bell", label: "bell" },
+];
+const records = sayableRecords({
+  memories: [memory("m1", TOOK, told)],
+  said: [],
+  scene: {
+    revision: "7",
+    digest: "Scene:\nYou heard them move noisily.\n- wick.bell: bell (thing), holds 3 water",
+    things,
+  },
+  spaceId: "wick.hall",
+  personaId: "persona:ash",
+  toolCalls: [
+    { callId: "abc", capability: "weather.lookup", status: "succeeded", text: "Rain expected." },
+  ],
+});
+const say = (reply: PhrasedSentence[], judge?: ShadowDecider, deadlineMs?: number) =>
+  sourcedReply(
+    reply,
+    {
+      input: "Who took the bell?",
+      records,
+      things,
+      actorId: "wick.mara",
+      personaId: "persona:ash",
+    },
+    judge,
+    deadlineMs,
+  );
+const TOLD = {
+  words: "You told me",
+  how: told,
+  record: { kind: "belief", id: "m1", revision: 1 },
+};
+/** What the record says itself, as with models off. */
+const OWN_WORDS = {
+  text: `I remember: ${TOOK} (You told me).`,
+  sources: [{ claim: TOOK, ...TOLD }],
+};
+const DONT_KNOW = "I don't know.";
+
+it("sends a paraphrase its record supports as it was phrased, with that record's source", async () => {
+  const asked: AskedSentence[] = [];
+  const judge = scriptedJudge((sentence) => {
+    asked.push(sentence);
+    return sentence.record === undefined ? "no_claim" : "supported";
+  });
+  const reply = [
+    { text: "Good day." },
+    { text: "It was Wren who made off with it.", source: "m1" },
+  ];
+  expect(await say(reply, judge)).toMatchObject({
+    text: "Good day. It was Wren who made off with it. You told me.",
+    sources: [{ claim: "It was Wren who made off with it.", ...TOLD }],
+    judged: [
+      { text: "Good day.", verdict: "no_claim" },
+      { source: "m1", verdict: "supported" },
+    ],
+  });
+  // The judge reads the record that was named, and no other.
+  expect(asked).toEqual([{ text: "Good day." }, { text: reply[1]!.text, record: TOOK }]);
+});
+
+it.each<[string, PhrasedSentence, SentenceVerdict]>([
+  ["another deed than its record's", { text: "Wren broke the bell.", source: "m1" }, "unsupported"],
+  ["a claim that names no record", { text: "It was stolen." }, "unsourced"],
+  [
+    "a claim beside what it does not know",
+    { text: "I don't know where the bell is but I know Wren took it." },
+    "unsourced",
+  ],
+  ["a claim called supported by no record", { text: "Wren took it." }, "supported"],
+])("does not send %s", async (_, sentence, verdict) => {
+  const reply = await say(
+    [sentence],
+    scriptedJudge(() => verdict),
+  );
+  expect(reply).toMatchObject({ text: DONT_KNOW, judged: [{ ...sentence, verdict }] });
+  expect(reply.sources).toBeUndefined();
+});
+
+it("drops a sentence that names no record the character was given, and asks no judge of it", async () => {
+  const never: ShadowDecider = { pick: () => Promise.reject(new Error("asked")) };
+  const reply = await say([{ text: "Wren took it.", source: "m9" }], never);
+  expect(reply.sources).toBeUndefined();
+  expect(reply).toMatchObject({
+    text: DONT_KNOW,
+    judged: [{ text: "Wren took it.", source: "m9", verdict: "no_record" }],
+  });
+});
+
+it("gives the records' own words when the judge is late, fails or is not there", async () => {
+  const reply = [{ text: "It was stolen." }, { text: "Wren broke the bell.", source: "m1" }];
+  const late: ShadowDecider = { pick: () => new Promise(() => undefined) };
+  // A late call may still be charged, so what it used is counted as unknown.
+  expect(await say(reply, late, 1)).toMatchObject({
+    ...OWN_WORDS,
+    judged: [{ verdict: "unjudged" }, { verdict: "unjudged" }],
+    usage: { calls: 1, costMicrousd: null },
+  });
+  const failing: ShadowDecider = { pick: () => Promise.reject(new Error("down")) };
+  // One that leaves a sentence out has not judged the reply.
+  const partial: ShadowDecider = {
+    pick: async (request) => ({ ...(await scriptedJudge().pick(request)), choices: {} }),
+  };
+  for (const judge of [failing, partial, undefined])
+    expect(await say(reply, judge)).toMatchObject(OWN_WORDS);
+  expect((await say([{ text: "It was stolen." }])).text).toBe(DONT_KNOW);
+});
+
+it("names a tool's result and a thing in sight as their records, and never what was only heard", async () => {
+  const reply = await say(
+    [
+      { text: "Rain is coming.", source: "[tool:abc]" },
+      { text: "The bell is here.", source: "wick.bell" },
+    ],
+    scriptedJudge(),
+  );
+  expect(reply.text).toBe(
+    "Rain is coming. [tool:abc] weather.lookup told me. The bell is here. I can see it now.",
+  );
+  expect(reply.sources).toMatchObject([
+    { how: { way: "told", tellerId: "weather.lookup" }, record: { kind: "tool", id: "abc" } },
+    { how: { way: "saw" }, record: { kind: "scene", id: "wick.bell", revision: 7 } },
+  ]);
+  expect(records.find(({ key }) => key === "scene")?.text).not.toContain("You heard");
+});
+
+it("says aloud only the sentences that fit whole, with their sources by place", async () => {
+  const padding = "x".repeat(380);
+  const reply = await say(
+    [
+      { text: "Nobody believes Wren took the bell.", source: "m1" },
+      ...Array.from({ length: 5 }, () => ({ text: `Well, ${padding}.` })),
+      { text: "Wren took the bell.", source: "m1" },
+    ],
+    scriptedJudge(),
+  );
+  const said = aloud(reply);
+  expect(said).toMatchObject({
+    spoken: { sentences: 5 },
+    sources: [{ claim: "Nobody believes Wren took the bell.", ...TOLD }],
+  });
+  expect(said.sources).toHaveLength(1);
+  expect(said.text.endsWith(`${padding}.`)).toBe(true);
+  expect(aloud(await say([{ text: "Good day." }], scriptedJudge()))).toMatchObject({
+    text: "Good day.",
+    spoken: { sentences: 1 },
+  });
+  // A line its author wrote longer than that is one line, and claims no more than is said of it.
+  const line = "The bridge is shut. ".repeat(200).trim();
+  const authored = aloud({ text: line, sources: authoredSources(line, "wick.mara") });
+  expect(authored.text.length).toBeLessThanOrEqual(2_051);
+  expect(authored.sources?.map(({ claim }) => claim)).toEqual([authored.text]);
+});
+
+it("says a long scene's own lines aloud with how it knows them, when there is no judge", async () => {
+  const lines = Array.from(
+    { length: 24 },
+    (_, index) => `- wick.thing-${index}: thing ${index}, ${"y".repeat(80)}`,
+  );
+  const scene = sayableRecords({
+    memories: [],
+    said: [],
+    scene: { revision: "7", digest: lines.join("\n"), things: [] },
+    spaceId: "wick.hall",
+    personaId: "persona:ash",
+    toolCalls: [],
+  });
+  const context = { input: "What is here?", records: scene, things, actorId: "a", personaId: "b" };
+  const reply = await sourcedReply([{ text: "Much.", source: "scene" }], context, undefined);
+  expect(reply.text.length).toBeGreaterThan(2_048);
+  const { text, sources, spoken: said } = aloud(reply);
+  const spoken = said!.sentences;
+  expect(spoken).toBeGreaterThan(0);
+  expect(spoken).toBeLessThan(24);
+  expect(text).toBe(`I remember: ${lines.slice(0, spoken).join("\n")} (I can see it now).`);
+  expect(sources?.map(({ claim }) => claim)).toEqual(lines.slice(0, spoken));
+  expect(spokenLines(text).join(" ").endsWith("(I can see it now).")).toBe(true);
+});

@@ -1,0 +1,2 @@
+event object.restored 1
+reducer object.restored 1

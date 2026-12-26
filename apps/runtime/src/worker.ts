@@ -7,6 +7,7 @@ import {
   computePayloadHash,
   decodeVisitorTransition,
   encodeCanonicalNode,
+  examinedReceipt,
   freeTextRefusal,
   type HeldWords,
   type IdentityLinkPort,
@@ -31,6 +32,7 @@ import {
   VISITOR_ANSWER,
   VISITOR_BRING,
   VISITOR_COMMONS,
+  VISITOR_EXAMINED,
   VISITOR_HEARING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
@@ -61,6 +63,7 @@ import {
   type ActorMuteView,
   type AuthoringWorkflowRequest,
   type AuthoringWorkflowView,
+  authoredSources,
   type BringingCap,
   type BringingPolicy,
   type BrowserScope,
@@ -138,7 +141,7 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { UseCondition, WorldState } from "@clockgrove/domain";
-import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
+import { ALOUD_LINE, currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import type { ActivationOwners } from "./activation-routes.js";
 import type { CanonicalRuntimeStateSource } from "./canonical-state.js";
 import { nowDate } from "./clock.js";
@@ -244,6 +247,7 @@ import {
   generatedId,
   isBranchPhysicalCommand,
   mayWriteBranch,
+  movedTheClock,
   type PrepareBuiltOptions,
   type PreparedBuiltCommand,
   type PreparedCommandFields,
@@ -1049,7 +1053,13 @@ export class RuntimeWorker {
       if (!prepared.tenantMember) throw new AuthorizationRefusedError("tenant membership required");
       const physicalBranch =
         options.physicalCommand === true && input.scope.timelineId.startsWith("branch:");
-      const privateRetry = prepared.stored !== undefined && privateVisitorReceipt(prepared.stored);
+      const visitorMovedTime =
+        prepared.stored !== undefined &&
+        isVisitorCommand(input.command.type) &&
+        movedTheClock(prepared.stored);
+      const privateRetry =
+        prepared.stored !== undefined &&
+        (visitorMovedTime || privateVisitorReceipt(prepared.stored));
       if (prepared.stored !== undefined && !privateRetry && options.authorizeFirst !== true)
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
       if (!prepared.ready) return refusal(note, "world_not_ready", 409);
@@ -1129,7 +1139,9 @@ export class RuntimeWorker {
       if (decoded.refused !== undefined) return refusal(note, decoded.refused, 409);
       if (prepared.stored !== undefined) {
         authorizeVisitorReceipt(prepared.stored, context);
-        return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId, context);
+        // The world may still be living through the time the act took: its owner answers once it has.
+        const stored = visitorMovedTime ? await bindings.submit(input, context) : prepared.stored;
+        return answer(stored, "replayed", decoded.prepared?.storedPersonaId, context);
       }
       // Operators can control the clock and rule execution in any world mode.
       if (
@@ -1495,9 +1507,19 @@ export class RuntimeWorker {
             ? [DECLINED_LINE]
             : spokenLines(receipt.reply.text);
       const lines = words.length ? words : [await plainLine(scope, context, actorId)];
+      // A turn aloud keeps the sources of what it said; a refused command left all of that unsaid.
+      const known = words.length
+        ? (act?.status !== "declined" && receipt?.reply.grounding?.sources) || []
+        : authoredSources(lines.join(" "), actorId);
+      const sources = known.map(({ claim, words, how, parts }) => ({
+        claim,
+        words,
+        how,
+        ...(parts && { parts }),
+      }));
       for (const [index, text] of lines.entries()) {
         // A retry whose words are heard later answers them under its own command.
-        const suffix = said === undefined ? "plain" : `answer-${index}`;
+        const suffix = said === undefined ? "plain" : `${ALOUD_LINE}${index}`;
         const spoken = await line(suffix, VISITOR_ANSWER, { actorId, text });
         if (!(spoken instanceof Response)) continue;
         // With no line of the guest's own, this is the first word of a guest the world refuses.
@@ -1506,7 +1528,7 @@ export class RuntimeWorker {
         return answered({ reply: null, reason: "They did not answer." });
       }
       return answered({
-        reply: { actorId, text: lines.join(" ") },
+        reply: { actorId, text: lines.join(" "), ...(sources.length > 0 && { sources }) },
         ...(act && { act }),
         ...(said === undefined && { reason: UNHEARD_REASON }),
         ...(session && { disclosure: session.disclosure }),
@@ -2052,6 +2074,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     if (event.type === VISITOR_MEDIA) return mediaReceipt(event);
     if (event.type === VISITOR_COMMONS) return commonsReceipt(event);
     if (event.type === VISITOR_SOUND) return soundReceipt(event);
+    if (event.type === VISITOR_EXAMINED) return examinedReceipt(event);
     if (event.type === VISITOR_MOBILITY) {
       // Witnesses, nested contents and policy scopes belong to the journal.
       const payload = { kind: (event.payload as { kind: string }).kind };

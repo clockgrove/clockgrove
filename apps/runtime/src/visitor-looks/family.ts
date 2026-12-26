@@ -51,6 +51,7 @@ export interface MapSight {
   readonly state: WorldState;
   readonly personaId: WorldPersonaId;
   readonly anchor: SpaceId | null;
+  readonly senses: VisitorObserver["senses"];
   readonly brought: PlaceGlance["brought"];
 }
 
