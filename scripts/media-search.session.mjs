@@ -28,13 +28,16 @@ const { startServer, ScriptedEmbedder, createKey, GroveIndexClient } = await imp
 async function services() {
   const dir = mkdtempSync(path.join(tmpdir(), "media-index-"));
   const { entry, secret } = createKey({ label: "proof", scope: "write" });
+  const requests = [];
   const server = await startServer({
     keys: [entry],
     store: { dir },
     fields: { room: "strings", thing: "string" },
     embedder: new ScriptedEmbedder(),
     port: 0,
-    log: () => {},
+    log: ({ event, operation, status }) => {
+      if (event === "request") requests.push({ operation, status });
+    },
   });
   let closed = false;
   const stop = async () => {
@@ -65,7 +68,7 @@ async function services() {
     tellWorld: async () => false,
   });
   onTestFinished(() => desk.close());
-  return { desk, server, secret, client, stop };
+  return { desk, server, secret, client, stop, requests };
 }
 
 it("reconciles brought things with GroveIndex and withdraws a missing recording", async () => {
@@ -237,7 +240,7 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
 
 for (const search of ["room", "world"]) {
   it(`finds a timed recording through guest MCP with ${search} scope and keeps play available`, async () => {
-    const { desk, server, secret, stop } = await services();
+    const { desk, server, secret, stop, requests } = await services();
     const settings = {
       MEDIA_DESK: JSON.stringify({ url: desk.url, publicKey: desk.tickets.deskPublicKey }),
       MEDIA_DESK_SIGNING_JWK: JSON.stringify(desk.worldSigningKey),
@@ -288,7 +291,10 @@ for (const search of ["room", "world"]) {
             },
           ],
         };
-        expect(await find()).toEqual(matched);
+        requests.length = 0;
+        const first = await find();
+        expect(requests).toContainEqual({ operation: "find", status: 200 });
+        expect(first).toEqual(matched);
         await tool("shared_go", { exit: "north" });
         expect(await find()).toEqual(
           search === "world"
