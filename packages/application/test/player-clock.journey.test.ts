@@ -12,6 +12,7 @@ import {
   replayPartition,
   type WorldCommandAppend,
   type WorldCommandStep,
+  WorldTimeWorkPendingError,
 } from "../src/index.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
@@ -45,7 +46,7 @@ function world(enabled: boolean, hot: boolean) {
   let document = live.document;
   const journal: unknown[] = [];
   const head = () => BigInt(journal.length);
-  async function run(targetTime?: bigint) {
+  async function run(targetTime?: bigint, runAt?: bigint) {
     const joining = targetTime === undefined;
     const type = joining ? "visitor.join" : "world.advance";
     const request = fixtureRequest(scope, "body-" + journal.length, []);
@@ -64,6 +65,7 @@ function world(enabled: boolean, hot: boolean) {
     await executeWorldCommand(
       {
         ...request,
+        ...(runAt !== undefined && {runAt}),
         ...(joining && {
           authorization: { ...request.authorization, ...person },
           authorityDecision: {
@@ -93,7 +95,7 @@ function world(enabled: boolean, hot: boolean) {
         ...(joining && { visitors: { policy, contentHash: behavior.contentHash } }),
         journal: {
           executeWorldCommand: async (_: unknown, step: WorldCommandStep) => {
-            append = step({
+            try {append = step({
               document,
               ...(hot && { live }),
               revision,
@@ -102,7 +104,7 @@ function world(enabled: boolean, hot: boolean) {
               packContentHash: behavior.contentHash,
               holdings: { possessions: [], presentPersonas: [] },
               visitorAnchor: null,
-            } as never);
+            } as never);} catch (error){ if(hot)live.settle(false); throw error;}
             return { value: append.stableResult, events: [], projectionDelta: null };
           },
         },
@@ -137,6 +139,8 @@ it("settles resident boundaries and records the event causing illness", async ()
       health: 9500,
       healthRemainder: 500n,
     });
+    // Even a millisecond without scheduled work needs a recorded boundary.
+    await expect(run(undefined,1334n)).rejects.toBeInstanceOf(WorldTimeWorkPendingError);
     const { needs, events } = await run(12000n);
     expect(needs).toMatchObject({ integratedAt: 12000n, wetness: 6000, health: 0 });
     expect(events.map((e) => e.eventId)).toContain(needs!.illness);

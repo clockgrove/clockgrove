@@ -146,6 +146,8 @@ export function applyVitals(
   from: bigint,
   to: bigint,
 ) {
+  if (!Array.isArray(values) || !values.length || from >= to)
+    throw new DomainValidationError("event.playerVitals", "invalid elapsed interval");
   let index = 0;
   const visitors = bodies.map((body) => {
     const { needs, spaceId } = body;
@@ -160,7 +162,7 @@ export function applyVitals(
       throw new DomainValidationError("event.playerVitals", "invalid elapsed needs");
     return { ...body, needs: { ...needs, ...row.data } };
   });
-  if (!index || index !== values.length || from >= to)
+  if (index !== values.length)
     throw new DomainValidationError("event.playerVitals", "invalid elapsed bodies");
   return visitors;
 }

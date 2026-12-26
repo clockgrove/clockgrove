@@ -1,4 +1,5 @@
-import { type CommandId, decodeOpaqueId } from "@clockgrove/contracts";
+import type { JournalExecuteRequest } from "../journal.js";
+import {controlEventId} from "./record.js";
 import {
   elapsedVitals,
   reduceWorldEvent,
@@ -13,7 +14,7 @@ export function settlePlayerClock(
   before: WorldState,
   batch: readonly WorldSemanticEvent[],
   policy: WorldBehaviorPolicy,
-  commandId: CommandId,
+  request: JournalExecuteRequest,
 ) {
   if (!before.visitors?.some((body) => body.spaceId && body.needs && !body.needs.diedBy)) return;
   let state = before;
@@ -25,9 +26,9 @@ export function settlePlayerClock(
       previous,
       state,
       policy,
-      decodeOpaqueId(`${commandId}:event:${index}`, "EventId"),
+      controlEventId(request,index),
     );
     return { ...event, playerVitals: elapsedVitals(state.visitors!) };
   });
-  return { state, events };
+  return { visitors:state.visitors!, events };
 }
