@@ -339,14 +339,16 @@ export function graphOf(
 
 /**
  * The outbox intent of a committed world command: one `world-reactions` dispatch for the whole
- * command (the semantic action), anchored on its first event, with an ID derived from the journal
- * command ID like its event IDs. A command without events dispatches nothing.
+ * command (the semantic action), anchored on its first public event, with an ID derived from the
+ * journal command ID like its event IDs. A command without public events dispatches nothing.
  */
 export function worldReactionDispatches(
   request: JournalExecuteRequest,
   events: readonly JournalEventDraft[],
 ): readonly JournalDispatchIntent[] {
-  const first = events[0];
+  // Private evidence is never dispatched: not its ID, its number or its kind.
+  const open = events.filter(({ privacyClass }) => privacyClass === KERNEL_EVENT_PRIVACY_CLASS);
+  const first = open[0];
   if (first === undefined) return [];
   return [
     {
@@ -356,9 +358,7 @@ export function worldReactionDispatches(
       privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
       payload: {
         eventId: first.eventId,
-        // Private evidence is never dispatched.
-        eventCount: events.filter(({ privacyClass }) => privacyClass === KERNEL_EVENT_PRIVACY_CLASS)
-          .length,
+        eventCount: open.length,
       },
     },
   ];

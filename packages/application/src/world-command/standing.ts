@@ -18,7 +18,7 @@ import { isRecord } from "../visitor/reading.js";
 import { familiesOf } from "../visitor/registered.js";
 import { decodeVisitorTransition } from "../visitor/transitions.js";
 import { decodeWorldContinuation, encodeWorldContinuation } from "../world-continuation.js";
-import { appendControl } from "./record.js";
+import { appendControl, worldReactionDispatches } from "./record.js";
 import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
 import { runVisit } from "./visit.js";
 
@@ -249,6 +249,8 @@ export function withStanding(
     after,
     state,
     events,
+    // The responses are part of the act's batch, so its message counts their public events too.
+    ...(step.dispatches && { dispatches: worldReactionDispatches(request, events) }),
     privateResponses,
     stableResult: {
       ...(step.stableResult as object),
