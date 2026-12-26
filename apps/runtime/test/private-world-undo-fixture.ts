@@ -1,6 +1,6 @@
 import { cp, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { encodeCanonicalNode } from "@clockgrove/contracts";
+import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect } from "vitest";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
@@ -122,6 +122,19 @@ export function undoing(
         status === "committed" || status === "waiting",
         expect.stringContaining(status),
       ]);
+      if (
+        type === "visitor.commons" &&
+        status === "committed" &&
+        "action" in payload &&
+        (payload.action as { kind: string }).kind === "undo"
+      ) {
+        const { events } = decodeCanonicalNode(JSON.parse(body)) as {
+          events: { type: string; payload: { fact?: unknown } }[];
+        };
+        const fact = events.find((event) => event.type === "visitor.commons")?.payload.fact;
+        expect(fact).toMatchObject({ action: "undone" });
+        expect(fact).not.toHaveProperty("closures");
+      }
       return commandId;
     },
     look: async ({ token }: Player) => (await call("shared_look", { token })).value,

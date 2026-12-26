@@ -1,5 +1,7 @@
 import { type CanonicalNode, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import { computePayloadHash } from "./journal-verification.js";
+import { VISITOR_COMMONS } from "./visitor/events.js";
+import { isRecord } from "./visitor/reading.js";
 
 /** Whether a stored document, canonical nodes included, holds an act's `beliefRef`. */
 export function namesActBelief(document: unknown): boolean {
@@ -58,6 +60,15 @@ function withoutCarriedStances<E extends Parameters<typeof withoutActBelief>[0]>
  * in the journal ([stances](../../kernel/docs/stances.md)), as does what it takes of them to another place.
  */
 export function withoutBeliefs<E extends Parameters<typeof withoutActBelief>[0]>(event: E): E {
+  // An undo can retain another speaker's claim and identity for replay.
+  if (event.type === VISITOR_COMMONS && isRecord(event.payload)) {
+    const recorded = event.payload.fact;
+    if (isRecord(recorded) && recorded.action === "undone" && "closures" in recorded) {
+      const { closures: _closures, ...fact } = recorded;
+      const payload = { ...event.payload, fact };
+      return { ...event, payload, payloadHash: computePayloadHash(payload) };
+    }
+  }
   if (CARGO_EVENTS.includes(event.type)) return withoutCarriedStances(event);
   if (event.type !== "social.answered") return withoutActBelief(event);
   const recorded = event.payload as { readonly kernelEvent: CanonicalNode };
