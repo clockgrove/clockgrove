@@ -1,0 +1,73 @@
+import {
+  amountKind,
+  hasCharacter,
+  type WorldBehaviorPolicy,
+  type WorldElements,
+  type WorldState,
+  withWaterBodies,
+} from "@clockgrove/domain";
+import { active, containmentPath, entitiesById } from "./things.js";
+
+export function advanceWaters(state: WorldState, elements: WorldElements) {
+  if (!elements.waters) return elements;
+  const latches = state.fastenings?.latches;
+  return withWaterBodies(
+    elements,
+    elements.waters.map((body) => {
+      if (body.phase + 1 < body.every) return body;
+      const { driver } = body;
+      const rising =
+        typeof driver === "object"
+          ? latches && Object.hasOwn(latches, driver.fasteningId)
+            ? latches[driver.fasteningId] !== "fastened"
+            : !driver.fastened
+          : driver === "rain"
+            ? state.weather.rainIntensity > 0
+            : driver === "rise";
+      return {
+        ...body,
+        level: Math.max(0, Math.min(body.levels.length - 1, body.level + (rising ? 1 : -1))),
+      };
+    }),
+  );
+}
+
+/** A loose root carries its contents at the surface. Recompute after loading or moving it. */
+export function floatingLevels(state: WorldState, policy: WorldBehaviorPolicy) {
+  const elements = state.elements;
+  if (!elements?.waters) return;
+  const levels = new Map(elements.waters.map((b) => [b.spaceId, b.level]));
+  const masses = new Map(elements.masses);
+  const entities = entitiesById(state.entities);
+  const loads = new Map<string, number>();
+  for (const entity of state.entities) {
+    if (!active(entity)) continue;
+    const { objectId: id, resource } = entity;
+    const root = containmentPath(entities, id).at(-1)!;
+    let load = 0;
+    if (root !== id)
+      load = entity.damage?.mass ?? masses.get(id) ?? entity.physics?.mass ?? Infinity;
+    if (resource && resource.quantity > 0)
+      load += resource.quantity * (amountKind(policy, resource.kind)?.mass ?? Infinity);
+    if (elements.things[id]?.amount) load = Infinity;
+    loads.set(root, (loads.get(root) ?? 0) + load);
+  }
+  const result = new Map<string, number>();
+  for (const { id, material } of elements.fuels) {
+    if (material !== "wood" && material !== "wax") continue;
+    const entity = entities.get(id);
+    if (
+      !entity ||
+      !active(entity) ||
+      hasCharacter(entity) ||
+      entity.heldBy ||
+      entity.containment?.containerId ||
+      elements.things[id]?.ash
+    )
+      continue;
+    const level = levels.get(entity.spaceId);
+    const capacity = entity.damage?.mass ?? masses.get(id) ?? entity.physics?.mass ?? 0;
+    if (level && (loads.get(id) ?? 0) <= capacity) result.set(id, level);
+  }
+  return result;
+}

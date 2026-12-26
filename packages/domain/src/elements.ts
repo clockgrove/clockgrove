@@ -77,8 +77,38 @@ export type ElementChange =
       readonly soaked: boolean;
     };
 
+export interface WaterBody {
+  readonly spaceId: string;
+  readonly levels: readonly string[];
+  readonly deepAt: number;
+  readonly every: number;
+  readonly driver:
+    | "rise"
+    | "fall"
+    | "rain"
+    | { readonly fasteningId: string; readonly fastened: boolean };
+  readonly closes?: readonly { readonly exit: string; readonly above: number }[];
+  readonly level: number;
+  readonly phase: number;
+}
+
+/** Keep static water facts and derive the current depth of each moving body. */
+export function withWaterBodies(
+  elements: WorldElements,
+  waters: readonly WaterBody[],
+): WorldElements {
+  const water = new Map(elements.water);
+  for (const body of waters) {
+    if (body.level === 0) water.delete(body.spaceId);
+    else water.set(body.spaceId, body.level >= body.deepAt ? "deep" : "shallow");
+  }
+  return { ...elements, waters, water: [...water] };
+}
+
 /** Compiled at genesis. Only the changing readings travel in interval events. */
 export interface WorldElements extends Elements {
+  readonly waters?: readonly WaterBody[];
+  readonly masses?: readonly (readonly [string, number])[];
   readonly integratedAt: bigint;
   readonly intervalMs: bigint;
   readonly fire: boolean;

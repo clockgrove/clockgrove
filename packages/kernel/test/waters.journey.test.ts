@@ -1,0 +1,151 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: The mill sluice floats a movable board, soaks a sack and closes both faces of the stair at the same marks through waits and replay.
+
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { createWorldState, reduceWorldEvent, type WorldState } from "@clockgrove/domain";
+import { expect, it } from "vitest";
+import {
+  decideVisitorMobility,
+  elementScene,
+  emptyVisitorSenses,
+  initialWorldElements,
+  passageHeld,
+} from "../src/index.js";
+import { afterFastening, decideFastening } from "../src/visitor/families/fastening.js";
+import { environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
+
+it("opens the mill sluice and crosses three marks", async () => {
+  const base = await environmentWorld({
+    ...GOLDEN_SPEC,
+    actors: [
+      ["board", null],
+      ["sack", null],
+    ],
+    phases: [["day", 0, "bright"]],
+    segments: [[24000, 0, "mild"]],
+  });
+  const policy = base.template.pack.pack.policy;
+  const entities = base.state.entities.map(({ needs: _, ...e }) => ({
+    ...e,
+    containment: { kind: "object" as const, capacity: 2 },
+  }));
+  const board = decodeOpaqueId("board", "ObjectId");
+  const spaceId = decodeOpaqueId("zone", "SpaceId");
+  const personaId = decodeOpaqueId("friend", "WorldPersonaId");
+  const visitor = {
+    spaceId,
+    personaId,
+    presentPersonas: [personaId],
+    roles: [],
+    senses: emptyVisitorSenses,
+  };
+  const named = (id: string) => ({ id, name: id, description: id });
+  const spaces = [
+    { ...named(spaceId), exits: [{ name: "up", to: "loft" }] },
+    { ...named("loft"), exits: [{ name: "down", to: spaceId }] },
+  ];
+  const map = {
+    spaces,
+    entrySpaceId: spaceId,
+    entities: [named(board), named("sack")],
+    spaceDefinitions: spaces.map(({ id }) => ({ id, version: 1, parent: null })),
+    fastenings: [
+      { id: "sluice", kind: "latch", on: { spaceId, exit: "up" }, withstands: 5, fastened: true },
+    ],
+    mobility: {
+      bindings: [
+        {
+          policyId: "carry",
+          policyVersion: "1",
+          scopeType: "world",
+          scopeId: base.state.worldId,
+          rules: { pickup: "allow", drop: "allow", moveWithinSpace: "allow" },
+        },
+      ],
+      acceptsGifts: [],
+      archetypes: [{ id: entities[0]!.archetypeId, mobility: "world" }],
+    },
+  } as const;
+  const gauge = {
+    levels: ["Dry.", "Ankle deep.", "Knee deep.", "Over the stair."],
+    deepAt: 3,
+    phase: 0,
+    level: 0,
+    every: 1,
+  };
+  const elements = initialWorldElements(
+    {
+      entities: map.entities,
+      elementClasses: [
+        { material: "pine", class: "wood" },
+        { material: "linen", class: "cloth" },
+      ],
+      facts: [
+        { subject: "board", fact: "material", value: "pine", status: "confirmed" },
+        { subject: "sack", fact: "material", value: "linen", status: "confirmed" },
+        { subject: "board", fact: "mass", value: 100, status: "confirmed" },
+        { subject: "sack", fact: "mass", value: 101, status: "confirmed" },
+      ],
+    },
+    0n,
+    policy.decisionIntervalMs,
+    [
+      {
+        ...gauge,
+        spaceId,
+        driver: { fasteningId: "sluice", fastened: true },
+        closes: [{ exit: "up", above: 2 }],
+      },
+      { ...gauge, spaceId: "pond", driver: "rise", every: 2 },
+      { ...gauge, spaceId: "well", driver: "fall", level: 2 },
+      { ...gauge, spaceId: "ditch", driver: "rain", level: 1 },
+    ],
+  )!;
+  const dry = createWorldState({ ...base.state, entities, elements });
+  const open = decideFastening(map, { state: dry, possessions: [] }, visitor, {
+    kind: "unfasten",
+    target: "up",
+  });
+  if (!open.ok || !open.change) throw new Error("sluice did not open");
+  const start = { ...base, state: afterFastening(dry, open.change), schedules: [] };
+  const held = (s: WorldState) => [
+    passageHeld(map, s, spaceId, "up"),
+    passageHeld(map, s, "loft", "down"),
+  ];
+  const height = (s: WorldState) => elementScene(s, policy).where.get(board)?.floatingAt;
+  const full = runChain(start, "wait", 3000n);
+  expect(
+    full.events.flatMap((e) => (e.type === "elements.changed" ? [e.payload.levels] : [])),
+  ).toEqual([
+    [1, 0, 1, 0],
+    [2, 1, 0, 0],
+    [3, 1, 0, 0],
+  ]);
+  const first = runChain(start, "one", 1000n).world;
+  const second = runChain(first, "two", 2000n).world;
+  const third = runChain(second, "three", 3000n).world;
+  expect([first, second, third].map((w) => height(w.state))).toEqual([1, 2, 3]);
+  expect(held(second.state)).toEqual([false, false]);
+  expect(held(third.state)).toEqual([true, true]);
+  expect(third.state.elements?.things.sack?.wetness).toBe("soaked");
+  expect(third.state.elements).toEqual(full.world.state.elements);
+  expect(full.events.reduce(reduceWorldEvent, start.state)).toEqual(full.world.state);
+  expect(runChain(start, "bounded", 3000n, 8, 2).world.state).toEqual(full.world.state);
+  const loaded = createWorldState({
+    ...third.state,
+    entities: entities.map((e) =>
+      e.objectId === board ? e : { ...e, containment: { ...e.containment, containerId: board } },
+    ),
+  });
+  expect(height(loaded)).toBeUndefined();
+  const picked = decideVisitorMobility(map, { state: third.state, possessions: [] }, visitor, {
+    kind: "pickup",
+    objectId: board,
+  });
+  if (!picked.ok) throw new Error(picked.code);
+  expect(height(picked.state)).toBeUndefined();
+  const dropped = decideVisitorMobility(map, picked, visitor, { kind: "drop", objectId: board });
+  if (!dropped.ok) throw new Error(dropped.code);
+  expect(height(dropped.state)).toBe(3);
+});
