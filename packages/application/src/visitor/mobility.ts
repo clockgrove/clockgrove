@@ -86,6 +86,7 @@ export function publicVisitorInventory(
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
 export interface MobilityPayload extends RecordedActs {
+  readonly prior?: readonly unknown[];
   readonly damage?: readonly unknown[];
   readonly action: MobilityAction;
   /** The character that did it because the visitor asked; absent, the visitor did. */
@@ -185,10 +186,10 @@ export function movePossessions(
   if (settled && !settled.ok) return { ...settled, evidence };
   const effects = settled?.effects;
   const next = createWorldState({ ...(settled ?? result).state, revision: state.revision + 1n });
-  // A drop must still have its subject when witnesses see it returned. Replay the
-  // physical consequences on the first break or fall, after the move itself.
   const notices = effects ? damageNotices(policy, state, next, effects.changes) : [];
-  if (effects && notices.length) notices[0] = { ...notices[0]!, cascade: recordedDamage(effects) };
+  const broken =
+    resolved.kind === "drop" &&
+    notices.find(({ change }) => change.objectId === resolved.objectId && change.to === "broken");
   const giver = { kind: "persona", personaId } as const;
   const passes = giftPasses(state, behavior.policy, giver, resolved);
   return {
@@ -205,8 +206,8 @@ export function movePossessions(
     ),
     payload: {
       action: resolved,
-      ...(!notices.length &&
-        effects &&
+      ...(broken && { prior: broken.prior }),
+      ...(effects &&
         (effects.changes.length || settled?.state.structure !== state.structure) && {
           damage: recordedDamage(effects),
         }),

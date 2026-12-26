@@ -55,7 +55,7 @@ export function applyDamage(before: WorldState, state: WorldState, record: reado
 }
 
 /** A broken target has already gone when the journal reaches its sound. */
-export function beforeDamage(state: WorldState, notice: DamageNotice) {
+export function beforeDamage(state: WorldState, notice: Pick<DamageNotice, "prior">) {
   const prior = decodeCanonicalNode(notice.prior) as WorldEntity;
   return { ...state, entities: withEntities(state.entities, [[prior.objectId, prior]]) };
 }
