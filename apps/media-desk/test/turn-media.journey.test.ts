@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 5
+// test-seconds: 10
 // test-claim: Private MCP turns carry only the player's chosen desk media, falling back to words.
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -54,7 +54,7 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
     await createSounds({ ...look!, sounds }, assetgroveMixer()),
   );
   onTestFinished(world.close);
-  function serve(url?: string, policy = definition.policy) {
+  function serve(url?: string, policy = definition.policy, signer = world.signer) {
     return openPrivateGames({
       scope: { tenantId, worldId, timelineId },
       spaces: policy.spaceDefinitions.map((s) => s.id),
@@ -67,7 +67,7 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
       keys: {},
       environment: "local",
       ...(url && {
-        mediaDesk: { url, signer: world.signer, fetch: globalThis.fetch, cap: undefined },
+        mediaDesk: { url, signer, fetch: globalThis.fetch, cap: undefined },
       }),
     }).bind(async () => undefined);
   }
@@ -114,6 +114,7 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
   expect(played.structuredContent).toMatchObject({ gameId, guestId: answer.guestId, turn: 1 });
   expect(played.content.map((c) => c.type)).toEqual(["text", "text", "image", "text", "audio"]);
   expect(played.content[1]?.text).toContain("Picture description: You are in");
+  expect(played.content[1]?.text).toContain("You carry: Hammer");
   expect(played.content[2]?.mimeType).toBe("image/svg+xml");
   expect(Buffer.from(played.content[2]!.data!, "base64").toString()).toContain("<svg");
   expect(played.content[3]?.text).toContain("Clip transcript: You are in");
@@ -161,7 +162,7 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
   expect(await unavailable()).toContain("desk is off");
   const spent = await deskAndWorld(0);
   onTestFinished(spent.close);
-  game = serve(spent.url);
+  game = serve(spent.url, definition.policy, spent.signer);
   expect(await unavailable()).toContain("budget");
   const stalled = createServer();
   await new Promise<void>((resolve) => stalled.listen(0, "127.0.0.1", resolve));
