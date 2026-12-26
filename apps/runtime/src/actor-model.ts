@@ -35,8 +35,10 @@ import {
   claimOn,
   compareUtf16,
   cropSpent,
+  HANDS,
   hasSay,
   isBuiltInKind,
+  isTradeAmount,
   ownerId,
   ownerOf,
   owns,
@@ -46,6 +48,7 @@ import {
   plotsHeldBy,
   sha256Hex,
   TRADE_PAYLOAD_SCHEMAS,
+  type TradeSide,
   type WorldBehaviorPolicy,
   type WorldState,
 } from "@clockgrove/domain";
@@ -469,7 +472,13 @@ function listScene(
   /** What a thing holds, as this actor could know it: its own to the unit, others' at a glance. */
   const holding = (objectId: LivingScene["entities"][number]["objectId"]) => {
     const entity = held.get(objectId);
-    if (entity?.resource === undefined) return "";
+    if (entity?.resource === undefined) {
+      // Whoever has a thing in hand may offer it whole, or be asked for it.
+      const holder = entity?.heldBy;
+      if (holder === undefined) return "";
+      const own = holder.kind === "character" && holder.objectId === focus.actorId;
+      return own ? ", in your hands (offerable)" : `, held by ${ownerId(holder)}`;
+    }
     const { kind, quantity } = entity.resource;
     const unit = amountKind(focus.policy ?? {}, kind);
     if (isBuiltInKind(kind)) return `, holds ${quantity} ${kind} (offerable)`;
@@ -510,10 +519,12 @@ function listScene(
   // Decision (issue 354): the omission note is at most 64 bytes, kept inside the digest bound.
   const room = SCENE_DIGEST_OCTETS - 64;
   // The open offers made to this actor, which only its own trade.accept or trade.decline answers.
+  const side = (goods: TradeSide) =>
+    isTradeAmount(goods) ? `${goods.quantity} ${goods.kind}` : `the whole of ${goods.objectId}`;
   for (const offer of state.trades ?? []) {
     if (focus.actorId === undefined || !("toActorId" in offer) || offer.toActorId !== focus.actorId)
       continue;
-    const line = `\nOffer ${offer.tradeId} to you: ${offer.give.quantity} ${offer.give.kind} for ${offer.want.quantity} ${offer.want.kind} from your ${offer.want.objectId}.`;
+    const line = `\nOffer ${offer.tradeId} to you: ${side(offer.give)} for ${side(offer.want)}${isTradeAmount(offer.want) ? ` from your ${offer.want.objectId}` : ""}.`;
     if (octets(digest) + octets(line) > room) break;
     digest += line;
   }
@@ -604,6 +615,11 @@ function commandFieldHint(type: string): string {
   if (type === "object.allow")
     return '"actorId":<your own id>,"objectId":<a thing of yours>,"to":<{"kind":"character","objectId":<their id>} or {"kind":"persona","personaId":<their id>}>,"allowed":<true or false>';
   if (type === "social.wait") return "";
+  if (type === "trade.offer") {
+    const goods =
+      '<{"objectId","kind","quantity"} for some of what it holds, or {"objectId"} for a whole thing>';
+    return `"tradeId":<a new id>,"actorId":<your own id>,"give":${goods},"receiveObjectId":<a store of yours, or "${HANDS}" to take it by hand>,"toActorId":<who you offer it to>,"want":${goods}`;
+  }
   if (type === "plot.grant")
     return `"plotId":<your plot id>,"actorId":<your own id>,"granteeActorId":<helper actor id>,"uses":[<any of ${PLOT_USES.join(", ")}; none revokes>]`;
   if (type === "social.lead" || type === "social.invite")
@@ -614,9 +630,9 @@ function commandFieldHint(type: string): string {
     return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>,"placeId":<place object id; only with is-at>,"topic":<instruction topic>,"learningGoal":<learning goal>,"evidence":[<source event id>]`;
   if (type === "social.tell")
     return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>,"placeId":<place object id; only with is-at>`;
+  const { "trade.offer": _offer, ...contained } = CONTAINMENT_PAYLOAD_SCHEMAS;
   const schemas: Readonly<Record<string, z.ZodReadonly<z.ZodObject>>> = {
-    ...CONTAINMENT_PAYLOAD_SCHEMAS,
-    "trade.offer": TRADE_PAYLOAD_SCHEMAS["trade.offer"].unwrap().options[0].readonly(),
+    ...contained,
     "trade.accept": TRADE_PAYLOAD_SCHEMAS["trade.accept"],
     "trade.decline": TRADE_PAYLOAD_SCHEMAS["trade.decline"],
     "trade.withdraw": TRADE_PAYLOAD_SCHEMAS["trade.withdraw"],

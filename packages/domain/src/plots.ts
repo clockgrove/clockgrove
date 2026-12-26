@@ -2,7 +2,6 @@
 
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import { z } from "zod";
-import { isBuiltInKind } from "./amounts.js";
 import {
   type ClaimLapsedPayload,
   type ClaimTerm,
@@ -485,9 +484,9 @@ export function plotsHeldBy(
 }
 
 /**
- * The sections of `state` after the claim on a plot ends: nobody holds it or helps on it, every
- * open offer of a visitor's that needs its can or basket is gone, and under `restarts` its settled plant loses its food and grows
- * again from its first stage. The can, basket and seed store keep what they hold.
+ * The sections of `state` after the claim on a plot ends: nobody holds it or helps on it, and under
+ * `restarts` its settled plant loses its food and grows again from its first stage. The can, basket
+ * and seed store keep what they hold. An open offer that needed them lapses next (`trade.lapsed`).
  */
 export function endPlotClaim(
   state: WorldState,
@@ -516,18 +515,6 @@ export function endPlotClaim(
           }
         : entry,
     ),
-    ...(state.trades === undefined || holderPersonaId === undefined
-      ? {}
-      : {
-          // Food and water, whichever way they go, are the plot's; a declared kind is in their hands.
-          trades: state.trades.filter(
-            (offer) =>
-              !(
-                ("personaId" in offer && offer.personaId === holderPersonaId) ||
-                ("toPersonaId" in offer && offer.toPersonaId === holderPersonaId)
-              ) || !(isBuiltInKind(offer.give.kind) || isBuiltInKind(offer.want.kind)),
-          ),
-        }),
   };
   if (standing === "stays") return next;
   const ecology = state.ecology;

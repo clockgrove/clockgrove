@@ -263,7 +263,7 @@ BEGIN
     FROM jsonb_array_elements(p_document->1) AS entry WHERE entry->>0 = 'header';
   SELECT entry->1 INTO v_state
     FROM jsonb_array_elements(v_header->1) AS entry WHERE entry->>0 = 'state';
-  FOREACH v_section IN ARRAY ARRAY['processes', 'promises', 'claims', 'orders'] LOOP
+  FOREACH v_section IN ARRAY ARRAY['processes', 'promises', 'claims', 'orders', 'trades'] LOOP
     v_field := CASE WHEN v_section IN ('processes', 'orders') THEN 'nextAt' ELSE 'deadline' END;
     SELECT entry->1 INTO v_processes
       FROM jsonb_array_elements(v_state->1) AS entry WHERE entry->>0 = v_section;

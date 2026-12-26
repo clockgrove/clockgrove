@@ -1,8 +1,10 @@
 import {
   amountKind,
   isBuiltInKind,
+  isTradeAmount,
   isVisitorTradeOffer,
   parseVisitorTradeFact,
+  type TradeSide,
   visitorTradeHolder,
 } from "@clockgrove/domain";
 import {
@@ -10,16 +12,17 @@ import {
   decideVisitorTrade,
   heldAmounts,
   resolveVisitorParty,
+  resolveVisitorSource,
   type VisitorTradeAction,
   visitorGoods,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
-import { recordAmounts, recordFact, replayFact } from "../facts.js";
+import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { handsMap } from "../mobility.js";
 import { offer } from "../offers.js";
-import { decodeAction, holdsOnly, joined } from "../reading.js";
+import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -47,18 +50,18 @@ function tradeField(field: string, value: unknown): boolean {
 }
 
 /**
- * Judges a trade by the plot, hands and roles of the visitor whose act it is, naming a grower by the
- * handle they know it by.
+ * Judges a trade by the plot, hands and roles of the visitor whose act it is, naming a grower or a
+ * thing by the handle they know it by.
  */
 function decideTrade(act: VisitorAct, action: VisitorTradeAction) {
   const { personaId, spaceId, current, state } = act;
   const visitor = {
     personaId,
     spaceId,
-    current,
     policy: handsMap(act.installed),
     roles: act.request.authorityDecision.inputs.roles,
     partyOf: (operand: string) => resolveVisitorParty(act.policy, current, act, operand),
+    thingOf: (operand: string) => resolveVisitorSource(act.policy, current, act, operand),
   };
   return decideVisitorTrade(act.behavior.policy, state, visitor, action);
 }
@@ -68,12 +71,14 @@ export const tradesFamily: VisitorFamily<"trades"> = {
   commands: [VISITOR_COMMONS],
   events: [VISITOR_COMMONS],
   decode({ payload }) {
-    if (!holdsOnly(payload, "action")) return undefined;
-    const commons = decodeAction<VisitorTradeAction>(
-      TRADE_ACTION_FIELDS,
-      payload.action,
-      tradeField,
+    if (!holdsOnly(payload, "action") || !isRecord(payload.action)) return undefined;
+    const { action } = payload;
+    // A side with no quantity is a whole thing.
+    const offered = TRADE_ACTION_FIELDS["trade-offer"].filter(
+      (field) => !field.endsWith("Quantity") || Object.hasOwn(action, field),
     );
+    const fields = { ...TRADE_ACTION_FIELDS, "trade-offer": offered };
+    const commons = decodeAction<VisitorTradeAction>(fields, action, tradeField);
     return commons && joined({ commons });
   },
   offers({ act, behavior, state, things, people, personaId }) {
@@ -100,11 +105,29 @@ export const tradesFamily: VisitorFamily<"trades"> = {
       ]),
     ];
     const held = (kind: string) => {
-      if (declared(kind)) return heldAmounts(act.current, personaId, kind)[0]?.resource?.quantity;
-      const holder = visitorTradeHolder(behavior, state, personaId, kind);
-      return state.entities.find(({ objectId }) => objectId === holder?.objectId)?.resource
-        ?.quantity;
+      const plot = visitorTradeHolder(behavior, state, personaId, kind);
+      const store = plot && state.entities.find(({ objectId }) => objectId === plot.objectId);
+      return (store ?? heldAmounts(act.current, personaId, kind)[0])?.resource?.quantity;
     };
+    const given = (kind: string, most: number) =>
+      ({ kind: "amount", says: `how much ${unitsOf(kind)} they offer to give`, most }) as const;
+    // What is asked for is bounded by no rule but being a whole number.
+    const asked = (kind: string) =>
+      ({
+        kind: "amount",
+        says: `how much ${unitsOf(kind)} they ask for`,
+        most: Number.MAX_SAFE_INTEGER,
+      }) as const;
+    const nameOf = (id: string) =>
+      names.get(id) ?? things.find(({ objectId }) => objectId === id)?.name;
+    /** Whole things in someone's hands that this visitor can name, beside the amounts they have. */
+    const wholes = (who: string) =>
+      act.current.possessions.flatMap(({ objectId, holder }) => {
+        const name = nameOf(objectId);
+        const theirs = (holder.kind === "persona" ? holder.personaId : holder.objectId) === who;
+        const kind = state.entities.find((entity) => entity.objectId === objectId)?.resource?.kind;
+        return theirs && name !== undefined && !declared(kind) ? [{ objectId, name }] : [];
+      });
     const partners = [...things.filter(({ entity }) => entity.needs), ...people];
     return [
       ...partners.flatMap(({ id, name }) =>
@@ -132,29 +155,57 @@ export const tradesFamily: VisitorFamily<"trades"> = {
                   { action: some },
                   {
                     ...(!whole && {
-                      giveQuantity: {
-                        kind: "amount",
-                        says: `how much ${unitsOf(give)} they offer to give`,
-                        most,
-                      },
+                      giveQuantity: given(give, most),
                     }),
-                    // What is asked for is bounded by no rule but being a whole number.
-                    wantQuantity: {
-                      kind: "amount",
-                      says: `how much ${unitsOf(want)} they ask for`,
-                      most: Number.MAX_SAFE_INTEGER,
-                    },
+                    wantQuantity: asked(want),
                   },
                 ),
               ];
             });
         }),
       ),
+      // A thing of either's for a thing or an amount of the other's.
+      ...partners.flatMap(({ id, name }) => {
+        const [mine, theirs] = [wholes(personaId), wholes(id)];
+        const says = (give: string, want: string) => `offer ${name} ${give} for ${want}`;
+        const swaps = mine.flatMap((give) => [
+          ...theirs.map((want) => ({
+            some: {
+              kind: "trade-offer",
+              to: id,
+              give: give.objectId,
+              want: want.objectId,
+            } as const,
+            asks: {},
+            says: says(give.name, want.name),
+          })),
+          ...goodsOf(id).map((want) => ({
+            some: { kind: "trade-offer", to: id, give: give.objectId, want } as const,
+            asks: { wantQuantity: asked(want) },
+            says: says(give.name, `some ${unitsOf(want)}`),
+          })),
+        ]);
+        const bought = theirs.flatMap((want) =>
+          goodsOf(personaId).map((give) => ({
+            some: { kind: "trade-offer", to: id, give, want: want.objectId } as const,
+            asks: { giveQuantity: given(give, held(give) ?? 1) },
+            says: says(`some of your ${unitsOf(give)}`, want.name),
+          })),
+        );
+        return [...swaps, ...bought].flatMap(({ some, asks, says }) => {
+          const least = Object.fromEntries(Object.keys(asks).map((field) => [field, 1]));
+          return decideTrade(act, { ...some, ...least }).ok
+            ? [offer(some, says, VISITOR_COMMONS, { action: some }, asks)]
+            : [];
+        });
+      }),
       ...state.trades.flatMap((trade) => {
         const { tradeId, give, want } = trade;
-        const goods = [give, want]
-          .map(({ kind, quantity }) => `${quantity} ${unitsOf(kind, quantity)}`)
-          .join(" for ");
+        const said = (side: TradeSide) =>
+          isTradeAmount(side)
+            ? `${side.quantity} ${unitsOf(side.kind, side.quantity)}`
+            : (nameOf(side.objectId) ?? "something you have not seen");
+        const goods = `${said(give)} for ${said(want)}`;
         const byVisitor = isVisitorTradeOffer(trade);
         if (byVisitor && trade.personaId === personaId)
           return open({ kind: "trade-withdraw", tradeId }, `withdraw your offer of ${goods}`);
@@ -174,17 +225,14 @@ export const tradesFamily: VisitorFamily<"trades"> = {
       action.kind === "trade-accept"
         ? world.trades?.find(({ tradeId }) => tradeId === action.tradeId)
         : undefined;
-    // Goods from someone's hands may be divided, which makes a thing: the world's things are counted.
-    if (open && !(isBuiltInKind(open.give.kind) && isBuiltInKind(open.want.kind))) return undefined;
+    // Goods from someone's hands may be divided, which makes a thing, and go with all in them: the
+    // world is read whole.
+    const poured = (side: TradeSide) => isTradeAmount(side) && isBuiltInKind(side.kind);
+    if (open && !(poured(open.give) && poured(open.want))) return undefined;
     return visitorGoods(behavior, world, personaId, action);
   },
-  // Trade actions need no commons policy or role: any joined visitor may trade a plot's goods.
-  run(act, { commons }) {
-    const decision = decideTrade(act, commons);
-    return decision.ok && "hands" in decision
-      ? recordAmounts(act, decision)
-      : recordFact(act, decision);
-  },
+  // Trade actions need no commons policy or role: any joined visitor may trade what they have.
+  run: (act, { commons }) => recordFact(act, decideTrade(act, commons)),
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
       replayFact(state, payload, parseVisitorTradeFact, applyVisitorTradeFact),

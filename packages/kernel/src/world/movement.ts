@@ -333,8 +333,12 @@ export function registerMovementChecks(
             return `state.${key}`;
         const released = new Map<string, Set<string>>();
         for (const event of events) {
-          if (event.type === "resource.transferred") {
-            for (const id of [event.payload.fromObjectId, event.payload.toObjectId]) {
+          // What a resident's work pours, by itself or within a trade it settled.
+          for (const poured of event.type === "trade.settled"
+            ? (event.payload.moves?.changes ?? [])
+            : [event]) {
+            if (poured.type !== "resource.transferred") continue;
+            for (const id of [poured.payload.fromObjectId, poured.payload.toObjectId]) {
               const set = released.get(id) ?? new Set<string>();
               set.add("resource");
               released.set(id, set);

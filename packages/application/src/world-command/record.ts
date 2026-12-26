@@ -30,6 +30,7 @@ import {
 import { encodePartitionState, scheduleChanges } from "../partition-state.js";
 import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
+import { followed } from "../visitor/causing.js";
 import { VISITOR_MOBILITY } from "../visitor/events.js";
 import type { Movement, PutDown } from "../visitor/mobility.js";
 import { recordsFacts, recordVisitorFacts } from "../visitor/registered.js";
@@ -75,6 +76,8 @@ export interface ControlRecord {
   readonly settlement?: Omit<Settlement, "firstEventIndex">;
   /** World events the act caused, such as a death. */
   readonly lifecycle?: readonly WorldSemanticEvent[];
+  /** The world's events that follow from the state it left, such as the end of an offer it undid. */
+  readonly following?: (after: WorldState) => readonly WorldSemanticEvent[];
   /** The state the act left, when more than `movement` changed the world. */
   readonly changed?: WorldState;
   /** The schedules the act left, when it ended some. */
@@ -151,16 +154,6 @@ export function appendControl(
       for (const bearer of event.payload.bearers)
         if (bearer.kind === "persona") jointPersonas.add(bearer.personaId);
   }
-  // The public receipt must not reveal how many other visitors heard the act.
-  const eventCount = events.length;
-  const dispatches = lifecycle.length ? worldReactionDispatches(request, events) : undefined;
-  const sensory =
-    settlement && settleVisitorSenses({ ...settlement, firstEventIndex: offset + eventCount });
-  if (sensory) {
-    if (!sensory.ok) return refused(sensory);
-    for (const draft of sensory.events) events.push({ ...envelope, ...draft });
-  }
-  verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   // The events say what became of the visitor and what they changed, live as in a replay. What the act
   // used up was let go and is gone from the state it made, so nothing holds it there.
   const recorded = (state: WorldState) => {
@@ -171,7 +164,22 @@ export function appendControl(
       .filter((_, index) => index >= letGo.length || things.has(letGo[index]!))
       .reduce(recordVisitorFacts, state);
   };
-  const made = changed ?? movement?.next;
+  let made = changed ?? movement?.next;
+  const following = made ? (record.following?.(recorded(made)) ?? []) : [];
+  for (const event of following)
+    events.push(draftOf(request, event.attribution, event, offset + events.length, following));
+  if (made && following.length > 0) made = followed(made, following);
+  // The public receipt must not reveal how many other visitors heard the act.
+  const eventCount = events.length;
+  const dispatches =
+    lifecycle.length + following.length ? worldReactionDispatches(request, events) : undefined;
+  const sensory =
+    settlement && settleVisitorSenses({ ...settlement, firstEventIndex: offset + eventCount });
+  if (sensory) {
+    if (!sensory.ok) return refused(sensory);
+    for (const draft of sensory.events) events.push({ ...envelope, ...draft });
+  }
+  verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   const next = made && recorded(made);
   const mobility = (movement ?? hands ?? putDown)?.evidence;
   const live = next

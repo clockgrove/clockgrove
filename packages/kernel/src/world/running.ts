@@ -126,6 +126,7 @@ import {
 } from "./continuous.js";
 import { handlerTypes, REPEATABLE_MOVING_TYPES, spentBy } from "./events.js";
 import { executing, needRoom, thingsInWorld } from "./executing.js";
+import { tradesEnding } from "./held-trades.js";
 import type {
   ContainmentKernelInput,
   WorldContext,
@@ -538,6 +539,33 @@ export function runWorld(
     }
     return true;
   }
+  /** The state whose open offers were last found to have their goods. */
+  let keptTrades: WorldState | undefined;
+  /** Whether an open offer ends now: a side of it can no longer be delivered, or its time is up. */
+  function tradesEnd(): boolean {
+    const { trades, entities, plots } = current();
+    if (
+      !trades?.length ||
+      (keptTrades?.trades === trades &&
+        keptTrades.entities === entities &&
+        keptTrades.plots === plots)
+    )
+      return false;
+    if (tradesEnding(policy, current()).length > 0) return true;
+    keptTrades = current();
+    return false;
+  }
+  /** Ends the offers whose time is up by `at`, and those whose goods are lost. */
+  function fireTrades(at: SimTimeMs): boolean {
+    for (const lapsed of tradesEnding(policy, current(), at)) {
+      if (context.eventCount() + 1 > payload.maxEvents) {
+        if (context.eventCount() === 0) invalid("payload.maxEvents");
+        return false;
+      }
+      emit(event("trade.lapsed", at, lapsed));
+    }
+    return true;
+  }
   function fireProcesses(at: SimTimeMs): boolean {
     const due = processesAt(at);
     if (due.length === 0) return true;
@@ -597,7 +625,9 @@ export function runWorld(
         }),
         attribution: processAttribution,
       });
-      if (nested.ok) for (const inner of nested.result.events) emit(inner);
+      // An offer it left without its goods ends at the next step, within the budget.
+      if (nested.ok)
+        for (const inner of nested.result.events) if (inner.type !== "trade.lapsed") emit(inner);
     }
     return true;
   }
@@ -2148,6 +2178,10 @@ export function runWorld(
     shelterChanged = false;
     let engine = run;
     while (true) {
+      if (tradesEnd() && !fireTrades(current().simulationTime)) {
+        complete = false;
+        break;
+      }
       // One engine call over the real queue; decisions a threshold brings forward are single
       // upserts, after which the same saved system states are drained again.
       const lifeTime =
@@ -2168,9 +2202,13 @@ export function runWorld(
             : earliest,
         undefined,
       );
-      // Promises expire and untended claims lapse at their own deadlines.
+      // Promises expire, and untended claims and unanswered offers lapse, at their own deadlines.
       let deadlineTime: SimTimeMs | undefined;
-      for (const { deadline } of [...(current().promises ?? []), ...(current().claims ?? [])])
+      for (const { deadline } of [
+        ...(current().promises ?? []),
+        ...(current().claims ?? []),
+        ...(current().trades ?? []),
+      ])
         if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
           deadlineTime = deadline;
       const orderTime = nextOrder(current(), target)?.nextAt;
@@ -2290,8 +2328,13 @@ export function runWorld(
           restartAt = group.time;
           break;
         }
-        // An arrival, or an entry whose dwell falls due within this drain, restarts the drain here.
-        if (arrivedActors.length > 0 || (armedDue !== undefined && armedDue <= drain.time)) {
+        // An arrival, an offer that lost its goods, or an entry whose dwell falls due within this
+        // drain, restarts the drain here.
+        if (
+          arrivedActors.length > 0 ||
+          tradesEnd() ||
+          (armedDue !== undefined && armedDue <= drain.time)
+        ) {
           restartAt = group.time;
           break;
         }
@@ -2329,7 +2372,7 @@ export function runWorld(
           const held = current().claims;
           const fired =
             goingTime === deadlineTime
-              ? firePromises(goingTime) && fireClaims(goingTime)
+              ? firePromises(goingTime) && fireClaims(goingTime) && fireTrades(goingTime)
               : fireOrders(goingTime);
           if (current().claims !== held) {
             // A crop may have restarted: its growth, and what others chose of its food, changed.

@@ -528,10 +528,11 @@ it("reads no room of someone an act only names", () => {
   };
   const { events } = kept(change, "trade.offer", offer);
   const { actorId: _actor, ...payload } = events[0]!.payload as { actorId?: string };
-  const state = { trades: [{ ...payload, ...corwin }] };
+  const stands = { deadline: born.simulationTime + HOUR };
+  const state = { trades: [{ ...payload, ...corwin, ...stands }] };
   kept({ ...change, state }, "trade.withdraw", { ...corwin, tradeId: "swap" });
   // Zeb's offer turned down, and one made to a visitor whose bed is in that room.
-  const zebs = { ...payload, actorId: "wick.zeb", toActorId: "wick.corwin" };
+  const zebs = { ...payload, actorId: "wick.zeb", toActorId: "wick.corwin", ...stands };
   const { events: no } = kept({ ...change, state: { trades: [zebs] } }, "trade.decline", {
     ...corwin,
     tradeId: "swap",
@@ -599,6 +600,7 @@ it("lives a resident's working morning on the rooms of those who decide, as the 
     receiveObjectId: "wick.can-green-1",
     toActorId,
     want: { kind: "water", objectId: mine, quantity },
+    deadline: born.simulationTime + 24n * HOUR,
   });
   const change = {
     // Zeb lives elsewhere, and is offered what he cannot take from there. Sorrel has no food.
@@ -834,10 +836,19 @@ it("lapses claims on the crops and rooms they are on, and ends a plot's helpers 
     give: goods("log", "stack"),
     receiveObjectId: "hands",
     want: goods("fence", "ball"),
+    deadline: born.simulationTime + 24n * HOUR,
+  };
+  const holds = (personaId: string) => ({ heldBy: { kind: "persona", personaId } });
+  const inHand: Record<string, object> = {
+    stack: holds("ada"),
+    ball: { ...holds("ben"), resource: { kind: "fence", quantity: 1 } },
   };
   const food = goods("food", "wick.basket-green-1");
   const change = {
-    things: (near: Things) => [...near, thing("stool", "lot-2")],
+    things: (near: Things) => [
+      ...near.map((made) => ({ ...made, ...inHand[made.objectId] }) as WorldEntity),
+      thing("stool", "lot-2"),
+    ],
     state: {
       ...visited(),
       claims: [
@@ -856,7 +867,14 @@ it("lapses claims on the crops and rooms they are on, and ends a plot's helpers 
         proposed: 0,
       },
       trades: [
-        { ...hands, tradeId: "a", want: food, toPersonaId: "ada", personaId: "ben" },
+        {
+          ...hands,
+          tradeId: "a",
+          give: hands.want,
+          want: food,
+          toPersonaId: "ada",
+          personaId: "ben",
+        },
         {
           tradeId: "b",
           actorId: "wick.corwin",
@@ -864,6 +882,7 @@ it("lapses claims on the crops and rooms they are on, and ends a plot's helpers 
           give: goods("water", can!),
           receiveObjectId: basket,
           want: food,
+          deadline: hands.deadline,
         },
         { ...hands, tradeId: "c" },
         { ...hands, tradeId: "d", give: food },
@@ -874,6 +893,9 @@ it("lapses claims on the crops and rooms they are on, and ends a plot's helpers 
   const step = { targetTime: deadline, maxInputs: 64, maxEvents: 4_096 };
   const { events, steps, access } = kept(change, "world.advance", step);
   expect(steps).toContainEqual(["materialized", 0]);
+  // Offers of the bed's food and water lapse with it, and both sides are named to be told.
+  const ended = events.flatMap(({ type, payload }) => (type === "trade.lapsed" ? [payload] : []));
+  expect(ended).toMatchObject(["a", "b", "d"].map((tradeId) => ({ tradeId, reason: "goods" })));
   const lapsed = events.filter(({ type }) => type === "claim.lapsed");
   expect(lapsed.map(({ payload }) => (payload as { standing: string }).standing)).toEqual([
     "restarts",

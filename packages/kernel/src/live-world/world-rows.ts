@@ -832,6 +832,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "plot.seeds-gathered",
   "trade.offered",
   "trade.settled",
+  "trade.lapsed",
   "trade.declined",
   "trade.withdrawn",
   "process.command-attempted",
@@ -958,6 +959,21 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
     crosses ? payload.portalId : undefined,
     isRecord(action) ? action.targetObjectId : undefined,
   ]);
+  // What a settlement moves by hand it names itself; everything else of an offer is in the header.
+  if (event.type === "trade.settled" && event.payload.moves !== undefined) {
+    const { changes, hands } = event.payload.moves;
+    return {
+      things: ids([
+        ...hands.map(({ objectId }) => objectId),
+        ...changes.flatMap(({ payload: moved }) =>
+          "fromObjectId" in moved
+            ? [moved.fromObjectId, "toObjectId" in moved && moved.toObjectId]
+            : [],
+        ),
+      ]),
+      referenced,
+    };
+  }
   // Whoever carries an order goes with all they hold too; a thing they put down is inside them.
   if (event.type.startsWith("order."))
     return {

@@ -482,6 +482,31 @@ export function perceiveWorldEvent(
       policy,
     );
   }
+  if (lapsed?.type === "trade.lapsed") {
+    // Nothing is seen of it: each resident who was party to the offer is told, wherever they are.
+    const { from, to } = lapsed.payload;
+    const told = [from, to].flatMap((one) => {
+      const body =
+        one.kind === "character" &&
+        state.entities.find((entity) => entity.objectId === one.objectId && entityIsActive(entity));
+      if (!body) return [];
+      const observer = {
+        observerId: body.objectId,
+        modality: "sound",
+        reasonCode: "direct-target",
+      } as const;
+      const { type } = lapsed;
+      const { eventId, commandId } = source;
+      const { spaceId } = body;
+      const at = { type, eventId, commandId, spaceId, observers: [observer] };
+      return [{ id: body.objectId, ...perceiveRecordedSpeech(state, at, policy) }];
+    });
+    told.sort((left, right) => compareText(left.id, right.id));
+    return {
+      perceptions: told.flatMap(({ perceptions: heard }) => heard),
+      episodes: told.flatMap(({ episodes }) => episodes),
+    };
+  }
   const input = perceptionInputOf(state, source, policy);
   const bearers = "kernelEvent" in source ? bearersOf(source.kernelEvent) : undefined;
   const [first] = done;
