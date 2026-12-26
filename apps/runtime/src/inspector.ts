@@ -487,8 +487,15 @@ export class PostgreSqlCausalInspector {
   async recordedWhy(
     input: CausalEntryInput,
     context: TrustedExecutionContext,
+    // Character research can carry an operator's grants but writes conversation evidence.
+    options?: { readonly includeOpening: true },
   ): Promise<RecordedWhy> {
-    const { why, opening } = await this.whyEvidence(input, context, this.branches, true);
+    const { why, opening } = await this.whyEvidence(
+      input,
+      context,
+      this.branches,
+      options?.includeOpening === true,
+    );
     if (opening) return { ...why, privacyClass: "operator_evidence", opening };
     const preview = input.counterfactualPreviewTimelineId;
     if (

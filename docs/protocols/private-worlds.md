@@ -97,6 +97,6 @@ no player journal sequence.
 
 Use that birth command or an opening event ID with Why. The receipt is the private birth's.
 The additional history requires `runtime:world-inspect` and `operator_evidence` alongside
-ordinary scene access. The causal inspector also accepts the source event ID. Flashback,
-visitor perceptions and guest reads begin at arrival. A visitor can ask a witness in Talk
+ordinary scene access. The causal inspector also accepts the source event ID. Character research gets only public Why for the birth, even when the speaker can inspect the opening.
+Flashback, visitor perceptions and guest reads begin at arrival. A visitor can ask a witness in Talk
 under that character's ordinary recall and disclosure policy.

@@ -5,7 +5,13 @@
 import { createHash } from "node:crypto";
 import { cp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { decodeCanonicalNode, decodeRecordedWhy, type OpeningCause } from "@clockgrove/contracts";
+import {
+  decodeBrowserScope,
+  decodeCanonicalNode,
+  decodeOpaqueId,
+  decodeRecordedWhy,
+  type OpeningCause,
+} from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import {
   packBuild,
@@ -15,8 +21,14 @@ import {
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import {
+  composeResearchInternalRead,
+  composeRuntime,
+  type RuntimeEnvironment,
+} from "../src/cloudflare-entry.js";
 import { poster } from "./guest-shared-world.js";
 import { growersModel, serving } from "./wickerfold-world.js";
+import { connectionString } from "./world-fixture.js";
 
 it("keeps the opening behind the witness and the owner's inspectors", async ({
   onTestFinished,
@@ -130,6 +142,38 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
           opening: page.opening,
         });
       }
+      const env = {
+        HYPERDRIVE: { connectionString: connectionString(fixture.environment) },
+        WORLD_AUTHORIZATION_DATABASE_URL: connectionString(
+          fixture.environment,
+          undefined,
+          "clockgrove_world_reader",
+        ),
+        PROVIDER_ENVIRONMENT: "local",
+      } as RuntimeEnvironment;
+      const { authentication } = composeRuntime(env);
+      const principalId = decodeOpaqueId(world.owner.principalId, "PrincipalId");
+      const member = await authentication.world.resolveWorld(
+        principalId,
+        decodeBrowserScope(scope),
+      );
+      expect(member?.grants).toContain("runtime:world-inspect");
+      expect(member?.privacyCeiling.allowedCategories).toContain("operator_evidence");
+      const research = await composeResearchInternalRead(env, authentication)(
+        {
+          scope,
+          principalId,
+          personaId: member!.personaId,
+          actorId: drink.actor!,
+          sessionId: "session-witness",
+          messageId: "message-why",
+        },
+        "why",
+        birth,
+      );
+      const evidence = JSON.parse(research.content[0]!.text);
+      expect(evidence).toMatchObject({ ...birth, privacyClass: "public_scene" });
+      expect(evidence).not.toHaveProperty("opening");
       for (const entry of [source, birth]) expect((await why(token, entry)).status).toBe(403);
       for (const tool of ["shared_look", "shared_wait"]) {
         const read = await call(tool, { token });
