@@ -1,5 +1,6 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { goneTo, validateWorldState, type WorldEntity, withContents } from "@clockgrove/domain";
+import { carrierDenial } from "../carriers.js";
 import { climbDenial, heldByCharacter, onLead, personName, staysInRoom } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
 import { passageHeld } from "../fastenings.js";
@@ -55,6 +56,16 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
     knows(objectId) ? personName(policy, objectId) : "What you lead";
   const borne = walkers.flatMap(cargo);
   if (policy.carrying && exit) {
+    const travel = carrierDenial(
+      policy,
+      state,
+      visitorBody,
+      inventory,
+      visitor.alongside ?? [],
+      action.spaceId,
+      exit.way,
+    );
+    if (travel) return refuse(travel.code, travel.reason);
     const denied = wayDenial(
       policy,
       state,
