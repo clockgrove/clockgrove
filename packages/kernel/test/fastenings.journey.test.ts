@@ -2,6 +2,13 @@
 // test-seconds: 1
 // test-claim: A parsed latch, keyed lid and barred passage obey the same sides, keys and brace resistance through successive acts.
 
+import {
+  createWorldState,
+  reduceWorldEvent,
+  type WorldEvent,
+  type WorldState,
+  withoutThing,
+} from "@clockgrove/domain";
 import { parseVisitorPolicy, VISITOR_POLICY_TYPE } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import {
@@ -10,8 +17,11 @@ import {
   type FasteningState,
   forceFastening,
   holdsFast,
+  passageHeld,
   thingFasteningHold,
 } from "../src/index.js";
+import { executeWorldKernel } from "../src/world.js";
+import { containmentFixture, containmentInput, fixturePayload } from "./containment.scenario.js";
 
 it("opens a latch from inside and a lid by key, then forces a braced bar from outside", () => {
   const named = (id: string) => ({ id, name: id, description: id });
@@ -77,4 +87,98 @@ it("opens a latch from inside and a lid by key, then forces a braced bar from ou
     fasteningId: "hatch",
     displaced: [chair],
   });
+});
+
+it("clears both faces when a brace is put away, fetched, lifted or retired and stays clear on return", async () => {
+  const base = await containmentFixture();
+  const { spatial, ...thing } = fixturePayload(base, "chair").object;
+  const spaceId = spatial.spaceId;
+  const chair = { objectId: "chair", spaceId, exit: "out" };
+  const other = { objectId: "bench", spaceId: "elsewhere", exit: "back" };
+  const world = createWorldState({
+    ...base.partition.state,
+    entities: ["ada", "ben", "chair"].map((objectId) => ({
+      ...thing,
+      ...spatial,
+      objectId,
+      ...(objectId !== "chair" && { conversationMode: "cognitive" }),
+    })),
+    fastenings: { latches: {}, braces: [chair, other] },
+  } as unknown as WorldState);
+  const room = (id: string, name: string, to: string) => ({
+    id,
+    name: id,
+    description: id,
+    exits: [{ name, to }],
+  });
+  const policy = { spaces: [room(spaceId, "out", "yard"), room("yard", "in", spaceId)] };
+  const held = (state: WorldState) => [
+    passageHeld(policy, state, spaceId, "out"),
+    passageHeld(policy, state, "yard", "in"),
+  ];
+  expect(held(world)).toEqual([true, true]);
+  const act = (state: WorldState, type: string) => {
+    const payload = type === "object.retire" ? { disposition: "discard" } : { containerId: "ada" };
+    const command = containmentInput(
+      { ...base, partition: { ...base.partition, state } },
+      type,
+      { schemaVersion: 1, objectId: "chair", ...payload },
+      type,
+    );
+    const result = executeWorldKernel(command, { mode: "test" });
+    if (!result.ok) throw new Error(result.error.path);
+    return result.result;
+  };
+  const put = act(world, "containment.put");
+  const stop = { spaceId, frameId: spatial.pose.frameId, takesMs: 1n };
+  const order = {
+    orderId: "errand",
+    personaId: "guest",
+    characterId: "ada",
+    carrierId: "ada",
+    task: { kind: "take", objectId: "chair" },
+    word: "return",
+    givenAt: world.simulationTime,
+    out: [stop],
+    back: [stop],
+    runners: [],
+    stage: "out",
+    reached: 1,
+    nextAt: world.simulationTime,
+    carried: [],
+    inside: [],
+  };
+  const reduce = (state: WorldState, type: string, payload: object) =>
+    reduceWorldEvent(state, { ...put.events[0], type, payload } as WorldEvent);
+  const fetched = reduce({ ...world, orders: [order] } as WorldState, "order.tried", {
+    orderId: "errand",
+    objectId: "ada",
+    spaceId,
+    targetId: "chair",
+    result: "done",
+    carrierId: "ada",
+    nextAt: world.simulationTime + 1n,
+    fetched: "chair",
+  });
+  const by = { kind: "character", objectId: "ada" };
+  const person = { kind: "character", objectId: "ben" };
+  const asked = reduce(world, "lift.asked", { objectId: "chair", people: 2, by, person });
+  expect(held(asked)).toEqual([true, true]);
+  const lifted = reduce(asked, "lift.answered", {
+    objectId: "chair",
+    person,
+    agreed: true,
+    others: [by],
+  });
+  for (const state of [
+    put.state,
+    act(put.state, "containment.remove").state,
+    fetched,
+    lifted,
+    act(world, "object.retire").state,
+    withoutThing(world, world.entities[2]!.objectId),
+  ]) {
+    expect(state.fastenings?.braces).toEqual([other]);
+    expect(held(state)).toEqual([false, false]);
+  }
 });

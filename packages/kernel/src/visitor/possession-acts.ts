@@ -1,6 +1,7 @@
 import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   borneBy,
+  bracesAfter,
   characterHolder,
   type Holder,
   isBorne,
@@ -314,7 +315,12 @@ function begin(
   }
 
   function accept(entities: readonly WorldEntity[], next: readonly Possession[]) {
-    return { ok: true, ...evidence, state: { ...state, entities }, possessions: next } as const;
+    return {
+      ok: true,
+      ...evidence,
+      state: bracesAfter(state, { ...state, entities }),
+      possessions: next,
+    } as const;
   }
   /** The answer with the acting thing's containment and holder changed and all else as it was. */
   function settled(

@@ -7,6 +7,7 @@ import {
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
+  bracesAfter,
   createWorldState,
   goneTo,
   type Holder,
@@ -360,8 +361,7 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
   });
   if (moved.size) throw new PartitionStateIntegrityError("malformed-document");
   return createWorldState({
-    ...state,
-    entities,
+    ...bracesAfter(state, { ...state, entities }),
     revision: state.revision + 1n,
     simulationTime: BigInt(event.simulationTime) as WorldState["simulationTime"],
   });
