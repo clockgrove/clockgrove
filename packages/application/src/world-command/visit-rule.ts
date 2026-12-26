@@ -41,6 +41,7 @@ export interface VisitSeeds {
   readonly things: string[];
   readonly personas: string[];
   timed?: true;
+  flames?: true;
 }
 
 /** Transform the preceding policy for the space where the act was decided. */

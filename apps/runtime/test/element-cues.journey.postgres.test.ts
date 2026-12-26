@@ -1,0 +1,43 @@
+// test-tier: 0
+// test-seconds: 10
+// test-claim: A living visitor sees and hears the fire in a flooded hall, but cannot smell without that sense.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { elementSource } from "../../../packages/simulator/test/fixtures/elements-game.js";
+import { writePack } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { PERSON, startPrivateWorld } from "./private-world-fixture.js";
+import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
+
+it("shows only the cues the joined visitor can sense in a flooded hall", async ({
+  onTestFinished,
+}) => {
+  const directory = await mkdtemp(join(tmpdir(), "element-cues-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  await writePack(
+    directory,
+    await elementSource(
+      [
+        ["desk", "material", "oak"],
+        ["desk", "heat", "burning", "sealed"],
+        ["hall", "water", "shallow"],
+        ["visitor", "senses", ["sight", "hearing", "touch"]],
+      ],
+      { fire: true },
+    ),
+  );
+  await runNativeWorldOwnerJourney(directory, async (town) => {
+    const { command, post } = await startPrivateWorld(town);
+    await command("visitor.join", {}, PERSON);
+    for (const pass of ["initial", "kept"]) {
+      const { body } = await post("visitors/look", {}, PERSON);
+      expect((body as { elementCues: string[] }).elementCues, pass).toEqual([
+        "firelight",
+        "crackling",
+        "floodwater",
+        "splashing",
+      ]);
+    }
+  });
+});
