@@ -103,12 +103,11 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
           opening: page.opening,
         });
       }
-      expect((await why(token, source)).ok).toBe(false);
-      expect((await why(token, birth)).status).toBe(200);
-      expect(await (await why(token, birth)).text()).not.toContain("opening");
+      for (const entry of [source, birth]) expect((await why(token, entry)).status).toBe(403);
       for (const tool of ["shared_look", "shared_wait"]) {
         const read = await call(tool, { token });
         expect(read.error).toBe(false);
+        if (tool === "shared_wait") expect(read.value.perceived).toEqual([]);
         expect(JSON.stringify(read.value)).not.toMatch(
           /opening:|resource.consumed|mirror-room.strike/u,
         );
@@ -118,7 +117,7 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
         personId: "mirror-room.witness",
         text: "Did you drink water?",
       });
-      expect(talk.error).toBe(false);
+      expect(talk.error, JSON.stringify(talk.value?.error)).toBe(false);
       expect(memories).toContainEqual(expect.stringMatching(/water/u));
     });
   });
