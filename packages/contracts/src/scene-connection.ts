@@ -11,6 +11,7 @@ import {
   decodeCallerAuthentication,
   decodeCallerKind,
 } from "./caller.js";
+import type { WaterReading } from "./cognitive-events.js";
 import { decodeOpaqueId, type ObjectId, type WorldPersonaId } from "./ids.js";
 import { PRIVACY_CATEGORIES, type PrivacyCategory } from "./privacy.js";
 import type { AudienceInclusionReason } from "./scene-interactions.js";
@@ -374,6 +375,7 @@ type PerceptionFrame<Time> = {
       readonly detailLevel: "full";
       readonly actorId?: string;
       readonly targetId?: string;
+      readonly waterLevels?: readonly WaterReading[];
       readonly speech?: {
         readonly kind: "say" | "emote" | "whisper";
         readonly speakerPersonaId: WorldPersonaId;

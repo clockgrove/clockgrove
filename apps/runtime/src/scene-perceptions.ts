@@ -1041,7 +1041,11 @@ export async function readScenePerceptions(
         dark: !!dark,
       }).get(observerId);
       if (!impression) continue;
-      const { modality, detailLevel, reasonCode, cues } = impression;
+      const { modality, detailLevel, reasonCode, cues, waterLevels } = impression;
+      const words = [
+        ...cues.map((cue) => elementDescriptions[cue]),
+        ...waterLevels.map((reading) => reading.description),
+      ].join(" ");
       await emit(event.partitionSequence, event, modality, {
         protocolVersion: 1,
         type: "perception",
@@ -1052,9 +1056,12 @@ export async function readScenePerceptions(
         resolverVersion: RESOLVER_VERSION,
         reasonCode,
         detailLevel,
+        ...(waterLevels.length && { waterLevels }),
         description:
           detailLevel === "full"
-            ? cues.map((cue) => elementDescriptions[cue]).join(" ")
+            ? words.length <= 4096
+              ? words
+              : "The water is at level " + waterLevels[0]!.level + "."
             : describePerception(visitors, {
                 type: event.type,
                 modality,
