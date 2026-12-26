@@ -142,6 +142,11 @@ nonblank, and extra fields are refused. Guests read the edition through the `gaz
 tool on the world's `/mcp` ([gazette protocol](../../../docs/protocols/gazette.md)).
 Without the field, the edition uses a plain default built from the world's name.
 
+## Notebook
+
+Set `notebook: true` to give each player a [notebook](../../../docs/protocols/notebook.md) that the world fills in
+with what they perceived and who told them what. Omitted or false, players have none.
+
 ## Act lengths and what rouses a player
 
 These matter in a world whose time moves with play

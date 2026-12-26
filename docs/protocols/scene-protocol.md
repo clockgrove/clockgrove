@@ -386,9 +386,9 @@ their authorized view. Controls lack projection revisions.
 Returning acknowledges a perception. Any exception (including `SceneCompatibilityError`) resumes
 replay after the previous acknowledgement on reconnect. `describeSpace()` reports request
 transmission. Native delivery uses the [persona feed](perception-feed.md). Loopback lacks personas.
-HTTP: [`readVisitorLook`, `readGuestPerceptions`](visitor-anchors.md).
+HTTP: [`readVisitorLook`, `readGuestPerceptions`](visitor-anchors.md), [`readNotebook`](notebook.md).
 
-[word-budget]: # (148)
+[word-budget]: # (149)
 
 ### Recovery and disconnect
 

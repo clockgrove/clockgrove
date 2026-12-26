@@ -1,7 +1,7 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { createWorldState, isCharacter, reduceWorldEvent } from "@clockgrove/domain";
 import { decideVisitorTending, TENDING_USES, type TendingUse } from "@clockgrove/kernel";
-import { heldBy, refused, settling, type VisitorAct } from "../act.js";
+import { answeredNo, heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { causedEvents } from "../causing.js";
 import { deedOfTending, perceivingUse } from "../deeds.js";
 import { VISITOR_USE } from "../events.js";
@@ -83,7 +83,7 @@ export const tendingFamily: VisitorFamily<"tending"> = {
     const found = findOperands(act, tending.toolId, tending.targetId);
     if (!found.ok) return refused(found);
     const settled = judge(act, { ...tending, toolId: found.first, targetId: found.other! });
-    if (!settled.ok) return refused(settled);
+    if (!settled.ok) return answeredNo(act, tending.targetId, settled);
     const used = createWorldState({ ...settled.state, revision: state.revision + 1n });
     // A meal changes the eater's needs as the world's own events tell it.
     const lifecycle = causedEvents(act, used, settled.events);
