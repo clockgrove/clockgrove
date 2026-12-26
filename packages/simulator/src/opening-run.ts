@@ -6,6 +6,7 @@ import {
   type SimulatorPorts,
   seededPack,
 } from "./genesis.js";
+import type { RecordList } from "./scenario/bundle.js";
 import { scenarioContext } from "./scenario/context.js";
 import {
   decodeScenario,
@@ -33,7 +34,7 @@ export async function recordOpening(
 ): Promise<SeedResult<Uint8Array>> {
   const pack = seededPack(seed);
   if (!pack?.openingRun) throw new Error("opening recording requires a seeded opening pack");
-  const { durationMs } = pack.openingRun;
+  const { durationMs, alternatives } = pack.openingRun;
   const { bundle } = seed;
   const to = bundle.state.simulationTime + durationMs;
   try {
@@ -44,46 +45,66 @@ export async function recordOpening(
       pack: { id: pack.id, version: pack.version },
       steps: [{ kind: "advance", key: "opening", mode: "live", to, stepMs: durationMs }],
     });
-    const cognitiveEvents: { call: number; commandId: string; draft: CognitiveEventDraft }[] = [];
-    let remaining = SCENARIO_LIMITS.chunksPerAdvance;
-    let resume: Readonly<Record<string, unknown>> | undefined;
-    const run = await executePlan(
-      {
-        ...scenarioContext(source, pack, bundle, scenario, (bytes) => ports.sha256(bytes)),
-        advanceReadBoundary: "public-command",
-        opening: {
-          beforeKernelCall() {
-            // Apply one advance budget across look-ahead, rule commands and continuations together.
-            if (remaining-- === 0)
-              refuse(
-                "SCENARIO_BOUND_EXCEEDED",
-                "manifest.openingRun.durationMs",
-                "opening exceeds the live advance call budget",
-              );
-          },
-          cognitive(call, commandId, draft) {
-            cognitiveEvents.push({ call, commandId, draft });
-          },
-          resume(values) {
-            resume = values;
+    const simulate = async (choice?: NonNullable<typeof alternatives>[number]) => {
+      let occurrence = 0;
+      const cognitiveEvents: { call: number; commandId: string; draft: CognitiveEventDraft }[] = [];
+      let remaining = SCENARIO_LIMITS.chunksPerAdvance;
+      let resume: Readonly<Record<string, unknown>> | undefined;
+      const run = await executePlan(
+        {
+          ...scenarioContext(source, pack, bundle, scenario, (bytes) => ports.sha256(bytes)),
+          advanceReadBoundary: "public-command",
+          opening: {
+            omit(ruleId) {
+              return choice?.skipRule === ruleId && ++occurrence === choice.occurrence;
+            },
+            beforeKernelCall() {
+              // Apply one advance budget across look-ahead, rule commands and continuations together.
+              if (remaining-- === 0)
+                refuse(
+                  "SCENARIO_BOUND_EXCEEDED",
+                  "manifest.openingRun.durationMs",
+                  "opening exceeds the live advance call budget",
+                );
+            },
+            cognitive(call, commandId, draft) {
+              cognitiveEvents.push({ call, commandId, draft });
+            },
+            resume(values) {
+              resume = values;
+            },
           },
         },
-      },
-      MAIN_RUN,
-      "scenario.steps",
-      scenario.steps,
-    );
-    if (
-      !run.replay.matches ||
-      !resume ||
-      run.finalState.simulationTime !== to ||
-      run.commands.some(({ outcome }) => isRecord(outcome) && outcome.status === "refused")
-    )
-      refuse(
-        "OPENING_INCOMPLETE",
-        "manifest.openingRun",
-        "opening did not reach its target with matching replay",
+        MAIN_RUN,
+        "scenario.steps",
+        scenario.steps,
       );
+      if (
+        !run.replay.matches ||
+        !resume ||
+        run.finalState.simulationTime !== to ||
+        run.commands.some(({ outcome }) => isRecord(outcome) && outcome.status === "refused")
+      )
+        refuse(
+          "OPENING_INCOMPLETE",
+          "manifest.openingRun",
+          "opening did not reach its target with matching replay",
+        );
+      return { run, resume, cognitiveEvents: plain(cognitiveEvents) };
+    };
+    const actual = await simulate();
+    const comparisons = [];
+    for (const choice of alternatives ?? []) {
+      const other = await simulate(choice);
+      const firstDifference = firstParting(actual.run.events, other.run.events);
+      comparisons.push({
+        ...choice,
+        ...other,
+        hash: await ports.sha256(canonicalBytes(other)),
+        firstDifference,
+        unchanged: firstDifference === null,
+      });
+    }
     const record = {
       kind: "clockgrove.opening-run",
       version: 1,
@@ -92,9 +113,8 @@ export async function recordOpening(
       durationMs,
       // Reconstruct the observers’ positions before each event, including distant sounds.
       startState: bundle.state,
-      run,
-      resume,
-      cognitiveEvents: plain(cognitiveEvents),
+      ...actual,
+      ...(comparisons.length ? { alternatives: comparisons } : {}),
     };
     const checksum = await ports.sha256(canonicalBytes(record));
     return { ok: true, value: canonicalBytes({ ...record, checksum }) };
@@ -103,4 +123,32 @@ export async function recordOpening(
     const { code, path, message } = error;
     return { ok: false, error: { code, path, message } };
   }
+}
+
+// Compare the physical trace, excluding runner bookkeeping like call numbers and firing ids.
+function firstParting(actual: RecordList, other: RecordList) {
+  if (!Array.isArray(actual) || !Array.isArray(other))
+    throw new Error("opening requires full events");
+  const moment = ({ type, simulationTime, payload }: Readonly<Record<string, unknown>>) => ({
+    type,
+    simulationTime: simulationTime as bigint,
+    payload,
+  });
+  for (let i = 0; i < Math.max(actual.length, other.length); i++) {
+    const a = actual[i] && moment(actual[i]);
+    const b = other[i] && moment(other[i]);
+    if (a && b) {
+      const left = canonicalBytes(a),
+        right = canonicalBytes(b);
+      if (left.length === right.length && left.every((byte, j) => byte === right[j])) continue;
+    }
+    return {
+      index: i,
+      simulationTime:
+        !b || (a && a.simulationTime <= b.simulationTime) ? a.simulationTime : b.simulationTime,
+      actual: a?.type ?? null,
+      alternative: b?.type ?? null,
+    };
+  }
+  return null;
 }
