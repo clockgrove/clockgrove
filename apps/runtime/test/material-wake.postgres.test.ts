@@ -40,6 +40,15 @@ it("wakes an actorless place for exposure and renews its material deadline", asy
           }
           manifest.cognitiveSeeds = [];
           for (const name of ["first", "second", "other"]) delete docs[`cognition/${name}.json`];
+          const path = "policies/visitors.json";
+          manifest.policies.push({ id: "sec.visitors", version: 1, path });
+          docs[path] = {
+            type: "clockgrove.visitor-policy",
+            schemaVersion: 1,
+            entrySpaceId: "sec.hall",
+            spaces: [{ id: "sec.hall", name: "Hall", description: "An open hall.", exits: [] }],
+            entities: [{ id: "sec.crate", name: "Crate", description: "A linen crate." }],
+          };
           manifest.facts = [
             { subject: "sec.crate", fact: "material", value: "linen", status: "confirmed" },
           ];
