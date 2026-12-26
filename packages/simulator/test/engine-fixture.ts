@@ -26,6 +26,7 @@ export async function engineFixture(
 ) {
   const { source } = await loadPack(join(import.meta.dirname, "fixtures/expedition"));
   const { manifest, resources } = source;
+  manifest.id = "fixture.engine-contract";
   const path = "policies/visitors.json";
   const base = parseVisitorPolicy(decodeResource(resources[path]!, path));
   const spentPin = variant === "spent-pin";
