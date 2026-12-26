@@ -6,6 +6,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { localWorldSource } from "../local/world-pack.js";
@@ -91,7 +92,14 @@ it("keeps the account shut through play and opens it only to the players on surr
   await writeFile(manifest, encodeResource(source));
   await writeFile(manifest, encodeResource((await localWorldSource(pack, "knowledge")).manifest));
   const start = await guestWorlds(onTestFinished);
-  const { call } = await start("village", true, pack);
+  const { world, client } = await start("village", true, pack);
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${world.origin}/mcp`)));
+  onTestFinished(() => client.close());
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const result = await client.callTool({ name, arguments: args });
+    const content = result.content as { text: string }[];
+    return { result, content, value: JSON.parse(content[0]!.text) };
+  };
   async function play(name: string, args: Record<string, unknown> = {}) {
     const answer = await call(name, args);
     expect(JSON.stringify(answer)).not.toContain(hidden);
@@ -122,19 +130,29 @@ it("keeps the account shut through play and opens it only to the players on surr
       .text,
   ).toBe(lie);
   for (const { token } of [a, b, c]) {
-    for (const name of ["shared_look", "shared_wait", "shared_games", "shared_notebook"])
+    for (const name of [
+      "shared_look",
+      "shared_wait",
+      "shared_games",
+      "shared_notebook",
+      "shared_media",
+      "shared_plot",
+    ])
       await play(name, { token });
+    await play("shared_who_left", { token, target: "absent" });
+    await play("shared_open", { token, eventIds: ["absent"] });
     await play("shared_commons", { token, kind: "game-join", gameId: "absent" });
   }
   await act(a.token, "game-give-up", { gameId });
   await play("shared_games", { token: c.token });
   for (const { token } of [a, b]) {
     const answer = await call("shared_games", { token });
-    expect(answer.error).toBe(false);
-    expect(answer.structured).toEqual(answer.value);
+    expect(answer.result.isError).not.toBe(true);
+    expect(answer.result.structuredContent).toEqual(answer.value);
     expect(JSON.stringify(answer)).not.toContain(secret);
     expect(JSON.stringify(answer)).not.toContain(privateWords);
     const { knowledge } = answer.value.ended[0];
+    expect(answer.content[1]?.text).toBe(knowledge.words);
     expect(knowledge.words).toContain(hidden);
     expect(knowledge.words).toContain(lie);
     const actors = knowledge.characters;

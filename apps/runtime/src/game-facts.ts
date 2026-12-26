@@ -4,6 +4,7 @@ import {
   type PerceptionRecordedPayload,
 } from "@clockgrove/contracts";
 import {
+  positionAt,
   type StancesPolicy,
   type WorldEvent,
   type WorldState,
@@ -24,7 +25,7 @@ export interface Evidence {
   witnesses: Map<string, { actor: string; sense: PerceptionRecordedPayload }[]>;
 }
 
-interface Fact {
+export interface Fact {
   id: string;
   actor: string;
   words: string;
@@ -32,6 +33,9 @@ interface Fact {
   causes: string[];
   truth: boolean | null;
   said?: string;
+  at?: string;
+  status?: string;
+  evidence?: string;
 }
 type Moment = {
   id: string;
@@ -43,6 +47,8 @@ type Moment = {
     actor: string;
     from: string;
     location?: string;
+    frame: string;
+    coordinates: string[];
     modality: string;
     detail: string;
     space: string;
@@ -122,6 +128,7 @@ export function gameFacts(
   ) {
     const actor = worldEventRole(event, "actor") ?? event.attribution.effectiveActorId;
     const target = worldEventRole(event, "target");
+    const at = event.simulationTime.toString();
     const id = `event-${facts.length + 1}`;
     const momentId = `moment-${moments.length + 1}`;
     if (opening) {
@@ -133,6 +140,11 @@ export function gameFacts(
           {
             actor,
             from: observer.spaceId,
+            frame: observer.pose.frameId,
+            coordinates: (observer.movement?.status === "active"
+              ? positionAt(observer.movement.segment, state.simulationTime)
+              : observer.pose.coordinates
+            ).map(String),
             ...(observer.locationId && { location: observer.locationId }),
             space: sense.perceived.spaceId,
             modality: sense.modality,
@@ -142,7 +154,7 @@ export function gameFacts(
       });
       moments.push({
         id: momentId,
-        at: event.simulationTime.toString(),
+        at,
         event: event.type,
         ...(actor && { actor }),
         ...(target && { target }),
@@ -162,6 +174,7 @@ export function gameFacts(
           id: key(id, facts.length),
           words: believed.map((c) => c.says).join(" ") || "No stated belief",
           said: answer.said.words,
+          at,
           source: answer.gave,
           truth: believed.length
             ? believed.every((c) => claims.some((a) => a.id === c.claimId && a.true))
@@ -178,6 +191,7 @@ export function gameFacts(
       facts.push({
         id,
         actor,
+        at,
         source: "testimony",
         words: held?.words ?? "No recorded belief",
         truth: held?.truth ?? null,
@@ -202,6 +216,9 @@ export function gameFacts(
 
       facts.push({
         id: revision,
+        at,
+        status: belief.status,
+        evidence: belief.evidence,
         actor: holder,
         words: beliefWords(belief),
         truth: truthOf(belief, state, deeds),
@@ -217,17 +234,19 @@ export function gameFacts(
   }
   function view(state: WorldState) {
     for (const e of state.entities) if (isSomeone(e)) cast.add(e.objectId);
-    const characters = [...cast].map((actor) => ({
-      actor,
-      facts: facts.filter((f) => f.actor === actor),
-    }));
+    const byActor = Map.groupBy(facts, (f) => f.actor);
+    const characters = [...cast].map((actor) => ({ actor, facts: byActor.get(actor) ?? [] }));
     const words = characters
       .map(
         ({ actor, facts }) =>
           `${actor}: ${facts.map((f) => `Believed “${f.words}” (${f.source}, ${f.truth === null ? "truth unknown" : f.truth ? "true" : "false"}).${f.said ? ` Said “${f.said}”.` : ""}`).join(" ") || "No recorded beliefs."}`,
       )
       .join("\n");
-    return { characters, moments: [...moments], words };
+    const opening = moments.map(
+      (m) =>
+        `At ${m.at}, ${m.actor ?? "the world"}: ${m.event}${m.target ? ` (${m.target})` : ""}. ${m.witnesses.map((w) => `${w.actor} noticed it by ${w.modality} from ${w.location ?? w.from}.`).join(" ")}`,
+    );
+    return { characters, moments: [...moments], words: [words, ...opening].join("\n") };
   }
   return { record, view };
 }
