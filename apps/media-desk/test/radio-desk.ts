@@ -88,6 +88,7 @@ export async function radioDesk(
     set?: string;
     kept?: string;
     radio?: unknown;
+    providerReady?:Promise<void>;
     worldKey?: Parameters<typeof createTicketBook>[0]["worldKey"];
     liveKey?: string;
     speechMicrousd?: number;
@@ -97,6 +98,7 @@ export async function radioDesk(
   // The recogniser is never given the script: the line being checked is known here alone.
   const checking = new AsyncLocalStorage<string>();
   const recorded = async (call: PreparedCall) => {
+    await options.providerReady;
     calls.push(call);
     if (call.kind === "transcribe") {
       const line = checking.getStore() as string;

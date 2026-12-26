@@ -12,7 +12,9 @@ const IMAGE = { type: "image", mimeType: "image/svg+xml", data: btoa("<svg/>") }
 
 it("ends an answer with the turn's picture and clip, or why there is none", async () => {
   await lighthouseWorld("", async ({ desk, tool, answers, last }) => {
-    const radio = await radioDesk({ worldKey: desk.worldKey });
+    const provider=Promise.withResolvers<void>();
+    const radio = await radioDesk({ worldKey: desk.worldKey,providerReady:provider.promise });
+    onTestFinished(provider.resolve);
     onTestFinished(closeRadioDesks);
     desk.state.radio = radio.url;
     const ada = await tool("play_join", {});
@@ -53,6 +55,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       ]);
     };
     await denied();
+    provider.resolve();
     const transcript = {
       type: "text",
       text: `Clip transcript: Made by AI. Narrator: ${plain.look.place.description}`,

@@ -85,7 +85,7 @@ export async function turnRadio(
     return await Promise.race([
       ask(desk).catch(() => unavailable()),
       new Promise<ReturnType<typeof unavailable>>((resolve) =>
-        signal.addEventListener("abort", () => resolve(unavailable())),
+        signal.addEventListener("abort", () => resolve(unavailable("The desk took too long."))),
       ),
     ]);
   } finally {
