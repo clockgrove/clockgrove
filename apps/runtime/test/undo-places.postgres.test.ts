@@ -65,10 +65,8 @@ async function privateWorld(
   client: PostgreSqlClient,
   variant: "places" | "places-games" | "places-rounds",
 ) {
-  const { authorization, provisioned, sql, submit, target } = await visitorFixture(
-    fixture,
-    variant,
-  );
+  const world = await visitorFixture(fixture, variant);
+  const { authorization, provisioned, sql, submit, target } = world;
   await sql(`INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
         VALUES ('${target.tenantId}', '${target.worldId}', 'reader', false);
       INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('${target.tenantId}', 'friend');
@@ -131,11 +129,24 @@ async function privateWorld(
     });
   await act("join", "visitor.join", {});
   const told: RulePassTarget[] = [];
+  const owners = placeOwners(client, provisioned, sql, async ({ events }) => {
+    const last = events.at(-1);
+    if (last) told.push({ scope: last, partitionSequence: last.partitionSequence });
+  });
   return {
-    ...placeOwners(client, provisioned, sql, async ({ events }) => {
-      const last = events.at(-1);
-      if (last) told.push({ scope: last, partitionSequence: last.partitionSequence });
-    }),
+    ...owners,
+    /** Replays each place to its live state. */
+    replays: async () => {
+      const replayed = await owners.replay(await owners.records());
+      expect(replayed.map(([mismatches]) => mismatches)).toEqual([[], []]);
+    },
+    /** Has the other place turn the pilot away, for want of room. */
+    turnAway: async () => {
+      limits.things = 1;
+      const [arrival] = await owners.messages("send");
+      await owners.answer(arrival!.scope, arrival!.message);
+      limits.things = Number.POSITIVE_INFINITY;
+    },
     /** What the owners of places were told of since, as the rule passes they start. */
     told,
     attempt,
@@ -186,12 +197,9 @@ it.each<[string, (played: Private) => Promise<void>]>([
   ["a traveller", ({ send }) => send()],
   [
     "a traveller turned away",
-    async ({ answer, messages, send }) => {
+    async ({ send, turnAway }) => {
       await send();
-      limits.things = 1;
-      const [arrival] = await messages("send");
-      await answer(arrival!.scope, arrival!.message);
-      limits.things = Number.POSITIVE_INFINITY;
+      await turnAway();
     },
   ],
   [
@@ -223,7 +231,7 @@ it.each<[string, (played: Private) => Promise<void>]>([
   "takes a whole world back, and what was on its way before comes again: %s",
   async (kind, sent) => {
     await playPrivately(async (played) => {
-      const { act, deliver, pilot, records, replay, sql } = played;
+      const { act, deliver, pilot, replays, sql } = played;
       const count = `SELECT count(*) FROM clockgrove.events WHERE command_id LIKE 'trusted:place:%'`;
       const reached = async (): Promise<number[]> =>
         JSON.parse(
@@ -263,7 +271,7 @@ it.each<[string, (played: Private) => Promise<void>]>([
         expect(await sql(`SELECT DISTINCT ${CLOCK} FROM clockgrove.partition_states`)).toMatch(
           /"running", \["boolean", false\]/u,
         );
-      for (const [mismatches] of await replay(await records())) expect(mismatches).toEqual([]);
+      await replays();
     }).finally(() => {
       limits.things = Number.POSITIVE_INFINITY;
     });
@@ -272,41 +280,36 @@ it.each<[string, (played: Private) => Promise<void>]>([
 );
 
 it("takes back a game's end in every place, and keeps the points the pack says stay", async () => {
-  await playPrivately(
-    async ({ act, attempt, deliver, environment, operate, records, replay, sql }) => {
-      const running = () =>
-        sql(`SELECT string_agg(substring(clock_policy::text FROM '"running", ."boolean", (true|false)'), ' ')
+  await playPrivately(async ({ act, attempt, deliver, environment, operate, replays, sql }) => {
+    const running = () =>
+      sql(`SELECT string_agg(substring(clock_policy::text FROM '"running", ."boolean", (true|false)'), ' ')
         FROM clockgrove.partition_states`);
-      await operate("run", "ResumeWorld");
-      await act("up", "visitor.move", { exit: "north" });
-      await deliver();
-      expect(await running()).toBe("false false");
-      // The other place counts its games by itself: its first is not the first place's first.
-      expect(
-        await sql(`SELECT string_agg(payload #>> '{fact,game}', ' ' ORDER BY payload #>> '{fact,game}')
+    await operate("run", "ResumeWorld");
+    await act("up", "visitor.move", { exit: "north" });
+    await deliver();
+    expect(await running()).toBe("false false");
+    // The other place counts its games by itself: its first is not the first place's first.
+    expect(
+      await sql(`SELECT string_agg(payload #>> '{fact,game}', ' ' ORDER BY payload #>> '{fact,game}')
         FROM clockgrove.events WHERE payload #>> '{fact,action}' = 'game-start' AND payload #>> '{fact,gameId}' = 'game-1'`),
-      ).toBe("visit world");
-      // So the undo is told of the games of the player's own place alone, or one could hide the other.
-      const told = await withClient(environment, async (client) => {
-        const query = vi.fn<PostgreSqlClient["query"]>((text, values) =>
-          client.query(text, values),
-        );
-        await attempt("undo", ...UNDO, false, new PostgreSqlWorldCommandJournal({ query }));
-        const nth = query.mock.calls.findIndex(([text]) => text.includes("take_back("));
-        return (await query.mock.results[nth]!.value).rows[0].answer.facts;
-      });
-      expect(told).toEqual([expect.objectContaining({ action: "game-points", gameId: "game-1" })]);
-      await deliver();
-      expect(await running()).toBe("true true");
-      expect(
-        await sql(
-          `SELECT payload #> '{fact,kept}' FROM clockgrove.events WHERE payload #>> '{fact,action}' = 'undone'`,
-        ),
-      ).toContain('"points": "looked"');
-      for (const [mismatches] of await replay(await records())) expect(mismatches).toEqual([]);
-    },
-    "places-games",
-  );
+    ).toBe("visit world");
+    // So the undo is told of the games of the player's own place alone, or one could hide the other.
+    const told = await withClient(environment, async (client) => {
+      const query = vi.spyOn(client, "query");
+      await attempt("undo", ...UNDO, false, new PostgreSqlWorldCommandJournal(client));
+      const nth = query.mock.calls.findIndex(([text]) => text.includes("take_back("));
+      return (await query.mock.results[nth]!.value).rows[0].answer.facts;
+    });
+    expect(told).toEqual([expect.objectContaining({ action: "game-points", gameId: "game-1" })]);
+    await deliver();
+    expect(await running()).toBe("true true");
+    expect(
+      await sql(
+        `SELECT payload #> '{fact,kept}' FROM clockgrove.events WHERE payload #>> '{fact,action}' = 'undone'`,
+      ),
+    ).toContain('"points": "looked"');
+    await replays();
+  }, "places-games");
 }, 60_000);
 
 it.each([
@@ -319,8 +322,8 @@ it.each([
   "keeps closed, once, what the pack says stays, with a character %s",
   async (_, steps, lost) => {
     await playPrivately(async (played) => {
-      const { act, answer, attempt, deliver, environment, messages } = played;
-      const { provisioned, records, replay, send, sql } = played;
+      const { act, attempt, deliver, environment, pilot } = played;
+      const { provisioned, replays, send, sql, turnAway } = played;
       const { behavior, partition } = provisioned;
       const system = { principalId: `system:world:${partition.target.worldId}` as never };
       const authorization = { ...provisioned.authorization, ...system };
@@ -333,11 +336,8 @@ it.each([
         if (step === "deliver") await deliver();
         else if (step === "send") await send("send", true);
         else if (step === "refuse") {
-          const [arrival] = await messages("send");
-          limits.things = 1;
-          await answer(arrival!.scope, arrival!.message);
-          limits.things = Number.POSITIVE_INFINITY;
-          expect(await played.pilot()).toBe("");
+          await turnAway();
+          expect(await pilot()).toBe("");
         } else if (step === "walk") await act("walk", "visitor.move", { exit: "north" });
         else
           await withClient(environment, (client) => {
@@ -352,7 +352,7 @@ it.each([
       await deliver();
       const closed = `SELECT string_agg(document::text, '') FROM clockgrove.partition_states`;
       expect((await sql(closed)).match(/"claimId"/gu)).toHaveLength(1);
-      for (const [mismatches] of await replay(await records())) expect(mismatches).toEqual([]);
+      await replays();
     });
   },
   60_000,
@@ -560,10 +560,8 @@ it.each([
               .continue
           );
         });
-      const firings = () =>
-        sql(
-          `SELECT string_agg(disposition || ' ' || (firing_id = 'rule-firing:${id}'), ' ') FROM clockgrove.rule_firings WHERE rule_id = 'home'`,
-        );
+      const asked = `SELECT string_agg(disposition || ' ' || (firing_id = 'rule-firing:${id}'), ' ') FROM clockgrove.rule_firings WHERE rule_id = 'home'`;
+      const firings = () => sql(asked);
       const stop = () => Promise.reject(new Error("stopped"));
       if (early) await expect(pass(stop)).rejects.toThrow("stopped");
       await act("walk", "visitor.move", { exit: "north" });
@@ -576,11 +574,8 @@ it.each([
       // Either the rule asks anew or what it sent is on its way again, never both.
       expect(await pilot()).toBe(early ? "" : "beacon.store");
       expect(await firings()).toBe(`pending ${early}`);
-      expect(
-        await sql(
-          `SELECT count(*) FROM clockgrove.event_dispatches JOIN clockgrove.events USING (tenant_id, event_id) WHERE status = 'pending' AND command_id LIKE 'trusted:rule:%'`,
-        ),
-      ).toBe(early ? "1" : "0");
+      const waiting = `SELECT count(*) FROM clockgrove.event_dispatches JOIN clockgrove.events USING (tenant_id, event_id) WHERE status = 'pending' AND command_id LIKE 'trusted:rule:%'`;
+      expect(await sql(waiting)).toBe(early ? "1" : "0");
       // The undo reaches the other place's owner, whose pass does it once.
       told.length = 0;
       for (let time = 0; time < 2; time++) {
@@ -594,65 +589,59 @@ it.each([
         await sql(`SELECT string_agg(type || ' ' || count, ', ' ORDER BY type) FROM (SELECT event_type AS type, count(*)
         FROM clockgrove.events WHERE event_type LIKE 'place.%' GROUP BY 1) AS crossed`),
       ).toBe("place.arrived 2, place.departed 2");
-      for (const [mismatches] of await played.replay(await played.records()))
-        expect(mismatches).toEqual([]);
+      await played.replays();
     });
   },
   60_000,
 );
 
 it("refuses what another place had not saved when the world went back, and does it again", async () => {
-  await playPrivately(
-    async ({ act, environment, owner, provisioned, records, replay, scopeOf, sql }) => {
-      const tower = await elsewhere(provisioned, sql);
-      const { spaceId } = tower.partition.route;
-      const scope = scopeOf(spaceId);
-      const generation = await owner.claimClockOwner(
-        scope,
-        "tower",
-        await owner.clockOwnerGeneration(scope),
-      );
-      await withClient(environment, async (client) => {
-        const saved = Promise.withResolvers<void>();
-        let [hold, stepped] = [false, 0];
-        const journal = new PostgreSqlPlaceJournal(client, {
-          ownerGeneration: generation,
-          testHooks: {
-            beforeWrite: async () => {
-              if (!hold) return;
-              stepped += 1;
-              await saved.promise;
-            },
+  await playPrivately(async ({ act, environment, owner, provisioned, replays, scopeOf, sql }) => {
+    const tower = await elsewhere(provisioned, sql);
+    const { spaceId } = tower.partition.route;
+    const scope = scopeOf(spaceId);
+    const claimed = await owner.clockOwnerGeneration(scope);
+    const generation = await owner.claimClockOwner(scope, "tower", claimed);
+    await withClient(environment, async (client) => {
+      const saved = Promise.withResolvers<void>();
+      let [hold, stepped] = [false, 0];
+      const journal = new PostgreSqlPlaceJournal(client, {
+        ownerGeneration: generation,
+        testHooks: {
+          beforeWrite: async () => {
+            if (!hold) return;
+            stepped += 1;
+            await saved.promise;
           },
-        });
-        const wait = (key: string, span: bigint) =>
-          executeWorldCommand(
-            commandRequest(
-              tower,
-              advanceCommand(tower.world, key, tower.world.birth.state.simulationTime + span, null),
-            ),
-            { journal, behavior: provisioned.behavior },
-          );
-        expect((await wait("load", 1_000n)).value).toMatchObject({ status: "committed" });
-        await act("walk", "visitor.move", { exit: "north" });
-        hold = true;
-        const waited = wait("unsaved", 2_000n);
-        await vi.waitFor(() => expect(stepped).toBe(1));
-        await act("undo", ...UNDO);
-        const back = await sql(
-          `SELECT revision FROM clockgrove.partition_states WHERE space_id = '${spaceId}'`,
-        );
-        saved.resolve();
-        // Stepped again on the place as the undo left it.
-        expect((await waited).value).toMatchObject({
-          status: "committed",
-          revision: `${BigInt(back) + 1n}`,
-        });
-        expect(journal.staleBatches).toBe(1);
+        },
       });
-      for (const [mismatches] of await replay(await records())) expect(mismatches).toEqual([]);
-    },
-  );
+      const wait = (key: string, span: bigint) =>
+        executeWorldCommand(
+          commandRequest(
+            tower,
+            advanceCommand(tower.world, key, tower.world.birth.state.simulationTime + span, null),
+          ),
+          { journal, behavior: provisioned.behavior },
+        );
+      expect((await wait("load", 1_000n)).value).toMatchObject({ status: "committed" });
+      await act("walk", "visitor.move", { exit: "north" });
+      hold = true;
+      const waited = wait("unsaved", 2_000n);
+      await vi.waitFor(() => expect(stepped).toBe(1));
+      await act("undo", ...UNDO);
+      const back = await sql(
+        `SELECT revision FROM clockgrove.partition_states WHERE space_id = '${spaceId}'`,
+      );
+      saved.resolve();
+      // Stepped again on the place as the undo left it.
+      expect((await waited).value).toMatchObject({
+        status: "committed",
+        revision: `${BigInt(back) + 1n}`,
+      });
+      expect(journal.staleBatches).toBe(1);
+    });
+    await replays();
+  });
 }, 60_000);
 
 it("ends undos and acts in two places at the same moment, with everyone in one of them", async () => {
@@ -713,11 +702,8 @@ it("lets go of news of another place by what that place had recorded, and stops 
     ).toBe("before;before");
     // It is looked at again from where that place stood, whatever this one's numbers are.
     expect(await sql(looked)).toBe(before);
-    expect(
-      await sql(
-        `SELECT string_agg(concat_ws(' ', command_id, refusal ->> 'code'), ';' ORDER BY place) FROM clockgrove.waiting_acts`,
-      ),
-    ).toBe("sent-before");
+    const waiting = `SELECT string_agg(concat_ws(' ', command_id, refusal ->> 'code'), ';' ORDER BY place) FROM clockgrove.waiting_acts`;
+    expect(await sql(waiting)).toBe("sent-before");
   });
 }, 60_000);
 
@@ -751,25 +737,13 @@ it("ends what it took back of a conversation of another place, archived or not",
 }, 60_000);
 
 it("lets nobody but an undo send again what a place has taken", async () => {
-  await playPrivately(async ({ deliver, environment, provisioned, send, sql }) => {
+  await playPrivately(async ({ deliver, send, sql }) => {
     await send();
     await deliver();
-    // Even one who might write the row, and says that an undo is under way, may not.
-    await sql(
-      "GRANT UPDATE (consumed_at, consumed_principal_id) ON clockgrove.event_dispatches TO clockgrove_runtime",
-    );
-    const clear = withClient(environment, (client) =>
-      withClientTransaction(client, { authorization: provisioned.authorization }, async () => {
-        await client.query(
-          "SELECT set_config('app.taking_back', pg_current_xact_id()::text, true)",
-        );
-        return client.query(
-          "UPDATE clockgrove.event_dispatches SET consumed_at = NULL, consumed_principal_id = NULL WHERE consumed_at IS NOT NULL",
-        );
-      }),
-    );
-    await expect(clear).rejects.toMatchObject({ code: "42501" });
+    // Even the schema's owner, as whom an undo runs, may not where no answer was taken back.
+    const clear = `BEGIN; SELECT set_config('app.taking_back', pg_current_xact_id()::text, true),
+          set_config('role', pg_get_userbyid(nspowner), true) FROM pg_namespace WHERE nspname = 'clockgrove';
+      UPDATE clockgrove.event_dispatches SET consumed_at = NULL, consumed_principal_id = NULL WHERE consumed_at IS NOT NULL`;
+    await expect(sql(clear)).rejects.toThrow("consumption disposition is immutable");
   });
 }, 60_000);
-
-/** Two rooms share a place, whose owner is named by the first of them. */

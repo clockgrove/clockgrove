@@ -91,31 +91,40 @@ const BEARING_FACTS = [{ subject: "beacon.chest", fact: "people", value: 2 }];
 /** What the `planted` world calls its hammer, and its desk, which only touch finds. */
 export const PLANTED = { held: "Relic 4f2a", found: "Niche 9c1d" };
 
+/** Puts a resource in the pack, and its hash in the manifest. */
+async function putResource(
+  { manifest, resources }: FixtureSource,
+  list: "archetypes" | "policies",
+  path: string,
+  value: object,
+) {
+  const bytes = encodeResource(value);
+  resources[path] = bytes;
+  manifest[list].find((entry: { path: string }) => entry.path === path).sha256 =
+    await sha256Hex(bytes);
+}
+
 /** Makes things of the lighthouse amounts, each a stack of units of a kind of its own. */
 export async function comeInAmounts(
-  { manifest, resources }: FixtureSource,
+  source: FixtureSource,
   stacks: Readonly<Record<string, readonly [kind: string, quantity: number]>>,
   recipes?: readonly object[],
   clashes?: readonly object[],
 ) {
-  const edit = async (list: "archetypes" | "policies", path: string, change: object) => {
-    const bytes = encodeResource({
-      ...(decodeResource(resources[path]!, path) as object),
+  const edit = (list: "archetypes" | "policies", path: string, change: object) =>
+    putResource(source, list, path, {
+      ...(decodeResource(source.resources[path]!, path) as object),
       ...change,
     });
-    resources[path] = bytes;
-    manifest[list].find((entry: { path: string }) => entry.path === path).sha256 =
-      await sha256Hex(bytes);
-  };
   const type = "clockgrove.resource";
   for (const [name, [kind, quantity]] of Object.entries(stacks)) {
     const path = `archetypes/${name}.json`;
-    const { components } = decodeResource(resources[path]!, path) as { components: object };
+    const { components } = decodeResource(source.resources[path]!, path) as { components: object };
     const resource = { type, version: 1, state: { kind, quantity } };
     await edit("archetypes", path, { components: { ...components, [type]: resource } });
   }
   const path = "policies/behavior.json";
-  const { policy } = decodeResource(resources[path]!, path) as { policy: object };
+  const { policy } = decodeResource(source.resources[path]!, path) as { policy: object };
   const kinds = Object.entries(stacks).map(([archetype, [kind]]) => ({
     kind,
     one: kind,
@@ -155,7 +164,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
     // Names found nowhere else, so an answer that holds one says what its reader may not know.
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
-    const bytes = encodeResource({
+    await putResource(source, "policies", path, {
       ...visitors,
       entities: visitors.entities.map((item) => {
         if (item.id === "beacon.hammer") return { ...item, name: PLANTED.held };
@@ -184,9 +193,6 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
         },
       ],
     });
-    source.resources[path] = bytes;
-    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
-      await sha256Hex(bytes);
   } else if (variant === "clash") {
     const left = {
       objectId: "beacon.axe-01",
@@ -225,7 +231,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
     });
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
-    const bytes = encodeResource({
+    await putResource(source, "policies", path, {
       ...visitors,
       entities: visitors.entities.map((item) =>
         [left.objectId, right.objectId].includes(item.id)
@@ -233,9 +239,6 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
           : item,
       ),
     });
-    source.resources[path] = bytes;
-    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
-      await sha256Hex(bytes);
   } else if (variant === "amounts") {
     await comeInAmounts(source, { "axe-01": ["log", 20], hammer: ["coin", 12] });
     source.manifest.expectedSeedProjectionHash =
@@ -257,16 +260,14 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
       subjects: [{ id: "lamp", undo: "kept", asked: ["the lamp"], facts }],
       characters: [{ actorId: "beacon.pilot", believes: ["lit"], subjects: [] }],
     };
-    const bytes = encodeResource({ ...read, policy: { ...read.policy, places, stances } });
-    source.resources[path] = bytes;
-    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
-      await sha256Hex(bytes);
+    const policy = { ...read.policy, places, stances };
+    await putResource(source, "policies", path, { ...read, policy });
     if (variant !== "places") {
       const upstairs = { is: "player-in", space: "beacon.gallery" };
       const game = { about: "Come in.", players: { min: 1, max: 2 } };
       const ending = { id: "over", name: "Over", how: "Wait.", says: "It is over.", result: "win" };
       const visitorsPath = "policies/visitors.json";
-      const visitors = encodeResource({
+      await putResource(source, "policies", visitorsPath, {
         ...parseVisitorPolicy(decodeResource(source.resources[visitorsPath]!, visitorsPath)),
         games:
           variant === "places-rounds"
@@ -292,10 +293,6 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
                 },
               ],
       });
-      source.resources[visitorsPath] = visitors;
-      source.manifest.policies.find(
-        (entry: { path: string }) => entry.path === visitorsPath,
-      ).sha256 = await sha256Hex(visitors);
     }
   } else if (variant === "two-players" || variant === "falling-light") {
     if (variant === "falling-light")
@@ -303,7 +300,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
         "a622080c956082dcde631284aeea0ade3dae7887b17437618647e7986150723c";
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
-    const bytes = encodeResource({
+    await putResource(source, "policies", path, {
       ...visitors,
       maximumPlayers: 2,
       ...(variant === "falling-light" && {
@@ -320,14 +317,11 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
         },
       }),
     });
-    source.resources[path] = bytes;
-    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
-      await sha256Hex(bytes);
   } else if (variant === "bearing") {
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     const mobility = visitors.mobility!;
-    const bytes = encodeResource({
+    await putResource(source, "policies", path, {
       ...visitors,
       bringing: {
         level: "words",
@@ -351,14 +345,11 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
         ],
       },
     });
-    source.resources[path] = bytes;
-    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
-      await sha256Hex(bytes);
   } else if (variant === "bringing") {
     // Members may bring a photo that becomes a print and a recording that becomes a cassette.
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
-    const bytes = encodeResource({
+    await putResource(source, "policies", path, {
       ...visitors,
       // A photo here needs no light: it can be seen in the dark gallery.
       spaces: visitors.spaces.map((space) =>
@@ -370,13 +361,10 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
         recording: { becomes: "a cassette", needsPlayer: false, perVisitor: 3, worldTotal: 9 },
       },
     });
-    source.resources[path] = bytes;
-    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
-      await sha256Hex(bytes);
   } else if (variant === "sensory-targets" || variant === "carried-hum" || dark || pebble) {
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
-    const bytes = encodeResource({
+    await putResource(source, "policies", path, {
       ...visitors,
       ...(carrying && { carrying }),
       ...(noted && { notebook: true }),
@@ -486,21 +474,15 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
         return item;
       }),
     });
-    source.resources[path] = bytes;
-    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
-      await sha256Hex(bytes);
   } else if (variant === "standing") {
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
-    const bytes = encodeResource({
+    await putResource(source, "policies", path, {
       ...visitors,
       rousing: [
         { event: "needs.changed", when: { objectId: "beacon.master" }, text: "The hour strikes." },
       ],
     });
-    source.resources[path] = bytes;
-    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
-      await sha256Hex(bytes);
   } else if (variant) {
     const path = "policies/perception.json";
     const perception = decodeResource(source.resources[path]!, path) as {
@@ -511,10 +493,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
     perception.policy.modalities = perception.policy.modalities.filter(
       (m) => m.modality === variant,
     );
-    const bytes = encodeResource(perception);
-    source.resources[path] = bytes;
-    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
-      await sha256Hex(bytes);
+    await putResource(source, "policies", path, perception);
   }
   return source;
 }
