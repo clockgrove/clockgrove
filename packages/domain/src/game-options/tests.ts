@@ -47,7 +47,6 @@ declare module "../games.js" {
   interface GameOptionFacts {
     tests: {
       readonly action: "game-try";
-      readonly gameId: string;
       readonly test: string;
       readonly result: TryResult;
       /** Whether the act took place, as the pack has it for this result. */
@@ -147,6 +146,11 @@ export const option: GameOption = {
       }),
       // The journal alone keeps the claim. Its consequences are the events beside it.
       apply: ({ games }) => games,
+      receipt(fact) {
+        if (fact.action !== "game-try") throw new Error("expected a game try");
+        const { test, result, happens, source } = fact;
+        return { test, result, happens, source };
+      },
     },
   ],
 };

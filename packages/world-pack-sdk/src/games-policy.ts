@@ -52,6 +52,17 @@ function distinct(values: readonly string[], path: string) {
   if (new Set(values).size !== values.length) fail(CODE, path, "expected distinct entries");
 }
 
+const required = [
+  "id",
+  "name",
+  "about",
+  "players",
+  ...gameOptions.flatMap((option) => option.required ?? []),
+];
+const optional = gameOptions.flatMap((option) => option.keys);
+const keys = [...required, ...optional];
+if (new Set(keys).size !== keys.length) throw new Error("duplicate game declaration field");
+
 /** Parse the optional `games` of a visitor policy against its parsed spaces and things. */
 export function parseGames(
   value: unknown,
@@ -86,15 +97,7 @@ export function parseGames(
     things,
     eventRefersToThings,
   };
-  const required = [
-    "id",
-    "name",
-    "about",
-    "players",
-    ...gameOptions.flatMap((o) => o.required ?? []),
-  ];
-  const optional = gameOptions.flatMap((o) => o.keys);
-  const readers = gameOptions.flatMap((o) => (o.reader ? [o.reader(policy)] : []));
+  const readers = gameOptions.flatMap((option) => (option.reader ? [option.reader(policy)] : []));
   const games = each(value, path, MAX_GAMES, (item, at): GameDeclaration => {
     const raw = record(item, at, required, optional);
     const name = told(raw.name, `${at}.name`);

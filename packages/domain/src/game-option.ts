@@ -4,6 +4,7 @@ import type {
   GameFact,
   GamePlayer,
   GameSeat,
+  GameStart,
   GamesState,
   OpenGame,
 } from "./games.js";
@@ -130,6 +131,8 @@ export interface OptionDecision {
 export interface OptionFact {
   schema: z.ZodObject<{ action: z.ZodLiteral<string> } & z.ZodRawShape>;
   apply(ctx: GameChange): GamesState;
+  /** Only these extra fields can appear on the acting visitor's own receipt. */
+  receipt?(fact: GameFact): Readonly<Record<string, string | boolean | number>>;
 }
 export interface GameChange {
   games: GamesState;
@@ -148,6 +151,10 @@ export interface GameOption {
   /** One reader per policy, so cross-game checks never share state across packs. */
   reader?(policy: GameReader): (input: GameInput, game: ReadingGame) => Partial<GameDeclaration>;
   finish?(input: GameInput, game: ReadingGame): Partial<GameDeclaration>;
+  /** Optional fields carried by a start fact into the open game. */
+  start?: Readonly<Record<string, z.ZodType>>;
+  starting?(game: GameDeclaration): Partial<GameStart>;
+  started?(fact: GameStart): Partial<OpenGame>;
   open?: Readonly<Record<string, z.ZodType>>;
   seat?: Readonly<Record<string, z.ZodType>>;
   player?: Readonly<Record<string, z.ZodType>>;

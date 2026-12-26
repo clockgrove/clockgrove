@@ -15,6 +15,7 @@ import {
   type GameTable,
   gameActs,
   gameOptions,
+  gameStarting,
   gameTableKey,
   MAX_GAME_INVITED,
   type OpenGame,
@@ -42,7 +43,6 @@ export type GameAction =
     }
   | { readonly kind: "game-join" | "game-give-up" | "game-agree"; readonly gameId: string };
 
-const actionKind = (action: GameAction) => action.kind;
 const isOptionAction = (action: GameAction): action is GameOptionAction =>
   gameActs.some((act) => act.kind === action.kind);
 
@@ -214,7 +214,7 @@ export function decideGame(
         action: "game-start",
         gameId: nextGameId(games),
         game: game.id,
-        ...(game.sides && { sides: game.sides }),
+        ...gameStarting(game),
         players: [side ? { ...person, sideId: side.id } : person],
         begins: game.players.min <= 1,
       },
@@ -241,8 +241,8 @@ export function decideGame(
 
   const member = stillPlaying(open).find((player) => samePerson(player, person));
   if (!member) return no("not-playing", "You are not playing this game.");
+  const kind = action.kind;
   if (isOptionAction(action)) {
-    const kind = actionKind(action);
     return (
       gameActs.find((act) => act.kind === kind)?.decide(game, open, member, action) ??
       no("not-allowed", "You may not play this game.")
@@ -358,6 +358,7 @@ export function settleGames(
     if (start.on === "world") {
       if (!games?.started.some((one) => one.game === game.id))
         record({
+          ...gameStarting(game),
           action: "game-start",
           gameId: nextGameId(games),
           game: game.id,
@@ -400,6 +401,7 @@ export function settleGames(
         .slice(0, players.max);
       if (taken.length >= players.min)
         record({
+          ...gameStarting(game),
           action: "game-start",
           gameId: nextGameId(games),
           game: game.id,

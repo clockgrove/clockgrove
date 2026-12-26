@@ -80,6 +80,9 @@ declare module "../games.js" {
   interface GameDeclaration {
     readonly sides?: readonly GameSide[];
   }
+  interface GameStart {
+    readonly sides?: readonly GameSide[];
+  }
   interface OpenGame {
     readonly sides?: readonly PlayingSide[];
   }
@@ -102,7 +105,7 @@ const sideFields = {
     z.strictObject({ kind: z.literal("dissolve"), property: z.literal("release") }),
   ]),
 };
-export const sides = z.strictObject(sideFields);
+const sides = z.strictObject(sideFields);
 const playingSides = sides.extend({
   departure: z
     .strictObject({ personaId: id, effect: z.enum(["remaining", "invite", "hold", "dissolve"]) })
@@ -137,6 +140,9 @@ export function validSeats(game: {
 
 export const option: GameOption = {
   keys: ["sides"],
+  start: { sides: distinct(sides, MAX_GAME_PLAYERS, (side) => side.id).optional() },
+  starting: ({ sides }) => (sides ? { sides } : {}),
+  started: ({ sides }) => (sides ? { sides } : {}),
   seat: { sideId: id.optional() },
   open: { sides: distinct(playingSides, MAX_GAME_PLAYERS, (side) => side.id).optional() },
   join: (seat) => (seat.sideId ? { sideId: seat.sideId } : {}),

@@ -24,7 +24,7 @@ import {
   samePerson,
 } from "./game-option.js";
 import type { GameResult } from "./game-options/lifecycle.js";
-import { type GameSide, sides, validSeats } from "./game-options/sides.js";
+import { validSeats } from "./game-options/sides.js";
 import { options } from "./game-options.list.js";
 import { sha256Hex } from "./sha256.js";
 
@@ -39,7 +39,21 @@ export const gameActFields = Object.fromEntries(
   gameActs.map((act) => [act.kind, act.fields]),
 ) as Record<GameOptionAction["kind"], readonly string[]>;
 const optionFacts = gameOptions.flatMap((option) => option.facts ?? []);
-function fields(area: "open" | "seat" | "player") {
+const factsByAction = new Map(optionFacts.map((fact) => [fact.schema.shape.action.value, fact]));
+if (factsByAction.size !== optionFacts.length) throw new Error("duplicate game option fact");
+if (Object.keys(gameActFields).length !== gameActs.length)
+  throw new Error("duplicate game option act");
+
+export function gameReceipt(fact: GameFact) {
+  return {
+    action: fact.action,
+    gameId: fact.gameId,
+    ...(fact.action === "game-start" && { game: fact.game }),
+    ...factsByAction.get(fact.action)?.receipt?.(fact),
+  };
+}
+
+function fields(area: "start" | "open" | "seat" | "player") {
   const shape: Record<string, z.ZodType> = {};
   for (const option of gameOptions) {
     for (const [key, value] of Object.entries(option[area] ?? {})) {
@@ -130,28 +144,27 @@ export interface GamesState {
 
 // biome-ignore lint/suspicious/noEmptyInterface: filled by option files.
 export interface GameOptionFacts {}
+export interface GameStart {
+  readonly action: "game-start";
+  readonly gameId: string;
+  readonly game: string;
+  /** Nobody yet, when it starts with the world. */
+  readonly players: readonly GameSeat[];
+  /** Whether that is enough of them for play to begin. */
+  readonly begins: boolean;
+  /** The world time a game that starts with the world runs from. */
+  readonly from?: string;
+}
 export type GameFact =
-  | {
-      readonly action: "game-start";
-      readonly gameId: string;
-      readonly game: string;
-      /** Nobody yet, when it starts with the world. */
-      readonly sides?: readonly GameSide[];
-      readonly players: readonly GameSeat[];
-      /** Whether that is enough of them for play to begin. */
-      readonly begins: boolean;
-      /** The world time a game that starts with the world runs from. */
-      readonly from?: string;
-    }
+  | GameStart
   | (GamePerson & {
       readonly action: "game-invite";
       readonly gameId: string;
       /** Everyone here who uses the persona invited; each of them may join. */
       readonly invited: readonly GameSeat[];
     })
-  | (GamePerson & {
+  | (GameSeat & {
       readonly action: "game-join";
-      readonly sideId?: string;
       readonly gameId: string;
       readonly begins: boolean;
     })
@@ -246,7 +259,7 @@ const factSchema = z.discriminatedUnion("action", [
     action: z.literal("game-start"),
     gameId: id,
     game: id,
-    sides: distinct(sides, MAX_GAME_PLAYERS, (side) => side.id).optional(),
+    ...fields("start"),
     players: people(MAX_GAME_PLAYERS),
     begins: z.boolean(),
     from: z
@@ -262,7 +275,7 @@ const factSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("game-join"),
     ...person,
-    sideId: id.optional(),
+    ...fields("seat"),
     begins: z.boolean(),
   }),
   z.strictObject({ action: z.literal("game-give-up"), ...person }),
@@ -309,11 +322,22 @@ export function decodeGameTable(value: unknown): GameTable {
 
 const NO_GAMES: GamesState = Object.freeze({ started: [], open: [], ended: [], tables: [] });
 
+export function gameStarting(game: GameDeclaration) {
+  const fields: Partial<GameStart> = {};
+  for (const option of gameOptions) Object.assign(fields, option.starting?.(game));
+  return fields;
+}
+function gameStarted(fact: GameStart) {
+  const fields: Partial<OpenGame> = {};
+  for (const option of gameOptions) Object.assign(fields, option.started?.(fact));
+  return fields;
+}
 function player(person: GameSeat, time: bigint): GamePlayer {
+  const fields: Partial<GamePlayer> = {};
+  for (const option of gameOptions) Object.assign(fields, option.join?.(person, time));
   return {
     ...personOf(person),
-
-    ...Object.assign({}, ...gameOptions.map((option) => option.join?.(person, time))),
+    ...fields,
     status: "playing",
     agrees: false,
     score: 0,
@@ -348,7 +372,7 @@ export function applyGameFact(
           game: fact.game,
           ...(fact.begins && { since: time }),
           ...(fact.from !== undefined && { from: BigInt(fact.from) }),
-          ...(fact.sides && { sides: fact.sides }),
+          ...gameStarted(fact),
           players: fact.players.map((seat) => player(seat, time)),
           invited: [],
         },
@@ -452,7 +476,7 @@ export function applyGameFact(
       });
 
     default: {
-      const handler = optionFacts.find(({ schema }) => schema.shape.action.value === fact.action);
+      const handler = factsByAction.get(fact.action);
       if (!handler) return refuse("action", "unknown game fact");
       return handler.apply({ games, open, playing, fact, time, changed, became, leave });
     }

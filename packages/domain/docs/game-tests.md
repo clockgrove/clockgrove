@@ -20,9 +20,6 @@ settles it in every world:
 The receipt's `skill` is `{test, result, happens, words}`. The same act sent plainly is no claim: it happens as ever.
 A preview branch takes none.
 
-
-
-
 A claim can be refused with `no-skill-test`, `unknown-skill-result` or `not-begun`.
 
 [word-budget]: # (233)

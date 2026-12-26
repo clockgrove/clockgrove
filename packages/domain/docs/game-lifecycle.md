@@ -1,6 +1,8 @@
 # Starting, scoring and ending games
 
-[word-budget]: # (6)
+The pack declares how each game starts, when players earn points and which ending wins.
+
+[word-budget]: # (21)
 
 ## When they are decided
 

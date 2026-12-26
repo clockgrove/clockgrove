@@ -176,6 +176,18 @@ export function readGameStart({
 
   return { start, atOnce };
 }
+function outcomeReaders(oneOf: GameInput["oneOf"]) {
+  const result = (input: unknown, at: string, otherwise: GameResult) =>
+    input === undefined ? otherwise : oneOf(input, at, ["win", "loss", "neither"]);
+
+  const world = (input: unknown, at: string) =>
+    input !== undefined && oneOf(input, at, ["goes-on", "stops"]) === "stops"
+      ? { world: "stops" as const }
+      : {};
+
+  return { result, world };
+}
+
 export const option: GameOption = {
   required: ["start", "endings"],
   keys: ["atOnce", "score", "givingUp", "agreeing"],
@@ -263,14 +275,7 @@ export const option: GameOption = {
         }
       }
 
-      const result = (input: unknown, at: string, otherwise: GameResult) =>
-        input === undefined ? otherwise : oneOf(input, at, ["win", "loss", "neither"]);
-
-      const world = (input: unknown, at: string) =>
-        input !== undefined && oneOf(input, at, ["goes-on", "stops"]) === "stops"
-          ? { world: "stops" as const }
-          : {};
-
+      const { result, world } = outcomeReaders(oneOf);
       const counted: Counted = {
         conditions: 0,
         scored: raw.score !== undefined,
@@ -349,14 +354,7 @@ export const option: GameOption = {
       return { ...(score && { score }), endings };
     },
   finish({ raw, at, name, record, oneOf, told }) {
-    const result = (input: unknown, at: string, otherwise: GameResult) =>
-      input === undefined ? otherwise : oneOf(input, at, ["win", "loss", "neither"]);
-
-    const world = (input: unknown, at: string) =>
-      input !== undefined && oneOf(input, at, ["goes-on", "stops"]) === "stops"
-        ? { world: "stops" as const }
-        : {};
-
+    const { result, world } = outcomeReaders(oneOf);
     /** Giving up and agreeing are open to every game's players; a pack may name and tell them. */
     function outcome(raw: Rec, key: string, at: string, otherwise: GameOutcome): GameOutcome {
       if (!Object.hasOwn(raw, key)) return otherwise;
