@@ -363,10 +363,12 @@ export function registerMovementChecks(
               event.payload.fromObjectId,
               (released.get(event.payload.fromObjectId) ?? new Set<string>()).add("resource"),
             );
-          if (event.type === "social.promise-kept")
+          if (event.type === "social.promise-kept" || event.type === "character.arrived")
             for (const id of withContents(
               initial.entities,
-              taskBodies(event.payload, initial.entities),
+              event.type === "character.arrived"
+                ? [event.payload.objectId, ...(event.payload.along ?? [])]
+                : taskBodies(event.payload, initial.entities),
             ))
               released.set(
                 id,

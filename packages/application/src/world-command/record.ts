@@ -33,6 +33,7 @@ import { refused } from "../visitor/act.js";
 import { followed } from "../visitor/causing.js";
 import { VISITOR_HOLDING, VISITOR_MOBILITY } from "../visitor/events.js";
 import type { Movement, PutDown } from "../visitor/mobility.js";
+import { type PursuitAct, pursuitEvents } from "../visitor/pursuit.js";
 import { recordsFacts, recordVisitorFacts } from "../visitor/registered.js";
 import { settleVisitorSenses } from "../visitor/senses.js";
 import { encodeWorldContinuation } from "../world-continuation.js";
@@ -62,6 +63,7 @@ export type Settlement = Parameters<typeof settleVisitorSenses>[0];
 
 /** What an appended control event carries besides its own payload. */
 export interface ControlRecord {
+  readonly pursuit?: PursuitAct;
   readonly clockPolicy?: TimelineClockPolicy;
   /** Where the visitor stands after the act; nowhere once they left the world. */
   readonly visitorSpaceId?: SpaceId | undefined;
@@ -182,8 +184,6 @@ export function appendControl(
   if (made && following.length > 0) made = followed(made, following);
   // The public receipt must not reveal how many other visitors heard the act.
   const eventCount = events.length;
-  const dispatches =
-    lifecycle.length + following.length ? worldReactionDispatches(request, events) : undefined;
   const sensory =
     settlement && settleVisitorSenses({ ...settlement, firstEventIndex: offset + eventCount });
   if (sensory) {
@@ -191,8 +191,18 @@ export function appendControl(
     for (const draft of sensory.events) events.push({ ...envelope, ...draft });
   }
   if (record.holding) events.push(holdingEvent(request, events, simulationTime, record.holding));
+  const hunt = record.pursuit;
+  const basis = made ?? hunt?.state;
+  let next = basis && recorded(basis);
+  if (hunt && next && events.length) {
+    const reactions = pursuitEvents(hunt, next, events, visitorSpaceId);
+    for (const event of reactions)
+      events.push(draftOf(request, event.attribution, event, offset + events.length, reactions));
+    if (reactions.length) next = followed(next, reactions);
+  }
+  const dispatches =
+    lifecycle.length + following.length ? worldReactionDispatches(request, events) : undefined;
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
-  const next = made && recorded(made);
   const mobility = (movement ?? hands ?? putDown)?.evidence;
   const live = next
     ? locked.live?.move(next, remaining)
@@ -393,7 +403,13 @@ export function draftOf(
   });
   let causationId: JournalEventDraft["causationId"] =
     firing?.perceivedEventId && decodeOpaqueId(firing.perceivedEventId, "CausationId");
-  if (event.type === "social.demonstrated") {
+  if (
+    event.type === "pursuit.tracked" ||
+    event.type === "pursuit.found" ||
+    event.type === "pursuit.lost"
+  ) {
+    causationId = decodeOpaqueId(event.payload.cause, "CausationId");
+  } else if (event.type === "social.demonstrated") {
     const physicalIndex = batch.findIndex(
       (source) =>
         source.type === "resource.consumed" &&

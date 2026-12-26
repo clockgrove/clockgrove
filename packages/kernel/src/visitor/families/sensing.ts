@@ -21,6 +21,8 @@ import { nameReading, visitorHandle, visitorItemById } from "../things.js";
 export function replayVisitorSense(senses: VisitorSenses, fact: VisitorSenseFact): VisitorSenses {
   const visitor = { senses, personaId: fact.personaId };
   switch (fact.kind) {
+    case "hid":
+      return senses;
     case "moved":
       return remembersPassage(visitor, fact.fromSpaceId, fact.spaceId, fact.exit)
         ? senses
@@ -95,6 +97,34 @@ export function decideVisitorSense(
   return { ok: true, facts, found } as const;
 }
 
+/** Cover belongs to a joined visitor's body in a living world. */
+export function decideLivingSense(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+  action: SensoryAction | { readonly kind: "hide"; readonly target: string },
+) {
+  if (action.kind !== "hide") return decideVisitorSense(policy, current, visitor, action);
+  const resolved = resolveVisitorTarget(policy, current, visitor, action.target);
+  if (!resolved.ok) return resolved;
+  const { objectId } = resolved;
+  const entity = current.state.entities.find((thing) => thing.objectId === objectId);
+  if (
+    !entity ||
+    entity.containment?.containerId ||
+    entity.heldBy ||
+    current.possessions.some((held) => held.objectId === objectId)
+  )
+    return unknown;
+  if (!visitorItemById(policy, objectId)?.cover)
+    return { ok: false, code: "no-cover", reason: "That offers no cover." } as const;
+  return {
+    ok: true,
+    facts: [{ kind: "hid", personaId: visitor.personaId, objectId }],
+    found: [],
+  } as const;
+}
+
 declare module "../family.js" {
   interface VisitorFamilies {
     sensing: true;
@@ -103,5 +133,5 @@ declare module "../family.js" {
 
 export const sensingFamily: VisitorFamily<"sensing"> = {
   id: "sensing",
-  lengths: { listen: 0, touch: 0, light: 10_000, extinguish: 10_000 },
+  lengths: { listen: 0, touch: 0, hide: 10_000, light: 10_000, extinguish: 10_000 },
 };

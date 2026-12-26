@@ -8,6 +8,7 @@ import {
   holdingsRead,
   learningOn,
   perceptionIdOf,
+  pursuersOf,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
 import { isTrustedId } from "../authority-decision.js";
@@ -93,8 +94,7 @@ export async function runWorldCommand(
         })
       : undefined;
   const goes = behavior !== undefined && actsAmongPeople(command.type);
-  const spaces = goes ? await ports.behavior.spacesFor?.() : undefined;
-  const facts = goes ? await ports.behavior.visitorFactsFor?.() : undefined;
+
   const worldScope = {
     tenantId: command.target.tenantId,
     worldId: command.target.worldId,
@@ -107,6 +107,16 @@ export async function runWorldCommand(
       ? await ports.behavior.visitorPolicyFor?.()
       : undefined);
   const placementPolicy = visit === undefined && behavior !== undefined ? installed : undefined;
+  const pursuers = installed && pursuersOf(installed).length > 0;
+  const hunts = placementPolicy && pursuers;
+  const spaces =
+    goes || hunts
+      ? (ports.visitors?.spaceDefinitions ?? (await ports.behavior.spacesFor?.()))
+      : undefined;
+  const facts =
+    goes || hunts
+      ? (ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
+      : undefined;
   const games =
     visit || behavior || installed?.games?.length || installed?.holdings?.length
       ? installed
@@ -118,7 +128,9 @@ export async function runWorldCommand(
       ? ports.behavior.visitorPolicyFor
       : undefined;
   const perceives =
-    behavior === undefined ? games : visit === undefined || seen || games?.games?.length;
+    behavior === undefined
+      ? games
+      : visit === undefined || seen || pursuers || games?.games?.length;
   const perception = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
   const mayStop = gamesMayStop(games?.games) && (await ports.mayStop?.()) === true;
   const beliefs =
@@ -304,7 +316,7 @@ export async function runWorldCommand(
           kernel,
           locked,
           request.runAt,
-          visit === undefined || seen ? perceived : undefined,
+          visit === undefined || seen || pursuers ? perceived : undefined,
           folded.cognition,
           request.ruleFiringId && {
             id: request.ruleFiringId,
@@ -328,6 +340,9 @@ export async function runWorldCommand(
             : undefined,
           placementPolicy,
           pickFor(locked),
+          hunts && spaces
+            ? { ...placementPolicy!, spaceDefinitions: spaces, ...(facts && { facts }) }
+            : undefined,
         );
         const append = settled(
           equipped ? withStanding(journalRequest, locked, step, behavior, equipped, began) : step,

@@ -144,6 +144,7 @@ import { executeWorldKernel } from "./nested.js";
 import { hearsWord, nextOrder, orderStep, orderWords, orderWork } from "./orders.js";
 import { withheldFromCharacter } from "./ownership.js";
 import { commandRefusal, processCommandId, processWorldIdentity } from "./processes.js";
+import { afterSearch, nextPursuit, searchMove } from "./pursuit.js";
 import { withoutHoldings } from "./results.js";
 import { chooseRoutine, sameAction } from "./routine.js";
 import { decisionSchedule, decisionsOf, dispatchWorldDecision } from "./schedules.js";
@@ -494,7 +495,28 @@ export function runWorld(
     }
     return true;
   }
-  /** Every step of an order due at `at`, one that follows another at once too. */
+  /** Reserve the whole crossing and its observation before adopting either. */
+  function fireSearches(at: SimTimeMs): boolean {
+    for (let due = nextPursuit(current(), at); due; due = nextPursuit(current(), at)) {
+      const now = { ...current(), simulationTime: at };
+      const moves = searchMove(context, now, schedules, due, mover);
+      if (context.eventCount() + (moves?.length ?? 0) + 1 > payload.maxEvents) {
+        if (!context.eventCount()) invalid("payload.maxEvents");
+        return false;
+      }
+      for (const move of moves ?? []) emit(move);
+      const result = afterSearch(
+        { ...current(), simulationTime: at },
+        due,
+        input.search?.map,
+        !moves,
+        input.search?.perception,
+      );
+      emit(event(result.type, at, result.payload));
+      if (moves?.length) shelterChanged = true;
+    }
+    return true;
+  }
   function fireOrders(at: SimTimeMs): boolean {
     for (let due = nextOrder(current(), at); due !== undefined; due = nextOrder(current(), at)) {
       const now = { ...current(), simulationTime: at };
@@ -2226,7 +2248,10 @@ export function runWorld(
       ])
         if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
           deadlineTime = deadline;
-      const orderTime = nextOrder(current(), target)?.nextAt;
+      let orderTime = nextOrder(current(), target)?.nextAt;
+      const searchTime = nextPursuit(current(), target)?.nextAt;
+      if (searchTime != null && (orderTime === undefined || searchTime < orderTime))
+        orderTime = searchTime;
       const surfaceDue =
         policy.surfaces === undefined || current().surfaces === undefined
           ? null
@@ -2397,7 +2422,7 @@ export function runWorld(
           const fired =
             goingTime === deadlineTime
               ? firePromises(goingTime) && fireClaims(goingTime) && fireTrades(goingTime)
-              : fireOrders(goingTime);
+              : fireOrders(goingTime) && fireSearches(goingTime);
           if (current().claims !== held) {
             // A crop may have restarted: its growth, and what others chose of its food, changed.
             redecideImpossible(goingTime);

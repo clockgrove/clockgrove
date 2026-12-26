@@ -19,6 +19,7 @@ import type {
 } from "../visitor/family.js";
 import { lostOffers } from "../visitor/lapsing.js";
 import type { ListedInvitations } from "../visitor/offers.js";
+import { pursuedBy } from "../visitor/pursuit.js";
 import { visitorFamilies } from "../visitor/registered.js";
 import { settleVisitorSenses } from "../visitor/senses.js";
 import type { AdmittedVisitorAct } from "../visitor-command.js";
@@ -157,6 +158,15 @@ export function runVisit(
           payload,
           {
             visitorSpaceId: spaceId,
+            ...pursuedBy(installed.facts, {
+              policy,
+              state,
+              behavior,
+              attribution,
+              commandId,
+              actor,
+              perception,
+            }),
             simulationTime: state.simulationTime,
             ...record,
             following(after) {
