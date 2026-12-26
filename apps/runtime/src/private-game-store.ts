@@ -178,7 +178,7 @@ export const GUEST_ACTION_CLAIM_MS = GUEST_ACTION_REQUEST_MS + GUEST_ACTION_MARG
 export type GuestActionStep =
   | Record<string, never>
   | { claim: string }
-  | { holder: string; bytes: string; listener?: string }
+  | { holder: string; bytes: string; listener?: string; replaces?: string }
   | { check: string }
   | { answer: string }
   | { release: string };
@@ -521,8 +521,9 @@ export function openGameStore(db: GameSql, now: () => number) {
       claimed_until = excluded.claimed_until
   `);
   const keepGuestBytes = statement(
-    // Bytes are kept once; a withheld marker ('') gives way to the bytes once their text is cleared.
-    "UPDATE guest_actions SET bytes = ?, listener = ? WHERE owner = ? AND key = ? AND (bytes IS NULL OR bytes = '')",
+    // Bytes are kept once; a withheld marker ('') gives way to the bytes once their text is cleared, and
+    // bytes the world refused for its state having moved give way to those sent anew.
+    "UPDATE guest_actions SET bytes = ?, listener = ? WHERE owner = ? AND key = ? AND (bytes IS NULL OR bytes = '' OR bytes = ?)",
   );
   const answerGuestAction = statement(`
     INSERT INTO guest_actions VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, ?)
@@ -812,11 +813,11 @@ export function openGameStore(db: GameSql, now: () => number) {
      * `answer`, whatever the step. `claim` makes `holder` the one call that runs it for
      * `GUEST_ACTION_CLAIM_MS` (`run`, with the command bytes kept so far), unless another holds an
      * unexpired claim (`running`). The holder's own steps pass only within its request lifetime,
-     * `GUEST_ACTION_REQUEST_MS`: `bytes` keeps its command bytes unless some are kept and answers
-     * the kept ones, and `check` answers `run` while it may still observe; past that, or once
-     * another call took the claim over, either answers the key's state instead. `answer` keeps the
-     * first answer and ends the claim; `release` ends the holder's claim with none. With no step,
-     * the key is `running` while claimed, else `free`.
+     * `GUEST_ACTION_REQUEST_MS`: `bytes` keeps its command bytes unless some other than those it
+     * `replaces` are kept, and answers the kept ones, and `check` answers `run` while it may still
+     * observe; past that, or once another call took the claim over, either answers the key's state
+     * instead. `answer` keeps the first answer and ends the claim; `release` ends the holder's claim
+     * with none. With no step, the key is `running` while claimed, else `free`.
      */
     guestAction(owner: string, key: string, request: string, step: GuestActionStep = {}) {
       return db.transaction((): GuestActionState => {
@@ -849,7 +850,7 @@ export function openGameStore(db: GameSql, now: () => number) {
           holder === holding && Number(row?.claimed_until) - GUEST_ACTION_MARGIN_MS > time;
         if ("bytes" in step) {
           if (!mine(step.holder)) return { state: running ? "running" : "free" };
-          keepGuestBytes(step.bytes, step.listener ?? null, owner, key);
+          keepGuestBytes(step.bytes, step.listener ?? null, owner, key, step.replaces ?? null);
           return { state: "run", ...kept() };
         }
         if ("check" in step)

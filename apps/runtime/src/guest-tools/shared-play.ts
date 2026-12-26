@@ -127,7 +127,10 @@ function commandRefusal(body: unknown): Fields | undefined {
   };
 }
 
-/** Attempts of one command's exact bytes while the runtime answers 5xx (its retry rule). */
+/**
+ * Attempts of one command's exact bytes while the runtime answers 5xx (its retry rule), and of an act
+ * the world outran.
+ */
 const COMMAND_ATTEMPTS = 3;
 /** How long an act waits for a world that is catching up before it answers `pending`. Decision: well inside a client's usual minute. */
 const CATCH_UP_WAIT_MS = 20_000;
@@ -142,12 +145,13 @@ const GUEST_ACTIONS = "/internal/guest-actions";
 export interface Claim {
   /**
    * Stores the command bytes before they are submitted; answers the bytes to submit. `cleared`
-   * keeps them after their text was committed, in place of the marker kept before.
+   * keeps them after their text was committed, in place of the marker kept before. `replaces` are
+   * bytes kept before that the world refused, writing nothing: these take their place.
    */
   keep(
     bytes: string,
     listener?: string,
-    cleared?: boolean,
+    as?: { readonly cleared?: boolean; readonly replaces?: string | undefined },
   ): Promise<{ readonly bytes: string; readonly listener?: string | undefined }>;
   /** Called just before observing: throws `Superseded` unless this call still holds the claim. */
   held(): Promise<void>;
@@ -210,7 +214,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (ticket !== undefined) headers.set(PERSONAL_DETAILS_HEADER, ticket);
     const handler = serve === "games" ? guest.games : guest.runtime;
     if (handler === undefined) throw new SharedRefusal(NOT_SHARED);
-    return handler(
+    const response = await handler(
       new Request(`${origin}${path}`, {
         method: body === undefined ? "GET" : "POST",
         headers,
@@ -220,6 +224,17 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         ...(file && { duplex: "half" }),
       } as RequestInit),
     );
+    if (
+      response.status === 401 &&
+      message(await parsed(response.clone()))?.reason === "membership-banned"
+    )
+      throw new SharedRefusal({
+        ok: false,
+        status: 403,
+        error: "player-removed",
+        reason: "You were removed from this world.",
+      });
+    return response;
   }
   async function call(...args: Parameters<typeof send>) {
     const response = await send(...args);
@@ -385,7 +400,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     };
   }
 
-  /** A `visitor.*` command built as the client's `visitorRequest` builds it, answered as an outcome. */
+  /**
+   * A `visitor.*` command built as the client's `visitorRequest` builds it, answered as an outcome.
+   * An act first lives the world up to now, so what falls due since the state it names was read
+   * refuses it. That wrote nothing: it is sent anew from the state there now.
+   */
   async function command(
     token: string,
     scope: Fields,
@@ -394,7 +413,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     listener?: string,
     ticket?: string,
     claim?: Claim,
-  ) {
+    outran: { readonly attempt: number; readonly replaces?: string } = { attempt: 1 },
+  ): Promise<Fields> {
     const type = `visitor.${kind}`;
     const revised = guestCommands.get(type)?.partitionRevision === true;
     // An act that starts from no one state is sent while the world still catches up: its own answer
@@ -431,18 +451,24 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         payload: { schemaVersion: 1, ...payload },
       }),
     });
-    if (claim === undefined) return submit(token, bytes, listener, ticket);
-    const claimed = await claim.keep(bytes, listener);
+    const claimed = (await claim?.keep(bytes, listener, outran)) ?? { bytes, listener };
     const outcome = await submit(token, claimed.bytes, claimed.listener, ticket);
+    if (outcome.code === "world_command_conflict" && outran.attempt < COMMAND_ATTEMPTS)
+      return command(token, scope, kind, payload, listener, ticket, claim, {
+        attempt: outran.attempt + 1,
+        // Of withheld text only a marker was kept, which gives way by itself.
+        ...(!withheldBytes(claimed.bytes) && { replaces: claimed.bytes }),
+      });
     // Committed, its text was cleared: a lost holder's successor may now resubmit it unchanged. Words
     // that can be erased are never kept, so after those the marker stays.
     if (
+      claim !== undefined &&
       (outcome.status === "committed" || outcome.status === "waiting") &&
       claimed.bytes === bytes &&
       withheldBytes(bytes) &&
       !guestCommands.get(type)?.erasable?.(outcome)
     )
-      await claim.keep(bytes, listener, true);
+      await claim.keep(bytes, listener, { cleared: true });
     return outcome;
   }
 
@@ -634,7 +660,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         );
       } else
         result = await run({
-          async keep(bytes, listener, cleared) {
+          async keep(bytes, listener, { cleared = false, replaces } = {}) {
             // Text not yet cleared is never kept: an empty marker stands in. Sensitive-looking
             // text is never kept, cleared or not.
             const withheld = cleared ? holdsSensitiveText(bytes) : withheldBytes(bytes);
@@ -643,6 +669,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
               holder,
               bytes: withheld ? "" : bytes,
               ...(listener !== undefined && { listener }),
+              ...(replaces !== undefined && { replaces }),
             });
             if (row.state !== "run") throw new Superseded(row);
             return {
@@ -893,7 +920,25 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             };
           } catch (error) {
             if (!(error instanceof SharedRefusal)) throw error;
-            const text = JSON.stringify(error.body);
+            // Entry conceals why an invitation or a return failed. A player
+            // presenting their own old token may still read their removal notice.
+            const token = message(args)?.token;
+            let refusal = error.body;
+            if (
+              typeof token === "string" &&
+              (refusal.error === "guests-not-shared" || refusal.error === "not-invited")
+            ) {
+              try {
+                const scope = await context.shared.scopeOf(token);
+                await context.shared.observe("/v1/runtime/visitors/context", token, scope, {
+                  revision: false,
+                });
+              } catch (notice) {
+                if (notice instanceof SharedRefusal && notice.body.error === "player-removed")
+                  refusal = notice.body;
+              }
+            }
+            const text = JSON.stringify(refusal);
             context.fail(text);
             return { content: [{ type: "text" as const, text }], isError: true };
           }

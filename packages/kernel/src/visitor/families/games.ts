@@ -254,6 +254,7 @@ const plays = (game: OpenGame, person: GamePerson) =>
   game.players.some((player) => samePerson(player, person));
 const deserted = (game: OpenGame, visitors: GameWorld["visitors"]) =>
   !game.sides &&
+  !game.turn?.holder &&
   !stillPlaying(game).some((player) => visitors.some((visitor) => samePerson(visitor, player)));
 /** Whether one more player is enough of them for play to begin. */
 const beginsWithOneMore = (game: GameDeclaration, open: OpenGame) =>
@@ -449,6 +450,15 @@ export function settleGames(
       score: player.score + (named(player) ? points : 0),
       result: player.status === "gave-up" ? game.givingUp.result : named(player) ? result : others,
     }));
+    // An act can both finish a turn and win. Nobody is up in a game that ended.
+    const index = facts.findIndex(
+      (fact) => fact.action === "game-turn" && fact.gameId === open.gameId && fact.beginsTurn,
+    );
+    const last = facts[index];
+    if (last?.action === "game-turn") {
+      const { beginsTurn: _notice, ...progress } = last;
+      facts[index] = progress;
+    }
     const table =
       ending === ABANDONED ? undefined : tableAfter(game, games, open, players, tableOf);
     const spaces = world.visitors.flatMap((visitor) =>

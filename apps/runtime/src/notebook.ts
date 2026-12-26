@@ -458,7 +458,7 @@ export async function readNotebook(
                   known.item(full?.targetId),
                   here,
                 ),
-                ...(category === HOLDING_ALONE && { private: true }),
+                ...((category === "turn" || category === HOLDING_ALONE) && { private: true }),
               },
             });
           },

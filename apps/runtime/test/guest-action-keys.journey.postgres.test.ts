@@ -3,7 +3,8 @@
 // test-claim: A guest's keyed act and shared say and attempt repeated, concurrently or after a
 //   restart, answer as the first did with the world acting and the referee consulted once, and the
 //   key with another action is refused as reused; one shared keyed call runs at a time, a forced
-//   overlapping repeat waiting for its answer, a paused refusal kept, and a lost holder taken over
+//   overlapping repeat waiting for its answer, a paused refusal kept, a lost holder taken over,
+//   and a move the world outran sent anew
 
 import { expect, it } from "vitest";
 import {
@@ -13,6 +14,7 @@ import {
   mark,
   moveNorth,
   pair,
+  poster,
   privateOnce,
   sharedOnce,
 } from "./guest-shared-world.js";
@@ -198,15 +200,10 @@ it("runs one shared keyed call at a time: an overlapping repeat waits for its an
 
   // Refused while the world is paused: the overlapping repeat answers that refusal, and once the
   // world resumes the key still never speaks.
+  const owner = (route: string, body: object) =>
+    poster(world.origin)(`/v1/runtime/${route}`, body, world.owner.credential);
   const mode = (mode: string) =>
-    fetch(`${world.origin}/v1/runtime/world-mode`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${world.owner.credential}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ version: 1, ...world.scope, mode, reason: null }),
-    });
+    owner("world-mode", { version: 1, ...world.scope, mode, reason: null });
   expect((await mode("paused")).status).toBe(200);
   const later = { token: a.token, text: "Not now.", key: "paused-1" };
   const pausedClaim = hold("claim", "paused-1");
@@ -243,4 +240,17 @@ it("runs one shared keyed call at a time: an overlapping repeat waits for its an
     line(c.personaId, "Later."),
   ]);
   expect(await heard(a.token)).toEqual([line(c.personaId, "Later.")]);
+
+  // Time passes once a move is built from the world as it was: it is sent anew, and acts once.
+  const [exit] = (await call("shared_look", { token: b.token })).value.exits;
+  const go = { token: b.token, exit: exit.id, key: "go-1" };
+  const sending = hold("bytes", "go-1");
+  const going = call("shared_go", go);
+  await reached("bytes", "go-1");
+  const passed = await owner("clock/advance", { ...world.scope, throughMs: 60 * 60_000 });
+  expect(passed.status).toBe(200);
+  sending();
+  const gone = await going;
+  expect(gone.value.outcome).toMatchObject({ status: "committed" });
+  expect(await call("shared_go", go)).toEqual(gone);
 });

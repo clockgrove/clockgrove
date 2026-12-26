@@ -25,6 +25,7 @@ otherwise every tool here answers `guests-not-shared`, and only the [older tools
 | `play_start {token?, entry?, time?, key?}` | starts, enters a [private world](../private-worlds.md) and gives its `invitation`; repeating `token` and `key` gives the same one; `key` alone gives a token |
 | `play_join {token?, invitation?, worldId?, allowSkip?}` | enters by an [invitation](../../world-and-play.md#invitation) or a `worldId`, or, with neither, joins the town; with a `token` from before, comes back as the same visitor, with an `outcome` only when that return is [`waiting`](#acting) for an earlier act to end; `allowSkip` lets others [skip ahead](../time-with-play.md#waiting) without them |
 | `play_invite {kind?}` | a new invitation, to `play` or to `watch`, in place of the last of its kind |
+| `play_remove {personId}` | the starter (in a town, the owner) puts another player out by the id in `play_look`. They leave their belongings behind as on `play_leave`. Both invitations expire. A new play invitation lets them back in. |
 | `play_look {placeId?, plot?, turnMedia?, presents?}` | the place, its exits, things and people, what the player carries, and with `plot` a [plot](../../../packages/kernel/docs/commons.md#visitor-plots) |
 | `play_act {words}` or `{action}`, with `key?`, `turnMedia?` and `presents?` | one act, in the player's own [words](../visitor-anchors.md) or as data |
 | `play_recap {}` | where the player is, their games and the last 20 things they perceived |
