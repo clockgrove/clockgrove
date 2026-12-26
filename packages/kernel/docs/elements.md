@@ -1,0 +1,28 @@
+# Material transitions
+
+The kernel's `elementRules` compiles material classes, sealed facts, capacities and the initial
+state. Only explicit fire opt-in lets dry fuel catch. An unsorted material has no absorption or
+burn rate. The [turn game](../../simulator/docs/private-game.md#fire-water-heat-and-cold)
+passes its placement, protection and damage checks to `stepElements` and keeps its turn timing.
+
+## World time
+
+`actOnElements` applies a validated hold or pour immediately. It does not advance the clock,
+spread fire or consume fuel. A pour fills available capacity first. The remainder spills, grouped
+by place and substance. Water poured onto fuel wets it and puts out an unsealed fire.
+
+`advanceElements` takes one world decision interval. The caller must stop at each deadline and
+supply the world at that instant, including any change of weather there. The transition returns
+nothing at other times. After a successful step the caller records the deadline as the new
+integration time. A bounded continuation resumes from that time.
+
+Positive rain intensity wets exposed things. In dry weather the world's bright light band dries
+and warms them, unless the temperature band is cold or freezing. Cold takes heat down one step
+toward cold, freezing one step toward frozen. Rain can coincide with cold. A container or a
+covered place shields its contents from the sky. The world ignores private game rain and sun
+facts. Standing water still acts in a covered place.
+
+An existing fire heats its neighbours and can ignite a dry fuel in contact. A newly spread fire
+waits until the next interval to spread again. Tinder, cloth and wood burn through in one, two
+and three intervals, following the turn game's relative fuel lifetimes. The result lists ash,
+mass lost and any spilled contents. The caller owns placement, authorization and journal writes.

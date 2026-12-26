@@ -1,3 +1,4 @@
+import { FACT_WETNESS, FACT_HEATS, FACT_POURABLES } from "@clockgrove/domain";
 import { fail } from "./errors.js";
 import { array, compareText, exact, isRecord, text } from "./validation/shape.js";
 
@@ -57,9 +58,7 @@ export const FACT_STRENGTHS = ["weak", "ordinary", "strong"] as const;
 export const FACT_HEIGHTS = ["short", "ordinary", "tall"] as const;
 export const FACT_SENSES = ["sight", "touch", "smell", "hearing"] as const;
 export const FACT_LIGHTS = ["dark", "dim", "bright"] as const;
-export const FACT_WETNESS = ["dry", "damp", "soaked"] as const;
-export const FACT_HEATS = ["frozen", "cold", "warm", "hot", "burning", "charred"] as const;
-export const FACT_POURABLES = ["water", "oil", "grain"] as const;
+export { FACT_WETNESS, FACT_HEATS, FACT_POURABLES };
 export const FACT_SKIES = ["covered", "clear", "sun", "rain"] as const;
 export const FACT_WATERS = ["none", "shallow", "deep"] as const;
 /** How well the ground holds a thing set on it against a push. */
