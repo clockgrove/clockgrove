@@ -1265,6 +1265,16 @@ export async function validateWorldPackSource(
         policy.loc,
         archetypes.map(({ entry }) => `${entry.id}@${entry.version}`),
       );
+      for (const fight of behavior.amounts?.clashes ?? []) {
+        if (
+          !actorIds.has(fight.left.objectId) ||
+          !actorIds.has(fight.right.objectId) ||
+          !spaces.some(({ entry }) => entry.id === fight.spaceId)
+        )
+          fail("INVALID_POLICY", policy.loc, "unknown clash group or ground");
+        if (fight.chance && !randomStreams.some(({ name }) => name === "clash"))
+          fail("INVALID_POLICY", policy.loc, "declare the clash random stream for even odds");
+      }
       const repertoire = behavior.utility?.repertoire;
       if (repertoire !== undefined) {
         for (const field of ["choiceStream", "timingStream"] as const) {

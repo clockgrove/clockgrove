@@ -242,7 +242,22 @@ export type VisitorAmountDecision =
 
 /** Applies a recorded change of amounts by a visitor; revision and time stay as they were. */
 export function applyVisitorAmountFact(state: WorldState, fact: VisitorAmountFact): WorldState {
-  const { tradeId, passes = [] } = fact;
+  const { tradeId, passes = [], clash } = fact;
+  if (clash) {
+    for (const { objectId, kind, quantity } of [clash.left, clash.right]) {
+      const group = state.entities.find((e) => e.objectId === objectId);
+      if (
+        !group?.resource ||
+        group.spaceId !== clash.spaceId ||
+        group.resource.quantity <= quantity
+      )
+        throw new DomainValidationError("fact.clash", "expected surviving group at the clash");
+      state = changeAmounts(state, {
+        type: "amount.settled",
+        payload: { objectId: group.objectId, kind, quantity, change: "use", short: 0 },
+      });
+    }
+  }
   const changed = fact.changes.reduce((at, change) => changeAmounts(at, change), state);
   const next = passes.reduce(applyOwnershipPass, changed);
   if (tradeId === undefined) return createWorldState(next);

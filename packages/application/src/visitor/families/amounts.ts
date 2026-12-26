@@ -1,10 +1,12 @@
 import { amountKind, parseVisitorAmountFact } from "@clockgrove/domain";
 import {
   applyVisitorAmountFact,
+  type ClashAction,
   countedAmounts,
   countedHandle,
   decideVisitorAmount,
   mostVisitorAmount,
+  prepareClash,
   type VisitorAmountAction,
   type VisitorAmountAsk,
   visitorDark,
@@ -21,11 +23,14 @@ import { decodeAction, holdsOnly, joined } from "../reading.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    amounts: { readonly amount: VisitorAmountAction };
+    amounts: { readonly amount: VisitorAmountAction | ClashAction };
   }
 }
 
-const AMOUNT_ACTION_FIELDS: Readonly<Record<VisitorAmountAction["kind"], readonly string[]>> = {
+const AMOUNT_ACTION_FIELDS: Readonly<
+  Record<(VisitorAmountAction | ClashAction)["kind"], readonly string[]>
+> = {
+  "amount-clash": ["id", "odds"],
   "amount-divide": ["objectId", "quantity"],
   "amount-join": ["objectId", "withObjectId"],
   "amount-single": ["objectId"],
@@ -53,7 +58,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
   perceived: true,
   decode({ payload }) {
     if (!holdsOnly(payload, "action")) return undefined;
-    const amount = decodeAction<VisitorAmountAction>(
+    const amount = decodeAction<VisitorAmountAction | ClashAction>(
       AMOUNT_ACTION_FIELDS,
       payload.action,
       (field, value) =>
@@ -97,6 +102,12 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     });
     const takers = giftTakers(scene);
     return [
+      ...(behavior.amounts.clashes ?? []).flatMap(({ id }) => {
+        const fight = prepareClash(...judged, id);
+        if (!fight.ok) return [];
+        const action = { kind: "amount-clash", id, odds: fight.odds } as const;
+        return [offer(action, fight.says, VISITOR_COMMONS, { action })];
+      }),
       ...amounts.flatMap((thing) => {
         const { id, held, entity } = thing;
         const { kind, quantity: count } = entity.resource!;
@@ -181,6 +192,16 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     if (!holdings || !anchor) throw new TypeError("visitor inventory unavailable");
     const held = { ok: true, holdings, anchor } as const;
     const { behavior, policy, installed, personaId } = act;
+    if (amount.kind === "amount-clash") {
+      const fight = prepareClash(...judging(act), amount.id);
+      if (!fight.ok) return recordAmounts(act, fight);
+      const settled = fight.commit(amount.odds, act.locked.document.randomState);
+      if (!settled.ok) return recordAmounts(act, settled);
+      return recordAmounts(act, settled, {
+        receipt: { clash: settled.fact.clash },
+        ...(settled.randomState && { randomState: settled.randomState }),
+      });
+    }
     const decision = decideVisitorAmount(...judging(act), amount);
     const made = decision.ok
       ? decision.fact.changes.flatMap(({ type, payload }) =>

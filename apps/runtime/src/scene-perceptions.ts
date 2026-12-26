@@ -38,6 +38,7 @@ import type {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   characterHolder,
+  clashOf,
   fixedPoint,
   type Holder,
   visitorKey,
@@ -1011,7 +1012,14 @@ export async function readScenePerceptions(
     if (event.type === VISITOR_COMMONS) {
       // An ending is told aloud where its game was played; its own players hear it like anyone there.
       const ending = gameEndingOf(event.payload);
-      if (!ending?.spaces.includes(spaceId)) continue;
+      const clash = clashOf(event.payload);
+      const description =
+        clash?.spaceId === spaceId
+          ? clash.says
+          : ending?.spaces.includes(spaceId)
+            ? ending.says
+            : undefined;
+      if (!description) continue;
       if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sound")) continue;
       await emit(event.partitionSequence, event, "game", {
         protocolVersion: 1,
@@ -1023,7 +1031,7 @@ export async function readScenePerceptions(
         simulationTime: event.simulationTime,
         spaceId,
         detailLevel: "full",
-        description: ending.says,
+        description,
       });
       continue;
     }

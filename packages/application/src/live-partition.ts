@@ -200,13 +200,17 @@ export class LivePartition {
    * its `place`, or of its whole state when it was given none: moves the world there by the rows that
    * differ. `undefined` while its world is not live.
    */
-  move(next: WorldState, schedules = this.#document.schedules): LivePartitionCommit | undefined {
+  move(
+    next: WorldState,
+    schedules = this.#document.schedules,
+    randomState = this.#document.randomState,
+  ): LivePartitionCommit | undefined {
     if (this.#world === undefined) return undefined;
     const place = this.#place;
     this.#place = undefined;
     if (place === undefined) this.#world.adopt(next);
     else place.stage(next).commit();
-    return this.encode({ schedules, randomState: this.#document.randomState });
+    return this.encode({ schedules, randomState });
   }
 
   /** The thing with this id as the world stands, read alone where the world is live. */

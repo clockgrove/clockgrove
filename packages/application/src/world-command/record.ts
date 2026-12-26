@@ -84,6 +84,7 @@ export interface ControlRecord {
   readonly lifecycle?: readonly WorldSemanticEvent[];
   /** The state the act left, when more than `movement` changed the world. */
   readonly changed?: WorldState;
+  readonly randomState?: string;
   /** The schedules the act left, when it ended some. */
   readonly remaining?: LockedPartitionState["document"]["schedules"];
   /** What the caller's own answer says besides the receipt's usual fields. */
@@ -184,14 +185,19 @@ export function appendControl(
   const next = made && recorded(made);
   const mobility = (movement ?? hands ?? putDown)?.evidence;
   const live = next
-    ? locked.live?.move(next, remaining)
+    ? locked.live?.move(next, remaining, record.randomState)
     : events.some(({ type }) => recordsFacts(type))
       ? locked.live?.record(recorded)
       : locked.live?.unchanged();
   const after = live
     ? undefined
     : next
-      ? { ...locked.document, state: next, ...(remaining && { schedules: remaining }) }
+      ? {
+          ...locked.document,
+          state: next,
+          ...(record.randomState && { randomState: record.randomState }),
+          ...(remaining && { schedules: remaining }),
+        }
       : { ...locked.document, state: recorded(locked.document.state) };
   const state = live?.state ?? encodePartitionState(after!);
   return {
