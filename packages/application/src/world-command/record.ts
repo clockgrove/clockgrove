@@ -54,8 +54,8 @@ export function headOf(locked: LockedPartitionState): WorldState {
   return locked.live?.head ?? locked.document.state;
 }
 
-export function controlEventId(request: JournalExecuteRequest, offset = 0) {
-  return decodeOpaqueId(`${request.command.commandId}:event:${offset}`, "EventId");
+export function controlEventId(request: JournalExecuteRequest, index = 0) {
+  return decodeOpaqueId(`${request.command.commandId}:event:${index}`, "EventId");
 }
 
 export type Settlement = Parameters<typeof settleVisitorSenses>[0];
@@ -434,7 +434,7 @@ export function draftOf(
   }
   return {
     schemaVersion: 2,
-    eventId: decodeOpaqueId(`${command.commandId}:event:${index}`, "EventId"),
+    eventId: controlEventId(request, index),
     type: event.type,
     ...route,
     simulationTime: event.simulationTime,
