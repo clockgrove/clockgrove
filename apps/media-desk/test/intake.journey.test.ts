@@ -1,6 +1,7 @@
 import { request as httpRequest } from "node:http";
 import { exportJWK, generateKeyPair, importJWK, jwtVerify, SignJWT } from "jose";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { noKnownImageMatcher } from "../src/adapters/none.js";
 import { createDesk } from "../src/desk.js";
 import { REFUSAL_REASONS, type RefusalCategory } from "../src/refusals.js";
 import { createDeskServer } from "../src/server.js";
@@ -126,6 +127,56 @@ describe("the desk takes a file only with a world ticket and drops it when a che
     expect(desk.desk.heldCount()).toBe(0);
     expect(desk.items.size).toBe(0);
     await desk.close();
+  });
+
+  it("connected matcher takes precedence over the opt-in", async () => {
+    const matched = await startDesk("match", { allowUnmatchedPhotos: true });
+    expect((await matched.send("photo", "open", photo)).body).toEqual(
+      refused("not-accepted", false),
+    );
+    expect(matched.calls).toEqual(["matcher"]);
+    await matched.close();
+
+    const failed = await startDesk("clear", {
+      allowUnmatchedPhotos: true,
+      matcher: {
+        ready: true,
+        maxCostMicrousd: () => 0,
+        match: async () => {
+          throw new Error("no answer");
+        },
+        report: async () => undefined,
+      },
+    });
+    expect((await failed.send("photo", "open", photo)).body).toMatchObject({
+      category: "check-failed",
+    });
+    expect(failed.calls).toEqual([]);
+    await failed.close();
+  });
+
+  it("unmatched refusals carry no appeal, including sexual content and failed storage", async () => {
+    const options = { matcher: noKnownImageMatcher, allowUnmatchedPhotos: true };
+    const sexual = await startDesk("sexual-content", options);
+    expect((await sexual.send("photo", "open", photo)).body).toEqual(
+      refused("sexual-content", false),
+    );
+    expect(sexual.calls).toEqual(["classifier"]);
+    await sexual.close();
+
+    const failed = await startDesk("clear", {
+      ...options,
+      keeper: {
+        ...memoryKeeper().keeper,
+        finish: async () => {
+          throw new Error("store down");
+        },
+      },
+    });
+    expect((await failed.send("photo", "open", photo)).body).toEqual(
+      refused("check-failed", false),
+    );
+    await failed.close();
   });
 
   it("accepts no photo without a working matcher while recordings still pass", async () => {

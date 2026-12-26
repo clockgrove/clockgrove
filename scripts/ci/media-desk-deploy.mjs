@@ -254,6 +254,9 @@ export function deskEnvironment({ config, worldId, keys, env, files }) {
     ...(on("uploads")
       ? {
           MEDIA_DESK_HOLD_URI: storeUri(config, "hold"),
+          ...(uploads.allowUnmatchedPhotos === true
+            ? { MEDIA_DESK_ALLOW_UNMATCHED_PHOTOS: "true" }
+            : {}),
           AWS_REGION: uploads.rekognitionRegion,
           MEDIA_DESK_DESCRIBE_MODEL: uploads.describeModel,
           MEDIA_DESK_DESCRIBE_PRICE: JSON.stringify(uploads.describePrice),

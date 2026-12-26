@@ -217,10 +217,11 @@ describe("the deploy's check names each missing or wrong setting and its part, n
       parts: ["pictures", "uploads", "making"],
       budgetMicrousd: 1,
       making,
-      uploads,
+      uploads: { ...uploads, allowUnmatchedPhotos: true },
     });
     const desk = JSON.parse(deploy(schema.parse(all)).secrets.MEDIA_DESK_CONTAINER_ENV);
     expect(readConfig(desk).making?.reader.model).toBe(DEFAULT_READER);
+    expect(readConfig(desk).uploads?.allowUnmatchedPhotos).toBe(true);
   });
 
   it("takes a radio play's speech and line check together, and the desk starts with them", async () => {

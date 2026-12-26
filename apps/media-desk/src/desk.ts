@@ -1,6 +1,8 @@
 // The desk: holds a sent file in memory, checks it in a fixed order, cleans it, writes its words and
-// keeps it. No dependency or option turns off holding, matching, the refusals or the cleaning.
+// keeps it. No dependency or option turns off holding, a connected matcher, the refusals or the cleaning.
+
 import { createHash, randomUUID } from "node:crypto";
+import { noKnownImageMatcher } from "./adapters/none.js";
 import {
   ANSWER_MS,
   type DeskAnswer,
@@ -104,6 +106,7 @@ const COMPARED_AT_ONCE = 10;
 export interface DeskDeps {
   readonly tickets: TicketBook;
   readonly matcher: KnownImageMatcher;
+  readonly allowUnmatchedPhotos?: boolean;
   readonly classifier: ImageClassifier;
   readonly describer: Describer;
   readonly transcriber: Transcriber;
@@ -327,15 +330,15 @@ async function verified<T>(work: () => Promise<T>): Promise<T | undefined> {
   }
 }
 
-/** One item's check: whether its known-image match is settled, and a budget stop it met. */
+/** A check's deadline and any budget stop it met. */
 interface ItemCheck {
   readonly signal: AbortSignal;
-  match: "none" | "pending" | "clear" | "match" | "failed";
   /** A budget stop or an adapter with no stated maximum, met inside a check that hides throws. */
   stopped?: Refused;
 }
 
 interface AdmissionState {
+  photoCleared?: true;
   readonly ticket: IntakeRequest;
   readonly expiry: AbortController;
   readonly timer: ReturnType<typeof setTimeout>;
@@ -347,6 +350,12 @@ interface AdmissionState {
 export async function createDesk(deps: DeskDeps): Promise<Desk> {
   const { tickets, matcher, classifier, describer, transcriber, decider, keeper, ledger, maker } =
     deps;
+  const unmatched = matcher === noKnownImageMatcher && deps.allowUnmatchedPhotos === true;
+  if (unmatched) {
+    console.warn(
+      "Known illegal images are not matched. If you learn of one, you must report it. In the US, use NCMEC's CyberTipline (https://report.cybertip.org/).",
+    );
+  }
   const now = deps.now ?? Date.now;
   const deadlineMs = deps.deadlineMs ?? 60_000;
   const maxHeld = deps.maxHeld ?? 8;
@@ -616,7 +625,10 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     return refusal(category, appealToken);
   }
 
-  async function refuseWithAppeal(ticket: IntakeRequest, category: RefusalCategory) {
+  async function refuseAfterHold(state: AdmissionState, category: RefusalCategory) {
+    const { ticket } = state;
+    if (UNAPPEALABLE.has(category) || (ticket.kind === "photo" && !state.photoCleared))
+      return refuse(category);
     const token = await tickets.signAppeal({
       world: ticket.world,
       sender: ticket.sender,
@@ -723,48 +735,43 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
   }
 
   async function photo(
-    ticket: IntakeRequest,
+    state: AdmissionState,
     held: Uint8Array,
     drop: () => void,
     item: ItemCheck,
   ): Promise<IntakeResult> {
     const { signal } = item;
     const options = { signal };
+    const { ticket } = state;
     const { judge, describe } = budgeted(item);
-    // The original bytes go to the matcher before cleaning or any other adapter sees them.
-    const matching = startPaid(
-      item,
-      matcher,
-      { bytes: held.byteLength },
-      () => matcher.match(held, options),
-      (result) => result.costMicrousd,
-    );
-    // Until the matcher answers, the file may be a match, so a refusal carries no appeal.
-    item.match = "pending";
-    matching.then(
-      (result) => {
-        item.match = result.status === "match" ? "match" : "clear";
-      },
-      () => {
-        item.match = "failed";
-      },
-    );
-    let match: Awaited<typeof matching>;
-    try {
-      match = await within(signal, () => matching);
-    } catch (error) {
-      // A match that answers after the deadline is still counted and reported.
-      matching.then((late) => {
-        if (late.status === "match") void recordMatch(ticket).then(() => markChanged());
-      }, noop);
-      throw error;
-    }
-    if (match.status === "match") {
-      drop();
-      // Reporting waits at most for the deadline; the sender's answer is the same either way.
-      const reporting = recordMatch(ticket);
-      await within(signal, () => reporting).catch(noop);
-      return refusal("not-accepted");
+    if (!unmatched) {
+      // The original bytes go to the matcher before cleaning or any other adapter sees them.
+      const matching = startPaid(
+        item,
+        matcher,
+        { bytes: held.byteLength },
+        () => matcher.match(held, options),
+        (result) => result.costMicrousd,
+      );
+      let match: Awaited<typeof matching>;
+      try {
+        match = await within(signal, () => matching);
+      } catch (error) {
+        // A match that answers after the deadline is still counted and reported.
+        matching.then((late) => {
+          if (late.status === "match") void recordMatch(ticket).then(() => markChanged());
+        }, noop);
+        throw error;
+      }
+      if (match.status === "match") {
+        drop();
+        // Reporting waits at most for the deadline; the sender's answer is the same either way.
+        const reporting = recordMatch(ticket);
+        await within(signal, () => reporting).catch(noop);
+        return refusal("not-accepted");
+      }
+      if (match.status !== "clear") throw new Refused("check-failed");
+      state.photoCleared = true;
     }
     const clean = await within(signal, () => cleanPhoto(held));
     sentByPlayer(clean.jpeg);
@@ -845,14 +852,13 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     const finished = new AbortController();
     const item: ItemCheck = {
       signal: AbortSignal.any([deadline, finished.signal]),
-      match: "none",
     };
     try {
       const type = sniffType(body);
       if (type === undefined || !ACCEPTED_TYPES[ticket.kind].includes(type))
         throw new Refused("unsupported-type");
       return ticket.kind === "photo"
-        ? await photo(ticket, body, drop, item)
+        ? await photo(state, body, drop, item)
         : await sound(ticket, body, item);
     } catch (error) {
       const category: RefusalCategory =
@@ -865,10 +871,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
               : error instanceof CleanError
                 ? "unsupported-type"
                 : "check-failed";
-      // A photo the matcher has not cleared may yet be a match, and a match is never appealed.
-      if (UNAPPEALABLE.has(category) || item.match === "pending" || item.match === "match")
-        return refuse(category);
-      return refuseWithAppeal(ticket, category);
+      return refuseAfterHold(state, category);
     } finally {
       finished.abort();
       drop();
@@ -977,7 +980,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
         takenBack.set(passed.item, instead);
         void correct(correctAnswer(instead, answering));
       }
-      const refused = await refuseWithAppeal(state.ticket, category);
+      const refused = await refuseAfterHold(state, category);
       // The correction stays marked until a save holds it, however long the store is out.
       markChanged();
       return refused;
@@ -1011,7 +1014,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     if (ticket === undefined) return "ticket";
     // A closing desk starts nothing more; the sender tries again with the desk that follows it.
     if (closing || slots >= maxHeld) return "busy";
-    if (ticket.kind === "photo" && !matcher.ready) return "photos-off";
+    if (ticket.kind === "photo" && !matcher.ready && !unmatched) return "photos-off";
     if (budgetSpent()) return "budget";
     return undefined;
   }
@@ -1216,7 +1219,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
     const ceiling: CostCeiling = { maxCostMicrousd: () => maker.maxCostMicrousd(call) * calls };
     try {
       const answer = await paid(
-        { signal, match: "none" },
+        { signal },
         ceiling,
         { bytes: media.reduce((sum, bytes) => sum + bytes.byteLength, 0) },
         () => work(maker),

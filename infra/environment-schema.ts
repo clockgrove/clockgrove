@@ -258,6 +258,7 @@ const manifestShape = z.strictObject({
           .optional(),
         uploads: z
           .strictObject({
+            allowUnmatchedPhotos: z.boolean().optional(),
             rekognitionRegion: safe.pipe(z.string().regex(/^[a-z]{2}(?:-[a-z]+)+-\d$/)),
             describeModel: deskModel,
             describePrice: tokenPrice,
