@@ -68,7 +68,7 @@ export function episodeSaliencePolicy(
         "visitor.media": SALIENCE_POLICY.threshold,
       },
     };
-  // A game's ending, the only commons event told aloud (`perceptionSalience`).
+  // Game endings are heard. Clashes use their own rule in formClashEpisode.
   if (sourceEventType === "visitor.commons")
     return {
       ...SALIENCE_POLICY,
@@ -168,7 +168,7 @@ export function perceptionSalience(perception: PerceptionRecordedPayload): {
     perception.sourceEventType === "movement.completed" &&
     perception.perceived?.targetId !== undefined
       ? policy.emptyArrivalWeight
-      : // A change of amounts is only seen, and remembered for its deeds alone (`DEED_SALIENCE_POLICY`).
+      : // Ordinary changes of amounts are remembered for their deeds alone.
         perception.sourceEventType === "visitor.commons" && perception.modality !== "sound"
         ? 0
         : (policy.eventWeights[perception.sourceEventType] ?? 0);
@@ -307,6 +307,19 @@ export function formEpisode(
     policyVersion: policy.version,
     score,
     threshold: policy.threshold,
+    reason,
+  });
+}
+
+/** A full view of a clash carries the same weight as hearing it in full. */
+export function formClashEpisode(perception: CognitiveEventDraft): CognitiveEventDraft | undefined {
+  const perceived = decodePerceptionRecorded(perception.payload);
+  if (perceived.detailLevel !== "full" || !perceived.perceived) return undefined;
+  const { reason } = perceptionSalience(perceived);
+  return episodeDraft(perception, perceived, {
+    policyVersion: "clockgrove-clash-salience@1",
+    score: SALIENCE_POLICY.threshold,
+    threshold: SALIENCE_POLICY.threshold,
     reason,
   });
 }

@@ -39,6 +39,7 @@ import type {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   characterHolder,
+  clashOf,
   decodeHoldingFact,
   fixedPoint,
   type Holder,
@@ -1143,19 +1144,32 @@ export async function readScenePerceptions(
     if (event.type === VISITOR_COMMONS) {
       // An ending is told aloud where its game was played; its own players hear it like anyone there.
       const ending = gameEndingOf(event.payload);
-      if (!ending?.spaces.includes(spaceId)) continue;
-      if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sound")) continue;
-      await emit(event.partitionSequence, event, "game", {
+      const clash = clashOf(event.payload);
+      const description =
+        clash?.spaceId === spaceId
+          ? clash.says
+          : ending?.spaces.includes(spaceId)
+            ? ending.says
+            : undefined;
+      if (!description) continue;
+      // A clash can also be seen where the sound does not reach.
+      const heard = !policy || perceivesVisitor(at, policy, anchor, event.eventId, "sound");
+      if (
+        !heard &&
+        (!clash || dark || !perceivesVisitor(at, policy, anchor, event.eventId, "sight"))
+      )
+        continue;
+      await emit(event.partitionSequence, event, clash ? "clash" : "game", {
         protocolVersion: 1,
         type: "perception",
         cursor: position(event.partitionSequence),
-        resolverVersion: "visitor-game@1",
+        resolverVersion: clash ? "visitor-clash@1" : "visitor-game@1",
         reasonCode: "space-contents",
-        modality: "sound",
+        modality: heard ? "sound" : "sight",
         simulationTime: event.simulationTime,
         spaceId,
         detailLevel: "full",
-        description: ending.says,
+        description,
       });
       continue;
     }

@@ -37,7 +37,13 @@ import {
   resolveEventType,
   type SpaceId,
 } from "@clockgrove/contracts";
-import { heldToHeat, reduceWorldEvent, type WorldEvent, type WorldState } from "@clockgrove/domain";
+import {
+  clashOf,
+  heldToHeat,
+  reduceWorldEvent,
+  type WorldEvent,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   PostgreSqlBranchTimelines,
   type PostgreSqlClient,
@@ -214,5 +220,7 @@ const isShown = ({ type, payload }: StoredEvent) =>
   type === VISITOR_HOLDING ||
   (type === CLOCK_POLICY_CHANGED && (payload as { reason?: unknown }).reason === SET_PLACE_SPEED) ||
   (type === VISITOR_COMMONS &&
-    (gameEndingOf(payload) !== undefined || heldToHeat(payload) !== undefined)) ||
+    (gameEndingOf(payload) !== undefined ||
+      heldToHeat(payload) !== undefined ||
+      clashOf(payload) !== undefined)) ||
   (type === VISITOR_REFEREE && (payload as VisitorRefereePayload).effect.transition !== undefined);

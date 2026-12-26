@@ -325,6 +325,7 @@ export function perceiveDeeds(
     readonly targetId: string;
     readonly spaceId: string;
   },
+  clash = false,
 ): PerceiveRecorded {
   const doerId = (payload as { readonly asked?: string }).asked ?? attribution?.personaId;
   if (doerId === undefined && deeds.length > 0)
@@ -338,8 +339,9 @@ export function perceiveDeeds(
         commandId,
         deeds: deeds.map(({ lit: _lit, partOf: _of, ...deed }) => ({ ...deed, doerId: doerId! })),
         // One act is done in one light.
-        lit: did?.lit === true || deeds.some(({ lit }) => lit),
-        audible: where.type === undefined,
+        clash,
+        lit: clash || did?.lit === true || deeds.some(({ lit }) => lit),
+        audible: clash || where.type === undefined,
       },
       policy,
       options,
@@ -354,6 +356,15 @@ export function recoverActs(event: RecordedVisitorEvent): PerceiveRecorded | und
     readonly action?: { readonly objectId: string };
     readonly fact?: VisitorAmountFact;
   };
+  if (fact?.clash && fact.action === "amounts") {
+    const { spaceId, left } = fact.clash;
+    return perceiveDeeds(
+      event,
+      {},
+      { type: VISITOR_COMMONS, spaceId, targetId: left.objectId },
+      true,
+    );
+  }
   if (!acts.deeds && !acts.did) return undefined;
   const change = fact?.changes[0];
   // What went in with another, or was used up, may be gone: it was done at what it went into.

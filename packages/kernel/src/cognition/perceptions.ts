@@ -42,7 +42,7 @@ import {
   observeDeed,
   perceivedOfDeed,
 } from "./deeds.js";
-import { formDeedEpisode, formEpisode } from "./episodes.js";
+import { formClashEpisode, formDeedEpisode, formEpisode } from "./episodes.js";
 
 /** The pack policy resource that declares a world's cognitive actors and their perception policy. */
 // package-export
@@ -379,6 +379,8 @@ export interface UseSource {
   readonly commandId: string;
   readonly targetId: string;
   readonly spaceId: string;
+  /** A recorded clash is memorable by either sense. */
+  readonly clash?: boolean;
   /** Defaults to "visitor.use". */
   readonly type?: "visitor.use" | "visitor.media" | "visitor.mobility" | "visitor.commons";
   /** Defaults to "sound". */
@@ -631,7 +633,10 @@ export function perceiveWorldEvent(
         ) ?? []
       );
     });
-    const episode = formEpisode(draft) ?? (deeds.length > 0 ? formDeedEpisode(draft) : undefined);
+    const episode =
+      "clash" in source && source.clash
+        ? formClashEpisode(draft)
+        : (formEpisode(draft) ?? (deeds.length > 0 ? formDeedEpisode(draft) : undefined));
     if (episode !== undefined)
       formed.push({
         commandId: source.commandId,

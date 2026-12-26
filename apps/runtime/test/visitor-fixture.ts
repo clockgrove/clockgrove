@@ -44,6 +44,7 @@ type VisitorVariant =
   | "bringing"
   | "planted"
   | "two-players"
+  | "clash"
   | "amounts"
   | "bearing";
 
@@ -65,6 +66,7 @@ export async function comeInAmounts(
   { manifest, resources }: FixtureSource,
   stacks: Readonly<Record<string, readonly [kind: string, quantity: number]>>,
   recipes?: readonly object[],
+  clashes?: readonly object[],
 ) {
   const edit = async (list: "archetypes" | "policies", path: string, change: object) => {
     const bytes = encodeResource({
@@ -96,7 +98,12 @@ export async function comeInAmounts(
     policy: {
       ...policy,
       trading: { schemaVersion: 1 },
-      amounts: { schemaVersion: 1, kinds, ...(recipes && { recipes }) },
+      amounts: {
+        schemaVersion: 1,
+        kinds,
+        ...(clashes && { clashes }),
+        ...(recipes && { recipes }),
+      },
     },
   });
 }
@@ -143,6 +150,55 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
           ],
         },
       ],
+    });
+    source.resources[path] = bytes;
+    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+      await sha256Hex(bytes);
+  } else if (variant === "clash") {
+    const left = {
+      objectId: "beacon.axe-01",
+      ground: 3,
+      cover: 1,
+      tiredness: 2,
+      supplies: 4,
+      orders: "hold",
+    };
+    const right = {
+      objectId: "beacon.hammer",
+      ground: 0,
+      cover: 0,
+      tiredness: 1,
+      supplies: 2,
+      orders: "charge",
+    };
+    const pair = { spaceId: "beacon.hall", left, right };
+    await comeInAmounts(
+      source,
+      { "axe-01": ["guard", 20], hammer: ["rider", 14], chair: ["guest", 4] },
+      undefined,
+      [
+        { ...pair, id: "crossing", chance: "even" },
+        { ...pair, id: "plain" },
+        { ...pair, id: "protected", right: { ...right, objectId: "beacon.chair" } },
+      ],
+    );
+    source.manifest.expectedSeedProjectionHash =
+      "82fc026a0d5688e404ef3a370e3b92ff1960a01ed08a62d0f72f1d2e9b56075f";
+    source.manifest.randomStreams.push({
+      ...source.manifest.randomStreams[0],
+      name: "clash",
+      state: [-1, 5, -6, 7],
+      draws: 0,
+    });
+    const path = "policies/visitors.json";
+    const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+    const bytes = encodeResource({
+      ...visitors,
+      entities: visitors.entities.map((item) =>
+        [left.objectId, right.objectId].includes(item.id)
+          ? { ...item, targetUses: ["strike"], visitorUses: ["strike"] }
+          : item,
+      ),
     });
     source.resources[path] = bytes;
     source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =

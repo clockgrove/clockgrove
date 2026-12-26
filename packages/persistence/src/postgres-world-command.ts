@@ -725,7 +725,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           let warningActHash: string | undefined;
           const fields = request.command.payload;
           if (
-            (request.command.type === "visitor.use" ||
+            (request.command.type === "visitor.commons" ||
+              request.command.type === "visitor.use" ||
               request.command.type === "visitor.tear" ||
               request.command.type === "visitor.try" ||
               request.command.type === "visitor.referee") &&
