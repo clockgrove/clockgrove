@@ -1837,12 +1837,12 @@ interface RecordedWhyBase extends BrowserScope {
 }
 export type RecordedWhy = RecordedWhyBase &
   (
+    | { readonly privacyClass: "public_scene"; readonly counterfactual?: never }
     | {
         readonly privacyClass: "operator_evidence";
         readonly opening: readonly OpeningCause[];
         readonly counterfactual?: never;
       }
-    | { readonly privacyClass: "public_scene"; readonly counterfactual?: never }
     | {
         readonly privacyClass: "private_cognition";
         readonly counterfactual: RecordedCounterfactualWhy;
