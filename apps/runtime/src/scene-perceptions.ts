@@ -114,6 +114,7 @@ import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "
 import { type ReplayBudget, sceneHistory } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
+import { describeTradeLapse, tradeSideWords } from "./scene-trades.js";
 import { behaviorPolicyOf } from "./visitors.js";
 import {
   assertWorldCommandContext,
@@ -1493,6 +1494,31 @@ export async function readScenePerceptions(
         undefined,
         people,
       );
+      continue;
+    }
+    if (kernelEvent?.type === "trade.lapsed") {
+      const map = visitors ?? visitor?.policy;
+      const behavior = behaviorPolicyOf(resources.map(({ value }) => value));
+      const description = describeTradeLapse(kernelEvent.payload, personaId, (side) =>
+        tradeSideWords(side, behavior, (id) => {
+          const item = map?.entities.find((one) => one.id === id);
+          const shown = item && visitorItem(map!, visitor, item, true);
+          return shown && ("article" in shown ? `${shown.article} ${shown.name}` : shown.name);
+        }),
+      );
+      if (description === undefined) continue;
+      await emit(event.partitionSequence, event, "trade", {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "trade-lapse@1",
+        reasonCode: "direct-target",
+        modality: "social",
+        simulationTime: event.simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description,
+      });
       continue;
     }
     if (kernelEvent?.type === "claim.lapsed") {

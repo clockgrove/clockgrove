@@ -8,6 +8,7 @@ import type {
 import type { PlaceSeeds, VisitorSenses } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
+import { followed } from "../visitor/causing.js";
 import { withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
@@ -16,6 +17,7 @@ import type {
   VisitorFamily,
   VisitorPayload,
 } from "../visitor/family.js";
+import { lostOffers } from "../visitor/lapsing.js";
 import type { ListedInvitations } from "../visitor/offers.js";
 import { visitorFamilies } from "../visitor/registered.js";
 import { settleVisitorSenses } from "../visitor/senses.js";
@@ -118,6 +120,8 @@ export function runVisit(
   const carried = admitted.carried;
   const { inputs } = request.authorityDecision;
   const { commandId } = request.command;
+  /** The state the act left once an offer it undid had ended: both are told of that. */
+  let ended: WorldState | undefined;
   const actAt = (spaceId: SpaceId): VisitorAct => {
     const actor = {
       principalId: standing?.visitor.principalId ?? request.authorization.principalId,
@@ -155,6 +159,11 @@ export function runVisit(
             visitorSpaceId: spaceId,
             simulationTime: state.simulationTime,
             ...record,
+            following(after) {
+              const lapses = lostOffers({ commandId, attribution, behavior }, state, after);
+              if (lapses.length > 0) ended = followed(after, lapses);
+              return lapses;
+            },
           },
           standing?.offset,
         ),
@@ -171,8 +180,15 @@ export function runVisit(
   const sent = carried
     ? { ...act, carried: carriedBy(carried.family, carried.decide(anchor, act), actAt) }
     : act;
+  const run = () => {
+    const append = family.run(sent, decided);
+    if (ended === undefined || perception === undefined || append.outcome !== "committed")
+      return append;
+    const perceptions = commandPerceptions(perception, state, ended, append.events, commandId);
+    return { ...append, perceptions };
+  };
   // A response happens during the triggering step, without advancing the clock again.
-  if (standing) return family.run(sent, decided);
+  if (standing) return run();
   return takingTime(
     request,
     locked,
@@ -180,7 +196,7 @@ export function runVisit(
     state.simulationTime,
     // An act that carries another takes as long as that one.
     timed,
-    family.run(sent, decided),
+    run(),
     workTurn,
   );
 }

@@ -43,6 +43,7 @@ import {
   MOVEMENT_LIFECYCLE_TYPES,
   MOVING_ENTITY_FIELDS,
   OWN_MOVEMENT_TYPES,
+  pouredBy,
   REPEATABLE_MOVING_TYPES,
   WORLD_TIME_TYPES,
 } from "./events.js";
@@ -133,6 +134,12 @@ function passedTimeDisagreement(
     const time = event.simulationTime;
     const objectId = (event.payload as { objectId?: string }).objectId as string;
     let owned = true;
+    for (const { fromObjectId: from, toObjectId: to, quantity } of pouredBy(event)) {
+      if (arrived.has(to)) arrived.set(to, arrived.get(from) ?? time);
+      quantities.set(from, (quantities.get(from) ?? 0) - quantity);
+      quantities.set(to, (quantities.get(to) ?? 0) + quantity);
+      if (quantities.get(from) === 0 && arrived.has(from)) arrived.set(from, null);
+    }
     if (event.type === "resource.appeared") {
       owned = false;
     } else if (event.type === "resource.spoiled") {
@@ -141,12 +148,6 @@ function passedTimeDisagreement(
       owned = holder !== undefined && since != null && since + holder.shelfLifeMs === time;
       arrived.set(objectId, null);
       quantities.set(objectId, 0);
-    } else if (event.type === "resource.transferred") {
-      const { fromObjectId: from, toObjectId: to, quantity } = event.payload;
-      if (arrived.has(to)) arrived.set(to, arrived.get(from) ?? time);
-      quantities.set(from, (quantities.get(from) ?? 0) - quantity);
-      quantities.set(to, (quantities.get(to) ?? 0) + quantity);
-      if (quantities.get(from) === 0 && arrived.has(from)) arrived.set(from, null);
     } else if (event.type === "resource.consumed") {
       quantities.set(objectId, (quantities.get(objectId) ?? 0) - event.payload.quantity);
       if (quantities.get(objectId) === 0 && arrived.has(objectId)) arrived.set(objectId, null);
@@ -333,8 +334,9 @@ export function registerMovementChecks(
             return `state.${key}`;
         const released = new Map<string, Set<string>>();
         for (const event of events) {
-          if (event.type === "resource.transferred") {
-            for (const id of [event.payload.fromObjectId, event.payload.toObjectId]) {
+          // What a resident's work pours, by itself or within a trade it settled.
+          for (const poured of pouredBy(event)) {
+            for (const id of [poured.fromObjectId, poured.toObjectId]) {
               const set = released.get(id) ?? new Set<string>();
               set.add("resource");
               released.set(id, set);

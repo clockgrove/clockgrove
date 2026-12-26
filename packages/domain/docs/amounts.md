@@ -70,9 +70,7 @@ own time, so a month settled at once equals one lived through.
 Visitors act through `visitor.commons` with `amount-divide {objectId, quantity}`,
 `amount-join {objectId, withObjectId}`, `amount-single {objectId}`,
 `amount-give {objectId, quantity, to}` and `amount-make {recipeId, times}`. They act on what they hold or
-what lies loose beside them, and make from what they hold. A [trade](trades.md#visitor-offers) between two
-visitors may name a declared kind on either side. The fact is `{action: "amounts", personaId, changes,
-tradeId?}`, and `visitor.mobility` events beside it say whose hands things are in.
+what lies loose beside them, and make from what they hold. The fact is `{action: "amounts", personaId, changes}`, and `visitor.mobility` events beside it say whose hands things are in. Either side of a [trade](trades.md) may be some of a declared kind.
 
 Units go no further than the [archetype](../../world-pack-sdk/docs/visitors.md#object-mobility) they are in
 lets it: none leave an anchored amount for a loose or carried one, nor one that keeps to its room for one

@@ -118,6 +118,7 @@ it("builds 24 owned plots and 4 open plots on the green of seeded crops beside a
   expect(water.filter((entity) => !entity.objectId.startsWith("wick.can-"))).toMatchObject([
     { objectId: "wick.barrel-lane", resource: { quantity: 0 } },
     { objectId: "wick.barrel-row", resource: { quantity: 0 } },
+    { objectId: "wick.flask", resource: { quantity: 0 } },
     { objectId: "wick.well", resource: { quantity: 1200 } },
   ]);
   expect(state.environment).toMatchObject({ phase: "night", segmentIndex: 0 });
@@ -158,7 +159,7 @@ it("grows a watered crop to ripe and spoiled while dry crops wait, every unit wi
     violation: null,
   });
   expect(summary.resources).toEqual([
-    { kind: "food", initial: 0n, causes: [{ type: "growth.stage-changed", quantity: 27n }] },
+    { kind: "food", initial: 6n, causes: [{ type: "growth.stage-changed", quantity: 27n }] },
     {
       kind: "water",
       initial: 1480n,

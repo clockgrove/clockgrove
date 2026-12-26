@@ -2,16 +2,19 @@
 // test-seconds: 0
 // test-claim: The live gateway route answers the hosted actor's request with a parsed command
 //   proposal and accepts every runtime structured-output schema; a player's own words are asked as
-//   one closed choice whichever gateway serves, for no more than is reserved
+//   one closed choice whichever gateway serves, for no more than is reserved; an actor's proposed
+//   trade offer, to a resident or a visitor, becomes the very command the world checks
 
 import { CAPABILITY_REGISTRY } from "@clockgrove/application";
 import type { ConversationSession } from "@clockgrove/contracts";
+import { TRADE_PAYLOAD_SCHEMAS } from "@clockgrove/domain";
 import type { ModelCallRecord, ModelGateway } from "@clockgrove/model-gateway";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ACTOR_ALIAS,
   actorGateway,
   actorPreparedResponder,
+  actorWorldCommand,
   RUBRIC_PILOT_MODEL,
   rubricPilotGateway,
 } from "../src/actor-model.js";
@@ -49,6 +52,39 @@ const attribution = {
   actorId: null,
   audience: { kind: "world" as const, id: "world-live-check" },
 };
+
+it("makes a command of the trade an actor proposes to a resident or a visitor", () => {
+  const granted = CAPABILITY_REGISTRY.grantsFor(["runtime:world-command"], {
+    commands: ["trade.offer"],
+    callsPerTurn: 1,
+  });
+  const amount = { objectId: "larder", kind: "food", quantity: 2 };
+  const offer = { type: "trade.offer", tradeId: "swap", actorId: "ann" };
+  const propose = (input: object) =>
+    granted.authorize({ capability: "world.command", input } as never);
+  for (const terms of [
+    { toPersonaId: "ada", give: amount, want: { objectId: "whistle" } },
+    { toActorId: "peer", give: { objectId: "whistle" }, want: amount, receiveObjectId: "jar" },
+  ]) {
+    const { type, ...fields } = { ...offer, ...terms };
+    expect(propose({ type, ...fields })).toMatchObject({
+      accepted: true,
+      input: { type, ...fields },
+    });
+    const { command } = actorWorldCommand(
+      { tenantId: "t", worldId: "w", timelineId: "l" } as never,
+      "ann",
+      "swap-command",
+      { type, fields },
+      "1",
+      { epochs: {}, context: {}, issuedAt: 0 } as never,
+    );
+    expect(command.payload).toEqual({ schemaVersion: 1, ...fields });
+    expect(TRADE_PAYLOAD_SCHEMAS["trade.offer"].safeParse(command.payload).success).toBe(true);
+    for (const wrong of [{ quantity: 1 }, { give: "larder" }, { toActorId: "x", toPersonaId: "y" }])
+      expect(propose({ type, ...fields, ...wrong })).toMatchObject({ accepted: false });
+  }
+});
 
 describe("the world's model gateway", () => {
   it("sends an actor turn and a decision only to the chosen gateway, with only its key", async () => {

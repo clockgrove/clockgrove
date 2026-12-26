@@ -172,12 +172,13 @@ export const AMOUNT_EVENT_TYPES = Object.freeze([
 ] as const);
 
 type Transferred = Extract<ContainmentEventData, { type: "resource.transferred" }>;
-/** A change of amounts a visitor's act may record: what a trade or a gift moves included. */
+/** A change of amounts a visitor's act or a trade's settlement may record. */
 export type AmountChange = Exclude<AmountEventData, { type: "amount.settled" }> | Transferred;
 
 const name = words(512);
 const units = { objectId: name, kind: resourceKindSchema, quantity: positive };
-const changeSchema = z.discriminatedUnion("type", [
+/** One change of amounts as an event or a visitor's fact holds it. */
+export const amountChangeSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("amount.divided"),
     payload: z.strictObject({
@@ -222,20 +223,23 @@ const changeSchema = z.discriminatedUnion("type", [
     }),
   }),
 ]);
-/** What a visitor's act on amounts records: every change it made, and the offer it settled, if any. */
+/**
+ * What a visitor's act on amounts records: every change it made. A journal from before trades settled as
+ * one event has the offer it settled too (`tradeId`), and what that handed over in `passes`.
+ */
 export interface VisitorAmountFact {
   readonly action: "amounts";
   readonly personaId: string;
   readonly changes: readonly AmountChange[];
   readonly tradeId?: string;
-  /** Whose things became by it: what a trade handed over, or a new thing, its maker's. */
+  /** Whose a new thing became by it: its maker's. */
   readonly passes?: readonly OwnershipPass[];
 }
-// Decision: a trade's two sides are the most one act changes.
+// Decision: no act on amounts makes more than two changes.
 const factSchema = z.strictObject({
   action: z.literal("amounts"),
   personaId: name,
-  changes: z.array(changeSchema).max(2),
+  changes: z.array(amountChangeSchema).max(2),
   tradeId: name.optional(),
   passes: z.array(z.custom<OwnershipPass>(isOwnershipPass)).min(1).optional(),
 });

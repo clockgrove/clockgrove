@@ -87,6 +87,16 @@ export function episodeSaliencePolicy(
         VisitorSpeech: SALIENCE_POLICY.threshold,
       },
     };
+  // The end of an offer one made or was made, told to them alone.
+  if (sourceEventType === "trade.lapsed")
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-trade-lapse-salience@1",
+      eventWeights: {
+        ...SALIENCE_POLICY.eventWeights,
+        "trade.lapsed": SALIENCE_POLICY.threshold,
+      },
+    };
   // What a carrier was sent to say, to whom it is for.
   if (sourceEventType === "order.told")
     return {

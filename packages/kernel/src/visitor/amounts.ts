@@ -246,6 +246,7 @@ export function applyVisitorAmountFact(state: WorldState, fact: VisitorAmountFac
   const changed = fact.changes.reduce((at, change) => changeAmounts(at, change), state);
   const next = passes.reduce(applyOwnershipPass, changed);
   if (tradeId === undefined) return createWorldState(next);
+  // Trades by hand were once recorded so, and replay as they were settled.
   if (!state.trades?.some((open) => open.tradeId === tradeId))
     throw new DomainValidationError("fact.tradeId", "unknown offer");
   return createWorldState({
