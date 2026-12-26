@@ -257,7 +257,8 @@ export type SkillTry = {
 export type GameAction = PlainGameAction | SkillTry;
 
 export type PlainGameAction =
-  | { readonly kind: "board" | "disembark"; readonly objectId: ObjectId }
+  | { readonly kind: "board"; readonly objectId: ObjectId }
+  | { readonly kind: "disembark"; readonly objectId: ObjectId }
   | {
       readonly kind: "pull" | "ride" | "drive" | "row" | "tip";
       readonly objectId: ObjectId;
@@ -1087,7 +1088,18 @@ export interface KnowHowRecord {
 }
 
 /** Acts that are always work: taking up, stowing, hitting, mending, forcing, bracing, barring. */
-const work = new Set<GameAction["kind"]>(["pickup", "put", "hit", "mend", "force", "brace", "bar"]);
+const work = new Set<GameAction["kind"]>([
+  "pickup",
+  "put",
+  "hit",
+  "mend",
+  "force",
+  "brace",
+  "bar",
+  "tip",
+  "pull",
+  "row",
+]);
 
 /** Work tires a body: taking up, stowing, using, breaking, mending and blocking, not eating. */
 const working = (action: GameAction) =>
@@ -3929,7 +3941,7 @@ export function createPrivateGameWorld(
           )
         : [];
       const hurt = book.bodies.get(guestId);
-      const fastened = fastenings.length ? fasteningView(answer) : [];
+      const fastened = fastenings.length || current().braces?.length ? fasteningView(answer) : [];
       const traces = answer.light === "dark" ? [] : tracesAt(spaceId);
       return clonePlain({
         ...answer,
@@ -4208,7 +4220,7 @@ export function createPrivateGameWorld(
         operand.objectId &&
         factOf(operand.objectId, "propulsion")?.value
       )
-        return fail("too-much", "Move the carrier by its propulsion instead.");
+        return fail("too-much", "Use the carrier’s travel action instead.");
       const name = capitalized(nameOf(personFor(helper)));
       const shared = sharedOf(at.helping, asker);
       const theirs =
@@ -5604,7 +5616,7 @@ export function createPrivateGameWorld(
           const target = findCarrier(input.objectId);
           if (!target.ok) return target;
           const { objectId } = target;
-          if (!("exit" in input)) {
+          if (input.kind === "board") {
             if (aboard?.has(guestId) || visitor.shared.length)
               return unchanged("busy", "Leave your ride or let go first.");
             if (passengers(aboard, objectId).length >= Number(factOf(objectId, "seats")?.value))
@@ -5870,7 +5882,7 @@ export function createPrivateGameWorld(
             factOf(objectId, "propulsion")?.value &&
             within(before, objectId)
           )
-            return unchanged("too-much", "Move the carrier by its propulsion instead.");
+            return unchanged("too-much", "Use the carrier’s travel action instead.");
           const containerId =
             kind === "pickup"
               ? state.entities.find((entity) => entity.objectId === objectId)?.containment

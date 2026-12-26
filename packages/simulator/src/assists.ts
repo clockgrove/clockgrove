@@ -9,6 +9,7 @@ import {
   type VisitorObserver,
   type VisitorSenses,
   visitorDark,
+  visitorFact,
   visitorHandle,
   visitorInView,
   visitorItem,
@@ -174,6 +175,20 @@ export function actionScene(
       ...(item.light && { lit: visitor.senses.burning.some((id) => id === item.id) }),
     });
     offer({ kind: held ? "drop" : "pickup", objectId });
+    const propulsion = policy.carrying && visitorFact(policy, item.id, "propulsion");
+    if (
+      propulsion === "pull" ||
+      propulsion === "row" ||
+      propulsion === "ride" ||
+      propulsion === "drive"
+    ) {
+      offer({ kind: "board", objectId });
+      offer({ kind: "disembark", objectId });
+      for (const exit of exits) {
+        offer({ kind: propulsion, objectId, exit });
+        offer({ kind: "tip", objectId, exit });
+      }
+    }
     if (item.light && target) {
       offer({ kind: "light", target });
       offer({ kind: "extinguish", target });

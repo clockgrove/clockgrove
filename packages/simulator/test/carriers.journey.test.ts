@@ -126,7 +126,9 @@ it("draws a loaded cart through three places and tips it to block the fourth", a
   play(passenger, { kind: "disembark", objectId: cart });
   const tip = { kind: "tip", objectId: cart, exit: "out" } as const;
   expect(passenger.act(tip).refusal?.code).toBe("not-yours");
-  play(leader, tip);
+  expect(play(leader, tip).fastenings).toContainEqual(
+    expect.objectContaining({ target: "out", condition: "braced" }),
+  );
   const resumed = world.resume(issuer, leader.snapshot().journal);
   expect(snapshot(resumed.visitor("guest-3")!).spaceId).toBe("beacon.tower");
   const walk = { kind: "move", exit: "out" } as const;
@@ -148,6 +150,7 @@ it.each(["row", "ride", "drive"] as const)(
     expect(leader.act({ ...go, kind: "pull" }).refusal?.code).toBe("policy-denied");
     expect(leader.act(go).refusal?.code).toBe("busy");
     play(leader, { kind: "board", objectId: cart });
+    expect(leader.availableActions()).toContainEqual(go);
     play(leader, go);
     play(leader, { kind: "disembark", objectId: cart });
     play(leader, { kind: "move", exit: "south" });
@@ -157,3 +160,23 @@ it.each(["row", "ride", "drive"] as const)(
     );
   },
 );
+
+it("leaves the whole party in place if a passenger cannot take an item across", async () => {
+  const { leader, join } = await road("pull");
+  const first = join();
+  const last = join();
+  const chair = decodeOpaqueId("beacon.chair", "ObjectId");
+  play(first, { kind: "pickup", objectId: hammer });
+  play(last, { kind: "pickup", objectId: chair });
+  for (const guest of [first, last]) play(guest, { kind: "board", objectId: cart });
+  const draw = { kind: "pull", objectId: cart, exit: "north" } as const;
+  const before = snapshot(leader);
+  expect(leader.act(draw).refusal?.code).toBe("space-only");
+  expect(snapshot(leader)).toEqual(before);
+  for (const guest of [first, last]) expect(snapshot(guest).spaceId).toBe("beacon.hall");
+  play(last, { kind: "drop", objectId: chair });
+  play(leader, draw);
+  expect(snapshot(first).state.entities.find((e) => e.objectId === hammer)?.spaceId).toBe(
+    "beacon.gallery",
+  );
+});
