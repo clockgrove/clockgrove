@@ -119,6 +119,7 @@ export {
   worldResourceTotals,
 } from "./world/conservation.js";
 export { integrateNeedsWith, neededUntilNow, worldContinuousAt } from "./world/continuous.js";
+export { settledContinuation } from "./world/decoding.js";
 export type {
   AuthoringKernelInput,
   ContainmentKernelInput,
